@@ -57,6 +57,9 @@
 //                           chat's scroller (&files=1 beside a 340px panel)
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
+//   ?chat=continued         an agent's chat that sat idle past its prompt cache
+//                           and was carried on from a summary: the marker
+//                           between its turns, which opens on the transfer
 //   ?wsl=create|nowsl       Windows' first screen before setup: the distro to
 //                           make, or WSL to install first. The whole App, with
 //                           no daemon to reach, as a first launch shows it
@@ -272,7 +275,7 @@ import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
 import type { AgentPlaceName, ProjectPlaceName } from '../lib/tabs';
 import { Markdown } from '../components/chat/Markdown';
-import { agent12Chat, asleepChat, buildFixtures, claudeLimits, dropDevAgent, compactionThread, richChat, richStreamText, freeRun, leadChat, installDevBridge, PROJECT, pullRequests,  seedDefaults, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedSignedOut, seedNightly, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, claudeLimits, dropDevAgent, compactionThread, continuedThread, richChat, richStreamText, freeRun, leadChat, installDevBridge, PROJECT, pullRequests,  seedDefaults, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedSignedOut, seedNightly, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { seedPastAgents } from './pastAgents';
 import { openPanelOn, pickTarget, setPanel, setPanelOpen, setView, type PanelView } from '../lib/rightPanel';
@@ -980,6 +983,10 @@ function Preview() {
         ) : chat === 'compaction' ? (
           <div style={{ maxWidth: 720 }}>
             <Timeline agent={{ ...fixtures.agents[0], ref: `${PROJECT}/lead`, name: 'lead' }} thread={compactionThread()} />
+          </div>
+        ) : chat === 'continued' ? (
+          <div style={{ maxWidth: 720 }}>
+            <Timeline agent={fixtures.agents[0]} thread={continuedThread()} />
           </div>
         ) : chat === 'awaiting' || chat === 'untracked' ? (
           <div style={{ height: '100%', margin: -24 }}>

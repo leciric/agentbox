@@ -147,6 +147,7 @@ export interface Settings {
   defaultCursorEffort: string;
   resumeAfterLimit: boolean;
   continueAfterRestart: boolean;
+  compactIdleChats: boolean;
   creditAITool: boolean;
   claudeCompactWindow: number;
   updateCheck: boolean;
@@ -199,6 +200,7 @@ export interface UpdateSettingsRequest {
   defaultCursorEffort?: string;
   resumeAfterLimit?: boolean;
   continueAfterRestart?: boolean;
+  compactIdleChats?: boolean;
   creditAITool?: boolean;
   claudeCompactWindow?: number;
   updateCheck?: boolean;
@@ -2120,6 +2122,7 @@ export interface ChatItem {
   subagent?: ChatSubagent;
   compaction?: ChatCompaction;
   handoff?: string;
+  cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
   agentPermission?: ChatAgentPermission;
@@ -2190,6 +2193,11 @@ export interface ChatCompaction {
   state: string;
   waiting?: number;
   error?: string;
+}
+
+export interface ChatCacheExpired {
+  ttlSeconds: number;
+  contextUsed: number;
 }
 
 export interface ChatProjectMessage {

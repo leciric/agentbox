@@ -514,6 +514,39 @@ export function ContinueAfterRestart() {
   );
 }
 
+// CompactIdleChats decides whether a Claude Code chat left idle past its
+// prompt cache's lifetime carries on from a summary in a fresh session, rather
+// than re-sending its whole context uncached with the next message
+// (internal/chat/idlecompact.go). Like ResumeAfterLimit it reaches every chat
+// at once: the daemon reads it again when a cache expires.
+export function CompactIdleChats() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (compactIdleChats: boolean) => api.updateSettings({ compactIdleChats }),
+    onSuccess: (next) => queryClient.setQueryData(['settings'], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  return (
+    <SettingRow
+      label={t('defaults.newAgent.compactIdleLabel')}
+      description={t('defaults.newAgent.compactIdleDescription')}
+      details={t('defaults.newAgent.compactIdleDetails')}
+      control={
+        <Switch
+          data-compact-idle-chats
+          aria-label={t('defaults.newAgent.compactIdleLabel')}
+          disabled={save.isPending || settings.data === undefined}
+          checked={settings.data?.compactIdleChats ?? true}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
 // DiskFloor is the disk guard's floor: the free space AgentBox keeps on every
 // disk it writes to (internal/agent/diskguard.go), the larger of a size and a
 // share of the disk. At it, new agents are refused and the agents writing the

@@ -159,23 +159,38 @@ func (m *Manager) Rewind(a state.Agent, turn, intro, notice string) error {
 	if err := m.Store.TruncateChatItems(context.Background(), a.Project, a.Name, int64(end)); err != nil {
 		return err
 	}
+	c.emit(api.ChatEvent{After: c.items[end-1].ID})
+	if _, err := c.handOff(Handoff(c.items, intro), notice, turn); err != nil {
+		return err
+	}
+	c.flush(true)
+	return nil
+}
+
+// handOff lets the chat's session go and has the next one start from handoff,
+// a context transfer: the stored session id goes, so the next turn's connect
+// calls session/new, and that turn's prompt carries the transfer (prompt). It
+// adds the notice that shows the transfer, in turn, and returns it; the
+// caller flushes. Rewind and an idle chat whose cache expired
+// (idlecompact.go) both come through here. The conversation is locked and no
+// turn runs.
+func (c *conversation) handOff(handoff, notice, turn string) (*api.ChatItem, error) {
+	c.stopIdle()
+	c.stopAdapter()
 	c.outbox, c.compaction = nil, nil
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 	c.clearLimit()
-	handoff := Handoff(c.items, intro)
 	c.stored.SessionID, c.stored.Handoff = "", handoff
-	if err := m.Store.SaveChat(context.Background(), a.Project, a.Name, c.stored); err != nil {
-		return err
+	if err := c.m.Store.SaveChat(context.Background(), c.agent.Project, c.agent.Name, c.stored); err != nil {
+		return nil, err
 	}
 	c.session.TurnStartedAt, c.session.ContextUsed, c.session.ContextSize = nil, 0, 0
 	c.session.Commands = []api.ChatCommand{}
 	c.session.State = c.stateNow()
-	c.emit(api.ChatEvent{After: c.items[end-1].ID})
 	it := c.add("notice", turn)
 	it.Text, it.Handoff = notice, handoff
 	c.markSession()
-	c.flush(true)
-	return nil
+	return it, nil
 }
 
 // Seed starts a new agent's conversation as a copy of items from src's, the

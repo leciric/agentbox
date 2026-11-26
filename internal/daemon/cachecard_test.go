@@ -230,3 +230,64 @@ func TestCacheCardComesAndGoes(t *testing.T) {
 		t.Errorf("settling a cache nobody tracks published %+v", c)
 	}
 }
+
+// An idle chat is carried on from a summary when its cache expires
+// (chat.Manager.CacheTTL), an agent's as well as a lead's, and its TTL is
+// worked out the same way for both. Other tools have none to plan around, and
+// a project that turned compaction off keeps its chat's session whole.
+func TestChatCacheTTL(t *testing.T) {
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	worker := state.Agent{Project: "p", Name: "agent-1", Instance: "ab-p-agent-1", AI: "claude"}
+
+	// The fake machine has no settings.json, and nothing is signed in.
+	if got := d.srv.chatCacheTTL(worker); got != 5*time.Minute {
+		t.Errorf("an agent with no login: %s, want 5m", got)
+	}
+	if err := d.srv.manager(nil).Creds.SaveClaudeToken("default", "sk-ant-oat01-test"); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.srv.chatCacheTTL(worker); got != time.Hour {
+		t.Errorf("an agent on a subscription: %s, want 1h", got)
+	}
+	codex := worker
+	codex.AI = "codex"
+	if got := d.srv.chatCacheTTL(codex); got != 0 {
+		t.Errorf("a Codex agent: %s, want 0", got)
+	}
+
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead := state.Agent{Project: p.Name, Name: state.LeadName, AI: "claude", Role: state.RoleLead}
+	if got := d.srv.chatCacheTTL(lead); got != time.Hour {
+		t.Errorf("a lead on a subscription: %s, want 1h", got)
+	}
+	if err := d.srv.store.SetProjectRolloverThreshold(ctx, p.Name, state.RolloverOff); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.srv.chatCacheTTL(lead); got != 0 {
+		t.Errorf("the lead of a project that turned compaction off: %s, want 0", got)
+	}
+	home := state.Agent{Project: state.HomeProject, Name: state.LeadName, AI: "claude", Role: state.RoleLead}
+	if got := d.srv.chatCacheTTL(home); got != time.Hour {
+		t.Errorf("the Home chat: %s, want 1h", got)
+	}
+}
+
+// A lead carried on from a summary takes down the card that offered to
+// compact it: the session it was about has gone.
+func TestAContinuedLeadTakesItsCardDown(t *testing.T) {
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	d.srv.idleAfter = func(time.Duration, func()) interface{ Stop() bool } { return &fakeTimer{} }
+	lead := state.Agent{Project: "p", Name: state.LeadName, AI: "claude", Role: state.RoleLead}
+	d.srv.leadCacheIdle(lead)
+	d.srv.mu.Lock()
+	d.srv.leadCaches["p"].due = true
+	d.srv.mu.Unlock()
+	d.srv.chatContinued(lead)
+	if got := d.srv.leadCacheState("p"); got.Due || got.IdleSince != nil {
+		t.Errorf("after the chat was continued, the cache is %+v", got)
+	}
+}

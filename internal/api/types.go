@@ -457,6 +457,12 @@ type Settings struct {
 	// and carry on with that turn when it starts again. On unless it was
 	// turned off.
 	ContinueAfterRestart bool `json:"continueAfterRestart"`
+	// CompactIdleChats says whether a Claude Code chat, a lead's or an
+	// agent's, left idle past its prompt cache's lifetime (five minutes or an
+	// hour) carries on from a summary in a fresh session, rather than having
+	// its next message re-send the whole context uncached. On unless it was
+	// turned off; it reaches every chat at once.
+	CompactIdleChats bool `json:"compactIdleChats"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
@@ -616,6 +622,9 @@ type UpdateSettingsRequest struct {
 	ResumeAfterLimit *bool `json:"resumeAfterLimit,omitempty"`
 	// ContinueAfterRestart turns "Continue agents after restarts" on or off.
 	ContinueAfterRestart *bool `json:"continueAfterRestart,omitempty"`
+	// CompactIdleChats turns "Compact idle chats when their cache expires" on
+	// or off.
+	CompactIdleChats *bool `json:"compactIdleChats,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`

@@ -108,6 +108,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.CompactIdleChats != nil {
+		// A flag, on until turned off. A chat reads it again when its cache
+		// expires (internal/chat/idlecompact.go), so turning it off also calls
+		// off the compactions already waiting.
+		if err := s.store.SetFlag(r.Context(), state.SettingCompactIdleChats, *req.CompactIdleChats); err != nil {
+			return err
+		}
+	}
 	if req.CreditAITool != nil {
 		// Off until turned on, so a plain flag. Agents read it as they start.
 		if err := s.store.SetFlag(r.Context(), state.SettingCreditAITool, *req.CreditAITool); err != nil {
@@ -416,6 +424,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	compactIdleChats, err := s.store.FlagOn(r.Context(), state.SettingCompactIdleChats)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	creditAITool, err := s.store.Flag(r.Context(), state.SettingCreditAITool)
 	if err != nil {
 		return api.Settings{}, err
@@ -520,6 +532,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 
 		ResumeAfterLimit:     resumeAfterLimit,
 		ContinueAfterRestart: continueAfterRestart,
+		CompactIdleChats:     compactIdleChats,
 		CreditAITool:         creditAITool,
 		UpdateCheck:          updateCheck,
 		UsageStats:           usageStats,

@@ -133,6 +133,20 @@
     "height": 900
   },
   {
+    "id": "chat-continued-dark",
+    "description": "An agent's chat carried on from a summary after its prompt cache expired: the marker between its turns — dark",
+    "query": "chat=continued&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "chat-continued-narrow-pt-dark",
+    "description": "Same as chat-continued-dark, in Portuguese at a phone's width, where the marker's reason gives way",
+    "query": "chat=continued&theme=dark&lang=pt-BR",
+    "width": 420,
+    "height": 800
+  },
+  {
     "id": "chat-compaction-light",
     "description": "Same as chat-compaction-dark, light appearance",
     "query": "chat=compaction&theme=light",
