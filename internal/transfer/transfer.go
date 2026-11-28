@@ -395,7 +395,7 @@ func (in Instance) projectSecrets(ctx context.Context, project string) ([]secret
 	}
 	out := make([]secretValue, 0, len(list))
 	for _, s := range list {
-		v, err := in.Secrets.Resolve(ctx, project, "", s.Name)
+		v, err := in.Secrets.Own(ctx, project, "", s.Name)
 		if err != nil {
 			return nil, fmt.Errorf("secret %s: %w", s.Name, err)
 		}

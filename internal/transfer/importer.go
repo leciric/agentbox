@@ -734,7 +734,7 @@ func (in Instance) importNotes(project, text string, c *Counts) error {
 
 func (in Instance) importSecrets(ctx context.Context, project string, list []secretValue, c *Counts) error {
 	for _, s := range list {
-		have, err := in.Secrets.Resolve(ctx, project, "", s.Name)
+		have, err := in.Secrets.Own(ctx, project, "", s.Name)
 		switch {
 		case err == nil && have == s.Value:
 			c.Skipped++

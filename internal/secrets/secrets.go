@@ -1,7 +1,9 @@
 // Package secrets holds the API keys and tokens you hand to agents.
 //
-// A secret is a name, validated like an environment variable, and a value, at
-// project scope (every agent of the project gets it) or for one agent. Values
+// A secret is a name, validated like an environment variable, and a value,
+// global (every agent of every project gets it), at project scope (every agent
+// of the project gets it) or for one agent. The narrower scope wins a name
+// they share: agent > project > global. Values
 // are sealed with AES-256-GCM under a key in ~/.config/agentbox/secrets.key
 // before they reach SQLite, and are opened in one direction only: into the
 // agent they belong to, as a file inside its machine.
@@ -76,8 +78,8 @@ func ValidateName(n string) error {
 // Secret is a stored secret without its value. It is what every list, event
 // and log sees: the name, where it lives, and how old the value is.
 type Secret struct {
-	Project   string
-	Agent     string // empty for a project secret
+	Project   string // empty for a global secret
+	Agent     string // empty for a project or global secret
 	Name      string
 	UpdatedAt time.Time
 	// LeadManaged is a project secret the project's lead keeps fresh and may
@@ -85,8 +87,11 @@ type Secret struct {
 	LeadManaged bool
 }
 
-// Scope is state.ScopeProject or state.ScopeAgent.
+// Scope is state.ScopeGlobal, state.ScopeProject or state.ScopeAgent.
 func (s Secret) Scope() string {
+	if s.Project == "" {
+		return state.ScopeGlobal
+	}
 	if s.Agent == "" {
 		return state.ScopeProject
 	}
@@ -118,10 +123,14 @@ func (s Store) ready() error {
 }
 
 // Set stores a value under a name, replacing whatever was there. An empty agent
-// is a project secret. It returns the stored secret, which carries no value.
+// is a project secret, and an empty project too a global one. It returns the
+// stored secret, which carries no value.
 func (s Store) Set(ctx context.Context, project, agent, secretName, value string) (Secret, error) {
 	if err := s.ready(); err != nil {
 		return Secret{}, err
+	}
+	if project == "" && agent != "" {
+		return Secret{}, errors.New("an agent's secret needs its project")
 	}
 	if err := ValidateName(secretName); err != nil {
 		return Secret{}, err
@@ -208,8 +217,8 @@ func (s Store) Remove(ctx context.Context, project, agent, secretName string) er
 	return s.State.RemoveSecret(ctx, project, agent, secretName)
 }
 
-// List is one scope's secrets, by name: a project's own when agent is "",
-// otherwise that agent's own.
+// List is one scope's secrets, by name: the global ones when project and agent
+// are "", a project's own when agent is "", otherwise that agent's own.
 func (s Store) List(ctx context.Context, project, agent string) ([]Secret, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
@@ -246,30 +255,60 @@ func without(stored []state.Secret) []Secret {
 	return out
 }
 
-// ForAgent is what one agent gets, opened and ready to write into it: its
-// project's secrets, then its own, so an agent's own value of a name it shares
-// with its project wins. Names are sorted, so an unchanged set renders to an
-// unchanged file.
+// Layers is what can reach one agent, scope by scope, from the widest to the
+// narrowest: the global secrets, its project's, and its own. A name in a
+// narrower layer overrides the same name in a wider one (agent > project >
+// global), which is the order ForAgent applies them in. An agent of "" has no
+// own layer.
+func (s Store) Layers(ctx context.Context, project, agent string) (global, scoped, own []Secret, err error) {
+	if err := s.ready(); err != nil {
+		return nil, nil, nil, err
+	}
+	g, p, a, err := s.layers(ctx, project, agent)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return without(g), without(p), without(a), nil
+}
+
+func (s Store) layers(ctx context.Context, project, agent string) (global, scoped, own []state.Secret, err error) {
+	if global, err = s.State.Secrets(ctx, "", ""); err != nil {
+		return nil, nil, nil, err
+	}
+	if project == "" {
+		return global, nil, nil, nil
+	}
+	if scoped, err = s.State.Secrets(ctx, project, ""); err != nil {
+		return nil, nil, nil, err
+	}
+	if agent != "" {
+		if own, err = s.State.Secrets(ctx, project, agent); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	return global, scoped, own, nil
+}
+
+// ForAgent is what one agent gets, opened and ready to write into it: the
+// global secrets, then its project's, then its own, each overriding the one
+// before it under the same name (agent > project > global). Names are sorted,
+// so an unchanged set renders to an unchanged file.
 func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	scoped, err := s.State.Secrets(ctx, project, "")
-	if err != nil {
-		return nil, err
-	}
-	own, err := s.State.Secrets(ctx, project, agent)
+	global, scoped, own, err := s.layers(ctx, project, agent)
 	if err != nil {
 		return nil, err
 	}
 	byName := map[string]string{}
-	for _, sec := range slices.Concat(scoped, own) {
+	for _, sec := range slices.Concat(global, scoped, own) {
 		if !envName.MatchString(sec.Name) {
 			continue
 		}
 		value, err := s.open(sec.Value)
 		if err != nil {
-			return nil, fmt.Errorf("%s of %s/%s: %w", sec.Name, project, agent, err)
+			return nil, fmt.Errorf("%s of %s: %w", sec.Name, scopeName(sec), err)
 		}
 		byName[sec.Name] = value
 	}
@@ -281,22 +320,28 @@ func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, er
 	return values, nil
 }
 
+func scopeName(sec state.Secret) string {
+	switch {
+	case sec.Project == "":
+		return "the global secrets"
+	case sec.Agent == "":
+		return sec.Project
+	}
+	return sec.Project + "/" + sec.Agent
+}
+
 // NamesForAgent is the names one agent has as environment variables, sorted.
 // Nothing is decrypted: the brief and the app's lists only ever need these.
 func (s Store) NamesForAgent(ctx context.Context, project, agent string) ([]string, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	scoped, err := s.State.Secrets(ctx, project, "")
-	if err != nil {
-		return nil, err
-	}
-	own, err := s.State.Secrets(ctx, project, agent)
+	global, scoped, own, err := s.layers(ctx, project, agent)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
-	for _, sec := range slices.Concat(scoped, own) {
+	for _, sec := range slices.Concat(global, scoped, own) {
 		if envName.MatchString(sec.Name) && !slices.Contains(names, sec.Name) {
 			names = append(names, sec.Name)
 		}
@@ -324,9 +369,10 @@ func EnvFile(values []Value) string {
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // Resolve opens the one secret an agent holds under a name: its own, or else
-// its project's — the value ForAgent would give it. An agent of "" reads the
-// project's only. It is how a connector that sends a secret as a header gets
-// its value, on the host, at the moment it relays a request.
+// its project's, or else the global one — the value ForAgent would give it. An
+// agent of "" starts at the project's. It is how a connector that sends a
+// secret as a header gets its value, on the host, at the moment it relays a
+// request.
 func (s Store) Resolve(ctx context.Context, project, agent, secretName string) (string, error) {
 	if err := s.ready(); err != nil {
 		return "", err
@@ -334,10 +380,32 @@ func (s Store) Resolve(ctx context.Context, project, agent, secretName string) (
 	if !envName.MatchString(secretName) {
 		return "", fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
 	}
-	sec, err := s.State.Secret(ctx, project, agent, secretName)
-	if agent != "" && errors.Is(err, state.ErrNotFound) {
-		sec, err = s.State.Secret(ctx, project, "", secretName)
+	scopes := [][2]string{{project, agent}, {project, ""}, {"", ""}}
+	var err error
+	for i, sc := range scopes {
+		if i > 0 && sc == scopes[i-1] {
+			continue
+		}
+		var sec state.Secret
+		sec, err = s.State.Secret(ctx, sc[0], sc[1], secretName)
+		if err == nil {
+			return s.open(sec.Value)
+		}
+		if !errors.Is(err, state.ErrNotFound) {
+			return "", err
+		}
 	}
+	return "", err
+}
+
+// Own opens a secret of exactly one scope, with nothing inherited: what a
+// project itself stores under a name, for the code that copies a project's
+// secrets in or out and must not mistake a global one for the project's.
+func (s Store) Own(ctx context.Context, project, agent, secretName string) (string, error) {
+	if err := s.ready(); err != nil {
+		return "", err
+	}
+	sec, err := s.State.Secret(ctx, project, agent, secretName)
 	if err != nil {
 		return "", err
 	}
