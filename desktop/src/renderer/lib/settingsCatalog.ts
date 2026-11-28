@@ -95,6 +95,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'agents', group: 'settings.group.machines.title', id: 'agent-gpu', label: 'settings.entry.agent-gpu.label', keywords: 'settings.entry.agent-gpu.keywords' },
   { section: 'skills', group: 'settings.group.skills.title', id: 'skills', label: 'settings.section.skills.title', keywords: 'settings.entry.skills.keywords' },
   { section: 'connectors', group: 'settings.group.connectors.title', id: 'connectors', label: 'settings.section.connectors.title', keywords: 'settings.entry.connectors.keywords' },
+  { section: 'instructions', group: 'settings.group.instructions.title', id: 'global-instructions', label: 'settings.section.instructions.title', keywords: 'settings.entry.instructions.keywords' },
   { section: 'memory', group: 'settings.group.memory.title', id: 'global-memory', label: 'settings.section.memory.title', keywords: 'settings.entry.memory.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'agent-memory', label: 'settings.entry.agent-memory.label', keywords: 'settings.entry.agent-memory.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'fewer-workers', label: 'settings.entry.fewer-workers.label', keywords: 'settings.entry.fewer-workers.keywords' },
