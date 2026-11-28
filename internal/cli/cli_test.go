@@ -236,6 +236,49 @@ func TestNotesCmd(t *testing.T) {
 	}
 }
 
+// Global instructions: set from stdin, read back, folded into every project's
+// brief, refused over the limit, and cleared only on purpose.
+func TestInstructionsCmd(t *testing.T) {
+	isolate(t)
+	startDaemon(t)
+	repo := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := run(t, "", "add", repo); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, "Ask before adding a dependency.\n", "instructions", "set")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Saved the global instructions (31 of 4000 characters)")
+	if out, err = run(t, "", "instructions", "get"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Ask before adding a dependency.")
+
+	if out, err = run(t, "", "brief", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "## Your user's instructions", "Ask before adding a dependency.")
+
+	if _, err = run(t, strings.Repeat("a", 4001), "instructions", "set"); err == nil || !strings.Contains(err.Error(), "the limit is 4000") {
+		t.Errorf("instructions set over the limit: got %v, want it refused", err)
+	}
+	if _, err = run(t, "", "instructions", "set"); err == nil || !strings.Contains(err.Error(), "nothing came in on stdin") {
+		t.Errorf("instructions set with no input: got %v, want it refused", err)
+	}
+	if out, err = run(t, "", "instructions", "set", "--clear"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Cleared the global instructions.")
+	if out, err = run(t, "", "brief", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "user's instructions") {
+		t.Errorf("brief after clearing still has the instructions:\n%s", out)
+	}
+}
+
 func TestMediaRetentionCmd(t *testing.T) {
 	isolate(t)
 	startDaemon(t)

@@ -756,6 +756,10 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	instructions, _, err := s.store.GlobalInstructions(r.Context())
+	if err != nil {
+		return err
+	}
 	// ...including the memory section, built for the agent named if it exists
 	// and for the project's own current task if it doesn't, which is what an
 	// agent made now would be given (D75).
@@ -774,22 +778,23 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text, err := brief.Render(brief.Data{
-		Project:     p.Name,
-		ProjectName: p.DisplayName,
-		Agent:       name,
-		Worktree:    s.manager(nil).WorktreeFor(p, name),
-		Branch:      a.Branch,
-		BaseRef:     repo.CurrentBranch(),
-		EnvFiles:    envFiles,
-		Secrets:     secretNames,
-		Android:     android.IsProject(p.Root),
-		VM:          hostos.InVM(),
-		Host:        hostos.Name(),
-		Notes:       projectNotes,
-		Nesting:     p.Nesting,
-		AgentPRs:    p.AgentPRs,
-		NoRemote:    gitrepo.NoRemote(p.Root),
-		FullSuite:   p.FullTestSuite && s.blockFullSuite(r.Context()),
+		Project:      p.Name,
+		ProjectName:  p.DisplayName,
+		Agent:        name,
+		Worktree:     s.manager(nil).WorktreeFor(p, name),
+		Branch:       a.Branch,
+		BaseRef:      repo.CurrentBranch(),
+		EnvFiles:     envFiles,
+		Secrets:      secretNames,
+		Android:      android.IsProject(p.Root),
+		VM:           hostos.InVM(),
+		Host:         hostos.Name(),
+		Instructions: instructions,
+		Notes:        projectNotes,
+		Nesting:      p.Nesting,
+		AgentPRs:     p.AgentPRs,
+		NoRemote:     gitrepo.NoRemote(p.Root),
+		FullSuite:    p.FullTestSuite && s.blockFullSuite(r.Context()),
 
 		Knowledge:     knowledge,
 		CompactWindow: compactWindow,

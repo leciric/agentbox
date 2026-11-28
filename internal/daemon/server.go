@@ -1068,6 +1068,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	// The project's todo list (todos.go).
 	s.todoRoutes("/v1/projects/{project}", false, h)
 	h("GET /v1/todos/counts", s.todoCounts)
+	h("GET /v1/instructions", s.getInstructions)
+	h("PUT /v1/instructions", s.setInstructions)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
 	// The chat's sessions (leadsessions.go). Every route of the project's
