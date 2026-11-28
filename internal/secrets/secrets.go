@@ -78,7 +78,7 @@ func ValidateName(n string) error {
 // Secret is a stored secret without its value. It is what every list, event
 // and log sees: the name, where it lives, and how old the value is.
 type Secret struct {
-	Project   string // empty for a global secret
+	Project   string // state.GlobalProject for a global secret
 	Agent     string // empty for a project or global secret
 	Name      string
 	UpdatedAt time.Time
@@ -89,7 +89,7 @@ type Secret struct {
 
 // Scope is state.ScopeGlobal, state.ScopeProject or state.ScopeAgent.
 func (s Secret) Scope() string {
-	if s.Project == "" {
+	if s.Project == state.GlobalProject {
 		return state.ScopeGlobal
 	}
 	if s.Agent == "" {
@@ -123,13 +123,14 @@ func (s Store) ready() error {
 }
 
 // Set stores a value under a name, replacing whatever was there. An empty agent
-// is a project secret, and an empty project too a global one. It returns the
-// stored secret, which carries no value.
+// is a project secret; project state.GlobalProject is a global one, and an
+// empty project an AgentBox-wide connector's token. It returns the stored
+// secret, which carries no value.
 func (s Store) Set(ctx context.Context, project, agent, secretName, value string) (Secret, error) {
 	if err := s.ready(); err != nil {
 		return Secret{}, err
 	}
-	if project == "" && agent != "" {
+	if (project == "" || project == state.GlobalProject) && agent != "" {
 		return Secret{}, errors.New("an agent's secret needs its project")
 	}
 	if err := ValidateName(secretName); err != nil {
@@ -217,8 +218,9 @@ func (s Store) Remove(ctx context.Context, project, agent, secretName string) er
 	return s.State.RemoveSecret(ctx, project, agent, secretName)
 }
 
-// List is one scope's secrets, by name: the global ones when project and agent
-// are "", a project's own when agent is "", otherwise that agent's own.
+// List is one scope's secrets, by name: the global ones for project
+// state.GlobalProject, a project's own when agent is "", otherwise that
+// agent's own.
 func (s Store) List(ctx context.Context, project, agent string) ([]Secret, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
@@ -272,10 +274,10 @@ func (s Store) Layers(ctx context.Context, project, agent string) (global, scope
 }
 
 func (s Store) layers(ctx context.Context, project, agent string) (global, scoped, own []state.Secret, err error) {
-	if global, err = s.State.Secrets(ctx, "", ""); err != nil {
+	if global, err = s.State.Secrets(ctx, state.GlobalProject, ""); err != nil {
 		return nil, nil, nil, err
 	}
-	if project == "" {
+	if project == "" || project == state.GlobalProject {
 		return global, nil, nil, nil
 	}
 	if scoped, err = s.State.Secrets(ctx, project, ""); err != nil {
@@ -322,7 +324,7 @@ func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, er
 
 func scopeName(sec state.Secret) string {
 	switch {
-	case sec.Project == "":
+	case sec.Project == state.GlobalProject:
 		return "the global secrets"
 	case sec.Agent == "":
 		return sec.Project
@@ -380,7 +382,7 @@ func (s Store) Resolve(ctx context.Context, project, agent, secretName string) (
 	if !envName.MatchString(secretName) {
 		return "", fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
 	}
-	scopes := [][2]string{{project, agent}, {project, ""}, {"", ""}}
+	scopes := [][2]string{{project, agent}, {project, ""}, {state.GlobalProject, ""}}
 	var err error
 	for i, sc := range scopes {
 		if i > 0 && sc == scopes[i-1] {

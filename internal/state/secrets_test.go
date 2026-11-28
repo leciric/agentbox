@@ -147,3 +147,42 @@ func TestSecretsGoWithTheirOwner(t *testing.T) {
 		t.Errorf("a removed project's secrets are still stored: %+v", all)
 	}
 }
+
+// TestGlobalSecretRows is the global scope: the row with no project and no
+// agent, listed on its own, found by name alongside the rows that override it,
+// untouched when a project goes, and never the lead's to manage.
+func TestGlobalSecretRows(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	for _, sec := range []state.Secret{
+		{Project: state.GlobalProject, Name: "API_KEY", Value: []byte("sealed-global"), UpdatedAt: now, LeadManaged: true},
+		{Name: "API_KEY", Value: []byte("sealed-wide-connector"), UpdatedAt: now},
+		{Project: "pawly", Name: "API_KEY", Value: []byte("sealed-project"), UpdatedAt: now},
+		{Project: "pawly", Agent: "agent-01", Name: "API_KEY", Value: []byte("sealed-agent"), UpdatedAt: now},
+	} {
+		if err := st.SetSecret(ctx, sec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	global, err := st.Secrets(ctx, state.GlobalProject, "")
+	if err != nil || len(global) != 1 || global[0].Scope() != state.ScopeGlobal || string(global[0].Value) != "sealed-global" {
+		t.Fatalf("Secrets(global) = %+v, %v", global, err)
+	}
+	if global[0].LeadManaged {
+		t.Error("a global secret was stored lead-managed")
+	}
+	if err := st.SetSecretLeadManaged(ctx, state.GlobalProject, "API_KEY", true); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("SetSecretLeadManaged(global) = %v; want not found", err)
+	}
+	named, err := st.SecretsNamed(ctx, "API_KEY")
+	if err != nil || len(named) != 4 || named[0].Project != "" || named[1].Scope() != state.ScopeGlobal || named[2].Scope() != state.ScopeProject || named[3].Scope() != state.ScopeAgent {
+		t.Errorf("SecretsNamed() = %+v, %v; want the wide connector's, global, project, agent", named, err)
+	}
+	if err := st.RemoveProjectSecrets(ctx, "pawly"); err != nil {
+		t.Fatal(err)
+	}
+	if named, _ := st.SecretsNamed(ctx, "API_KEY"); len(named) != 2 || named[1].Scope() != state.ScopeGlobal {
+		t.Errorf("removing a project's secrets touched the global one: %+v", named)
+	}
+}

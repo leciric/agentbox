@@ -415,3 +415,47 @@ func TestGlobalSecretPrecedence(t *testing.T) {
 		t.Errorf("a removed global secret is still in the agent:\n%s", file)
 	}
 }
+
+// TestLeadSecretsListGlobalNames: a project's chat sees the global secrets'
+// names too, marked global, marked overridden where the project has its own,
+// and nothing of other projects.
+func TestLeadSecretsListGlobalNames(t *testing.T) {
+	t.Parallel()
+	d, _ := secretsDaemon(t)
+	ctx := context.Background()
+	for _, set := range []struct{ target, name, value string }{
+		{api.GlobalSecrets, "NPM_TOKEN", "npm-global-value"},
+		{api.GlobalSecrets, "OPENAI_API_KEY", "sk-global-value"},
+		{"hello-stack", "OPENAI_API_KEY", "sk-project-value"},
+	} {
+		if _, err := d.client.SetSecret(ctx, set.target, set.name, set.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another project overriding a global must not show up in this one's lists.
+	if err := d.srv.store.SetSecret(ctx, state.Secret{Project: "elsewhere", Name: "NPM_TOKEN", Value: []byte("x"), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	lead := api.NewClient(d.srv.leadSocketPath("hello-stack"))
+	secrets, err := lead.ProjectSecretNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]api.Secret{}
+	for _, s := range secrets {
+		got[s.Scope+" "+s.Name] = s
+	}
+	if len(secrets) != 3 {
+		t.Fatalf("ProjectSecretNames() = %+v; want the project's one and both globals", secrets)
+	}
+	if g, ok := got["global NPM_TOKEN"]; !ok || g.Overridden || len(g.OverriddenBy) != 0 || len(g.Agents) != 1 {
+		t.Errorf("global NPM_TOKEN = %+v; want not overridden here, other projects not named, this project's agent", g)
+	}
+	if g, ok := got["global OPENAI_API_KEY"]; !ok || !g.Overridden {
+		t.Errorf("global OPENAI_API_KEY = %+v; want overridden by the project's own", g)
+	}
+	if body := rawBody(t, d, "GET", "/v1/projects/hello-stack/secrets"); strings.Contains(body, "elsewhere") || strings.Contains(body, "-value") {
+		t.Errorf("a project's list carried another project's name or a value:\n%s", body)
+	}
+}
