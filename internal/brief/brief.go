@@ -91,6 +91,10 @@ type Data struct {
 	// Host names the user's computer when VM is set: "Windows" or "a Mac"
 	// (hostos.Name).
 	Host string
+	// Instructions are the user's global instructions, the same for every
+	// agent and chat of every project (state.GlobalInstructions). Empty when
+	// there are none, and then the brief has no such section.
+	Instructions string
 	// Notes are the project's notes: what every agent of it should know,
 	// written by the user and by the project's lead (package notes). Empty
 	// when the project has none, and then the brief has no such section.
@@ -127,6 +131,7 @@ func groupThousands(n int64) string {
 }
 
 func Render(d Data) (string, error) {
+	d.Instructions = strings.TrimSpace(d.Instructions)
 	d.Notes = strings.TrimSpace(d.Notes)
 	d.Knowledge = fenced(d.Knowledge)
 	return render(tmpl, d)
@@ -225,6 +230,8 @@ type LeadData struct {
 	// IOS is Data's: the project builds an iOS app and the user's computer is
 	// a Mac, whose iOS Simulator its agents drive, though the lead can't.
 	IOS bool
+	// Instructions are Data's: the user's, for every agent and chat.
+	Instructions string
 	// Notes are the project's notes, the same ones its agents are given.
 	Notes string
 	// PRWatch is whether AgentBox watches this project's agents' pull
@@ -253,6 +260,7 @@ type NoteSuggestion struct {
 }
 
 func RenderLead(d LeadData) (string, error) {
+	d.Instructions = strings.TrimSpace(d.Instructions)
 	d.Notes = strings.TrimSpace(d.Notes)
 	d.Recap = fenced(d.Recap)
 	return render(leadTmpl, d)

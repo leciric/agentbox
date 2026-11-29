@@ -202,6 +202,16 @@ export interface NotesRequest {
   text: string;
 }
 
+export interface Instructions {
+  text: string;
+  updatedAt?: string;
+  limit: number;
+}
+
+export interface InstructionsRequest {
+  text: string;
+}
+
 export interface Settings {
   defaultClaudeModel: string;
   defaultAgentContextWindow: string;

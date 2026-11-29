@@ -310,6 +310,23 @@ type SectionProjects struct {
 	Projects []string `json:"projects"`
 }
 
+// Instructions are the user's global instructions: written once, in Settings
+// or with `agentbox instructions set`, and folded into the brief of every
+// agent and every project's chat, in every project, before its notes.
+type Instructions struct {
+	Text string `json:"text"` // markdown; empty when there are none
+	// UpdatedAt is when they were last saved, absent when there are none.
+	UpdatedAt time.Time `json:"updatedAt,omitzero,omitempty"`
+	// Limit is the most characters they may have: they are resent with every
+	// model call, so a longer text is refused.
+	Limit int `json:"limit"`
+}
+
+// InstructionsRequest replaces the global instructions; empty text clears them.
+type InstructionsRequest struct {
+	Text string `json:"text"`
+}
+
 // Notes are a project's notes for its agents: what everyone working on it
 // should know, folded into every agent's brief. The user writes them on the
 // project's Settings tab, under Notes and brief, and the lead adds what it learns.

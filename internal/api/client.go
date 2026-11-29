@@ -1191,6 +1191,19 @@ func (c *Client) Brief(ctx context.Context, project, agent string) (string, erro
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/brief?agent="+url.QueryEscape(agent), nil, &out)
 }
 
+// Instructions returns the user's global instructions for every agent.
+func (c *Client) Instructions(ctx context.Context) (Instructions, error) {
+	var out Instructions
+	return out, c.do(ctx, http.MethodGet, "/v1/instructions", nil, &out)
+}
+
+// SetInstructions replaces the global instructions, empty text clearing them,
+// and rewrites the brief of every agent and chat that already has one.
+func (c *Client) SetInstructions(ctx context.Context, text string) (Instructions, error) {
+	var out Instructions
+	return out, c.do(ctx, http.MethodPut, "/v1/instructions", InstructionsRequest{Text: text}, &out)
+}
+
 // Notes returns a project's notes for its agents.
 func (c *Client) Notes(ctx context.Context, project string) (Notes, error) {
 	var out Notes

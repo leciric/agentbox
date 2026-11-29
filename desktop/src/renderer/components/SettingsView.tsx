@@ -31,6 +31,7 @@ import {
   PartyPopper,
   Pencil,
   RefreshCw,
+  ScrollText,
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
@@ -104,6 +105,7 @@ import { SecretsTab } from "./SecretsTab";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
+import { GlobalInstructions } from "./GlobalInstructions";
 import { appsGroups } from "./AppsSettings";
 import { phoneGroups } from "./PhoneSettings";
 import { shareGroups } from "./ShareSettings";
@@ -1645,6 +1647,30 @@ function InstalledSettings({
       ],
     },
     {
+      id: "instructions",
+      title: t("settings.section.instructions.title"),
+      description: t("settings.section.instructions.description"),
+      scope: "installation",
+      nav: t("settings.nav.ai"),
+      groups: [
+        {
+          id: "instructions",
+          title: t("settings.group.instructions.title"),
+          description: t("settings.group.instructions.description"),
+          cards: true,
+          entries: [
+            {
+              id: "global-instructions",
+              description: t("settings.section.instructions.description"),
+              label: t("settings.section.instructions.title"),
+              keywords: t("settings.entry.instructions.keywords"),
+              render: () => <GlobalInstructions />,
+            },
+          ],
+        },
+      ],
+    },
+    {
       id: "secrets",
       title: t("settings.section.secrets.title"),
       description: t("settings.section.secrets.description"),
@@ -1995,6 +2021,7 @@ const sectionIcons: SectionIcons = {
   models: Sparkles,
   skills: Wand2,
   connectors: Plug,
+  instructions: ScrollText,
   secrets: Lock,
   memory: Brain,
   phone: Smartphone,

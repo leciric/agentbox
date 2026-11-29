@@ -250,6 +250,8 @@ type Server struct {
 	// projects one runs for, true when another change came in meanwhile.
 	briefRewrites sync.WaitGroup
 	briefsAgain   map[string]bool
+	// everyBrief has rewriteEveryBrief's passes run one after another.
+	everyBrief sync.Mutex
 	// mergeFrees tracks the agents a merge through the app frees after it
 	// has answered (mergePullRequest), for the same reason: one may still be
 	// deleting a machine and a worktree.
@@ -1068,6 +1070,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	// The project's todo list (todos.go).
 	s.todoRoutes("/v1/projects/{project}", false, h)
 	h("GET /v1/todos/counts", s.todoCounts)
+	h("GET /v1/instructions", s.getInstructions)
+	h("PUT /v1/instructions", s.setInstructions)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
 	// The chat's sessions (leadsessions.go). Every route of the project's

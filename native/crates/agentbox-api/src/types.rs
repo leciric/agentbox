@@ -366,6 +366,21 @@ pub struct NotesRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Instructions {
+    pub text: String,
+    #[serde(rename = "updatedAt", skip_serializing_if = "is_empty")]
+    pub updated_at: String,
+    pub limit: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InstructionsRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     #[serde(rename = "defaultClaudeModel")]
     pub default_claude_model: String,

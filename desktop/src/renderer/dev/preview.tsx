@@ -794,6 +794,12 @@ if (home) {
     memory('g3', 'Answer in Portuguese', 'Reply in Brazilian Portuguese when I write to you in it.', ''),
   ]);
 }
+// Settings → Instructions: the user's global instructions, a few lines long.
+queryClient.setQueryData(['instructions'], {
+  text: 'Write commit messages in English, in the imperative.\nAsk me before adding a dependency.\nNever push: I review and push from my computer.',
+  updatedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  limit: 4000,
+} satisfies T.Instructions);
 if (params.get('homeAsk') === '1') {
   const { lead, home: homeItems } = homeAskChats();
   // The lead's session most recently active is the one asked: either the
