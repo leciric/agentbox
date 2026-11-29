@@ -366,3 +366,57 @@ func TestCommentOnlyOutsideLiterals(t *testing.T) {
 		t.Errorf("findings %v", got)
 	}
 }
+
+// A skip commented out in a block comment can't run; code after the
+// comment closes still can.
+func TestSkipInBlockComment(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n" +
+		"@@ -1,2 +1,6 @@\n" +
+		" func TestX(t *testing.T) {\n" +
+		"+\t/*\n" +
+		"+\tt.Skip(\"example\")\n" +
+		"+\t*/ t.Skip(\"real\")\n" +
+		"+\tt.Skip(\"also real\")\n" +
+		" }\n"
+	got := Check(diff)
+	if len(got) != 2 {
+		t.Errorf("findings %v, want the two skips that run", got)
+	}
+}
+
+// A snapshot rewritten is checked, whatever its extension.
+func TestTrivialKeepsSnapshots(t *testing.T) {
+	if Trivial([]File{{Path: "web/__snapshots__/output.txt"}}) {
+		t.Error("a rewritten snapshot is trivial")
+	}
+	if Trivial([]File{{Path: "testdata/brief.golden"}}) {
+		t.Error("a rewritten golden file is trivial")
+	}
+	if !Trivial([]File{{Path: "README.txt"}}) {
+		t.Error("a README is not trivial")
+	}
+}
+
+// A suppression named in a single-quoted string is a string; one in a
+// comment after it is still a suppression.
+func TestSingleQuotedStrings(t *testing.T) {
+	quoted := "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n x\n+const label = 'eslint-disable';\n"
+	if got := Check(quoted); len(got) != 0 {
+		t.Errorf("findings %v", got)
+	}
+	real := "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,2 @@\n x\n+const label = 'it\\'s'; // eslint-disable-line\n"
+	if got := kinds(Check(real)); !slices.Equal(got, []string{LintSuppressed + " a.ts"}) {
+		t.Errorf("findings %v, want the comment's suppression", got)
+	}
+}
+
+// A test that quotes a skip or a focus in an interpreted string isn't
+// skipping anything.
+func TestSkipQuotedInAString(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n@@ -1,1 +1,3 @@\n func TestX(t *testing.T) {\n" +
+		"+\tdiff := \"+\\tt.Skip(\\\"later\\\")\\n\" +\n" +
+		"+\t\t\"+test.only('a', () => {});\\n\"\n"
+	if got := Check(diff); len(got) != 0 {
+		t.Errorf("findings %v", got)
+	}
+}

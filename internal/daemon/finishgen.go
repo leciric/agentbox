@@ -44,7 +44,10 @@ type finishOwner struct {
 	// toldWaiting is whether that notice already said the chat was
 	// waiting, which needs no second one.
 	toldWaiting bool
-	waiting     bool
+	// woken is set once the chat was woken late for this finish (lose), so
+	// two overtaken rounds don't both wake it.
+	woken   bool
+	waiting bool
 }
 
 // acceptFinish starts a new generation for ref's finishes and answers it,
@@ -60,7 +63,7 @@ func (s *Server) acceptFinish(ref string) uint64 {
 		s.finishOwners[ref] = o
 	}
 	o.gen++
-	o.told, o.toldWaiting = false, false // what older rounds handed on stays: it is this one's now
+	o.told, o.toldWaiting, o.woken = false, false, false // what older rounds handed on stays: it is this one's now
 	return o.gen
 }
 
@@ -121,7 +124,9 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 		// the agent's next finish is what the chat waits on.
 		s.leadWaits[a.Ref()] = true
 	case o.told:
-		late = !o.toldWaiting
+		// Decided and recorded in this one hold: one late wake at most.
+		late = !o.toldWaiting && !o.woken
+		o.woken = o.woken || late
 	default:
 		o.waiting = true
 	}

@@ -169,12 +169,17 @@ func (s *Server) finishReviewed(ctx context.Context, a state.Agent, ev api.Agent
 	// mustn't take the round a newer finish's send-back left, nor leave
 	// one of its own over it.
 	s.mu.Lock()
-	if o := s.finishOwners[a.Ref()]; o == nil || o.gen != gen {
+	o := s.finishOwners[a.Ref()]
+	if o == nil || o.gen != gen {
 		s.mu.Unlock()
 		s.lose(a, gen, waiting)
 		s.logf("%s: not reviewing a finish it has since overtaken", a.Ref())
 		return
 	}
+	// A wait an overtaken round handed on is this finish's: work the chat
+	// waits for is reviewed before it hears of it. The claim that acts takes
+	// it (claimFinish); this only reads it.
+	waiting = waiting || o.waiting
 	sent := s.reviews[a.Ref()]
 	delete(s.reviews, a.Ref())
 	s.mu.Unlock()
@@ -243,15 +248,9 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 		// It was asked for more while it was reviewed, or finished again:
 		// that is what the chat hears of next. Still waiting, if it was.
 		notActed()
-		switch {
-		case current && round.waiting:
-			s.mu.Lock()
-			s.leadWaits[a.Ref()] = true
-			s.mu.Unlock()
-		case !current:
-			// Overtaken: hand what the chat waited on to the newer finish.
-			s.lose(a, round.gen, round.waiting)
-		}
+		// What the chat waited on goes on, checked against the generation
+		// as it is handed over (lose).
+		s.lose(a, round.gen, round.waiting)
 		return
 	}
 	s.beforeAct("finish-review")

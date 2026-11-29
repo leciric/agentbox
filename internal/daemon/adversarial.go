@@ -133,6 +133,13 @@ func (s *Server) adversarialStart(ctx context.Context, a state.Agent, ev api.Age
 		return false
 	}
 	s.mu.Lock()
+	// Overtaken while the settings were read: the slot may hold a newer
+	// finish's sent-back round, which this one mustn't take or replace.
+	if o := s.finishOwners[a.Ref()]; o == nil || o.gen != gen {
+		s.mu.Unlock()
+		s.lose(a, gen, waiting)
+		return true // handled: an overtaken finish goes no further
+	}
 	defer s.mu.Unlock()
 	sent := s.adversarial[a.Ref()]
 	if !cfg.on {
@@ -171,16 +178,11 @@ func (s *Server) adversarialCurrent(a state.Agent, round *adversarialRound) bool
 	if current && !s.chat.Busy(a) {
 		return true
 	}
-	switch {
-	case current && round.waiting:
-		s.mu.Lock()
-		s.leadWaits[a.Ref()] = true
-		s.mu.Unlock()
-	case !current:
-		// Overtaken: hand what the chat waited on, which this round held
-		// the only copy of, to the newer finish (lose).
-		s.lose(a, round.gen, round.waiting)
-	}
+	// At work again, or overtaken: what the chat waited on goes on, checked
+	// against the generation as it is handed over (lose): to the agent's
+	// next finish while this one is still its latest, to the newer one
+	// otherwise.
+	s.lose(a, round.gen, round.waiting)
 	return false
 }
 

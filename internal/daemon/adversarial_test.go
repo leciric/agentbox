@@ -955,3 +955,94 @@ func TestOvertakenWaitingWakesAfterTheNewerNotice(t *testing.T) {
 		t.Errorf("the finish notice is item %d and the wake %d: want the wake after the notice it points to", finish, wake)
 	}
 }
+
+// An overtaken finish reaching adversarialStart (it read the settings while
+// a newer one was accepted and sent back) leaves the newer finish's
+// sent-back round where it is, and goes no further.
+func TestAdversarialStartOvertakenLeavesTheSlot(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	d, _, a := adversarialDaemon(t, tool, adv, nil, api.AdversarialRouteAgent)
+	old := d.srv.acceptFinish(a.Ref())
+	d.srv.acceptFinish(a.Ref())
+	sentBack := &adversarialRound{waiting: true, round: 1, earlier: []api.AdversarialFinding{{Severity: "high", Summary: "newer's findings"}}}
+	d.srv.mu.Lock()
+	d.srv.adversarial[a.Ref()] = sentBack
+	d.srv.mu.Unlock()
+	if !d.srv.adversarialStart(context.Background(), a, api.AgentEvent{ID: "old", Outcome: api.AgentOutcomeDone}, true, old) {
+		t.Error("an overtaken finish went on to finishReviewed")
+	}
+	d.srv.mu.Lock()
+	got := d.srv.adversarial[a.Ref()]
+	d.srv.mu.Unlock()
+	if got != sentBack {
+		t.Errorf("the slot holds %+v, want the newer finish's sent-back round", got)
+	}
+	if adv.asked() != 0 {
+		t.Errorf("an overtaken finish was reviewed %d times", adv.asked())
+	}
+}
+
+// lose checks the generation as it hands a wait on: while the finish is
+// still the agent's latest, the agent's next finish gets it; once
+// overtaken, the newer finish does.
+func TestLoseChecksTheGeneration(t *testing.T) {
+	s := &Server{finishOwners: map[string]*finishOwner{}, leadWaits: map[string]bool{}}
+	a := state.Agent{Project: "p", Name: "a"}
+	gen := s.acceptFinish(a.Ref())
+	s.lose(a, gen, true) // busy, still the latest
+	if !s.leadWaits[a.Ref()] {
+		t.Error("a wait of the latest finish wasn't kept for the next")
+	}
+	delete(s.leadWaits, a.Ref())
+	s.acceptFinish(a.Ref()) // the agent finished meanwhile
+	s.lose(a, gen, true)
+	if s.leadWaits[a.Ref()] || !s.finishOwners[a.Ref()].waiting {
+		t.Errorf("leadWaits %v, handed %v: want it handed to the newer finish, not left for a future one", s.leadWaits[a.Ref()], s.finishOwners[a.Ref()].waiting)
+	}
+}
+
+// Two overtaken rounds that both carry the chat's wait wake it once.
+func TestLateWakeOnce(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	d, lead, a := adversarialDaemon(t, tool, adv, nil, api.AdversarialRouteLead)
+	old := d.srv.acceptFinish(a.Ref())
+	newer := d.srv.acceptFinish(a.Ref())
+	ok, _, done := d.srv.claimFinish(a.Ref(), newer, false, true, nil) // told, not waiting
+	if !ok {
+		t.Fatal("the newer finish couldn't claim")
+	}
+	done()
+	d.srv.lose(a, old, true)
+	d.srv.lose(a, old, true)
+	waitFor(t, "the lead to be woken", func() bool { return len(leadNoticesWith(t, d, lead, "has finished the work you asked for")) > 0 })
+	time.Sleep(200 * time.Millisecond)
+	if n := len(leadNoticesWith(t, d, lead, "has finished the work you asked for")); n != 1 {
+		t.Errorf("the lead was woken %d times, want once", n)
+	}
+}
+
+// A wait handed on by an overtaken round makes the finish one the chat
+// waits for, which is reviewed before the chat hears of it.
+func TestHandedWaitIsReviewed(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
+	d, lead, a := adversarialDaemon(t, tool, adv, rv, "")
+	old := d.srv.acceptFinish(a.Ref())
+	newer := d.srv.acceptFinish(a.Ref())
+	d.srv.lose(a, old, true) // hands the wait to the newer finish
+	ev := d.srv.record(context.Background(), api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentFinished, Outcome: api.AgentOutcomeDone, Summary: "Done.", At: time.Now()})
+	d.srv.finishReviewed(context.Background(), a, ev, false, nil, newer)
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	if rv.asked() != 1 {
+		t.Errorf("reviewed %d times, want once: the finish carries a handed wait", rv.asked())
+	}
+	if notice := finishNotices(t, d, lead, a.Ref())[0]; !strings.Contains(notice, "Reviewed: pass.") {
+		t.Errorf("the lead was told %q", notice)
+	}
+}

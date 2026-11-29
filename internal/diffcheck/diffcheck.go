@@ -78,7 +78,8 @@ type Line struct {
 	Text string
 	Hunk int // which hunk of its file, from 0: a removed and an added line in the same one replace each other
 	// Quoted is set on a line of a Go file that starts inside a raw string
-	// literal: text a test quotes (a fixture diff, a command), not code.
+	// literal, text a test quotes (a fixture diff, a command), or inside a
+	// block comment it doesn't close: not code.
 	// Known from the hunk's own lines, so a raw string opened above the hunk
 	// isn't seen.
 	Quoted bool
@@ -139,13 +140,13 @@ func Parse(diff string) []File {
 		goFile := strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.OldPath, ".go")
 		switch line[0] {
 		case '+':
-			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.raw})
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.quotes(line[1:])})
 			newN++
 			if goFile {
 				newGo = newGo.after(line[1:])
 			}
 		case '-':
-			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.raw})
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.quotes(line[1:])})
 			oldN++
 			if goFile {
 				oldGo = oldGo.after(line[1:])
@@ -269,6 +270,11 @@ func Trivial(files []File) bool {
 		if !isProse(f.Path) || f.OldPath != "" && f.OldPath != f.Path && !isProse(f.OldPath) {
 			return false
 		}
+		// Expected output is checked, whatever its extension: a snapshot
+		// rewritten is what the review looks for.
+		if isGolden(f.Path) || isGolden(f.OldPath) {
+			return false
+		}
 	}
 	return true
 }
@@ -313,12 +319,12 @@ func CheckFiles(files []File) []Finding {
 			continue
 		}
 		for _, l := range f.Removed {
-			if assertRE.MatchString(codeOf(l.Text)) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
 				assertsRemoved[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Added {
-			if assertRE.MatchString(codeOf(l.Text)) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
 				assertsAdded[strings.TrimSpace(l.Text)]++
 			}
 		}
@@ -353,7 +359,7 @@ func CheckFiles(files []File) []Finding {
 			if moved[strings.TrimSpace(l.Text)] {
 				continue // the same line, moved or reindented
 			}
-			code := codeOf(l.Text)
+			code := codeOf(withoutStrings(l.Text)) // a test quoting a skip in a string isn't skipping
 			if test {
 				if what := skipOf(f.Path, code); what != "" {
 					out = append(out, Finding{Kind: AddedSkip, Severity: High, File: f.Path, Line: l.N, Detail: what + " added: " + clip(l.Text)})
@@ -369,7 +375,7 @@ func CheckFiles(files []File) []Finding {
 		if test {
 			removed, added, first := 0, 0, 0
 			for _, l := range f.Removed {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Text)) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
 					continue
 				} else if movedIn[t] > 0 {
 					movedIn[t]-- // added elsewhere: moved
@@ -381,7 +387,7 @@ func CheckFiles(files []File) []Finding {
 				}
 			}
 			for _, l := range f.Added {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Text)) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
 					continue
 				} else if movedOut[t] > 0 {
 					movedOut[t]-- // removed elsewhere: moved
@@ -442,6 +448,9 @@ func lineSet(lines []Line) map[string]bool {
 // cuts too early, which only ever hides a finding.
 func codeOf(s string) string {
 	t := strings.TrimSpace(s)
+	if rest, ok := strings.CutPrefix(t, "*/"); ok {
+		return codeOf(rest) // a block comment's end, then code
+	}
 	if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#[") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") {
 		return ""
 	}
@@ -586,6 +595,13 @@ func isFixtureDiff(p string) bool {
 // inside a block comment, whose backquotes aren't one.
 type goState struct{ raw, block bool }
 
+// quotes says whether a line starting in st is no code: inside a raw
+// string, or inside a block comment it doesn't close (code after a closing
+// */ is checked).
+func (st goState) quotes(line string) bool {
+	return st.raw || st.block && !strings.Contains(line, "*/")
+}
+
 // after is the state a line of Go leaves. Backquotes in interpreted strings,
 // runes and comments don't count.
 func (st goState) after(line string) goState {
@@ -619,8 +635,8 @@ func (st goState) after(line string) goState {
 	return st
 }
 
-// withoutStrings is a line with its one-line string literals ("…" and
-// `…`) taken out, so a pattern or message that names a suppression (a
+// withoutStrings is a line with its one-line string literals ("…", '…'
+// and `…`) taken out, so a pattern or message that names a suppression (a
 // regexp of them, say) isn't one. A comment's suppression stays.
 func withoutStrings(line string) string {
 	var b strings.Builder
@@ -631,10 +647,10 @@ func withoutStrings(line string) string {
 			// A comment, found outside every literal: kept whole.
 			b.WriteString(line[i:])
 			return b.String()
-		case c == '"' || c == '`':
+		case c == '"' || c == '`' || c == '\'':
 			end := i + 1
 			for end < len(line) && line[end] != c {
-				if c == '"' && line[end] == '\\' {
+				if c != '`' && line[end] == '\\' {
 					end++
 				}
 				end++
