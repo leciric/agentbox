@@ -650,11 +650,23 @@ func templateLiteral(line string, start int) (int, []string) {
 			depth, from := 1, i+2
 			j := from
 			for ; j < len(line) && depth > 0; j++ {
-				switch line[j] {
+				switch c := line[j]; c {
 				case '{':
 					depth++
 				case '}':
 					depth--
+				case '"', '\'', '`':
+					// A string inside the expression: its braces don't count.
+					k := j + 1
+					for ; k < len(line) && line[k] != c; k++ {
+						if line[k] == '\\' {
+							k++
+						}
+					}
+					if k >= len(line) {
+						return -1, nil
+					}
+					j = k
 				}
 			}
 			if depth > 0 {
@@ -690,7 +702,7 @@ func withoutStrings(line string) string {
 			}
 			b.WriteString(`""`)
 			for _, e := range exprs {
-				b.WriteString(" " + e)
+				b.WriteString(" " + withoutStrings(e)) // its own strings are text too
 			}
 			i = end
 		case c == '"' || c == '\'':

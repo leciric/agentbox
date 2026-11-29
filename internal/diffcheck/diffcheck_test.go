@@ -432,4 +432,14 @@ func TestTemplateLiteralExpressions(t *testing.T) {
 	if got := Check(text); len(got) != 0 {
 		t.Errorf("findings %v, for a call in the literal's text", got)
 	}
+	// A brace in a string inside the interpolation doesn't end it.
+	brace := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${\"}\" && test.only('case', () => {})}`;\n"
+	if got := kinds(Check(brace)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after a quoted brace", got)
+	}
+	// A string inside the interpolation is text.
+	quoted := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const doc = `${\"test.only('case')\"}`;\n"
+	if got := Check(quoted); len(got) != 0 {
+		t.Errorf("findings %v, for a call quoted inside the interpolation", got)
+	}
 }
