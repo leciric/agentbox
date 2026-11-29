@@ -6,15 +6,18 @@ import (
 	"time"
 )
 
-// Secret is one secret you handed to a project or to a single agent: a name
-// that becomes an environment variable inside the agent, and a value.
+// Secret is one secret you handed to every agent (global), to a project or to a
+// single agent: a name that becomes an environment variable inside the agent,
+// and a value. A global secret is the row of project GlobalProject and no
+// agent. The row of no project and no agent is not one: it is an
+// AgentBox-wide connector's token (internal/connectors), which no agent gets.
 //
 // Value is the *ciphertext*. This layer never sees a plaintext value: package
 // secrets seals it before it gets here and opens it on its way into an agent,
 // so a copied state.db is a file of sealed blobs (see
 // D52).
 type Secret struct {
-	Project string
+	Project string // GlobalProject for a global secret, which every agent of every project gets
 	Agent   string // empty for a project secret, which every agent of it gets
 	Name    string
 	Value   []byte
@@ -27,16 +30,27 @@ type Secret struct {
 	LeadManaged bool
 }
 
-// Scopes a secret can have.
+// GlobalProject is the project of a global secret. It can't be a project's
+// name, and it isn't "": that is where AgentBox-wide connectors keep their
+// tokens, which must never reach an agent's environment.
+const GlobalProject = "*"
+
+// Scopes a secret can have. When two scopes have a secret of the same name,
+// the narrower one is what the agent gets: agent > project > global.
 const (
+	// ScopeGlobal is a secret every agent of every project gets.
+	ScopeGlobal = "global"
 	// ScopeProject is a secret every agent of the project gets.
 	ScopeProject = "project"
 	// ScopeAgent is a secret one agent gets.
 	ScopeAgent = "agent"
 )
 
-// Scope is ScopeProject or ScopeAgent.
+// Scope is ScopeGlobal, ScopeProject or ScopeAgent.
 func (s Secret) Scope() string {
+	if s.Project == GlobalProject {
+		return ScopeGlobal
+	}
 	if s.Agent == "" {
 		return ScopeProject
 	}
@@ -53,14 +67,14 @@ func (s *Store) SetSecret(ctx context.Context, sec Secret) error {
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO secrets (`+secretColumns+`) VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(project, agent, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix(), sec.Agent == "" && sec.LeadManaged)
+		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix(), sec.Project != "" && sec.Project != GlobalProject && sec.Agent == "" && sec.LeadManaged)
 	return err
 }
 
 // SetSecretLeadManaged marks a project secret as kept by the project's lead,
 // or not. Only a project's own secrets can be: an agent's are the user's.
 func (s *Store) SetSecretLeadManaged(ctx context.Context, project, name string, managed bool) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE secrets SET lead_managed = ? WHERE project = ? AND agent = '' AND name = ?`,
+	res, err := s.db.ExecContext(ctx, `UPDATE secrets SET lead_managed = ? WHERE project = ? AND project NOT IN ('', '*') AND agent = '' AND name = ?`,
 		managed, project, name)
 	if err != nil {
 		return err
@@ -95,6 +109,12 @@ func (s *Store) Secrets(ctx context.Context, project, agent string) ([]Secret, e
 // first. It is what a view of the whole project reads.
 func (s *Store) ProjectSecrets(ctx context.Context, project string) ([]Secret, error) {
 	return s.querySecrets(ctx, `WHERE project = ? ORDER BY agent, name`, project)
+}
+
+// SecretsNamed is every row of one name, in every scope: global first, then
+// by project and agent. It is how a global secret learns who overrides it.
+func (s *Store) SecretsNamed(ctx context.Context, name string) ([]Secret, error) {
+	return s.querySecrets(ctx, `WHERE name = ? ORDER BY project, agent`, name)
 }
 
 func (s *Store) RemoveSecret(ctx context.Context, project, agent, name string) error {

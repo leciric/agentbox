@@ -719,7 +719,8 @@ impl AppView {
         cx.spawn(async move |this, cx| {
             let res = client
                 .get::<Vec<Secret>>(&format!("/v1/projects/{}/secrets", enc(&name)))
-                .await;
+                .await
+                .map(without_global);
             this.update(cx, |this, cx| {
                 this.settings_page
                     .project
@@ -2587,4 +2588,12 @@ impl AppView {
             })
             .into_any_element()
     }
+}
+
+/// without_global drops the global secrets a project's or an agent's list now
+/// carries (scope "global"). This app has no page for them yet, and a row here
+/// would offer a remove that hits the project's or agent's own route, which
+/// deletes that scope's override of the name rather than the global.
+fn without_global(list: Vec<Secret>) -> Vec<Secret> {
+    list.into_iter().filter(|s| s.scope != "global").collect()
 }

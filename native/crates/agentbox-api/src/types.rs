@@ -3004,6 +3004,14 @@ pub struct Secret {
     pub warning: String,
     #[serde(rename = "leadManaged")]
     pub lead_managed: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub overridden: bool,
+    #[serde(
+        rename = "overriddenBy",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub overridden_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
