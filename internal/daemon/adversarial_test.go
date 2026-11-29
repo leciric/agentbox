@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,9 +10,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/chat"
 	"agentbox/internal/diffcheck"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
@@ -20,6 +23,9 @@ import (
 // adversary is an adversarial reviewer that answers from a list, and keeps
 // what it was given.
 type adversary struct {
+	// err and ran, when set, are what every review answers with besides.
+	err     error
+	ran     []string
 	mu      sync.Mutex
 	answers []string // in order; the last one again once they run out
 	models  []string
@@ -38,6 +44,9 @@ func (r *adversary) ask(_ context.Context, _ state.Agent, model string, prompt [
 	answer := r.answers[0]
 	if len(r.answers) > 1 {
 		r.answers = r.answers[1:]
+	}
+	if r.err != nil {
+		return answer, model, r.ran, r.err
 	}
 	return answer, model, []string{"go test ./internal/reminders"}, nil
 }
@@ -468,10 +477,51 @@ func TestWithAdversarial(t *testing.T) {
 	}
 }
 
+// gate is a channel a test opens once; opening it again is a no-op, so a
+// cleanup can open every gate whatever the test got to.
+type gate struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+func newGate() *gate { return &gate{ch: make(chan struct{})} }
+
+func (g *gate) open() { g.once.Do(func() { close(g.ch) }) }
+
+// wait blocks until the gate opens or ctx ends, whichever is first.
+func (g *gate) wait(ctx context.Context) {
+	select {
+	case <-g.ch:
+	case <-ctx.Done():
+	}
+}
+
+// openOnCleanup opens gates when the test ends, before the daemon's own
+// cleanup (registered earlier, so run later) waits for its reviews: a test
+// that fails halfway doesn't hang there.
+func openOnCleanup(t *testing.T, gates ...*gate) {
+	t.Cleanup(func() {
+		for _, g := range gates {
+			g.open()
+		}
+	})
+}
+
+// awaitGate fails the test when ch isn't closed within a deadline, naming
+// what didn't happen, rather than blocking until the package times out.
+func awaitGate(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
 // gatedReviewer is a finish reviewer whose first review waits for release.
 type gatedReviewer struct {
 	reviewer
-	gate chan struct{}
+	gate *gate
 	once sync.Once
 }
 
@@ -480,7 +530,7 @@ func (g *gatedReviewer) ask(ctx context.Context, a state.Agent, model string, pr
 	g.once.Do(func() { first = true })
 	answer, ranOn, err := g.reviewer.ask(ctx, a, model, prompt)
 	if first {
-		<-g.gate
+		g.gate.wait(ctx)
 	}
 	return answer, ranOn, err
 }
@@ -493,15 +543,15 @@ func TestFinishReviewOfOlderFinishDoesNotAct(t *testing.T) {
 	ctx := context.Background()
 	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
 	adv := &adversary{answers: []string{advOK}}
-	advGate := make(chan struct{})
+	advGate := newGate()
 	var advCalls atomic.Int32
 	gatedAdv := func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
 		if advCalls.Add(1) == 2 {
-			<-advGate // the second finish's adversarial review waits
+			advGate.wait(ctx) // the second finish's adversarial review waits
 		}
 		return adv.ask(ctx, a, model, prompt)
 	}
-	rv := &gatedReviewer{reviewer: reviewer{answers: []string{"VERDICT: PASS"}}, gate: make(chan struct{})}
+	rv := &gatedReviewer{reviewer: reviewer{answers: []string{"VERDICT: PASS"}}, gate: newGate()}
 	instances := `[{"name":"ab-hello-stack-agent-01","status":"Running","config":{},"expanded_config":{},` +
 		`"state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.8.8.2"}]}}}}]`
 	d := startTestDaemon(t, t.TempDir(), wakeIncus, testConfig{instances: instances, setup: func(s *Server) {
@@ -510,6 +560,7 @@ func TestFinishReviewOfOlderFinishDoesNotAct(t *testing.T) {
 		s.askAdversarial = gatedAdv
 		s.askReview = rv.ask
 	}})
+	openOnCleanup(t, rv.gate, advGate)
 	repo := d.fixtureRepo(t, "hello-stack")
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
 		t.Fatal(err)
@@ -527,9 +578,9 @@ func TestFinishReviewOfOlderFinishDoesNotAct(t *testing.T) {
 	waitFor(t, "the second finish's adversarial review to start", func() bool { return advCalls.Load() == 2 })
 	// The older finish review ends while the newer finish is under
 	// adversarial review: the window it must not act in.
-	close(rv.gate)
+	rv.gate.open()
 	waitFor(t, "the older finish review recorded", func() bool { return len(reviewsOf(t, d, a.Project)) == 1 })
-	close(advGate)
+	advGate.open()
 	waitFor(t, "both reviews recorded", func() bool { return len(reviewsOf(t, d, a.Project)) == 2 })
 	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
 	notices := finishNotices(t, d, lead, a.Ref())
@@ -548,16 +599,18 @@ func TestFinishReviewOfOlderFinishDoesNotAct(t *testing.T) {
 }
 
 // holdOnce is a beforeReviewAct hook that holds the first review of kind
-// at its claim until released, and says when one is held there.
+// at its claim until released, and says when one is held there. A hook has
+// no context, so it gives up after a minute rather than hold a failed
+// test's cleanup forever.
 type holdOnce struct {
 	kind    string
 	held    chan struct{}
-	release chan struct{}
+	release *gate
 	once    sync.Once
 }
 
 func newHoldOnce(kind string) *holdOnce {
-	return &holdOnce{kind: kind, held: make(chan struct{}), release: make(chan struct{})}
+	return &holdOnce{kind: kind, held: make(chan struct{}), release: newGate()}
 }
 
 func (h *holdOnce) hook(kind string) {
@@ -568,7 +621,10 @@ func (h *holdOnce) hook(kind string) {
 	h.once.Do(func() { first = true })
 	if first {
 		close(h.held)
-		<-h.release
+		select {
+		case <-h.release.ch:
+		case <-time.After(time.Minute):
+		}
 	}
 }
 
@@ -576,6 +632,11 @@ func (h *holdOnce) hook(kind string) {
 // the adversarial review on with route, and hook between each review's
 // checks and its claim.
 func claimDaemon(t *testing.T, tool *sayTool, adv func(context.Context, state.Agent, string, []acp.ContentBlock) (string, string, []string, error), rv *reviewer, route string, hook func(string)) (testDaemon, state.Agent, state.Agent) {
+	t.Helper()
+	return claimDaemonWith(t, tool, adv, rv, route, func(s *Server) { s.beforeReviewAct = hook })
+}
+
+func claimDaemonWith(t *testing.T, tool *sayTool, adv func(context.Context, state.Agent, string, []acp.ContentBlock) (string, string, []string, error), rv *reviewer, route string, hooks func(*Server)) (testDaemon, state.Agent, state.Agent) {
 	t.Helper()
 	ctx := context.Background()
 	instances := `[{"name":"ab-hello-stack-agent-01","status":"Running","config":{},"expanded_config":{},` +
@@ -587,7 +648,7 @@ func claimDaemon(t *testing.T, tool *sayTool, adv func(context.Context, state.Ag
 		if rv != nil {
 			s.askReview = rv.ask
 		}
-		s.beforeReviewAct = hook
+		hooks(s)
 	}})
 	repo := d.fixtureRepo(t, "hello-stack")
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
@@ -611,24 +672,25 @@ func TestFinishReviewPastItsChecksLosesToNewerFinish(t *testing.T) {
 	t.Parallel()
 	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
 	adv := &adversary{answers: []string{advOK}}
-	advGate := make(chan struct{})
+	advGate := newGate()
 	var advCalls atomic.Int32
 	gatedAdv := func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
 		if advCalls.Add(1) == 2 {
-			<-advGate // the newer finish's adversarial review, under way
+			advGate.wait(ctx) // the newer finish's adversarial review, under way
 		}
 		return adv.ask(ctx, a, model, prompt)
 	}
 	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
 	hold := newHoldOnce("finish-review")
 	d, lead, a := claimDaemon(t, tool, gatedAdv, rv, api.AdversarialRouteLead, hold.hook)
+	openOnCleanup(t, hold.release, advGate)
 	finishWork(t, d, a, true)
-	<-hold.held // the older finish review, past its checks
+	awaitGate(t, hold.held, "the older finish review to pass its checks")
 	finishWork(t, d, a, true)
 	waitFor(t, "the newer finish's adversarial review to start", func() bool { return advCalls.Load() == 2 })
-	close(hold.release)
+	hold.release.open()
 	waitFor(t, "the older finish review recorded", func() bool { return len(reviewsOf(t, d, a.Project)) == 1 })
-	close(advGate)
+	advGate.open()
 	waitFor(t, "the newer finish reviewed", func() bool { return len(reviewsOf(t, d, a.Project)) == 2 })
 	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
 	notices := finishNotices(t, d, lead, a.Ref())
@@ -650,11 +712,12 @@ func TestAdversarialSendBackLosesToNewerFinish(t *testing.T) {
 	adv := &adversary{answers: []string{advFail, advOK}}
 	hold := newHoldOnce("adversarial")
 	d, lead, a := claimDaemon(t, tool, adv.ask, nil, api.AdversarialRouteAgent, hold.hook)
+	openOnCleanup(t, hold.release)
 	finishWork(t, d, a, true)
-	<-hold.held // the older review, its round taken, before its send-back
+	awaitGate(t, hold.held, "the older review to take its round")
 	finishWork(t, d, a, true)
 	waitFor(t, "the lead to be told of the newer finish", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
-	close(hold.release)
+	hold.release.open()
 	waitFor(t, "the older review recorded", func() bool { return len(adversarialOf(t, d, a.Project)) == 2 })
 	if n := tool.got("adversarial review of your branch"); n != 0 {
 		t.Errorf("the agent was sent stale findings %d times", n)
@@ -692,4 +755,159 @@ func TestAdversarialMasksSecrets(t *testing.T) {
 	if notice := finishNotices(t, d, lead, a.Ref())[0]; strings.Contains(notice, token) {
 		t.Errorf("the lead was told the token: %q", notice)
 	}
+}
+
+// A round of an overtaken finish hands what the chat was waiting on to the
+// newer finish, whose claim picks it up once; a claim for the overtaken one
+// fails.
+func TestClaimFinishHandsWaitingOn(t *testing.T) {
+	s := &Server{finishOwners: map[string]*finishOwner{}, leadWaits: map[string]bool{}}
+	a := state.Agent{Project: "p", Name: "a"}
+	old := s.acceptFinish(a.Ref())
+	newer := s.acceptFinish(a.Ref())
+	if ok, _, _ := s.claimFinish(a.Ref(), old, true, false, func(bool) { t.Error("set ran for an overtaken finish") }); ok {
+		t.Error("an overtaken finish was claimed")
+	}
+	s.lose(a, old, true)
+	ok, waiting, done := s.claimFinish(a.Ref(), newer, false, true, nil)
+	if !ok || !waiting {
+		t.Errorf("the newer claim = %v, waiting %v; want it, waiting", ok, waiting)
+	}
+	done()
+	if _, waiting, done := s.claimFinish(a.Ref(), newer, false, false, nil); waiting {
+		t.Error("the handed waiting was picked up twice")
+	} else {
+		done()
+	}
+}
+
+// The reviewer runs only where its command policy holds: Claude Code always
+// (its review session asks), other tools unless the agent is autonomous,
+// whose tool runs commands without asking.
+func TestPolicyCantHold(t *testing.T) {
+	for _, tc := range []struct {
+		ai         string
+		autonomous bool
+		holds      bool
+	}{
+		{"claude", true, true}, {"claude", false, true},
+		{"opencode", false, true}, {"opencode", true, false},
+		{"codex", true, false}, {"gemini", false, true},
+	} {
+		if why := policyCantHold(state.Agent{AI: tc.ai, Autonomous: tc.autonomous}); (why == "") != tc.holds {
+			t.Errorf("policyCantHold(%s, autonomous %v) = %q", tc.ai, tc.autonomous, why)
+		}
+	}
+}
+
+// What the diff check quotes, and an error the reviewer's tool returns, are
+// kept with secrets masked; a reviewer that ran a command outside its
+// policy is a review that couldn't run, its findings dropped.
+func TestAdversarialMasksChecksAndErrors(t *testing.T) {
+	t.Parallel()
+	token := "ghp_" + strings.Repeat("Z9y8X7w6", 5)
+	tool := &sayTool{replies: []string{"Added the reminders page."}}
+	adv := &adversary{answers: []string{advFail}, ran: []string{"rm -rf internal (completed)"},
+		err: fmt.Errorf("adapter said GH_TOKEN=%s: %w", token, chat.ErrAsideOutsidePolicy)}
+	d, lead, a := adversarialDaemon(t, tool, adv, nil, api.AdversarialRouteLead)
+	commitFiles(t, a.Worktree, map[string]string{"config.go": "package x\n\nconst key = \"" + token + "\" //nolint:gosec\n"})
+	finishWork(t, d, a, true)
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	reviews := adversarialOf(t, d, a.Project)
+	if len(reviews) != 1 || reviews[0].Verdict != api.AdversarialError || len(reviews[0].Findings) != 0 {
+		t.Fatalf("reviews = %+v, want one that couldn't run, with no findings", reviews)
+	}
+	r := reviews[0]
+	if strings.Contains(r.Note, token) || !strings.Contains(r.Note, "without asking") {
+		t.Errorf("note = %q, want the reason, with the token masked", r.Note)
+	}
+	if !slices.ContainsFunc(r.Checks, func(c api.AdversarialFinding) bool { return c.Kind == diffcheck.LintSuppressed }) {
+		t.Errorf("checks = %+v, want the //nolint line flagged", r.Checks)
+	}
+	for _, c := range r.Checks {
+		if strings.Contains(c.Summary, token) {
+			t.Errorf("a check quotes the token: %q", c.Summary)
+		}
+	}
+	if notice := finishNotices(t, d, lead, a.Ref())[0]; strings.Contains(notice, token) {
+		t.Errorf("the lead was told the token: %q", notice)
+	}
+}
+
+// A review that has claimed its finish acts before a newer finish is
+// accepted: the newer one waits for the action, so the lead hears of the
+// older finish, then of the newer, never the other way round.
+func TestNewerFinishWaitsForAClaimedAction(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
+	adv := &adversary{answers: []string{advOK}}
+	var advCalls atomic.Int32
+	counted := func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
+		advCalls.Add(1)
+		return adv.ask(ctx, a, model, prompt)
+	}
+	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
+	held := newHoldOnce("finish-review")
+	d, lead, a := claimDaemonAfter(t, tool, counted, rv, api.AdversarialRouteLead, held.hook)
+	openOnCleanup(t, held.release)
+	finishWork(t, d, a, true)
+	awaitGate(t, held.held, "the older finish review to claim its finish")
+	finishWork(t, d, a, true)
+	waitFor(t, "the agent's second turn to end", func() bool { return d.srv.chat.LastMessage(a) == "Second pass at the page." })
+	time.Sleep(300 * time.Millisecond) // time the newer finish would need to start its review
+	if n := advCalls.Load(); n != 1 {
+		t.Errorf("%d adversarial reviews while the older finish's action was held, want 1: the newer finish was accepted mid-action", n)
+	}
+	held.release.open()
+	waitFor(t, "the lead to be told of both", func() bool { return len(finishNotices(t, d, lead, a.Ref())) == 2 })
+	notices := finishNotices(t, d, lead, a.Ref())
+	// The older notice's summary depends on the scripted tool's timing; the
+	// newer one's is what tells them apart.
+	if strings.Contains(notices[0], "Second pass") || !strings.Contains(notices[1], "Second pass") {
+		t.Errorf("the lead was told %q, want the older finish first", notices)
+	}
+}
+
+// A newer finish from the agent's own chat (the lead asked for nothing new)
+// tells the lead without waking it; the older review, overtaken, hands its
+// waiting on too late to ride that notice, so the lead is woken on its own.
+func TestOvertakenWaitingWakesTheLead(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
+	adv := &adversary{answers: []string{advOK}}
+	hold := newHoldOnce("adversarial")
+	d, lead, a := claimDaemon(t, tool, adv.ask, nil, api.AdversarialRouteLead, hold.hook)
+	openOnCleanup(t, hold.release)
+	finishWork(t, d, a, true)
+	awaitGate(t, hold.held, "the older review to take its round")
+	finishWork(t, d, a, false) // driven from the agent's own chat
+	waitFor(t, "the lead to be told of the newer finish", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	hold.release.open()
+	waitFor(t, "the lead to be woken", func() bool { return len(leadNoticesWith(t, d, lead, "has finished the work you asked for")) == 1 })
+	if notices := finishNotices(t, d, lead, a.Ref()); len(notices) != 1 || !strings.Contains(notices[0], "Second pass") {
+		t.Errorf("finish notices %q, want one, of the newer finish", notices)
+	}
+}
+
+// leadNoticesWith is the notices in the lead's chat that say text.
+func leadNoticesWith(t *testing.T, d testDaemon, lead state.Agent, text string) []string {
+	t.Helper()
+	th, err := d.srv.chat.Thread(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, it := range th.Items {
+		if it.Kind == "notice" && strings.Contains(it.Text, text) {
+			out = append(out, it.Text)
+		}
+	}
+	return out
+}
+
+// claimDaemonAfter is claimDaemon with hook between each review's claim and
+// its action instead.
+func claimDaemonAfter(t *testing.T, tool *sayTool, adv func(context.Context, state.Agent, string, []acp.ContentBlock) (string, string, []string, error), rv *reviewer, route string, hook func(string)) (testDaemon, state.Agent, state.Agent) {
+	t.Helper()
+	return claimDaemonWith(t, tool, adv, rv, route, func(s *Server) { s.afterReviewClaim = hook })
 }

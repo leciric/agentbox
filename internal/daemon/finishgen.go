@@ -1,5 +1,14 @@
 package daemon
 
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"agentbox/internal/chat"
+	"agentbox/internal/state"
+)
+
 // Which of an agent's finishes the reviews may still act for.
 //
 // A finish goes through the adversarial review (adversarial.go), then the
@@ -12,22 +21,37 @@ package daemon
 //
 // So each accepted finish gets the next generation number for its agent
 // (acceptFinish), every round carries the generation of the finish it is
-// about, and acting starts with claimFinish: under s.mu, it answers whether
-// that generation is still the agent's latest, and makes the state change
-// that goes with acting (a round for the send-back) in the same hold. A
-// round that loses hands what the chat was waiting on to the current one,
-// whose next claim picks it up, so a lead's request isn't forgotten because
-// its answer was overtaken.
+// about, and acting goes through claimFinish: it takes the agent's action
+// lock, checks under s.mu that the generation is still the latest, makes the
+// state change that goes with acting (a round for the send-back) in the same
+// hold, and keeps the action lock until the caller has acted. Accepting a
+// finish takes the same lock, so a newer finish can't slip in between a
+// claim and its action: it waits for the action, then overtakes.
+//
+// A round that loses (lose) hands what the chat was waiting on to the
+// latest finish, whose next claim picks it up, so a lead's request isn't
+// forgotten because its answer was overtaken. When the latest finish has
+// already told the chat, the hand-over would come too late to ride its
+// notice, so the chat is told on its own that the agent finished the work
+// it asked for.
 
-// finishOwner is an agent's latest finish generation, and the chat's
-// waiting that rounds of older finishes handed to it.
+// finishOwner is an agent's latest finish generation, whether the chat has
+// been told of it, and the chat's waiting that rounds of older finishes
+// handed to it.
 type finishOwner struct {
-	gen     uint64
-	waiting bool
+	gen  uint64
+	told bool
+	// toldWaiting is whether that notice already said the chat was
+	// waiting, which needs no second one.
+	toldWaiting bool
+	waiting     bool
 }
 
-// acceptFinish starts a new generation for a's finishes and answers it.
+// acceptFinish starts a new generation for ref's finishes and answers it,
+// after any action a review is taking for an older one.
 func (s *Server) acceptFinish(ref string) uint64 {
+	unlock := s.finishActs.lock(ref)
+	defer unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o := s.finishOwners[ref]
@@ -36,6 +60,7 @@ func (s *Server) acceptFinish(ref string) uint64 {
 		s.finishOwners[ref] = o
 	}
 	o.gen++
+	o.told, o.toldWaiting = false, false // what older rounds handed on stays: it is this one's now
 	return o.gen
 }
 
@@ -50,25 +75,62 @@ func (s *Server) finishIsCurrent(ref string, gen uint64) bool {
 
 // claimFinish is the check before acting for a finish of generation gen.
 // When it is still the latest, it takes the waiting handed over by older
-// rounds, runs set (if any) with the waiting to act on, all under s.mu, and
-// answers true with that waiting. When it isn't, it hands waiting to the
-// latest and answers false: the caller must not act.
-func (s *Server) claimFinish(ref string, gen uint64, waiting bool, set func(waiting bool)) (bool, bool) {
+// rounds, runs set (if any) with the waiting to act on under s.mu, marks the
+// chat told when tells is set, and answers true with that waiting and done,
+// which the caller must call once it has acted: until then no newer finish
+// is accepted. When it isn't, it answers false and a nil done: the caller
+// must not act, and hands its waiting on with lose.
+func (s *Server) claimFinish(ref string, gen uint64, waiting, tells bool, set func(waiting bool)) (ok, acting bool, done func()) {
+	unlock := s.finishActs.lock(ref)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	o := s.finishOwners[ref]
 	if o == nil || o.gen != gen {
-		if o != nil && waiting {
-			o.waiting = true
-		}
-		return false, waiting
+		s.mu.Unlock()
+		unlock()
+		return false, waiting, nil
 	}
 	waiting = waiting || o.waiting
 	o.waiting = false
+	if tells {
+		o.told, o.toldWaiting = true, waiting
+	}
 	if set != nil {
 		set(waiting)
 	}
-	return true, waiting
+	s.mu.Unlock()
+	return true, waiting, unlock
+}
+
+// lose is a round of an overtaken finish (generation gen) giving up: what
+// the chat was waiting on goes to the latest finish, or, when that one has
+// told the chat already, to the chat on its own.
+func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
+	if !waiting {
+		return
+	}
+	s.mu.Lock()
+	o := s.finishOwners[a.Ref()]
+	late := false
+	switch {
+	case o == nil || o.gen == gen:
+		// Not overtaken after all (the caller lost for another reason):
+		// the agent's next finish is what the chat waits on.
+		s.leadWaits[a.Ref()] = true
+	case o.told:
+		late = !o.toldWaiting
+	default:
+		o.waiting = true
+	}
+	s.mu.Unlock()
+	if !late {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.background(), time.Minute)
+	defer cancel()
+	notice := fmt.Sprintf("%s (%s) has finished the work you asked for: its latest finish notice is the answer. "+
+		"(A review of an earlier finish was still running when that notice came, so it didn't say you were waiting on it.)",
+		a.Name, titleOrNone(a.Title))
+	s.tellOwnerOf(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)})
 }
 
 // beforeAct is a test's hook between a review's checks and its claim; nil
@@ -76,5 +138,13 @@ func (s *Server) claimFinish(ref string, gen uint64, waiting bool, set func(wait
 func (s *Server) beforeAct(kind string) {
 	if s.beforeReviewAct != nil {
 		s.beforeReviewAct(kind)
+	}
+}
+
+// afterClaim is a test's hook between a review's claim and its action; nil
+// in a real daemon.
+func (s *Server) afterClaim(kind string) {
+	if s.afterReviewClaim != nil {
+		s.afterReviewClaim(kind)
 	}
 }

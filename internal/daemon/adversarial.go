@@ -99,6 +99,21 @@ func (s *Server) adversarialSettings(ctx context.Context) (adversarialConfig, er
 	return adversarialConfig{on: on, route: route, model: model}, nil
 }
 
+// policyCantHold says why the reviewer can't be held to its command policy
+// on a's machine, or "" when it can. The policy is applied to the permission
+// requests the session sends (chat.AskAsideAllowing). Claude Code's reviewer
+// session always asks: an agent's autonomy is a level its chat picks for its
+// own session, which the review's session never does. Any other tool asks
+// unless the agent is autonomous, whose tool is configured to run anything
+// without asking (OpenCode's "permission": "allow", for one). Such a review
+// stops at the deterministic check rather than running unchecked.
+func policyCantHold(a state.Agent) string {
+	if a.AI == "claude" || !a.Autonomous {
+		return ""
+	}
+	return fmt.Sprintf("an autonomous %s agent's tool runs commands without asking, so the reviewer couldn't be held to running only tests: only the diff check ran", cmp.Or(chat.ToolNames[a.AI], a.AI))
+}
+
 // adversarialModel is the model a's review runs on: the setting's, else the
 // finish review's for its tool, else "" for whatever the tool chooses.
 func adversarialModel(a state.Agent, setting string) string {
@@ -156,10 +171,15 @@ func (s *Server) adversarialCurrent(a state.Agent, round *adversarialRound) bool
 	if current && !s.chat.Busy(a) {
 		return true
 	}
-	if current && round.waiting {
+	switch {
+	case current && round.waiting:
 		s.mu.Lock()
 		s.leadWaits[a.Ref()] = true
 		s.mu.Unlock()
+	case !current:
+		// Overtaken: hand what the chat waited on, which this round held
+		// the only copy of, to the newer finish (lose).
+		s.lose(a, round.gen, round.waiting)
 	}
 	return false
 }
@@ -199,7 +219,7 @@ func (s *Server) runAdversarial(a state.Agent, ev api.AgentEvent, round *adversa
 		// once since the lead last asked.
 		var next *adversarialRound
 		spent := false
-		ok, claimed := s.claimFinish(a.Ref(), round.gen, waiting, func(waiting bool) {
+		ok, claimed, done := s.claimFinish(a.Ref(), round.gen, waiting, false, func(waiting bool) {
 			spent = s.adversarialSent[a.Ref()]
 			if waiting && !spent {
 				next = &adversarialRound{waiting: true, round: 1, earlier: review.Findings}
@@ -208,9 +228,14 @@ func (s *Server) runAdversarial(a state.Agent, ev api.AgentEvent, round *adversa
 		})
 		if !ok {
 			notActed()
+			s.lose(a, round.gen, waiting)
 			return
 		}
 		waiting = claimed
+		// The claim holds until the agent is told: no newer finish is
+		// accepted in between. It is let go before finishReviewed, which
+		// claims again for its own action.
+		s.afterClaim("adversarial")
 		switch {
 		case next != nil:
 			s.setOutcome(a, "", "")
@@ -219,6 +244,7 @@ func (s *Server) runAdversarial(a state.Agent, ev api.AgentEvent, round *adversa
 				s.mu.Lock()
 				s.adversarialSent[a.Ref()] = true
 				s.mu.Unlock()
+				done()
 				review.SentBack = true
 				s.recordAdversarial(act, a, review)
 				s.logf("%s: its adversarial review failed it; sent back with %d finding(s)", a.Ref(), len(review.Findings))
@@ -242,6 +268,7 @@ func (s *Server) runAdversarial(a state.Agent, ev api.AgentEvent, round *adversa
 				review.Note = "put in the agent's chat without starting a turn: the lead hadn't asked for this work"
 			}
 		}
+		done()
 	}
 	s.finishReviewed(act, a, ev, waiting, s.recordAdversarial(act, a, review), round.gen)
 }
@@ -274,9 +301,14 @@ func (s *Server) adversarialReview(ctx context.Context, a state.Agent, ev api.Ag
 	}
 	checks := diffcheck.CheckFiles(files)
 	for _, c := range checks {
-		review.Checks = append(review.Checks, api.AdversarialFinding{Severity: c.Severity, Kind: c.Kind, File: c.File, Line: c.Line, Summary: c.Detail})
+		// A finding quotes the changed line, which may hold a token.
+		review.Checks = append(review.Checks, api.AdversarialFinding{Severity: c.Severity, Kind: c.Kind, File: redact.Secrets(c.File), Line: c.Line, Summary: redact.Secrets(c.Detail)})
 	}
 	model := adversarialModel(a, round.model)
+	if why := policyCantHold(a); why != "" {
+		review.Verdict, review.Note = api.AdversarialError, why
+		return review, ""
+	}
 	prompt := s.adversarialPrompt(ctx, a, ev, base, diff, files, review)
 	answer, ranOn, ran, err := s.askAdversarial(ctx, a, model, prompt)
 	// What it read may have been a secret (a .env, a token in a log): none
@@ -287,8 +319,13 @@ func (s *Server) adversarialReview(ctx context.Context, a state.Agent, ev api.Ag
 	}
 	review.Model, review.Ran = cmp.Or(ranOn, model), ran
 	if err != nil {
-		s.logf("%s: its adversarial review: %v", a.Ref(), err)
-		review.Verdict, review.Note = api.AdversarialError, headWords(err.Error(), 200)
+		// An adapter that exits early puts its stderr in the error.
+		said := redact.Secrets(err.Error())
+		s.logf("%s: its adversarial review: %s", a.Ref(), said)
+		review.Verdict, review.Note = api.AdversarialError, headWords(said, 200)
+		if errors.Is(err, chat.ErrAsideOutsidePolicy) {
+			review.Findings = nil // whatever it concluded, it didn't keep to its policy
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			review.Note = fmt.Sprintf("it took longer than %s", adversarialTimeout)
 		}
@@ -557,9 +594,10 @@ func (s *Server) adversarialPrompt(ctx context.Context, a state.Agent, ev api.Ag
 		dirty = "\n\nIt also has uncommitted changes, which aren't part of this diff."
 	}
 	section(fmt.Sprintf("Its commits: %d over its base, touching", review.Commits), touched.String()+dirty)
-	// The base is the merge base of HEAD with the branch it was made from,
-	// so this two-dot diff is the same as <base branch>...HEAD.
-	title := fmt.Sprintf("Its diff, from `git diff %s HEAD` (%s is the merge base with the branch it was made from)", base, base)
+	// The base is the commit its work is measured from (gitrepo.DiffBase):
+	// the merge base with the branch it was made from, or the commit it
+	// started at when there is none or that is newer.
+	title := fmt.Sprintf("Its diff, from `git diff %s HEAD` (%s is the commit its work is measured from: where it branched off its base branch, or the commit it started at)", base, base)
 	if len(diff) > maxReviewDiff {
 		section(title, "```diff\n"+headBytes(diff, maxReviewDiff)+"\n```\n\n(The diff is cut here: read the files themselves for the rest.)")
 	} else {

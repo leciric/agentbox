@@ -90,7 +90,7 @@ func Parse(diff string) []File {
 	var f *File
 	oldN, newN, hunk := 0, 0, -1
 	inHunk := false
-	oldRaw, newRaw := false, false // inside a Go raw string, on each side
+	var oldGo, newGo goState // inside a Go raw string or block comment, on each side
 	for raw := range strings.SplitSeq(diff, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.HasPrefix(line, "diff --git ") {
@@ -117,11 +117,11 @@ func Parse(diff string) []File {
 			case strings.HasPrefix(line, "Binary files "), line == "GIT binary patch":
 				f.Binary = true
 			case strings.HasPrefix(line, "--- "):
-				if p := unquote(strings.TrimPrefix(line, "--- ")); p != "/dev/null" {
+				if p := headerPath(strings.TrimPrefix(line, "--- ")); p != "/dev/null" {
 					f.OldPath = strings.TrimPrefix(p, "a/")
 				}
 			case strings.HasPrefix(line, "+++ "):
-				if p := unquote(strings.TrimPrefix(line, "+++ ")); p != "/dev/null" {
+				if p := headerPath(strings.TrimPrefix(line, "+++ ")); p != "/dev/null" {
 					f.Path = strings.TrimPrefix(p, "b/")
 				}
 			}
@@ -130,7 +130,7 @@ func Parse(diff string) []File {
 			oldN, newN = hunkStart(line)
 			inHunk = true
 			hunk++
-			oldRaw, newRaw = false, false
+			oldGo, newGo = goState{}, goState{}
 			continue
 		}
 		if !inHunk || line == "" {
@@ -139,22 +139,22 @@ func Parse(diff string) []File {
 		goFile := strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.OldPath, ".go")
 		switch line[0] {
 		case '+':
-			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newRaw})
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.raw})
 			newN++
 			if goFile {
-				newRaw = rawAfter(line[1:], newRaw)
+				newGo = newGo.after(line[1:])
 			}
 		case '-':
-			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldRaw})
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.raw})
 			oldN++
 			if goFile {
-				oldRaw = rawAfter(line[1:], oldRaw)
+				oldGo = oldGo.after(line[1:])
 			}
 		case ' ':
 			oldN++
 			newN++
 			if goFile {
-				oldRaw, newRaw = rawAfter(line[1:], oldRaw), rawAfter(line[1:], newRaw)
+				oldGo, newGo = oldGo.after(line[1:]), newGo.after(line[1:])
 			}
 		}
 	}
@@ -197,6 +197,18 @@ func closingQuote(s string) int {
 		}
 	}
 	return -1
+}
+
+// headerPath is the path of a ---/+++ line: git ends one with a tab when
+// the path has a space, which isn't part of it, and quotes unusual ones.
+func headerPath(p string) string {
+	if strings.HasPrefix(p, `"`) {
+		return unquote(strings.TrimRight(p, "\t"))
+	}
+	if i := strings.IndexByte(p, '\t'); i >= 0 {
+		p = p[:i]
+	}
+	return p
 }
 
 // unquote decodes a path git quoted (C-style, with octal escapes for bytes
@@ -252,13 +264,14 @@ func isGolden(p string) bool {
 // check against tests: none at all, or prose only.
 func Trivial(files []File) bool {
 	for _, f := range files {
-		if !isProse(f.Path) {
+		// A rename is prose only when both names are: checks_test.go
+		// renamed checks.md takes a test away.
+		if !isProse(f.Path) || f.OldPath != "" && f.OldPath != f.Path && !isProse(f.OldPath) {
 			return false
 		}
 	}
 	return true
 }
-
 func isProse(p string) bool {
 	lower := strings.ToLower(p)
 	base := path.Base(lower)
@@ -569,34 +582,41 @@ func isFixtureDiff(p string) bool {
 	return (ext == ".diff" || ext == ".patch") && (strings.HasPrefix(p, "testdata/") || strings.Contains(p, "/testdata/"))
 }
 
-// rawAfter says whether a line of Go leaves a raw string open, given
-// whether it started inside one. Backquotes in interpreted strings, runes
-// and // comments don't count.
-func rawAfter(line string, in bool) bool {
+// goState is where a line of Go starts: inside a raw string literal, or
+// inside a block comment, whose backquotes aren't one.
+type goState struct{ raw, block bool }
+
+// after is the state a line of Go leaves. Backquotes in interpreted strings,
+// runes and comments don't count.
+func (st goState) after(line string) goState {
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if in {
+		switch {
+		case st.raw:
 			if c == '`' {
-				in = false
+				st.raw = false
 			}
-			continue
-		}
-		switch c {
-		case '`':
-			in = true
-		case '"', '\'':
+		case st.block:
+			if c == '*' && i+1 < len(line) && line[i+1] == '/' {
+				st.block = false
+				i++
+			}
+		case c == '`':
+			st.raw = true
+		case c == '"' || c == '\'':
 			for i++; i < len(line) && line[i] != c; i++ {
 				if line[i] == '\\' {
 					i++
 				}
 			}
-		case '/':
-			if i+1 < len(line) && line[i+1] == '/' {
-				return false
-			}
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			return st
+		case c == '/' && i+1 < len(line) && line[i+1] == '*':
+			st.block = true
+			i++
 		}
 	}
-	return in
+	return st
 }
 
 // withoutStrings is a line with its one-line string literals ("…" and
@@ -606,27 +626,28 @@ func withoutStrings(line string) string {
 	var b strings.Builder
 	for i := 0; i < len(line); i++ {
 		c := line[i]
-		if c != '"' && c != '`' {
-			b.WriteByte(c)
-			continue
-		}
-		if c == '"' && i > 0 && strings.Contains(line[:i], "//") {
-			b.WriteString(line[i:]) // inside a comment already
-			break
-		}
-		end := i + 1
-		for end < len(line) && line[end] != c {
-			if c == '"' && line[end] == '\\' {
+		switch {
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			// A comment, found outside every literal: kept whole.
+			b.WriteString(line[i:])
+			return b.String()
+		case c == '"' || c == '`':
+			end := i + 1
+			for end < len(line) && line[end] != c {
+				if c == '"' && line[end] == '\\' {
+					end++
+				}
 				end++
 			}
-			end++
+			if end >= len(line) {
+				b.WriteString(line[i:]) // unclosed: leave it
+				return b.String()
+			}
+			b.WriteString(`""`)
+			i = end
+		default:
+			b.WriteByte(c)
 		}
-		if end >= len(line) {
-			b.WriteString(line[i:]) // unclosed: leave it
-			break
-		}
-		b.WriteString(`""`)
-		i = end
 	}
 	return b.String()
 }

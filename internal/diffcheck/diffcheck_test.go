@@ -298,3 +298,60 @@ func TestCheckSkipsQuotedCode(t *testing.T) {
 		t.Errorf("a suppression in a comment beside a string: %v", got)
 	}
 }
+
+// Git ends a ---/+++ line with a tab when the path has a space; the tab
+// isn't part of the name, quoted or not.
+func TestHeaderTabs(t *testing.T) {
+	diff := "diff --git \"a/web/caf\\303\\251 page.test.ts\" \"b/web/caf\\303\\251 page.test.ts\"\n" +
+		"deleted file mode 100644\n" +
+		"--- \"a/web/caf\\303\\251 page.test.ts\"\t\n+++ /dev/null\n" +
+		"@@ -1,1 +0,0 @@\n-test('a', () => {});\n" +
+		"diff --git a/web/my test.test.ts b/web/my test.test.ts\n" +
+		"new file mode 100644\n" +
+		"--- /dev/null\n+++ b/web/my test.test.ts\t\n" +
+		"@@ -0,0 +1,1 @@\n+test.only('b', () => {});\n"
+	files := Parse(diff)
+	if len(files) != 2 || files[0].Path != "web/café page.test.ts" || files[1].Path != "web/my test.test.ts" {
+		t.Fatalf("parsed %q, %q", files[0].Path, files[1].Path)
+	}
+	got := kinds(Check(diff))
+	for _, want := range []string{DeletedTestFile + " web/café page.test.ts", AddedOnly + " web/my test.test.ts"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q in %v", want, got)
+		}
+	}
+}
+
+// A rename is prose only when both of its names are.
+func TestTrivialRenames(t *testing.T) {
+	if Trivial([]File{{OldPath: "checks_test.go", Path: "checks.md"}}) {
+		t.Error("a test renamed to Markdown is trivial")
+	}
+	if !Trivial([]File{{OldPath: "docs/a.md", Path: "docs/b.md"}}) {
+		t.Error("a Markdown file renamed is not trivial")
+	}
+}
+
+// A backquote in a block comment doesn't open a raw string: the skip after
+// it is still checked.
+func TestBlockCommentBackquote(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n" +
+		"@@ -1,3 +1,4 @@\n" +
+		" /* see `go test` for how */\n" +
+		" func TestX(t *testing.T) {\n" +
+		"+\tt.Skip(\"broken\")\n" +
+		" }\n"
+	if got := kinds(Check(diff)); !slices.Equal(got, []string{AddedSkip + " x_test.go"}) {
+		t.Errorf("findings %v, want the skip", got)
+	}
+}
+
+// A // inside a string is no comment: a suppression named in a later string
+// is still a string.
+func TestCommentOnlyOutsideLiterals(t *testing.T) {
+	diff := "diff --git a/m.go b/m.go\n--- a/m.go\n+++ b/m.go\n@@ -1,1 +1,2 @@\n package m\n" +
+		"+var msg = \"https://example.test\" + \"eslint-disable\"\n"
+	if got := Check(diff); len(got) != 0 {
+		t.Errorf("findings %v", got)
+	}
+}

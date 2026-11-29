@@ -268,12 +268,29 @@ func TestAsideHandlerAllows(t *testing.T) {
 	if got := ask("c3", ""); got.Outcome.Outcome != "selected" {
 		t.Errorf("a request naming an allowed call alone got %+v", got)
 	}
+	notify("c3", "completed", "")
 	// Ran without asking (a session that doesn't ask), counted once.
 	notify("c4", "in_progress", "go test ./c")
 	notify("c4", "completed", "")
 	// Pending and never run.
 	notify("c5", "pending", "go test ./d")
-	if got := h.ranCommands(); !slices.Equal(got, []string{"go test ./a", "go test ./b", "go test ./c"}) {
+	// Allowed, and never started: not a run.
+	notify("c6", "pending", "go test ./e")
+	if got := ask("c6", ""); got.Outcome.Outcome != "selected" {
+		t.Errorf("c6 got %+v", got)
+	}
+	// Ran and failed: its status says so.
+	notify("c7", "in_progress", "go test ./f")
+	notify("c7", "failed", "")
+	if got := h.ranCommands(); !slices.Equal(got, []string{"go test ./a (completed)", "go test ./b (completed)", "go test ./c (completed)", "go test ./f (failed)"}) {
 		t.Errorf("ran %q", got)
+	}
+	if h.outside != "" {
+		t.Errorf("outside = %q, with every run allowed", h.outside)
+	}
+	// A tool that runs a command without asking, which the policy refuses.
+	notify("c8", "in_progress", "rm -rf internal")
+	if h.outside != "rm -rf internal" {
+		t.Errorf("outside = %q, want the command run without asking", h.outside)
 	}
 }

@@ -320,9 +320,14 @@ type Server struct {
 	// finishOwners is each agent's latest finish generation, which a review
 	// claims before it acts (finishgen.go).
 	finishOwners map[string]*finishOwner
-	// beforeReviewAct, when set (by a test), runs between a review's checks
-	// and its claim, to hold it there.
-	beforeReviewAct func(kind string)
+	// finishActs is each agent's action lock: held from a review's claim to
+	// the end of its action, and by accepting a finish (finishgen.go).
+	finishActs keyedMutex
+	// beforeReviewAct and afterReviewClaim, when set (by a test), run
+	// between a review's checks and its claim, and between its claim and its
+	// action, to hold it there.
+	beforeReviewAct  func(kind string)
+	afterReviewClaim func(kind string)
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool

@@ -78,8 +78,20 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 func (m *Manager) AskAsideAllowing(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, allow func(command string) bool) (answer, ranOn string, ran []string, err error) {
 	h := &asideHandler{allow: allow}
 	answer, ranOn, err = m.askAside(ctx, a, model, prompt, kind, h)
+	h.mu.Lock()
+	outside := h.outside
+	h.mu.Unlock()
+	if err == nil && outside != "" {
+		// Its tool doesn't ask before running commands, so nothing held it
+		// to allow: its answer can't be taken as a review that kept to it.
+		err = fmt.Errorf("%w: %s", ErrAsideOutsidePolicy, outside)
+	}
 	return answer, ranOn, h.ranCommands(), err
 }
+
+// ErrAsideOutsidePolicy is an aside session running a command its policy
+// refuses without asking first (AskAsideAllowing).
+var ErrAsideOutsidePolicy = errors.New("it ran a command without asking, which its policy refuses")
 
 func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, h *asideHandler) (answer, ranOn string, err error) {
 	if m.Launch == nil {
@@ -252,24 +264,46 @@ type asideHandler struct {
 	// allow says yes to the commands it may run (AskAsideAllowing); nil
 	// refuses them all.
 	allow func(command string) bool
-	// ran is the commands it ran, or was allowed to, in order. commands is
-	// each tool call's command, by call ID: a permission request may carry
-	// only the ID (ACP allows it), and a later update only the status.
-	// counted and refused are the calls already in ran, and those refused.
-	ran      []string
+	// runs is the calls that ran, in the order they started, each with the
+	// status it last reported. commands is each tool call's command, by
+	// call ID: a permission request may carry only the ID (ACP allows it),
+	// and a later update only the status. approved and refused are the
+	// calls Request answered.
+	runs     []*asideRun
+	byCall   map[string]*asideRun
 	commands map[string]string
-	counted  map[string]bool
+	approved map[string]bool
 	refused  map[string]bool
+	// outside is the first command that ran without being allowed and that
+	// allow refuses: a tool that runs commands without asking, which the
+	// policy can't hold (AskAsideAllowing answers an error then).
+	outside string
+}
+
+// asideRun is one command an aside session ran, and how it last said it
+// was going.
+type asideRun struct {
+	command, status string
 }
 
 // ranCommands is what the session ran, or was allowed to.
 func (h *asideHandler) ranCommands() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return slices.Clone(h.ran)
+	out := make([]string, 0, len(h.runs))
+	for _, r := range h.runs {
+		status := r.status
+		if status == "in_progress" {
+			status = "still running when it answered"
+		}
+		out = append(out, r.command+" ("+status+")")
+	}
+	return out
 }
 
-// sawCommand keeps a tool call's command, once per call.
+// sawCommand keeps a tool call's command, and, once the call is under way,
+// that it ran and how it is going: a call approved but never started, or
+// still pending, isn't a run. h.mu is held.
 func (h *asideHandler) sawCommand(u acp.SessionUpdate) {
 	if h.allow == nil {
 		return
@@ -285,27 +319,29 @@ func (h *asideHandler) sawCommand(u acp.SessionUpdate) {
 			command = h.commands[id]
 		}
 	}
-	// A pending call hasn't run, and may yet be refused: it counts once it
-	// is under way, or allowed (Request).
 	switch u.Status {
 	case "in_progress", "completed", "failed":
-		h.count(id, command)
-	}
-}
-
-// count adds a call's command to ran, once, unless it was refused. h.mu is
-// held.
-func (h *asideHandler) count(id, command string) {
-	if command == "" || id != "" && (h.counted[id] || h.refused[id]) {
+	default:
 		return
 	}
-	if id != "" {
-		if h.counted == nil {
-			h.counted = map[string]bool{}
-		}
-		h.counted[id] = true
+	if command == "" || h.refused[id] {
+		return
 	}
-	h.ran = append(h.ran, command)
+	if r := h.byCall[id]; id != "" && r != nil {
+		r.status = u.Status
+		return
+	}
+	if !h.approved[id] && !h.allow(command) && h.outside == "" {
+		h.outside = command // ran without asking, and the policy says no
+	}
+	r := &asideRun{command: command, status: u.Status}
+	h.runs = append(h.runs, r)
+	if id != "" {
+		if h.byCall == nil {
+			h.byCall = map[string]*asideRun{}
+		}
+		h.byCall[id] = r
+	}
 }
 
 // cost is what the session has cost so far, for the token ledger.
@@ -372,7 +408,12 @@ func (h *asideHandler) Request(method string, params json.RawMessage, reply func
 				for _, o := range req.Options {
 					if o.Kind == "allow_once" {
 						h.mu.Lock()
-						h.count(id, command)
+						if id != "" {
+							if h.approved == nil {
+								h.approved = map[string]bool{}
+							}
+							h.approved[id] = true
+						}
 						h.mu.Unlock()
 						reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}}, nil)
 						return
