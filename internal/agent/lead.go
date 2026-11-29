@@ -511,6 +511,10 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	if err != nil {
 		return err
 	}
+	instructions, _, err := m.Store.GlobalInstructions(ctx)
+	if err != nil {
+		return err
+	}
 	// Named accounts (D39) this project may use, so the brief only tells
 	// the lead to spread agents across them when there is more than one.
 	claudeAccounts, err := m.Creds.ClaudeAccounts()
@@ -591,6 +595,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		CanSpawn:             socket != "",
 		AgentPRs:             p.AgentPRs,
 		NoRemote:             gitrepo.NoRemote(p.Root),
+		Instructions:         instructions,
 		Notes:                projectNotes,
 		Recap:                recap,
 		NoteSuggestions:      suggestions,

@@ -1723,6 +1723,10 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 	if err != nil {
 		return "", err
 	}
+	instructions, _, err := m.Store.GlobalInstructions(ctx)
+	if err != nil {
+		return "", err
+	}
 	// What the project knows about this agent's task. A memory that can't be
 	// read costs the brief its last section and nothing else: the brief is
 	// what makes the machine usable, and it is worth writing without it.
@@ -1755,6 +1759,7 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		GitHub:         m.Creds.HasGitHubLogin(),
 		VM:             hostos.InVM(),
 		Host:           hostos.Name(),
+		Instructions:   instructions,
 		Notes:          projectNotes,
 		Nesting:        p.Nesting,
 		AgentPRs:       p.AgentPRs,

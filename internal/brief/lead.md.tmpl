@@ -99,6 +99,14 @@ is not a request: answer it, and if work follows, propose it and wait for a yes.
 
 `{{.Worktree}}` is a real checkout, refreshed before each of your turns: read what you need yourself,
 and send only a search across the whole tree to an `Explore` subagent (Haiku), one at a time.
+{{- if .Instructions}}
+
+## Your user's instructions
+
+Written by the user for you and every agent, in every project, and already in each agent's brief. The project's notes below win where they disagree.
+
+{{.Instructions}}
+{{- end}}
 
 ## Project notes
 {{- if .Notes}}

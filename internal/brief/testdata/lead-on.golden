@@ -79,6 +79,12 @@ is not a request: answer it, and if work follows, propose it and wait for a yes.
 `/home/dev/.local/share/agentbox/worktrees/pawly/lead` is a real checkout, refreshed before each of your turns: read what you need yourself,
 and send only a search across the whole tree to an `Explore` subagent (Haiku), one at a time.
 
+## Your user's instructions
+
+Written by the user for you and every agent, in every project, and already in each agent's brief. The project's notes below win where they disagree.
+
+Ask before adding a dependency.
+
 ## Project notes
 
 Written by the user and by you, and given to every agent in its brief.

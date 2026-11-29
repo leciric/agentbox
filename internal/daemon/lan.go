@@ -1050,6 +1050,8 @@ var lanRefused = []struct {
 	{"Changing the app's settings, theme, sidebar and sections, and what only the app on the computer reads: its notifications and who is looking", []string{
 		"PATCH /v1/theme",
 		"PATCH /v1/settings",
+		"GET /v1/instructions",
+		"PUT /v1/instructions",
 		"GET /v1/sections",
 		"POST /v1/sections",
 		"PATCH /v1/sections/{id}",

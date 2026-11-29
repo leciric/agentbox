@@ -156,14 +156,16 @@ func TestRender(t *testing.T) {
 			Host:     "Windows",
 		},
 		// The project's notes, folded in verbatim: what the user and the lead
-		// wrote is what every agent of the project reads.
+		// wrote is what every agent of the project reads. The user's global
+		// instructions go just before them.
 		"notes": {
-			Project:  "pawly",
-			Agent:    "agent-04",
-			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
-			Branch:   "agentbox/agent-04",
-			BaseRef:  "main",
-			IP:       "10.239.149.25",
+			Instructions: "Write commit messages in English, in the imperative.\nAsk before adding a dependency.\n",
+			Project:      "pawly",
+			Agent:        "agent-04",
+			Worktree:     "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
+			Branch:       "agentbox/agent-04",
+			BaseRef:      "main",
+			IP:           "10.239.149.25",
 			Notes: "The app is a pnpm monorepo: `pnpm install` at the root, `pnpm dev` in `apps/web`.\n" +
 				"\n## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432 (`docker compose up db`).\n",
 		},
@@ -235,6 +237,7 @@ func TestRenderLeadGolden(t *testing.T) {
 				AgentModel:   tc.agentModel, ModelMenu: []string{"default", "opus", "sonnet", "haiku"},
 				AgentDefaultModel: "opus", AgentDefaultWindow: "1m", EnforceAgentDefaults: tc.enforced,
 				ClaudeAccounts:  []string{"personal", "work"},
+				Instructions:    instructionsIf(tc.name == "on", "Ask before adding a dependency."), // in one golden file only
 				Notes:           "## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432.\n",
 				Recap:           "**What this project is doing**\n\n- Adding reminders to the pet profile.",
 				NoteSuggestions: suggestionsFor(tc.name == "on"),                // offers in one golden file only
@@ -568,15 +571,42 @@ func TestRenderCompactWindow(t *testing.T) {
 	}
 }
 
-// A project with no notes gets no section at all, rather than an empty one.
+// A project with no notes gets no section at all, rather than an empty one,
+// and so does an installation without global instructions.
 func TestRenderWithoutNotes(t *testing.T) {
-	text, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main"})
+	text, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main", Instructions: " \n"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(text, "Project notes") {
 		t.Errorf("Render() has a notes section without notes:\n%s", text)
 	}
+	if strings.Contains(text, "user's instructions") {
+		t.Errorf("Render() has an instructions section without instructions:\n%s", text)
+	}
+	// With instructions and no notes, the section doesn't point at notes
+	// that aren't below it.
+	text, err = brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main", Instructions: "Never push."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Never push.") || strings.Contains(text, "notes below") {
+		t.Errorf("Render() with instructions and no notes should have them, and not mention notes:\n%s", text)
+	}
+	lead, err := brief.RenderLead(brief.LeadData{Project: "pawly", Root: "/src/pawly", Instructions: "\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(lead, "user's instructions") {
+		t.Errorf("RenderLead() has an instructions section without instructions:\n%s", lead)
+	}
+}
+
+func instructionsIf(on bool, text string) string {
+	if on {
+		return text
+	}
+	return ""
 }
 
 // Recalled memory is fenced as data, and nothing it carries can close the

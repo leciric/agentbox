@@ -22,6 +22,14 @@ You are running inside an AgentBox agent: an isolated Linux machine that belongs
 - Cargo's `target/` in {{range $i, $d := .CargoTargets}}{{if $i}}, {{end}}`{{$d}}`{{end}} is on this machine's own disk too, and the host sees it empty. Use `cargo clean`, not `rm -rf target`.
 {{- end}}
 
+{{- if .Instructions}}
+
+## Your user's instructions
+
+Written by the user for every agent of every project.{{if .Notes}} The project's notes below win where they disagree.{{end}}
+
+{{.Instructions}}
+{{- end}}
 {{- if .Notes}}
 
 ## Project notes
