@@ -108,6 +108,10 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 	if !waiting {
 		return
 	}
+	// The action lock first: a newer finish marks itself told as it
+	// claims, and holds the lock until its notice is sent, so the wake
+	// below can only come after the notice it points to.
+	unlock := s.finishActs.lock(a.Ref())
 	s.mu.Lock()
 	o := s.finishOwners[a.Ref()]
 	late := false
@@ -122,6 +126,7 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 		o.waiting = true
 	}
 	s.mu.Unlock()
+	unlock()
 	if !late {
 		return
 	}

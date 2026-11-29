@@ -150,6 +150,14 @@ func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, pro
 		}
 		ranOn = set
 	}
+	if h.allow != nil {
+		// Its commands are held to allow only through the permission
+		// requests the tool sends, so the session is pinned to the mode
+		// that asks, whatever the tool or its settings default to.
+		if err := pinAskingMode(start, conn, session.SessionID, options); err != nil {
+			return "", ranOn, fmt.Errorf("%s's session couldn't be set to ask before it runs a command: %w", ToolNames[a.AI], err)
+		}
+	}
 
 	started := time.Now()
 	var res acp.PromptResponse
@@ -177,6 +185,38 @@ func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, pro
 		return "", ranOn, errors.New("the session said nothing")
 	}
 	return answer, ranOn, nil
+}
+
+// pinAskingMode sets the session's permission mode to the one that asks
+// before running a command: the choice of kind standard (Claude Code's
+// "default"), or one called "default" from an adapter that sends no kinds.
+// A tool with no mode setting is left as it is (daemon.policyCantHold keeps
+// the review off a tool configured to run anything).
+func pinAskingMode(ctx context.Context, conn *acp.Conn, sessionID string, options []api.ChatOption) error {
+	i := slices.IndexFunc(options, func(o api.ChatOption) bool { return o.Category == "mode" && o.Type == "select" })
+	if i < 0 {
+		return nil
+	}
+	option := options[i]
+	j := slices.IndexFunc(option.Choices, func(c api.ChatOptionChoice) bool { return c.Kind == "standard" })
+	if j < 0 {
+		j = slices.IndexFunc(option.Choices, func(c api.ChatOptionChoice) bool { return c.Value == "default" })
+	}
+	if j < 0 {
+		return fmt.Errorf("it offers no mode that asks (it offers %s)", strings.Join(choiceValues(option), ", "))
+	}
+	want := option.Choices[j].Value
+	if option.Value == want {
+		return nil
+	}
+	var out acp.SetConfigOptionResponse
+	if err := conn.Call(ctx, acp.MethodSetConfigOption, setRequest(sessionID, option, want), &out); err != nil {
+		return err
+	}
+	if got := optionValueOf(toOptions(out.ConfigOptions), option.ID); got != "" && got != want {
+		return fmt.Errorf("it stayed on %q", got)
+	}
+	return nil
 }
 
 // withoutImages is prompt with each image replaced by a line saying it was

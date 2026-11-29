@@ -911,3 +911,47 @@ func claimDaemonAfter(t *testing.T, tool *sayTool, adv func(context.Context, sta
 	t.Helper()
 	return claimDaemonWith(t, tool, adv, rv, route, func(s *Server) { s.afterReviewClaim = hook })
 }
+
+// The newer finish has claimed (and so marked itself told) but not yet sent
+// its notice when the older review, overtaken, hands its waiting on: the
+// wake waits for that notice, so the lead, woken, can read the newer
+// finish.
+func TestOvertakenWaitingWakesAfterTheNewerNotice(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
+	adv := &adversary{answers: []string{advOK}}
+	older := newHoldOnce("adversarial") // the older review, before it acts
+	newer := newHoldOnce("tell")        // the newer finish, claimed, before its notice
+	d, lead, a := claimDaemonWith(t, tool, adv.ask, nil, api.AdversarialRouteLead, func(s *Server) {
+		s.beforeReviewAct = older.hook
+		s.afterReviewClaim = newer.hook
+	})
+	openOnCleanup(t, older.release, newer.release)
+	finishWork(t, d, a, true)
+	awaitGate(t, older.held, "the older review to take its round")
+	finishWork(t, d, a, false) // driven from the agent's own chat
+	awaitGate(t, newer.held, "the newer finish to claim, before its notice")
+	older.release.open()
+	time.Sleep(300 * time.Millisecond) // time the older review would need to wake the lead
+	if n := len(leadNoticesWith(t, d, lead, "has finished the work you asked for")); n != 0 {
+		t.Fatalf("the lead was woken %d times before the newer finish's notice existed", n)
+	}
+	newer.release.open()
+	waitFor(t, "the lead to be woken", func() bool { return len(leadNoticesWith(t, d, lead, "has finished the work you asked for")) == 1 })
+	th, err := d.srv.chat.Thread(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish, wake := -1, -1
+	for i, it := range th.Items {
+		switch {
+		case it.Kind == "notice" && slices.Contains(it.Finished, a.Ref()):
+			finish = i
+		case it.Kind == "notice" && strings.Contains(it.Text, "has finished the work you asked for"):
+			wake = i
+		}
+	}
+	if finish < 0 || wake < finish {
+		t.Errorf("the finish notice is item %d and the wake %d: want the wake after the notice it points to", finish, wake)
+	}
+}

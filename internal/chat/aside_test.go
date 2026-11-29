@@ -294,3 +294,41 @@ func TestAsideHandlerAllows(t *testing.T) {
 		t.Errorf("outside = %q, want the command run without asking", h.outside)
 	}
 }
+
+// An aside that may run commands is pinned to the mode that asks before
+// each one, even when the session starts in one that doesn't (an autonomous
+// agent's bypass mode): its policy only sees permission requests.
+func TestAskAsideAllowingPinsTheAskingMode(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	live, aside := newFakeTool(answerHello), newFakeTool(answerJSON)
+	aside.values["mode"] = "bypassPermissions"
+	m := asideManager(t, store, live, aside)
+	if _, err := m.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	if _, _, _, err := m.AskAsideAllowing(context.Background(), testAgent, "", []acp.ContentBlock{{Type: "text", Text: "review"}}, state.TokensReview, func(string) bool { return true }); err != nil {
+		t.Fatalf("AskAsideAllowing() = %v", err)
+	}
+	aside.mu.Lock()
+	mode := aside.values["mode"]
+	aside.mu.Unlock()
+	if mode != "default" {
+		t.Errorf("the aside ran in mode %q, want default, which asks", mode)
+	}
+	// A plain aside, which runs nothing, leaves the mode alone.
+	plain := newFakeTool(answerJSON)
+	plain.values["mode"] = "bypassPermissions"
+	m2 := asideManager(t, store, newFakeTool(answerHello), plain)
+	if _, err := m2.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m2, testAgent, "the turn", turnsEnded(1))
+	if _, _, err := m2.AskAside(context.Background(), testAgent, "", "distil"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(plain.called(acp.MethodSetConfigOption)); n != 0 {
+		t.Errorf("a plain aside set %d options", n)
+	}
+}

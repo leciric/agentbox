@@ -344,6 +344,17 @@ func TestBlockCommentBackquote(t *testing.T) {
 	if got := kinds(Check(diff)); !slices.Equal(got, []string{AddedSkip + " x_test.go"}) {
 		t.Errorf("findings %v, want the skip", got)
 	}
+	// One backquote: a scanner that took it for a raw string's opening
+	// would hide the skip.
+	one := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n" +
+		"@@ -1,3 +1,4 @@\n" +
+		" /* the ` in a shell is a substitution */\n" +
+		" func TestX(t *testing.T) {\n" +
+		"+\tt.Skip(\"broken\")\n" +
+		" }\n"
+	if got := kinds(Check(one)); !slices.Equal(got, []string{AddedSkip + " x_test.go"}) {
+		t.Errorf("findings %v, want the skip after one backquote in a block comment", got)
+	}
 }
 
 // A // inside a string is no comment: a suppression named in a later string
