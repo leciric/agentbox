@@ -76,7 +76,7 @@ for it without echoing it. --value-stdin always reads stdin.
   agentbox secrets set pawly OPENAI_API_KEY < key.txt
   pass show openai/key | agentbox secrets set pawly OPENAI_API_KEY --value-stdin
   agentbox secrets set pawly/agent-03 STRIPE_SECRET_KEY      # asks for the value
-  agentbox secrets set --global GITHUB_TOKEN < token.txt     # every agent of every project
+  agentbox secrets set --global NPM_TOKEN < token.txt        # every agent of every project
 
 Setting a secret again replaces the value. Running agents get the new one
 written in straight away; their shells and their AI tool see it the next time
@@ -279,6 +279,11 @@ func secretValue(cmd *cobra.Command, name string, fromStdin bool) (string, error
 // answer people want from that column is "all of them".
 func agentsIn(s api.Secret) string {
 	switch {
+	case s.Overridden:
+		// A global this project or agent has its own of doesn't reach it: the
+		// scope column says overridden, and "no agent yet" here would promise
+		// it to the next agent.
+		return "-"
 	case len(s.Agents) == 0:
 		return "no agent yet"
 	case s.Scope != "agent" && len(s.Agents) > 2:

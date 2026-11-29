@@ -148,8 +148,8 @@ func TestSecretsGoWithTheirOwner(t *testing.T) {
 	}
 }
 
-// TestGlobalSecretRows is the global scope: the row with no project and no
-// agent, listed on its own, found by name alongside the rows that override it,
+// TestGlobalSecretRows is the global scope: the row of GlobalProject and no
+// agent, apart from a wide connector's (no project), listed on its own, found by name alongside the rows that override it,
 // untouched when a project goes, and never the lead's to manage.
 func TestGlobalSecretRows(t *testing.T) {
 	st := openStore(t)

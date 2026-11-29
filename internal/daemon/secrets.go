@@ -285,7 +285,7 @@ func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request, project, a
 
 // deliver writes the secrets file again inside the agents a change reaches:
 // one agent, every running agent of the project, or, for a global secret
-// (project ""), every running agent of every project. Each file is rendered
+// (project state.GlobalProject), every running agent of every project. Each file is rendered
 // whole from all three scopes (secrets.ForAgent), so an agent that overrides a
 // global keeps its own value, and removing an override gives the global back.
 func (s *Server) deliver(ctx context.Context, project, agent string) error {

@@ -502,3 +502,21 @@ func TestConflictsCanBeChosen(t *testing.T) {
 		t.Errorf("notes after taking theirs = %q", got)
 	}
 }
+
+// TestImportSecretsNeverGlobal: an archive's secrets go to the project they
+// were exported from. One made to name the global secrets' project, or no
+// project (where wide connectors keep tokens), is refused rather than turned
+// into a variable in every agent of every project.
+func TestImportSecretsNeverGlobal(t *testing.T) {
+	in := newInstance(t)
+	ctx := context.Background()
+	for _, project := range []string{state.GlobalProject, ""} {
+		var c Counts
+		if err := in.importSecrets(ctx, project, []secretValue{{Name: "NPM_TOKEN", Value: "from-an-archive"}}, &c); err == nil {
+			t.Errorf("importSecrets(%q) was taken", project)
+		}
+		if list, _ := in.Store.Secrets(ctx, project, ""); len(list) != 0 {
+			t.Errorf("importSecrets(%q) stored %d secrets", project, len(list))
+		}
+	}
+}

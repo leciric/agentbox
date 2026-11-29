@@ -60,6 +60,18 @@ func TestDescribeSecrets(t *testing.T) {
 	}
 }
 
+// TestAgentsInOverriddenGlobal: a global secret a project or an agent
+// overrides reaches none of that list's agents, so its IN column must not say
+// "no agent yet", which promises it to the next one.
+func TestAgentsInOverriddenGlobal(t *testing.T) {
+	if got := agentsIn(api.Secret{Name: "NPM_TOKEN", Scope: "global", Overridden: true}); got != "-" {
+		t.Errorf("agentsIn(overridden global) = %q; want -", got)
+	}
+	if got := agentsIn(api.Secret{Name: "NPM_TOKEN", Scope: "global"}); got != "no agent yet" {
+		t.Errorf("agentsIn(global in no agent) = %q", got)
+	}
+}
+
 func TestDescribeQuestions(t *testing.T) {
 	if got := describeQuestions(nil, nil); got != "No agent is waiting on you." {
 		t.Errorf("describeQuestions(none) = %q", got)
