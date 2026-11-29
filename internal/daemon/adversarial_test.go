@@ -1046,3 +1046,77 @@ func TestHandedWaitIsReviewed(t *testing.T) {
 		t.Errorf("the lead was told %q", notice)
 	}
 }
+
+// Taking the chat's wait and starting a finish's generation are one step:
+// however a review of an older finish handing its wait on (lose) falls
+// against it, the wait isn't lost.
+func TestAcceptFinishTakesTheWaitAtomically(t *testing.T) {
+	a := state.Agent{Project: "p", Name: "a"}
+	for i := range 500 {
+		s := &Server{finishOwners: map[string]*finishOwner{}, leadWaits: map[string]bool{}}
+		old, _ := s.acceptFinishWaiting(a.Ref())
+		var accepted bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); _, accepted = s.acceptFinishWaiting(a.Ref()) }()
+		go func() { defer wg.Done(); s.lose(a, old, true) }()
+		wg.Wait()
+		if !accepted && !s.finishOwners[a.Ref()].waiting {
+			t.Fatalf("run %d: the wait went to leadWaits (%v), for a finish after the newer one", i, s.leadWaits[a.Ref()])
+		}
+	}
+}
+
+// A wait handed on just before finishReviewed claims its finish is part of
+// what it decides on: the finish is reviewed, not told unreviewed.
+func TestWaitHandedBeforeTheClaimIsReviewed(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
+	hold := newHoldOnce("finish-reviewed")
+	d, lead, a := claimDaemonWith(t, tool, adv.ask, rv, "", func(s *Server) { s.beforeReviewAct = hold.hook })
+	openOnCleanup(t, hold.release)
+	old := d.srv.acceptFinish(a.Ref())
+	newer := d.srv.acceptFinish(a.Ref())
+	ev := d.srv.record(context.Background(), api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentFinished, Outcome: api.AgentOutcomeDone, Summary: "Done.", At: time.Now()})
+	go d.srv.finishReviewed(context.Background(), a, ev, false, nil, newer)
+	awaitGate(t, hold.held, "finishReviewed to reach its claim")
+	d.srv.lose(a, old, true) // an overtaken round hands its wait on, now
+	hold.release.open()
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	if rv.asked() != 1 || !strings.Contains(finishNotices(t, d, lead, a.Ref())[0], "Reviewed: pass.") {
+		t.Errorf("reviewed %d times, told %q: want the finish reviewed", rv.asked(), finishNotices(t, d, lead, a.Ref()))
+	}
+}
+
+// For an agent a lead on another machine made, the late wake goes where its
+// finish went, to that lead, and carries the finish itself, so it reads
+// right in whichever order the two arrive.
+func TestLateWakeReachesAPeerLead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	var mu sync.Mutex
+	var sent []peerEvent
+	d, lead, a := claimDaemonWith(t, tool, adv.ask, nil, "", func(s *Server) {
+		s.peerEventSent = func(_ string, ev peerEvent) { mu.Lock(); sent = append(sent, ev); mu.Unlock() }
+	})
+	if err := d.srv.store.AddPeerAgent(ctx, state.PeerAgent{Project: a.Project, Agent: a.Name, OriginID: "peer-1", OriginName: "laptop", OriginProject: "hello-stack", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	old := d.srv.acceptFinish(a.Ref())
+	newer := d.srv.acceptFinish(a.Ref())
+	ev := d.srv.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title, Kind: api.AgentFinished, Outcome: api.AgentOutcomeDone, Summary: "Done: twenty to a page.", At: time.Now()})
+	d.srv.finishReviewed(ctx, a, ev, false, nil, newer) // told, not waking
+	d.srv.lose(a, old, true)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 2 || sent[0].Act || !sent[1].Act || !strings.Contains(sent[1].Notice, "Done: twenty to a page.") || !strings.Contains(sent[1].Notice, "has finished the work you asked for") {
+		t.Fatalf("sent to the other machine: %+v; want the finish, then it again, waking", sent)
+	}
+	if n := len(leadNoticesWith(t, d, lead, "has finished the work you asked for")); n != 0 {
+		t.Errorf("the local lead was woken %d times, for an agent another machine's lead made", n)
+	}
+}

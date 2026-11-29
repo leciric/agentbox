@@ -589,7 +589,10 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	// only ever for work the lead asked for (D87). A turn somebody drove from
 	// the agent's own chat is theirs: it is recorded all the same, and waking
 	// the lead to read it would cost a turn of its whole context for nothing.
-	waiting := s.leadWasWaiting(a)
+	// Taking what the chat waited on and starting this finish's generation
+	// happen in one hold (acceptFinish): a review of an older finish handing
+	// its wait on (lose) sees either the wait still there or this finish.
+	gen, waiting := s.acceptFinishWaiting(a.Ref())
 	// One of a group's agents waits for the rest: the lead hears once, as
 	// the last one finishes (groupMaybeDone), rather than at each.
 	group := s.groupMemberFinished(ctx, a)
@@ -599,7 +602,7 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	}
 	// Work it asked for is reviewed before the chat hears of it, and may go
 	// back to the agent first (finishreview.go).
-	s.finishWithReview(ctx, a, ev, waiting)
+	s.finishWithReview(ctx, a, ev, waiting, gen)
 }
 
 // nudge claims the one reminder an agent gets to wait on its work inside a

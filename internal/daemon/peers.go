@@ -836,6 +836,10 @@ var peerRetries = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second
 // sendPeerEvent tells another machine about an agent its lead made here, in
 // the background, trying again while it can't be reached.
 func (s *Server) sendPeerEvent(peerID, peerName string, ev peerEvent) {
+	if s.peerEventSent != nil {
+		s.peerEventSent(peerID, ev) // a test's: no hub, nothing sent
+		return
+	}
 	if remoteID, ok := strings.CutPrefix(peerID, shareOriginPrefix); ok {
 		s.sendShareEvent(remoteID, ev) // a paired AgentBox's (sharemachines.go)
 		return

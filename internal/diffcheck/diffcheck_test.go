@@ -479,3 +479,29 @@ func TestGoRawStringDoesNotInterpolate(t *testing.T) {
 		t.Errorf("findings %v, for a skip inside a Go raw string", got)
 	}
 }
+
+// A line that starts inside a block comment is code only after its */: a
+// skip before it is commented out, one after it runs.
+func TestBlockCommentClosingMidLine(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n" +
+		"@@ -1,2 +1,7 @@\n" +
+		" func TestX(t *testing.T) {\n" +
+		"+\t/*\n" +
+		"+\tt.Skip(\"example\") */\n" +
+		"+\t/*\n" +
+		"+\t * comment */ t.Skip(\"real\")\n" +
+		"+\tx := 1 /* t.Skip(\"inline\") */\n" +
+		" }\n"
+	got := Check(diff)
+	if len(got) != 1 || !strings.Contains(got[0].Detail, `t.Skip("real")`) {
+		t.Errorf("findings %v, want the one skip after a */", got)
+	}
+}
+
+// A brace in a comment inside an interpolation doesn't end it.
+func TestCommentInInterpolation(t *testing.T) {
+	diff := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${ /* } */ test.only('case', () => {})}`;\n"
+	if got := kinds(Check(diff)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after the comment", got)
+	}
+}

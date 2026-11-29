@@ -328,6 +328,9 @@ type Server struct {
 	// action, to hold it there.
 	beforeReviewAct  func(kind string)
 	afterReviewClaim func(kind string)
+	// peerEventSent, when set (by a test), takes what sendPeerEvent would
+	// send to another machine, instead of sending it.
+	peerEventSent func(peerID string, ev peerEvent)
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool

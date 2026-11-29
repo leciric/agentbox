@@ -48,11 +48,27 @@ type finishOwner struct {
 	// two overtaken rounds don't both wake it.
 	woken   bool
 	waiting bool
+	// retell tells the chat of this finish again, woken (tellFinishFor).
+	retell func(ctx context.Context)
 }
 
 // acceptFinish starts a new generation for ref's finishes and answers it,
 // after any action a review is taking for an older one.
 func (s *Server) acceptFinish(ref string) uint64 {
+	gen, waiting := s.acceptFinishWaiting(ref)
+	if waiting {
+		s.mu.Lock()
+		s.leadWaits[ref] = true // only taking the generation: the wait stays
+		s.mu.Unlock()
+	}
+	return gen
+}
+
+// acceptFinishWaiting is acceptFinish that also takes whether the chat was
+// waiting on the agent (leadWasWaiting), in the same hold: a lose between
+// the two would see the old generation and leave the wait for a finish
+// after this one.
+func (s *Server) acceptFinishWaiting(ref string) (uint64, bool) {
 	unlock := s.finishActs.lock(ref)
 	defer unlock()
 	s.mu.Lock()
@@ -63,8 +79,20 @@ func (s *Server) acceptFinish(ref string) uint64 {
 		s.finishOwners[ref] = o
 	}
 	o.gen++
-	o.told, o.toldWaiting, o.woken = false, false, false // what older rounds handed on stays: it is this one's now
-	return o.gen
+	// What older rounds handed on stays: it is this one's now.
+	o.told, o.toldWaiting, o.woken, o.retell = false, false, false, nil
+	waiting := s.leadWaits[ref]
+	delete(s.leadWaits, ref)
+	return o.gen, waiting
+}
+
+// setRetell keeps how to tell the finish of generation gen again.
+func (s *Server) setRetell(ref string, gen uint64, retell func(ctx context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if o := s.finishOwners[ref]; o != nil && o.gen == gen {
+		o.retell = retell
+	}
 }
 
 // finishIsCurrent says whether gen is still ref's latest finish, without
@@ -118,6 +146,7 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 	s.mu.Lock()
 	o := s.finishOwners[a.Ref()]
 	late := false
+	var retell func(ctx context.Context)
 	switch {
 	case o == nil || o.gen == gen:
 		// Not overtaken after all (the caller lost for another reason):
@@ -127,6 +156,7 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 		// Decided and recorded in this one hold: one late wake at most.
 		late = !o.toldWaiting && !o.woken
 		o.woken = o.woken || late
+		retell = o.retell
 	default:
 		o.waiting = true
 	}
@@ -137,10 +167,16 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 	}
 	ctx, cancel := context.WithTimeout(s.background(), time.Minute)
 	defer cancel()
+	if retell != nil {
+		// The finish's own notice again, woken, by the route it took: to the
+		// lead on another machine for an agent made from there.
+		retell(ctx)
+		return
+	}
 	notice := fmt.Sprintf("%s (%s) has finished the work you asked for: its latest finish notice is the answer. "+
 		"(A review of an earlier finish was still running when that notice came, so it didn't say you were waiting on it.)",
 		a.Name, titleOrNone(a.Title))
-	s.tellOwnerOf(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)})
+	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, peerEvent{Status: state.RemoteDone})
 }
 
 // beforeAct is a test's hook between a review's checks and its claim; nil

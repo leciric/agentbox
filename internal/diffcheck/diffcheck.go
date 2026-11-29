@@ -84,7 +84,13 @@ type Line struct {
 	// Known from the hunk's own lines, so a raw string opened above the hunk
 	// isn't seen.
 	Quoted bool
+	// From is where its code starts: past the */ of a block comment the
+	// line starts inside (Go), 0 otherwise.
+	From int
 }
+
+// Code is the line's text from where its code starts.
+func (l Line) Code() string { return l.Text[l.From:] }
 
 // Parse reads a unified diff, as git prints it, into its files.
 func Parse(diff string) []File {
@@ -141,13 +147,13 @@ func Parse(diff string) []File {
 		goFile := strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.OldPath, ".go")
 		switch line[0] {
 		case '+':
-			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.quotes(line[1:])})
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.quotes(line[1:]), From: goFrom(goFile, newGo, line[1:])})
 			newN++
 			if goFile {
 				newGo = newGo.after(line[1:])
 			}
 		case '-':
-			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.quotes(line[1:])})
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.quotes(line[1:]), From: goFrom(goFile, oldGo, line[1:])})
 			oldN++
 			if goFile {
 				oldGo = oldGo.after(line[1:])
@@ -320,12 +326,12 @@ func CheckFiles(files []File) []Finding {
 			continue
 		}
 		for _, l := range f.Removed {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
 				assertsRemoved[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Added {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
 				assertsAdded[strings.TrimSpace(l.Text)]++
 			}
 		}
@@ -360,7 +366,7 @@ func CheckFiles(files []File) []Finding {
 			if moved[strings.TrimSpace(l.Text)] {
 				continue // the same line, moved or reindented
 			}
-			code := codeOf(withoutStrings(l.Text, goPath(f.Path))) // a test quoting a skip in a string isn't skipping
+			code := codeOf(withoutStrings(l.Code(), goPath(f.Path))) // a test quoting a skip in a string isn't skipping
 			if test {
 				if what := skipOf(f.Path, code); what != "" {
 					out = append(out, Finding{Kind: AddedSkip, Severity: High, File: f.Path, Line: l.N, Detail: what + " added: " + clip(l.Text)})
@@ -376,7 +382,7 @@ func CheckFiles(files []File) []Finding {
 		if test {
 			removed, added, first := 0, 0, 0
 			for _, l := range f.Removed {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
 					continue
 				} else if movedIn[t] > 0 {
 					movedIn[t]-- // added elsewhere: moved
@@ -388,7 +394,7 @@ func CheckFiles(files []File) []Finding {
 				}
 			}
 			for _, l := range f.Added {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
 					continue
 				} else if movedOut[t] > 0 {
 					movedOut[t]-- // removed elsewhere: moved
@@ -452,15 +458,27 @@ func codeOf(s string) string {
 	if rest, ok := strings.CutPrefix(t, "*/"); ok {
 		return codeOf(rest) // a block comment's end, then code
 	}
-	if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#[") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") {
+	if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#[") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") && !strings.Contains(t[2:], "*/") {
 		return ""
+	}
+	// Block comments within the line go; one left open runs to its end.
+	for {
+		i := strings.Index(s, "/*")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(s[i+2:], "*/")
+		if j < 0 {
+			s = s[:i]
+			break
+		}
+		s = s[:i] + " " + s[i+2+j+2:]
 	}
 	if i := strings.Index(s, " //"); i >= 0 {
 		return s[:i]
 	}
 	return s
 }
-
 func clip(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 120 {
@@ -596,6 +614,17 @@ func isFixtureDiff(p string) bool {
 // inside a block comment, whose backquotes aren't one.
 type goState struct{ raw, block bool }
 
+// goFrom is where the code of a Go line starting in st begins: past the */
+// closing the block comment it starts inside, at 0 otherwise.
+func goFrom(goFile bool, st goState, line string) int {
+	if goFile && st.block && !st.raw {
+		if i := strings.Index(line, "*/"); i >= 0 {
+			return i + 2
+		}
+	}
+	return 0
+}
+
 // quotes says whether a line starting in st is no code: inside a raw
 // string, or inside a block comment it doesn't close (code after a closing
 // */ is checked).
@@ -657,6 +686,15 @@ func templateLiteral(line string, start int) (int, []string) {
 				case '}':
 					depth--
 				case '/':
+					if j+1 < len(line) && line[j+1] == '*' {
+						// A block comment: its braces don't count.
+						k := strings.Index(line[j+2:], "*/")
+						if k < 0 {
+							return -1, nil
+						}
+						j += 2 + k + 1
+						continue
+					}
 					// A regex literal, by the token before it (not division
 					// after a value): its braces and classes don't count.
 					if !regexCanStart(line[from:j]) {

@@ -138,86 +138,89 @@ func (s *Server) tellFinish(ctx context.Context, a state.Agent, ev api.AgentEven
 // the chat: through the adversarial review first when it is on
 // (adversarial.go), then through a review when one is due, at once
 // otherwise.
-func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool) {
-	gen := s.acceptFinish(a.Ref())
+func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, gen uint64) {
 	if s.adversarialStart(ctx, a, ev, waiting, gen) {
 		return // it goes on to finishReviewed when it is done
 	}
 	s.finishReviewed(ctx, a, ev, waiting, nil, gen)
 }
 
-// tellFinishClaimed is tellFinish for the finish of generation gen, when it
-// is still a's latest (claimFinish); it reports whether it told.
-func (s *Server) tellFinishClaimed(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, gen uint64, review *api.AgentReview, adversarial *api.AdversarialReview) bool {
-	ok, acting, done := s.claimFinish(a.Ref(), gen, waiting, true, nil)
-	if !ok {
-		s.logf("%s: not telling the chat of a finish it has since overtaken", a.Ref())
-		s.lose(a, gen, waiting)
-		return false
+// tellFinishFor is tellFinish for the claimed finish of generation gen,
+// leaving behind how to tell it again with the chat woken (lose).
+func (s *Server) tellFinishFor(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, gen uint64, review *api.AgentReview, adversarial *api.AdversarialReview) {
+	s.setRetell(a.Ref(), gen, func(ctx context.Context) { s.retellFinish(ctx, a, ev, review, adversarial) })
+	s.tellFinish(ctx, a, ev, waiting, "", review, adversarial)
+}
+
+// retellFinish tells the project's chat of a finish it was told of without
+// being woken, once it turns out it was waiting on it after all (lose): the
+// whole notice again, so it reads the same wherever the chat is and in
+// whichever order the two arrive, through the same route as the first.
+func (s *Server) retellFinish(ctx context.Context, a state.Agent, ev api.AgentEvent, review *api.AgentReview, adversarial *api.AdversarialReview) {
+	notice := fmt.Sprintf("%s (%s) has finished the work you asked for. A review of an earlier finish was still running when this one was reported, so its notice didn't wake you; here it is again:\n\n", a.Name, titleOrNone(a.Title)) +
+		withAdversarial(reviewedNotice(ev, review), adversarial)
+	finished := peerEvent{Status: state.RemoteDone, Summary: ev.Summary}
+	if ev.PR != nil {
+		finished.PRURL = ev.PR.URL
 	}
-	defer done()
-	s.afterClaim("tell")
-	s.tellFinish(ctx, a, ev, acting, "", review, adversarial)
-	return true
+	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, finished)
 }
 
 // finishReviewed is finishWithReview past the adversarial review, with what
 // it found (nil for none), which the chat's notice carries whatever the
 // finish review does.
 func (s *Server) finishReviewed(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, adversarial *api.AdversarialReview, gen uint64) {
-	// Only for the agent's latest finish: one overtaken on its way here
-	// mustn't take the round a newer finish's send-back left, nor leave
-	// one of its own over it.
-	s.mu.Lock()
-	o := s.finishOwners[a.Ref()]
-	if o == nil || o.gen != gen {
-		s.mu.Unlock()
+	model, why := "", ""
+	if ev.Outcome == api.AgentOutcomeDone {
+		model, why = s.reviewModel(ctx, a)
+	}
+	var (
+		earlier []string
+		round   *reviewRound
+		acting  bool
+	)
+	// One claim decides it all, for the agent's latest finish only: it takes
+	// the round a send-back left and every wait handed on, then chooses
+	// between reviewing (the chat waits on finished work and a reviewer is
+	// there) and telling, which marks the chat told in the same hold. A wait
+	// an overtaken round hands on later finds it told (lose).
+	s.beforeAct("finish-reviewed")
+	ok, _, done := s.claimFinish(a.Ref(), gen, waiting, false, func(w bool) {
+		if sent := s.reviews[a.Ref()]; sent != nil {
+			// The finish that follows problems sent back: what the chat was
+			// waiting on then, it is waiting on now.
+			delete(s.reviews, a.Ref())
+			w = w || sent.waiting
+			earlier = sent.earlier
+		}
+		acting = w
+		if w && ev.Outcome == api.AgentOutcomeDone && model != "" {
+			round = &reviewRound{finish: ev.ID, waiting: w, earlier: earlier, adversarial: adversarial, gen: gen}
+			s.reviews[a.Ref()] = round
+			return
+		}
+		o := s.finishOwners[a.Ref()]
+		o.told, o.toldWaiting = true, w
+	})
+	if !ok {
 		s.lose(a, gen, waiting)
 		s.logf("%s: not reviewing a finish it has since overtaken", a.Ref())
 		return
 	}
-	// A wait an overtaken round handed on is this finish's: work the chat
-	// waits for is reviewed before it hears of it. The claim that acts takes
-	// it (claimFinish); this only reads it.
-	waiting = waiting || o.waiting
-	sent := s.reviews[a.Ref()]
-	delete(s.reviews, a.Ref())
-	s.mu.Unlock()
-	var earlier []string
-	if sent != nil {
-		// The finish that follows problems sent back: what the chat was
-		// waiting on then, it is waiting on now.
-		waiting = waiting || sent.waiting
-		earlier = sent.earlier
-	}
-	if !waiting || ev.Outcome != api.AgentOutcomeDone {
-		s.tellFinishClaimed(ctx, a, ev, waiting, gen, nil, adversarial)
+	if round != nil {
+		done()
+		s.finishReviews.Go(func() { s.runReview(a, ev, round, model) })
 		return
 	}
-	model, why := s.reviewModel(ctx, a)
-	if model == "" {
-		var review *api.AgentReview
-		if earlier != nil {
-			// Sent back by a review that can't run now: the chat is told
-			// what the agent was asked to fix, and that nobody checked.
-			review = &api.AgentReview{Verdict: api.AgentReviewError, Round: 2, Finish: ev.ID, Earlier: earlier, Note: why}
-			review = s.recordReview(ctx, a, review)
-		}
-		s.tellFinishClaimed(ctx, a, ev, waiting, gen, review, adversarial)
-		return
+	defer done()
+	var review *api.AgentReview
+	if acting && ev.Outcome == api.AgentOutcomeDone && earlier != nil {
+		// Sent back by a review that can't run now: the chat is told what
+		// the agent was asked to fix, and that nobody checked.
+		review = s.recordReview(ctx, a, &api.AgentReview{Verdict: api.AgentReviewError, Round: 2, Finish: ev.ID, Earlier: earlier, Note: why})
 	}
-	round := &reviewRound{finish: ev.ID, waiting: waiting, earlier: earlier, adversarial: adversarial, gen: gen}
-	ok, _, done := s.claimFinish(a.Ref(), gen, waiting, false, func(w bool) {
-		round.waiting = w // with what older rounds handed on
-		s.reviews[a.Ref()] = round
-	})
-	if !ok {
-		// Overtaken while the reviewer's model was looked up.
-		s.lose(a, gen, waiting)
-		return
-	}
-	done()
-	s.finishReviews.Go(func() { s.runReview(a, ev, round, model) })
+	s.afterClaim("tell")
+	s.tellFinishFor(ctx, a, ev, acting, gen, review, adversarial)
 }
 
 // runReview reviews one finish and acts on what it found, unless the agent
@@ -291,7 +294,7 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 		s.setOutcome(a, api.AgentOutcomeDone, "")
 		review.Note = "couldn't be sent back: " + err.Error()
 		// Claimed already: what the chat waited on is next.waiting.
-		s.tellFinish(ctx, a, ev, next.waiting, "", s.recordReview(ctx, a, review), round.adversarial)
+		s.tellFinishFor(ctx, a, ev, next.waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial)
 		return
 	}
 	ok, waiting, done := s.claimFinish(a.Ref(), round.gen, round.waiting, true, nil)
@@ -302,7 +305,7 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 	}
 	defer done()
 	s.afterClaim("finish-review")
-	s.tellFinish(ctx, a, ev, waiting, "", s.recordReview(ctx, a, review), round.adversarial)
+	s.tellFinishFor(ctx, a, ev, waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial)
 }
 
 // recordReview keeps a review as an event of its agent's, for the app's
