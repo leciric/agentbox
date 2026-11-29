@@ -14,7 +14,7 @@ import (
 // be one of the forms below, with arguments checked one by one. Test runners
 // must name what they test: a whole suite takes the machine's memory from
 // every other agent. Nothing may write a file: no redirect, no output flag,
-// no snapshot or golden update.
+// no snapshot or golden update. Nothing may read outside the worktree.
 
 // reviewCommandAllowed says whether the reviewer may run command.
 func reviewCommandAllowed(command string) bool {
@@ -30,9 +30,12 @@ func reviewCommandAllowed(command string) bool {
 		if len(words) == 0 || !allowedCommand(words) {
 			return false
 		}
+		// Inside the worktree only: no absolute path, no home, no way up.
+		// Snapshot and golden updates are refused by each runner's flag and
+		// environment allowlists, not by word: ./internal/update is a
+		// package like any other.
 		for _, w := range words {
-			// Snapshot and golden updates, whatever the runner calls them.
-			if strings.Contains(strings.ToLower(w), "update") {
+			if outsideWorktree(w) {
 				return false
 			}
 		}
@@ -40,12 +43,26 @@ func reviewCommandAllowed(command string) bool {
 	return true
 }
 
+// outsideWorktree says whether a word, or the value of a --flag=value,
+// names something outside the worktree: an absolute path (/proc, /etc), a
+// home (~), or a step up (..).
+func outsideWorktree(w string) bool {
+	if _, value, ok := strings.Cut(w, "="); ok && strings.HasPrefix(w, "-") {
+		w = value
+	}
+	if strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~") {
+		return true
+	}
+	// Split at : too: git show HEAD:../x reads a path from a revision.
+	return slices.Contains(strings.FieldsFunc(w, func(r rune) bool { return r == '/' || r == ':' }), "..")
+}
+
 var durationRE = regexp.MustCompile(`^[0-9]+[smh]?$`)
 
 // shellCommands splits a command line into its simple commands' words. It
 // answers false for anything it doesn't fully understand: a lone &,
 // subshells, braces, redirects, substitutions, variables, escapes, history,
-// comments, newlines, or an unclosed quote. Single quotes are literal; double
+// comments, newlines, unquoted globs, or an unclosed quote. Single quotes are literal; double
 // quotes may not hold $, ` or \.
 func shellCommands(line string) ([][]string, bool) {
 	var commands [][]string
@@ -73,6 +90,10 @@ func shellCommands(line string) ([][]string, bool) {
 		switch {
 		case c == ' ' || c == '\t':
 			endWord()
+		case c == '2' && !inWord && strings.HasPrefix(line[i:], "2>&1") && (i+4 == len(line) || strings.IndexByte(" \t|;&", line[i+4]) >= 0):
+			// Errors with the output, for | tail: the one redirect taken,
+			// as it writes nothing.
+			i += 3
 		case c == '\'':
 			j := strings.IndexByte(line[i+1:], '\'')
 			if j < 0 {
@@ -108,6 +129,11 @@ func shellCommands(line string) ([][]string, bool) {
 				return nil, false
 			}
 		case strings.IndexByte("()<>$`\\!{}#\n\r", c) >= 0:
+			return nil, false
+		case c == '*' || c == '?' || c == '[':
+			// An unquoted glob: the shell expands it into names nobody
+			// checked, and a file named -i is a flag. Quoted, it is the
+			// command's own pattern (find -name '*.go').
 			return nil, false
 		default:
 			word.WriteByte(c)
@@ -228,6 +254,25 @@ func isGoPackage(p string) bool {
 	return !strings.Contains(p, "...") && !strings.HasPrefix(p, "/") && p != "all" && p != "std" && p != "cmd"
 }
 
+// isTestFile is a test file by its name, inside the worktree: what a
+// runner may be given, rather than any script (node desktop/scripts/x.mjs
+// runs whatever it says, rewriting files included).
+func isTestFile(p string) bool {
+	if !isTestPath(p) {
+		return false
+	}
+	base := path.Base(p)
+	ext := path.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	switch {
+	case strings.Contains(base, ".test.") || strings.Contains(base, ".spec."):
+		return true
+	case ext == ".py":
+		return strings.HasPrefix(base, "test_") || strings.HasSuffix(stem, "_test")
+	}
+	return strings.HasSuffix(stem, "_test")
+}
+
 // isTestPath is a file or directory to run tests in, inside the worktree.
 func isTestPath(p string) bool {
 	return p != "" && p != "." && p != "./" && !strings.HasPrefix(p, "/") && !strings.Contains(p, "..") && !strings.ContainsAny(p, "*?[")
@@ -287,7 +332,7 @@ func allowedNodeTest(args []string) bool {
 	}
 	allowed := []string{"--test", "--experimental-strip-types", "--experimental-transform-types", "--no-warnings"}
 	valued := []string{"--test-name-pattern", "--test-skip-pattern"}
-	return allowedFlags(args, allowed, valued) && scoped(args, valued, isTestPath)
+	return allowedFlags(args, allowed, valued) && scoped(args, valued, isTestFile)
 }
 
 // allowedTool is a JavaScript tool run through npx or a package manager's
@@ -301,11 +346,20 @@ func allowedTool(name string, args []string) bool {
 		if len(args) == 0 || args[0] != "related" && args[0] != "run" {
 			return false
 		}
+		// related takes the sources whose tests to run; run takes tests.
+		named := isTestFile
+		if args[0] == "related" {
+			named = isTestPath
+		}
 		valued := []string{"-t", "--testNamePattern", "--project", "--reporter"}
-		return allowedFlags(args[1:], []string{"--run", "--no-coverage", "--silent"}, valued) && scoped(args[1:], valued, isTestPath)
+		return allowedFlags(args[1:], []string{"--run", "--no-coverage", "--silent"}, valued) && scoped(args[1:], valued, named)
 	case "jest":
+		named := isTestFile
+		if slices.Contains(args, "--findRelatedTests") {
+			named = isTestPath
+		}
 		valued := []string{"-t", "--testNamePattern"}
-		return allowedFlags(args, []string{"--findRelatedTests", "--runInBand", "--silent", "--ci"}, valued) && scoped(args, valued, isTestPath)
+		return allowedFlags(args, []string{"--findRelatedTests", "--runInBand", "--silent", "--ci"}, valued) && scoped(args, valued, named)
 	case "tsc":
 		valued := []string{"-p", "--project"}
 		return slices.Contains(args, "--noEmit") && allowedFlags(args, []string{"--noEmit", "--pretty"}, valued) && !scoped(args, valued, func(string) bool { return true })
@@ -351,9 +405,15 @@ func allowedPytest(args []string) bool {
 	}
 	return allowedFlags(args, allowed, valued) && scoped(args, valued, func(p string) bool {
 		file, _, _ := strings.Cut(p, "::")
-		return isTestPath(file) && path.Ext(file) != ".cfg"
+		return isTestFile(file)
 	})
 }
+
+// isCrate is one crate by name: -p takes glob patterns too, and '*' is the
+// whole workspace.
+var crateRE = regexp.MustCompile(`^[A-Za-z0-9_-]+(@[0-9A-Za-z.+-]+)?$`)
+
+func isCrate(name string) bool { return crateRE.MatchString(name) }
 
 // allowedCargo is cargo test, check or clippy of a named package.
 func allowedCargo(args []string) bool {
@@ -370,12 +430,15 @@ func allowedCargo(args []string) bool {
 	for i := 0; i < len(rest); i++ {
 		switch a := rest[i]; {
 		case a == "-p" || a == "--package":
-			if i+1 >= len(rest) {
+			if i+1 >= len(rest) || !isCrate(rest[i+1]) {
 				return false
 			}
 			named = true
 			i++
 		case strings.HasPrefix(a, "--package="):
+			if !isCrate(strings.TrimPrefix(a, "--package=")) {
+				return false
+			}
 			named = true
 		case a == "--":
 			// The test binary's own: a name filter, and how it prints.

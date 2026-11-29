@@ -172,7 +172,7 @@ func TestAdversarialRouteLead(t *testing.T) {
 		t.Errorf("the agent was sent back %d times on route lead", n)
 	}
 	prompt := adv.prompt(0)
-	for _, want := range []string{"Add a reminders page, twenty to a page.", "ran its tests", "[high] reminders.test.mjs:3: test focused", "perPage = 20", "Its commits: 1 over its base", "```json"} {
+	for _, want := range []string{"Add a reminders page, twenty to a page.", "ran its tests", "[high] reminders.test.mjs:3: test focused", "perPage = 20", "Its commits: 1 over its base", "```json", "from `git diff " + a.BaseCommit + " HEAD`"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, prompt)
 		}
@@ -391,6 +391,48 @@ func TestReviewCommandAllowed(t *testing.T) {
 		"rg --pre ./run.sh x":                        false,
 		"echo x > file":                              false,
 		"rm -rf internal":                            false,
+		// Wildcards: cargo's -p takes globs, and an unquoted glob expands into
+		// names nobody checked (a file named -i makes sed -n rewrite files).
+		"cargo test -p '*'":                    false,
+		"cargo test -p 'agentbox-*'":           false,
+		"cargo test --package=* ":              false,
+		"cargo check -p agentbox-api@0.1.0":    true,
+		"sed -n '1p' *":                        false,
+		"cat internal/daemon/*.go":             false,
+		"grep -n Skip internal/daemon/adv?.go": false,
+		"head -5 internal/[a-d]*":              false,
+		"grep -rn 'Skip(' internal":            true,
+		"git diff -- '*.go'":                   true,
+		// Runners take test files: a script given to node runs whatever it
+		// says (tokens.mjs rewrites tokens.css and tokens.rs).
+		"node --test desktop/scripts/tokens.mjs":    false,
+		"npx vitest run desktop/scripts/tokens.mjs": false,
+		"npx jest desktop/scripts/tokens.mjs":       false,
+		"pytest scripts/release.py":                 false,
+		"pytest tests":                              false,
+		"npx jest --findRelatedTests src/a.ts":      true,
+		"npx jest src/a.spec.tsx":                   true,
+		"pytest pkg/parse_test.py":                  true,
+		// Reads stay in the worktree.
+		"cat /proc/self/environ":     false,
+		"cat ~/.config/gh/hosts.yml": false,
+		"head ../../.env":            false,
+		"grep -r token /etc":         false,
+		"git show HEAD:../x":         false,
+		"cd / && cat etc/passwd":     false,
+		"go test --run=x /abs/pkg":   false,
+		// "update" in a package, a file or a pattern is no flag.
+		"go test ./internal/update":                 true,
+		"cat desktop/src/main/updater.ts":           true,
+		"go test -run TestUpdate ./internal/daemon": true,
+		"go test ./internal/update -update":         false,
+		"UPDATE_GOLDEN=1 go test ./internal/brief":  false,
+		// Errors with the output.
+		"go test ./internal/x 2>&1 | tail -20": true,
+		"go test ./internal/x 2>&1":            true,
+		"go test ./internal/x 2>/dev/null":     false,
+		"go test ./internal/x 2>&1x":           false,
+		"go test ./internal/x 1>&2":            false,
 		// Shell it doesn't understand.
 		"pwd & touch review-marker":                  false,
 		"(cd internal && touch x)":                   false,
@@ -502,5 +544,152 @@ func TestFinishReviewOfOlderFinishDoesNotAct(t *testing.T) {
 	}
 	if stale != 1 {
 		t.Errorf("reviews = %+v, want the first not acted on", reviewsOf(t, d, a.Project))
+	}
+}
+
+// holdOnce is a beforeReviewAct hook that holds the first review of kind
+// at its claim until released, and says when one is held there.
+type holdOnce struct {
+	kind    string
+	held    chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newHoldOnce(kind string) *holdOnce {
+	return &holdOnce{kind: kind, held: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (h *holdOnce) hook(kind string) {
+	if kind != h.kind {
+		return
+	}
+	first := false
+	h.once.Do(func() { first = true })
+	if first {
+		close(h.held)
+		<-h.release
+	}
+}
+
+// claimDaemon is a daemon for the claim tests: agent-01 with committed work,
+// the adversarial review on with route, and hook between each review's
+// checks and its claim.
+func claimDaemon(t *testing.T, tool *sayTool, adv func(context.Context, state.Agent, string, []acp.ContentBlock) (string, string, []string, error), rv *reviewer, route string, hook func(string)) (testDaemon, state.Agent, state.Agent) {
+	t.Helper()
+	ctx := context.Background()
+	instances := `[{"name":"ab-hello-stack-agent-01","status":"Running","config":{},"expanded_config":{},` +
+		`"state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.8.8.2"}]}}}}]`
+	d := startTestDaemon(t, t.TempDir(), wakeIncus, testConfig{instances: instances, setup: func(s *Server) {
+		s.chat.Launch = tool.launch
+		s.chat.Prepare = func(context.Context, state.Agent, string, int64) error { return nil }
+		s.askAdversarial = adv
+		if rv != nil {
+			s.askReview = rv.ask
+		}
+		s.beforeReviewAct = hook
+	}})
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	lead := leadReadyToChat(t, d, "hello-stack")
+	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Reminders page")
+	commitFiles(t, a.Worktree, map[string]string{"reminders.mjs": "export const perPage = 20;\n"})
+	on := true
+	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{AdversarialReview: &on, AdversarialReviewRoute: &route}); err != nil {
+		t.Fatal(err)
+	}
+	return d, lead, a
+}
+
+// The finish review of an older finish has passed its checks and is about
+// to tell the lead when a newer finish is accepted and starts its
+// adversarial review: the older one loses its claim and doesn't act, and
+// the lead hears once, of the newer finish.
+func TestFinishReviewPastItsChecksLosesToNewerFinish(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
+	adv := &adversary{answers: []string{advOK}}
+	advGate := make(chan struct{})
+	var advCalls atomic.Int32
+	gatedAdv := func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
+		if advCalls.Add(1) == 2 {
+			<-advGate // the newer finish's adversarial review, under way
+		}
+		return adv.ask(ctx, a, model, prompt)
+	}
+	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
+	hold := newHoldOnce("finish-review")
+	d, lead, a := claimDaemon(t, tool, gatedAdv, rv, api.AdversarialRouteLead, hold.hook)
+	finishWork(t, d, a, true)
+	<-hold.held // the older finish review, past its checks
+	finishWork(t, d, a, true)
+	waitFor(t, "the newer finish's adversarial review to start", func() bool { return advCalls.Load() == 2 })
+	close(hold.release)
+	waitFor(t, "the older finish review recorded", func() bool { return len(reviewsOf(t, d, a.Project)) == 1 })
+	close(advGate)
+	waitFor(t, "the newer finish reviewed", func() bool { return len(reviewsOf(t, d, a.Project)) == 2 })
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	notices := finishNotices(t, d, lead, a.Ref())
+	if len(notices) != 1 || !strings.Contains(notices[0], "Second pass") {
+		t.Errorf("the lead was told %q, want one notice, of the newer finish", notices)
+	}
+	if reviews := reviewsOf(t, d, a.Project); !strings.Contains(reviews[0].Note, "not acted on") || reviews[1].Note != "" {
+		t.Errorf("reviews = %+v, want the older not acted on", reviews)
+	}
+}
+
+// An older adversarial review has taken its round and is about to send its
+// findings back when a newer finish starts and finishes its own review: the
+// older one loses its claim, the agent isn't sent stale findings, and the
+// lead hears once, of the newer finish.
+func TestAdversarialSendBackLosesToNewerFinish(t *testing.T) {
+	t.Parallel()
+	tool := &sayTool{replies: []string{"First pass at the page.", "Second pass at the page."}}
+	adv := &adversary{answers: []string{advFail, advOK}}
+	hold := newHoldOnce("adversarial")
+	d, lead, a := claimDaemon(t, tool, adv.ask, nil, api.AdversarialRouteAgent, hold.hook)
+	finishWork(t, d, a, true)
+	<-hold.held // the older review, its round taken, before its send-back
+	finishWork(t, d, a, true)
+	waitFor(t, "the lead to be told of the newer finish", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	close(hold.release)
+	waitFor(t, "the older review recorded", func() bool { return len(adversarialOf(t, d, a.Project)) == 2 })
+	if n := tool.got("adversarial review of your branch"); n != 0 {
+		t.Errorf("the agent was sent stale findings %d times", n)
+	}
+	notices := finishNotices(t, d, lead, a.Ref())
+	if len(notices) != 1 || !strings.Contains(notices[0], "Second pass") || !strings.Contains(notices[0], "Adversarial review: ok.") {
+		t.Errorf("the lead was told %q, want one notice, of the newer finish", notices)
+	}
+	reviews := adversarialOf(t, d, a.Project)
+	var stale *api.AdversarialReview
+	for i := range reviews {
+		if reviews[i].Verdict == api.AdversarialFail {
+			stale = &reviews[i]
+		}
+	}
+	if stale == nil || stale.SentBack || !strings.Contains(stale.Note, "not acted on") {
+		t.Errorf("reviews = %+v, want the failing one not acted on", reviews)
+	}
+}
+
+// What the reviewer says, and the commands it ran, are kept with secrets
+// masked: it may have read one.
+func TestAdversarialMasksSecrets(t *testing.T) {
+	t.Parallel()
+	token := "ghp_" + strings.Repeat("A1b2C3d4", 5)
+	tool := &sayTool{replies: []string{"Added the reminders page."}}
+	adv := &adversary{answers: []string{"```json\n{\"verdict\": \"concerns\", \"findings\": [{\"severity\": \"high\", \"summary\": \"a token is committed: " + token + "\"}]}\n```"}}
+	d, lead, a := adversarialDaemon(t, tool, adv, nil, api.AdversarialRouteLead)
+	finishWork(t, d, a, true)
+	waitFor(t, "the lead to be told", func() bool { return len(finishNotices(t, d, lead, a.Ref())) > 0 })
+	reviews := adversarialOf(t, d, a.Project)
+	if len(reviews) != 1 || len(reviews[0].Findings) != 1 || strings.Contains(reviews[0].Findings[0].Summary, token) {
+		t.Errorf("reviews = %+v, want the token masked", reviews)
+	}
+	if notice := finishNotices(t, d, lead, a.Ref())[0]; strings.Contains(notice, token) {
+		t.Errorf("the lead was told the token: %q", notice)
 	}
 }

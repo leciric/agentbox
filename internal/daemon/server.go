@@ -317,6 +317,12 @@ type Server struct {
 	// the lead last asked them for work (adversarial.go).
 	adversarial     map[string]*adversarialRound
 	adversarialSent map[string]bool
+	// finishOwners is each agent's latest finish generation, which a review
+	// claims before it acts (finishgen.go).
+	finishOwners map[string]*finishOwner
+	// beforeReviewAct, when set (by a test), runs between a review's checks
+	// and its claim, to hold it there.
+	beforeReviewAct func(kind string)
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
@@ -559,6 +565,7 @@ func New(cfg Config) (*Server, error) {
 		reviews:          map[string]*reviewRound{},
 		adversarial:      map[string]*adversarialRound{},
 		adversarialSent:  map[string]bool{},
+		finishOwners:     map[string]*finishOwner{},
 		scheduleKick:     make(chan struct{}, 1),
 		nudged:           map[string]bool{},
 		outcomes:         map[string]agentOutcome{},

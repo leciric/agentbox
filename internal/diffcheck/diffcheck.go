@@ -77,6 +77,11 @@ type Line struct {
 	N    int
 	Text string
 	Hunk int // which hunk of its file, from 0: a removed and an added line in the same one replace each other
+	// Quoted is set on a line of a Go file that starts inside a raw string
+	// literal: text a test quotes (a fixture diff, a command), not code.
+	// Known from the hunk's own lines, so a raw string opened above the hunk
+	// isn't seen.
+	Quoted bool
 }
 
 // Parse reads a unified diff, as git prints it, into its files.
@@ -85,6 +90,7 @@ func Parse(diff string) []File {
 	var f *File
 	oldN, newN, hunk := 0, 0, -1
 	inHunk := false
+	oldRaw, newRaw := false, false // inside a Go raw string, on each side
 	for raw := range strings.SplitSeq(diff, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.HasPrefix(line, "diff --git ") {
@@ -124,21 +130,32 @@ func Parse(diff string) []File {
 			oldN, newN = hunkStart(line)
 			inHunk = true
 			hunk++
+			oldRaw, newRaw = false, false
 			continue
 		}
 		if !inHunk || line == "" {
 			continue
 		}
+		goFile := strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.OldPath, ".go")
 		switch line[0] {
 		case '+':
-			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk})
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newRaw})
 			newN++
+			if goFile {
+				newRaw = rawAfter(line[1:], newRaw)
+			}
 		case '-':
-			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk})
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldRaw})
 			oldN++
+			if goFile {
+				oldRaw = rawAfter(line[1:], oldRaw)
+			}
 		case ' ':
 			oldN++
 			newN++
+			if goFile {
+				oldRaw, newRaw = rawAfter(line[1:], oldRaw), rawAfter(line[1:], newRaw)
+			}
 		}
 	}
 	for i := range files {
@@ -270,6 +287,7 @@ func Check(diff string) []Finding {
 
 // CheckFiles is Check of a diff already parsed.
 func CheckFiles(files []File) []Finding {
+	files = codeOnly(files)
 	var out []Finding
 	removedTests, addedTests := map[string]Line{}, map[string]bool{}
 	removedTestFile := map[string]string{}
@@ -331,7 +349,7 @@ func CheckFiles(files []File) []Finding {
 					out = append(out, Finding{Kind: AddedOnly, Severity: High, File: f.Path, Line: l.N, Detail: "test focused, so the rest of the file stops running: " + clip(l.Text)})
 				}
 			}
-			if suppressRE.MatchString(l.Text) {
+			if suppressRE.MatchString(withoutStrings(l.Text)) {
 				out = append(out, Finding{Kind: LintSuppressed, Severity: Medium, File: f.Path, Line: l.N, Detail: "warning silenced: " + clip(l.Text)})
 			}
 		}
@@ -528,4 +546,87 @@ func loosened(f File) []Finding {
 		}
 	}
 	return out
+}
+
+// codeOnly is files without what a check would misread as code: fixture
+// diffs and patches under testdata, which are other changes quoted whole,
+// and lines inside Go raw strings.
+func codeOnly(files []File) []File {
+	out := make([]File, 0, len(files))
+	for _, f := range files {
+		if isFixtureDiff(f.Path) || isFixtureDiff(f.OldPath) {
+			continue
+		}
+		f.Added = slices.DeleteFunc(slices.Clone(f.Added), func(l Line) bool { return l.Quoted })
+		f.Removed = slices.DeleteFunc(slices.Clone(f.Removed), func(l Line) bool { return l.Quoted })
+		out = append(out, f)
+	}
+	return out
+}
+
+func isFixtureDiff(p string) bool {
+	ext := path.Ext(p)
+	return (ext == ".diff" || ext == ".patch") && (strings.HasPrefix(p, "testdata/") || strings.Contains(p, "/testdata/"))
+}
+
+// rawAfter says whether a line of Go leaves a raw string open, given
+// whether it started inside one. Backquotes in interpreted strings, runes
+// and // comments don't count.
+func rawAfter(line string, in bool) bool {
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if in {
+			if c == '`' {
+				in = false
+			}
+			continue
+		}
+		switch c {
+		case '`':
+			in = true
+		case '"', '\'':
+			for i++; i < len(line) && line[i] != c; i++ {
+				if line[i] == '\\' {
+					i++
+				}
+			}
+		case '/':
+			if i+1 < len(line) && line[i+1] == '/' {
+				return false
+			}
+		}
+	}
+	return in
+}
+
+// withoutStrings is a line with its one-line string literals ("…" and
+// `…`) taken out, so a pattern or message that names a suppression (a
+// regexp of them, say) isn't one. A comment's suppression stays.
+func withoutStrings(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if c != '"' && c != '`' {
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' && i > 0 && strings.Contains(line[:i], "//") {
+			b.WriteString(line[i:]) // inside a comment already
+			break
+		}
+		end := i + 1
+		for end < len(line) && line[end] != c {
+			if c == '"' && line[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end >= len(line) {
+			b.WriteString(line[i:]) // unclosed: leave it
+			break
+		}
+		b.WriteString(`""`)
+		i = end
+	}
+	return b.String()
 }

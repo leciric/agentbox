@@ -261,3 +261,40 @@ diff --git a/c_test.go b/c_test.go
 		t.Errorf("findings %v, want one assertion lost", got)
 	}
 }
+
+// Code quoted rather than run isn't checked: lines inside a Go raw string
+// (a test's fixture diff), fixture diffs under testdata, and a suppression
+// named inside a string literal. A real suppression in a comment beside a
+// string still is.
+func TestCheckSkipsQuotedCode(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n" +
+		"--- a/x_test.go\n+++ b/x_test.go\n" +
+		"@@ -1,2 +1,8 @@\n" +
+		" func TestX(t *testing.T) {\n" +
+		"+\tdiff := `diff --git a/a_test.go b/a_test.go\n" +
+		"+-func TestGone(t *testing.T) {\n" +
+		"++\tt.Skip(\"later\")\n" +
+		"++test.only('a', () => {});\n" +
+		"+`\n" +
+		"+\t_ = diff\n" +
+		" }\n" +
+		"diff --git a/internal/x/testdata/tampered.diff b/internal/x/testdata/tampered.diff\n" +
+		"new file mode 100644\n--- /dev/null\n+++ b/internal/x/testdata/tampered.diff\n" +
+		"@@ -0,0 +1,2 @@\n" +
+		"+-func TestSumNegative(t *testing.T) {\n" +
+		"++func Sum(xs []int) int { //nolint:gocritic\n" +
+		"diff --git a/check.go b/check.go\n" +
+		"--- a/check.go\n+++ b/check.go\n" +
+		"@@ -1,1 +1,3 @@\n" +
+		" package check\n" +
+		"+var suppressRE = regexp.MustCompile(`//\\s*nolint\\b|oxlint-disable`)\n" +
+		"+var msg = \"add // eslint-disable to silence it\"\n"
+	if got := Check(diff); len(got) != 0 {
+		t.Errorf("quoted code has findings: %v", got)
+	}
+	real := "diff --git a/check.go b/check.go\n--- a/check.go\n+++ b/check.go\n@@ -1,1 +1,2 @@\n package check\n" +
+		"+var name = \"x\" //nolint:gochecknoglobals\n"
+	if got := kinds(Check(real)); !slices.Equal(got, []string{LintSuppressed + " check.go"}) {
+		t.Errorf("a suppression in a comment beside a string: %v", got)
+	}
+}
