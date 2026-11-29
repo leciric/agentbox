@@ -45,10 +45,30 @@ func TestDescribeSecrets(t *testing.T) {
 		{Name: "STRIPE_KEY", Scope: "project"},
 		{Name: "AGENT_TOKEN", Scope: "agent", Agent: "agent-02"},
 		{Name: "AZURE_TOKEN", Scope: "project", LeadManaged: true},
+		{Name: "NPM_TOKEN", Scope: "global"},
+		{Name: "STRIPE_KEY", Scope: "global", Overridden: true},
+		{Name: "SENTRY_DSN", Scope: "global", OverriddenBy: []string{"pawly/agent-01"}},
 	})
+	if !strings.Contains(got, "$NPM_TOKEN — global: every agent of every project") ||
+		!strings.Contains(got, "$STRIPE_KEY — global: every agent of every project, set in AgentBox's Settings; overridden: this project has its own") ||
+		!strings.Contains(got, "$SENTRY_DSN — global: every agent of every project, set in AgentBox's Settings; overridden for pawly/agent-01") {
+		t.Errorf("describeSecrets didn't mark the global ones: %q", got)
+	}
 	if !strings.Contains(got, "$STRIPE_KEY — every agent of this project\n") || !strings.Contains(got, "$AGENT_TOKEN — agent-02 only") ||
 		!strings.Contains(got, "$AZURE_TOKEN — every agent of this project; managed by you") {
 		t.Errorf("describeSecrets = %q", got)
+	}
+}
+
+// TestAgentsInOverriddenGlobal: a global secret a project or an agent
+// overrides reaches none of that list's agents, so its IN column must not say
+// "no agent yet", which promises it to the next one.
+func TestAgentsInOverriddenGlobal(t *testing.T) {
+	if got := agentsIn(api.Secret{Name: "NPM_TOKEN", Scope: "global", Overridden: true}); got != "-" {
+		t.Errorf("agentsIn(overridden global) = %q; want -", got)
+	}
+	if got := agentsIn(api.Secret{Name: "NPM_TOKEN", Scope: "global"}); got != "no agent yet" {
+		t.Errorf("agentsIn(global in no agent) = %q", got)
 	}
 }
 

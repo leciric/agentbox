@@ -165,9 +165,12 @@ const filesBase = (ref: string) => {
   return isLeadName(name) ? `${projectChatBase(ref)}/files` : `${agent(ref)}/files`;
 };
 
-// A secrets target is a project ("pawly") or one agent ("pawly/agent-01"),
-// the same two scopes the command line takes.
-const secretsBase = (target: string) => (target.includes('/') ? `${agent(target)}/secrets` : `${project(target)}/secrets`);
+// A secrets target is a project ("pawly"), one agent ("pawly/agent-01"), or
+// globalSecrets for every agent of every project: the scopes the command line
+// takes.
+export const globalSecrets = '*';
+const secretsBase = (target: string) =>
+  target === globalSecrets ? '/v1/secrets' : target.includes('/') ? `${agent(target)}/secrets` : `${project(target)}/secrets`;
 // Connectors take the same two targets, and '' for the AgentBox-wide ones.
 const connectorsBase = (target: string) =>
   target === '' ? '/v1/connectors' : target.includes('/') ? `${agent(target)}/connectors` : `${project(target)}/connectors`;

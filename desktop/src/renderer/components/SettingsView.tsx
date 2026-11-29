@@ -22,6 +22,7 @@ import {
   ListChecks,
   LoaderCircle,
   LogIn,
+  Lock,
   Plug,
   Wand2,
   Monitor,
@@ -46,7 +47,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import * as T from "../../shared/api";
-import { api } from "../lib/api";
+import { api, globalSecrets } from "../lib/api";
 import { formatDate, formatList, languages, t, useT, type MessageKey } from "../lib/i18n";
 import { isNightly, isUpgrade } from "../lib/nightly";
 import { openLatestRelease } from "../lib/releaseLink";
@@ -100,6 +101,7 @@ import { Code, Notice, Panel } from "./ui/card";
 import { projectSection } from "./ProjectSettings";
 import { SkillsPanel } from "./SkillsPanel";
 import { ConnectorsTab } from "./ConnectorsTab";
+import { SecretsTab } from "./SecretsTab";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
@@ -1669,6 +1671,29 @@ function InstalledSettings({
       ],
     },
     {
+      id: "secrets",
+      title: t("settings.section.secrets.title"),
+      description: t("settings.section.secrets.description"),
+      scope: "installation",
+      nav: t("settings.nav.ai"),
+      groups: [
+        {
+          id: "secrets",
+          title: t("settings.group.secrets.title"),
+          cards: true,
+          entries: [
+            {
+              id: "global-secrets",
+              description: t("settings.section.secrets.description"),
+              label: t("settings.section.secrets.title"),
+              keywords: t("settings.entry.secrets.keywords"),
+              render: () => <SecretsTab target={globalSecrets} embedded />,
+            },
+          ],
+        },
+      ],
+    },
+    {
       id: "memory",
       title: t("settings.section.memory.title"),
       description: t("settings.section.memory.description"),
@@ -1997,6 +2022,7 @@ const sectionIcons: SectionIcons = {
   skills: Wand2,
   connectors: Plug,
   instructions: ScrollText,
+  secrets: Lock,
   memory: Brain,
   phone: Smartphone,
   apps: Blocks,
