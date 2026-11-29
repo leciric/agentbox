@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, KeyRound, LoaderCircle, Lock, Plus, X } from 'lucide-react';
+import { Eye, EyeOff, Globe, KeyRound, LoaderCircle, Lock, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
-import { api } from '../lib/api';
+import { api, globalSecrets } from '../lib/api';
 import { formatDateTime, t as tt, useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
-import { errorMessage, timeAgo } from '../lib/utils';
+import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { BrowserCookiesCard } from './BrowserCookies';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Badge } from './ui/badge';
@@ -17,32 +17,55 @@ import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 import { AIToolSecretWarning } from './ToolCredential';
 
-// Secrets, a section of a project's or an agent's Settings tab: API keys and tokens handed to a project's agents, or to one
-// agent. A target is "pawly" or "pawly/agent-01".
+// Secrets, a section of a project's or an agent's Settings tab, and of the
+// app's Settings: API keys and tokens handed to every agent of every project
+// (global), to a project's agents, or to one agent. A target is globalSecrets,
+// "pawly" or "pawly/agent-01". Of secrets of one name, the narrower scope is
+// what an agent gets (agent > project > global): a global one a project or an
+// agent overrides is still listed, marked overridden.
 //
 // The value field is write-only, and not because the app hides it: the daemon
 // has no route that returns a value, so there is nothing here to reveal. What
 // the page can show is a name, where it applies, when it was last set, and
 // which agents have it.
 
-export function SecretsTab({ target }: { target: string }) {
+// embedded drops the tab's own scrolling and margins, inside a Settings page.
+export function SecretsTab({ target, embedded }: { target: string; embedded?: boolean }) {
   const t = useT();
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const forAgent = target.includes('/');
+  const forGlobal = target === globalSecrets;
+  const forAgent = !forGlobal && target.includes('/');
+  const scope: T.Secret['scope'] = forGlobal ? 'global' : forAgent ? 'agent' : 'project';
   const secrets = useQuery({ queryKey: ['secrets', target], queryFn: () => api.secrets(target) });
   const [deleting, setDeleting] = useState<T.Secret | null>(null);
 
-  // An agent's list carries its project's secrets too, marked with their
-  // scope. They are shown above its own, read-only: they belong to the project.
-  const mine = secrets.data?.filter((s) => (forAgent ? s.scope === 'agent' : s.scope === 'project')) ?? [];
+  // A project's and an agent's lists carry the wider scopes' secrets too,
+  // marked with their scope. They are shown above its own, read-only: they
+  // belong to the project, or to every project.
+  const mine = secrets.data?.filter((s) => s.scope === scope) ?? [];
+  const fromGlobal = forGlobal ? [] : (secrets.data?.filter((s) => s.scope === 'global') ?? []);
   const inherited = forAgent ? (secrets.data?.filter((s) => s.scope === 'project') ?? []) : [];
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['secrets'] });
 
   return (
-    <div className="h-full overflow-y-auto p-5">
-      <div className="mx-auto grid max-w-4xl gap-4">
-        <SecretForm target={target} forAgent={forAgent} onSaved={refresh} />
+    <div className={cn(!embedded && 'h-full overflow-y-auto p-5')}>
+      <div className={cn('mx-auto grid gap-4', !embedded && 'max-w-4xl')}>
+        <SecretForm target={target} scope={scope} onSaved={refresh} />
+
+        {fromGlobal.length > 0 && (
+          <Card
+            title={t('agent.secrets.fromGlobal', { count: fromGlobal.length })}
+            icon={Globe}
+            description={t('agent.secrets.fromGlobalDescription')}
+          >
+            <ul className="grid gap-2" aria-label={t('agent.secrets.globalList')}>
+              {fromGlobal.map((secret) => (
+                <SecretRow key={secret.name} secret={secret} />
+              ))}
+            </ul>
+          </Card>
+        )}
 
         {inherited.length > 0 && (
           <Card
@@ -59,12 +82,20 @@ export function SecretsTab({ target }: { target: string }) {
         )}
 
         <Card
-          title={forAgent ? t('agent.secrets.ownTitle', { count: mine.length }) : t('agent.secrets.projectTitle', { count: mine.length })}
+          title={
+            forGlobal
+              ? t('agent.secrets.globalTitle', { count: mine.length })
+              : forAgent
+                ? t('agent.secrets.ownTitle', { count: mine.length })
+                : t('agent.secrets.projectTitle', { count: mine.length })
+          }
           icon={KeyRound}
           description={
-            forAgent
-              ? t('agent.secrets.ownDescription')
-              : t('agent.secrets.projectDescription')
+            forGlobal
+              ? t('agent.secrets.globalDescription')
+              : forAgent
+                ? t('agent.secrets.ownDescription')
+                : t('agent.secrets.projectDescription')
           }
         >
           {secrets.error && <Notice>{errorMessage(secrets.error)}</Notice>}
@@ -81,7 +112,7 @@ export function SecretsTab({ target }: { target: string }) {
           </ul>
         </Card>
 
-        {!forAgent && <BrowserCookiesCard project={target} />}
+        {scope === 'project' && <BrowserCookiesCard project={target} />}
       </div>
 
       <ConfirmDialog
@@ -89,9 +120,11 @@ export function SecretsTab({ target }: { target: string }) {
         onOpenChange={(open) => !open && setDeleting(null)}
         title={t('agent.secrets.removeTitle', { name: deleting?.name ?? '' })}
         description={
-          deleting?.scope === 'project'
-            ? t('agent.secrets.removeProject', { project: projectLabel(deleting?.project ?? '', projects.data) })
-            : t('agent.secrets.removeAgent', { agent: deleting?.agent ?? '' })
+          deleting?.scope === 'global'
+            ? t('agent.secrets.removeGlobal', { name: deleting?.name ?? '' })
+            : deleting?.scope === 'project'
+              ? t('agent.secrets.removeProject', { project: projectLabel(deleting?.project ?? '', projects.data) })
+              : t('agent.secrets.removeAgent', { agent: deleting?.agent ?? '' })
         }
         confirmLabel={t('common.remove')}
         destructive
@@ -108,7 +141,7 @@ export function SecretsTab({ target }: { target: string }) {
 // SecretForm stores a secret. The value box is masked, can be shown while you
 // type it, and is cleared as soon as it is stored: there is nothing to come
 // back to, since no page can read a stored value.
-function SecretForm({ target, forAgent, onSaved }: { target: string; forAgent: boolean; onSaved: () => Promise<unknown> }) {
+function SecretForm({ target, scope, onSaved }: { target: string; scope: T.Secret['scope']; onSaved: () => Promise<unknown> }) {
   const t = useT();
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -129,12 +162,14 @@ function SecretForm({ target, forAgent, onSaved }: { target: string; forAgent: b
 
   return (
     <Card
-      title={forAgent ? t('agent.secrets.giveAgent') : t('agent.secrets.giveProject')}
+      title={scope === 'global' ? t('agent.secrets.giveGlobal') : scope === 'agent' ? t('agent.secrets.giveAgent') : t('agent.secrets.giveProject')}
       icon={Plus}
       description={
-        forAgent
-          ? t('agent.secrets.giveAgentDescription')
-          : t('agent.secrets.giveProjectDescription')
+        scope === 'global'
+          ? t('agent.secrets.giveGlobalDescription')
+          : scope === 'agent'
+            ? t('agent.secrets.giveAgentDescription')
+            : t('agent.secrets.giveProjectDescription')
       }
     >
       <form
@@ -213,14 +248,25 @@ function SecretRow({ secret, onDelete, onChanged }: { secret: T.Secret; onDelete
     <li
       data-secret={secret.name}
       data-secret-scope={secret.scope}
+      data-secret-overridden={secret.overridden ? '' : undefined}
       className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong"
     >
       <span className="font-mono text-ui text-primary">${secret.name}</span>
-      <Badge variant={secret.scope === 'project' ? 'info' : 'brand'}>{secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}</Badge>
+      <Badge variant={secret.scope === 'agent' ? 'brand' : 'info'}>
+        {secret.scope === 'global' ? t('agent.secrets.scopeGlobal') : secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}
+      </Badge>
+      {secret.overridden && (
+        <Tip label={t('agent.secrets.overriddenTip', { name: secret.name })}>
+          <Badge variant="warning">{t('agent.secrets.overridden')}</Badge>
+        </Tip>
+      )}
       <span className="text-caption text-subtle" title={formatDateTime(secret.updatedAt)}>
         {t('agent.secrets.updated', { when: timeAgo(secret.updatedAt) })}
       </span>
-      <span className="text-caption text-subtle">{whereItIs(secret)}</span>
+      {!secret.overridden && <span className="text-caption text-subtle">{whereItIs(secret)}</span>}
+      {secret.scope === 'global' && onDelete && (secret.overriddenBy?.length ?? 0) > 0 && (
+        <span className="min-w-0 break-words text-caption text-subtle">{t('agent.secrets.overriddenBy', { scopes: secret.overriddenBy!.join(', ') })}</span>
+      )}
       {secret.warning && (
         <Tip label={secret.warning}>
           <Badge variant="warning" data-secret-ai-tool-warning>{t('agent.secrets.forCodeOnly')}</Badge>
@@ -258,6 +304,6 @@ function SecretRow({ secret, onDelete, onChanged }: { secret: T.Secret; onDelete
 function whereItIs(secret: T.Secret): string {
   if (secret.agents.length === 0) return tt('agent.secrets.inNone');
   if (secret.scope === 'agent') return tt('agent.secrets.inThis');
-  if (secret.agents.length === 1) return tt('agent.secrets.inOne', { agent: secret.agents[0].split('/')[1] });
+  if (secret.agents.length === 1) return tt('agent.secrets.inOne', { agent: secret.scope === 'global' ? secret.agents[0] : secret.agents[0].split('/')[1] });
   return tt('agent.secrets.inMany', { count: secret.agents.length });
 }

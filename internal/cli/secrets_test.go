@@ -213,3 +213,56 @@ func addAgentRow(t *testing.T, project, name string) {
 		t.Fatal(err)
 	}
 }
+
+// TestGlobalSecretsCommands is --global: set, list, the project's list marking
+// a global it overrides, and removal.
+func TestGlobalSecretsCommands(t *testing.T) {
+	isolate(t)
+	startDaemon(t)
+	repo := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := run(t, "", "add", repo); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, "npm-global-value", "secrets", "set", "--global", "NPM_TOKEN", "--value-stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Stored NPM_TOKEN for every agent of every project")
+	if strings.Contains(out, "npm-global-value") {
+		t.Errorf("the command printed the value back:\n%s", out)
+	}
+	if _, err := run(t, "x", "secrets", "set", "--global", "hello-stack", "NPM_TOKEN", "--value-stdin"); err == nil {
+		t.Error("--global with a target too was taken")
+	}
+
+	out, err = run(t, "", "secrets", "list", "--global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "$NPM_TOKEN", "global")
+
+	// The project's own overrides it, and its list says so.
+	if _, err := run(t, "npm-project-value", "secrets", "set", "hello-stack", "NPM_TOKEN", "--value-stdin"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, "", "secrets", "list", "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "global, overridden", "project")
+	out, err = run(t, "", "secrets", "list", "--global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "global, overridden in hello-stack")
+
+	out, err = run(t, "", "secrets", "rm", "--global", "NPM_TOKEN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Removed the global NPM_TOKEN")
+	if out, _ := run(t, "", "secrets", "list", "--global"); !strings.Contains(out, "No global secrets yet") {
+		t.Errorf("list --global after removing = %q", out)
+	}
+}

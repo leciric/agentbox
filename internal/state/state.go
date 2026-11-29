@@ -1904,6 +1904,13 @@ var migrations = []string{
 	// copy the data of the projects it reaches, and merge its own into them
 	// and add its projects here. Off until the owner says so.
 	`ALTER TABLE share_peers ADD COLUMN sync INTEGER NOT NULL DEFAULT 0`,
+	// Global secrets: the secrets rows of project "*" (GlobalProject) and no
+	// agent, which every agent of every project gets unless its project or itself has its
+	// own of the name (agent > project > global, package secrets). The rows
+	// need no column of their own; this index serves the one lookup they add,
+	// every scope's row of one name (SecretsNamed), so a global secret can say
+	// who overrides it.
+	`CREATE INDEX secrets_by_name ON secrets (name, project, agent)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
