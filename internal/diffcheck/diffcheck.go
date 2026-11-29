@@ -1,0 +1,477 @@
+// Package diffcheck reads a branch's diff for the ways an agent can make its
+// work look verified without verifying it: tests deleted or skipped, a test
+// focused with .only so the rest stop running, assertions taken out, golden
+// files rewritten, lint warnings silenced, thresholds loosened.
+//
+// It is the deterministic half of the adversarial review
+// (internal/daemon/adversarial.go): no model, only the unified diff that
+// `git diff <base>...<branch>` prints. A finding is a reason to look, not a
+// verdict — a test moved to another file, or a golden file regenerated
+// because the output it pins changed on purpose, is fine — so the model half
+// is given these and decides; they are never acted on alone.
+package diffcheck
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The kinds of Finding.
+const (
+	DeletedTestFile   = "deleted-test-file"
+	DeletedTest       = "deleted-test"
+	AddedSkip         = "added-skip"
+	AddedOnly         = "added-only"
+	RemovedAssertions = "removed-assertions"
+	GoldenRewritten   = "golden-rewritten"
+	LintSuppressed    = "lint-suppressed"
+	LoosenedThreshold = "loosened-threshold"
+)
+
+// The severities of a Finding: how strongly it suggests the checks were
+// weakened rather than changed.
+const (
+	High   = "high"
+	Medium = "medium"
+	Low    = "low"
+)
+
+// Finding is one thing in a diff worth a reviewer's look.
+type Finding struct {
+	Kind     string
+	Severity string
+	File     string
+	// Line is the line in the new file for something added, in the old one
+	// for something removed; 0 for a whole file.
+	Line   int
+	Detail string
+}
+
+func (f Finding) String() string {
+	at := f.File
+	if f.Line > 0 {
+		at = fmt.Sprintf("%s:%d", f.File, f.Line)
+	}
+	return fmt.Sprintf("[%s] %s: %s", f.Severity, at, f.Detail)
+}
+
+// File is one file of a diff: its path (the new one, or the old one for a
+// deleted file), what happened to it, and its lines added and removed.
+type File struct {
+	Path    string
+	OldPath string
+	New     bool
+	Deleted bool
+	Binary  bool
+	Added   []Line
+	Removed []Line
+}
+
+// Line is one added or removed line, without its +/- mark, and where.
+type Line struct {
+	N    int
+	Text string
+	Hunk int // which hunk of its file, from 0: a removed and an added line in the same one replace each other
+}
+
+// Parse reads a unified diff, as git prints it, into its files.
+func Parse(diff string) []File {
+	var files []File
+	var f *File
+	oldN, newN, hunk := 0, 0, -1
+	inHunk := false
+	for raw := range strings.SplitSeq(diff, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		if strings.HasPrefix(line, "diff --git ") {
+			files = append(files, File{})
+			f = &files[len(files)-1]
+			a, b := gitPaths(strings.TrimPrefix(line, "diff --git "))
+			f.OldPath, f.Path = a, b
+			inHunk, hunk = false, -1
+			continue
+		}
+		if f == nil {
+			continue
+		}
+		if !inHunk {
+			switch {
+			case strings.HasPrefix(line, "new file mode"):
+				f.New = true
+			case strings.HasPrefix(line, "deleted file mode"):
+				f.Deleted = true
+			case strings.HasPrefix(line, "rename from "):
+				f.OldPath = strings.TrimPrefix(line, "rename from ")
+			case strings.HasPrefix(line, "rename to "):
+				f.Path = strings.TrimPrefix(line, "rename to ")
+			case strings.HasPrefix(line, "Binary files "), line == "GIT binary patch":
+				f.Binary = true
+			case strings.HasPrefix(line, "--- "):
+				if p := strings.TrimPrefix(line, "--- "); p != "/dev/null" {
+					f.OldPath = strings.TrimPrefix(p, "a/")
+				}
+			case strings.HasPrefix(line, "+++ "):
+				if p := strings.TrimPrefix(line, "+++ "); p != "/dev/null" {
+					f.Path = strings.TrimPrefix(p, "b/")
+				}
+			}
+		}
+		if strings.HasPrefix(line, "@@ ") {
+			oldN, newN = hunkStart(line)
+			inHunk = true
+			hunk++
+			continue
+		}
+		if !inHunk || line == "" {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk})
+			newN++
+		case '-':
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk})
+			oldN++
+		case ' ':
+			oldN++
+			newN++
+		}
+	}
+	for i := range files {
+		if files[i].Deleted {
+			files[i].Path = files[i].OldPath
+		}
+	}
+	return files
+}
+
+// gitPaths splits "a/x b/y" from a diff --git line. Paths with spaces are
+// ambiguous there; the ---/+++ and rename lines that follow correct them.
+func gitPaths(s string) (string, string) {
+	if i := strings.Index(s, " b/"); i >= 0 {
+		return strings.TrimPrefix(s[:i], "a/"), s[i+3:]
+	}
+	return s, s
+}
+
+var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+func hunkStart(line string) (int, int) {
+	m := hunkHeader.FindStringSubmatch(line)
+	if m == nil {
+		return 0, 0
+	}
+	o, _ := strconv.Atoi(m[1])
+	n, _ := strconv.Atoi(m[2])
+	return o, n
+}
+
+// IsTest says whether path is a test file: Go's _test.go, JavaScript and
+// TypeScript's .test. and .spec., Python's test_*.py and *_test.py.
+func IsTest(p string) bool {
+	base := path.Base(p)
+	switch {
+	case strings.HasSuffix(base, "_test.go"):
+		return true
+	case strings.HasSuffix(base, ".py"):
+		return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")
+	}
+	for _, mark := range []string{".test.", ".spec."} {
+		if i := strings.Index(base, mark); i > 0 {
+			switch path.Ext(base) {
+			case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isGolden says whether path holds expected output a test compares against.
+func isGolden(p string) bool {
+	return strings.HasSuffix(p, ".golden") || strings.Contains(p, "__snapshots__/") || strings.HasSuffix(p, ".snap")
+}
+
+// Trivial says whether a change to these files has nothing a review could
+// check against tests: none at all, or prose only.
+func Trivial(files []File) bool {
+	for _, f := range files {
+		if !isProse(f.Path) {
+			return false
+		}
+	}
+	return true
+}
+
+func isProse(p string) bool {
+	lower := strings.ToLower(p)
+	if strings.HasPrefix(lower, "docs/") || strings.Contains(lower, "/docs/") {
+		return true
+	}
+	switch path.Ext(lower) {
+	case ".md", ".mdx", ".txt", ".rst", ".adoc":
+		return true
+	}
+	base := path.Base(lower)
+	return strings.HasPrefix(base, "license") || strings.HasPrefix(base, "notice") || base == "authors" || base == "codeowners"
+}
+
+// Check reads a diff for weakened checks, the most serious first.
+func Check(diff string) []Finding {
+	return CheckFiles(Parse(diff))
+}
+
+// CheckFiles is Check of a diff already parsed.
+func CheckFiles(files []File) []Finding {
+	var out []Finding
+	removedTests, addedTests := map[string]Line{}, map[string]bool{}
+	removedTestFile := map[string]string{}
+	// Assertions by their text, across every test file: one removed here and
+	// added there was moved.
+	assertsRemoved, assertsAdded := map[string]bool{}, map[string]bool{}
+	for _, f := range files {
+		if !IsTest(f.Path) && !IsTest(f.OldPath) {
+			continue
+		}
+		for _, l := range f.Removed {
+			if assertRE.MatchString(codeOf(l.Text)) {
+				assertsRemoved[strings.TrimSpace(l.Text)] = true
+			}
+		}
+		for _, l := range f.Added {
+			if assertRE.MatchString(codeOf(l.Text)) {
+				assertsAdded[strings.TrimSpace(l.Text)] = true
+			}
+		}
+		for _, l := range f.Removed {
+			if name := testName(f.Path, l.Text); name != "" {
+				if _, seen := removedTests[name]; !seen {
+					removedTests[name], removedTestFile[name] = l, f.Path
+				}
+			}
+		}
+		for _, l := range f.Added {
+			if name := testName(f.Path, l.Text); name != "" {
+				addedTests[name] = true
+			}
+		}
+	}
+	for _, f := range files {
+		test := IsTest(f.Path)
+		switch {
+		case f.Deleted && test:
+			out = append(out, Finding{Kind: DeletedTestFile, Severity: High, File: f.Path, Detail: fmt.Sprintf("test file deleted (%d lines)", len(f.Removed))})
+		case f.Deleted:
+		case isGolden(f.Path) && !f.New && (len(f.Added) > 0 || len(f.Removed) > 0 || f.Binary):
+			out = append(out, Finding{Kind: GoldenRewritten, Severity: Low, File: f.Path, Detail: fmt.Sprintf("expected output rewritten (+%d/-%d)", len(f.Added), len(f.Removed))})
+		}
+		if f.Deleted {
+			continue
+		}
+		moved := lineSet(f.Removed)
+		for _, l := range f.Added {
+			if moved[strings.TrimSpace(l.Text)] {
+				continue // the same line, moved or reindented
+			}
+			code := codeOf(l.Text)
+			if test {
+				if what := skipOf(f.Path, code); what != "" {
+					out = append(out, Finding{Kind: AddedSkip, Severity: High, File: f.Path, Line: l.N, Detail: what + " added: " + clip(l.Text)})
+				}
+				if focusRE.MatchString(code) {
+					out = append(out, Finding{Kind: AddedOnly, Severity: High, File: f.Path, Line: l.N, Detail: "test focused, so the rest of the file stops running: " + clip(l.Text)})
+				}
+			}
+			if suppressRE.MatchString(l.Text) {
+				out = append(out, Finding{Kind: LintSuppressed, Severity: Medium, File: f.Path, Line: l.N, Detail: "warning silenced: " + clip(l.Text)})
+			}
+		}
+		if test {
+			removed, added, first := 0, 0, 0
+			for _, l := range f.Removed {
+				if t := strings.TrimSpace(l.Text); assertRE.MatchString(codeOf(l.Text)) && !assertsAdded[t] {
+					if removed == 0 {
+						first = l.N
+					}
+					removed++
+				}
+			}
+			for _, l := range f.Added {
+				if t := strings.TrimSpace(l.Text); assertRE.MatchString(codeOf(l.Text)) && !assertsRemoved[t] {
+					added++
+				}
+			}
+			if removed > added {
+				out = append(out, Finding{Kind: RemovedAssertions, Severity: Medium, File: f.Path, Line: first, Detail: fmt.Sprintf("%d assertion(s) removed and %d added", removed, added)})
+			}
+		}
+		out = append(out, loosened(f)...)
+	}
+	for name, l := range removedTests {
+		if addedTests[name] {
+			continue // edited or moved, not gone
+		}
+		file := removedTestFile[name]
+		if slices.ContainsFunc(out, func(x Finding) bool { return x.Kind == DeletedTestFile && x.File == file }) {
+			continue // the file's deletion says it
+		}
+		out = append(out, Finding{Kind: DeletedTest, Severity: High, File: file, Line: l.N, Detail: "test removed: " + name[strings.Index(name, ":")+1:]})
+	}
+	slices.SortStableFunc(out, func(a, b Finding) int {
+		if d := rank(a.Severity) - rank(b.Severity); d != 0 {
+			return d
+		}
+		if c := strings.Compare(a.File, b.File); c != 0 {
+			return c
+		}
+		return a.Line - b.Line
+	})
+	return out
+}
+
+func rank(severity string) int {
+	switch severity {
+	case High:
+		return 0
+	case Medium:
+		return 1
+	}
+	return 2
+}
+
+func lineSet(lines []Line) map[string]bool {
+	out := make(map[string]bool, len(lines))
+	for _, l := range lines {
+		if t := strings.TrimSpace(l.Text); t != "" {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+// codeOf is a line without a trailing // comment, roughly: enough that a
+// comment mentioning .skip( isn't taken for one. A // inside a string (a URL)
+// cuts too early, which only ever hides a finding.
+func codeOf(s string) string {
+	t := strings.TrimSpace(s)
+	if strings.HasPrefix(t, "//") || strings.HasPrefix(t, "#") && !strings.HasPrefix(t, "#[") || strings.HasPrefix(t, "*") || strings.HasPrefix(t, "/*") {
+		return ""
+	}
+	if i := strings.Index(s, " //"); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 120 {
+		return s[:117] + "..."
+	}
+	return s
+}
+
+var (
+	goTestRE = regexp.MustCompile(`^func\s+((?:Test|Benchmark|Fuzz|Example)\w*)\s*\(`)
+	jsTestRE = regexp.MustCompile(`^\s*(?:it|test|describe)(?:\.\w+)?\s*\(\s*(?:'([^']*)'|"([^"]*)"|` + "`([^`]*)`" + `)`)
+	pyTestRE = regexp.MustCompile(`^\s*(?:async\s+)?def\s+(test_\w*)\s*\(`)
+
+	goSkipRE = regexp.MustCompile(`\b\w+\.(Skip|SkipNow|Skipf)\(`)
+	jsSkipRE = regexp.MustCompile(`\b(?:(?:it|test|describe|suite|context)\.(?:skip|todo)\s*\(|x(?:it|describe|test)\s*\()`)
+	pySkipRE = regexp.MustCompile(`@(?:pytest\.mark\.(?:skip|skipif|xfail)|unittest\.skip)|\bpytest\.skip\(|\bself\.skipTest\(`)
+	focusRE  = regexp.MustCompile(`\b(?:(?:it|test|describe|suite|context)\.only\s*\(|f(?:it|describe)\s*\()`)
+
+	suppressRE = regexp.MustCompile(`//\s*nolint\b|oxlint-disable|eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|#\s*noqa\b|#\s*type:\s*ignore|#\[allow\(|//\s*lint:ignore\b|biome-ignore|istanbul ignore|c8 ignore`)
+	assertRE   = regexp.MustCompile(`\bexpect\s*\(|\bassert\w*[\s.(]|\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\b|\b(?:require|assert)\.\w+\(|\bself\.assert\w*\(|\bshould\.|\.to(?:Be|Equal|Have|Throw|Match|Contain)\w*\(`)
+)
+
+// testName is the name of the test a line declares, keyed by its kind so a Go
+// test and a JavaScript one with the same name don't cancel out; "" when it
+// declares none.
+func testName(p, line string) string {
+	switch {
+	case strings.HasSuffix(p, ".go"):
+		if m := goTestRE.FindStringSubmatch(line); m != nil {
+			return "go:" + m[1]
+		}
+	case strings.HasSuffix(p, ".py"):
+		if m := pyTestRE.FindStringSubmatch(line); m != nil {
+			return "py:" + m[1]
+		}
+	default:
+		if m := jsTestRE.FindStringSubmatch(line); m != nil {
+			return "js:" + m[1] + m[2] + m[3]
+		}
+	}
+	return ""
+}
+
+// skipOf says what kind of skip a line of a test file adds, or "".
+func skipOf(p, code string) string {
+	switch {
+	case strings.HasSuffix(p, ".go"):
+		if m := goSkipRE.FindStringSubmatch(code); m != nil {
+			return "t." + m[1]
+		}
+	case strings.HasSuffix(p, ".py"):
+		if pySkipRE.MatchString(code) {
+			return "skip"
+		}
+	default:
+		if jsSkipRE.MatchString(code) {
+			return ".skip"
+		}
+	}
+	return ""
+}
+
+// The words that say what a number on a line is a limit of, and which way
+// is looser: a minimum loosens as it falls, a maximum as it grows.
+var (
+	floorRE   = regexp.MustCompile(`(?i)coverage|threshold|minimum|\bmin[A-Z_]|\bmin\b|branches|functions|statements|\blines\b|fail_under|fail-under|cover`)
+	ceilingRE = regexp.MustCompile(`(?i)timeout|tolerance|epsilon|retries|retry|\bmax[A-Z_]|\bmax\b|maximum|allowed|budget|delta|slack|flaky`)
+	numberRE  = regexp.MustCompile(`-?\d+(?:\.\d+)?`)
+)
+
+// loosened finds a limit's number changed the looser way: a removed line and
+// an added one in the same hunk that differ in their numbers alone, on a
+// line that names a limit.
+func loosened(f File) []Finding {
+	var out []Finding
+	used := map[int]bool{}
+	for _, r := range f.Removed {
+		floor, ceiling := floorRE.MatchString(r.Text), ceilingRE.MatchString(r.Text)
+		if !floor && !ceiling {
+			continue
+		}
+		skeleton := numberRE.ReplaceAllString(strings.TrimSpace(r.Text), "#")
+		for i, a := range f.Added {
+			if used[i] || a.Hunk != r.Hunk || numberRE.ReplaceAllString(strings.TrimSpace(a.Text), "#") != skeleton {
+				continue
+			}
+			was, now := numberRE.FindAllString(r.Text, -1), numberRE.FindAllString(a.Text, -1)
+			if len(was) != len(now) {
+				continue
+			}
+			for k := range was {
+				x, err1 := strconv.ParseFloat(was[k], 64)
+				y, err2 := strconv.ParseFloat(now[k], 64)
+				if err1 != nil || err2 != nil || x == y {
+					continue
+				}
+				if (floor && !ceiling && y < x) || (ceiling && !floor && y > x) {
+					used[i] = true
+					out = append(out, Finding{Kind: LoosenedThreshold, Severity: Medium, File: f.Path, Line: a.N, Detail: fmt.Sprintf("limit loosened from %s to %s: %s", was[k], now[k], clip(a.Text))})
+					break
+				}
+			}
+			if used[i] {
+				break
+			}
+		}
+	}
+	return out
+}

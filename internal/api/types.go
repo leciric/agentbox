@@ -744,6 +744,17 @@ type Settings struct {
 	// agent, and one project's agent on a big stage. Experimental, off unless
 	// turned on.
 	CockpitMode bool `json:"cockpitMode"`
+	// AdversarialReview says whether an agent's finish with commits on its
+	// branch gets an adversarial review (AdversarialReview). Experimental,
+	// off unless turned on.
+	AdversarialReview bool `json:"adversarialReview"`
+	// AdversarialReviewRoute is where a failing verdict goes: one of
+	// AdversarialRoute*, AdversarialRouteLead unless set.
+	AdversarialReviewRoute string `json:"adversarialReviewRoute"`
+	// AdversarialReviewModel is the model the reviewer runs on; "" is the
+	// model finish reviews use for the agent's AI tool, or the tool's own
+	// choice when there is none.
+	AdversarialReviewModel string `json:"adversarialReviewModel"`
 	// VMGPU is the GPU AgentBox's VM has to give agents.
 	VMGPU VMGPU `json:"vmGPU"`
 	// ErrorReports says whether the app sends a report of each uncaught error
@@ -977,6 +988,14 @@ type UpdateSettingsRequest struct {
 	BlockFullSuite *bool `json:"blockFullSuite,omitempty"`
 	// CockpitMode turns offering cockpit mode on or off.
 	CockpitMode *bool `json:"cockpitMode,omitempty"`
+	// AdversarialReview turns the adversarial review on or off.
+	AdversarialReview *bool `json:"adversarialReview,omitempty"`
+	// AdversarialReviewRoute sets where a failing verdict goes
+	// (AdversarialRoute*).
+	AdversarialReviewRoute *string `json:"adversarialReviewRoute,omitempty"`
+	// AdversarialReviewModel sets the reviewer's model; "" goes back to the
+	// default.
+	AdversarialReviewModel *string `json:"adversarialReviewModel,omitempty"`
 	// ErrorReports turns automatic error reports on or off.
 	ErrorReports *bool `json:"errorReports,omitempty"`
 	// PRWatch turns the pull request watch on or off.
@@ -2711,8 +2730,82 @@ type AgentEvent struct {
 	Question string `json:"question,omitempty"`
 	// Review is what the review of a finish found, on reviewed.
 	Review *AgentReview `json:"review,omitempty"`
-	At     time.Time    `json:"at"`
+	// Adversarial is what the adversarial review of a finish found, on
+	// adversarial_review.
+	Adversarial *AdversarialReview `json:"adversarial,omitempty"`
+	At          time.Time          `json:"at"`
 }
+
+// AdversarialReview is the experimental review that runs when an agent
+// finishes a turn with commits on its branch (Settings.AdversarialReview),
+// looking for work that only looks verified. Two halves: a deterministic check
+// of the branch's diff for tests deleted or skipped, assertions removed,
+// golden files rewritten, lint warnings silenced and thresholds loosened
+// (Checks), then a model in a session of its own on the agent's machine,
+// given the task, the diff, those findings and what the agent says it ran,
+// which may run the tests of the packages touched and judges whether the
+// evidence is enough for the task (Verdict, Findings).
+type AdversarialReview struct {
+	// Verdict is AdversarialOK, AdversarialConcerns, AdversarialFail, or
+	// AdversarialError when the model half couldn't run (Note says why;
+	// Checks still hold what the diff showed).
+	Verdict  string               `json:"verdict"`
+	Findings []AdversarialFinding `json:"findings,omitempty"`
+	// Checks are the deterministic check's findings, as the model was given
+	// them.
+	Checks []AdversarialFinding `json:"checks,omitempty"`
+	// Ran is the commands the reviewer ran to check, such as the tests of a
+	// touched package, with how each ended.
+	Ran []string `json:"ran,omitempty"`
+	// Round is 1 for the review of a finish, 2 for the finish that followed
+	// a failing verdict sent back to the agent. There is no third.
+	Round int `json:"round"`
+	// Route is where a failing verdict went: AdversarialRouteLead or
+	// AdversarialRouteAgent, as the setting was when it ran.
+	Route string `json:"route"`
+	// SentBack is set when the findings went to the agent to fix.
+	SentBack bool `json:"sentBack,omitempty"`
+	// Earlier is, on a second round, what the first sent back.
+	Earlier []AdversarialFinding `json:"earlier,omitempty"`
+	// Finish is the ID of the finished event this review is of.
+	Finish string `json:"finish"`
+	// Commits is how many commits the branch had over its base.
+	Commits int    `json:"commits,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// AdversarialFinding is one thing an AdversarialReview found.
+type AdversarialFinding struct {
+	// Severity is high, medium or low.
+	Severity string `json:"severity"`
+	// Kind is the deterministic check's kind (diffcheck's, like
+	// deleted-test), or "" for the model's own.
+	Kind    string `json:"kind,omitempty"`
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Summary string `json:"summary"`
+	// Fix is what would settle it, when the model said.
+	Fix string `json:"fix,omitempty"`
+}
+
+// The verdicts of an AdversarialReview.
+const (
+	AdversarialOK       = "ok"
+	AdversarialConcerns = "concerns"
+	AdversarialFail     = "fail"
+	AdversarialError    = "error"
+)
+
+// Where a failing AdversarialReview goes (Settings.AdversarialReviewRoute).
+const (
+	// AdversarialRouteLead attaches it to the finish notice the project's
+	// chat gets.
+	AdversarialRouteLead = "lead"
+	// AdversarialRouteAgent sends the agent back with the findings, once;
+	// the chat is told the outcome when it finishes again.
+	AdversarialRouteAgent = "agent"
+)
 
 // AgentReview is the review of an agent's work that runs as it finishes,
 // before the project's chat is told (Project.ReviewFinishes): a cheaper model
@@ -2790,6 +2883,9 @@ const (
 	// run: before the project's chat hears of the finish, or the agent is
 	// sent back to fix what it found.
 	AgentReviewed = "reviewed"
+	// AgentAdversarialReviewed is the adversarial review of a finish
+	// (Adversarial), recorded once it has run.
+	AgentAdversarialReviewed = "adversarial_review"
 )
 
 // How an agent's last turn left it (Agent.Outcome, AgentEvent.Outcome). A

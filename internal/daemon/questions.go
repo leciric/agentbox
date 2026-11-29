@@ -594,7 +594,7 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	// the last one finishes (groupMaybeDone), rather than at each.
 	group := s.groupMemberFinished(ctx, a)
 	if group != "" {
-		s.tellFinish(ctx, a, ev, waiting, group, nil)
+		s.tellFinish(ctx, a, ev, waiting, group, nil, nil)
 		return
 	}
 	// Work it asked for is reviewed before the chat hears of it, and may go
@@ -630,6 +630,7 @@ func (s *Server) leadAsked(a state.Agent) {
 	defer s.mu.Unlock()
 	s.leadWaits[a.Ref()] = true
 	delete(s.nudged, a.Ref())
+	delete(s.adversarialSent, a.Ref())
 }
 
 // leadWasWaiting reports whether the chat was waiting on the agent, and stops

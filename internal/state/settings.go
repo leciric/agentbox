@@ -255,6 +255,17 @@ const (
 	// view of every project's lead and agent at once for very wide screens.
 	// Experimental: off until somebody turns it on (Flag).
 	SettingCockpitMode = "cockpit_mode"
+	// SettingAdversarialReview says whether an agent's finish with commits
+	// gets an adversarial review (api.AdversarialReview,
+	// daemon/adversarial.go). Experimental: off until somebody turns it on
+	// (Flag).
+	SettingAdversarialReview = "adversarial_review"
+	// SettingAdversarialReviewRoute is where a failing adversarial verdict
+	// goes, an api.AdversarialRoute* value; empty means the lead.
+	SettingAdversarialReviewRoute = "adversarial_review_route"
+	// SettingAdversarialReviewModel is the model the adversarial reviewer
+	// runs on; empty means the finish review's model for the agent's tool.
+	SettingAdversarialReviewModel = "adversarial_review_model"
 	// SettingMediaRetention is how long a removed agent's media is kept: one
 	// of the api.MediaRetention values, empty meaning
 	// DefaultMediaRetention. It belongs to the installation rather than to a

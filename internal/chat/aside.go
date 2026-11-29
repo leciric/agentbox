@@ -66,6 +66,22 @@ func (m *Manager) AskAside(ctx context.Context, a state.Agent, model, ask string
 // (promptCapabilities.image) is sent a line saying one was left out in each
 // one's place, so whatever reads them knows it didn't see them.
 func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string) (answer, ranOn string, err error) {
+	answer, ranOn, _, err = m.AskAsideAllowing(ctx, a, model, prompt, kind, nil)
+	return answer, ranOn, err
+}
+
+// AskAsideAllowing is AskAsideWith with commands the session may run: a
+// permission request for a command allow says yes to is allowed once, and
+// every other request is refused as ever. It answers with the commands the
+// session ran besides, as its tool calls named them, in order: what a review
+// that checks by running tests did run (daemon/adversarial.go).
+func (m *Manager) AskAsideAllowing(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, allow func(command string) bool) (answer, ranOn string, ran []string, err error) {
+	h := &asideHandler{allow: allow}
+	answer, ranOn, err = m.askAside(ctx, a, model, prompt, kind, h)
+	return answer, ranOn, h.commands(), err
+}
+
+func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, h *asideHandler) (answer, ranOn string, err error) {
 	if m.Launch == nil {
 		return "", "", errNoSession
 	}
@@ -80,7 +96,6 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 		_ = proc.Stdout.Close()
 	}()
 
-	h := &asideHandler{}
 	conn := acp.NewConn(proc.Stdout, proc.Stdin, h)
 	explain := func(err error) error {
 		if !errors.Is(err, acp.ErrClosed) {
@@ -234,6 +249,37 @@ type asideHandler struct {
 	sessionID string
 	text      strings.Builder
 	spend     spend
+	// allow says yes to the commands it may run (AskAsideAllowing); nil
+	// refuses them all.
+	allow func(command string) bool
+	// ran is the commands its tool calls named, by call, in order.
+	ran   []string
+	calls map[string]bool
+}
+
+// commands is what the session ran, as its tool calls named it.
+func (h *asideHandler) commands() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.ran)
+}
+
+// sawCommand keeps a tool call's command, once per call.
+func (h *asideHandler) sawCommand(u acp.SessionUpdate) {
+	command := commandOf(u.RawInput)
+	if command == "" || h.allow == nil {
+		return
+	}
+	if id := u.ToolCallID; id != "" {
+		if h.calls == nil {
+			h.calls = map[string]bool{}
+		}
+		if h.calls[id] {
+			return
+		}
+		h.calls[id] = true
+	}
+	h.ran = append(h.ran, command)
 }
 
 // cost is what the session has cost so far, for the token ledger.
@@ -276,6 +322,8 @@ func (h *asideHandler) Notify(method string, params json.RawMessage) {
 		h.text.WriteString(n.Update.Text())
 	case "usage_update":
 		h.spend.observe(n.Update.Cost)
+	case "tool_call", "tool_call_update":
+		h.sawCommand(n.Update)
 	}
 }
 
@@ -285,6 +333,17 @@ func (h *asideHandler) Notify(method string, params json.RawMessage) {
 // so nothing can say yes on the user's behalf.
 func (h *asideHandler) Request(method string, params json.RawMessage, reply func(any, error)) {
 	if method == acp.MethodRequestPermission {
+		var req acp.RequestPermissionRequest
+		if h.allow != nil && json.Unmarshal(params, &req) == nil {
+			if command := commandOf(req.ToolCall.RawInput); command != "" && h.allow(command) {
+				for _, o := range req.Options {
+					if o.Kind == "allow_once" {
+						reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}}, nil)
+						return
+					}
+				}
+			}
+		}
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "cancelled"}}, nil)
 		return
 	}

@@ -449,6 +449,30 @@ export function buildFixtures(): FixtureData {
   ];
 
   const events: T.AgentEvent[] = [
+    // The adversarial review of agent-97's finish (components/AdversarialReview.tsx):
+    // failed, with the diff check's findings and what the reviewer ran.
+    {
+      id: 'e-adv',
+      project: PROJECT,
+      agent: 'agent-97',
+      ref: `${PROJECT}/agent-97`,
+      kind: 'adversarial_review',
+      adversarial: {
+        verdict: 'fail',
+        round: 1,
+        route: 'lead',
+        finish: 'e2',
+        commits: 3,
+        model: 'claude-sonnet-4-5',
+        findings: [
+          { severity: 'high', file: 'internal/billing/invoice_test.go', line: 88, summary: 'TestInvoiceRounding was deleted, and go test ./internal/billing fails without it being fixed', fix: 'restore the test and fix the rounding' },
+          { severity: 'medium', file: 'desktop/src/renderer/components/Invoice.tsx', summary: 'A visible change with no screenshot', fix: 'add a before and after' },
+        ],
+        checks: [{ severity: 'high', kind: 'deleted-test', file: 'internal/billing/invoice_test.go', line: 88, summary: 'test removed: TestInvoiceRounding' }],
+        ran: ['go test ./internal/billing (failed)'],
+      },
+      at: new Date(Date.now() - 30_000).toISOString(),
+    },
     // Stopped for the night, freeing its Docker space on the way (Overview's State row).
     {
       id: 'e0',
@@ -1912,6 +1936,9 @@ let defaultsSettings = {
   agentGPU: false,
   blockFullSuite: false,
   cockpitMode: false,
+  adversarialReview: false,
+  adversarialReviewRoute: 'lead',
+  adversarialReviewModel: '',
   // WSL's GPU, or ?gpu=none for a VM with none, or ?gpu=krunkit|running|restart|failed
   // for a Mac's krunkit VM whose GPU isn't ready; ?gpu=host for a Linux host's GPU the VM
   // gets at its next start, ?gpu=hostrestart for one turned on, waiting, ?gpu=nvidia for
@@ -1989,6 +2016,9 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.mergeWhenGreen !== undefined) next.mergeWhenGreen = req.mergeWhenGreen;
   if (req.firstRunDone) next.firstRun = false;
   if (req.cockpitMode !== undefined) next.cockpitMode = req.cockpitMode;
+  if (req.adversarialReview !== undefined) next.adversarialReview = req.adversarialReview;
+  if (req.adversarialReviewRoute !== undefined) next.adversarialReviewRoute = req.adversarialReviewRoute;
+  if (req.adversarialReviewModel !== undefined) next.adversarialReviewModel = req.adversarialReviewModel;
   if (req.defaultClaudeModel !== undefined) next.defaultClaudeModel = req.defaultClaudeModel;
   if (req.defaultLeadModel !== undefined) next.defaultLeadModel = req.defaultLeadModel;
   if (req.defaultLeadEffort !== undefined) next.defaultLeadEffort = req.defaultLeadEffort;
@@ -2665,7 +2695,7 @@ export function installDevBridge(): void {
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/github/repos' && firstRunRepos) return { status: 200, body: JSON.stringify(firstRunRepos), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/doctor' && firstRunDoctor) return { status: 200, body: JSON.stringify(firstRunDoctor), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/settings' && (defaultsSettings.claudeCodeUpdate || defaultsSettings.cockpitMode || defaultsSettings.adversarialReview)) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);
       if (page) return page;
       const sessions = sessionsRequest(method, path, body);

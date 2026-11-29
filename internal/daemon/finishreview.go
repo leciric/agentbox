@@ -93,6 +93,9 @@ type reviewRound struct {
 	waiting bool
 	// earlier is what the first review sent back; nil in the first round.
 	earlier []string
+	// adversarial is what the adversarial review of the same finish found,
+	// which the chat's notice carries too; nil when there was none.
+	adversarial *api.AdversarialReview
 }
 
 // reviewModel is the model a's finishes are reviewed on, or "" when they
@@ -117,21 +120,33 @@ func (s *Server) reviewModel(ctx context.Context, a state.Agent) (string, string
 
 // tellFinish tells the project's chat that a finished, with what its review
 // found when there was one.
-func (s *Server) tellFinish(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, group string, review *api.AgentReview) {
+func (s *Server) tellFinish(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, group string, review *api.AgentReview, adversarial *api.AdversarialReview) {
 	s.pushFinished(a, ev)
 	finished := peerEvent{Status: state.RemoteDone, Summary: ev.Summary}
 	if ev.PR != nil {
 		finished.PRURL = ev.PR.URL
 	}
-	s.tellLeadAbout(ctx, a, reviewedNotice(ev, review), chat.NoticeOptions{Act: waiting && group == "" && s.finishStartsTurn(ctx, a), Finished: []string{a.Ref()}}, finished)
+	s.tellLeadAbout(ctx, a, withAdversarial(reviewedNotice(ev, review), adversarial), chat.NoticeOptions{Act: waiting && group == "" && s.finishStartsTurn(ctx, a), Finished: []string{a.Ref()}}, finished)
 	if group != "" {
 		s.groupMoved(ctx, group)
 	}
 }
 
 // finishWithReview is how a finish of a's that isn't one of a group's reaches
-// the chat: through a review when one is due, at once otherwise.
+// the chat: through the adversarial review first when it is on
+// (adversarial.go), then through a review when one is due, at once
+// otherwise.
 func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool) {
+	if s.adversarialStart(ctx, a, ev, waiting) {
+		return // it goes on to finishReviewed when it is done
+	}
+	s.finishReviewed(ctx, a, ev, waiting, nil)
+}
+
+// finishReviewed is finishWithReview past the adversarial review, with what
+// it found (nil for none), which the chat's notice carries whatever the
+// finish review does.
+func (s *Server) finishReviewed(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, adversarial *api.AdversarialReview) {
 	s.mu.Lock()
 	sent := s.reviews[a.Ref()]
 	delete(s.reviews, a.Ref())
@@ -144,7 +159,7 @@ func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.Age
 		earlier = sent.earlier
 	}
 	if !waiting || ev.Outcome != api.AgentOutcomeDone {
-		s.tellFinish(ctx, a, ev, waiting, "", nil)
+		s.tellFinish(ctx, a, ev, waiting, "", nil, adversarial)
 		return
 	}
 	model, why := s.reviewModel(ctx, a)
@@ -156,10 +171,10 @@ func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.Age
 			review = &api.AgentReview{Verdict: api.AgentReviewError, Round: 2, Finish: ev.ID, Earlier: earlier, Note: why}
 			review = s.recordReview(ctx, a, review)
 		}
-		s.tellFinish(ctx, a, ev, waiting, "", review)
+		s.tellFinish(ctx, a, ev, waiting, "", review, adversarial)
 		return
 	}
-	round := &reviewRound{finish: ev.ID, waiting: waiting, earlier: earlier}
+	round := &reviewRound{finish: ev.ID, waiting: waiting, earlier: earlier, adversarial: adversarial}
 	s.mu.Lock()
 	s.reviews[a.Ref()] = round
 	s.mu.Unlock()
@@ -219,7 +234,7 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 		s.setOutcome(a, api.AgentOutcomeDone, "")
 		review.Note = "couldn't be sent back: " + err.Error()
 	}
-	s.tellFinish(ctx, a, ev, round.waiting, "", s.recordReview(ctx, a, review))
+	s.tellFinish(ctx, a, ev, round.waiting, "", s.recordReview(ctx, a, review), round.adversarial)
 }
 
 // recordReview keeps a review as an event of its agent's, for the app's

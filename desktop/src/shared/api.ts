@@ -257,6 +257,9 @@ export interface Settings {
   agentGPU: boolean;
   blockFullSuite: boolean;
   cockpitMode: boolean;
+  adversarialReview: boolean;
+  adversarialReviewRoute: string;
+  adversarialReviewModel: string;
   vmGPU: VMGPU;
   errorReports: boolean;
   prWatch: boolean;
@@ -345,6 +348,9 @@ export interface UpdateSettingsRequest {
   agentGPU?: boolean;
   blockFullSuite?: boolean;
   cockpitMode?: boolean;
+  adversarialReview?: boolean;
+  adversarialReviewRoute?: string;
+  adversarialReviewModel?: string;
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
@@ -2589,6 +2595,7 @@ export interface AgentEvent {
   resumeAt?: string;
   question?: string;
   review?: AgentReview;
+  adversarial?: AdversarialReview;
   at: string;
 }
 
@@ -2602,6 +2609,30 @@ export interface AgentReview {
   model?: string;
   images?: number;
   note?: string;
+}
+
+export interface AdversarialReview {
+  verdict: string;
+  findings?: AdversarialFinding[];
+  checks?: AdversarialFinding[];
+  ran?: string[];
+  round: number;
+  route: string;
+  sentBack?: boolean;
+  earlier?: AdversarialFinding[];
+  finish: string;
+  commits?: number;
+  model?: string;
+  note?: string;
+}
+
+export interface AdversarialFinding {
+  severity: string;
+  kind?: string;
+  file?: string;
+  line?: number;
+  summary: string;
+  fix?: string;
 }
 
 export interface ReviewItem {
@@ -4904,6 +4935,13 @@ export const AgentReviewed = "reviewed";
 export const AgentReviewPass = "pass";
 export const AgentReviewProblems = "problems";
 export const AgentReviewError = "error";
+export const AgentAdversarialReviewed = "adversarial_review";
+export const AdversarialOK = "ok";
+export const AdversarialConcerns = "concerns";
+export const AdversarialFail = "fail";
+export const AdversarialError = "error";
+export const AdversarialRouteLead = "lead";
+export const AdversarialRouteAgent = "agent";
 export const CredentialGitHub = "github";
 export const CredentialSecret = "secret";
 export const CredentialIOSPorts = "ios_ports";

@@ -223,3 +223,33 @@ func setModels(t *testing.T, f *fakeTool) []string {
 	}
 	return out
 }
+
+// An aside that may run some commands allows a permission request for one
+// of them once, refuses the rest, and keeps what its tool calls ran.
+func TestAsideHandlerAllows(t *testing.T) {
+	h := &asideHandler{allow: func(c string) bool { return strings.HasPrefix(c, "go test ") }}
+	ask := func(command string) acp.RequestPermissionResponse {
+		raw, _ := json.Marshal(map[string]string{"command": command})
+		params, _ := json.Marshal(acp.RequestPermissionRequest{
+			ToolCall: acp.SessionUpdate{RawInput: raw},
+			Options:  []acp.PermissionOption{{OptionID: "no", Kind: "reject_once"}, {OptionID: "yes", Kind: "allow_once"}},
+		})
+		var got acp.RequestPermissionResponse
+		h.Request(acp.MethodRequestPermission, params, func(v any, _ error) { got = v.(acp.RequestPermissionResponse) })
+		return got
+	}
+	if got := ask("go test ./internal/x"); got.Outcome.Outcome != "selected" || got.Outcome.OptionID != "yes" {
+		t.Errorf("an allowed command got %+v", got)
+	}
+	if got := ask("rm -rf /"); got.Outcome.Outcome != "cancelled" {
+		t.Errorf("a refused command got %+v", got)
+	}
+	for _, id := range []string{"c1", "c1", "c2"} {
+		raw, _ := json.Marshal(map[string]string{"command": "go test ./" + id})
+		params, _ := json.Marshal(acp.SessionNotification{Update: acp.SessionUpdate{SessionUpdate: "tool_call", ToolCallID: id, RawInput: raw}})
+		h.Notify(acp.MethodSessionUpdate, params)
+	}
+	if got := h.commands(); len(got) != 2 || got[0] != "go test ./c1" || got[1] != "go test ./c2" {
+		t.Errorf("ran %q, want each call once", got)
+	}
+}

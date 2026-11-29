@@ -608,6 +608,16 @@ func DiffCommits(dir, base, commit string, stat bool) (string, error) {
 	return output(dir, nil, append(args, base, commit)...)
 }
 
+// CommitsSince counts the commits HEAD has that base doesn't, in the
+// repository or worktree at dir.
+func CommitsSince(dir, base string) (int, error) {
+	out, err := run(dir, "rev-list", "--count", base+"..HEAD")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(out))
+}
+
 func run(dir string, args ...string) (string, error) {
 	out, err := output(dir, nil, args...)
 	return strings.TrimSpace(out), err

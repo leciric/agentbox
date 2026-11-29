@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { remainingAfter, wrapWalk, goBack, goForward, mergeBlock, nextPending, startWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, repeatable, isTyping, firstLine, pressable, proofKey, seeking, gallery, chapterAt, proofOf, readableName, reviewPane, step, latestReview } from './review.ts';
+import { remainingAfter, wrapWalk, goBack, goForward, mergeBlock, nextPending, startWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, repeatable, isTyping, firstLine, pressable, proofKey, seeking, gallery, chapterAt, proofOf, readableName, reviewPane, step, latestReview, latestAdversarial } from './review.ts';
 
 const page = (id: string, createdAt: string) => ({ id, createdAt }) as T.Artifact;
 const pr = { number: 12, title: 'feat: dark mode', state: 'open', checks: 'passing', url: '' } as T.PullRequest;
@@ -317,4 +317,13 @@ test('latestReview is the review of the latest finish, and none while a newer fi
   assert.equal(latestReview([ev('finished', 'p/a'), ev('reviewed', 'p/a', pass)], 'p/a'), undefined);
   assert.deepEqual(latestReview([ev('reviewed', 'p/b', { verdict: 'error' }), ev('asked', 'p/a'), ev('reviewed', 'p/a', pass)], 'p/a'), pass);
   assert.equal(latestReview(undefined, 'p/a'), undefined);
+});
+
+test('latestAdversarial is the adversarial review of the latest finish, and none while a newer finish waits for one', () => {
+  const ev = (kind: string, ref: string, adversarial?: Partial<T.AdversarialReview>) => ({ kind, ref, adversarial }) as T.AgentEvent;
+  const fail = { verdict: 'fail', round: 1 };
+  assert.deepEqual(latestAdversarial([ev('reviewed', 'p/a'), ev('adversarial_review', 'p/a', fail), ev('finished', 'p/a')], 'p/a'), fail);
+  assert.equal(latestAdversarial([ev('finished', 'p/a'), ev('adversarial_review', 'p/a', fail)], 'p/a'), undefined);
+  assert.deepEqual(latestAdversarial([ev('adversarial_review', 'p/b', { verdict: 'ok' }), ev('adversarial_review', 'p/a', fail)], 'p/a'), fail);
+  assert.equal(latestAdversarial(undefined, 'p/a'), undefined);
 });
