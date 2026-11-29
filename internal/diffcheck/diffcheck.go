@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The kinds of Finding.
@@ -691,14 +692,25 @@ func templateLiteral(line string, start int) (int, []string) {
 }
 
 // regexCanStart says whether a / after before starts a regex literal rather
-// than dividing: at the start, or after an operator or opening bracket, not
-// after a value (a name, a number, a closing bracket or a quote).
+// than dividing: at the start, after an operator or opening bracket, or after
+// a keyword an expression follows; not after a value (a name, a number, a
+// closing bracket or a quote).
 func regexCanStart(before string) bool {
 	before = strings.TrimRight(before, " \t")
 	if before == "" {
 		return true
 	}
-	return strings.ContainsRune("(,=:[!&|?{};+-*%<>~^", rune(before[len(before)-1]))
+	if strings.ContainsRune("(,=:[!&|?{};+-*%<>~^", rune(before[len(before)-1])) {
+		return true
+	}
+	// A keyword that an expression follows (return /x/.test(s)), unlike a
+	// name, which a division follows.
+	word := before[strings.LastIndexFunc(before, func(r rune) bool { return r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })+1:]
+	switch word {
+	case "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await":
+		return true
+	}
+	return false
 }
 
 // regexEnd is the index of the / that closes the regex literal opening at
