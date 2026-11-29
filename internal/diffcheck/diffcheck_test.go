@@ -188,3 +188,76 @@ diff --git a/pyproject.toml b/pyproject.toml
 		}
 	}
 }
+
+// Prose is documents by name and type, not by folder: code under docs/,
+// dependency manifests and files whose names only start like a document's
+// are reviewed.
+func TestTrivialIsProseOnly(t *testing.T) {
+	for p, want := range map[string]bool{
+		"README.md":            true,
+		"docs/guide.md":        true,
+		"docs/shot.png":        true,
+		"LICENSE":              true,
+		"NOTICE.txt":           true,
+		"notes.txt":            true,
+		"docs/site.ts":         false,
+		"docs/build.py":        false,
+		"requirements.txt":     false,
+		"requirements-dev.txt": false,
+		"CMakeLists.txt":       false,
+		"license_test.go":      false,
+		"notice.go":            false,
+		"assets/logo.png":      false,
+	} {
+		if got := Trivial([]File{{Path: p}}); got != want {
+			t.Errorf("Trivial(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A test file whose name git quotes is still a test file.
+func TestQuotedPaths(t *testing.T) {
+	diff := `diff --git "a/web/caf\303\251 page.test.ts" "b/web/caf\303\251 page.test.ts"
+deleted file mode 100644
+--- "a/web/caf\303\251 page.test.ts"
++++ /dev/null
+@@ -1,2 +0,0 @@
+-test('a', () => {});
+-test('b', () => {});
+`
+	files := Parse(diff)
+	if len(files) != 1 || files[0].Path != "web/café page.test.ts" {
+		t.Fatalf("parsed %+v", files)
+	}
+	if got := kinds(Check(diff)); !slices.Equal(got, []string{DeletedTestFile + " web/café page.test.ts"}) {
+		t.Errorf("findings %v", got)
+	}
+}
+
+// Two files lose the same assertion and a third adds it once: one moved,
+// one lost.
+func TestAssertionsCountedWhenMoved(t *testing.T) {
+	diff := `diff --git a/a_test.go b/a_test.go
+--- a/a_test.go
++++ b/a_test.go
+@@ -1,2 +1,1 @@
+ func TestA(t *testing.T) {
+-	t.Error("bad")
+diff --git a/b_test.go b/b_test.go
+--- a/b_test.go
++++ b/b_test.go
+@@ -1,2 +1,1 @@
+ func TestB(t *testing.T) {
+-	t.Error("bad")
+diff --git a/c_test.go b/c_test.go
+--- a/c_test.go
++++ b/c_test.go
+@@ -1,1 +1,2 @@
+ func TestC(t *testing.T) {
++	t.Error("bad")
+`
+	got := Check(diff)
+	if len(got) != 1 || got[0].Kind != RemovedAssertions {
+		t.Errorf("findings %v, want one assertion lost", got)
+	}
+}

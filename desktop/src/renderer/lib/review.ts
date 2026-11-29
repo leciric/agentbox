@@ -365,14 +365,13 @@ export function latestReview(events: readonly T.AgentEvent[] | undefined, ref: s
 }
 
 // latestAdversarial is what the adversarial review of an agent's latest
-// finish found (internal/daemon/adversarial.go): its newest
-// adversarial_review event, unless it finished again since and that finish
-// is still under review, or wasn't reviewed. events are newest first.
+// finish found (internal/daemon/adversarial.go): the adversarial_review event
+// whose finish is the agent's newest finished event, or none while that
+// finish is under review, wasn't reviewed, or only an older finish's review
+// arrived late. events are newest first.
 export function latestAdversarial(events: readonly T.AgentEvent[] | undefined, ref: string): T.AdversarialReview | undefined {
-  for (const ev of events ?? []) {
-    if (ev.ref !== ref) continue;
-    if (ev.kind === 'adversarial_review') return ev.adversarial;
-    if (ev.kind === 'finished') return undefined;
-  }
-  return undefined;
+  const mine = (events ?? []).filter((ev) => ev.ref === ref);
+  const finish = mine.find((ev) => ev.kind === 'finished');
+  if (!finish) return undefined;
+  return mine.find((ev) => ev.kind === 'adversarial_review' && ev.adversarial?.finish === finish.id)?.adversarial;
 }

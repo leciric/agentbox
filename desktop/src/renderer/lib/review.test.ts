@@ -320,10 +320,13 @@ test('latestReview is the review of the latest finish, and none while a newer fi
 });
 
 test('latestAdversarial is the adversarial review of the latest finish, and none while a newer finish waits for one', () => {
-  const ev = (kind: string, ref: string, adversarial?: Partial<T.AdversarialReview>) => ({ kind, ref, adversarial }) as T.AgentEvent;
-  const fail = { verdict: 'fail', round: 1 };
-  assert.deepEqual(latestAdversarial([ev('reviewed', 'p/a'), ev('adversarial_review', 'p/a', fail), ev('finished', 'p/a')], 'p/a'), fail);
-  assert.equal(latestAdversarial([ev('finished', 'p/a'), ev('adversarial_review', 'p/a', fail)], 'p/a'), undefined);
-  assert.deepEqual(latestAdversarial([ev('adversarial_review', 'p/b', { verdict: 'ok' }), ev('adversarial_review', 'p/a', fail)], 'p/a'), fail);
+  const ev = (kind: string, ref: string, id: string, adversarial?: Partial<T.AdversarialReview>) => ({ kind, ref, id, adversarial }) as T.AgentEvent;
+  const fail = { verdict: 'fail', round: 1, finish: 'f1' };
+  // Newest first.
+  assert.deepEqual(latestAdversarial([ev('reviewed', 'p/a', 'r1'), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f1')], 'p/a'), fail);
+  assert.equal(latestAdversarial([ev('finished', 'p/a', 'f2'), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f1')], 'p/a'), undefined);
+  // An older finish's review recorded after the newer finish: not this one's.
+  assert.equal(latestAdversarial([ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f2'), ev('finished', 'p/a', 'f1')], 'p/a'), undefined);
+  assert.deepEqual(latestAdversarial([ev('adversarial_review', 'p/b', 'a2', { verdict: 'ok', finish: 'g1' }), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/b', 'g1'), ev('finished', 'p/a', 'f1')], 'p/a'), fail);
   assert.equal(latestAdversarial(undefined, 'p/a'), undefined);
 });

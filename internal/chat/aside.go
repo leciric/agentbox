@@ -78,7 +78,7 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 func (m *Manager) AskAsideAllowing(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, allow func(command string) bool) (answer, ranOn string, ran []string, err error) {
 	h := &asideHandler{allow: allow}
 	answer, ranOn, err = m.askAside(ctx, a, model, prompt, kind, h)
-	return answer, ranOn, h.commands(), err
+	return answer, ranOn, h.ranCommands(), err
 }
 
 func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, h *asideHandler) (answer, ranOn string, err error) {
@@ -252,13 +252,18 @@ type asideHandler struct {
 	// allow says yes to the commands it may run (AskAsideAllowing); nil
 	// refuses them all.
 	allow func(command string) bool
-	// ran is the commands its tool calls named, by call, in order.
-	ran   []string
-	calls map[string]bool
+	// ran is the commands it ran, or was allowed to, in order. commands is
+	// each tool call's command, by call ID: a permission request may carry
+	// only the ID (ACP allows it), and a later update only the status.
+	// counted and refused are the calls already in ran, and those refused.
+	ran      []string
+	commands map[string]string
+	counted  map[string]bool
+	refused  map[string]bool
 }
 
-// commands is what the session ran, as its tool calls named it.
-func (h *asideHandler) commands() []string {
+// ranCommands is what the session ran, or was allowed to.
+func (h *asideHandler) ranCommands() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.ran)
@@ -266,18 +271,39 @@ func (h *asideHandler) commands() []string {
 
 // sawCommand keeps a tool call's command, once per call.
 func (h *asideHandler) sawCommand(u acp.SessionUpdate) {
-	command := commandOf(u.RawInput)
-	if command == "" || h.allow == nil {
+	if h.allow == nil {
 		return
 	}
-	if id := u.ToolCallID; id != "" {
-		if h.calls == nil {
-			h.calls = map[string]bool{}
+	command, id := commandOf(u.RawInput), u.ToolCallID
+	if id != "" {
+		if h.commands == nil {
+			h.commands = map[string]string{}
 		}
-		if h.calls[id] {
-			return
+		if command != "" {
+			h.commands[id] = command
+		} else {
+			command = h.commands[id]
 		}
-		h.calls[id] = true
+	}
+	// A pending call hasn't run, and may yet be refused: it counts once it
+	// is under way, or allowed (Request).
+	switch u.Status {
+	case "in_progress", "completed", "failed":
+		h.count(id, command)
+	}
+}
+
+// count adds a call's command to ran, once, unless it was refused. h.mu is
+// held.
+func (h *asideHandler) count(id, command string) {
+	if command == "" || id != "" && (h.counted[id] || h.refused[id]) {
+		return
+	}
+	if id != "" {
+		if h.counted == nil {
+			h.counted = map[string]bool{}
+		}
+		h.counted[id] = true
 	}
 	h.ran = append(h.ran, command)
 }
@@ -335,13 +361,31 @@ func (h *asideHandler) Request(method string, params json.RawMessage, reply func
 	if method == acp.MethodRequestPermission {
 		var req acp.RequestPermissionRequest
 		if h.allow != nil && json.Unmarshal(params, &req) == nil {
-			if command := commandOf(req.ToolCall.RawInput); command != "" && h.allow(command) {
+			id := req.ToolCall.ToolCallID
+			h.mu.Lock()
+			command := commandOf(req.ToolCall.RawInput)
+			if command == "" && id != "" {
+				command = h.commands[id] // a request that names the call alone
+			}
+			h.mu.Unlock()
+			if command != "" && h.allow(command) {
 				for _, o := range req.Options {
 					if o.Kind == "allow_once" {
+						h.mu.Lock()
+						h.count(id, command)
+						h.mu.Unlock()
 						reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}}, nil)
 						return
 					}
 				}
+			}
+			if id != "" {
+				h.mu.Lock()
+				if h.refused == nil {
+					h.refused = map[string]bool{}
+				}
+				h.refused[id] = true
+				h.mu.Unlock()
 			}
 		}
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "cancelled"}}, nil)

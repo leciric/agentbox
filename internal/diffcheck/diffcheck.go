@@ -13,6 +13,7 @@ package diffcheck
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -104,17 +105,17 @@ func Parse(diff string) []File {
 			case strings.HasPrefix(line, "deleted file mode"):
 				f.Deleted = true
 			case strings.HasPrefix(line, "rename from "):
-				f.OldPath = strings.TrimPrefix(line, "rename from ")
+				f.OldPath = unquote(strings.TrimPrefix(line, "rename from "))
 			case strings.HasPrefix(line, "rename to "):
-				f.Path = strings.TrimPrefix(line, "rename to ")
+				f.Path = unquote(strings.TrimPrefix(line, "rename to "))
 			case strings.HasPrefix(line, "Binary files "), line == "GIT binary patch":
 				f.Binary = true
 			case strings.HasPrefix(line, "--- "):
-				if p := strings.TrimPrefix(line, "--- "); p != "/dev/null" {
+				if p := unquote(strings.TrimPrefix(line, "--- ")); p != "/dev/null" {
 					f.OldPath = strings.TrimPrefix(p, "a/")
 				}
 			case strings.HasPrefix(line, "+++ "):
-				if p := strings.TrimPrefix(line, "+++ "); p != "/dev/null" {
+				if p := unquote(strings.TrimPrefix(line, "+++ ")); p != "/dev/null" {
 					f.Path = strings.TrimPrefix(p, "b/")
 				}
 			}
@@ -148,13 +149,48 @@ func Parse(diff string) []File {
 	return files
 }
 
-// gitPaths splits "a/x b/y" from a diff --git line. Paths with spaces are
-// ambiguous there; the ---/+++ and rename lines that follow correct them.
+// gitPaths splits "a/x b/y" from a diff --git line, either path quoted as
+// git quotes unusual names. Unquoted paths with spaces are ambiguous there;
+// the ---/+++ and rename lines that follow correct them.
 func gitPaths(s string) (string, string) {
+	if strings.HasPrefix(s, `"`) {
+		if end := closingQuote(s); end > 0 {
+			a, b := unquote(s[:end+1]), strings.TrimSpace(s[end+1:])
+			return strings.TrimPrefix(a, "a/"), strings.TrimPrefix(unquote(b), "b/")
+		}
+	}
 	if i := strings.Index(s, " b/"); i >= 0 {
 		return strings.TrimPrefix(s[:i], "a/"), s[i+3:]
 	}
+	if i := strings.Index(s, ` "b/`); i >= 0 {
+		return strings.TrimPrefix(s[:i], "a/"), strings.TrimPrefix(unquote(s[i+1:]), "b/")
+	}
 	return s, s
+}
+
+// closingQuote is the index of the quote that closes the one s starts with,
+// or -1.
+func closingQuote(s string) int {
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return i
+		}
+	}
+	return -1
+}
+
+// unquote decodes a path git quoted (C-style, with octal escapes for bytes
+// outside ASCII), and leaves any other as it is.
+func unquote(p string) string {
+	if len(p) >= 2 && p[0] == '"' && p[len(p)-1] == '"' {
+		if u, err := strconv.Unquote(p); err == nil {
+			return u
+		}
+	}
+	return p
 }
 
 var hunkHeader = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
@@ -208,15 +244,23 @@ func Trivial(files []File) bool {
 
 func isProse(p string) bool {
 	lower := strings.ToLower(p)
-	if strings.HasPrefix(lower, "docs/") || strings.Contains(lower, "/docs/") {
+	base := path.Base(lower)
+	name := strings.TrimSuffix(strings.TrimSuffix(base, ".md"), ".txt")
+	switch name {
+	case "license", "licence", "notice", "authors", "contributors", "codeowners", "copying":
 		return true
 	}
 	switch path.Ext(lower) {
-	case ".md", ".mdx", ".txt", ".rst", ".adoc":
+	case ".md", ".mdx", ".rst", ".adoc":
 		return true
+	case ".txt":
+		// Not a dependency or build manifest that happens to be text.
+		return !strings.HasPrefix(base, "requirements") && !strings.HasPrefix(base, "constraints") && base != "cmakelists.txt"
+	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp":
+		// Pictures for the docs, not the app's own assets.
+		return strings.HasPrefix(lower, "docs/") || strings.Contains(lower, "/docs/")
 	}
-	base := path.Base(lower)
-	return strings.HasPrefix(base, "license") || strings.HasPrefix(base, "notice") || base == "authors" || base == "codeowners"
+	return false
 }
 
 // Check reads a diff for weakened checks, the most serious first.
@@ -231,19 +275,20 @@ func CheckFiles(files []File) []Finding {
 	removedTestFile := map[string]string{}
 	// Assertions by their text, across every test file: one removed here and
 	// added there was moved.
-	assertsRemoved, assertsAdded := map[string]bool{}, map[string]bool{}
+	// Counted, so each added occurrence cancels one removed one at most.
+	assertsRemoved, assertsAdded := map[string]int{}, map[string]int{}
 	for _, f := range files {
 		if !IsTest(f.Path) && !IsTest(f.OldPath) {
 			continue
 		}
 		for _, l := range f.Removed {
 			if assertRE.MatchString(codeOf(l.Text)) {
-				assertsRemoved[strings.TrimSpace(l.Text)] = true
+				assertsRemoved[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Added {
 			if assertRE.MatchString(codeOf(l.Text)) {
-				assertsAdded[strings.TrimSpace(l.Text)] = true
+				assertsAdded[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Removed {
@@ -259,6 +304,7 @@ func CheckFiles(files []File) []Finding {
 			}
 		}
 	}
+	movedIn, movedOut := maps.Clone(assertsAdded), maps.Clone(assertsRemoved)
 	for _, f := range files {
 		test := IsTest(f.Path)
 		switch {
@@ -292,7 +338,11 @@ func CheckFiles(files []File) []Finding {
 		if test {
 			removed, added, first := 0, 0, 0
 			for _, l := range f.Removed {
-				if t := strings.TrimSpace(l.Text); assertRE.MatchString(codeOf(l.Text)) && !assertsAdded[t] {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Text)) {
+					continue
+				} else if movedIn[t] > 0 {
+					movedIn[t]-- // added elsewhere: moved
+				} else {
 					if removed == 0 {
 						first = l.N
 					}
@@ -300,7 +350,11 @@ func CheckFiles(files []File) []Finding {
 				}
 			}
 			for _, l := range f.Added {
-				if t := strings.TrimSpace(l.Text); assertRE.MatchString(codeOf(l.Text)) && !assertsRemoved[t] {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Text)) {
+					continue
+				} else if movedOut[t] > 0 {
+					movedOut[t]-- // removed elsewhere: moved
+				} else {
 					added++
 				}
 			}

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { useT } from '../lib/i18n';
+import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { Input } from './ui/input';
 import { Select, SelectOption } from './ui/select';
@@ -12,10 +12,15 @@ import { SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 
-// findingText is one finding as a line: where, what, and what would fix it.
-export function findingText(f: T.AdversarialFinding): string {
+const severityKeys: Record<string, MessageKey> = { high: 'adversarial.severity.high', medium: 'adversarial.severity.medium', low: 'adversarial.severity.low' };
+
+// findingText is one finding as a line: how serious (in the app's language),
+// where, what, and what would fix it. The summary and fix are the
+// reviewer's own words.
+export function findingText(t: (key: MessageKey) => string, f: T.AdversarialFinding): string {
   const at = f.file ? (f.line ? `${f.file}:${f.line}` : f.file) : '';
-  return [`[${f.severity}]`, at && `${at}:`, f.summary, f.fix && `(${f.fix})`].filter(Boolean).join(' ');
+  const severity = severityKeys[f.severity] ? t(severityKeys[f.severity]) : f.severity;
+  return [`[${severity}]`, at && `${at}:`, f.summary, f.fix && `(${f.fix})`].filter(Boolean).join(' ');
 }
 
 // AdversarialChip is the verdict of an agent's adversarial review
@@ -50,20 +55,23 @@ export function AdversarialChip({ review, className }: { review: T.AdversarialRe
   const lines = [
     t('adversarial.title') + (review.model ? ` · ${review.model}` : '') + (review.round > 1 ? ` · ${t('adversarial.secondRound')}` : ''),
     review.note,
-    ...(findings.length ? [t('adversarial.findings'), ...findings.map((f) => `• ${findingText(f)}`)] : []),
-    ...(checks.length ? [t('adversarial.checks', { count: checks.length }), ...checks.slice(0, 6).map((f) => `• ${findingText(f)}`)] : []),
+    ...(findings.length ? [t('adversarial.findings'), ...findings.map((f) => `• ${findingText(t, f)}`)] : []),
+    ...(checks.length ? [t('adversarial.checks', { count: checks.length }), ...checks.slice(0, 6).map((f) => `• ${findingText(t, f)}`)] : []),
     ...(review.ran?.length ? [t('adversarial.ran'), ...review.ran.slice(0, 4).map((c) => `• ${c}`)] : []),
   ].filter(Boolean);
   return (
     <Tip label={<span className="block max-w-96 whitespace-pre-line">{lines.join('\n')}</span>}>
-      <span
-        className={cn('inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-caption leading-4 ring-1 ring-inset', tone, className)}
+      {/* A button, so the keyboard reaches it and its tooltip. */}
+      <button
+        type="button"
+        className={cn('inline-flex shrink-0 cursor-default items-center gap-1 rounded-full px-1.5 py-px text-caption leading-4 ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-brand-400', tone, className)}
         data-adversarial-verdict={review.verdict}
         aria-label={`${t('adversarial.title')}: ${label}`}
+        onClick={(e) => e.stopPropagation()}
       >
         <Icon className="size-3 shrink-0" />
         {label}
-      </span>
+      </button>
     </Tip>
   );
 }

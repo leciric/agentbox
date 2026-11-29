@@ -225,31 +225,55 @@ func setModels(t *testing.T, f *fakeTool) []string {
 }
 
 // An aside that may run some commands allows a permission request for one
-// of them once, refuses the rest, and keeps what its tool calls ran.
+// of them once, refuses the rest, and keeps what ran or was allowed: not a
+// call still pending, nor one refused, and once per call. A request may name
+// the call alone, its command arriving in an earlier notification.
 func TestAsideHandlerAllows(t *testing.T) {
 	h := &asideHandler{allow: func(c string) bool { return strings.HasPrefix(c, "go test ") }}
-	ask := func(command string) acp.RequestPermissionResponse {
-		raw, _ := json.Marshal(map[string]string{"command": command})
+	notify := func(id, status, command string) {
+		var raw json.RawMessage
+		if command != "" {
+			raw, _ = json.Marshal(map[string]string{"command": command})
+		}
+		params, _ := json.Marshal(acp.SessionNotification{Update: acp.SessionUpdate{SessionUpdate: "tool_call_update", ToolCallID: id, Status: status, RawInput: raw}})
+		h.Notify(acp.MethodSessionUpdate, params)
+	}
+	ask := func(id, command string) acp.RequestPermissionResponse {
+		var raw json.RawMessage
+		if command != "" {
+			raw, _ = json.Marshal(map[string]string{"command": command})
+		}
 		params, _ := json.Marshal(acp.RequestPermissionRequest{
-			ToolCall: acp.SessionUpdate{RawInput: raw},
+			ToolCall: acp.SessionUpdate{ToolCallID: id, RawInput: raw},
 			Options:  []acp.PermissionOption{{OptionID: "no", Kind: "reject_once"}, {OptionID: "yes", Kind: "allow_once"}},
 		})
 		var got acp.RequestPermissionResponse
 		h.Request(acp.MethodRequestPermission, params, func(v any, _ error) { got = v.(acp.RequestPermissionResponse) })
 		return got
 	}
-	if got := ask("go test ./internal/x"); got.Outcome.Outcome != "selected" || got.Outcome.OptionID != "yes" {
+	// Allowed, with its command in the request.
+	notify("c1", "pending", "go test ./a")
+	if got := ask("c1", "go test ./a"); got.Outcome.Outcome != "selected" || got.Outcome.OptionID != "yes" {
 		t.Errorf("an allowed command got %+v", got)
 	}
-	if got := ask("rm -rf /"); got.Outcome.Outcome != "cancelled" {
+	notify("c1", "completed", "")
+	// Refused: pending, then failed, and never counted.
+	notify("c2", "pending", "rm -rf /")
+	if got := ask("c2", "rm -rf /"); got.Outcome.Outcome != "cancelled" {
 		t.Errorf("a refused command got %+v", got)
 	}
-	for _, id := range []string{"c1", "c1", "c2"} {
-		raw, _ := json.Marshal(map[string]string{"command": "go test ./" + id})
-		params, _ := json.Marshal(acp.SessionNotification{Update: acp.SessionUpdate{SessionUpdate: "tool_call", ToolCallID: id, RawInput: raw}})
-		h.Notify(acp.MethodSessionUpdate, params)
+	notify("c2", "failed", "")
+	// A sparse request: the command came in the call's notification.
+	notify("c3", "pending", "go test ./b")
+	if got := ask("c3", ""); got.Outcome.Outcome != "selected" {
+		t.Errorf("a request naming an allowed call alone got %+v", got)
 	}
-	if got := h.commands(); len(got) != 2 || got[0] != "go test ./c1" || got[1] != "go test ./c2" {
-		t.Errorf("ran %q, want each call once", got)
+	// Ran without asking (a session that doesn't ask), counted once.
+	notify("c4", "in_progress", "go test ./c")
+	notify("c4", "completed", "")
+	// Pending and never run.
+	notify("c5", "pending", "go test ./d")
+	if got := h.ranCommands(); !slices.Equal(got, []string{"go test ./a", "go test ./b", "go test ./c"}) {
+		t.Errorf("ran %q", got)
 	}
 }
