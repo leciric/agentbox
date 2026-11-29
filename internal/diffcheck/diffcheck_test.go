@@ -451,6 +451,14 @@ func TestRegexInInterpolation(t *testing.T) {
 	if got := kinds(Check(regex)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
 		t.Errorf("findings %v, want the focus after the regex", got)
 	}
+	quote := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${/[}']/.test('x') && test.only('case', () => {})}`;\n"
+	if got := kinds(Check(quote)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after a regex holding a quote", got)
+	}
+	bare := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+if (/['\"]/.test(s)) test.only('case', () => {});\n"
+	if got := kinds(Check(bare)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after a regex outside any template", got)
+	}
 	division := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${a / b} and ${test.only('case', () => {})}`;\n"
 	if got := kinds(Check(division)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
 		t.Errorf("findings %v, want the focus after a division", got)

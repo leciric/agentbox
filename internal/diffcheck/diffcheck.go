@@ -661,23 +661,8 @@ func templateLiteral(line string, start int) (int, []string) {
 					if !regexCanStart(line[from:j]) {
 						continue
 					}
-					k, inClass := j+1, false
-					for ; k < len(line); k++ {
-						if line[k] == '\\' {
-							k++
-							continue
-						}
-						if inClass {
-							inClass = line[k] != ']'
-							continue
-						}
-						if line[k] == '[' {
-							inClass = true
-						} else if line[k] == '/' {
-							break
-						}
-					}
-					if k >= len(line) {
+					k := regexEnd(line, j)
+					if k < 0 {
 						return -1, nil
 					}
 					j = k
@@ -716,6 +701,26 @@ func regexCanStart(before string) bool {
 	return strings.ContainsRune("(,=:[!&|?{};+-*%<>~^", rune(before[len(before)-1]))
 }
 
+// regexEnd is the index of the / that closes the regex literal opening at
+// line[start], escapes and character classes ([/'"}]) read through, or -1
+// when it doesn't close on this line.
+func regexEnd(line string, start int) int {
+	inClass := false
+	for k := start + 1; k < len(line); k++ {
+		switch c := line[k]; {
+		case c == '\\':
+			k++
+		case inClass:
+			inClass = c != ']'
+		case c == '[':
+			inClass = true
+		case c == '/':
+			return k
+		}
+	}
+	return -1
+}
+
 // goPath says whether a path is Go source.
 func goPath(p string) bool { return strings.HasSuffix(p, ".go") }
 
@@ -731,6 +736,15 @@ func withoutStrings(line string, goFile bool) string {
 			// A comment, found outside every literal: kept whole.
 			b.WriteString(line[i:])
 			return b.String()
+		case c == '/' && !goFile && (i+1 >= len(line) || line[i+1] != '*') && regexCanStart(b.String()):
+			// A JavaScript regex literal: its quotes and braces aren't
+			// strings or code. Unclosed, the / was something else.
+			if end := regexEnd(line, i); end > 0 {
+				b.WriteString(`""`)
+				i = end
+				continue
+			}
+			b.WriteByte(c)
 		case c == '`' && goFile:
 			// A Go raw string: no interpolation, so all of it is text.
 			end := strings.IndexByte(line[i+1:], '`')
