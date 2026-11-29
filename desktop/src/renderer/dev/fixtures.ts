@@ -2690,6 +2690,12 @@ export function installDevBridge(): void {
         return { status: 200, body: JSON.stringify({ some: 0, full: 0, runs: [] }), contentType: 'application/json' };
       }
       if (method === 'PATCH' && path === '/v1/settings') return patchDefaults(body as T.UpdateSettingsRequest);
+      // The app's look, as nobody customized it (lib/customization.ts): the
+      // sidebar reads it, and the whole-app scenarios rendered blank without it.
+      if (method === 'GET' && path === '/v1/customization') {
+        const status: T.CustomizationStatus = { customization: { version: 1, theme: { dark: {}, light: {} }, fonts: {}, sidebar: {} }, path: '/home/dev/.config/agentbox/customization.json' };
+        return { status: 200, body: JSON.stringify(status), contentType: 'application/json' };
+      }
       if (method === 'GET' && path === '/v1/usage-stats/pending') return { status: 200, body: JSON.stringify(usageStatsPending), contentType: 'application/json' };
       if (method === 'GET' && path.startsWith('/v1/stopped-machines')) return { status: 200, body: JSON.stringify(fixtureStoppedMachines(path)), contentType: 'application/json' };
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };
