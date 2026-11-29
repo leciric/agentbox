@@ -237,6 +237,11 @@ export const api = {
   removeSharePeer: (id: string) => call<void>('DELETE', `/v1/share/peers/${encodeURIComponent(id)}`),
   addShareRemote: (link: string) => call<T.ShareRemote>('POST', '/v1/share/remotes', { link } satisfies T.AddShareRemoteRequest),
   removeShareRemote: (id: string) => call<void>('DELETE', `/v1/share/remotes/${encodeURIComponent(id)}`),
+  // Syncing with paired AgentBoxes (Settings → Share): a job that works out
+  // what a sync would do, whose result is a SyncPlan, then the job that does
+  // it with the user's choices, whose result is a SyncReport.
+  planSync: (req: T.SyncPlanRequest) => call<T.Job>('POST', '/v1/share/sync/plan', req),
+  sync: (req: T.SyncRequest) => call<T.Job>('POST', '/v1/share/sync', req),
   sharePeerActivity: (id: string, limit = 100) => call<T.ShareActivity[]>('GET', `/v1/share/peers/${encodeURIComponent(id)}/activity?limit=${limit}`),
   // What was written in a shared project while its owner was away, waiting
   // to be sent once it is back (lib/outbox.ts), and taking one back.
@@ -275,6 +280,10 @@ export const api = {
   tokenTurns: (q: TokenQuery, limit = 100) => call<T.TokenTurn[]>('GET', `/v1/tokens/turns${tokenParams(q, { limit: String(limit) })}`),
   theme: () => call<T.Theme>('GET', '/v1/theme'),
   updateTheme: (req: T.UpdateThemeRequest) => call<T.Theme>('PATCH', '/v1/theme', req),
+  // The user's customization of the app's look (lib/customization.ts): what
+  // a chat's appearance tool changes, and Settings resets.
+  customization: () => call<T.CustomizationStatus>('GET', '/v1/customization'),
+  resetCustomization: () => call<T.CustomizationStatus>('DELETE', '/v1/customization'),
   projects: () => call<T.Project[]>('GET', '/v1/projects'),
   addProject: (req: T.AddProjectRequest) => call<T.Project>('POST', '/v1/projects', req),
   // cloneProject starts the job that clones a repository and adds it: the
@@ -411,6 +420,8 @@ export const api = {
   sendChat: (ref: string, text: string, images?: T.ChatImageUpload[], files?: T.ChatFileUpload[], extra?: { to?: string; runOn?: string }) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, images, files: files?.length ? files : undefined, ...extra } satisfies T.ChatMessageRequest),
   chatImageUrl: (ref: string, id: string) => window.agentbox.chatImageUrl(`${chatBase(ref)}/images/${encodeURIComponent(id)}`),
+  // chatFileUrl is where the renderer plays a file sent in a chat from.
+  chatFileUrl: (ref: string, file: T.ChatFile) => window.agentbox.chatImageUrl(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`),
   // openChatFile opens a file sent in a chat with the system's default app:
   // the desktop downloads it first, a browser saves it.
   openChatFile: (ref: string, file: T.ChatFile) => window.agentbox.openChatFile(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`, file.name),

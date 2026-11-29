@@ -637,6 +637,13 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 			s.shareRunOn(w, r, addr)
 		case r.URL.Path == "/share/agent-events" && r.Method == http.MethodPost:
 			s.shareAgentEventIn(w, r, addr)
+		// A peer syncing with this machine (sync.go).
+		case r.URL.Path == "/share/sync/pull" && r.Method == http.MethodPost:
+			s.shareSyncPull(w, r, addr)
+		case r.URL.Path == "/share/sync/secrets" && r.Method == http.MethodPost:
+			s.shareSyncSecrets(w, r, addr)
+		case r.URL.Path == "/share/sync/push" && r.Method == http.MethodPost:
+			s.shareSyncPush(w, r, addr)
 		// The two finding each other when an address changes
 		// (shareaddress.go).
 		case r.URL.Path == "/share/hello" && r.Method == http.MethodGet:
@@ -1034,6 +1041,11 @@ var lanRefused = []struct {
 		"GET /v1/archived-agents/{project}/{agent}/diff",
 		"GET /v1/agents/{project}/{agent}/diff",
 		"GET /v1/projects/{project}/pulls/{number}/files",
+	}},
+	{"The desktop app's customization (its colours, fonts, density, sidebar and custom CSS), which only the desktop app wears: the phone keeps a layout of its own", []string{
+		"GET /v1/customization",
+		"PATCH /v1/customization",
+		"DELETE /v1/customization",
 	}},
 	{"Changing the app's settings, theme, sidebar and sections, and what only the app on the computer reads: its notifications and who is looking", []string{
 		"PATCH /v1/theme",

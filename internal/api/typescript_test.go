@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,11 +23,11 @@ var tsTypes = []any{
 	ProjectLayout{}, SectionProjects{}, SidebarLayout{}, Notes{}, NotesRequest{}, Settings{}, AgentPick{}, ToolAutoUpdate{}, UpdateSettingsRequest{}, Agent{}, WorktreeFiles{}, FileEntry{}, FileList{}, FileStatus{}, FileContent{}, SQLiteTable{}, SQLiteQuery{}, FilesChange{}, ArchivedAgent{}, DeleteArchivedRequest{}, DeleteArchivedResult{}, ContinueArchivedRequest{}, CreateAgentRequest{}, ForkRequest{}, UpdateAgentRequest{},
 	Snapshot{}, SnapshotRequest{}, RestoreRequest{}, Checkpoint{}, RollbackRequest{}, RollbackResult{}, Base{}, BaseBehind{}, BaseImageChange{}, BaseToolChange{}, SaveBaseRequest{},
 	StopAgentsRequest{}, StopAgentsResult{}, StoppedAgent{}, StopAgentFailure{},
-	MemoryHold{}, PressureStatus{}, HeavyRun{}, HeavyEnd{}, HostLoad{}, AgentsMemory{},
+	MemoryHold{}, PressureStatus{}, HeavyRun{}, HeavyWorkers{}, HeavyEnd{}, HostLoad{}, AgentsMemory{},
 	TimingTotals{}, AgentTiming{}, ToolTiming{}, TimedCall{}, TimedCommand{}, TimingReport{},
 	Job{}, HostUsage{}, HostPressure{}, AgentUsage{}, Usage{}, DiskUsageItem{}, DiskUsageCategory{}, DiskTrim{}, DiskUsage{}, AgentDisk{}, ProcessTree{}, ProcessMember{}, AgentProcesses{}, ProcessList{}, KillProcessResult{}, StoppedMachine{}, StoppedMachines{}, RemoveStoppedRequest{}, RemoveStoppedResult{}, ToolCredential{}, DiskGuard{}, DiskGuardDisk{}, RestartHold{}, ResumeAllResult{},
 	MemoryUsageAgent{}, ZramUsage{}, MemoryUsage{}, HostMemory{}, CPUUsageAgent{}, CPUUsage{}, TerminalTail{}, TerminalTails{}, ClaudeAccount{}, GitHubAccount{}, AuthStatus{},
-	Event{}, JobLogLine{}, AgentChange{}, Theme{}, UpdateThemeRequest{}, UpdateStatus{}, UpdateAvailable{}, UpdateRelease{}, ReleaseAsset{}, IncusStatus{}, ProjectChange{}, PullsChange{}, Self{}, Error{}, TerminalResize{},
+	Event{}, JobLogLine{}, AgentChange{}, Theme{}, UpdateThemeRequest{}, Customization{}, CustomTheme{}, CustomColors{}, CustomFonts{}, CustomSidebar{}, CustomizationStatus{}, UpdateStatus{}, UpdateAvailable{}, UpdateRelease{}, ReleaseAsset{}, IncusStatus{}, ProjectChange{}, PullsChange{}, Self{}, Error{}, TerminalResize{},
 	BrowserStatus{}, BrowserPage{}, BrowserOpenRequest{}, GPUReport{}, VulkanDevice{}, VMGPU{}, ElementPickRequest{}, ElementPickResult{}, ElementPick{}, ElementStyle{}, ElementBox{}, ElementSize{}, PreviewInfo{}, DesktopUse{},
 	MediaItem{}, MediaMeta{}, MediaCut{}, Notification{}, SeeNotificationsRequest{}, SeeNotificationsResult{}, TestCounts{}, ScreenshotRequest{}, RecordRequest{}, RecordingStatus{}, Timeline{}, TimelineStep{}, TimelinePage{},
 	AddMediaRequest{}, NoteRequest{}, LogsRequest{}, ExportRequest{}, ExportResult{}, DeleteMediaRequest{}, DeleteMediaResult{}, UpdateMediaRequest{}, MediaPage{}, NotificationPage{}, ReviewPage{}, WorkPage{}, WorkItem{}, MediaCounts{}, MediaAgentCount{}, MediaProjectCount{},
@@ -38,7 +39,7 @@ var tsTypes = []any{
 	BrowserProfile{}, BrowserProfiles{}, ImportFromBrowserRequest{}, ImportedCookie{}, ImportDecryptedCookiesRequest{},
 	SnapRequest{}, Snap{}, SnapSendRequest{},
 	TransferCategory{}, InstanceExportPreview{}, InstanceExportProjectPreview{}, InstanceExportLoginPreview{}, InstanceExportRequest{}, InstanceExportProjectChoice{}, InstanceExportResult{},
-	InstanceImportInspectRequest{}, InstanceImportContents{}, InstanceImportProjectContents{}, InstanceImportRequest{}, InstanceImportProjectChoice{}, InstanceImportReport{}, InstanceImportEntryReport{},
+	InstanceImportInspectRequest{}, InstanceImportContents{}, InstanceImportProjectContents{}, InstanceImportRequest{}, InstanceImportProjectChoice{}, InstanceImportReport{}, InstanceImportEntryReport{}, TransferConflict{}, TransferConflictField{},
 	Connector{}, SetConnectorRequest{}, ConnectorOverrideRequest{}, ConnectResult{}, SelfConnector{}, ConnectorRequest{},
 	ScanConnectorsRequest{}, ConnectorScan{}, ConnectorUnreadable{}, ConnectorCandidate{}, ConnectorSource{}, ImportConnectorsRequest{}, ImportConnector{}, ImportConnectorsResult{}, ImportConnectorFailure{},
 	PullRequest{}, Label{}, ProjectLabels{}, EditLabelsRequest{}, GitHubError{}, ProjectPullRequests{}, Issue{}, IssueHandoff{}, IssuePullRequest{}, ProjectIssues{}, MergePullRequestRequest{}, MergeWhenGreenRequest{}, MergeWhenGreen{}, PullRequestDetail{}, PullCheck{}, PullRequestFiles{}, PullFile{}, PullFileDiff{}, AgentChanges{}, RetireAdvice{}, FleetAgent{}, Fleet{}, RemoteAgent{}, Machine{}, RemoteAgentsChange{},
@@ -49,7 +50,7 @@ var tsTypes = []any{
 	HubUser{}, HubInfo{}, HubLoginRequest{}, HubSetupRequest{}, HubSession{}, HubPairRequest{}, HubPairing{}, HubPairTokenRequest{}, HubPairResult{}, HubPairingInfo{}, HubDevice{}, HubEnvironment{}, HubCreateEnvironmentRequest{}, HubEnvironmentToken{},
 	RemoteStatus{}, RemoteConnectRequest{}, RemotePairRequest{}, RemotePairing{}, MCPPairing{}, MCPPairings{}, MCPLocal{}, MCPTunnel{}, UpdateMCPRequest{}, MCPLocalHost{}, MCPLocalHostReport{}, MCPPairRequest{}, MCPPairingSecret{}, UsageStatsPending{},
 	LANStatus{}, LANTunnel{}, LANPhone{}, PhonePush{}, PhonePushTest{}, UpdateLANRequest{}, LANPairing{}, LANHostReport{}, LANPairRequest{}, LANSession{}, UpdateLANPhoneRequest{}, LANAuditEntry{}, LANAudit{},
-	ShareStatus{}, SharePeer{}, UpdateShareRequest{}, UpdateSharePeerRequest{}, SharePairing{}, ShareRemote{}, AddShareRemoteRequest{}, ProjectRemote{}, ShareRunOn{}, SharePeerUsage{}, Person{}, Here{}, HereRequest{}, PersonHere{}, ProjectHere{}, ShareActivity{}, ShareActivityEvent{}, ShareQueued{},
+	ShareStatus{}, SharePeer{}, UpdateShareRequest{}, UpdateSharePeerRequest{}, SharePairing{}, ShareRemote{}, AddShareRemoteRequest{}, ProjectRemote{}, ShareRunOn{}, SharePeerUsage{}, Person{}, Here{}, HereRequest{}, PersonHere{}, ProjectHere{}, ShareActivity{}, ShareActivityEvent{}, ShareQueued{}, SyncPlanRequest{}, SyncPlan{}, SyncPlanRemote{}, SyncPlanProject{}, SyncConflict{}, SyncConflictVersion{}, SyncRequest{}, SyncReport{}, SyncRemoteReport{},
 	ChatThread{}, ChatSearch{}, ChatSearchHit{}, ChatSnippetPart{}, ChatSession{}, ChatOption{}, ChatOptionChoice{}, ChatCommand{}, ChatItem{}, ChatTool{}, ChatBackgroundTask{}, ChatBackgroundDetail{}, ChatPage{}, ChatDiff{}, ChatPlanEntry{},
 	ChatPermission{}, ChatPermissionOption{}, ChatSubagent{}, ChatCompaction{}, AgentGoal{}, GoalSpec{}, GoalCheck{}, GoalResult{}, ChatProjectMessage{}, ChatScheduledRun{}, Schedule{}, ScheduleRun{}, ScheduleRequest{}, ScheduleChange{}, Todo{}, TodoRequest{}, TodoOrder{}, TodoStartRequest{}, TodoStart{}, TodoCounts{}, TodoChange{}, ChatAgentPermission{}, ChatTurnResult{}, ChatMessageRequest{}, ChatImage{}, ChatImageUpload{}, ChatFile{}, ChatFileUpload{}, ChatAnswerRequest{}, ChatOptionRequest{}, ChatEvent{}, ChatAppend{}, ProjectChat{}, LeadSession{}, LeadSessionParent{}, LeadSessionFork{}, NewLeadSessionRequest{}, LeadSessionPatch{}, AgentSessionRequest{}, LeadSessionsChange{}, LeadSessionStatusChange{}, SeeLeadSessionRequest{}, LeadSessionSnooze{}, SessionsSettled{}, SessionOutput{}, SessionAgent{}, ChatLine{}, ChatCache{}, ChatCacheChoice{}, LeadRunners{}, LeadRunner{}, LeadRunnerRequest{}, LeadAccount{}, LeadSessionOrder{}, LeadSessionGroup{}, NewLeadSessionGroup{}, LeadSessionGroupPatch{}, LeadSessionGroupOrder{},
 	MemoryEvent{}, AddMemoryEventRequest{}, Memory{}, AddMemoryRequest{}, MemorySearchRequest{}, MemorySearchResults{},
@@ -119,6 +120,10 @@ var tsConstants = [][2]string{
 	{"ModeHost", ModeHost}, {"ModeVM", ModeVM}, {"VMDriverLima", VMDriverLima}, {"VMDriverCloudHypervisor", VMDriverCloudHypervisor},
 	{"VMOff", VMOff}, {"VMStarting", VMStarting}, {"VMRunning", VMRunning}, {"VMPaused", VMPaused}, {"VMStopping", VMStopping}, {"VMMissing", VMMissing},
 	{"SpanLevelWarn", SpanLevelWarn}, {"SpanSourceApp", SpanSourceApp},
+	{"EventCustomization", EventCustomization}, {"DensityCompact", DensityCompact}, {"DensityComfortable", DensityComfortable}, {"DensitySpacious", DensitySpacious},
+	{"RadiusSharp", RadiusSharp}, {"RadiusSubtle", RadiusSubtle}, {"RadiusDefault", RadiusDefault}, {"RadiusRound", RadiusRound},
+	{"FontSizeDefault", strconv.Itoa(FontSizeDefault)}, {"SidebarSettings", SidebarSettings},
+	{"SidebarTopItems", strings.Join(SidebarTopItems, " ")}, {"SidebarFootItems", strings.Join(SidebarFootItems, " ")},
 }
 
 func TestTypeScriptTypesAreUpToDate(t *testing.T) {

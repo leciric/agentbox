@@ -28,6 +28,7 @@ import (
 	"agentbox/internal/connectors"
 	"agentbox/internal/credentials"
 	"agentbox/internal/cursor"
+	"agentbox/internal/customize"
 	"agentbox/internal/dockerfw"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
@@ -170,6 +171,9 @@ type Server struct {
 	incus       *incusWatch   // whether Incus answers, and what to do when it doesn't
 	disk        *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
 	icons       *projectIcons // projects' icons, looked for in their repositories (projecticons.go)
+
+	// customization is the user's changes to the app's look (customization.go).
+	customization *customize.Store
 
 	runCtx context.Context // Run's, for connections that outlive a request
 
@@ -352,6 +356,7 @@ type Server struct {
 	}
 	share     shareState     // virtiofsd's open files, from the VM's supervisor (share.go)
 	peering   *peeringState  // projects shared with other AgentBoxes, and theirs here (sharepeers.go, shareremote.go)
+	syncs     syncState      // the sync with paired AgentBoxes waiting for the user's choices (sync.go)
 	health    healthStats    // what the next health event counts (healthevent.go)
 	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
 	// connectorsGiven is whether each connector was last given to agents,
@@ -435,6 +440,13 @@ type Server struct {
 	// vmCores is how many cores the agents' machines see, all of the VM's,
 	// which heavy commands' worker counts split (agent.HeavyWorkers).
 	vmCores func() int
+	// agentRoom is what an agent's machine may still take before its own
+	// memory limit (agent.AgentMemoryRoom), which counts against a heavy
+	// command's workers (workers.go).
+	agentRoom func(instance string) (int64, bool)
+	// workerMemory is what one worker of each tool takes in each project,
+	// as far as its finished runs said (workers.go).
+	workerMemory *workerMemory
 	// admit (admission.go) is when agents' machines boot, and those On hold.
 	admit *admitState
 	// resumes (restart.go) carries on, one at a time, what a restart cut
@@ -518,6 +530,7 @@ func New(cfg Config) (*Server, error) {
 		cfg:              cfg,
 		store:            store,
 		icons:            newProjectIcons(),
+		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
 		leadAPIs:         map[string]*http.Server{},
@@ -582,6 +595,8 @@ func New(cfg Config) (*Server, error) {
 		stalls:           map[string]*stallTrack{},
 		cpuTime:          agent.CPUTime,
 		vmCores:          agent.HostCores,
+		agentRoom:        agent.AgentMemoryRoom,
+		workerMemory:     newWorkerMemory(),
 		connectorsGiven:  map[string]bool{},
 	}
 	store.SetLog(s.logf)
@@ -596,6 +611,7 @@ func New(cfg Config) (*Server, error) {
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired
+	s.processes.workers = s.runWorkers
 	s.approve = s.approveInChat
 	s.homeHost.OnChange = s.homeHostChanged
 	s.events.observe = s.observeSessionStatus
@@ -1016,6 +1032,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 
 	h("GET /v1/theme", s.themeStatus)
 	h("PATCH /v1/theme", s.updateTheme)
+	h("GET /v1/customization", s.getCustomization)
+	h("PATCH /v1/customization", s.patchCustomization)
+	h("DELETE /v1/customization", s.resetCustomization)
 	h("GET /v1/update", s.getUpdate)
 	h("GET /v1/update/release", s.getLatestRelease)
 	h("GET /v1/settings", s.settings)
@@ -1363,6 +1382,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/share/peers/{id}", s.removeSharePeer)
 	h("POST /v1/share/remotes", s.addShareRemote)
 	h("DELETE /v1/share/remotes/{id}", s.removeShareRemote)
+	// Syncing with the AgentBoxes this one paired with (sync.go).
+	h("POST /v1/share/sync/plan", s.planSync)
+	h("POST /v1/share/sync", s.runSync)
 	h("GET /v1/share/outbox", s.getShareOutbox)
 	h("DELETE /v1/share/outbox/{id}", s.cancelShareQueued)
 	h("GET /v1/remote", s.getRemote)

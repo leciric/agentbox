@@ -433,6 +433,8 @@ pub struct Settings {
     pub resume_after_limit: bool,
     #[serde(rename = "continueAfterRestart")]
     pub continue_after_restart: bool,
+    #[serde(rename = "fewerWorkersForMemory")]
+    pub fewer_workers_for_memory: bool,
     #[serde(rename = "creditAITool")]
     pub credit_ai_tool: bool,
     #[serde(rename = "builtWithBadge")]
@@ -613,6 +615,11 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub continue_after_restart: Option<bool>,
+    #[serde(
+        rename = "fewerWorkersForMemory",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fewer_workers_for_memory: Option<bool>,
     #[serde(rename = "creditAITool", skip_serializing_if = "Option::is_none")]
     pub credit_ai_tool: Option<bool>,
     #[serde(rename = "builtWithBadge", skip_serializing_if = "Option::is_none")]
@@ -1229,6 +1236,30 @@ pub struct HeavyRun {
     pub since: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub placed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workers: Option<HeavyWorkers>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeavyWorkers {
+    pub workers: i64,
+    pub cpu: i64,
+    pub cores: i64,
+    pub running: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub memory: bool,
+    pub limit: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub tool: String,
+    #[serde(rename = "perWorker", skip_serializing_if = "is_empty")]
+    pub per_worker: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub learned: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub free: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub claimed: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1570,6 +1601,8 @@ pub struct ProcessTree {
     pub idle_seconds: i64,
     pub heavy: bool,
     pub idle: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workers: Option<HeavyWorkers>,
     #[serde(deserialize_with = "nullable")]
     pub members: Vec<ProcessMember>,
 }
@@ -1938,6 +1971,90 @@ pub struct Theme {
 pub struct UpdateThemeRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub appearance: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Customization {
+    pub version: i64,
+    pub theme: CustomTheme,
+    pub fonts: CustomFonts,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub density: String,
+    pub sidebar: CustomSidebar,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub css: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomTheme {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub accent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub radius: String,
+    pub dark: CustomColors,
+    pub light: CustomColors,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomColors {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub background: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub sidebar: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub composer: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub popover: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub text: String,
+    #[serde(rename = "mutedText", skip_serializing_if = "is_empty")]
+    pub muted_text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub surface: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub line: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub success: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub warning: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub danger: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub info: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomFonts {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub ui: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub mono: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomSidebar {
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub top: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub foot: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub hidden: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomizationStatus {
+    pub customization: Customization,
+    pub path: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub problem: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3318,8 +3435,12 @@ pub struct InstanceImportReport {
     pub added: i64,
     pub skipped: i64,
     pub conflicted: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub updated: i64,
     #[serde(rename = "projectsAdded", deserialize_with = "nullable")]
     pub projects_added: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub conflicts: Vec<TransferConflict>,
     #[serde(rename = "reportPath")]
     pub report_path: String,
 }
@@ -3334,8 +3455,30 @@ pub struct InstanceImportEntryReport {
     pub added: i64,
     pub skipped: i64,
     pub conflicted: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub updated: i64,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TransferConflict {
+    pub id: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
+    pub kind: String,
+    pub label: String,
+    #[serde(deserialize_with = "nullable")]
+    pub fields: Vec<TransferConflictField>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TransferConflictField {
+    pub name: String,
+    pub mine: String,
+    pub theirs: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4945,6 +5088,7 @@ pub struct SharePeer {
     #[serde(rename = "ownMachine")]
     pub own_machine: bool,
     pub machine: bool,
+    pub sync: bool,
     pub usage: SharePeerUsage,
 }
 
@@ -4970,6 +5114,8 @@ pub struct UpdateSharePeerRequest {
     pub access: Option<String>,
     #[serde(rename = "ownMachine", skip_serializing_if = "Option::is_none")]
     pub own_machine: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5132,6 +5278,111 @@ pub struct ShareQueued {
     pub created_at: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPlanRequest {
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub remotes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPlan {
+    pub id: String,
+    pub expires: String,
+    #[serde(deserialize_with = "nullable")]
+    pub remotes: Vec<SyncPlanRemote>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<SyncPlanProject>,
+    #[serde(deserialize_with = "nullable")]
+    pub conflicts: Vec<SyncConflict>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPlanRemote {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    pub incoming: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncPlanProject {
+    pub name: String,
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    pub here: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub on: Vec<String>,
+    pub incoming: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub skip: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub secrets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConflict {
+    pub id: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub project: String,
+    pub kind: String,
+    pub label: String,
+    #[serde(deserialize_with = "nullable")]
+    pub versions: Vec<SyncConflictVersion>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConflictVersion {
+    pub remote: String,
+    pub name: String,
+    #[serde(deserialize_with = "nullable")]
+    pub fields: Vec<TransferConflictField>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncRequest {
+    pub plan: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<String>>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub keep: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncReport {
+    #[serde(deserialize_with = "nullable")]
+    pub remotes: Vec<SyncRemoteReport>,
+    #[serde(rename = "projectsAdded", deserialize_with = "nullable")]
+    pub projects_added: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncRemoteReport {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    pub received: i64,
+    pub replaced: i64,
+    pub sent: i64,
+    #[serde(rename = "sentOver")]
+    pub sent_over: i64,
+    pub left: i64,
+    #[serde(rename = "projectsAdded", deserialize_with = "nullable")]
+    pub projects_added: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7853,3 +8104,15 @@ pub const VM_STOPPING: &str = "stopping";
 pub const VM_MISSING: &str = "missing";
 pub const SPAN_LEVEL_WARN: &str = "warn";
 pub const SPAN_SOURCE_APP: &str = "app";
+pub const EVENT_CUSTOMIZATION: &str = "customization";
+pub const DENSITY_COMPACT: &str = "compact";
+pub const DENSITY_COMFORTABLE: &str = "comfortable";
+pub const DENSITY_SPACIOUS: &str = "spacious";
+pub const RADIUS_SHARP: &str = "sharp";
+pub const RADIUS_SUBTLE: &str = "subtle";
+pub const RADIUS_DEFAULT: &str = "default";
+pub const RADIUS_ROUND: &str = "round";
+pub const FONT_SIZE_DEFAULT: &str = "14";
+pub const SIDEBAR_SETTINGS: &str = "settings";
+pub const SIDEBAR_TOP_ITEMS: &str = "new-task home office filters";
+pub const SIDEBAR_FOOT_ITEMS: &str = "settings work media jobs running update";

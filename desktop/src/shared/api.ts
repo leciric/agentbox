@@ -236,6 +236,7 @@ export interface Settings {
   firstRun: boolean;
   resumeAfterLimit: boolean;
   continueAfterRestart: boolean;
+  fewerWorkersForMemory: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
@@ -322,6 +323,7 @@ export interface UpdateSettingsRequest {
   openCodeVersion?: string;
   resumeAfterLimit?: boolean;
   continueAfterRestart?: boolean;
+  fewerWorkersForMemory?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
@@ -671,6 +673,21 @@ export interface HeavyRun {
   state: string;
   since: string;
   placed?: boolean;
+  workers?: HeavyWorkers;
+}
+
+export interface HeavyWorkers {
+  workers: number;
+  cpu: number;
+  cores: number;
+  running: number;
+  memory?: boolean;
+  limit: string;
+  tool?: string;
+  perWorker?: number;
+  learned?: boolean;
+  free?: number;
+  claimed?: number;
 }
 
 export interface HeavyEnd {
@@ -884,6 +901,7 @@ export interface ProcessTree {
   idleSeconds: number;
   heavy: boolean;
   idle: boolean;
+  workers?: HeavyWorkers;
   members: ProcessMember[];
 }
 
@@ -1125,6 +1143,55 @@ export interface Theme {
 
 export interface UpdateThemeRequest {
   appearance?: string;
+}
+
+export interface Customization {
+  version: number;
+  theme: CustomTheme;
+  fonts: CustomFonts;
+  density?: string;
+  sidebar: CustomSidebar;
+  css?: string;
+}
+
+export interface CustomTheme {
+  accent?: string;
+  radius?: string;
+  dark: CustomColors;
+  light: CustomColors;
+}
+
+export interface CustomColors {
+  background?: string;
+  sidebar?: string;
+  composer?: string;
+  popover?: string;
+  text?: string;
+  mutedText?: string;
+  surface?: string;
+  line?: string;
+  success?: string;
+  warning?: string;
+  danger?: string;
+  info?: string;
+}
+
+export interface CustomFonts {
+  ui?: string;
+  mono?: string;
+  size?: number;
+}
+
+export interface CustomSidebar {
+  top?: string[];
+  foot?: string[];
+  hidden?: string[];
+}
+
+export interface CustomizationStatus {
+  customization: Customization;
+  path: string;
+  problem?: string;
 }
 
 export interface UpdateStatus {
@@ -1992,7 +2059,9 @@ export interface InstanceImportReport {
   added: number;
   skipped: number;
   conflicted: number;
+  updated?: number;
   projectsAdded: string[];
+  conflicts?: TransferConflict[];
   reportPath: string;
 }
 
@@ -2003,7 +2072,22 @@ export interface InstanceImportEntryReport {
   added: number;
   skipped: number;
   conflicted: number;
+  updated?: number;
   notes?: string[];
+}
+
+export interface TransferConflict {
+  id: string;
+  project?: string;
+  kind: string;
+  label: string;
+  fields: TransferConflictField[];
+}
+
+export interface TransferConflictField {
+  name: string;
+  mine: string;
+  theirs: string;
 }
 
 export interface Connector {
@@ -2987,6 +3071,7 @@ export interface SharePeer {
   access: string;
   ownMachine: boolean;
   machine: boolean;
+  sync: boolean;
   usage: SharePeerUsage;
 }
 
@@ -3001,6 +3086,7 @@ export interface UpdateSharePeerRequest {
   slots?: number;
   access?: string;
   ownMachine?: boolean;
+  sync?: boolean;
 }
 
 export interface SharePairing {
@@ -3106,6 +3192,73 @@ export interface ShareQueued {
   attachments?: number;
   createdAt: string;
   error?: string;
+}
+
+export interface SyncPlanRequest {
+  remotes?: string[];
+}
+
+export interface SyncPlan {
+  id: string;
+  expires: string;
+  remotes: SyncPlanRemote[];
+  projects: SyncPlanProject[];
+  conflicts: SyncConflict[];
+}
+
+export interface SyncPlanRemote {
+  id: string;
+  name: string;
+  error?: string;
+  incoming: number;
+}
+
+export interface SyncPlanProject {
+  name: string;
+  displayName: string;
+  here: boolean;
+  on: string[];
+  incoming: number;
+  skip?: string;
+  secrets?: string[];
+}
+
+export interface SyncConflict {
+  id: string;
+  project?: string;
+  kind: string;
+  label: string;
+  versions: SyncConflictVersion[];
+}
+
+export interface SyncConflictVersion {
+  remote: string;
+  name: string;
+  fields: TransferConflictField[];
+}
+
+export interface SyncRequest {
+  plan: string;
+  projects?: string[];
+  keep?: Record<string, string>;
+}
+
+export interface SyncReport {
+  remotes: SyncRemoteReport[];
+  projectsAdded: string[];
+}
+
+export interface SyncRemoteReport {
+  id: string;
+  name: string;
+  error?: string;
+  received: number;
+  replaced: number;
+  sent: number;
+  sentOver: number;
+  left: number;
+  projectsAdded: string[];
+  notes?: string[];
 }
 
 export interface ChatThread {
@@ -4859,3 +5012,15 @@ export const VMStopping = "stopping";
 export const VMMissing = "missing";
 export const SpanLevelWarn = "warn";
 export const SpanSourceApp = "app";
+export const EventCustomization = "customization";
+export const DensityCompact = "compact";
+export const DensityComfortable = "comfortable";
+export const DensitySpacious = "spacious";
+export const RadiusSharp = "sharp";
+export const RadiusSubtle = "subtle";
+export const RadiusDefault = "default";
+export const RadiusRound = "round";
+export const FontSizeDefault = "14";
+export const SidebarSettings = "settings";
+export const SidebarTopItems = "new-task home office filters";
+export const SidebarFootItems = "settings work media jobs running update";

@@ -39,6 +39,7 @@ export const sectionTitles: Record<string, MessageKey> = {
 
 export const catalog: CatalogSetting[] = [
   { section: 'general', group: 'settings.group.appearance.title', id: 'appearance', label: 'settings.entry.appearance.label', keywords: 'settings.entry.appearance.keywords' },
+  { section: 'general', group: 'settings.group.appearance.title', id: 'customization', label: 'settings.entry.customization.label', keywords: 'settings.entry.customization.keywords' },
   { section: 'general', group: 'settings.group.appearance.title', id: 'language', label: 'common.language', keywords: 'settings.languageKeywords' },
   { section: 'general', group: 'settings.group.appearance.title', id: 'tray', label: 'settings.entry.tray.label', keywords: 'settings.entry.tray.keywords' },
   { section: 'general', group: 'settings.group.appearance.title', id: 'group-idle', label: 'settings.entry.group-idle.label', keywords: 'settings.entry.group-idle.keywords' },
@@ -96,6 +97,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'connectors', group: 'settings.group.connectors.title', id: 'connectors', label: 'settings.section.connectors.title', keywords: 'settings.entry.connectors.keywords' },
   { section: 'memory', group: 'settings.group.memory.title', id: 'global-memory', label: 'settings.section.memory.title', keywords: 'settings.entry.memory.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'agent-memory', label: 'settings.entry.agent-memory.label', keywords: 'settings.entry.agent-memory.keywords' },
+  { section: 'resources', group: 'settings.group.agent-limits.title', id: 'fewer-workers', label: 'settings.entry.fewer-workers.label', keywords: 'settings.entry.fewer-workers.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'disk-usage', label: 'settings.entry.disk-usage.label', keywords: 'settings.entry.disk-usage.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'disk-floor', label: 'settings.entry.disk-floor.label', keywords: 'settings.entry.disk-floor.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'media-retention', label: 'settings.entry.media-retention.label', keywords: 'settings.entry.media-retention.keywords' },
