@@ -443,3 +443,25 @@ func TestTemplateLiteralExpressions(t *testing.T) {
 		t.Errorf("findings %v, for a call quoted inside the interpolation", got)
 	}
 }
+
+// A brace inside a regex literal in an interpolation doesn't end it; a
+// division isn't a regex.
+func TestRegexInInterpolation(t *testing.T) {
+	regex := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${/[}]/.test('}') && test.only('case', () => {})}`;\n"
+	if got := kinds(Check(regex)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after the regex", got)
+	}
+	division := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${a / b} and ${test.only('case', () => {})}`;\n"
+	if got := kinds(Check(division)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after a division", got)
+	}
+}
+
+// A Go raw string doesn't interpolate: a ${…} in one is text.
+func TestGoRawStringDoesNotInterpolate(t *testing.T) {
+	diff := "diff --git a/x_test.go b/x_test.go\n--- a/x_test.go\n+++ b/x_test.go\n@@ -1,1 +1,2 @@\n func TestX(t *testing.T) {\n" +
+		"+\ts := `${t.Skip(\"example\")}`\n"
+	if got := Check(diff); len(got) != 0 {
+		t.Errorf("findings %v, for a skip inside a Go raw string", got)
+	}
+}

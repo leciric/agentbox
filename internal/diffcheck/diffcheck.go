@@ -319,12 +319,12 @@ func CheckFiles(files []File) []Finding {
 			continue
 		}
 		for _, l := range f.Removed {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
 				assertsRemoved[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Added {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
+			if assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
 				assertsAdded[strings.TrimSpace(l.Text)]++
 			}
 		}
@@ -359,7 +359,7 @@ func CheckFiles(files []File) []Finding {
 			if moved[strings.TrimSpace(l.Text)] {
 				continue // the same line, moved or reindented
 			}
-			code := codeOf(withoutStrings(l.Text)) // a test quoting a skip in a string isn't skipping
+			code := codeOf(withoutStrings(l.Text, goPath(f.Path))) // a test quoting a skip in a string isn't skipping
 			if test {
 				if what := skipOf(f.Path, code); what != "" {
 					out = append(out, Finding{Kind: AddedSkip, Severity: High, File: f.Path, Line: l.N, Detail: what + " added: " + clip(l.Text)})
@@ -368,14 +368,14 @@ func CheckFiles(files []File) []Finding {
 					out = append(out, Finding{Kind: AddedOnly, Severity: High, File: f.Path, Line: l.N, Detail: "test focused, so the rest of the file stops running: " + clip(l.Text)})
 				}
 			}
-			if suppressRE.MatchString(withoutStrings(l.Text)) {
+			if suppressRE.MatchString(withoutStrings(l.Text, goPath(f.Path))) {
 				out = append(out, Finding{Kind: LintSuppressed, Severity: Medium, File: f.Path, Line: l.N, Detail: "warning silenced: " + clip(l.Text)})
 			}
 		}
 		if test {
 			removed, added, first := 0, 0, 0
 			for _, l := range f.Removed {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
 					continue
 				} else if movedIn[t] > 0 {
 					movedIn[t]-- // added elsewhere: moved
@@ -387,7 +387,7 @@ func CheckFiles(files []File) []Finding {
 				}
 			}
 			for _, l := range f.Added {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Text, goPath(f.Path)))) {
 					continue
 				} else if movedOut[t] > 0 {
 					movedOut[t]-- // removed elsewhere: moved
@@ -655,6 +655,32 @@ func templateLiteral(line string, start int) (int, []string) {
 					depth++
 				case '}':
 					depth--
+				case '/':
+					// A regex literal, by the token before it (not division
+					// after a value): its braces and classes don't count.
+					if !regexCanStart(line[from:j]) {
+						continue
+					}
+					k, inClass := j+1, false
+					for ; k < len(line); k++ {
+						if line[k] == '\\' {
+							k++
+							continue
+						}
+						if inClass {
+							inClass = line[k] != ']'
+							continue
+						}
+						if line[k] == '[' {
+							inClass = true
+						} else if line[k] == '/' {
+							break
+						}
+					}
+					if k >= len(line) {
+						return -1, nil
+					}
+					j = k
 				case '"', '\'', '`':
 					// A string inside the expression: its braces don't count.
 					k := j + 1
@@ -679,10 +705,24 @@ func templateLiteral(line string, start int) (int, []string) {
 	return -1, nil
 }
 
+// regexCanStart says whether a / after before starts a regex literal rather
+// than dividing: at the start, or after an operator or opening bracket, not
+// after a value (a name, a number, a closing bracket or a quote).
+func regexCanStart(before string) bool {
+	before = strings.TrimRight(before, " \t")
+	if before == "" {
+		return true
+	}
+	return strings.ContainsRune("(,=:[!&|?{};+-*%<>~^", rune(before[len(before)-1]))
+}
+
+// goPath says whether a path is Go source.
+func goPath(p string) bool { return strings.HasSuffix(p, ".go") }
+
 // withoutStrings is a line with its one-line string literals ("…", '…'
 // and `…`) taken out, so a pattern or message that names a suppression (a
 // regexp of them, say) isn't one. A comment's suppression stays.
-func withoutStrings(line string) string {
+func withoutStrings(line string, goFile bool) string {
 	var b strings.Builder
 	for i := 0; i < len(line); i++ {
 		c := line[i]
@@ -691,10 +731,18 @@ func withoutStrings(line string) string {
 			// A comment, found outside every literal: kept whole.
 			b.WriteString(line[i:])
 			return b.String()
+		case c == '`' && goFile:
+			// A Go raw string: no interpolation, so all of it is text.
+			end := strings.IndexByte(line[i+1:], '`')
+			if end < 0 {
+				b.WriteString(line[i:]) // unclosed: leave it
+				return b.String()
+			}
+			b.WriteString(`""`)
+			i += end + 1
 		case c == '`':
 			// A template literal: its text goes, the ${…} expressions in it
-			// stay, as they run (`${test.only(…)}` focuses tests). A Go raw
-			// string has none, so nothing of it stays.
+			// stay, as they run (`${test.only(…)}` focuses tests).
 			end, exprs := templateLiteral(line, i)
 			if end < 0 {
 				b.WriteString(line[i:]) // unclosed: leave it
@@ -702,7 +750,7 @@ func withoutStrings(line string) string {
 			}
 			b.WriteString(`""`)
 			for _, e := range exprs {
-				b.WriteString(" " + withoutStrings(e)) // its own strings are text too
+				b.WriteString(" " + withoutStrings(e, false)) // its own strings are text too
 			}
 			i = end
 		case c == '"' || c == '\'':
