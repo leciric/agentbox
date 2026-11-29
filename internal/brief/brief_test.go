@@ -160,12 +160,12 @@ func TestRender(t *testing.T) {
 		// instructions go just before them.
 		"notes": {
 			Instructions: "Write commit messages in English, in the imperative.\nAsk before adding a dependency.\n",
-			Project:  "pawly",
-			Agent:    "agent-04",
-			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
-			Branch:   "agentbox/agent-04",
-			BaseRef:  "main",
-			IP:       "10.239.149.25",
+			Project:      "pawly",
+			Agent:        "agent-04",
+			Worktree:     "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
+			Branch:       "agentbox/agent-04",
+			BaseRef:      "main",
+			IP:           "10.239.149.25",
 			Notes: "The app is a pnpm monorepo: `pnpm install` at the root, `pnpm dev` in `apps/web`.\n" +
 				"\n## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432 (`docker compose up db`).\n",
 		},
@@ -581,6 +581,15 @@ func TestRenderWithoutNotes(t *testing.T) {
 	}
 	if strings.Contains(text, "user's instructions") {
 		t.Errorf("Render() has an instructions section without instructions:\n%s", text)
+	}
+	// With instructions and no notes, the section doesn't point at notes
+	// that aren't below it.
+	text, err = brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main", Instructions: "Never push."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Never push.") || strings.Contains(text, "notes below") {
+		t.Errorf("Render() with instructions and no notes should have them, and not mention notes:\n%s", text)
 	}
 	lead, err := brief.RenderLead(brief.LeadData{Project: "pawly", Root: "/src/pawly", Instructions: "\n"})
 	if err != nil {

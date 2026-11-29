@@ -51,8 +51,13 @@ func (s *Server) instructions(ctx context.Context) (api.Instructions, error) {
 // rewriteEveryBrief rewrites the briefs of every project's agents and chats,
 // aside: a machine that won't take the file costs a line in the log, not the
 // save, and Start writes the brief again when a stopped one comes back up.
+// One pass at a time: each brief is rendered from the text as it is then, so
+// two passes side by side could leave an agent with the older save's, written
+// last by the pass that started first.
 func (s *Server) rewriteEveryBrief() {
 	s.briefRewrites.Go(func() {
+		s.everyBrief.Lock()
+		defer s.everyBrief.Unlock()
 		ctx := context.Background()
 		projects, err := s.store.Projects(ctx)
 		if err != nil {
