@@ -635,6 +635,38 @@ func (st goState) after(line string) goState {
 	return st
 }
 
+// templateLiteral reads the template literal (or Go raw string) opening at
+// line[start]: the index of its closing backquote, -1 when it doesn't close
+// on this line, and the expressions of its ${…} parts.
+func templateLiteral(line string, start int) (int, []string) {
+	var exprs []string
+	for i := start + 1; i < len(line); i++ {
+		switch {
+		case line[i] == '\\':
+			i++
+		case line[i] == '`':
+			return i, exprs
+		case line[i] == '$' && i+1 < len(line) && line[i+1] == '{':
+			depth, from := 1, i+2
+			j := from
+			for ; j < len(line) && depth > 0; j++ {
+				switch line[j] {
+				case '{':
+					depth++
+				case '}':
+					depth--
+				}
+			}
+			if depth > 0 {
+				return -1, nil
+			}
+			exprs = append(exprs, line[from:j-1])
+			i = j - 1
+		}
+	}
+	return -1, nil
+}
+
 // withoutStrings is a line with its one-line string literals ("…", '…'
 // and `…`) taken out, so a pattern or message that names a suppression (a
 // regexp of them, say) isn't one. A comment's suppression stays.
@@ -647,10 +679,24 @@ func withoutStrings(line string) string {
 			// A comment, found outside every literal: kept whole.
 			b.WriteString(line[i:])
 			return b.String()
-		case c == '"' || c == '`' || c == '\'':
+		case c == '`':
+			// A template literal: its text goes, the ${…} expressions in it
+			// stay, as they run (`${test.only(…)}` focuses tests). A Go raw
+			// string has none, so nothing of it stays.
+			end, exprs := templateLiteral(line, i)
+			if end < 0 {
+				b.WriteString(line[i:]) // unclosed: leave it
+				return b.String()
+			}
+			b.WriteString(`""`)
+			for _, e := range exprs {
+				b.WriteString(" " + e)
+			}
+			i = end
+		case c == '"' || c == '\'':
 			end := i + 1
 			for end < len(line) && line[end] != c {
-				if c != '`' && line[end] == '\\' {
+				if line[end] == '\\' {
 					end++
 				}
 				end++

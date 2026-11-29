@@ -420,3 +420,16 @@ func TestSkipQuotedInAString(t *testing.T) {
 		t.Errorf("findings %v", got)
 	}
 }
+
+// A template literal's ${…} runs: a focus inside one is a focus; the same
+// call quoted as the literal's text isn't.
+func TestTemplateLiteralExpressions(t *testing.T) {
+	run := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${test.only('case', () => {})}`;\n"
+	if got := kinds(Check(run)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus in the interpolation", got)
+	}
+	text := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const doc = `never commit test.only('case')`;\n"
+	if got := Check(text); len(got) != 0 {
+		t.Errorf("findings %v, for a call in the literal's text", got)
+	}
+}
