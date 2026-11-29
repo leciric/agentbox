@@ -1783,6 +1783,8 @@ export interface Secret {
   agents: string[];
   warning?: string;
   leadManaged: boolean;
+  overridden?: boolean;
+  overriddenBy?: string[];
 }
 
 export interface SetSecretRequest {

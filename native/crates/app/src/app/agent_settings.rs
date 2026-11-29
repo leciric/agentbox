@@ -93,6 +93,13 @@ impl AppView {
                     client
                         .get::<Vec<Secret>>(&format!("{base}/secrets"))
                         .await
+                        // Global secrets have no page in this app yet, and a row here
+                        // would offer a remove that deletes the agent's own of the name.
+                        .map(|l| {
+                            l.into_iter()
+                                .filter(|s| s.scope != "global")
+                                .collect::<Vec<_>>()
+                        })
                         .map_err(|e| e.to_string()),
                 )
             } else {

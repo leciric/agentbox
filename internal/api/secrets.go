@@ -12,10 +12,14 @@ import "time"
 // when the value was last written, and which agents hold it now.
 type Secret struct {
 	Name string `json:"name"`
-	// Scope is "project" (every agent of the project gets it) or "agent".
-	Scope   string `json:"scope"`
+	// Scope is "global" (every agent of every project gets it), "project"
+	// (every agent of the project gets it) or "agent". Of two secrets of the
+	// same name, the narrower scope is the one an agent gets: agent > project >
+	// global.
+	Scope string `json:"scope"`
+	// Project is empty for a global secret.
 	Project string `json:"project"`
-	// Agent is empty for a project secret.
+	// Agent is empty for a project or global secret.
 	Agent string `json:"agent,omitempty"`
 	// UpdatedAt is when the value was last written.
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -31,6 +35,14 @@ type Secret struct {
 	// fresh and may fulfil agents' credential requests for it with the stored
 	// value, by name (questions fulfil): it never reads the value either.
 	LeadManaged bool `json:"leadManaged"`
+	// Overridden, in a project's or an agent's list, is a global secret that
+	// list's agents don't get because the project or the agent has its own of
+	// the same name. It is listed so the override is visible, not delivered.
+	Overridden bool `json:"overridden,omitempty"`
+	// OverriddenBy, for a global secret, are the scopes that have their own of
+	// the same name and so don't get it: projects ("pawly") and agents
+	// ("pawly/agent-01"). Removing one of those gives the global back.
+	OverriddenBy []string `json:"overriddenBy,omitempty"`
 }
 
 // SetSecretRequest is the body of PUT .../secrets/{name}. Value is the only

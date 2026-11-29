@@ -1218,15 +1218,23 @@ func describeAccounts(accounts []api.LeadAccount) string {
 func describeSecrets(secrets []api.Secret) string {
 	if len(secrets) == 0 {
 		return "The agents of this project have no secrets. If one needs an API key, ask the user to add it " +
-			"under Settings → Secrets on the project's page (or with agentbox secrets set), and it becomes an environment " +
-			"variable in the agents."
+			"under Settings → Secrets on the project's page (or with agentbox secrets set), or for every project under " +
+			"Secrets in AgentBox's Settings (agentbox secrets set --global), and it becomes an environment variable in the agents."
 	}
 	var b strings.Builder
 	b.WriteString("Environment variables the agents have. You can name them, not read them.\n")
 	for _, s := range secrets {
 		where := "every agent of this project"
-		if s.Scope == "agent" {
+		switch s.Scope {
+		case "agent":
 			where = s.Agent + " only"
+		case "global":
+			where = "global: every agent of every project, set in AgentBox's Settings"
+			if s.Overridden {
+				where += "; overridden: this project has its own $" + s.Name + ", which is what its agents get"
+			} else if len(s.OverriddenBy) > 0 {
+				where += "; overridden for " + strings.Join(s.OverriddenBy, ", ") + " by their own"
+			}
 		}
 		if s.LeadManaged {
 			where += "; managed by you: you keep it fresh, and may fulfil agents' requests for it (questions fulfil)"

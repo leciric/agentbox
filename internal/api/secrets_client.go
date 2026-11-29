@@ -9,11 +9,19 @@ import (
 )
 
 // The secrets client. One target says which scope is meant, the way the
-// command line takes it: "<project>" for a project's secrets, or
-// "<project>/<agent>" for one agent's own.
+// command line takes it: "<project>" for a project's secrets,
+// "<project>/<agent>" for one agent's own, or GlobalSecrets for the ones every
+// agent of every project gets.
+
+// GlobalSecrets is the target of the global secrets. No project can be named
+// it.
+const GlobalSecrets = "*"
 
 // SecretsPath is the API path of a scope's secrets.
 func SecretsPath(target string) (string, error) {
+	if target == GlobalSecrets {
+		return "/v1/secrets", nil
+	}
 	project, agent, hasAgent := strings.Cut(target, "/")
 	switch {
 	case project == "":
