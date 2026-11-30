@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1215,5 +1216,48 @@ func TestPeerNoticeAloneKeepsTheAgent(t *testing.T) {
 	}
 	if len(agents) != 1 || agents[0].Status != state.RemoteDone || agents[0].Summary != "the newer finish" {
 		t.Errorf("remote agents = %+v, want the newer finish's status kept", agents)
+	}
+}
+
+// A peer lead hears an agent's events in the order they were sent: while
+// the second finish's notice is still on its way (held here), its late wake
+// and the third finish's notice wait behind it, so the wake isn't presented
+// after the third finish and the second finish's status doesn't land last.
+func TestPeerEventsArriveInOrder(t *testing.T) {
+	t.Parallel()
+	s := &Server{cfg: Config{Log: io.Discard}}
+	release := make(chan struct{})
+	first := make(chan struct{})
+	var mu sync.Mutex
+	var got []string
+	s.peerPost = func(peerID string, ev peerEvent) error {
+		if ev.Summary == "second" {
+			close(first)
+			<-release
+		}
+		mu.Lock()
+		got = append(got, peerID+":"+ev.Status+"/"+ev.Summary+"/"+ev.Notice)
+		mu.Unlock()
+		return nil
+	}
+	s.sendPeerEvent("peer", "Peer", peerEvent{Status: "done", Summary: "second", Notice: "finished"})
+	<-first
+	s.sendPeerEvent("peer", "Peer", peerEvent{Notice: "wake"})
+	s.sendPeerEvent("peer", "Peer", peerEvent{Status: "done", Summary: "third", Notice: "finished again"})
+	s.sendPeerEvent("other", "Other", peerEvent{Notice: "elsewhere"})
+	eventually(t, "the other machine's event", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 1 })
+	mu.Lock()
+	early := append([]string(nil), got...)
+	mu.Unlock()
+	if early[0] != "other://elsewhere" {
+		t.Fatalf("another machine's event should go out while this one's waits, got %q", early)
+	}
+	close(release)
+	eventually(t, "every event", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 4 })
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"other://elsewhere", "peer:done/second/finished", "peer://wake", "peer:done/third/finished again"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("delivered %q, want %q", got, want)
 	}
 }

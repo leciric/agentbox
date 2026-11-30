@@ -525,6 +525,13 @@ func TestLexerCases(t *testing.T) {
 		{"raw string opened mid-line", "x_test.go", "+\tdiff := `t.Skip(\"example\")\n+`\n", nil},
 		{"code before a raw string", "x_test.go", "+\tt.Skip(\"real\"); s := `x\n+`\n", []string{AddedSkip}},
 		{"test removed after */", "x_test.go", " /*\n-*/func TestGone(t *testing.T) {}\n+*/\n", []string{DeletedTest}},
+		{"division on a continuation line", "a.test.ts", "+const ratio = (count\n+  / divisor); test.only('case', () => {}); // note\n", []string{AddedOnly}},
+		{"regex on a continuation line", "a.test.ts", "+const hit = (\n+  /test.only\\(/.test(src));\n", nil},
+		{"Python triple-quoted string", "test_docs.py", "+doc = \"\"\"\n+pytest.skip(\"example\")\n+\"\"\"\n", nil},
+		{"skip after a triple quote closes", "test_docs.py", "+doc = \"\"\"\n+text\"\"\"; pytest.skip(\"real\")\n", []string{AddedSkip}},
+		{"interpolation across lines", "a.test.ts", "+const label = `${\n+  test.only('case', () => {})\n+}`;\n", []string{AddedOnly}},
+		{"template text across lines", "a.test.ts", "+const doc = `\n+test.only('example')\n+${name} test.only('example')`;\n", nil},
+		{"nested template in interpolation", "a.test.ts", "+const s = `a ${ f(`b ${\n+  { k: 1 }.k } test.only('x')`) } c`; test.only('real', () => {});\n", []string{AddedOnly}},
 	} {
 		diff := "diff --git a/" + tc.file + " b/" + tc.file + "\n--- a/" + tc.file + "\n+++ b/" + tc.file + "\n@@ -1,3 +1,3 @@\n" + tc.lines
 		var got []string

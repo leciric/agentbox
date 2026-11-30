@@ -331,6 +331,11 @@ type Server struct {
 	// peerEventSent, when set (by a test), takes what sendPeerEvent would
 	// send to another machine, instead of sending it.
 	peerEventSent func(peerID string, ev peerEvent)
+	// peerOutbox sends each machine's peer events in order (sendPeerEvent).
+	peerOutbox outbox
+	// peerPost, when set (by a test), posts a peer event in place of the
+	// hub, through the outbox.
+	peerPost func(peerID string, ev peerEvent) error
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool

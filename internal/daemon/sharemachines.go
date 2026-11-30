@@ -782,8 +782,9 @@ func (s *Server) shareGuestFanOut(w http.ResponseWriter, r *http.Request, origin
 }
 
 // sendShareEvent tells a remote about an agent its lead made on this
-// computer, in the background, trying again while it can't be reached.
-func (s *Server) sendShareEvent(remoteID string, ev peerEvent) {
+// computer, in the background, trying again while it can't be reached, after
+// what was sent to it before (peerOutbox, under its peer ID).
+func (s *Server) sendShareEvent(peerID, remoteID string, ev peerEvent) {
 	ctx := s.runCtx
 	if ctx == nil {
 		ctx = context.Background()
@@ -792,7 +793,7 @@ func (s *Server) sendShareEvent(remoteID string, ev peerEvent) {
 		Project: ev.Project, Agent: ev.Agent, Title: ev.Title, Branch: ev.Branch, Status: ev.Status,
 		Summary: ev.Summary, PRURL: ev.PRURL, Notice: ev.Notice, Act: ev.Act, Session: ev.Session,
 	})
-	go func() {
+	s.peerOutbox.send(peerID, func() {
 		var err error
 		for i := 0; ; i++ {
 			c := s.remoteConn(remoteID)
@@ -816,7 +817,7 @@ func (s *Server) sendShareEvent(remoteID string, ev peerEvent) {
 			}
 		}
 		s.logf("share: couldn't tell %s about %s (%s): %v", ev.Project, ev.Agent, ev.Status, err)
-	}()
+	})
 }
 
 func (s *Server) postShareEvent(ctx context.Context, c *remoteConn, body []byte) error {
