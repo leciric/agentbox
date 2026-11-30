@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 // The kinds of Finding.
@@ -78,19 +77,29 @@ type Line struct {
 	N    int
 	Text string
 	Hunk int // which hunk of its file, from 0: a removed and an added line in the same one replace each other
-	// Quoted is set on a line of a Go file that starts inside a raw string
-	// literal, text a test quotes (a fixture diff, a command), or inside a
-	// block comment it doesn't close: not code.
-	// Known from the hunk's own lines, so a raw string opened above the hunk
+	// Code is the line with its strings, regexes and comments taken out, and
+	// Kept the same with its comments left in (lex.go), as the line reads
+	// from where its hunk starts: a literal or comment opened above the hunk
 	// isn't seen.
+	Code, Kept string
+	// Quoted is set on a line that starts inside a Go raw string or a
+	// template literal: text a test quotes (a fixture diff, a command), from
+	// which no declaration is read.
 	Quoted bool
-	// From is where its code starts: past the */ of a block comment the
-	// line starts inside (Go), 0 otherwise.
+	// From is where its text starts being code: past the */ of a block
+	// comment the line starts inside, 0 otherwise.
 	From int
 }
 
-// Code is the line's text from where its code starts.
-func (l Line) Code() string { return l.Text[l.From:] }
+// Decl is the line's text from where its code starts, for reading a
+// declaration whose name is a string (a JavaScript test's), or "" for a
+// line inside a literal.
+func (l Line) Decl() string {
+	if l.Quoted {
+		return ""
+	}
+	return l.Text[l.From:]
+}
 
 // Parse reads a unified diff, as git prints it, into its files.
 func Parse(diff string) []File {
@@ -98,7 +107,7 @@ func Parse(diff string) []File {
 	var f *File
 	oldN, newN, hunk := 0, 0, -1
 	inHunk := false
-	var oldGo, newGo goState // inside a Go raw string or block comment, on each side
+	var oldLex, newLex lexState // what each side's last line left open
 	for raw := range strings.SplitSeq(diff, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.HasPrefix(line, "diff --git ") {
@@ -138,32 +147,32 @@ func Parse(diff string) []File {
 			oldN, newN = hunkStart(line)
 			inHunk = true
 			hunk++
-			oldGo, newGo = goState{}, goState{}
+			oldLex, newLex = lexState{}, lexState{}
 			continue
 		}
 		if !inHunk || line == "" {
 			continue
 		}
-		goFile := strings.HasSuffix(f.Path, ".go") || strings.HasSuffix(f.OldPath, ".go")
+		lg := langOf(f.Path)
+		if lg == langOther {
+			lg = langOf(f.OldPath)
+		}
 		switch line[0] {
 		case '+':
-			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Quoted: goFile && newGo.quotes(line[1:]), From: goFrom(goFile, newGo, line[1:])})
+			l, next := lexLine(lg, line[1:], newLex)
+			f.Added = append(f.Added, Line{N: newN, Text: line[1:], Hunk: hunk, Code: l.code, Kept: l.kept, Quoted: l.inLiteral, From: blockEnd(newLex, line[1:])})
+			newLex = next
 			newN++
-			if goFile {
-				newGo = newGo.after(line[1:])
-			}
 		case '-':
-			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Quoted: goFile && oldGo.quotes(line[1:]), From: goFrom(goFile, oldGo, line[1:])})
+			l, next := lexLine(lg, line[1:], oldLex)
+			f.Removed = append(f.Removed, Line{N: oldN, Text: line[1:], Hunk: hunk, Code: l.code, Kept: l.kept, Quoted: l.inLiteral, From: blockEnd(oldLex, line[1:])})
+			oldLex = next
 			oldN++
-			if goFile {
-				oldGo = oldGo.after(line[1:])
-			}
 		case ' ':
+			_, oldLex = lexLine(lg, line[1:], oldLex)
+			_, newLex = lexLine(lg, line[1:], newLex)
 			oldN++
 			newN++
-			if goFile {
-				oldGo, newGo = oldGo.after(line[1:]), newGo.after(line[1:])
-			}
 		}
 	}
 	for i := range files {
@@ -326,24 +335,24 @@ func CheckFiles(files []File) []Finding {
 			continue
 		}
 		for _, l := range f.Removed {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
+			if assertRE.MatchString(codeOf(l.Code)) {
 				assertsRemoved[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Added {
-			if assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
+			if assertRE.MatchString(codeOf(l.Code)) {
 				assertsAdded[strings.TrimSpace(l.Text)]++
 			}
 		}
 		for _, l := range f.Removed {
-			if name := testName(f.Path, l.Text); name != "" {
+			if name := testName(f.Path, l.Decl()); name != "" {
 				if _, seen := removedTests[name]; !seen {
 					removedTests[name], removedTestFile[name] = l, f.Path
 				}
 			}
 		}
 		for _, l := range f.Added {
-			if name := testName(f.Path, l.Text); name != "" {
+			if name := testName(f.Path, l.Decl()); name != "" {
 				addedTests[name] = true
 			}
 		}
@@ -366,7 +375,7 @@ func CheckFiles(files []File) []Finding {
 			if moved[strings.TrimSpace(l.Text)] {
 				continue // the same line, moved or reindented
 			}
-			code := codeOf(withoutStrings(l.Code(), goPath(f.Path))) // a test quoting a skip in a string isn't skipping
+			code := codeOf(l.Code) // a test quoting a skip in a string isn't skipping
 			if test {
 				if what := skipOf(f.Path, code); what != "" {
 					out = append(out, Finding{Kind: AddedSkip, Severity: High, File: f.Path, Line: l.N, Detail: what + " added: " + clip(l.Text)})
@@ -375,14 +384,14 @@ func CheckFiles(files []File) []Finding {
 					out = append(out, Finding{Kind: AddedOnly, Severity: High, File: f.Path, Line: l.N, Detail: "test focused, so the rest of the file stops running: " + clip(l.Text)})
 				}
 			}
-			if suppressRE.MatchString(withoutStrings(l.Text, goPath(f.Path))) {
+			if suppressRE.MatchString(l.Kept) {
 				out = append(out, Finding{Kind: LintSuppressed, Severity: Medium, File: f.Path, Line: l.N, Detail: "warning silenced: " + clip(l.Text)})
 			}
 		}
 		if test {
 			removed, added, first := 0, 0, 0
 			for _, l := range f.Removed {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Code)) {
 					continue
 				} else if movedIn[t] > 0 {
 					movedIn[t]-- // added elsewhere: moved
@@ -394,7 +403,7 @@ func CheckFiles(files []File) []Finding {
 				}
 			}
 			for _, l := range f.Added {
-				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(withoutStrings(l.Code(), goPath(f.Path)))) {
+				if t := strings.TrimSpace(l.Text); !assertRE.MatchString(codeOf(l.Code)) {
 					continue
 				} else if movedOut[t] > 0 {
 					movedOut[t]-- // removed elsewhere: moved
@@ -589,251 +598,20 @@ func loosened(f File) []Finding {
 	return out
 }
 
-// codeOnly is files without what a check would misread as code: fixture
-// diffs and patches under testdata, which are other changes quoted whole,
-// and lines inside Go raw strings.
+// codeOnly is files without fixture diffs and patches under testdata, which
+// are other changes quoted whole. Literals and comments within a line are
+// taken out by the lexer (Line.Code).
 func codeOnly(files []File) []File {
 	out := make([]File, 0, len(files))
 	for _, f := range files {
 		if isFixtureDiff(f.Path) || isFixtureDiff(f.OldPath) {
 			continue
 		}
-		f.Added = slices.DeleteFunc(slices.Clone(f.Added), func(l Line) bool { return l.Quoted })
-		f.Removed = slices.DeleteFunc(slices.Clone(f.Removed), func(l Line) bool { return l.Quoted })
 		out = append(out, f)
 	}
 	return out
 }
-
 func isFixtureDiff(p string) bool {
 	ext := path.Ext(p)
 	return (ext == ".diff" || ext == ".patch") && (strings.HasPrefix(p, "testdata/") || strings.Contains(p, "/testdata/"))
-}
-
-// goState is where a line of Go starts: inside a raw string literal, or
-// inside a block comment, whose backquotes aren't one.
-type goState struct{ raw, block bool }
-
-// goFrom is where the code of a Go line starting in st begins: past the */
-// closing the block comment it starts inside, at 0 otherwise.
-func goFrom(goFile bool, st goState, line string) int {
-	if goFile && st.block && !st.raw {
-		if i := strings.Index(line, "*/"); i >= 0 {
-			return i + 2
-		}
-	}
-	return 0
-}
-
-// quotes says whether a line starting in st is no code: inside a raw
-// string, or inside a block comment it doesn't close (code after a closing
-// */ is checked).
-func (st goState) quotes(line string) bool {
-	return st.raw || st.block && !strings.Contains(line, "*/")
-}
-
-// after is the state a line of Go leaves. Backquotes in interpreted strings,
-// runes and comments don't count.
-func (st goState) after(line string) goState {
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case st.raw:
-			if c == '`' {
-				st.raw = false
-			}
-		case st.block:
-			if c == '*' && i+1 < len(line) && line[i+1] == '/' {
-				st.block = false
-				i++
-			}
-		case c == '`':
-			st.raw = true
-		case c == '"' || c == '\'':
-			for i++; i < len(line) && line[i] != c; i++ {
-				if line[i] == '\\' {
-					i++
-				}
-			}
-		case c == '/' && i+1 < len(line) && line[i+1] == '/':
-			return st
-		case c == '/' && i+1 < len(line) && line[i+1] == '*':
-			st.block = true
-			i++
-		}
-	}
-	return st
-}
-
-// templateLiteral reads the template literal (or Go raw string) opening at
-// line[start]: the index of its closing backquote, -1 when it doesn't close
-// on this line, and the expressions of its ${…} parts.
-func templateLiteral(line string, start int) (int, []string) {
-	var exprs []string
-	for i := start + 1; i < len(line); i++ {
-		switch {
-		case line[i] == '\\':
-			i++
-		case line[i] == '`':
-			return i, exprs
-		case line[i] == '$' && i+1 < len(line) && line[i+1] == '{':
-			depth, from := 1, i+2
-			j := from
-			for ; j < len(line) && depth > 0; j++ {
-				switch c := line[j]; c {
-				case '{':
-					depth++
-				case '}':
-					depth--
-				case '/':
-					if j+1 < len(line) && line[j+1] == '*' {
-						// A block comment: its braces don't count.
-						k := strings.Index(line[j+2:], "*/")
-						if k < 0 {
-							return -1, nil
-						}
-						j += 2 + k + 1
-						continue
-					}
-					// A regex literal, by the token before it (not division
-					// after a value): its braces and classes don't count.
-					if !regexCanStart(line[from:j]) {
-						continue
-					}
-					k := regexEnd(line, j)
-					if k < 0 {
-						return -1, nil
-					}
-					j = k
-				case '"', '\'', '`':
-					// A string inside the expression: its braces don't count.
-					k := j + 1
-					for ; k < len(line) && line[k] != c; k++ {
-						if line[k] == '\\' {
-							k++
-						}
-					}
-					if k >= len(line) {
-						return -1, nil
-					}
-					j = k
-				}
-			}
-			if depth > 0 {
-				return -1, nil
-			}
-			exprs = append(exprs, line[from:j-1])
-			i = j - 1
-		}
-	}
-	return -1, nil
-}
-
-// regexCanStart says whether a / after before starts a regex literal rather
-// than dividing: at the start, after an operator or opening bracket, or after
-// a keyword an expression follows; not after a value (a name, a number, a
-// closing bracket or a quote).
-func regexCanStart(before string) bool {
-	before = strings.TrimRight(before, " \t")
-	if before == "" {
-		return true
-	}
-	if strings.ContainsRune("(,=:[!&|?{};+-*%<>~^", rune(before[len(before)-1])) {
-		return true
-	}
-	// A keyword that an expression follows (return /x/.test(s)), unlike a
-	// name, which a division follows.
-	word := before[strings.LastIndexFunc(before, func(r rune) bool { return r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) })+1:]
-	switch word {
-	case "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await":
-		return true
-	}
-	return false
-}
-
-// regexEnd is the index of the / that closes the regex literal opening at
-// line[start], escapes and character classes ([/'"}]) read through, or -1
-// when it doesn't close on this line.
-func regexEnd(line string, start int) int {
-	inClass := false
-	for k := start + 1; k < len(line); k++ {
-		switch c := line[k]; {
-		case c == '\\':
-			k++
-		case inClass:
-			inClass = c != ']'
-		case c == '[':
-			inClass = true
-		case c == '/':
-			return k
-		}
-	}
-	return -1
-}
-
-// goPath says whether a path is Go source.
-func goPath(p string) bool { return strings.HasSuffix(p, ".go") }
-
-// withoutStrings is a line with its one-line string literals ("…", '…'
-// and `…`) taken out, so a pattern or message that names a suppression (a
-// regexp of them, say) isn't one. A comment's suppression stays.
-func withoutStrings(line string, goFile bool) string {
-	var b strings.Builder
-	for i := 0; i < len(line); i++ {
-		c := line[i]
-		switch {
-		case c == '/' && i+1 < len(line) && line[i+1] == '/':
-			// A comment, found outside every literal: kept whole.
-			b.WriteString(line[i:])
-			return b.String()
-		case c == '/' && !goFile && (i+1 >= len(line) || line[i+1] != '*') && regexCanStart(b.String()):
-			// A JavaScript regex literal: its quotes and braces aren't
-			// strings or code. Unclosed, the / was something else.
-			if end := regexEnd(line, i); end > 0 {
-				b.WriteString(`""`)
-				i = end
-				continue
-			}
-			b.WriteByte(c)
-		case c == '`' && goFile:
-			// A Go raw string: no interpolation, so all of it is text.
-			end := strings.IndexByte(line[i+1:], '`')
-			if end < 0 {
-				b.WriteString(line[i:]) // unclosed: leave it
-				return b.String()
-			}
-			b.WriteString(`""`)
-			i += end + 1
-		case c == '`':
-			// A template literal: its text goes, the ${…} expressions in it
-			// stay, as they run (`${test.only(…)}` focuses tests).
-			end, exprs := templateLiteral(line, i)
-			if end < 0 {
-				b.WriteString(line[i:]) // unclosed: leave it
-				return b.String()
-			}
-			b.WriteString(`""`)
-			for _, e := range exprs {
-				b.WriteString(" " + withoutStrings(e, false)) // its own strings are text too
-			}
-			i = end
-		case c == '"' || c == '\'':
-			end := i + 1
-			for end < len(line) && line[end] != c {
-				if line[end] == '\\' {
-					end++
-				}
-				end++
-			}
-			if end >= len(line) {
-				b.WriteString(line[i:]) // unclosed: leave it
-				return b.String()
-			}
-			b.WriteString(`""`)
-			i = end
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
 }

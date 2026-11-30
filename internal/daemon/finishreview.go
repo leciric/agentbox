@@ -146,10 +146,36 @@ func (s *Server) finishWithReview(ctx context.Context, a state.Agent, ev api.Age
 }
 
 // tellFinishFor is tellFinish for the claimed finish of generation gen,
-// leaving behind how to tell it again with the chat woken (lose).
-func (s *Server) tellFinishFor(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, gen uint64, review *api.AgentReview, adversarial *api.AdversarialReview) {
-	s.setRetell(a.Ref(), gen, func(ctx context.Context) { s.retellFinish(ctx, a, ev, review, adversarial) })
+// leaving behind what to do should the chat turn out to have been waiting
+// on it after all (lose): review it first when model is the reviewer due
+// for it (finished work, not reviewed yet), else tell it again, woken.
+func (s *Server) tellFinishFor(ctx context.Context, a state.Agent, ev api.AgentEvent, waiting bool, gen uint64, review *api.AgentReview, adversarial *api.AdversarialReview, model string) {
+	s.setRetell(a.Ref(), gen, func(ctx context.Context) {
+		if model != "" && review == nil && ev.Outcome == api.AgentOutcomeDone {
+			s.reviewLate(a, ev, gen, adversarial, model)
+			return
+		}
+		s.retellFinish(ctx, a, ev, review, adversarial)
+	})
 	s.tellFinish(ctx, a, ev, waiting, "", review, adversarial)
+}
+
+// reviewLate starts the finish review of a finish the chat was told of
+// without waiting on it, once it turns out it was (lose, which holds the
+// action lock): work it waits for is reviewed before it is woken, and the
+// review's notice wakes it.
+func (s *Server) reviewLate(a state.Agent, ev api.AgentEvent, gen uint64, adversarial *api.AdversarialReview, model string) {
+	round := &reviewRound{finish: ev.ID, waiting: true, adversarial: adversarial, gen: gen}
+	s.mu.Lock()
+	if o := s.finishOwners[a.Ref()]; o == nil || o.gen != gen {
+		s.mu.Unlock()
+		return
+	}
+	o := s.finishOwners[a.Ref()]
+	o.told = false // the review's notice is the one that tells it, waking
+	s.reviews[a.Ref()] = round
+	s.mu.Unlock()
+	s.finishReviews.Go(func() { s.runReview(a, ev, round, model) })
 }
 
 // retellFinish tells the project's chat of a finish it was told of without
@@ -159,11 +185,9 @@ func (s *Server) tellFinishFor(ctx context.Context, a state.Agent, ev api.AgentE
 func (s *Server) retellFinish(ctx context.Context, a state.Agent, ev api.AgentEvent, review *api.AgentReview, adversarial *api.AdversarialReview) {
 	notice := fmt.Sprintf("%s (%s) has finished the work you asked for. A review of an earlier finish was still running when this one was reported, so its notice didn't wake you; here it is again:\n\n", a.Name, titleOrNone(a.Title)) +
 		withAdversarial(reviewedNotice(ev, review), adversarial)
-	finished := peerEvent{Status: state.RemoteDone, Summary: ev.Summary}
-	if ev.PR != nil {
-		finished.PRURL = ev.PR.URL
-	}
-	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, finished)
+	// A notice alone, no status: arriving at another machine after a newer
+	// finish's event, it mustn't overwrite what that one said of the agent.
+	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, peerEvent{})
 }
 
 // finishReviewed is finishWithReview past the adversarial review, with what
@@ -220,7 +244,7 @@ func (s *Server) finishReviewed(ctx context.Context, a state.Agent, ev api.Agent
 		review = s.recordReview(ctx, a, &api.AgentReview{Verdict: api.AgentReviewError, Round: 2, Finish: ev.ID, Earlier: earlier, Note: why})
 	}
 	s.afterClaim("tell")
-	s.tellFinishFor(ctx, a, ev, acting, gen, review, adversarial)
+	s.tellFinishFor(ctx, a, ev, acting, gen, review, adversarial, model)
 }
 
 // runReview reviews one finish and acts on what it found, unless the agent
@@ -294,7 +318,7 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 		s.setOutcome(a, api.AgentOutcomeDone, "")
 		review.Note = "couldn't be sent back: " + err.Error()
 		// Claimed already: what the chat waited on is next.waiting.
-		s.tellFinishFor(ctx, a, ev, next.waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial)
+		s.tellFinishFor(ctx, a, ev, next.waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial, "")
 		return
 	}
 	ok, waiting, done := s.claimFinish(a.Ref(), round.gen, round.waiting, true, nil)
@@ -305,7 +329,7 @@ func (s *Server) runReview(a state.Agent, ev api.AgentEvent, round *reviewRound,
 	}
 	defer done()
 	s.afterClaim("finish-review")
-	s.tellFinishFor(ctx, a, ev, waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial)
+	s.tellFinishFor(ctx, a, ev, waiting, round.gen, s.recordReview(ctx, a, review), round.adversarial, "")
 }
 
 // recordReview keeps a review as an event of its agent's, for the app's

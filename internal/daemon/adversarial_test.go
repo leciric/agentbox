@@ -1,8 +1,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"agentbox/hubapi"
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
@@ -1113,10 +1118,102 @@ func TestLateWakeReachesAPeerLead(t *testing.T) {
 	d.srv.lose(a, old, true)
 	mu.Lock()
 	defer mu.Unlock()
-	if len(sent) != 2 || sent[0].Act || !sent[1].Act || !strings.Contains(sent[1].Notice, "Done: twenty to a page.") || !strings.Contains(sent[1].Notice, "has finished the work you asked for") {
+	if len(sent) != 2 || sent[0].Act || !sent[1].Act || sent[1].Status != "" || sent[1].Summary != "" || !strings.Contains(sent[1].Notice, "Done: twenty to a page.") || !strings.Contains(sent[1].Notice, "has finished the work you asked for") {
 		t.Fatalf("sent to the other machine: %+v; want the finish, then it again, waking", sent)
 	}
 	if n := len(leadNoticesWith(t, d, lead, "has finished the work you asked for")); n != 0 {
 		t.Errorf("the local lead was woken %d times, for an agent another machine's lead made", n)
+	}
+}
+
+// A finish told without waking, of work a review is due for, that turns out
+// to be waited on (a wait handed on late) is reviewed then, and the review's
+// notice wakes the lead: not woken with the unreviewed work.
+func TestLateWaitReviewsTheFinish(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	rv := &reviewer{answers: []string{"VERDICT: PASS"}}
+	d, lead, a := claimDaemonWith(t, tool, adv.ask, rv, "", func(*Server) {})
+	old := d.srv.acceptFinish(a.Ref())
+	newer := d.srv.acceptFinish(a.Ref())
+	ev := d.srv.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentFinished, Outcome: api.AgentOutcomeDone, Summary: "Done.", At: time.Now()})
+	d.srv.finishReviewed(ctx, a, ev, false, nil, newer) // not waited on: told, unreviewed
+	if rv.asked() != 0 {
+		t.Fatalf("reviewed %d times before anybody waited on it", rv.asked())
+	}
+	d.srv.lose(a, old, true)
+	waitFor(t, "the late review's notice", func() bool { return len(finishNotices(t, d, lead, a.Ref())) == 2 })
+	notices := finishNotices(t, d, lead, a.Ref())
+	if rv.asked() != 1 || !strings.Contains(notices[1], "Reviewed: pass.") {
+		t.Errorf("reviewed %d times; told %q: want it reviewed, then the lead told", rv.asked(), notices)
+	}
+	if n := len(leadNoticesWith(t, d, lead, "here it is again")); n != 0 {
+		t.Errorf("re-told %d times unreviewed", n)
+	}
+}
+
+// While a late wake goes out, no newer finish is accepted: three finishes,
+// and the wake about the second can't follow the third's notice.
+func TestNoFinishAcceptedDuringALateWake(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tool := &sayTool{replies: []string{"Done."}}
+	adv := &adversary{answers: []string{advOK}}
+	hold := newHoldOnce("retell")
+	d, _, a := claimDaemonWith(t, tool, adv.ask, nil, "", func(s *Server) { s.afterReviewClaim = hold.hook })
+	openOnCleanup(t, hold.release)
+	first := d.srv.acceptFinish(a.Ref())
+	second := d.srv.acceptFinish(a.Ref())
+	ev := d.srv.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: a.Ref(), Kind: api.AgentFinished, Outcome: api.AgentOutcomeDone, Summary: "Second.", At: time.Now()})
+	d.srv.finishReviewed(ctx, a, ev, false, nil, second)
+	go d.srv.lose(a, first, true)
+	awaitGate(t, hold.held, "the late wake about the second finish to start")
+	third := make(chan uint64, 1)
+	go func() { third <- d.srv.acceptFinish(a.Ref()) }()
+	select {
+	case g := <-third:
+		t.Fatalf("a third finish (generation %d) was accepted while the wake about the second went out", g)
+	case <-time.After(300 * time.Millisecond):
+	}
+	hold.release.open()
+	select {
+	case <-third:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the third finish was never accepted")
+	}
+}
+
+// A peer event with no status is a notice alone: the store keeps what it
+// knew of the agent (SaveRemoteAgent keeps a field an event leaves empty),
+// so a late wake, sent as a notice alone, arriving after a newer finish
+// leaves that finish's status.
+func TestPeerNoticeAloneKeepsTheAgent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	peer := hubapi.HubEnvironment{ID: "peer-1", Name: "laptop"}
+	post := func(ev peerEvent) {
+		t.Helper()
+		body, _ := json.Marshal(ev)
+		r := httptest.NewRequest(http.MethodPost, "/v1/peer/events", bytes.NewReader(body))
+		w := httptest.NewRecorder()
+		if err := d.srv.peerEventIn(w, r, peer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(peerEvent{Project: "hello-stack", Agent: "agent-07", Status: state.RemoteDone, Summary: "the newer finish"})
+	post(peerEvent{Project: "hello-stack", Agent: "agent-07", Notice: "late wake about an older finish", Act: true})
+	agents, err := d.srv.store.RemoteAgents(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 || agents[0].Status != state.RemoteDone || agents[0].Summary != "the newer finish" {
+		t.Errorf("remote agents = %+v, want the newer finish's status kept", agents)
 	}
 }

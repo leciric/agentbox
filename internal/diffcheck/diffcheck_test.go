@@ -459,7 +459,11 @@ func TestRegexInInterpolation(t *testing.T) {
 	if got := kinds(Check(bare)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
 		t.Errorf("findings %v, want the focus after a regex outside any template", got)
 	}
-	for _, kw := range []string{"return", "typeof", "case"} {
+	sw := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+switch (true) { case /['\"]/.test(s) && test.only('case', () => {}): break; }\n"
+	if got := kinds(Check(sw)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
+		t.Errorf("findings %v, want the focus after a regex following case", got)
+	}
+	for _, kw := range []string{"return", "typeof"} {
 		line := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+" + kw + " /['\"]/.test(s) && test.only('case', () => {});\n"
 		if got := kinds(Check(line)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
 			t.Errorf("findings %v, want the focus after a regex following %s", got, kw)
@@ -503,5 +507,32 @@ func TestCommentInInterpolation(t *testing.T) {
 	diff := "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -1,1 +1,2 @@\n x\n+const label = `${ /* } */ test.only('case', () => {})}`;\n"
 	if got := kinds(Check(diff)); !slices.Equal(got, []string{AddedOnly + " a.test.ts"}) {
 		t.Errorf("findings %v, want the focus after the comment", got)
+	}
+}
+
+// The lexer's harder cases: a quote inside a block comment, a regex after a
+// control statement's ), a Go raw string opened mid-line, and a test
+// declaration after a block comment's end.
+func TestLexerCases(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		lines      string // the hunk's lines, +/-/space marked
+		want       []string
+	}{
+		{"quote in a block comment", "x_test.go", "+\t/* \" */ t.Skip(\"temporary\")\n", []string{AddedSkip}},
+		{"regex after if (…)", "a.test.ts", "+if (ready) /test.only(foo)/.test(label);\n", nil},
+		{"division after (…)", "a.test.ts", "+x = (a + b) / c; test.only('x', () => {});\n", []string{AddedOnly}},
+		{"raw string opened mid-line", "x_test.go", "+\tdiff := `t.Skip(\"example\")\n+`\n", nil},
+		{"code before a raw string", "x_test.go", "+\tt.Skip(\"real\"); s := `x\n+`\n", []string{AddedSkip}},
+		{"test removed after */", "x_test.go", " /*\n-*/func TestGone(t *testing.T) {}\n+*/\n", []string{DeletedTest}},
+	} {
+		diff := "diff --git a/" + tc.file + " b/" + tc.file + "\n--- a/" + tc.file + "\n+++ b/" + tc.file + "\n@@ -1,3 +1,3 @@\n" + tc.lines
+		var got []string
+		for _, f := range Check(diff) {
+			got = append(got, f.Kind)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: findings %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

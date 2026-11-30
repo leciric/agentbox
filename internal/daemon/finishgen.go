@@ -139,10 +139,13 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 	if !waiting {
 		return
 	}
-	// The action lock first: a newer finish marks itself told as it
-	// claims, and holds the lock until its notice is sent, so the wake
-	// below can only come after the notice it points to.
+	// The action lock first, and kept through the late wake: a newer finish
+	// marks itself told as it claims and holds the lock until its notice is
+	// sent, so the wake comes after the notice it points to; and no finish
+	// newer still is accepted until the wake is out, so it is never about a
+	// finish that is no longer the latest.
 	unlock := s.finishActs.lock(a.Ref())
+	defer unlock()
 	s.mu.Lock()
 	o := s.finishOwners[a.Ref()]
 	late := false
@@ -161,22 +164,23 @@ func (s *Server) lose(a state.Agent, gen uint64, waiting bool) {
 		o.waiting = true
 	}
 	s.mu.Unlock()
-	unlock()
 	if !late {
 		return
 	}
+	s.afterClaim("retell")
 	ctx, cancel := context.WithTimeout(s.background(), time.Minute)
 	defer cancel()
 	if retell != nil {
-		// The finish's own notice again, woken, by the route it took: to the
-		// lead on another machine for an agent made from there.
+		// What the finish left for this (tellFinishFor): reviewed first when
+		// it is work a review is due for, its own notice again otherwise, by
+		// the route it took. The action lock is held: it mustn't claim.
 		retell(ctx)
 		return
 	}
 	notice := fmt.Sprintf("%s (%s) has finished the work you asked for: its latest finish notice is the answer. "+
 		"(A review of an earlier finish was still running when that notice came, so it didn't say you were waiting on it.)",
 		a.Name, titleOrNone(a.Title))
-	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, peerEvent{Status: state.RemoteDone})
+	s.tellLeadAbout(ctx, a, notice, chat.NoticeOptions{Act: s.finishStartsTurn(ctx, a)}, peerEvent{})
 }
 
 // beforeAct is a test's hook between a review's checks and its claim; nil
