@@ -834,41 +834,90 @@ func (s *Server) tellLeadAbout(ctx context.Context, a state.Agent, notice string
 var peerRetries = []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 
 // sendPeerEvent tells another machine about an agent its lead made here, in
-// the background, trying again while it can't be reached.
+// the background, trying again while it can't be reached. A machine's events
+// go out one at a time, in the order they were sent (peerOutbox): a finish's
+// notice and a late wake about it are sent while the agent's action lock is
+// held, so a newer finish's notice can't overtake them on the way.
 func (s *Server) sendPeerEvent(peerID, peerName string, ev peerEvent) {
-	if remoteID, ok := strings.CutPrefix(peerID, shareOriginPrefix); ok {
-		s.sendShareEvent(remoteID, ev) // a paired AgentBox's (sharemachines.go)
+	if s.peerEventSent != nil {
+		s.peerEventSent(peerID, ev) // a test's: no hub, nothing sent
 		return
 	}
+	if remoteID, ok := strings.CutPrefix(peerID, shareOriginPrefix); ok {
+		s.sendShareEvent(peerID, remoteID, ev) // a paired AgentBox's (sharemachines.go)
+		return
+	}
+	s.peerOutbox.send(peerID, func() { s.deliverPeerEvent(peerID, peerName, ev) })
+}
+
+// deliverPeerEvent posts ev to peerID through the hub, trying again while it
+// can't be reached.
+func (s *Server) deliverPeerEvent(peerID, peerName string, ev peerEvent) {
 	ctx := s.runCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	go func() {
-		var err error
-		for i := 0; ; i++ {
-			cfg := s.readRemoteConfig()
-			if cfg == nil {
-				err = errNoHub
-			} else {
-				cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-				err = s.peerCall(cctx, cfg, peerID, http.MethodPost, "/v1/peer/events", "", "", ev, nil)
-				cancel()
-				if err == nil {
-					return
-				}
-			}
-			if i >= len(peerRetries) {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(peerRetries[i]):
-			}
+	var err error
+	for i := 0; ; i++ {
+		if s.peerPost != nil {
+			err = s.peerPost(peerID, ev) // a test's: no hub
+		} else if cfg := s.readRemoteConfig(); cfg == nil {
+			err = errNoHub
+		} else {
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err = s.peerCall(cctx, cfg, peerID, http.MethodPost, "/v1/peer/events", "", "", ev, nil)
+			cancel()
 		}
-		s.logf("peers: couldn't tell %s about %s (%s): %v", peerName, ev.Agent, ev.Status, err)
-	}()
+		if err == nil {
+			return
+		}
+		if i >= len(peerRetries) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(peerRetries[i]):
+		}
+	}
+	s.logf("peers: couldn't tell %s about %s (%s): %v", peerName, ev.Agent, ev.Status, err)
+}
+
+// outbox delivers each destination's messages one at a time, in the order
+// they were sent, each in the background: one goroutine per destination
+// with something waiting, gone once its queue is empty.
+type outbox struct {
+	mu      sync.Mutex
+	pending map[string][]func()
+}
+
+func (o *outbox) send(to string, deliver func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.pending == nil {
+		o.pending = map[string][]func(){}
+	}
+	q, running := o.pending[to]
+	o.pending[to] = append(q, deliver)
+	if !running {
+		go o.drain(to)
+	}
+}
+
+func (o *outbox) drain(to string) {
+	for {
+		o.mu.Lock()
+		q := o.pending[to]
+		if len(q) == 0 {
+			delete(o.pending, to)
+			o.mu.Unlock()
+			return
+		}
+		next := q[0]
+		o.pending[to] = q[1:]
+		o.mu.Unlock()
+		next()
+	}
 }
 
 // remoteAgents are a project's agents on other machines, for its fleet.

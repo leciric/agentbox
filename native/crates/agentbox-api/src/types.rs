@@ -470,6 +470,12 @@ pub struct Settings {
     pub block_full_suite: bool,
     #[serde(rename = "cockpitMode")]
     pub cockpit_mode: bool,
+    #[serde(rename = "adversarialReview")]
+    pub adversarial_review: bool,
+    #[serde(rename = "adversarialReviewRoute")]
+    pub adversarial_review_route: String,
+    #[serde(rename = "adversarialReviewModel")]
+    pub adversarial_review_model: String,
     #[serde(rename = "vmGPU")]
     pub vm_gpu: VMGPU,
     #[serde(rename = "errorReports")]
@@ -663,6 +669,18 @@ pub struct UpdateSettingsRequest {
     pub block_full_suite: Option<bool>,
     #[serde(rename = "cockpitMode", skip_serializing_if = "Option::is_none")]
     pub cockpit_mode: Option<bool>,
+    #[serde(rename = "adversarialReview", skip_serializing_if = "Option::is_none")]
+    pub adversarial_review: Option<bool>,
+    #[serde(
+        rename = "adversarialReviewRoute",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub adversarial_review_route: Option<String>,
+    #[serde(
+        rename = "adversarialReviewModel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub adversarial_review_model: Option<String>,
     #[serde(rename = "errorReports", skip_serializing_if = "Option::is_none")]
     pub error_reports: Option<bool>,
     #[serde(rename = "prWatch", skip_serializing_if = "Option::is_none")]
@@ -4325,6 +4343,8 @@ pub struct AgentEvent {
     pub question: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review: Option<AgentReview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adversarial: Option<AdversarialReview>,
     pub at: String,
 }
 
@@ -4346,6 +4366,46 @@ pub struct AgentReview {
     pub images: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub note: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdversarialReview {
+    pub verdict: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub findings: Vec<AdversarialFinding>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub checks: Vec<AdversarialFinding>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub ran: Vec<String>,
+    pub round: i64,
+    pub route: String,
+    #[serde(rename = "sentBack", skip_serializing_if = "is_empty")]
+    pub sent_back: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub earlier: Vec<AdversarialFinding>,
+    pub finish: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub commits: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub model: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdversarialFinding {
+    pub severity: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub file: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub line: i64,
+    pub summary: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub fix: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -8006,6 +8066,13 @@ pub const AGENT_REVIEWED: &str = "reviewed";
 pub const AGENT_REVIEW_PASS: &str = "pass";
 pub const AGENT_REVIEW_PROBLEMS: &str = "problems";
 pub const AGENT_REVIEW_ERROR: &str = "error";
+pub const AGENT_ADVERSARIAL_REVIEWED: &str = "adversarial_review";
+pub const ADVERSARIAL_OK: &str = "ok";
+pub const ADVERSARIAL_CONCERNS: &str = "concerns";
+pub const ADVERSARIAL_FAIL: &str = "fail";
+pub const ADVERSARIAL_ERROR: &str = "error";
+pub const ADVERSARIAL_ROUTE_LEAD: &str = "lead";
+pub const ADVERSARIAL_ROUTE_AGENT: &str = "agent";
 pub const CREDENTIAL_GIT_HUB: &str = "github";
 pub const CREDENTIAL_SECRET: &str = "secret";
 pub const CREDENTIAL_IOS_PORTS: &str = "ios_ports";

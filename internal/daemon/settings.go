@@ -437,6 +437,30 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.AdversarialReviewRoute != nil {
+		switch *req.AdversarialReviewRoute {
+		case "", api.AdversarialRouteLead, api.AdversarialRouteAgent:
+		default:
+			return fmt.Errorf("adversarialReviewRoute must be %q or %q", api.AdversarialRouteLead, api.AdversarialRouteAgent)
+		}
+		if err := s.store.SetSetting(r.Context(), state.SettingAdversarialReviewRoute, *req.AdversarialReviewRoute); err != nil {
+			return err
+		}
+	}
+	if req.AdversarialReviewModel != nil {
+		model := strings.TrimSpace(*req.AdversarialReviewModel)
+		if len(model) > 100 || strings.ContainsAny(model, " \t\n") {
+			return fmt.Errorf("adversarialReviewModel %q isn't a model name", model)
+		}
+		if err := s.store.SetSetting(r.Context(), state.SettingAdversarialReviewModel, model); err != nil {
+			return err
+		}
+	}
+	if req.AdversarialReview != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingAdversarialReview, *req.AdversarialReview); err != nil {
+			return err
+		}
+	}
 	if req.BlockFullSuite != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingBlockFullSuite, *req.BlockFullSuite); err != nil {
 			return err
@@ -714,6 +738,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	adversarial, err := s.adversarialSettings(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	vmGPU := s.vmGPU(agentGPU)
 	errorReports, err := s.store.FlagOn(r.Context(), state.SettingErrorReports)
 	if err != nil {
@@ -839,25 +867,28 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		LastAgentPick:       lastPick,
 		FirstRun:            firstRun,
 
-		ResumeAfterLimit:      resumeAfterLimit,
-		ContinueAfterRestart:  continueAfterRestart,
-		FewerWorkersForMemory: fewerWorkers,
-		CreditAITool:          creditAITool,
-		BuiltWithBadge:        builtWithBadge,
-		BuiltWithBadgeOffer:   badgeOffer == state.BadgeOfferReady,
-		SeenFeatures:          seenFeatures,
-		UpdateCheck:           updateCheck,
-		UsageStats:            usageStats,
-		AgentGPU:              agentGPU,
-		BlockFullSuite:        blockFullSuite,
-		CockpitMode:           cockpitMode,
-		VMGPU:                 vmGPU,
-		ErrorReports:          errorReports,
-		PRWatch:               prWatch,
-		MergeWhenGreen:        mergeWhenGreen,
-		MediaRetention:        mediaRetention,
-		Language:              language,
-		Timezone:              timezone,
+		ResumeAfterLimit:       resumeAfterLimit,
+		ContinueAfterRestart:   continueAfterRestart,
+		FewerWorkersForMemory:  fewerWorkers,
+		CreditAITool:           creditAITool,
+		BuiltWithBadge:         builtWithBadge,
+		BuiltWithBadgeOffer:    badgeOffer == state.BadgeOfferReady,
+		SeenFeatures:           seenFeatures,
+		UpdateCheck:            updateCheck,
+		UsageStats:             usageStats,
+		AgentGPU:               agentGPU,
+		BlockFullSuite:         blockFullSuite,
+		CockpitMode:            cockpitMode,
+		AdversarialReview:      adversarial.on,
+		AdversarialReviewRoute: adversarial.route,
+		AdversarialReviewModel: adversarial.model,
+		VMGPU:                  vmGPU,
+		ErrorReports:           errorReports,
+		PRWatch:                prWatch,
+		MergeWhenGreen:         mergeWhenGreen,
+		MediaRetention:         mediaRetention,
+		Language:               language,
+		Timezone:               timezone,
 
 		ClaudeCompactWindow:        compactWindow,
 		DefaultClaudeCompactWindow: state.DefaultClaudeCompactWindow,

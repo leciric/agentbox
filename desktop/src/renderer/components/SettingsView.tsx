@@ -104,6 +104,7 @@ import { ConnectorsTab } from "./ConnectorsTab";
 import { SecretsTab } from "./SecretsTab";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
+import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
 import { appsGroups } from "./AppsSettings";
@@ -1264,6 +1265,20 @@ function InstalledSettings({
               keywords: t("settings.entry.cockpit-mode.keywords"),
               modified: changed((s) => s.cockpitMode),
               render: () => <CockpitModeSetting />,
+            },
+          ],
+        },
+        {
+          id: "experimental-review",
+          title: t("settings.group.experimental-review.title"),
+          entries: [
+            {
+              id: "adversarial-review",
+              description: t("settings.adversarialReview.description"),
+              label: t("settings.entry.adversarial-review.label"),
+              keywords: t("settings.entry.adversarial-review.keywords"),
+              modified: changed((s) => s.adversarialReview),
+              render: () => <AdversarialReviewSetting />,
             },
           ],
         },

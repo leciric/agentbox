@@ -5,11 +5,12 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
+import { AdversarialChip } from '../AdversarialReview';
 import { useT } from '../../lib/i18n';
 import { refreshInbox } from '../../lib/inboxPages';
 import { mediaUrl } from '../../lib/media';
 import { pagesFor } from '../../lib/pages';
-import { chapterAt, latestReview, mergeBlock, proofOf, readableName } from '../../lib/review';
+import { chapterAt, latestAdversarial, latestReview, mergeBlock, proofOf, readableName } from '../../lib/review';
 import { cn } from '../../lib/utils';
 import { usePullMerge } from '../PullRequestsPanel';
 import { markItemReviewed } from '../ReadyToReview';
@@ -112,6 +113,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   // (internal/daemon/finishreview.go): the same list the rail reads.
   const events = useQuery({ queryKey: ['agentEvents', project], queryFn: () => api.agentEvents(project) });
   const checked = latestReview(events.data, agentRef);
+  const adversarial = latestAdversarial(events.data, agentRef);
   const pr = (item?.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item?.pr;
   const merge = usePullMerge(
     project,
@@ -196,6 +198,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
             item?.summary && <p className="line-clamp-3 text-ui leading-relaxed text-secondary">{item.summary.replace(/[*_`#>]/g, '')}</p>
           )}
           {checked && <FinishReview review={checked} />}
+          {adversarial && <AdversarialChip review={adversarial} className="w-fit" />}
           {proof.pages[0] && (
             <span className="inline-flex min-w-0 items-center gap-1.5 text-caption text-secondary">
               <PageIcon className="size-3.5 shrink-0 text-faint" />

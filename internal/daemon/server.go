@@ -193,6 +193,11 @@ type Server struct {
 	// Nil skips the review, which is what a test's daemon does unless it is
 	// about the review.
 	askReview func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (answer, ranOn string, err error)
+	// askAdversarial is the model half of the adversarial review
+	// (adversarial.go): a prompt in a session of its own that may run the
+	// commands reviewCommandAllowed allows, answering with the commands it
+	// ran besides. Nil skips the review, as askReview's does.
+	askAdversarial func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (answer, ranOn string, ran []string, err error)
 	// idleAfter schedules a lead's cache card: time.AfterFunc when nil, a test's
 	// clock otherwise.
 	idleAfter func(d time.Duration, f func()) interface{ Stop() bool }
@@ -307,6 +312,30 @@ type Server struct {
 	leadWaits    map[string]bool          // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
 	toldWaiting  map[string]bool          // agents whose chat has been told they wait on background work, until they finish, by ref
 	reviews      map[string]*reviewRound  // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
+	// adversarial is the agents whose finish is under adversarial review, or
+	// was sent back by it, by ref; adversarialSent the agents sent back since
+	// the lead last asked them for work (adversarial.go).
+	adversarial     map[string]*adversarialRound
+	adversarialSent map[string]bool
+	// finishOwners is each agent's latest finish generation, which a review
+	// claims before it acts (finishgen.go).
+	finishOwners map[string]*finishOwner
+	// finishActs is each agent's action lock: held from a review's claim to
+	// the end of its action, and by accepting a finish (finishgen.go).
+	finishActs keyedMutex
+	// beforeReviewAct and afterReviewClaim, when set (by a test), run
+	// between a review's checks and its claim, and between its claim and its
+	// action, to hold it there.
+	beforeReviewAct  func(kind string)
+	afterReviewClaim func(kind string)
+	// peerEventSent, when set (by a test), takes what sendPeerEvent would
+	// send to another machine, instead of sending it.
+	peerEventSent func(peerID string, ev peerEvent)
+	// peerOutbox sends each machine's peer events in order (sendPeerEvent).
+	peerOutbox outbox
+	// peerPost, when set (by a test), posts a peer event in place of the
+	// hub, through the outbox.
+	peerPost func(peerID string, ev peerEvent) error
 	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
 	// runs at a time, and another follows when one was asked for meanwhile.
 	refreshing, refreshAgain atomic.Bool
@@ -547,6 +576,9 @@ func New(cfg Config) (*Server, error) {
 		leadWaits:        map[string]bool{},
 		toldWaiting:      map[string]bool{},
 		reviews:          map[string]*reviewRound{},
+		adversarial:      map[string]*adversarialRound{},
+		adversarialSent:  map[string]bool{},
+		finishOwners:     map[string]*finishOwner{},
 		scheduleKick:     make(chan struct{}, 1),
 		nudged:           map[string]bool{},
 		outcomes:         map[string]agentOutcome{},
@@ -653,6 +685,9 @@ func New(cfg Config) (*Server, error) {
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
 	s.askReview = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, error) {
 		return s.chat.AskAsideWith(ctx, a, model, prompt, state.TokensReview)
+	}
+	s.askAdversarial = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
+		return s.chat.AskAsideAllowing(ctx, a, model, prompt, state.TokensReview, reviewCommandAllowed)
 	}
 	s.incus = s.newIncusWatch()
 	s.disk = s.newDiskWatch()

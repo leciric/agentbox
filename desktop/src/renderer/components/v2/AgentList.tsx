@@ -40,6 +40,8 @@ import { LiveDesktop } from '../pip/LiveDesktop';
 import { useInUse } from '../pip/inUse';
 import { Tip } from '../ui/tooltip';
 import { GoalChip } from '../GoalChip';
+import { AdversarialChip } from '../AdversarialReview';
+import { latestAdversarial } from '../../lib/review';
 import { FrozenBadge } from '../FrozenBadge';
 import { monitorScreen, typingPace } from '../../../shared/monitor';
 import { AgentMonitor } from './AgentMonitor';
@@ -129,6 +131,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
       fleet={rail.fleetOf.get(agent.ref)}
       at={rail.lastReport.get(agent.ref)}
       report={rail.lastSummary.get(agent.ref)}
+      adversarial={latestAdversarial(rail.events, agent.ref)}
       question={rail.question(agent.ref)}
       usage={agent.state === 'running' ? usage.get(agent.ref) : undefined}
       hostMemory={hostMemory}
@@ -309,7 +312,7 @@ function SlotPreview({ children, preview }: { children: ReactNode; preview: Reac
 // in the panel); a right-click, its menu (AgentContextMenu). Its chat's
 // latest items and session are read as the phone's list reads them
 // (peekThread), kept current by the chat's events.
-function AgentLine({ agent, st, active, live, pr, fleet, at, report, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
+function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial, question, usage, hostMemory, disk, seen, watch, onOpen }: { agent: T.Agent; st: AgentSt; active: boolean; live: boolean; pr?: T.PullRequest; fleet?: T.FleetAgent; at?: string; report?: string; adversarial?: T.AdversarialReview; question?: string; usage?: { cpu?: number; memory?: number }; hostMemory?: number; disk?: number; seen: boolean; watch: (el: HTMLElement | null) => void; onOpen: (view: View) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: chatKey(agent.ref), queryFn: () => peekThread(queryClient, agent.ref), staleTime: 30_000 });
@@ -389,6 +392,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, question, u
             {pr && (
               <span className="relative z-10 flex">
                 <PrChip pr={pr} dataAttr="data-list-pr" />
+              </span>
+            )}
+            {adversarial && (
+              <span className="relative z-10 flex" data-list-adversarial>
+                <AdversarialChip review={adversarial} />
               </span>
             )}
             {load && (
@@ -536,7 +544,8 @@ function useRailAgents(project: string | null) {
   // The events arrive newest first, so the first one seen is each agent's last.
   // Freeing its Docker space on stop is the daemon's doing, not a report.
   const lastReport = new Map<string, string>();
-  for (const ev of events.data ?? []) if (ev.kind !== 'docker_pruned' && !lastReport.has(ev.ref)) lastReport.set(ev.ref, ev.at);
+  // Nor is the adversarial review of its work (AdversarialChip shows it).
+  for (const ev of events.data ?? []) if (ev.kind !== 'docker_pruned' && ev.kind !== 'adversarial_review' && !lastReport.has(ev.ref)) lastReport.set(ev.ref, ev.at);
   // And what the latest one with words said, for v2's list.
   const lastSummary = new Map<string, string>();
   for (const ev of events.data ?? []) if (ev.summary && !lastSummary.has(ev.ref)) lastSummary.set(ev.ref, ev.summary);
@@ -570,7 +579,7 @@ function useRailAgents(project: string | null) {
   const remote = fleet.data?.remote ?? [];
   const remoteMoving = remote.filter((a) => ['creating', 'working', 'asking'].includes(a.status));
   const remoteDone = remote.filter((a) => !remoteMoving.includes(a));
-  return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, asking, question, mood, showFinished, setShowFinished, remote, remoteMoving, remoteDone };
+  return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, events: events.data, asking, question, mood, showFinished, setShowFinished, remote, remoteMoving, remoteDone };
 }
 
 // RailSkeleton is rows where the agents will be until the first list

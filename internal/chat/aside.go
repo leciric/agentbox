@@ -66,6 +66,34 @@ func (m *Manager) AskAside(ctx context.Context, a state.Agent, model, ask string
 // (promptCapabilities.image) is sent a line saying one was left out in each
 // one's place, so whatever reads them knows it didn't see them.
 func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string) (answer, ranOn string, err error) {
+	answer, ranOn, _, err = m.AskAsideAllowing(ctx, a, model, prompt, kind, nil)
+	return answer, ranOn, err
+}
+
+// AskAsideAllowing is AskAsideWith with commands the session may run: a
+// permission request for a command allow says yes to is allowed once, and
+// every other request is refused as ever. It answers with the commands the
+// session ran besides, as its tool calls named them, in order: what a review
+// that checks by running tests did run (daemon/adversarial.go).
+func (m *Manager) AskAsideAllowing(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, allow func(command string) bool) (answer, ranOn string, ran []string, err error) {
+	h := &asideHandler{allow: allow}
+	answer, ranOn, err = m.askAside(ctx, a, model, prompt, kind, h)
+	h.mu.Lock()
+	outside := h.outside
+	h.mu.Unlock()
+	if err == nil && outside != "" {
+		// Its tool doesn't ask before running commands, so nothing held it
+		// to allow: its answer can't be taken as a review that kept to it.
+		err = fmt.Errorf("%w: %s", ErrAsideOutsidePolicy, outside)
+	}
+	return answer, ranOn, h.ranCommands(), err
+}
+
+// ErrAsideOutsidePolicy is an aside session running a command its policy
+// refuses without asking first (AskAsideAllowing).
+var ErrAsideOutsidePolicy = errors.New("it ran a command without asking, which its policy refuses")
+
+func (m *Manager) askAside(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock, kind string, h *asideHandler) (answer, ranOn string, err error) {
 	if m.Launch == nil {
 		return "", "", errNoSession
 	}
@@ -80,7 +108,6 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 		_ = proc.Stdout.Close()
 	}()
 
-	h := &asideHandler{}
 	conn := acp.NewConn(proc.Stdout, proc.Stdin, h)
 	explain := func(err error) error {
 		if !errors.Is(err, acp.ErrClosed) {
@@ -123,6 +150,14 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 		}
 		ranOn = set
 	}
+	if h.allow != nil {
+		// Its commands are held to allow only through the permission
+		// requests the tool sends, so the session is pinned to the mode
+		// that asks, whatever the tool or its settings default to.
+		if err := pinAskingMode(start, conn, session.SessionID, options); err != nil {
+			return "", ranOn, fmt.Errorf("%s's session couldn't be set to ask before it runs a command: %w", ToolNames[a.AI], err)
+		}
+	}
 
 	started := time.Now()
 	var res acp.PromptResponse
@@ -150,6 +185,38 @@ func (m *Manager) AskAsideWith(ctx context.Context, a state.Agent, model string,
 		return "", ranOn, errors.New("the session said nothing")
 	}
 	return answer, ranOn, nil
+}
+
+// pinAskingMode sets the session's permission mode to the one that asks
+// before running a command: the choice of kind standard (Claude Code's
+// "default"), or one called "default" from an adapter that sends no kinds.
+// A tool with no mode setting is left as it is (daemon.policyCantHold keeps
+// the review off a tool configured to run anything).
+func pinAskingMode(ctx context.Context, conn *acp.Conn, sessionID string, options []api.ChatOption) error {
+	i := slices.IndexFunc(options, func(o api.ChatOption) bool { return o.Category == "mode" && o.Type == "select" })
+	if i < 0 {
+		return nil
+	}
+	option := options[i]
+	j := slices.IndexFunc(option.Choices, func(c api.ChatOptionChoice) bool { return c.Kind == "standard" })
+	if j < 0 {
+		j = slices.IndexFunc(option.Choices, func(c api.ChatOptionChoice) bool { return c.Value == "default" })
+	}
+	if j < 0 {
+		return fmt.Errorf("it offers no mode that asks (it offers %s)", strings.Join(choiceValues(option), ", "))
+	}
+	want := option.Choices[j].Value
+	if option.Value == want {
+		return nil
+	}
+	var out acp.SetConfigOptionResponse
+	if err := conn.Call(ctx, acp.MethodSetConfigOption, setRequest(sessionID, option, want), &out); err != nil {
+		return err
+	}
+	if got := optionValueOf(toOptions(out.ConfigOptions), option.ID); got != "" && got != want {
+		return fmt.Errorf("it stayed on %q", got)
+	}
+	return nil
 }
 
 // withoutImages is prompt with each image replaced by a line saying it was
@@ -234,6 +301,87 @@ type asideHandler struct {
 	sessionID string
 	text      strings.Builder
 	spend     spend
+	// allow says yes to the commands it may run (AskAsideAllowing); nil
+	// refuses them all.
+	allow func(command string) bool
+	// runs is the calls that ran, in the order they started, each with the
+	// status it last reported. commands is each tool call's command, by
+	// call ID: a permission request may carry only the ID (ACP allows it),
+	// and a later update only the status. approved and refused are the
+	// calls Request answered.
+	runs     []*asideRun
+	byCall   map[string]*asideRun
+	commands map[string]string
+	approved map[string]bool
+	refused  map[string]bool
+	// outside is the first command that ran without being allowed and that
+	// allow refuses: a tool that runs commands without asking, which the
+	// policy can't hold (AskAsideAllowing answers an error then).
+	outside string
+}
+
+// asideRun is one command an aside session ran, and how it last said it
+// was going.
+type asideRun struct {
+	command, status string
+}
+
+// ranCommands is what the session ran, or was allowed to.
+func (h *asideHandler) ranCommands() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.runs))
+	for _, r := range h.runs {
+		status := r.status
+		if status == "in_progress" {
+			status = "still running when it answered"
+		}
+		out = append(out, r.command+" ("+status+")")
+	}
+	return out
+}
+
+// sawCommand keeps a tool call's command, and, once the call is under way,
+// that it ran and how it is going: a call approved but never started, or
+// still pending, isn't a run. h.mu is held.
+func (h *asideHandler) sawCommand(u acp.SessionUpdate) {
+	if h.allow == nil {
+		return
+	}
+	command, id := commandOf(u.RawInput), u.ToolCallID
+	if id != "" {
+		if h.commands == nil {
+			h.commands = map[string]string{}
+		}
+		if command != "" {
+			h.commands[id] = command
+		} else {
+			command = h.commands[id]
+		}
+	}
+	switch u.Status {
+	case "in_progress", "completed", "failed":
+	default:
+		return
+	}
+	if command == "" || h.refused[id] {
+		return
+	}
+	if r := h.byCall[id]; id != "" && r != nil {
+		r.status = u.Status
+		return
+	}
+	if !h.approved[id] && !h.allow(command) && h.outside == "" {
+		h.outside = command // ran without asking, and the policy says no
+	}
+	r := &asideRun{command: command, status: u.Status}
+	h.runs = append(h.runs, r)
+	if id != "" {
+		if h.byCall == nil {
+			h.byCall = map[string]*asideRun{}
+		}
+		h.byCall[id] = r
+	}
 }
 
 // cost is what the session has cost so far, for the token ledger.
@@ -276,6 +424,8 @@ func (h *asideHandler) Notify(method string, params json.RawMessage) {
 		h.text.WriteString(n.Update.Text())
 	case "usage_update":
 		h.spend.observe(n.Update.Cost)
+	case "tool_call", "tool_call_update":
+		h.sawCommand(n.Update)
 	}
 }
 
@@ -285,6 +435,40 @@ func (h *asideHandler) Notify(method string, params json.RawMessage) {
 // so nothing can say yes on the user's behalf.
 func (h *asideHandler) Request(method string, params json.RawMessage, reply func(any, error)) {
 	if method == acp.MethodRequestPermission {
+		var req acp.RequestPermissionRequest
+		if h.allow != nil && json.Unmarshal(params, &req) == nil {
+			id := req.ToolCall.ToolCallID
+			h.mu.Lock()
+			command := commandOf(req.ToolCall.RawInput)
+			if command == "" && id != "" {
+				command = h.commands[id] // a request that names the call alone
+			}
+			h.mu.Unlock()
+			if command != "" && h.allow(command) {
+				for _, o := range req.Options {
+					if o.Kind == "allow_once" {
+						h.mu.Lock()
+						if id != "" {
+							if h.approved == nil {
+								h.approved = map[string]bool{}
+							}
+							h.approved[id] = true
+						}
+						h.mu.Unlock()
+						reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: o.OptionID}}, nil)
+						return
+					}
+				}
+			}
+			if id != "" {
+				h.mu.Lock()
+				if h.refused == nil {
+					h.refused = map[string]bool{}
+				}
+				h.refused[id] = true
+				h.mu.Unlock()
+			}
+		}
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "cancelled"}}, nil)
 		return
 	}
