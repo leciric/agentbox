@@ -13,6 +13,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   destructive,
+  confirmDisabled,
   onConfirm,
   children,
 }: {
@@ -22,6 +23,9 @@ export function ConfirmDialog({
   description?: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
+  // confirmDisabled holds the confirm button back, as while what it would do
+  // is still being checked, or once it can't be done.
+  confirmDisabled?: boolean;
   onConfirm: () => Promise<unknown>;
   children?: ReactNode;
 }) {
@@ -58,7 +62,7 @@ export function ConfirmDialog({
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button variant={destructive ? 'destructive' : 'primary'} disabled={pending} onClick={() => void confirm()}>
+          <Button variant={destructive ? 'destructive' : 'primary'} disabled={pending || confirmDisabled} onClick={() => void confirm()}>
             {pending && <LoaderCircle className="animate-spin" />}
             {confirmLabel}
           </Button>
