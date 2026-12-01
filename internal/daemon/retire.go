@@ -12,6 +12,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/gitrepo"
 	"agentbox/internal/state"
 )
 
@@ -106,7 +107,8 @@ func skipReason(req api.RetireRequest, st agent.Status, busy bool, last *time.Ti
 func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	project := r.PathValue("project")
-	if _, err := s.store.Project(ctx, project); err != nil {
+	p, err := s.store.Project(ctx, project)
+	if err != nil {
 		return err
 	}
 	var req api.RetireRequest
@@ -156,6 +158,12 @@ func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 		if who.Reason != "" {
 			out.Skipped = append(out.Skipped, who)
 			continue
+		}
+		if len(req.Agents) > 0 {
+			// Named agents only: a sweep reads no branches it won't report.
+			if repo, err := gitrepo.Open(p.Root); err == nil {
+				who.Unpushed, _ = unpushed(repo, st.Agent, nil)
+			}
 		}
 		if req.DryRun {
 			out.Retired = append(out.Retired, who)

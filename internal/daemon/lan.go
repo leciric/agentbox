@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -816,6 +817,32 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
+	if lanRetireRoute.MatchString(path) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		var req api.RetireRequest
+		if err != nil || json.Unmarshal(body, &req) != nil {
+			writeLANError(w, http.StatusBadRequest, "a retire from a phone names the agent to stop")
+			return
+		}
+		if why := lanRetireRefusal(req); why != "" {
+			writeLANError(w, http.StatusForbidden, why)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	if m := lanGoalRoute.FindStringSubmatch(path); m != nil && r.Method == http.MethodPut {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		var spec api.GoalSpec
+		if err != nil || json.Unmarshal(body, &spec) != nil {
+			writeLANError(w, http.StatusBadRequest, "a goal from a phone is its objective and checks, as JSON")
+			return
+		}
+		if why := lanGoalRefusal(spec, s.goalOf(r.Context(), m[1], m[2])); why != "" {
+			writeLANError(w, http.StatusForbidden, why)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	l := s.lan
@@ -857,6 +884,53 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 	routes.ServeHTTP(w, r2)
 }
 
+// lanRetireRoute is retiring a project's agents, which a phone may do only
+// as lanRetireRefusal allows.
+var lanRetireRoute = regexp.MustCompile(`^/v1/projects/[^/]+/retire$`)
+
+// lanRetireRefusal says why a phone may not retire as req asks, or "" when it
+// may: one named agent, stopped, never destroyed, never forced past its
+// uncommitted work (which retire refuses then, and the phone shows why), and
+// never a sweep of a project's idle agents. A dry run of that is allowed too:
+// it is how the phone asks what retiring would lose.
+func lanRetireRefusal(req api.RetireRequest) string {
+	switch {
+	case req.How != "" && req.How != api.RetireStop:
+		return "a phone retires an agent only by stopping it: pausing or destroying one works in the app on your computer"
+	case req.Force:
+		return "a phone can't retire an agent past its uncommitted work: commit it first, or retire it in the app on your computer"
+	case len(req.Agents) != 1 || req.Agents[0] == "":
+		return "a phone retires one agent at a time, by name: retiring several, or every idle one, works in the app on your computer"
+	case req.IdleFor != "":
+		return "a phone retires one named agent, whatever it last did: idleFor is for the app on your computer"
+	}
+	return ""
+}
+
+// lanGoalRoute is setting an agent's goal, which a phone may do only as
+// lanGoalRefusal allows.
+var lanGoalRoute = regexp.MustCompile(`^/v1/agents/([^/]+)/([^/]+)/goal$`)
+
+// lanGoalRefusal says why a phone may not give an agent the goal spec, or ""
+// when it may. A command check is a shell line the daemon runs in the
+// agent's machine after each turn, which is a terminal's power: a phone keeps
+// the ones the agent's goal already has (have), so changing its objective
+// doesn't drop them, and adds none.
+func lanGoalRefusal(spec api.GoalSpec, have *api.AgentGoal) string {
+	for _, c := range spec.Checks {
+		if c.Kind != api.GoalCheckCommand {
+			continue
+		}
+		kept := have != nil && have.Status != api.GoalCleared && slices.ContainsFunc(have.Checks, func(h api.GoalCheck) bool {
+			return h.Kind == api.GoalCheckCommand && h.Command == c.Command
+		})
+		if !kept {
+			return "a phone can't give an agent a command to run: add command checks in the app on your computer"
+		}
+	}
+	return ""
+}
+
 // lanPhoneKey is in the context of a request a phone made: what it is
 // given leaves out what only the computer can use, such as paths on disk.
 type lanPhoneKey struct{}
@@ -874,7 +948,10 @@ func (s *Server) auditPhone(ctx context.Context, p state.Phone, route lanRoute, 
 	}
 	result := "ok"
 	switch {
-	case route.never != "" || route.scope == "" || !route.allows(p) || status == http.StatusPreconditionRequired:
+	// What the phone may not do is refused: its route, or what it asked of
+	// one it may reach (a merge it didn't confirm, a retire or goal beyond a
+	// phone's, lanRetireRefusal and lanGoalRefusal).
+	case route.never != "" || route.scope == "" || !route.allows(p) || status == http.StatusPreconditionRequired || status == http.StatusForbidden:
 		result = "refused"
 	case status >= 400:
 		result = "failed"
@@ -936,7 +1013,10 @@ var lanNever = []struct {
 	{"terminals", regexp.MustCompile(`^\S+ .*/terminal(/|$)`)},
 	{"the browser and Android views", regexp.MustCompile(`^\S+ /v1/agents/[^/]+/[^/]+/(browser|android)(/|$)`)},
 	{"pairing and the phone, share, remote and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share)(/|$)`)},
-	{"creating or removing projects and agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|POST /v1/projects/[^/]+/retire|POST /v1/agents|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
+	// Retiring one agent (POST /v1/projects/{project}/retire) isn't here: a
+	// phone may stop one named agent that way (lanRetireRefusal), which keeps
+	// its worktree and branch. Destroying one is here.
+	{"creating or removing projects and agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|POST /v1/agents|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
 	{"job logs", regexp.MustCompile(`^\S+ /v1/jobs/[^/]+/log(/|$)`)},
 }
 
@@ -997,7 +1077,14 @@ var lanWrites = []struct {
 	// Opening a session of a project's chat is chatting; renaming or deleting
 	// one is the app's.
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), ""},
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume)$`), ""},
+	// Controlling one agent: starting and resuming it, pausing and stopping
+	// it, setting, changing or clearing its goal (which sends it to work
+	// towards it), and retiring it, which a phone may do only as stopping
+	// one named agent that loses nothing (lanRetireRefusal). Destroying one
+	// stays lanNever.
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume|pause|stop)$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), ""},
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), ""},
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
@@ -1172,7 +1259,7 @@ var lanRefused = []struct {
 		"POST /v1/global/memory/resolve",
 		"DELETE /v1/global/memory/memories/{id}",
 	}},
-	{"Managing agents: stopping, pausing and merging them, their sessions, goals, snapshots and rollbacks, review notes and details", []string{
+	{"Managing agents beyond controlling one (lanWrites): stopping every agent, merging them, their sessions, snapshots and rollbacks, review notes and details", []string{
 		"GET /v1/agents/{project}/{agent}/review-notes",
 		"POST /v1/agents/{project}/{agent}/review-notes",
 		"PATCH /v1/agents/{project}/{agent}/review-notes/{id}",
@@ -1181,11 +1268,9 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}",
 		"PATCH /v1/agents/{project}/{agent}",
 		"PUT /v1/agents/{project}/{agent}/session",
-		"POST /v1/agents/{project}/{agent}/stop",
 		"GET /v1/processes",
 		"GET /v1/agents/{project}/{agent}/processes",
 		"POST /v1/agents/{project}/{agent}/processes/{pid}/kill",
-		"POST /v1/agents/{project}/{agent}/pause",
 		"POST /v1/agents/{project}/{agent}/merge",
 		"POST /v1/agents/{project}/{agent}/session",
 		"POST /v1/agents/{project}/{agent}/restore",
@@ -1193,8 +1278,6 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}/timeline",
 		"GET /v1/agents/{project}/{agent}/share",
 		"PUT /v1/agents/{project}/{agent}/viewing",
-		"PUT /v1/agents/{project}/{agent}/goal",
-		"DELETE /v1/agents/{project}/{agent}/goal",
 		"GET /v1/agents/{project}/{agent}/snapshots",
 		"POST /v1/agents/{project}/{agent}/snapshots",
 		"DELETE /v1/agents/{project}/{agent}/snapshots/{name}",
