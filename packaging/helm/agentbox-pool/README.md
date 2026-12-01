@@ -32,14 +32,19 @@ helm install pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version>
 ```
 
 That installs the hub and its database. The runner pieces appear once the chart
-is given the pool's **runner secret**, which the hub's admin makes on the hub
-(the chart can't invent one: the hub has to know it):
+is given the pool's **runner secret**, which the hub makes (the chart can't
+invent one: the hub has to know it), and shows once:
 
 ```bash
-kubectl -n agentbox-pool create secret generic agentbox-runner-secret --from-literal=runnerSecret=abx_q_…
+kubectl -n agentbox-pool exec deploy/pool-agentbox-pool-hub -- /agentbox-hub pool runner-secret aks-arm64
+kubectl -n agentbox-pool create secret generic agentbox-runner --from-literal=secret=abx_q_…
 helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
-  -n agentbox-pool --reuse-values --set runnerSecret.existingSecret=agentbox-runner-secret
+  -n agentbox-pool --reset-then-reuse-values --set runnerSecret.existingSecret=agentbox-runner
 ```
+
+Each user's pool token, for `agentbox pool connect`, comes from the same place:
+`… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
+owner) does both too.
 
 ## Notes
 

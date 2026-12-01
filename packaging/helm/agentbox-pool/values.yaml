@@ -104,16 +104,19 @@ database:
 
 # --- The pool's runner secret ------------------------------------------------
 # What every runner pod claims placements with (abx_q_…), and what KEDA's
-# metrics-api scaler sends as its bearer token. The hub's admin makes it on the
-# hub: it is not something this chart can invent, as the hub has to know it.
-# Until one is given the chart installs the hub and its database only, and the
-# runner pieces (ScaledJob, TriggerAuthentication, NetworkPolicy,
-# ServiceAccount) appear on the upgrade that gives it.
+# metrics-api scaler sends as its bearer token. The hub makes it, once:
+#   kubectl exec deploy/<release>-agentbox-pool-hub -- /agentbox-hub pool runner-secret <label>
+# It is not something this chart can invent, as the hub has to know it. Until
+# one is given the chart installs the hub and its database only, and the runner
+# pieces (ScaledJob, TriggerAuthentication, NetworkPolicy, ServiceAccount)
+# appear on the upgrade that gives it.
 runnerSecret:
-  # The name of a Secret that holds it, under `key`. Better than `value`, which
-  # lands in Helm's release history.
+  # The name of a Secret that holds it, under `key` (the one the hub's own
+  # instructions make: kubectl create secret generic agentbox-runner
+  # --from-literal=secret=abx_q_…). Better than `value`, which lands in Helm's
+  # release history.
   existingSecret: ""
-  key: runnerSecret
+  key: secret
   # Or the secret itself: the chart then makes the Secret.
   value: ""
 

@@ -13,19 +13,27 @@ hub.url is not set: the hub's links will say http://localhost:8080. Set it to th
    Another one: kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub link
 {{- if not (include "agentbox-pool.runnerEnabled" .) }}
 
-2. Runner pods are NOT installed yet: the chart has no runner secret.
-   Make the pool's runner secret on the hub (abx_q_…), store it in a Secret, and upgrade:
+2. Runner pods are NOT installed yet: the chart has no runner secret. Make the pool's
+   runner secret on the hub (it is shown once), store it in a Secret, and upgrade:
 
-     kubectl -n {{ .Release.Namespace }} create secret generic agentbox-runner-secret --from-literal=runnerSecret=abx_q_…
-     helm upgrade {{ .Release.Name }} <chart> --reuse-values --set runnerSecret.existingSecret=agentbox-runner-secret
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool runner-secret <label>
+     kubectl -n {{ .Release.Namespace }} create secret generic agentbox-runner --from-literal=secret=abx_q_…
+     helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reset-then-reuse-values --set runnerSecret.existingSecret=agentbox-runner
 
-   TODO(hub): the hub's command that makes a pool's runner secret and the pool tokens users connect with is not defined yet; name it here once it is.
+3. A user's pool token, to connect their AgentBox to the pool (it is shown once too):
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool token <their label>
 {{- else if not .Values.keda.enabled }}
 
 Runner pods will not start: keda.enabled is false, so there is no ScaledJob.
 {{- else }}
 
-2. KEDA starts a runner pod, as {{ include "agentbox-pool.fullname" . }}-runner's jobs, for each pending placement (at most {{ .Values.keda.maxReplicaCount }} at once):
+2. The ScaledJob {{ include "agentbox-pool.fullname" . }}-runner starts a runner pod for each pending placement (at most {{ .Values.keda.maxReplicaCount }} at once):
 
      kubectl -n {{ .Release.Namespace }} get scaledjob,jobs,pods -l app.kubernetes.io/instance={{ .Release.Name }}
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool queue
+
+3. A user's pool token, to connect their AgentBox to the pool (it is shown once):
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool token <their label>
 {{- end }}
