@@ -41,7 +41,7 @@ export interface Project {
   pickUpIssues: boolean;
   pullRequests: boolean;
   reviewFinishes: boolean;
-  placement: string;
+  placement?: string;
   prWatching: boolean;
   createdAt: string;
   iconVersion: number;
@@ -398,7 +398,7 @@ export interface Agent {
   baseCommit: string;
   worktree: string;
   source: string;
-  placement: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -2437,7 +2437,7 @@ export interface FleetAgent {
   baseCommit: string;
   worktree: string;
   source: string;
-  placement: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;

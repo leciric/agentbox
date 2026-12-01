@@ -77,6 +77,7 @@ pub struct Project {
     pub pull_requests: bool,
     #[serde(rename = "reviewFinishes")]
     pub review_finishes: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
     #[serde(rename = "prWatching")]
     pub pr_watching: bool,
@@ -769,6 +770,7 @@ pub struct Agent {
     pub base_commit: String,
     pub worktree: String,
     pub source: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
     #[serde(rename = "claudeAccount")]
     pub claude_account: String,
@@ -4068,6 +4070,7 @@ pub struct FleetAgent {
     pub base_commit: String,
     pub worktree: String,
     pub source: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
     #[serde(rename = "claudeAccount")]
     pub claude_account: String,

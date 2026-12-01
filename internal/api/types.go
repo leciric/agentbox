@@ -184,8 +184,8 @@ type Project struct {
 	// (AgentReview). On by default.
 	ReviewFinishes bool `json:"reviewFinishes"`
 	// Placement is where the project's new agents run: "pool:<name>" for a
-	// pool connected with PUT /v1/pools/{name}, "" for this machine.
-	Placement string `json:"placement"`
+	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	Placement string `json:"placement,omitempty"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool      `json:"prWatching"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -1103,9 +1103,9 @@ type Agent struct {
 	BaseCommit string `json:"baseCommit"`
 	Worktree   string `json:"worktree"`
 	Source     string `json:"source"`
-	// Placement is where the agent's machine runs: "" for this machine, or
+	// Placement is where the agent's machine runs: absent for this machine, or
 	// "pool:<name>".
-	Placement string `json:"placement"`
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount is the Claude Code account whose token the agent holds.
 	ClaudeAccount string `json:"claudeAccount"`
 	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
