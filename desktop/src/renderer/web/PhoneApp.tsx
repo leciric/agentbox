@@ -187,6 +187,8 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
         <ProjectChatScreen project={route.project} merge={merge} header={header} onOpen={nav.open} />
       ) : route.kind === 'media' ? (
         <PhoneMediaScreen
+          // A project's filters are its own: another project's screen starts afresh.
+          key={route.project}
           project={route.project}
           header={(subtitle) => <ScreenHeader title={t('web.phone.mediaTitle')} subtitle={subtitle} header={header} />}
         />

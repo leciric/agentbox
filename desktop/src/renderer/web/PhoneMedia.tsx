@@ -38,7 +38,9 @@ export function PhoneMediaScreen({ project, header }: { project: string; header:
       {header(projectLabel(project, projects.data))}
       <div className="min-h-0 flex-1 overflow-y-auto" data-phone-media={project}>
         <div className="sticky top-0 z-10 grid gap-1.5 border-b border-line-faint bg-overlay/90 py-2 backdrop-blur">
-          {agents.length > 1 && (
+          {/* Shown while an agent is chosen, even one whose last item went, so
+              the filter can always be cleared. */}
+          {(agents.length > 1 || agent) && (
             <Chips label={t('media.view.scope')}>
               <Chip on={!agent} count={byAgent.data?.total} onClick={() => setAgent('')}>
                 {t('web.phone.mediaAllAgents')}

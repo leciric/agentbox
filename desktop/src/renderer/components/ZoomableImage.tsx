@@ -1,6 +1,7 @@
 import { Maximize, Minus, Plus } from 'lucide-react';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/i18n';
+import { pinchView } from '../lib/pinch';
 import { PhoneMode } from '../lib/useDictation';
 import { Button } from './ui/button';
 import { Tip } from './ui/tooltip';
@@ -22,10 +23,13 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const [view, setView] = useState<View>(FIT);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; y: number; from: View } | null>(null);
-  // The fingers on the picture, and the pinch they make once there are two:
-  // the distance between them and the view when it started.
-  const touches = useRef(new Map<number, { x: number; y: number }>());
-  const pinch = useRef<{ dist: number; from: View } | null>(null);
+  // The fingers on the picture, each with where it went down and where it is;
+  // the pinch two of them make, from its first midpoint and distance; whether
+  // this touch was a pinch, until the last finger leaves; and the last tap,
+  // for a double tap. A finger that moved is no tap.
+  const touches = useRef(new Map<number, { x0: number; y0: number; x: number; y: number }>());
+  const pinch = useRef<{ from: View; x: number; y: number; dist: number } | null>(null);
+  const pinched = useRef(false);
   const lastTap = useRef<{ at: number; x: number; y: number } | null>(null);
   const phone = useContext(PhoneMode);
   const viewRef = useRef(view);
@@ -95,6 +99,13 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [zoomAt]);
 
+  // fingers is the two touches' midpoint, from the box's centre, and their distance.
+  const fingers = () => {
+    const [a, b] = [...touches.current.values()];
+    const r = box.current!.getBoundingClientRect();
+    return { x: (a.x + b.x) / 2 - r.left - r.width / 2, y: (a.y + b.y) / 2 - r.top - r.height / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+  };
+
   const toggle = (event: { clientX: number; clientY: number }) => {
     const { ratio } = sizes();
     const actual = 1 / ratio;
@@ -116,44 +127,45 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
         onDoubleClick={(event) => lastTap.current?.at !== -1 && toggle(event)}
         onPointerDown={(event) => {
           if (event.pointerType === 'touch') {
-            touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            touches.current.set(event.pointerId, { x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY });
             if (touches.current.size === 2) {
-              const [a, b] = [...touches.current.values()];
-              pinch.current = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, from: viewRef.current };
+              pinch.current = { from: viewRef.current, ...fingers() };
+              pinched.current = true;
               drag.current = null;
               return;
             }
           }
-          if (event.button !== 0 || viewRef.current.scale <= 1) return;
+          if (event.button !== 0 || viewRef.current.scale <= 1 || pinch.current) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           drag.current = { x: event.clientX, y: event.clientY, from: viewRef.current };
           setDragging(true);
         }}
         onPointerMove={(event) => {
-          if (touches.current.has(event.pointerId)) touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          const f = touches.current.get(event.pointerId);
+          if (f) {
+            f.x = event.clientX;
+            f.y = event.clientY;
+          }
           const p = pinch.current;
           if (p && touches.current.size === 2) {
-            const [a, b] = [...touches.current.values()];
-            const r = box.current!.getBoundingClientRect();
-            const px = (a.x + b.x) / 2 - r.left - r.width / 2;
-            const py = (a.y + b.y) / 2 - r.top - r.height / 2;
-            viewRef.current = p.from;
-            zoomAt((p.from.scale * Math.hypot(a.x - b.x, a.y - b.y)) / p.dist, px, py);
+            const v = pinchView(p.from, p, fingers());
+            setView(clampTo(v.scale, v.x, v.y));
             return;
           }
           const d = drag.current;
           if (d) setView(clampTo(d.from.scale, d.from.x + event.clientX - d.x, d.from.y + event.clientY - d.y));
         }}
         onPointerUp={(event) => {
-          const wasPinch = pinch.current !== null;
+          const f = touches.current.get(event.pointerId);
           touches.current.delete(event.pointerId);
           if (touches.current.size < 2) pinch.current = null;
-          const d = drag.current;
           drag.current = null;
           setDragging(false);
-          if (event.pointerType !== 'touch' || wasPinch) return;
-          // A tap is a touch that barely moved; two within 300 ms toggle.
-          if (d && Math.hypot(event.clientX - d.x, event.clientY - d.y) > 10) return;
+          if (event.pointerType !== 'touch') return;
+          const wasPinch = pinched.current;
+          if (touches.current.size === 0) pinched.current = false;
+          if (wasPinch || !f || Math.hypot(event.clientX - f.x0, event.clientY - f.y0) > 10) return;
+          // Two taps within 300 ms and 30 px toggle.
           const last = lastTap.current;
           if (last && last.at > 0 && event.timeStamp - last.at < 300 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 30) {
             lastTap.current = { at: -1, x: 0, y: 0 }; // the dblclick that follows is this one
@@ -166,6 +178,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
         onPointerCancel={(event) => {
           touches.current.delete(event.pointerId);
           pinch.current = null;
+          if (touches.current.size === 0) pinched.current = false;
           drag.current = null;
           setDragging(false);
         }}
