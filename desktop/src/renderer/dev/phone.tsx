@@ -9,6 +9,7 @@
 //   ?phone=chat             agent-12's chat, its turn running live
 //   ?phone=lead             the project's chat, rich blocks and code in it
 //   ?phone=pulls            the project's open pull requests, to merge one
+//   ?phone=usage            usage: the VM's memory and CPU, the accounts' limits and tokens
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
 //   &controls=1             a button to drop the connection and get it back
@@ -28,7 +29,7 @@ import { TooltipProvider } from '../components/ui/tooltip';
 import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
 import { seen } from '../web/seen';
-import { buildFixtures, PROJECT, richChat } from './fixtures';
+import { buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
 
 const OTHER = 'reminders-app';
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
@@ -183,6 +184,10 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     if (method === 'GET' && route === '/v1/auth') {
       return answer({ claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, claudeAccounts: [{ name: 'default', default: true, savedAt: at(86_400_000) }], codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: true, githubAccounts: [] } satisfies T.AuthStatus);
     }
+    // The Usage screen: the project's ledger, two accounts' limits (the VM's
+    // memory and CPU are seedMeterUsage's, answered by the dev bridge).
+    if (method === 'GET' && route === '/v1/tokens') return answer(projectTokenReport());
+    if (method === 'GET' && route === '/v1/limits') return answer(path.includes('tool=codex') ? [] : claudeLimits(true));
     const pullsOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)\/pulls$/.exec(route) : null;
     if (pullsOf) return answer(pulls(decodeURIComponent(pullsOf[1])));
     const ref = chatRef(route);
@@ -285,10 +290,12 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   if (mode === 'chat') location.hash = `#/a/${PROJECT}/agent-12`;
   else if (mode === 'lead') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
+  else if (mode === 'usage') location.hash = '#/u';
   else if (!location.hash.startsWith('#/')) location.hash = '#/';
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
   connectEvents(queryClient);
+  seedMeterUsage(queryClient);
   const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: ['read', 'chat', 'answer', 'merge'] };
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>

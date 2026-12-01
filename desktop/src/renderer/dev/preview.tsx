@@ -339,7 +339,7 @@
 //                           the Cloud Hypervisor VM's size, running with room
 //                           to resize it live, started by an older AgentBox
 //                           (a resize restarts it), or off
-//   ?phone=list|chat|lead|frame
+//   ?phone=list|chat|lead|pulls|usage|frame
 //                           the phone's web app against chats in every live
 //                           state, one running a turn over and over (dev/phone.tsx)
 // See scenarios.json for the set scripts/preview.mjs captures.

@@ -71,7 +71,8 @@ export function TokensPanel({ project, onOpenAgent }: { project?: string; onOpen
   return (
     <div className="grid grid-cols-1 gap-4" data-tokens-panel>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Tabs value={period} onValueChange={(value) => setPeriod(value as Period)}>
+        {/* On a phone's width the five periods scroll rather than widen the page. */}
+        <Tabs value={period} onValueChange={(value) => setPeriod(value as Period)} className="max-w-full overflow-x-auto [scrollbar-width:none]">
           <TabsList aria-label={t('vm.tokens.howFarBack')}>
             {periods.map((p) => (
               <TabsTrigger key={p.id} value={p.id} data-period={p.id}>

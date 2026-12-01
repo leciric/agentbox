@@ -92,7 +92,7 @@ export function PhoneMediaScreen({ project, header }: { project: string; header:
 }
 
 // Chips is a row of filters that scrolls sideways when it doesn't fit.
-function Chips({ label, children }: { label: string; children: ReactNode }) {
+export function Chips({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div role="group" aria-label={label} className="flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none]">
       {children}
@@ -100,7 +100,7 @@ function Chips({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Chip({ on, count, dim, onClick, children }: { on: boolean; count?: number; dim?: boolean; onClick: () => void; children: ReactNode }) {
+export function Chip({ on, count, dim, onClick, children }: { on: boolean; count?: number; dim?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"

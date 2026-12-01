@@ -979,6 +979,15 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
 	regexp.MustCompile(`^/v1/media/[^/]+/file$`),
+	// The phone app's Usage screen, read only: the token ledger and its
+	// turns (the Tokens tab), each Claude account's last reported usage
+	// limits (named as the app names them, nothing of the credential), and
+	// the VM's memory and CPU, by agent. Codex's limits are the same route
+	// with ?tool=codex. Trimming the disk, the host's disk and diagnostics
+	// stay the app's.
+	regexp.MustCompile(`^/v1/tokens(/turns)?$`),
+	regexp.MustCompile(`^/v1/limits$`),
+	regexp.MustCompile(`^/v1/usage/(memory|cpu)$`),
 }
 
 // lanWrites are what a phone may change, and the scope each needs.
@@ -1079,12 +1088,9 @@ var lanRefused = []struct {
 		"GET /v1/notifications",
 		"POST /v1/notifications/seen",
 	}},
-	{"Tokens, usage, limits and the machine's load", []string{
-		"GET /v1/tokens",
-		"GET /v1/tokens/turns",
+	{"The rest of usage and the machine's load: the phone's Usage screen reads tokens, limits and the VM's memory and CPU (lanReads); timing, recaps, disk, pressure and per-agent resources are the app's", []string{
 		"GET /v1/timing",
 		"GET /v1/recap",
-		"GET /v1/limits",
 		"GET /v1/pressure",
 		"GET /v1/agents/{project}/{agent}/disk",
 		"GET /v1/agents/{project}/{agent}/resources",
@@ -1092,8 +1098,6 @@ var lanRefused = []struct {
 		"GET /v1/usage/disk",
 		"POST /v1/usage/disk/trim",
 		"GET /v1/disk",
-		"GET /v1/usage/memory",
-		"GET /v1/usage/cpu",
 		"GET /v1/usage/host",
 		"GET /v1/usage-stats/pending",
 		"POST /v1/usage-events/setup",
