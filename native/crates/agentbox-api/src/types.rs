@@ -6087,6 +6087,8 @@ pub struct ChatAgentPermission {
     pub permission: ChatPermission,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ChatTool>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub dismissed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

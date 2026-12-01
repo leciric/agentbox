@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Check, ChevronUp, KeyRound, LoaderCircle, Plug, Plus, Smartphone, X } from 'lucide-react';
+import { Ban, Check, ChevronUp, KeyRound, LoaderCircle, MessageCircleQuestion, Plug, Plus, Smartphone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import * as A from '../../shared/api';
 import { api } from '../lib/api';
@@ -109,9 +110,16 @@ export function ProjectCredentialCards({ project }: { project: string }) {
       return ids.length ? new Set([...prev, ...ids]) : prev;
     });
   }, [waitingIds]);
-  if (requests.length === 0) return null;
+  // The agents' questions passed on to you: answered by writing to the chat,
+  // so the row only says what was asked, and closes one settled there
+  // some other way, which would otherwise keep the session needing you.
+  const asked = (questions.data ?? []).filter((q) => !q.kind && q.status === 'escalated');
+  if (requests.length === 0 && asked.length === 0) return null;
   return (
     <div className="grid max-w-xl grid-cols-[minmax(0,1fr)] gap-2 pb-4" data-project-credentials>
+      {asked.map((q) => (
+        <QuestionRow key={q.id} project={project} question={q} />
+      ))}
       {groupRequests(requests).map((g) => (
         <RequestRow
           key={g.key}
@@ -120,6 +128,33 @@ export function ProjectCredentialCards({ project }: { project: string }) {
           onClose={() => setClosed((prev) => new Set([...prev, ...g.questions.map((q) => q.id)]))}
         />
       ))}
+    </div>
+  );
+}
+
+// QuestionRow is one of the agents' questions waiting on you: who asks what,
+// and Mark resolved, for one already settled in the chat.
+function QuestionRow({ project, question: q }: { project: string; question: T.Question }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const dismiss = useMutation({
+    mutationFn: () => api.dismissQuestion(project, q.id),
+    onSuccess: (closed) => {
+      queryClient.setQueryData<T.Question[]>(['questions', project], (qs) => qs?.map((x) => (x.id === closed.id ? closed : x)));
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <div className="flex min-w-0 items-center gap-2 rounded-xl border border-line bg-surface-faint py-1.5 pr-1.5 pl-3" data-project-question={q.id}>
+      <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-amber-400" />
+      <MessageCircleQuestion className="size-3.5 shrink-0 text-subtle" />
+      <p className="min-w-0 flex-1 truncate text-ui text-tertiary" title={q.question}>
+        <span className="font-mono text-caption text-primary">{q.agent}</span> {t('chat.question.asks')} {q.question}
+      </p>
+      <Button size="sm" variant="ghost" className="shrink-0" disabled={dismiss.isPending} title={t('chat.question.dismissTip')} onClick={() => dismiss.mutate()} data-question-dismiss>
+        <Check />
+        {t('chat.question.dismiss')}
+      </Button>
     </div>
   );
 }

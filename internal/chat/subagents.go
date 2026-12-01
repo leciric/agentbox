@@ -189,6 +189,9 @@ func (sa *subagent) updateTool(c *conversation, u acp.SessionUpdate) {
 	c.clockTool(sa.clocks, it.Tool, open, u, sa.card.Subagent.Name, sa.card.Turn, time.Now())
 	c.sawTool(it.Tool)
 	c.touch(it)
+	if open && !toolOpen(it.Tool) {
+		c.toolEnded(u.ToolCallID)
+	}
 }
 
 // stopTools marks tool calls that never finished as stopped.

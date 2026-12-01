@@ -3276,6 +3276,35 @@ func (c *conversation) updateTool(u acp.SessionUpdate) {
 	}
 	c.sawTool(it.Tool)
 	c.touch(it)
+	if open && !toolOpen(it.Tool) {
+		c.toolEnded(u.ToolCallID)
+	}
+}
+
+// toolEnded gives up the permission requests still waiting on callID, a tool
+// call that has just finished: the tool went on without the answer, so
+// nobody waits on it any more, and left open it would mark the agent and its
+// lead's card as needing the user until the turn ended. The conversation is
+// locked.
+func (c *conversation) toolEnded(callID string) {
+	gaveUp := false
+	for id, reply := range c.pending {
+		it := c.byID[id]
+		if it == nil || it.Permission == nil || it.Permission.CallID != callID {
+			continue
+		}
+		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "cancelled"}}, nil)
+		delete(c.pending, id)
+		if it.Permission.Outcome == "" {
+			it.Permission.Outcome = "cancelled"
+			c.touch(it)
+		}
+		gaveUp = true
+	}
+	if gaveUp {
+		c.session.State = c.stateNow()
+		c.markSession()
+	}
 }
 
 // applyTool copies what a tool_call or tool_call_update says into a tool call.
