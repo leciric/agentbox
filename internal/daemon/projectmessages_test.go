@@ -302,15 +302,15 @@ func TestTheFirstMessageWaitsForTheUser(t *testing.T) {
 	}
 }
 
-// What a lead may not send: to itself, to Home, to nobody, nothing, or too
-// much. A secret is scrubbed, and a message can't close its own fence.
+// What a lead may not send: to itself, an alignment to Home, to nobody,
+// nothing, or too much. A secret is scrubbed, and a message can't close its own fence.
 func TestProjectMessagesAreCheckedScrubbedAndFenced(t *testing.T) {
 	t.Parallel()
 	d, _ := twoProjects(t)
 	ctx := context.Background()
 	for _, req := range []api.ProjectMessageRequest{
 		{Project: "web", Message: "me"},
-		{Project: state.HomeProject, Message: "home"},
+		{Project: state.HomeProject, Message: "home", Topic: "ports"},
 		{Project: "nope", Message: "who?"},
 		{Project: "api", Message: "   "},
 		{Project: "api", Message: strings.Repeat("x", maxProjectMessage+1)},

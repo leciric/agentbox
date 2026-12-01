@@ -2301,6 +2301,8 @@ export const ptBR: Messages = {
   'chat.project.open': 'Abrir {project}',
   'chat.project.fromHome': 'Pergunta do chat Início',
   'chat.project.replyToHome': 'Resposta ao chat Início',
+  'chat.project.toHome': 'Pergunta ao chat Início',
+  'chat.project.replyFromHome': 'Resposta do chat Início',
   'chat.project.homeName': 'o chat Início',
   'chat.project.hop': 'Mensagem {n} desta conversa',
   'chat.timeline.copyMessage': 'Copiar a mensagem',

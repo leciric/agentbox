@@ -2300,6 +2300,8 @@ export const enUS = {
   'chat.project.open': 'Open {project}',
   'chat.project.fromHome': 'Asked by the Home chat',
   'chat.project.replyToHome': 'Answered the Home chat',
+  'chat.project.toHome': 'Asked the Home chat',
+  'chat.project.replyFromHome': 'The Home chat’s answer',
   'chat.project.homeName': 'the Home chat',
   'chat.project.hop': 'Message {n} in this thread',
   'chat.timeline.copyMessage': 'Copy the message',
