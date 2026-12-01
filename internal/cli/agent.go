@@ -246,6 +246,7 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&window, "context-window", "", "this agent's context window, where its chat compacts: any window from "+state.FormatContextWindow(state.MinContextWindow)+" up to its model's whole window, like 200k or 1m (a longer one is refused); default: the window new agents start with in Settings, then the installation's compact window")
 	f.StringVar(&effort, "effort", "", "how hard this agent thinks, as Claude Code names it, like xhigh or low (default: the effort new agents start on, then high)")
 	f.StringVar(&req.From, "from", "", "branch or commit to start from (default: the branch checked out in the project)")
+	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name> for a pool you connected with agentbox pool connect (default: the project's placement, agentbox project placement)")
 	f.StringVar(&req.ClaudeAccount, "claude-account", "", "a stored Claude Code account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CodexAccount, "codex-account", "", "with --ai codex, a stored Codex account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CursorAccount, "cursor-account", "", "with --ai cursor, a stored Cursor account for this agent (default: the project's, then this machine's default)")

@@ -42,6 +42,7 @@ import (
 	"agentbox/internal/nodemods"
 	"agentbox/internal/omarchy"
 	"agentbox/internal/paths"
+	"agentbox/internal/pool"
 	"agentbox/internal/pkgcache"
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
@@ -378,6 +379,9 @@ type Server struct {
 	imageWaiters  int               // jobs waiting for the base image to be built (imagebuild.go)
 	agentsOnImage map[string]bool   // agents, by ref, being made once the base image is ready (imagebuild.go)
 	remote        *remote.Connector // the connection to a hub, when this machine is an environment
+	// pools are the machines of agents placed on pools, which every
+	// manager shares: where each is, and the sockets kept to them.
+	pools *pool.Runtime
 	lan           *lanState         // phones chatting from the local network or a tunnel (lan.go)
 	mcpLocal      mcpLocalState     // other apps on this computer, over MCP without a hub (remotemcplocal.go)
 	// firstImage is how fetchFirstImage checks the user mapping and starts
@@ -561,6 +565,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		cfg:              cfg,
 		store:            store,
+		pools:            &pool.Runtime{PoolsFile: pool.File(cfg.Paths.Config)},
 		icons:            newProjectIcons(),
 		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
@@ -849,6 +854,10 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	// What an earlier release left queued starts now (leftoverqueue.go).
 	loops.Go(func() { s.startLeftoverQueue(ctx) })
 	s.startRemote(ctx)
+	// Agents placed on pools are where they were: their sockets come back.
+	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
+		s.logf("pool agents: %v", err)
+	}
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
 	go s.updateBaseTools(ctx)
@@ -976,7 +985,8 @@ func (s *Server) reconcile(ctx context.Context) {
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
 		Store:            s.store,
-		Runtime:          agentrt.Incus{Client: s.cfg.Incus},
+		Runtime:          agentrt.Placed{Local: agentrt.Incus{Client: s.cfg.Incus}, Remote: s.pools},
+		Pools:            s.pools,
 		Paths:            s.cfg.Paths,
 		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
 		Secrets:          s.secrets(),
@@ -1434,6 +1444,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/remote", s.connectRemote)
 	h("DELETE /v1/remote", s.disconnectRemote)
 	h("POST /v1/remote/pair", s.pairRemote)
+	// The pools agents can run on, through a hub (pools.go).
+	h("GET /v1/pools", s.listPools)
+	h("PUT /v1/pools/{name}", s.connectPool)
+	h("DELETE /v1/pools/{name}", s.disconnectPool)
 	// Other apps paired over remote MCP (remotemcp.go). Like the rest of
 	// /v1/remote, these answer on this machine only (remoteHandler).
 	h("GET /v1/remote/mcp", s.getRemoteMCP)

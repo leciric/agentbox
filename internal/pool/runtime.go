@@ -1,0 +1,597 @@
+package pool
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"agentbox/hubapi"
+	"agentbox/internal/agentrt"
+	"agentbox/internal/incus"
+	"agentbox/internal/runnerapi"
+)
+
+// Machine is where a pool agent's machine is: the pool, and the placement it
+// holds there now.
+type Machine struct {
+	Pool      string
+	Placement string
+}
+
+// Runtime is the agentrt.Runtime of machines that are runner pods in pools,
+// reached through their hubs. It has none of Incus' capabilities — no
+// devices, snapshots or storage — and a machine can't be paused: a pod is
+// there or it isn't. It has ports (Dial, Listen) instead of devices.
+//
+// A machine is known by the name its agent gives it (Add), and is its
+// placement: starting one is a new placement, which the agent's manager asks
+// for, and stopping one ends it.
+type Runtime struct {
+	// PoolsFile is where the pools are saved (File).
+	PoolsFile string
+	// Exe is the agentbox binary UserArgs runs; os.Executable when empty.
+	Exe string
+	// Clients makes the client for a pool; NewClient when nil.
+	Clients func(Config) *Client
+	// Poll is how often WaitReady asks the hub; 2 seconds when zero.
+	Poll time.Duration
+
+	mu       sync.Mutex
+	machines map[string]Machine
+	sockets  map[string]string // the placement each kept socket is for, by name and path
+}
+
+var (
+	_ agentrt.Runtime = (*Runtime)(nil)
+	_ agentrt.Ports   = (*Runtime)(nil)
+)
+
+// NewClient is a pool's Client with the default HTTP client.
+func NewClient(c Config) *Client { return &Client{Pool: c} }
+
+// Add tells r about a machine, replacing what it knew about name.
+func (r *Runtime) Add(name string, m Machine) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.machines == nil {
+		r.machines = map[string]Machine{}
+	}
+	r.machines[name] = m
+}
+
+// Forget stops r knowing about name.
+func (r *Runtime) Forget(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.machines, name)
+}
+
+// Has reports whether name is one of r's machines: what agentrt.Placed routes
+// by.
+func (r *Runtime) Has(name string) bool {
+	_, ok := r.Machine(name)
+	return ok
+}
+
+// Machine is where name is.
+func (r *Runtime) Machine(name string) (Machine, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.machines[name]
+	return m, ok
+}
+
+// Client is the client for pool.
+func (r *Runtime) Client(pool string) (*Client, error) {
+	cfg, err := Find(r.PoolsFile, pool)
+	if err != nil {
+		return nil, err
+	}
+	if r.Clients != nil {
+		return r.Clients(cfg), nil
+	}
+	return NewClient(cfg), nil
+}
+
+// placed is name's client and placement, or an error wrapping
+// agentrt.ErrNotFound for a machine r doesn't know or that holds no
+// placement.
+func (r *Runtime) placed(name string) (*Client, string, error) {
+	m, ok := r.Machine(name)
+	if !ok || m.Placement == "" {
+		return nil, "", fmt.Errorf("%s: %w", name, agentrt.ErrNotFound)
+	}
+	c, err := r.Client(m.Pool)
+	if err != nil {
+		return nil, "", err
+	}
+	return c, m.Placement, nil
+}
+
+// status is an Incus status for a placement's: Running while its runner is
+// connected, Starting until then, Stopped once it ended.
+func status(p hubapi.PoolPlacement) string {
+	switch {
+	case p.Status == hubapi.PoolConnected:
+		return "Running"
+	case hubapi.PoolEnded(p.Status):
+		return "Stopped"
+	}
+	return "Starting"
+}
+
+func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, error) {
+	m, ok := r.Machine(name)
+	if !ok {
+		return incus.Instance{}, fmt.Errorf("%s: %w", name, agentrt.ErrNotFound)
+	}
+	if m.Placement == "" {
+		return incus.Instance{Name: name, Status: "Stopped"}, nil
+	}
+	c, err := r.Client(m.Pool)
+	if err != nil {
+		return incus.Instance{}, err
+	}
+	p, err := c.Placement(ctx, m.Placement)
+	if errors.Is(err, ErrNoPlacement) {
+		// The hub forgot it: as far as anyone can reach it, it's stopped.
+		return incus.Instance{Name: name, Status: "Stopped"}, nil
+	}
+	if err != nil {
+		return incus.Instance{}, err
+	}
+	return incus.Instance{Name: name, Status: status(p), LastUsedAt: p.ConnectedAt}, nil
+}
+
+func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {
+	r.mu.Lock()
+	names := slices.Sorted(maps.Keys(r.machines))
+	r.mu.Unlock()
+	var out []incus.Instance
+	for _, name := range names {
+		inst, err := r.Instance(ctx, name)
+		if err != nil {
+			if errors.Is(err, agentrt.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, inst)
+	}
+	return out, nil
+}
+
+func (r *Runtime) Statuses(ctx context.Context) (map[string]string, error) {
+	insts, err := r.Instances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(insts))
+	for _, inst := range insts {
+		out[inst.Name] = inst.Status
+	}
+	return out, nil
+}
+
+// WaitReady waits until name's runner is connected.
+func (r *Runtime) WaitReady(ctx context.Context, name string, timeout time.Duration) (incus.Instance, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return incus.Instance{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	every := r.Poll
+	if every <= 0 {
+		every = 2 * time.Second
+	}
+	p, err := c.WaitConnected(ctx, id, every, nil)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return incus.Instance{}, fmt.Errorf("%s's runner didn't connect within %s (it is %s)", name, timeout, p.Status)
+		}
+		return incus.Instance{}, err
+	}
+	return incus.Instance{Name: name, Status: status(p), LastUsedAt: p.ConnectedAt}, nil
+}
+
+// Start succeeds for a machine whose runner is connected. A pool machine that
+// isn't is started by asking for a new placement, which is the agent
+// manager's to do (it pushes the branch first, and sets the runner up).
+func (r *Runtime) Start(ctx context.Context, name string) error {
+	inst, err := r.Instance(ctx, name)
+	if err != nil {
+		return err
+	}
+	if inst.Status == "Running" {
+		return nil
+	}
+	return fmt.Errorf("%s is %s: a pool's machine starts with a new placement: %w", name, strings.ToLower(inst.Status), agentrt.Unsupported("starting in place"))
+}
+
+// Stop has the runner push its work in progress and exit, and ends the
+// placement.
+func (r *Runtime) Stop(ctx context.Context, name string) error {
+	return r.StopWithin(ctx, name, 2*time.Minute)
+}
+
+func (r *Runtime) StopWithin(ctx context.Context, name string, timeout time.Duration) error {
+	c, id, err := r.placed(name)
+	if errors.Is(err, agentrt.ErrNotFound) {
+		return nil // nothing held, nothing to stop
+	}
+	if err != nil {
+		return err
+	}
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, relErr := c.Release(rctx, id)
+	if relErr != nil && !errors.Is(relErr, ErrNotConnected) && !errors.Is(relErr, ErrNoPlacement) {
+		// The placement ends anyway: a runner that can't push now won't
+		// later, and holding a pod for it helps nobody. Its last periodic
+		// push stands.
+		relErr = fmt.Errorf("%s's runner couldn't push its work in progress before stopping: %w", name, relErr)
+	} else {
+		relErr = nil
+	}
+	if err := r.end(ctx, name, c, id); err != nil {
+		return err
+	}
+	return relErr
+}
+
+// ForceStop ends the placement without waiting for the runner to push.
+func (r *Runtime) ForceStop(ctx context.Context, name string) error {
+	c, id, err := r.placed(name)
+	if errors.Is(err, agentrt.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return r.end(ctx, name, c, id)
+}
+
+// end ends the placement id of name, which then holds none.
+func (r *Runtime) end(ctx context.Context, name string, c *Client, id string) error {
+	if _, err := c.End(ctx, id); err != nil && !errors.Is(err, ErrNoPlacement) {
+		return err
+	}
+	r.mu.Lock()
+	if m, ok := r.machines[name]; ok && m.Placement == id {
+		m.Placement = ""
+		r.machines[name] = m
+	}
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *Runtime) Pause(context.Context, string) error  { return agentrt.Unsupported("pausing") }
+func (r *Runtime) Resume(context.Context, string) error { return agentrt.Unsupported("pausing") }
+
+// Rename moves what r knows about name to to: the placement stays.
+func (r *Runtime) Rename(_ context.Context, name, to string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, ok := r.machines[name]
+	if !ok {
+		return fmt.Errorf("%s: %w", name, agentrt.ErrNotFound)
+	}
+	delete(r.machines, name)
+	r.machines[to] = m
+	return nil
+}
+
+// Delete ends the placement and forgets the machine.
+func (r *Runtime) Delete(ctx context.Context, name string) error {
+	if err := r.ForceStop(ctx, name); err != nil {
+		return err
+	}
+	r.Forget(name)
+	return nil
+}
+
+// ExitError is a command that failed in a runner: its exit code, and what it
+// wrote to stderr.
+type ExitError struct {
+	Code   int
+	Stderr string
+}
+
+func (e *ExitError) Error() string {
+	if e.Stderr != "" {
+		return e.Stderr
+	}
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+func (e *ExitError) ExitCode() int { return e.Code }
+
+func (e *ExitError) Unwrap() error { return &incus.ExitError{Code: e.Code} }
+
+func (r *Runtime) Exec(ctx context.Context, name string, command ...string) (string, error) {
+	return r.ExecInput(ctx, nil, name, command...)
+}
+
+func (r *Runtime) ExecInput(ctx context.Context, stdin io.Reader, name string, command ...string) (string, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return "", err
+	}
+	var stdout, stderr bytes.Buffer
+	code, err := c.Run(ctx, id, runnerapi.ExecRequest{Command: command}, stdin, &stdout, &stderr, nil)
+	if err != nil {
+		return stdout.String(), fmt.Errorf("%s in %s: %w", strings.Join(command, " "), name, err)
+	}
+	if code != 0 {
+		return stdout.String(), &ExitError{Code: code, Stderr: strings.TrimSpace(stderr.String())}
+	}
+	return stdout.String(), nil
+}
+
+func (r *Runtime) UserExec(ctx context.Context, name, user, command string, stdin io.Reader, stdout, stderr io.Writer) error {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return err
+	}
+	code, err := c.Run(ctx, id, runnerapi.ExecRequest{Command: []string{command}, User: user}, stdin, stdout, stderr, nil)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return &ExitError{Code: code}
+	}
+	return nil
+}
+
+// UserStart runs command as UserExec does, returning while it runs.
+func (r *Runtime) UserStart(name, user, command string, stderr io.Writer) (*agentrt.Proc, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	p := &running{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		code, err := c.Run(ctx, id, runnerapi.ExecRequest{Command: []string{command}, User: user}, inR, outW, stderr, nil)
+		if err == nil && code != 0 {
+			err = &ExitError{Code: code}
+		}
+		p.err = err
+		_ = outW.CloseWithError(io.EOF)
+		_ = inR.Close()
+	}()
+	return &agentrt.Proc{Stdin: inW, Stdout: outR, Running: p}, nil
+}
+
+// running is a command UserStart started.
+type running struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+}
+
+func (p *running) Wait() error {
+	<-p.done
+	return p.err
+}
+
+func (p *running) Kill() { p.cancel() }
+
+// UserArgs is `agentbox pool exec`, which runs command in name's runner as
+// UserExec does, on this machine's terminal when tty is set.
+func (r *Runtime) UserArgs(name, user, command string, tty bool) []string {
+	exe := r.Exe
+	if exe == "" {
+		exe, _ = os.Executable()
+	}
+	m, _ := r.Machine(name)
+	args := []string{exe, "pool", "exec", "--pools-file", r.PoolsFile, "--pool", m.Pool, "--placement", m.Placement, "--user", user}
+	if tty {
+		args = append(args, "--tty")
+	}
+	return append(args, "--", command)
+}
+
+// WriteFile writes content to path in name's pod. What only its owner may
+// read goes to the runner's tmpfs.
+func (r *Runtime) WriteFile(ctx context.Context, name, path string, content []byte, uid, gid int, mode os.FileMode) error {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return err
+	}
+	return c.WriteFile(ctx, id, path, content, uid, gid, uint32(mode.Perm()))
+}
+
+func (r *Runtime) PushFile(ctx context.Context, local, name, file string, mode os.FileMode) error {
+	content, err := os.ReadFile(local)
+	if err != nil {
+		return err
+	}
+	return r.WriteFile(ctx, name, file, content, 0, 0, mode)
+}
+
+func (r *Runtime) PullFile(ctx context.Context, name, file, target string) error {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return err
+	}
+	body, err := c.ReadFile(ctx, id, file, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	tmp := target + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, body); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+// PullDir copies the directory from into dir, where it lands under its own
+// name when dir is there, as incus file pull -r does.
+func (r *Runtime) PullDir(ctx context.Context, name, from, dir string) error {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return err
+	}
+	body, err := c.ReadFile(ctx, id, from, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	target := dir
+	if _, err := os.Stat(dir); err == nil {
+		target = filepath.Join(dir, path.Base(from))
+	}
+	return untar(body, target)
+}
+
+// untar writes a tar stream under dir, refusing a name that would land
+// outside it.
+func untar(r io.Reader, dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !filepath.IsLocal(hdr.Name) {
+			return fmt.Errorf("the runner sent %q, outside the directory", hdr.Name)
+		}
+		target := filepath.Join(dir, filepath.FromSlash(hdr.Name))
+		mode := fs.FileMode(hdr.Mode).Perm()
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, mode|0o700); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
+			if err := os.Symlink(hdr.Linkname, target); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			f, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(f, tr); err != nil {
+				_ = f.Close()
+				return err
+			}
+			if err := f.Close(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// DialPort is a connection to port on name's pod's loopback address.
+func (r *Runtime) DialPort(ctx context.Context, name string, port int) (net.Conn, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.Dial(ctx, id, port)
+}
+
+// ServeSocket has name's runner listen on the unix socket path in its pod and
+// brings every connection to it here, to one dial makes, until ctx ends or
+// the runner goes.
+func (r *Runtime) ServeSocket(ctx context.Context, name, path string, dial func() (net.Conn, error)) error {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return err
+	}
+	return c.Listen(ctx, id, path, dial)
+}
+
+// KeepSocket keeps name's runner listening on the unix socket path for as long
+// as name holds the placement it holds now, bringing each connection to it to
+// one dial makes: ServeSocket, again whenever the runner's side drops, until
+// the placement ends. Asking again for the same placement does nothing.
+func (r *Runtime) KeepSocket(name, path string, dial func() (net.Conn, error)) {
+	m, ok := r.Machine(name)
+	if !ok || m.Placement == "" {
+		return
+	}
+	key := name + "\x00" + path
+	r.mu.Lock()
+	if r.sockets == nil {
+		r.sockets = map[string]string{}
+	}
+	if r.sockets[key] == m.Placement {
+		r.mu.Unlock()
+		return
+	}
+	r.sockets[key] = m.Placement
+	r.mu.Unlock()
+	go func() {
+		defer func() {
+			r.mu.Lock()
+			if r.sockets[key] == m.Placement {
+				delete(r.sockets, key)
+			}
+			r.mu.Unlock()
+		}()
+		backoff := time.Second
+		for {
+			if cur, ok := r.Machine(name); !ok || cur.Placement != m.Placement {
+				return
+			}
+			started := time.Now()
+			err := r.ServeSocket(context.Background(), name, path, dial)
+			if errors.Is(err, ErrNoPlacement) || errors.Is(err, agentrt.ErrNotFound) {
+				return
+			}
+			if c, cerr := r.Client(m.Pool); cerr == nil {
+				if p, perr := c.Placement(context.Background(), m.Placement); errors.Is(perr, ErrNoPlacement) || (perr == nil && hubapi.PoolEnded(p.Status)) {
+					return
+				}
+			}
+			if time.Since(started) > time.Minute {
+				backoff = time.Second
+			}
+			time.Sleep(backoff)
+			backoff = min(2*backoff, 30*time.Second)
+		}
+	}()
+}

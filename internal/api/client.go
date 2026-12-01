@@ -412,6 +412,13 @@ func (c *Client) SetNesting(ctx context.Context, project string, on bool) (Proje
 	return out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(project), UpdateProjectRequest{Nesting: &on}, &out)
 }
 
+// SetPlacement sets where a project's new agents run: "local" or "" for this
+// machine, or "pool:<name>".
+func (c *Client) SetPlacement(ctx context.Context, project, placement string) (Project, error) {
+	var out Project
+	return out, c.do(ctx, http.MethodPatch, "/v1/projects/"+url.PathEscape(project), UpdateProjectRequest{Placement: &placement}, &out)
+}
+
 // SetIOSForwardPorts sets the ports a project's agents may forward to the
 // Mac's localhost for the iOS Simulator.
 func (c *Client) SetIOSForwardPorts(ctx context.Context, project string, ports []int) (Project, error) {
@@ -1532,6 +1539,23 @@ func (c *Client) PairRemote(ctx context.Context, req RemotePairRequest) (RemoteS
 
 func (c *Client) DisconnectRemote(ctx context.Context) error {
 	return c.do(ctx, http.MethodDelete, "/v1/remote", nil, nil)
+}
+
+// Pools lists the pools agents can run on.
+func (c *Client) Pools(ctx context.Context) ([]Pool, error) {
+	var out []Pool
+	return out, c.do(ctx, http.MethodGet, "/v1/pools", nil, &out)
+}
+
+// ConnectPool saves a pool, after checking that its hub answers.
+func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRequest) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
+}
+
+// DisconnectPool forgets a pool nothing runs on.
+func (c *Client) DisconnectPool(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, "/v1/pools/"+url.PathEscape(name), nil, nil)
 }
 
 // MCPPairings lists the apps paired with this machine over remote MCP.

@@ -214,7 +214,7 @@ func (m *Manager) ChatCommand(ctx context.Context, a state.Agent, status func(de
 // incus command (Incus.Bin, the tests' fake), for the caller to use
 // ChatCommand.
 func (m *Manager) ChatStart(ctx context.Context, a state.Agent, status func(detail string), stderr io.Writer) (*agentrt.Proc, error) {
-	if inc, ok := agentrt.IncusOf(m.Runtime); ok && inc.Bin != "" {
+	if inc, ok := agentrt.IncusOf(m.Runtime); ok && inc.Bin != "" && !agentrt.IsRemote(m.Runtime, a.Instance) {
 		return nil, nil
 	}
 	script, err := m.chatScript(ctx, a, status)
