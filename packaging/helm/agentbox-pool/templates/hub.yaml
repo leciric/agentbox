@@ -1,0 +1,139 @@
+{{- $fullname := include "agentbox-pool.fullname" . }}
+{{- $sqlite := eq .Values.database.mode "sqlite" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  type: {{ .Values.hub.service.type }}
+  selector:
+    {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.hub.service.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  # One hub: a runner's tunnel lives in the process that accepted it.
+  replicas: 1
+  {{- if $sqlite }}
+  # The volume is ReadWriteOnce, and SQLite takes one writer: the old pod must
+  # be gone before the new one starts.
+  strategy:
+    type: Recreate
+  {{- else }}
+  strategy:
+    {{- toYaml .Values.hub.strategy | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 8 }}
+      {{- with .Values.hub.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The hub never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.hub.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub
+          image: {{ include "agentbox-pool.hubImage" . | quote }}
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          args:
+            - --listen
+            - 0.0.0.0:8080
+            {{- with .Values.hub.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: AGENTBOX_HUB_DB
+              {{- if $sqlite }}
+              value: sqlite:/data/hub.db
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "agentbox-pool.databaseSecretName" . }}
+                  key: {{ include "agentbox-pool.databaseSecretKey" . }}
+              {{- end }}
+            {{- with .Values.hub.url }}
+            - name: AGENTBOX_HUB_URL
+              value: {{ . | trimSuffix "/" | quote }}
+            {{- end }}
+            {{- with .Values.hub.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.hub.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $sqlite }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $sqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-hub-data" $fullname) .Values.database.sqlite.persistence.existingClaim }}
+        {{- end }}
+      {{- with .Values.hub.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.hub.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.hub.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

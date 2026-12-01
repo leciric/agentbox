@@ -25,12 +25,16 @@ ARG GO_VERSION=1.27.4
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS gobuild
 ARG TARGETOS=linux
 ARG TARGETARCH
+# The version the runner tells the hub it is (release-build.sh stamps the same
+# two variables); the Pool images workflow passes the release's or nightly's.
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w" -o /out/agentbox ./cmd/agentbox
+    go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
+      -o /out/agentbox ./cmd/agentbox
 
 # ---- the runner image ----
 FROM debian:trixie-slim
