@@ -465,6 +465,21 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/sessions/s/chat/background/t1", "read"},
 		{"GET", "/v1/agents/p/a/media", "read"},
 		{"GET", "/v1/media/m1/file", "read"},
+		{"HEAD", "/v1/media/m1/file", "read"},
+		// A project's media is browsed, read only.
+		{"GET", "/v1/projects/p/media", "read"},
+		{"GET", "/v1/projects/p/media/counts", "read"},
+		{"POST", "/v1/projects/p/media/delete", ""},
+		{"POST", "/v1/agents/p/a/media/delete", ""},
+		{"POST", "/v1/agents/p/a/media/screenshot", ""},
+		{"POST", "/v1/agents/p/a/media/record/start", ""},
+		{"POST", "/v1/agents/p/a/media/export", ""},
+		{"GET", "/v1/agents/p/a/media/record", ""},
+		{"GET", "/v1/media/m1", ""},
+		{"PATCH", "/v1/media/m1", ""},
+		{"DELETE", "/v1/media/m1", ""},
+		{"GET", "/v1/media/counts", ""},
+		{"GET", "/v1/projects/p/media/x/counts", ""},
 		{"HEAD", "/v1/projects", "read"},
 		// Who else is in a shared project is read; saying what a phone has
 		// open is not.

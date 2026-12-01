@@ -846,7 +846,7 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 			s.publishLAN(ctx)
 		}
 	}
-	r2 := r.Clone(ctx)
+	r2 := r.Clone(context.WithValue(ctx, lanPhoneKey{}, p.ID))
 	r2.URL.Path = path
 	r2.URL.RawPath = ""
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -855,6 +855,16 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		r2.Body = http.MaxBytesReader(w, r.Body, 96<<20)
 	}
 	routes.ServeHTTP(w, r2)
+}
+
+// lanPhoneKey is in the context of a request a phone made: what it is
+// given leaves out what only the computer can use, such as paths on disk.
+type lanPhoneKey struct{}
+
+// fromPhone says a paired phone made the request ctx belongs to.
+func fromPhone(ctx context.Context) bool {
+	id, _ := ctx.Value(lanPhoneKey{}).(string)
+	return id != ""
 }
 
 // auditPhone records a phone's write and what came of it.
@@ -962,8 +972,12 @@ var lanReads = []*regexp.Regexp{
 	// it, its background tasks' output, its cache card and its runners.
 	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
 	// An agent's turns (each chat turn's marker) and its media, which the
-	// card of its finished work shows.
+	// card of its finished work shows; a project's media and the counts on
+	// its filters, which the phone app's Media screen browses (read only:
+	// deleting, starring, recording and exporting stay the app's); and an
+	// item's file, with range requests so a video seeks.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
+	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
 	regexp.MustCompile(`^/v1/media/[^/]+/file$`),
 }
 
@@ -1257,9 +1271,7 @@ var lanRefused = []struct {
 		"POST /v1/groups/{id}/close",
 		"POST /v1/groups/{id}/judge",
 	}},
-	{"The media library and snaps: the phone shows only the media of an agent's finished work", []string{
-		"GET /v1/projects/{project}/media",
-		"GET /v1/projects/{project}/media/counts",
+	{"Changing the media library, and snaps: the phone reads a project's media and an agent's (lanReads), but deletes, stars, records and exports nothing; the all-projects library and one item's record are the app's", []string{
 		"POST /v1/projects/{project}/media/delete",
 		"GET /v1/agents/{project}/{agent}/media/counts",
 		"POST /v1/agents/{project}/{agent}/media/screenshot",
