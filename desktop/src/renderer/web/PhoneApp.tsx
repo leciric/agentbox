@@ -22,7 +22,7 @@
 // say so.
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, MessagesSquare, Wifi, WifiOff } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, GitPullRequest, Images, LoaderCircle, MessagesSquare, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -46,6 +46,7 @@ import { parseRoute, routeHash, type Route } from './route';
 import { InstallNote } from './Install';
 import { PlainHTTPNote } from './PhonePair';
 import { PhoneMode } from '../lib/useDictation';
+import { PhoneMediaScreen } from './PhoneMedia';
 import { seen } from './seen';
 
 // Nav is how a screen moves: open pushes a screen, so back (the arrow, or
@@ -143,6 +144,7 @@ function useMarkRead(ref: string | undefined, thread: T.ChatThread | undefined) 
 }
 
 export function PhoneApp({ phone }: { phone: T.LANPhone }) {
+  const t = useT();
   const [route, nav] = useRoute();
   // A project's chat links to its agent on an agent's permission request,
   // and back from there is back to the project's chat.
@@ -183,6 +185,11 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
         <ChatList phone={phone} chats={chats} onOpen={nav.open} />
       ) : route.kind === 'project' ? (
         <ProjectChatScreen project={route.project} merge={merge} header={header} onOpen={nav.open} />
+      ) : route.kind === 'media' ? (
+        <PhoneMediaScreen
+          project={route.project}
+          header={(subtitle) => <ScreenHeader title={t('web.phone.mediaTitle')} subtitle={subtitle} header={header} />}
+        />
       ) : route.kind === 'pulls' ? (
         <PullsScreen project={route.project} highlight={route.pr} header={header} onOpen={nav.open} />
       ) : (
@@ -350,6 +357,20 @@ function useChats(phone: T.LANPhone): Chats {
           };
         }),
     ];
+    // Its media, read only: what the agents kept to show their work.
+    rows.push({
+      route: { kind: 'media', project: p.name },
+      project: p,
+      icon: (
+        <div className="flex size-9 items-center justify-center rounded-full bg-surface-raised">
+          <Images className="size-4 text-secondary" />
+        </div>
+      ),
+      title: t('web.phone.mediaTitle'),
+      status: { text: t('web.phone.mediaHint'), tone: 'muted', live: false },
+      unread: false,
+      plain: true,
+    });
     if (merge && p.pullRequests) {
       rows.push({
         route: { kind: 'pulls', project: p.name },

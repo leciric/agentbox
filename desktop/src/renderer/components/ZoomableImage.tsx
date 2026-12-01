@@ -1,6 +1,7 @@
 import { Maximize, Minus, Plus } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useT } from '../lib/i18n';
+import { PhoneMode } from '../lib/useDictation';
 import { Button } from './ui/button';
 import { Tip } from './ui/tooltip';
 
@@ -10,8 +11,9 @@ const STEP = 1.25;
 type View = { scale: number; x: number; y: number };
 const FIT: View = { scale: 1, x: 0, y: 0 };
 
-// ZoomableImage shows a picture fitted to its box and lets the wheel, a pinch,
-// double-click, the buttons and + / − / 0 zoom it. `scale` is relative to the
+// ZoomableImage shows a picture fitted to its box and lets the wheel, a pinch
+// (a trackpad's, or two fingers'), double-click or a double tap, the buttons and
+// + / − / 0 zoom it. `scale` is relative to the
 // fitted size (1 = Fit); x and y are the pan in pixels from the centre.
 export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const t = useT();
@@ -20,6 +22,12 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const [view, setView] = useState<View>(FIT);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; y: number; from: View } | null>(null);
+  // The fingers on the picture, and the pinch they make once there are two:
+  // the distance between them and the view when it started.
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ dist: number; from: View } | null>(null);
+  const lastTap = useRef<{ at: number; x: number; y: number } | null>(null);
+  const phone = useContext(PhoneMode);
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -87,7 +95,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [zoomAt]);
 
-  const toggle = (event: React.MouseEvent) => {
+  const toggle = (event: { clientX: number; clientY: number }) => {
     const { ratio } = sizes();
     const actual = 1 / ratio;
     const { px, py } = centre(event);
@@ -98,27 +106,66 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const percent = Math.round(view.scale * (img.current ? sizes().ratio : 1) * 100);
 
   return (
-    <div className="relative h-[70vh] w-full select-none">
+    <div className={`relative w-full select-none ${phone ? 'h-full self-stretch' : 'h-[70vh]'}`}>
       <div
         ref={box}
         className={`flex size-full items-center justify-center overflow-hidden ${dragging ? 'cursor-grabbing' : view.scale > 1 ? 'cursor-grab' : 'cursor-zoom-in'}`}
         style={{ touchAction: 'none' }}
-        onDoubleClick={toggle}
+        // A finger's double tap is told apart below, from its pointer events:
+        // touch-action none leaves the browser none of its own.
+        onDoubleClick={(event) => lastTap.current?.at !== -1 && toggle(event)}
         onPointerDown={(event) => {
+          if (event.pointerType === 'touch') {
+            touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+            if (touches.current.size === 2) {
+              const [a, b] = [...touches.current.values()];
+              pinch.current = { dist: Math.hypot(a.x - b.x, a.y - b.y) || 1, from: viewRef.current };
+              drag.current = null;
+              return;
+            }
+          }
           if (event.button !== 0 || viewRef.current.scale <= 1) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           drag.current = { x: event.clientX, y: event.clientY, from: viewRef.current };
           setDragging(true);
         }}
         onPointerMove={(event) => {
+          if (touches.current.has(event.pointerId)) touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+          const p = pinch.current;
+          if (p && touches.current.size === 2) {
+            const [a, b] = [...touches.current.values()];
+            const r = box.current!.getBoundingClientRect();
+            const px = (a.x + b.x) / 2 - r.left - r.width / 2;
+            const py = (a.y + b.y) / 2 - r.top - r.height / 2;
+            viewRef.current = p.from;
+            zoomAt((p.from.scale * Math.hypot(a.x - b.x, a.y - b.y)) / p.dist, px, py);
+            return;
+          }
           const d = drag.current;
           if (d) setView(clampTo(d.from.scale, d.from.x + event.clientX - d.x, d.from.y + event.clientY - d.y));
         }}
-        onPointerUp={() => {
+        onPointerUp={(event) => {
+          const wasPinch = pinch.current !== null;
+          touches.current.delete(event.pointerId);
+          if (touches.current.size < 2) pinch.current = null;
+          const d = drag.current;
           drag.current = null;
           setDragging(false);
+          if (event.pointerType !== 'touch' || wasPinch) return;
+          // A tap is a touch that barely moved; two within 300 ms toggle.
+          if (d && Math.hypot(event.clientX - d.x, event.clientY - d.y) > 10) return;
+          const last = lastTap.current;
+          if (last && last.at > 0 && event.timeStamp - last.at < 300 && Math.hypot(event.clientX - last.x, event.clientY - last.y) < 30) {
+            lastTap.current = { at: -1, x: 0, y: 0 }; // the dblclick that follows is this one
+            toggle(event);
+            setTimeout(() => (lastTap.current = null), 400);
+          } else {
+            lastTap.current = { at: event.timeStamp, x: event.clientX, y: event.clientY };
+          }
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(event) => {
+          touches.current.delete(event.pointerId);
+          pinch.current = null;
           drag.current = null;
           setDragging(false);
         }}

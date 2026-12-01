@@ -1,0 +1,117 @@
+// A project's media on the phone's web app (#/m/<project>): what its agents
+// kept to show their work, newest first, a page at a time, narrowed to one
+// agent or one kind, in the desktop's cards and viewer (components/media),
+// read only. The daemon lets a phone read a project's media and nothing
+// else of the library (lanReads in internal/daemon/lan.go): no deleting,
+// starring, recording or exporting from here.
+import { useQuery } from '@tanstack/react-query';
+import { Images, LoaderCircle } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { MediaCard, MediaViewer, MoreMedia } from '../components/media/MediaParts';
+import { EmptyState, Notice } from '../components/ui/card';
+import { api } from '../lib/api';
+import { useT } from '../lib/i18n';
+import { mediaKinds } from '../lib/media';
+import { loadedItems, useMediaCounts, useMediaPages, useNextPageNear } from '../lib/mediaPages';
+import { projectLabel } from '../lib/projectName';
+import { cn, errorMessage } from '../lib/utils';
+
+export function PhoneMediaScreen({ project, header }: { project: string; header: (subtitle: string) => ReactNode }) {
+  const t = useT();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const [agent, setAgent] = useState('');
+  const [kind, setKind] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const pages = useMediaPages({ project, agent, only: kind });
+  // The agents counted across every kind; the kinds within the agent chosen,
+  // as the desktop's filters count them.
+  const byAgent = useMediaCounts({ project });
+  const byKind = useMediaCounts({ project, agent });
+  const items = loadedItems(pages.data);
+  const index = items.findIndex((m) => m.id === openId);
+  useNextPageNear(pages, index, items.length);
+  const agents = byAgent.data?.agents ?? [];
+  const kinds = byKind.data?.kinds ?? {};
+  const filtered = !!(agent || kind);
+  return (
+    <>
+      {header(projectLabel(project, projects.data))}
+      <div className="min-h-0 flex-1 overflow-y-auto" data-phone-media={project}>
+        <div className="sticky top-0 z-10 grid gap-1.5 border-b border-line-faint bg-overlay/90 py-2 backdrop-blur">
+          {agents.length > 1 && (
+            <Chips label={t('media.view.scope')}>
+              <Chip on={!agent} count={byAgent.data?.total} onClick={() => setAgent('')}>
+                {t('web.phone.mediaAllAgents')}
+              </Chip>
+              {agents.map((a) => (
+                <Chip key={a.agent} on={agent === a.name} count={a.count} dim={a.gone} onClick={() => setAgent(a.name)}>
+                  {a.title || a.name}
+                </Chip>
+              ))}
+            </Chips>
+          )}
+          <Chips label={t('agent.mediaTab.filter')}>
+            <Chip on={!kind} onClick={() => setKind('')}>
+              {t('web.phone.mediaAllKinds')}
+            </Chip>
+            {mediaKinds
+              .filter((k) => (kinds[k.kind] ?? 0) > 0 || kind === k.kind)
+              .map((k) => (
+                <Chip key={k.kind} on={kind === k.kind} count={kinds[k.kind] ?? 0} onClick={() => setKind(k.kind)}>
+                  <k.icon className="size-3.5" />
+                  {k.label}
+                </Chip>
+              ))}
+          </Chips>
+        </div>
+        <div className="p-3 pb-8">
+          {pages.error ? (
+            <Notice tone="danger">{errorMessage(pages.error)}</Notice>
+          ) : pages.isPending ? (
+            <div className="flex justify-center py-12 text-subtle">
+              <LoaderCircle className="size-5 animate-spin" />
+            </div>
+          ) : items.length === 0 ? (
+            <EmptyState icon={Images} title={filtered ? t('web.phone.mediaNoMatch') : t('web.phone.mediaEmpty')} />
+          ) : (
+            <div className="grid grid-cols-2 gap-3" data-phone-media-grid>
+              {items.map((m) => (
+                <MediaCard key={m.id} item={m} readOnly label={agent ? undefined : m.agentTitle || m.agentName} onOpen={() => setOpenId(m.id)} />
+              ))}
+            </div>
+          )}
+          <MoreMedia pages={pages} />
+        </div>
+      </div>
+      {/* No onDelete: a viewer that reads only. */}
+      <MediaViewer items={items} index={index} onIndex={(i) => setOpenId(items[i]?.id ?? null)} onClose={() => setOpenId(null)} />
+    </>
+  );
+}
+
+// Chips is a row of filters that scrolls sideways when it doesn't fit.
+function Chips({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none]">
+      {children}
+    </div>
+  );
+}
+
+function Chip({ on, count, dim, onClick, children }: { on: boolean; count?: number; dim?: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        'flex min-h-9 max-w-56 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 text-ui text-secondary active:bg-surface-raised',
+        on && 'border-brand-400/60 bg-brand-500/15 text-title',
+        dim && !on && 'text-subtle',
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-1.5 truncate">{children}</span>
+      {count !== undefined && <span className="tabular-nums text-subtle">{count}</span>}
+    </button>
+  );
+}

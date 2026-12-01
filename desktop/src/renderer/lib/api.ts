@@ -83,6 +83,18 @@ async function outdatedDaemon(): Promise<{ daemon: string; app: string } | undef
 // alone) answers the plain list, whose page.items was undefined, and the app
 // crashed with "Cannot read properties of undefined (reading 'map')". Such a
 // list is one page holding it all.
+// mediaListPath is where a Media list is read: one project's under the
+// project, which a paired phone may read too (lanReads in
+// internal/daemon/lan.go), and every project's at /v1/media, which it may not.
+// Both answer the same filters.
+function mediaListPath(suffix: string, query: URLSearchParams): string {
+  const project = query.get('project');
+  if (!project) return `/v1/media${suffix}?${query}`;
+  const q = new URLSearchParams(query);
+  q.delete('project');
+  return `/v1/projects/${encodeURIComponent(project)}/media${suffix}?${q}`;
+}
+
 async function page<P extends { items: unknown[]; next?: string; total?: number }>(path: string): Promise<P> {
   const res = await call<P | P['items'] | null | undefined>('GET', path);
   if (Array.isArray(res)) return { items: res, total: res.length } as unknown as P;
@@ -778,8 +790,8 @@ export const api = {
   // Every project's media, of the given kinds, each marked unseen while its notification is.
   allMedia: (kinds: string[] = []) => call<T.MediaItem[]>('GET', `/v1/media${kinds.length ? `?kind=${kinds.join(',')}` : ''}`),
   // A page of a Media list, and the counts on its filters (lib/mediaPages.ts).
-  mediaPage: (query: URLSearchParams) => page<T.MediaPage>(`/v1/media?${query}`),
-  mediaCounts: (query: URLSearchParams) => call<T.MediaCounts>('GET', `/v1/media/counts?${query}`),
+  mediaPage: (query: URLSearchParams) => page<T.MediaPage>(mediaListPath('', query)),
+  mediaCounts: (query: URLSearchParams) => call<T.MediaCounts>('GET', mediaListPath('/counts', query)),
   // What needs you from the daemon: questions, a page at a time (query: limit, cursor, unseen).
   notificationPage: (query: URLSearchParams) => page<T.NotificationPage>(`/v1/notifications?${query}`),
   seeNotifications: (req: T.SeeNotificationsRequest) => call<T.SeeNotificationsResult>('POST', '/v1/notifications/seen', req),
