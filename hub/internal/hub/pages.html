@@ -6,8 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <title>AgentBox hub</title>
 <style>
-  :root { color-scheme: light dark; --bg: #0d0f12; --card: #16191e; --line: #262a31; --text: #e8eaed; --sub: #9aa0a8; --brand: #7c8cff; --ok: #34d399; --bad: #f87171; }
-  @media (prefers-color-scheme: light) { :root { --bg: #f5f6f8; --card: #fff; --line: #e2e5ea; --text: #15181d; --sub: #5d6470; --brand: #4f5fe0; } }
+  :root { color-scheme: light dark; --bg: #0d0f12; --card: #16191e; --line: #262a31; --text: #e8eaed; --sub: #9aa0a8; --brand: #7c8cff; --ok: #34d399; --bad: #f87171; --wait: #fbbf24; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f5f6f8; --card: #fff; --line: #e2e5ea; --text: #15181d; --sub: #5d6470; --brand: #4f5fe0; --wait: #d97706; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 560px; margin: 0 auto; padding: 40px 20px 60px; }
@@ -37,6 +37,12 @@
   .tag { font-size: 11px; color: var(--brand); border: 1px solid var(--brand); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
   .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--sub); flex: none; }
   .dot.on { background: var(--ok); }
+  .dot.queued { background: var(--brand); }
+  .dot.wait { background: var(--wait); }
+  .dot.bad { background: var(--bad); }
+  .secret { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 12px; }
+  .secret code.value { display: block; overflow-wrap: anywhere; font-size: 13px; margin: 6px 0 10px; color: var(--text); }
+  .secret pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--sub); }
   .error { color: var(--bad); margin-top: 10px; }
   .done { color: var(--ok); }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 16px; }
@@ -70,6 +76,30 @@
         <p>What's signed in to this hub. Revoking one signs it out for good; it can ask to connect again.</p>
         <ul class="list" id="devices"><li class="sub">Loading…</li></ul>
       </section>
+      {{if .Owner}}
+      <section>
+        <h2>Agent pool</h2>
+        <p>Agents placed on this hub's Kubernetes pool, oldest first, and the runner pods that took them. KEDA starts a pod for each one queued; this hub never calls Kubernetes itself.</p>
+        <ul class="list" id="placements"><li class="sub">Loading…</li></ul>
+      </section>
+      <section>
+        <h2>Pool tokens and runner secrets</h2>
+        <p>A <b>pool token</b> lets one user's AgentBox place agents on the pool, and see and end only its own. A <b>runner secret</b> is what the pool's runner pods claim them with, from a Kubernetes Secret. Revoking a pool token ends its agents' placements.</p>
+        <ul class="list" id="pool-tokens"><li class="sub">Loading…</li></ul>
+        <form class="row" id="pool-token-form" style="margin-top: 12px">
+          <input id="pool-token-label" placeholder="Who it's for, like ana-laptop" maxlength="100" autocomplete="off" spellcheck="false">
+          <button class="primary">Make a pool token</button>
+          <button type="button" id="runner-secret-new">Make a runner secret</button>
+        </form>
+        <p class="error" id="pool-error" hidden></p>
+        <div class="secret" id="pool-secret" hidden>
+          <div class="sub" id="pool-secret-title"></div>
+          <code class="value" id="pool-secret-value"></code>
+          <div class="row"><button id="pool-secret-copy">Copy</button><button id="pool-secret-done">Done</button></div>
+          <pre id="pool-secret-how"></pre>
+        </div>
+      </section>
+      {{end}}
     {{else if not .Claimed}}
       <section>
         <h2>This hub has no owner yet</h2>
@@ -165,6 +195,8 @@
   const $ = (id) => document.getElementById(id);
   const page = document.body.dataset.page;
   const next = {{.Next}};
+  const hubURL = {{.URL}};
+  const owner = {{.Owner}};
 
   async function api(method, path, body) {
     const res = await fetch(path, {
@@ -239,6 +271,90 @@
     } catch (err) { devices.replaceChildren(li(span('error', err.message))); }
   }
 
+  function ordinal(n) {
+    const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+  // What a placement is doing, in a few words, and the colour of its dot.
+  function placementState(p) {
+    switch (p.status) {
+      case 'queued': return p.waiting
+        ? [`waiting for a machine, ${ordinal(p.queuePosition)} in line`, 'wait']
+        : [`queued, ${ordinal(p.queuePosition)} in line`, 'queued'];
+      case 'claimed': return [`starting on ${p.runner}`, 'queued'];
+      case 'connected': return [`running on ${p.runner}` + (p.runnerArch ? ` (${p.runnerArch})` : ''), 'on'];
+      case 'failed': return [`failed ${when(p.endedAt)}: ${p.error}`, 'bad'];
+      default: return [`${p.status} ${when(p.endedAt)}`, ''];
+    }
+  }
+  async function loadPool() {
+    const placements = $('placements'), tokens = $('pool-tokens');
+    try {
+      const list = await api('GET', '/v1/pool/queue');
+      placements.replaceChildren(...(list.length ? list.map((p) => {
+        const [state, dot] = placementState(p);
+        const info = [state, p.token ? 'from ' + p.token : 'its token was revoked', p.branch].filter(Boolean).join(' · ');
+        const row = [span('dot' + (dot ? ' ' + dot : ''), ''), div('grow', span('name', p.label || p.branch), div('sub', info))];
+        if (['queued', 'claimed', 'connected'].includes(p.status)) {
+          const end = document.createElement('button');
+          end.className = 'danger'; end.textContent = p.status === 'queued' ? 'Cancel' : 'Release';
+          end.onclick = async () => {
+            if (!confirm(p.status === 'queued' ? `Take “${p.label || p.branch}” out of the queue?` : `Release “${p.label || p.branch}”? Its runner pushes its work in progress and exits, and its agent stops.`)) return;
+            end.disabled = true;
+            try { await api('DELETE', '/v1/pool/queue/' + encodeURIComponent(p.id)); } catch (err) { alert(err.message); }
+            loadPool();
+          };
+          row.push(end);
+        }
+        return li(...row);
+      }) : [li(span('sub', 'Nothing placed yet. A user connects AgentBox to the pool with a pool token, and places agents on it.'))]));
+    } catch (err) { placements.replaceChildren(li(span('error', err.message))); }
+    try {
+      const list = await api('GET', '/v1/pool/tokens');
+      tokens.replaceChildren(...(list.length ? list.map((t) => {
+        const name = span('name', t.label);
+        name.append(span('tag', t.kind === 'runner' ? 'runner secret' : 'pool token'));
+        const revoke = document.createElement('button');
+        revoke.className = 'danger'; revoke.textContent = 'Revoke';
+        revoke.onclick = async () => {
+          const what = t.kind === 'runner'
+            ? `Revoke the runner secret “${t.label}”? Runner pods that still have it can't claim placements any more; those that claimed one keep it.`
+            : `Revoke the pool token for “${t.label}”? Their AgentBox can't place agents any more, and every placement it made ends.`;
+          if (!confirm(what)) return;
+          revoke.disabled = true;
+          try { await api('DELETE', '/v1/pool/tokens/' + encodeURIComponent(t.id)); } catch (err) { alert(err.message); }
+          loadPool();
+        };
+        return li(div('grow', name, div('sub', `Made ${when(t.createdAt)} · last used ${when(t.lastUsedAt)}`)), revoke);
+      }) : [li(span('sub', 'None yet.'))]));
+    } catch (err) { tokens.replaceChildren(li(span('error', err.message))); }
+  }
+  async function makePoolToken(kind) {
+    $('pool-error').hidden = true;
+    const label = $('pool-token-label').value.trim();
+    let made;
+    try { made = await api('POST', '/v1/pool/tokens', { kind, label }); }
+    catch (err) { show($('pool-error'), err.message); return; }
+    $('pool-token-label').value = '';
+    $('pool-secret-title').textContent = kind === 'runner'
+      ? `The runner secret “${made.label}”. It's shown this once:`
+      : `The pool token for ${made.label}. It's shown this once: give it to them now.`;
+    $('pool-secret-value').textContent = made.secret;
+    $('pool-secret-how').textContent = kind === 'runner'
+      ? `Put it in the Kubernetes Secret the runner pods and KEDA read:\n  kubectl create secret generic agentbox-runner --from-literal=secret=<the secret>\nThe pods reach this hub at ${hubURL}, and KEDA reads ${hubURL}/v1/pool/pending with it.`
+      : `On their machine, AgentBox connects to the pool with this, pasting the token when it waits for it:\n  agentbox pool connect <name> ${hubURL} --token-stdin`;
+    $('pool-secret').hidden = false;
+    loadPool();
+  }
+  $('pool-token-form')?.addEventListener('submit', (e) => { e.preventDefault(); makePoolToken('pool'); });
+  $('runner-secret-new')?.addEventListener('click', () => makePoolToken('runner'));
+  $('pool-secret-copy')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('pool-secret-value').textContent); $('pool-secret-copy').textContent = 'Copied'; } catch { $('pool-secret-copy').textContent = 'Select it and copy'; }
+  });
+  $('pool-secret-done')?.addEventListener('click', () => {
+    $('pool-secret').hidden = true; $('pool-secret-value').textContent = ''; $('pool-secret-copy').textContent = 'Copy';
+  });
+
   async function setup() {
     const secret = decodeURIComponent(location.hash.slice(1));
     const button = $('setup');
@@ -309,6 +425,7 @@
   $('connect-again')?.addEventListener('click', connect);
 
   if (page === 'home' && document.body.dataset.signedIn === 'true') { loadHome(); setInterval(loadHome, 10000); }
+  if (page === 'home' && owner) { loadPool(); setInterval(loadPool, 5000); }
   if (page === 'setup') setup();
   if (page === 'approve' && document.body.dataset.signedIn === 'true') approve();
   if (page === 'connect') connect();
