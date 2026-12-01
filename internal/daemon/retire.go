@@ -161,9 +161,7 @@ func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 		}
 		if len(req.Agents) > 0 {
 			// Named agents only: a sweep reads no branches it won't report.
-			if repo, err := gitrepo.Open(p.Root); err == nil {
-				who.Unpushed, _ = unpushed(repo, st.Agent, nil)
-			}
+			who.Unpushed, who.UnpushedUnknown = unpushedOf(p.Root, st.Agent)
 		}
 		if req.DryRun {
 			out.Retired = append(out.Retired, who)
@@ -215,4 +213,19 @@ func (s *Server) retireOne(ctx context.Context, m *agent.Manager, a state.Agent,
 	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": how, "branch": a.Branch}, "")
 	s.removeActiveAgent(ctx, a.Project, a.Name)
 	return nil
+}
+
+// unpushedOf says whether a's branches have commits that are nowhere else,
+// or that it couldn't tell: a repository or branch that can't be read is
+// unknown, never reported as nothing unpushed.
+func unpushedOf(root string, a state.Agent) (out, unknown bool) {
+	repo, err := gitrepo.Open(root)
+	if err != nil {
+		return false, true
+	}
+	out, err = unpushed(repo, a, nil)
+	if err != nil {
+		return false, true
+	}
+	return out, false
 }

@@ -2686,6 +2686,9 @@ type RetiredAgent struct {
 	// request. Retiring keeps the branch, so they stay on it; it's said so
 	// the phone can warn before retiring it.
 	Unpushed bool `json:"unpushed,omitempty"`
+	// UnpushedUnknown is set instead when its branch couldn't be read, so
+	// whether it has such commits isn't known: not the same as none.
+	UnpushedUnknown bool `json:"unpushedUnknown,omitempty"`
 }
 
 // AgentChanges is the size of an agent's diff against its base: where it left

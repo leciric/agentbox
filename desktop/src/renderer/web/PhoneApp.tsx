@@ -749,7 +749,11 @@ function AgentChatScreen({ agentRef, merge, control, header, onOpen }: { agentRe
         action={
           <>
             {pr && <PullChip label={t('web.phone.openPull', { number: pr.number })} text={`#${pr.number}`} checks={pr.checks} onClick={() => onOpen({ kind: 'pulls', project, pr: pr.number })} />}
-            {agent && control && <AgentActionsButton agent={agent} />}
+            {agent && control && (
+              // Its own per agent: Back to another agent's screen keeps this one
+              // mounted, and a draft or dialog must not carry over to it.
+              <AgentActionsButton key={agent.ref} agent={agent} />
+            )}
           </>
         }
       />

@@ -918,11 +918,15 @@ var lanGoalRoute = regexp.MustCompile(`^/v1/agents/([^/]+)/([^/]+)/goal$`)
 // doesn't drop them, and adds none.
 func lanGoalRefusal(spec api.GoalSpec, have *api.AgentGoal) string {
 	for _, c := range spec.Checks {
-		if c.Kind != api.GoalCheckCommand {
+		// Read as checkGoal will store it, trimmed: " command " is a command.
+		// Only the two named checks pass freely; anything else is held to
+		// being a command check the goal already has.
+		kind, command := strings.TrimSpace(c.Kind), strings.TrimSpace(c.Command)
+		if kind == api.GoalCheckPROpen || kind == api.GoalCheckCIGreen {
 			continue
 		}
-		kept := have != nil && have.Status != api.GoalCleared && slices.ContainsFunc(have.Checks, func(h api.GoalCheck) bool {
-			return h.Kind == api.GoalCheckCommand && h.Command == c.Command
+		kept := kind == api.GoalCheckCommand && have != nil && have.Status != api.GoalCleared && slices.ContainsFunc(have.Checks, func(h api.GoalCheck) bool {
+			return h.Kind == api.GoalCheckCommand && strings.TrimSpace(h.Command) == command
 		})
 		if !kept {
 			return "a phone can't give an agent a command to run: add command checks in the app on your computer"

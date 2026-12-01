@@ -18,6 +18,7 @@ import { api } from '../lib/api';
 import { draftOf, specOf, type GoalDraft } from '../lib/goal';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
+import { canConfirmRetire, retireCheck } from './retireCheck';
 
 // AgentActionsButton is the ⋯ in the agent screen's header, and the sheet
 // it opens.
@@ -280,6 +281,7 @@ function RetireDialog({ agent, open, onOpenChange }: { agent: T.Agent; open: boo
     gcTime: 0,
   });
   const who = dry.data?.retired[0];
+  const check = retireCheck(dry);
   const skipped = dry.data?.skipped[0];
   const branch = who?.branch || skipped?.branch || agent.branch;
   return (
@@ -290,8 +292,9 @@ function RetireDialog({ agent, open, onOpenChange }: { agent: T.Agent; open: boo
       description={t('web.phone.agent.retireDescription', { branch })}
       confirmLabel={t('web.phone.agent.retire')}
       destructive
-      // Not until the check is back, nor when it says the daemon would refuse.
-      confirmDisabled={dry.isPending || !!skipped}
+      // Only once the check is back and found nothing the daemon would refuse:
+      // not while it runs, nor when it failed.
+      confirmDisabled={!canConfirmRetire(check)}
       onConfirm={async () => {
         const res = await api.retire(agent.project, { how: 'stop', agents: [agent.name] });
         if (res.retired.length === 0) throw new Error(t('web.phone.agent.retireRefused', { reason: res.skipped[0]?.reason ?? '' }));
@@ -299,18 +302,25 @@ function RetireDialog({ agent, open, onOpenChange }: { agent: T.Agent; open: boo
         await queryClient.invalidateQueries({ queryKey: ['agents'] });
       }}
     >
-      <div data-phone-retire-check={dry.isPending ? 'checking' : skipped ? 'refused' : who?.unpushed ? 'unpushed' : 'ok'}>
+      <div data-phone-retire-check={check}>
         {dry.isPending ? (
           <p className="flex items-center gap-2 text-body text-subtle">
             <LoaderCircle className="size-4 animate-spin" />
             {t('web.phone.agent.retireChecking')}
           </p>
         ) : dry.error ? (
-          <Warning tone="rose">{errorMessage(dry.error)}</Warning>
+          <div className="grid gap-2">
+            <Warning tone="rose">{t('web.phone.agent.retireCheckFailed', { error: errorMessage(dry.error) })}</Warning>
+            <SheetButton onClick={() => void dry.refetch()} disabled={dry.isFetching} icon={dry.isFetching ? <LoaderCircle className="size-4 animate-spin" /> : undefined} data-phone-retire-retry>
+              {t('web.phone.agent.retireRetry')}
+            </SheetButton>
+          </div>
         ) : skipped ? (
           <Warning tone="rose">{t('web.phone.agent.retireRefused', { reason: skipped.reason ?? '' })}</Warning>
         ) : who?.unpushed ? (
           <Warning tone="amber">{t('web.phone.agent.retireUnpushed', { branch })}</Warning>
+        ) : who?.unpushedUnknown ? (
+          <Warning tone="amber">{t('web.phone.agent.retireUnpushedUnknown', { branch })}</Warning>
         ) : null}
       </div>
     </ConfirmDialog>

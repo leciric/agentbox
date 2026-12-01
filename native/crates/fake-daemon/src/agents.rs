@@ -575,6 +575,7 @@ pub async fn route(
                     branch: x.branch.clone(),
                     reason: String::new(),
                     unpushed: false,
+                    unpushed_unknown: false,
                 };
                 if x.state == "stopped" {
                     res.skipped.push(RetiredAgent {
