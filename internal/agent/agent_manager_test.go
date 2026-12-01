@@ -76,10 +76,11 @@ func TestShellCommandQuotesTheWorktree(t *testing.T) {
 }
 
 func TestShellArgsUsesTheManagersIncusAndUser(t *testing.T) {
-	f := setup(t, fakeIncus(t, "exit 0"))
+	inc := fakeIncus(t, "exit 0")
+	f := setup(t, inc)
 	a := state.Agent{Instance: "ab-hello-stack-agent-01", Worktree: "/work/agent-01"}
 	got := f.m.ShellArgs(a)
-	if got[0] != f.m.Incus.Path() || got[2] != "ab-hello-stack-agent-01" {
+	if got[0] != inc.Path() || got[2] != "ab-hello-stack-agent-01" {
 		t.Errorf("ShellArgs() = %v, want it to use the manager's incus and the agent's instance", got)
 	}
 	if !strings.Contains(strings.Join(got, " "), "runuser -l dev -c") {

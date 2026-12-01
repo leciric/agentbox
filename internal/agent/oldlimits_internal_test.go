@@ -86,7 +86,7 @@ func TestAgentCgroupFindsTheOldBudget(t *testing.T) {
 // only read.
 func TestDropOldLimitsFromOneMachine(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "log")
-	m := &Manager{Incus: fakeIncus(t, `case "$1" in
+	m := &Manager{Runtime: fakeIncus(t, `case "$1" in
   query) case "$2" in
     */capped) echo '{"config":{"limits.memory":"8GiB"},"devices":{"agentbox-gpu":{"type":"gpu"}}}' ;;
     *) echo '{"config":{},"devices":{}}' ;;

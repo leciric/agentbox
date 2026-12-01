@@ -17,8 +17,11 @@ container of its own.
   `UPDATE_TS=1 go test ./internal/api` or `TestTypeScriptTypesAreUpToDate` fails (D18).
 - **An agent is a machine, a worktree and a branch**: an Incus container, a git worktree on
   `agentbox/<slug>` (prefix configurable, `internal/agent/branch.go`), its own network and a tmux
-  terminal with its AI tool running. A project's **lead** is its chat: it runs on the host with no
-  machine, directs the agents over MCP and never does the work itself.
+  terminal with its AI tool running. `agent.Manager` reaches machines through `agentrt.Runtime`
+  (`internal/agentrt`), whose devices, snapshots and storage are optional capabilities, with
+  `agentrt.Incus` its one implementation; only the base image needs Incus itself (`IncusOf`).
+  A project's **lead** is its chat: it runs on the host with no machine, directs the agents over
+  MCP and never does the work itself.
 - **Six AI tools**: Claude Code, Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI, driven by the app's chat through **ACP**
   adapters (`internal/acp`, `ChatAdapters` in `internal/agent/chat.go`, D40).
 - **Project memory** (`internal/memory`, D72): events, memories, tasks, artifacts and reports in the

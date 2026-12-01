@@ -154,7 +154,7 @@ func (m *Manager) prepareAgentCopilotSettings(ctx context.Context, a state.Agent
 		copilotMCPFile:      copilotMCPConfig(agentMCPServers(home, connectors), nil),
 		copilotSettingsFile: copilotSettings(a.Worktree),
 	} {
-		if err := m.Incus.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
 			return err
 		}
 	}
@@ -166,7 +166,7 @@ func (m *Manager) prepareAgentCopilotSettings(ctx context.Context, a state.Agent
 		return nil
 	}
 	for rel, b := range copilotLoginFiles(login) {
-		if err := m.Incus.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
 			return err
 		}
 	}
