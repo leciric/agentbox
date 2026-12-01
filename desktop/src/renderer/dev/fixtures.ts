@@ -1235,7 +1235,8 @@ function leadPermissionCard(at: string, outcome = ''): T.ChatItem {
   };
 }
 
-let devChatSeq = 1000;
+// The lead chat's events go on from its thread's seq (1): a gap reloads it.
+let devChatSeq = 1;
 
 export function leadChat(): T.ChatThread {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
