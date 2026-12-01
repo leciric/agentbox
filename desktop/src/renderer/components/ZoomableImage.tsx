@@ -24,11 +24,12 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: number; y: number; from: View } | null>(null);
   // The fingers on the picture, each with where it went down and where it is;
-  // the pinch two of them make, from its first midpoint and distance; whether
+  // the pinch two of them make (those two, by pointer ID), from its first
+  // midpoint and distance; whether
   // this touch was a pinch, until the last finger leaves; and the last tap,
   // for a double tap. A finger that moved is no tap.
   const touches = useRef(new Map<number, { x0: number; y0: number; x: number; y: number }>());
-  const pinch = useRef<{ from: View; x: number; y: number; dist: number } | null>(null);
+  const pinch = useRef<{ ids: [number, number]; from: View; x: number; y: number; dist: number } | null>(null);
   const pinched = useRef(false);
   const lastTap = useRef<{ at: number; x: number; y: number } | null>(null);
   const phone = useContext(PhoneMode);
@@ -99,11 +100,20 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [zoomAt]);
 
-  // fingers is the two touches' midpoint, from the box's centre, and their distance.
-  const fingers = () => {
-    const [a, b] = [...touches.current.values()];
+  // fingers is two touches' midpoint, from the box's centre, and their distance.
+  const fingers = (ids: [number, number]) => {
+    const a = touches.current.get(ids[0])!;
+    const b = touches.current.get(ids[1])!;
     const r = box.current!.getBoundingClientRect();
     return { x: (a.x + b.x) / 2 - r.left - r.width / 2, y: (a.y + b.y) / 2 - r.top - r.height / 2, dist: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+  };
+
+  // startPinch takes the first two fingers down as the pinch, from the view
+  // as it is: when a third came and one of the two left, the next pair takes
+  // over from there, so the picture doesn't jump.
+  const startPinch = () => {
+    const ids = [...touches.current.keys()].slice(0, 2) as [number, number];
+    pinch.current = { ids, from: viewRef.current, ...fingers(ids) };
   };
 
   const toggle = (event: { clientX: number; clientY: number }) => {
@@ -129,7 +139,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
           if (event.pointerType === 'touch') {
             touches.current.set(event.pointerId, { x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY });
             if (touches.current.size === 2) {
-              pinch.current = { from: viewRef.current, ...fingers() };
+              startPinch();
               pinched.current = true;
               drag.current = null;
               return;
@@ -147,8 +157,10 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
             f.y = event.clientY;
           }
           const p = pinch.current;
-          if (p && touches.current.size === 2) {
-            const v = pinchView(p.from, p, fingers());
+          if (p) {
+            // Only the pinch's own two fingers move it.
+            if (!p.ids.includes(event.pointerId)) return;
+            const v = pinchView(p.from, p, fingers(p.ids));
             setView(clampTo(v.scale, v.x, v.y));
             return;
           }
@@ -158,7 +170,10 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
         onPointerUp={(event) => {
           const f = touches.current.get(event.pointerId);
           touches.current.delete(event.pointerId);
-          if (touches.current.size < 2) pinch.current = null;
+          if (pinch.current?.ids.includes(event.pointerId)) {
+            pinch.current = null;
+            if (touches.current.size >= 2) startPinch();
+          }
           drag.current = null;
           setDragging(false);
           if (event.pointerType !== 'touch') return;
@@ -177,7 +192,10 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
         }}
         onPointerCancel={(event) => {
           touches.current.delete(event.pointerId);
-          pinch.current = null;
+          if (pinch.current?.ids.includes(event.pointerId)) {
+            pinch.current = null;
+            if (touches.current.size >= 2) startPinch();
+          }
           if (touches.current.size === 0) pinched.current = false;
           drag.current = null;
           setDragging(false);
