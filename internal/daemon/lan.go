@@ -968,6 +968,10 @@ var lanReads = []*regexp.Regexp{
 	// (the composer's slash menu) and its icon.
 	regexp.MustCompile(`^/v1/projects/[^/]+/(lead|sessions|session-groups|fleet|questions|review|pulls|artifacts|skills|icon)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/sessions/[^/]+/(lead|output)$`),
+	// A pull request's files, with their +/- counts, and each one's diff, so
+	// a phone that may merge sees what it merges (read from GitHub, not the
+	// worktree: the code on the computer stays there).
+	regexp.MustCompile(`^/v1/projects/[^/]+/pulls/[0-9]+/(files|diff)$`),
 	// A chat: its items, a search of them, the pictures and files sent in
 	// it, its background tasks' output, its cache card and its runners.
 	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
@@ -1044,17 +1048,15 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}/files/status",
 		"GET /v1/agents/{project}/{agent}/files/sqlite",
 	}},
-	{"Diffs, and pull requests' details, labels and merging when green: the phone lists pull requests and merges one, and shows no diff", []string{
+	{"Agents' worktree diffs, and pull requests' details, labels and merging when green: the phone lists pull requests, shows a pull request's diff and merges one", []string{
 		"POST /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"DELETE /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"POST /v1/projects/{project}/pulls/{number}/labels",
 		"GET /v1/projects/{project}/labels",
 		"GET /v1/projects/{project}/pulls/{number}",
-		"GET /v1/projects/{project}/pulls/{number}/diff",
 		"GET /v1/projects/{project}/pulls/image",
 		"GET /v1/archived-agents/{project}/{agent}/diff",
 		"GET /v1/agents/{project}/{agent}/diff",
-		"GET /v1/projects/{project}/pulls/{number}/files",
 	}},
 	{"The desktop app's customization (its colours, fonts, density, sidebar and custom CSS), which only the desktop app wears: the phone keeps a layout of its own", []string{
 		"GET /v1/customization",
