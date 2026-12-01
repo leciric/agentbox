@@ -189,7 +189,8 @@ func (s *Server) writeMediaList(w http.ResponseWriter, r *http.Request, base sta
 	if err != nil {
 		return err
 	}
-	labels, err := s.mediaLabeller(ctx, withPath, l.all)
+	// A phone isn't told where items are on the computer's disk.
+	labels, err := s.mediaLabeller(ctx, withPath && !fromPhone(ctx), l.all)
 	if err != nil {
 		return err
 	}

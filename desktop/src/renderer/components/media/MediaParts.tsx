@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Camera, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, FileChartColumn, FolderOpen, LoaderCircle, Play, Search, SquareCheck, Star, Trash, User, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { useContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
@@ -8,13 +8,14 @@ import { formatDateTime, useT } from '../../lib/i18n';
 import { clock, isAudioItem, kindInfo, mediaUrl } from '../../lib/media';
 import { applyMediaEvent } from '../../lib/mediaPages';
 import { cn, errorMessage, humanBytes, timeAgo, timeUntil } from '../../lib/utils';
+import { PhoneMode } from '../../lib/useDictation';
 import { cachedStill, Unplayable, unplayable, videoStill } from '../../lib/videoStills';
 import { AudioCard } from '../chat/AudioCard';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { Badge, type BadgeVariant } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Notice } from '../ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, fullWhenNarrow } from '../ui/dialog';
 import { Field, Input, Textarea } from '../ui/input';
 import { Tip } from '../ui/tooltip';
 import { ZoomableImage } from '../ZoomableImage';
@@ -271,6 +272,7 @@ export function MediaCard({
   selecting,
   selected,
   onToggle,
+  readOnly,
 }: {
   item: T.MediaItem;
   onOpen: () => void;
@@ -278,9 +280,13 @@ export function MediaCard({
   selecting?: boolean;
   selected?: boolean;
   onToggle?: () => void;
+  // readOnly has no star: the phone reads media and changes none of it.
+  readOnly?: boolean;
 }) {
   const t = useT();
   const info = kindInfo(item.kind);
+  // A phone's cards are half its width: who made it is the agent's label.
+  const phone = useContext(PhoneMode);
   // The star sits beside the card's button rather than in it, since a button
   // can't hold another; the wrapper lifts both on hover.
   return (
@@ -326,10 +332,14 @@ export function MediaCard({
         </div>
         <div className="px-3 py-2.5">
           <div className="truncate text-ui font-medium text-primary">{item.name}</div>
-          <div className="mt-1 flex items-center gap-1.5 text-caption text-subtle">
-            {item.source === 'agent' ? <Bot className="size-3" /> : <User className="size-3" />}
-            <span>{item.source === 'agent' ? t('agent.mediaTab.sourceAgent') : t('agent.mediaTab.sourceYou')}</span>
-            <span>·</span>
+          <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-caption text-subtle">
+            {!phone && (
+              <>
+                {item.source === 'agent' ? <Bot className="size-3" /> : <User className="size-3" />}
+                <span>{item.source === 'agent' ? t('agent.mediaTab.sourceAgent') : t('agent.mediaTab.sourceYou')}</span>
+                <span>·</span>
+              </>
+            )}
             <span>{timeAgo(item.createdAt)}</span>
             {item.size > 0 && (
               <>
@@ -340,7 +350,7 @@ export function MediaCard({
           </div>
         </div>
       </button>
-      {!selecting && <FavoriteButton item={item} onHover className="absolute bottom-1.5 right-1.5" />}
+      {!selecting && !readOnly && <FavoriteButton item={item} onHover className="absolute bottom-1.5 right-1.5" />}
     </div>
   );
 }
@@ -528,13 +538,18 @@ export function MediaViewer({
   index: number;
   onIndex: (index: number) => void;
   onClose: () => void;
-  onDelete: (item: T.MediaItem) => void;
+  // onDelete absent is a viewer that reads only, as the phone's is: no
+  // delete and no star.
+  onDelete?: (item: T.MediaItem) => void;
   // context is a strip under the header saying where the item came from
   // (MediaPlace), for a viewer opened away from its agent's own Media tab.
   context?: (item: T.MediaItem) => ReactNode;
 }) {
   const t = useT();
   const item = index >= 0 ? items[index] : undefined;
+  // On the phone's web app the viewer is the whole screen, its header in two
+  // lines, rather than a box with a margin.
+  const phone = useContext(PhoneMode);
 
   useEffect(() => {
     if (!item) return;
@@ -550,13 +565,18 @@ export function MediaViewer({
   return (
     <Dialog open={item !== undefined} onOpenChange={(open) => !open && onClose()}>
       {/* No focus on a header button when it opens: its tooltip would open too, and take the first Escape. */}
-      <DialogContent className="max-w-[min(1240px,calc(100vw-4rem))] gap-0 overflow-hidden p-0" onOpenAutoFocus={(event) => event.preventDefault()}>
+      <DialogContent
+        className={cn('max-w-[min(1240px,calc(100vw-4rem))] gap-0 overflow-hidden p-0', phone && cn('flex h-full max-h-none w-full max-w-none flex-col bg-chat', fullWhenNarrow))}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        data-media-viewer
+      >
         {item && (
           <>
-            <div className="flex items-center gap-3 border-b border-line-faint px-5 py-3 pr-14">
+            <div className={cn('flex items-center gap-3 border-b border-line-faint px-5 py-3 pr-14', phone && 'flex-wrap gap-x-2 gap-y-1 pl-4 pt-[calc(0.75rem+env(safe-area-inset-top))]')}>
               <Badge variant={kindVariant[item.kind]}>{kindInfo(item.kind).one}</Badge>
-              <DialogTitle className="truncate text-heading">{item.name}</DialogTitle>
-              <span className="shrink-0 text-xs text-subtle">
+              <DialogTitle className={cn('truncate text-heading', phone && 'min-w-0 flex-1')}>{item.name}</DialogTitle>
+              <span className={cn('shrink-0 text-xs text-subtle', phone && 'order-last w-full truncate')}>
+                {phone && (item.agentTitle || item.agentName) ? `${item.agentTitle || item.agentName} · ` : ''}
                 {item.source === 'agent' ? t('agent.mediaTab.fromAgent') : t('agent.mediaTab.fromYou')} · {formatDateTime(item.createdAt)}
                 {item.agentGone &&
                   (item.expiresAt
@@ -595,16 +615,20 @@ export function MediaViewer({
                     </Tip>
                   </>
                 )}
-                <FavoriteButton item={item} />
-                <Tip label={t('common.delete')}>
-                  <Button size="icon-sm" variant="danger" aria-label={t('common.delete')} onClick={() => onDelete(item)}>
-                    <Trash />
-                  </Button>
-                </Tip>
+                {onDelete && (
+                  <>
+                    <FavoriteButton item={item} />
+                    <Tip label={t('common.delete')}>
+                      <Button size="icon-sm" variant="danger" aria-label={t('common.delete')} onClick={() => onDelete(item)}>
+                        <Trash />
+                      </Button>
+                    </Tip>
+                  </>
+                )}
               </div>
             </div>
             {context?.(item)}
-            <div className="flex max-h-[76vh] min-h-[46vh] items-center justify-center overflow-auto bg-well">
+            <div className={cn('flex max-h-[76vh] min-h-[46vh] items-center justify-center overflow-auto bg-well', phone && 'max-h-none min-h-0 flex-1')}>
               <ViewerBody item={item} />
             </div>
             {(item.meta.url || item.meta.width || item.meta.tests) && (
@@ -627,6 +651,7 @@ export function MediaViewer({
 
 function ViewerBody({ item }: { item: T.MediaItem }) {
   const t = useT();
+  const phone = useContext(PhoneMode);
   const audio = isAudioItem(item);
   const text = useMediaText(item, !audio && (item.kind === 'log' || (item.kind === 'report' && !item.meta.entry) || item.kind === 'file'), 1_000_000);
   if (audio) {
@@ -644,6 +669,15 @@ function ViewerBody({ item }: { item: T.MediaItem }) {
     case 'note':
       return <div className="w-full max-w-3xl self-start whitespace-pre-wrap p-8 text-heading leading-relaxed text-secondary">{item.text}</div>;
     case 'report':
+      // Not on the phone: its page would run its scripts as the phone's
+      // own page, with its pairing.
+      if (item.meta.entry && phone) {
+        return (
+          <div className="p-8 text-center text-sm text-muted" data-media-page-elsewhere>
+            {t('web.phone.mediaReportElsewhere')}
+          </div>
+        );
+      }
       if (item.meta.entry) {
         return <iframe title={item.name} src={mediaUrl(item, item.meta.entry)} sandbox="allow-scripts allow-same-origin" className="h-[76vh] w-full bg-white" />;
       }
