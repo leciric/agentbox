@@ -21,7 +21,11 @@ export function PhonePullFilesScreen({ project, number, header }: { project: str
   const pulls = useQuery({ queryKey: ['projectPullRequests', project], queryFn: () => api.projectPullRequests(project) });
   const pr = pulls.data?.pullRequests.find((p) => p.number === number);
   // The desktop's key: a pull request opened on both reads GitHub once.
-  const files = useQuery({ queryKey: ['pullFiles', project, number], queryFn: () => api.pullRequestFiles(project, number), staleTime: 30_000 });
+  // The files and each diff belong to a head: keyed on its SHA, and fetched
+  // only once the list has answered, so a new head never shows the old patch.
+  const headSha = pr?.headSha ?? '';
+  const ready = pulls.isSuccess || pulls.isError;
+  const files = useQuery({ queryKey: ['pullFiles', project, number, headSha], queryFn: () => api.pullRequestFiles(project, number), staleTime: 30_000, enabled: ready });
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const list = files.data?.files ?? [];
   const additions = list.reduce((n, f) => n + f.additions, 0);
@@ -37,7 +41,7 @@ export function PhonePullFilesScreen({ project, number, header }: { project: str
     <>
       {header(pr?.title ?? t('web.phone.openPull', { number }), subtitle)}
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-3" data-phone-pull-files={number}>
-        {files.isPending && (
+        {(files.isPending || !ready) && (
           <p className="flex items-center gap-2 px-2 text-sm text-subtle">
             <LoaderCircle className="size-4 animate-spin" />
             {t('common.loading')}
@@ -48,7 +52,7 @@ export function PhonePullFilesScreen({ project, number, header }: { project: str
         <ul className="flex min-w-0 flex-col gap-2">
           {list.map((file) => (
             <li key={file.path} className="min-w-0">
-              <PhonePullFile project={project} pr={{ number, headSha: pr?.headSha }} file={file} open={open.has(file.path)} onToggle={() => toggle(file.path)} />
+              <PhonePullFile key={headSha} project={project} pr={{ number, headSha }} file={file} open={open.has(file.path)} onToggle={() => toggle(file.path)} />
             </li>
           ))}
         </ul>

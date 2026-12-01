@@ -350,7 +350,16 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   if (mode === 'chat') location.hash = `#/a/${PROJECT}/agent-12`;
   else if (mode === 'lead') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
-  else if (mode === 'diff') location.hash = `#/pr/${PROJECT}/482/files`;
+  else if (mode === 'diff') {
+    location.hash = `#/pr/${PROJECT}/482/files`;
+    // Open the first file once its row is there, as a tap would.
+    const timer = setInterval(() => {
+      const first = document.querySelector<HTMLButtonElement>('[data-phone-pull-file] button');
+      if (!first) return;
+      clearInterval(timer);
+      first.click();
+    }, 100);
+  }
   else if (!location.hash.startsWith('#/')) location.hash = '#/';
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
