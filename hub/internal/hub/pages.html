@@ -87,7 +87,7 @@
         <p>A <b>pool token</b> lets one user's AgentBox place agents on the pool, and see and end only its own. A <b>runner secret</b> is what the pool's runner pods claim them with, from a Kubernetes Secret. Revoking a pool token ends its agents' placements.</p>
         <ul class="list" id="pool-tokens"><li class="sub">Loading…</li></ul>
         <form class="row" id="pool-token-form" style="margin-top: 12px">
-          <input id="pool-token-label" placeholder="Who it's for, like ana-laptop" maxlength="100" autocomplete="off" spellcheck="false">
+          <input id="pool-token-label" placeholder="Who it's for: ana-laptop" maxlength="100" autocomplete="off" spellcheck="false">
           <button class="primary">Make a pool token</button>
           <button type="button" id="runner-secret-new">Make a runner secret</button>
         </form>
@@ -293,7 +293,7 @@
       const list = await api('GET', '/v1/pool/queue');
       placements.replaceChildren(...(list.length ? list.map((p) => {
         const [state, dot] = placementState(p);
-        const info = [state, p.token ? 'from ' + p.token : 'its token was revoked', p.branch].filter(Boolean).join(' · ');
+        const info = [state, p.token ? 'from ' + p.token : 'its token was revoked', p.branch !== p.label && p.branch].filter(Boolean).join(' · ');
         const row = [span('dot' + (dot ? ' ' + dot : ''), ''), div('grow', span('name', p.label || p.branch), div('sub', info))];
         if (['queued', 'claimed', 'connected'].includes(p.status)) {
           const end = document.createElement('button');
