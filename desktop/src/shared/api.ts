@@ -34,6 +34,7 @@ export interface Project {
   iosForwardPorts: number[];
   agentPRs: boolean;
   noRemote: boolean;
+  githubRepo?: string;
   prWatch: string;
   syncBase: boolean;
   settleHours: number;
@@ -417,6 +418,8 @@ export interface Agent {
   changesRequested?: string;
   state: string;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
+  createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
   hold?: string;
@@ -1145,6 +1148,7 @@ export interface AgentChange {
   removed?: boolean;
   memory?: MemoryHold;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
   reclaimed?: string;
   hold?: string;
 }
@@ -2456,6 +2460,8 @@ export interface FleetAgent {
   changesRequested?: string;
   state: string;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
+  createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
   hold?: string;
@@ -2877,6 +2883,21 @@ export interface HubCreateEnvironmentRequest {
 export interface HubEnvironmentToken {
   environment: HubEnvironment;
   token: string;
+}
+
+export interface Pool {
+  name: string;
+  hub: string;
+}
+
+export interface PoolConnectRequest {
+  hub: string;
+  token: string;
+}
+
+export interface PoolQueue {
+  position?: number;
+  waiting?: boolean;
 }
 
 export interface RemoteStatus {

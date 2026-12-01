@@ -51,6 +51,9 @@ func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
 		info.Branch = repo.CurrentBranch()
 		if has, err := repo.HasRemote(); err == nil {
 			info.NoRemote = !has
+			if gh, err := github.RepoOf(p.Root); has && err == nil {
+				info.GitHubRepo = gh.String()
+			}
 		}
 		if files, err := repo.EnvFiles(); err == nil && files != nil {
 			info.EnvFiles = files
@@ -1091,6 +1094,15 @@ func (s *Server) revertBase(w http.ResponseWriter, r *http.Request) error {
 
 // Agents
 
+// toAPIPoolQueue is where a pool agent's machine is in its pool's queue, for
+// the API; nil while it isn't queued.
+func toAPIPoolQueue(q *pool.Queue) *api.PoolQueue {
+	if q == nil {
+		return nil
+	}
+	return &api.PoolQueue{Position: q.Position, Waiting: q.Waiting}
+}
+
 func toAPIAgent(st agent.Status) api.Agent {
 	a := st.Agent
 	return api.Agent{
@@ -1107,6 +1119,7 @@ func toAPIAgent(st agent.Status) api.Agent {
 		Worktree:   a.Worktree,
 		Source:     a.Source,
 		Placement:  a.Placement,
+		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
 
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
@@ -1510,7 +1523,7 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			// the minutes its machine takes to make are minutes AgentBox may
 			// stop in, and this job's memory goes with it.
 			Added: func(ctx context.Context, a state.Agent) error {
-				making = s.beingMade(a.Ref())
+				making = s.beingMade(ctx, a.Ref())
 				if req.SharedBy != "" {
 					if err := s.store.AddSharePeerAgent(ctx, req.SharedBy, a.Project, a.Name); err != nil {
 						return err

@@ -153,7 +153,15 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 
 	wctx, cancel := context.WithTimeout(ctx, poolWait)
 	defer cancel()
+	// Where it is in the queue is the app's to show (Status.PoolQueue), until
+	// a runner takes it or the wait ends.
+	defer m.Pools.SetQueued(a.Instance, nil)
 	if _, err := c.WaitConnected(wctx, placed.ID, 2*time.Second, func(p hubapi.PoolPlacement) {
+		if p.Status == hubapi.PoolQueued {
+			m.Pools.SetQueued(a.Instance, &pool.Queue{Position: p.QueuePosition, Waiting: p.Waiting})
+		} else {
+			m.Pools.SetQueued(a.Instance, nil)
+		}
 		switch {
 		case p.Status == hubapi.PoolQueued && p.Waiting:
 			m.logf("Waiting for a machine: the pool has none free, %d in the queue (the cluster may be adding a node)", p.QueuePosition)
