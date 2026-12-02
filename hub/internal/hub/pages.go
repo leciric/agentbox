@@ -30,6 +30,10 @@ type pageData struct {
 	Next      string // connect: where to go once this browser is approved
 	User      string
 	Version   string
+	// Owner is set for the hub's owner, who manages its agent pool; URL is
+	// the hub's address, for the commands the pool's section shows.
+	Owner bool
+	URL   string
 }
 
 func (s *Server) pages(mux *http.ServeMux) {
@@ -43,7 +47,10 @@ func (s *Server) pages(mux *http.ServeMux) {
 			}
 			if u, _, err := s.authenticate(r); err == nil {
 				d.SignedIn, d.User = true, cmpOr(u.Email, u.Name)
+				owner, err := s.Store.Owner(ctx)
+				d.Owner = err == nil && owner.ID == u.ID
 			}
+			d.URL = s.baseURL(r)
 			switch name {
 			case "approve":
 				d.Code = normalizeCode(r.URL.Query().Get("code"))
