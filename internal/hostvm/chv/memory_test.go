@@ -286,7 +286,7 @@ func TestMemPolicyTrimsWhileBusy(t *testing.T) {
 	run := func(s *memSample, ticks int) (trims []memDecision) {
 		// At what it should have: use, the cache it keeps, 3 GiB of headroom.
 		var st memState
-		st.Requested = p.target(*s, 0, st.keep(*s, p, start))
+		st.Requested = p.target(*s, 0, st.sizeKeep(*s, p, start))
 		for i := range ticks {
 			x := *s
 			x.CPUTotal, x.CPUBusy = uint64(i)*100, uint64(i)*90
@@ -394,7 +394,7 @@ func replayTrims(t *testing.T, p memPolicy, st *memState, x *memSample, from, d 
 // 2.1 GiB of active pages) never touched, a normal trim and not a reclaim.
 func TestMemPolicyTrimsSettledCache(t *testing.T) {
 	p, st, x := idleCache()
-	if x.hostShort() {
+	if st.hostShort(*x) {
 		t.Fatal("the host should have room: that's the point")
 	}
 	active := x.FileCache - x.InactiveFile
@@ -449,7 +449,7 @@ func TestMemPolicySettledTrimKeepsTheFloor(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, st, x := idleCache()
 			x.FileCache, x.InactiveFile = tc.cache, tc.inactive
-			st.Requested = p.target(*x, 0, st.keep(*x, p, replayBase))
+			st.Requested = p.target(*x, 0, st.sizeKeep(*x, p, replayBase))
 			trims, _ := replayTrims(t, p, st, x, 0, 12*time.Minute, nil)
 			if tc.trim == 0 {
 				if len(trims) > 0 {
@@ -526,8 +526,10 @@ func TestMemPolicySettledTrimWaitsAfterAResize(t *testing.T) {
 	if len(trims) > 0 {
 		t.Fatalf("trimmed before it had settled: %+v", trims)
 	}
-	// Two more agents start: 2 GiB more headroom, and the VM grows to it.
+	// Two more agents start, on a host with room: 2 GiB more headroom, and
+	// the VM grows to it.
 	x.Agents += 2
+	x.HostAvailable = 12 * GiB
 	trims, resizes := replayTrims(t, p, st, x, 2*time.Minute, 10*time.Minute, nil)
 	if len(resizes) == 0 {
 		t.Fatal("never resized")
@@ -631,15 +633,15 @@ func TestMemPolicyRefaultsRaiseTheFloor(t *testing.T) {
 	if st.floor < 4*GiB+200<<20 || st.trimBackoff < memTrimBackoff {
 		t.Fatalf("floor %s, backoff %s: want above the 4 GiB cached, and trims held off", gib(st.floor), st.trimBackoff)
 	}
-	// The VM keeps the floor: its target includes it. Not with the host
-	// below its reserve: then only the allowance.
-	if keep := st.keep(*x, p, start); keep != x.FileCache {
+	// The VM keeps the floor: its target includes it. Trims yield to a host
+	// that is low: then they keep only the allowance.
+	if keep := st.sizeKeep(*x, p, start); keep != x.FileCache {
 		t.Errorf("keeps %s of %s cached", gib(keep), gib(x.FileCache))
 	}
-	below := *x
-	below.HostAvailable = 3*GiB + GiB/2
-	if keep := st.keep(below, p, start); keep != below.cacheAllowance() {
-		t.Errorf("host below its reserve: keeps %s of %s cached, want the %s allowance", gib(keep), gib(x.FileCache), gib(below.cacheAllowance()))
+	low := st
+	low.hostLow = true
+	if floor := low.floorFor(*x, p, start); floor != x.cacheAllowance() {
+		t.Errorf("host low: trims keep %s of %s cached, want the %s allowance", gib(floor), gib(x.FileCache), gib(x.cacheAllowance()))
 	}
 	// Still refaulting after the first backoff: it doubles.
 	first := st.trimBackoff
@@ -856,12 +858,13 @@ func TestMemPolicyHostGate(t *testing.T) {
 		want  int64 // where it settles
 	}{
 		{"plenty", 20 * GiB, 11 * GiB},
-		{"room for 1.5 GiB more", 5*GiB + 512<<20, 9*GiB + 512<<20},
+		// The host could spare 9.5; growing stops memReserveMargin short.
+		{"room for 1.5 GiB more", 5*GiB + 512<<20, 8*GiB + 512<<20},
 		{"at the reserve", 4*GiB + 400<<20, 8 * GiB},
-		// Gives back down to 3 in use and 2 of headroom, then, the host
-		// having its 4 GiB again, grows back to what it can spare at once:
-		// no wait for it to have stayed calm (24 Nov 2026).
-		{"below it", 3*GiB + 512<<20, 7*GiB + 512<<20},
+		// Gives back the half GiB the host lacks and the margin, which leaves
+		// the host 5 GiB, where it stops being low, and stays there: not
+		// down to 3 in use and 2 of headroom and back up (2 Dec 2026).
+		{"below it", 3*GiB + 512<<20, 6*GiB + 512<<20},
 	} {
 		st := memState{Requested: 8 * GiB}
 		x := host(tc.avail)
@@ -869,21 +872,21 @@ func TestMemPolicyHostGate(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: settles at %s, want %s", tc.name, gib(got), gib(tc.want))
 		}
-		if tc.avail < HostKeep(32*GiB) && (len(targets) == 0 || targets[0] != 5*GiB) {
-			t.Errorf("%s: targets %v, want a shrink to 5 GiB first", tc.name, targets)
+		if tc.avail < HostKeep(32*GiB) && !slices.Equal(targets, []int64{6*GiB + 512<<20}) {
+			t.Errorf("%s: targets %v, want one shrink, to 6.5 GiB", tc.name, targets)
 		}
 	}
 	// One step at a time, and the reason says why it stopped.
 	st := memState{Requested: 8 * GiB}
 	d := p.decide(&st, host(5*GiB+512<<20), now)
-	if d.Target != 9*GiB || !strings.Contains(d.Reason, "keeps 4.0 GiB for itself") {
-		t.Errorf("room for 1.5 GiB more: %+v, want a GiB, as the host keeps 4 GiB", d)
+	if d.Target != 8*GiB+512<<20 || !strings.Contains(d.Reason, "keeps 4.0 GiB for itself, and 1.0 GiB beyond it") {
+		t.Errorf("room for 1.5 GiB more: %+v, want half a GiB, as the host keeps 4 GiB and the margin", d)
 	}
 	// What's plugged stands in for what's held when that's unknown.
 	x := host(5*GiB + 512<<20)
 	x.Resident = 0
-	if d := p.decide(&memState{Requested: 8*GiB + 512<<20}, x, now); d.Target != 9*GiB+512<<20 {
-		t.Errorf("held unknown: %+v, want 9.5 GiB", d)
+	if d := p.decide(&memState{Requested: 8 * GiB}, x, now); d.Target != 8*GiB+512<<20 {
+		t.Errorf("held unknown: %+v, want 8.5 GiB", d)
 	}
 	// A stall doesn't get past it.
 	x = host(3*GiB + 512<<20)
@@ -931,8 +934,9 @@ func settle(p memPolicy, st *memState, x *memSample, at time.Time, d time.Durati
 }
 
 // With the host below its reserve, the VM gives back within
-// memShrinkAfterHost what's beyond use and memHeadroomMin, rather than
-// keeping a busy agent's headroom for memShrinkAfter.
+// memShrinkAfterHost what the host lacks and memReserveMargin, rather than
+// keeping a busy agent's headroom for memShrinkAfter; not everything beyond
+// its use and memHeadroomMin, which it grew back seconds later.
 func TestMemPolicyGivesBackToTheHost(t *testing.T) {
 	p := memPolicy{Min: 4 * GiB, Cap: 24 * GiB}
 	start := time.Now()
@@ -949,8 +953,9 @@ func TestMemPolicyGivesBackToTheHost(t *testing.T) {
 			break
 		}
 	}
-	if !got.Shrink || got.Target != 9*GiB || at != memShrinkAfterHost {
-		t.Fatalf("host short: %+v after %s, want a shrink to 9 GiB after %s", got, at, memShrinkAfterHost)
+	// 13 held and 3.5 available, less the 4 it keeps and the margin: 11.5.
+	if !got.Shrink || got.Target != 11*GiB+GiB/2 || at != memShrinkAfterHost {
+		t.Fatalf("host short: %+v after %s, want a shrink to 11.5 GiB after %s", got, at, memShrinkAfterHost)
 	}
 	if !strings.Contains(got.Reason, "3.5 GiB available of the 4.0 GiB it keeps") {
 		t.Errorf("reason %q", got.Reason)

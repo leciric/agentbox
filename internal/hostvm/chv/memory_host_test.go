@@ -157,8 +157,8 @@ func TestRecordedBootBurstStopsAtTheHostsCeiling(t *testing.T) {
 	if v.minHostFree < reserve {
 		t.Errorf("the host fell to %s available, below the %s it keeps", gib(v.minHostFree), gib(reserve))
 	}
-	if v.total != 12*GiB {
-		t.Errorf("settled at %s, want the 12 GiB the host can spare (%v)", gib(v.total), v)
+	if v.total != 12*GiB-memReserveMargin {
+		t.Errorf("settled at %s, want the 12 GiB the host can spare less the margin (%v)", gib(v.total), v)
 	}
 	last := -memGrowEvery
 	for _, g := range v.grows {
@@ -194,15 +194,17 @@ func TestRecordedVMGivesBackWhatTheHostIsShortOf(t *testing.T) {
 		refaulting bool
 		shrinkTo   int64
 	}{
-		{"refaults holding trims off", true, 8 * GiB}, // 4.8 used, 1.2 of cache, 2 of headroom
-		{"trims", false, 0},                           // to what the host can spare
+		// Both to what the host can spare, less the margin: with trims held
+		// off it was to 4.8 used, 1.2 of cache and 2 of headroom, 8 GiB.
+		{"refaults holding trims off", true, 0},
+		{"trims", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newSimVM(memPolicy{Min: 4 * GiB, Cap: 14 * GiB}, 14*GiB, used, 9*GiB)
 			v.free = free
 			v.cacheRate = 50 << 20
 			if tc.shrinkTo == 0 {
-				tc.shrinkTo = spare
+				tc.shrinkTo = spare - memReserveMargin
 			}
 			if tc.refaulting {
 				v.st.floor = 7 * GiB
@@ -239,9 +241,9 @@ func TestRecordedVMGivesBackWhatTheHostIsShortOf(t *testing.T) {
 			if len(heldAt) != 0 {
 				t.Errorf("boots held at %v, with the host over its hard floor", heldAt)
 			}
-			// Grown back, if at all, by steps, to what the host can spare.
-			if v.total != spare {
-				t.Errorf("ended %v, want %s plugged", v, gib(spare))
+			// And there it stays: one resize, not a shrink and a climb back.
+			if v.total != spare-memReserveMargin || len(v.shrinks) != 1 || len(v.grows) != 0 {
+				t.Errorf("ended %v after shrinks %v and grows %v, want %s plugged after one shrink", v, v.shrinks, v.grows, gib(spare-memReserveMargin))
 			}
 		})
 	}
@@ -274,8 +276,8 @@ func TestDesktopGrowingShrinksTheVM(t *testing.T) {
 	if short > memShrinkAfterHost+memTick {
 		t.Errorf("the host was short until %s after the desktop grew", short)
 	}
-	if len(v.shrinks) == 0 || v.total != 9*GiB {
-		t.Errorf("shrinks %v, ended %v: want back down, then up to 9 GiB", v.shrinks, v)
+	if len(v.shrinks) == 0 || v.total != 9*GiB-memReserveMargin {
+		t.Errorf("shrinks %v, ended %v: want back down, then up to 8 GiB, the margin under what the host can spare", v.shrinks, v)
 	}
 }
 
@@ -324,8 +326,8 @@ func TestHostAtTheOldReserveLetsTheVMGrow(t *testing.T) {
 			t.Fatalf("at %s the host is short: %v", at, v)
 		}
 	})
-	if len(v.grows) == 0 || v.grows[0].at != 0 || v.total != spare {
-		t.Errorf("grows %v, ended %v: want grown from the first sample to the %s the host can spare", v.grows, v, gib(spare))
+	if len(v.grows) == 0 || v.grows[0].at != 0 || v.total != spare-memReserveMargin {
+		t.Errorf("grows %v, ended %v: want grown from the first sample to the margin under the %s the host can spare", v.grows, v, gib(spare))
 	}
 }
 
@@ -340,9 +342,10 @@ func TestIdleVMGivesBack(t *testing.T) {
 	v.cacheRate = 0
 	v.active = 2*GiB + 400<<20
 	v.run(t, 0, memIdleAfterAll-memTick, nil)
-	// 4 in use, the 2.4 GiB of active cache it keeps, 2 of headroom.
-	if v.total != 8*GiB+GiB/2 || v.reclaims > 0 {
-		t.Fatalf("idle for less than %s: %v, reclaims %d; want 8.5 GiB and none", memIdleAfterAll, v, v.reclaims)
+	// 4 in use, the 1 GiB cache allowance, 2 of headroom: its 2.4 GiB of
+	// active cache is no longer what it is sized for.
+	if v.total != 7*GiB || v.reclaims > 0 {
+		t.Fatalf("idle for less than %s: %v, reclaims %d; want 7 GiB and none", memIdleAfterAll, v, v.reclaims)
 	}
 	v.run(t, memIdleAfterAll-memTick, 3*memShrinkAfter, nil)
 	// The caches dropped: 4 in use and 2 of headroom for six idle agents,
@@ -442,7 +445,7 @@ func TestNov19VMGrowsIntoWhatTheHostCanSpare(t *testing.T) {
 	x.HostTotal, x.HostAvailable = host, 6*GiB+400<<20
 	st := memState{Requested: 10 * GiB}
 	got, targets := settle(p, &st, x, time.Now(), time.Minute)
-	spare := (10*GiB + 6*GiB + 400<<20 - keep) / memGranule * memGranule
+	spare := (10*GiB+6*GiB+400<<20-keep)/memGranule*memGranule - memReserveMargin
 	if got != spare {
 		t.Errorf("grew to %s (%v), want the %s the host can spare", gib(got), targets, gib(spare))
 	}
