@@ -22,7 +22,7 @@
 // lib/leadFirst.ts's, lib/projectOrder.ts's and lib/sidebarHidden.ts's.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListChecks, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, SquarePen, X } from 'lucide-react';
+import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListChecks, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react';
 import * as A from '../../../shared/api';
 import type * as T from '../../../shared/api';
@@ -59,6 +59,8 @@ import { setPanel, settingsOpen, toggleSettings, usePanel } from '../../lib/righ
 import { Logo } from '../Logo';
 import { describeDelete, dropLine, EditSection, moveKeys, NameSection, SectionHeader } from './SidebarSections';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { StopProjectDialog } from './StopProjectDialog';
+import { runningRefs } from '../../lib/projectStop';
 import { dotLabel, FeatureDot, useFeatureDot } from '../FeatureDot';
 import { ProjectIcon, ProjectIconDialog } from '../ProjectIcon';
 import { ReviewCount, useOpenWork } from './ReviewV2';
@@ -1101,6 +1103,8 @@ function ProjectLead({
   const now = useNow(60_000);
   const [iconOpen, setIconOpen] = useState(false);
   const [talk, setTalk] = useState(false);
+  const [stopOpen, setStopOpen] = useState(false);
+  const running = runningRefs(useQuery({ queryKey: ['agents'], queryFn: api.agents }).data ?? [], project.name);
   // Talk to another project, picked: the menu, closing, mustn't take the
   // focus back to the row, outside the picker opening under it, which closed
   // the picker as it opened (ProjectMenu's guard, for its ⋯). New section's
@@ -1294,6 +1298,9 @@ function ProjectLead({
         >
           {[
             ...main.flatMap(item),
+            <ContextMenuItem key="stop" icon={Square} disabled={running.length === 0} onSelect={() => setStopOpen(true)} data-v2-project-action="stop">
+              {t('v2.sidebar.stopProject')}
+            </ContextMenuItem>,
             <ContextMenuItem key="hide" icon={hidden ? Eye : EyeOff} onSelect={onHide} data-v2-project-action={hidden ? 'unhide' : 'hide'}>
               {t(hidden ? 'v2.sidebar.unhide' : 'v2.sidebar.hide')}
             </ContextMenuItem>,
@@ -1328,6 +1335,7 @@ function ProjectLead({
           ]}
         </ContextMenuContent>
       </ContextMenu>
+      <StopProjectDialog open={stopOpen} onOpenChange={setStopOpen} label={name} refs={running} />
       {/* Talk to another project's picker hangs under the row, from a point out
           of the flow: TalkToProject wraps its anchor in an inline-flex span,
           which here, in the row's block, would add a line under the preview. */}
