@@ -494,18 +494,9 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	// for "the tool's own default" (modelSettingFor), so it says nothing about
 	// what an agent will cost and has no place in a list to choose one from.
 	models := state.MergePinnedClaudeModelValues(slices.DeleteFunc(state.ChoiceValues(menu), func(v string) bool { return v == "default" }))
-	// OpenCode's models, when agents can run OpenCode at all. Same rule as the
-	// Claude Code menu above: these are ids OpenCode itself named, never a
-	// list AgentBox composed.
-	var openCodeModels []string
-	if ready, err := m.OpenCodeReady(ctx); err != nil {
+	openCodeReady, err := m.OpenCodeReady(ctx)
+	if err != nil {
 		return err
-	} else if ready {
-		menu, err := m.Store.Setting(ctx, state.SettingOpenCodeModelChoices)
-		if err != nil {
-			return err
-		}
-		openCodeModels = state.ChoiceValues(menu)
 	}
 	projectNotes, err := notes.Read(m.Paths.ProjectNotes(a.Project))
 	if err != nil {
@@ -587,7 +578,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		AgentDefaultWindow:   strings.ToLower(state.FormatContextWindow(defWindow)),
 		EnforceAgentDefaults: enforced,
 		ModelMenu:            models,
-		OpenCodeMenu:         openCodeModels,
+		OpenCodeReady:        openCodeReady,
 		CursorReady:          m.CursorReady(),
 		GeminiReady:          m.GeminiReady(),
 		CopilotReady:         m.CopilotReady(),
