@@ -24,6 +24,12 @@ func (c *Client) HomeTellLead(ctx context.Context, project, text string) (Projec
 	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/lead/messages", ChatMessageRequest{Text: text}, &out)
 }
 
+// HomeReplyLead answers what a project's lead asked the Home chat, in thread.
+func (c *Client) HomeReplyLead(ctx context.Context, thread, text string) (ProjectThread, error) {
+	var out ProjectThread
+	return out, c.do(ctx, http.MethodPost, "/v1/home/threads/"+url.PathEscape(thread)+"/replies", ChatMessageRequest{Text: text}, &out)
+}
+
 // HomeAddProject adds a project from a folder, or clones it from a URL first.
 func (c *Client) HomeAddProject(ctx context.Context, req HomeAddProjectRequest) (Project, error) {
 	var out Project

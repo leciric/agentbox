@@ -48,6 +48,7 @@ import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import type { View } from '../App';
 import { lifecycleActions } from '../lib/agentActions';
+import { onPool } from '../lib/placement';
 import { api, isProjectChat } from '../lib/api';
 import { openFanOut } from '../lib/groups';
 import { t as tNow, useT, type MessageKey } from '../lib/i18n';
@@ -163,7 +164,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
 
   // An agent's lifecycle, offered as its state allows when it's the one
   // you're on; asked for, any agent.
-  const states = here ? lifecycleActions(agentOf(here)?.state ?? '') : (['start', 'stop', 'pause', 'resume'] as const);
+  const states = here ? lifecycleActions(agentOf(here)?.state ?? '', onPool(agentOf(here))) : (['start', 'stop', 'pause', 'resume'] as const);
   const lifecycle = (
     [
       ['start', Play, 'palette.done.start'],
@@ -178,7 +179,9 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   // Android only where it can run: the agent you're on is in an Android
   // project (asked for, any agent may be).
   const hereProject = here ? projects.data?.find((p) => p.name === here.split('/')[0]) : undefined;
-  const android = !here || !!hereProject?.android;
+  // A pool's machine has neither Android nor snapshots.
+  const pooled = here ? onPool(agentOf(here)) : false;
+  const android = !pooled && (!here || !!hereProject?.android);
 
   const actions: PaletteAction[] = [
     // Making things.
@@ -227,7 +230,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     agent('agent-desktop', Monitor, (ref) => (select({ kind: 'agent', ref }), openPanelOn(ref, 'desktop', ref))),
     ...(android ? [agent('agent-android', Smartphone, agentTab('android'))] : []),
     agent('agent-media', Images, agentTab('media')),
-    agent('agent-snapshots', History, agentTab('snapshots')),
+    ...(pooled ? [] : [agent('agent-snapshots', History, agentTab('snapshots'))]),
     agent('agent-settings', SlidersHorizontal, agentTab('settings')),
     agent('agent-secrets', KeyRound, agentTab('secrets')),
 

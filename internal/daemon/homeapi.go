@@ -17,8 +17,8 @@ import (
 // user's own, at the same paths, so `agentbox mcp` reaches them with the
 // client's ordinary methods — but only the few its tools need: it reads
 // projects, their agents and their memory, keeps AgentBox-wide memory, makes
-// agents, asks a project's lead, adds projects, and changes the app's look
-// when the user asks it to. It can't change a project's settings, retire an
+// agents, asks a project's lead and answers what one asks it, adds projects,
+// and changes the app's look when the user asks it to. It can't change a project's settings, retire an
 // agent or reach the daemon itself. Each of the chat's sessions has its own
 // socket, and session is the one this is: what it asks a project's lead is
 // answered there (homeTellLead).
@@ -45,6 +45,7 @@ func (s *Server) homeRoutes(session string) http.Handler {
 		}
 	}
 	h("POST /v1/projects/{project}/lead/messages", s.homeTellLead)
+	h("POST /v1/home/threads/{thread}/replies", s.homeReplyLead)
 	h("POST /v1/agents", s.homeCreateAgent)
 	h("GET /v1/agents/{project}/{agent}/chat", s.leadAgentChat)
 	h("PUT /v1/agents/{project}/{agent}/goal", s.putGoal(s.leadAgent, false))
@@ -120,6 +121,21 @@ func (s *Server) homeTellLead(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.deliverProjectMessage(ctx, t, m, api.ProjectMessageSent)
 	return writeJSON(w, http.StatusAccepted, s.toAPIThread(ctx, state.HomeProject, t))
+}
+
+// homeReplyLead is the Home chat answering what a project's lead asked it
+// (askHome), once, from the session that was asked while it is open: the
+// answer wakes the lead's session that asked.
+func (s *Server) homeReplyLead(w http.ResponseWriter, r *http.Request) error {
+	var req api.ChatMessageRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	t, err := s.replyToProject(r.Context(), state.HomeProject, r.PathValue("thread"), api.ProjectReplyRequest{Message: req.Text})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, s.toAPIThread(r.Context(), state.HomeProject, t))
 }
 
 // homeAddProject adds a project for the Home chat: a folder on this machine,

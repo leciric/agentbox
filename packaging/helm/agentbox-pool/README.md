@@ -1,0 +1,62 @@
+# agentbox-pool
+
+A pool of machines for AgentBox agents, in a Kubernetes cluster: the hub that
+brokers them, its database, and a [KEDA](https://keda.sh) ScaledJob that starts
+one runner pod for each placement waiting in the hub's queue. A runner pod
+serves one agent, pushes its work and exits, and its node goes back to the
+autoscaler.
+
+| What | Where |
+|------|-------|
+| The hub, 1 replica (`Recreate`), `/healthz` probes, non-root, read-only root filesystem | `templates/hub.yaml` |
+| Postgres StatefulSet with a PVC, and its Secret holding the DSN (`database.mode: postgres`, the default) | `templates/postgres.yaml`, `database-secret.yaml` |
+| An external Postgres by DSN or Secret (`external`), or SQLite on a PVC (`sqlite`) | `templates/database-secret.yaml`, `sqlite-pvc.yaml` |
+| ScaledJob (metrics-api on the hub's pending count, `accurate`, at most 40), the runner pod, a ServiceAccount, a NetworkPolicy | `templates/runner.yaml` |
+
+Runner pods ask for 1 CPU and 2 GiB and have no limits, never get a Kubernetes
+token, run at most `runner.activeDeadlineSeconds`, and may reach the hub, DNS
+and the internet, nothing else. Every value is documented in
+[`values.yaml`](values.yaml).
+
+## Install
+
+KEDA 2.12 or newer must be in the cluster first (`helm install keda
+kedacore/keda -n keda --create-namespace`), and the images (`ghcr.io/<owner>/agentbox-hub`
+and `agentbox-runner`) pullable by it: public, or with `imagePullSecrets`.
+
+```bash
+helm install pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
+  -n agentbox-pool --create-namespace \
+  --set hub.url=https://pool.example.com \
+  --set hub.ingress.enabled=true --set hub.ingress.host=pool.example.com
+```
+
+That installs the hub and its database. The runner pieces appear once the chart
+is given the pool's **runner secret**, which the hub makes (the chart can't
+invent one: the hub has to know it), and shows once:
+
+```bash
+kubectl -n agentbox-pool exec deploy/pool-agentbox-pool-hub -- /agentbox-hub pool runner-secret aks-arm64
+kubectl -n agentbox-pool create secret generic agentbox-runner --from-literal=secret=abx_q_…
+helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
+  -n agentbox-pool --reset-then-reuse-values --set runnerSecret.existingSecret=agentbox-runner
+```
+
+Each user's pool token, for `agentbox pool connect`, comes from the same place:
+`… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
+owner) does both too.
+
+## Notes
+
+- **Uninstalling keeps data**: the Postgres PVC (a StatefulSet's claims always
+  survive), the SQLite PVC and the Postgres password Secret. Delete them by hand
+  to start over.
+- **Postgres password and GitOps**: left empty, the password is made once and
+  read back from the cluster on upgrades with `lookup`. A tool that renders the
+  chart without a cluster (Argo CD, `helm template | kubectl apply`) cannot, and
+  would change it on every sync: set `database.postgres.password`.
+- **The versions**: a release's or nightly's chart has its version as `version`
+  and `appVersion`, and the images' tags default to `appVersion`. A checkout's
+  `0.0.0-dev` has no images: set `hub.image.tag` and `runner.image.tag`.
+- **Checks**: `scripts/helm-check.sh` (CI's) lints and renders the chart with
+  each file in `ci/`, and holds it to the promises above.

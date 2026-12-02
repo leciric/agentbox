@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/cursor"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
-	"agentbox/internal/incus"
 	"agentbox/internal/opencode"
 	"agentbox/internal/shim"
 	"agentbox/internal/state"
@@ -202,24 +202,26 @@ func (m *Manager) ChatCommand(ctx context.Context, a state.Agent, status func(de
 	if err != nil {
 		return nil, err
 	}
-	return m.Incus.Command(ctx, "exec", a.Instance, "-T", "--", "runuser", "-l", m.User.Name, "-c", script), nil
+	args := m.Runtime.UserArgs(a.Instance, m.User.Name, script, false)
+	return exec.CommandContext(ctx, args[0], args[1:]...), nil
 }
 
-// ChatStart starts what ChatCommand would run, through Incus' API rather than
-// the incus command (incus.Proc says why: the command's exec stream dies the
-// first time a loaded host holds up one of its pongs for a second). Its
-// stderr goes to stderr. It returns a nil Proc and no error when operations
-// run the incus command (Incus.Bin, the tests' fake), for the caller to use
+// ChatStart starts what ChatCommand would run, as the runtime's UserStart
+// streams it: on Incus, through its API rather than the incus command
+// (incus.Proc says why: the command's exec stream dies the first time a
+// loaded host holds up one of its pongs for a second). Its stderr goes to
+// stderr. It returns a nil Proc and no error when Incus' operations run the
+// incus command (Incus.Bin, the tests' fake), for the caller to use
 // ChatCommand.
-func (m *Manager) ChatStart(ctx context.Context, a state.Agent, status func(detail string), stderr io.Writer) (*incus.Proc, error) {
-	if m.Incus.Bin != "" {
+func (m *Manager) ChatStart(ctx context.Context, a state.Agent, status func(detail string), stderr io.Writer) (*agentrt.Proc, error) {
+	if inc, ok := agentrt.IncusOf(m.Runtime); ok && inc.Bin != "" && !agentrt.IsRemote(m.Runtime, a.Instance) {
 		return nil, nil
 	}
 	script, err := m.chatScript(ctx, a, status)
 	if err != nil {
 		return nil, err
 	}
-	return m.Incus.UserStart(a.Instance, m.User.Name, script, stderr)
+	return m.Runtime.UserStart(a.Instance, m.User.Name, script, stderr)
 }
 
 // chatScript is the shell command, run in a login shell of the agent's user,
@@ -289,7 +291,7 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 	if adapter.Script != nil {
 		// Written every time, so the adapter is always this daemon's own.
 		path := "/home/" + m.User.Name + "/" + adapter.ScriptPath
-		if err := m.Incus.WriteFile(ctx, a.Instance, path, adapter.Script, m.User.UID, m.User.GID, 0o644); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, path, adapter.Script, m.User.UID, m.User.GID, 0o644); err != nil {
 			return "", fmt.Errorf("writing the %s adapter into %s: %w", adapter.Tool, a.Ref(), err)
 		}
 		args = append([]string{path}, args...)
@@ -328,14 +330,14 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 // "mise use -g" for a command it runs by name) when its machine lacks it,
 // saying so with what.
 func (m *Manager) ensureMise(ctx context.Context, a state.Agent, spec, install, what string, status func(detail string)) error {
-	if m.Incus.UserExec(ctx, a.Instance, m.User.Name, "mise where "+shellQuote(spec), nil, io.Discard, io.Discard) == nil {
+	if m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "mise where "+shellQuote(spec), nil, io.Discard, io.Discard) == nil {
 		return nil
 	}
 	status("Installing " + what + " in this agent")
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, "MISE_YES=1 "+install+" "+shellQuote(spec), nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "MISE_YES=1 "+install+" "+shellQuote(spec), nil, &out, &out); err != nil {
 		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 		return fmt.Errorf("installing %s in %s: %w: %s", spec, a.Ref(), err, strings.Join(lines[max(len(lines)-3, 0):], " "))
 	}
@@ -379,7 +381,7 @@ func (m *Manager) SetInterface(ctx context.Context, a state.Agent, iface string)
 	if iface != state.InterfaceCLI {
 		return a, nil
 	}
-	if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+	if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 		return a, nil // the session starts with the agent
 	}
 	m.prepareToolWindow(ctx, a)
@@ -390,7 +392,7 @@ func (m *Manager) SetInterface(ctx context.Context, a state.Agent, iface string)
 	script := fmt.Sprintf("tmux has-session -t %[1]s 2>/dev/null || exit 0\ntmux list-windows -t %[1]s -F '#W' | grep -qx %[2]s && exit 0\n",
 		session, shellQuote(a.AI)) + window
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
 		return a, fmt.Errorf("starting %s in the terminal: %w: %s", adapter.Tool, err, strings.TrimSpace(out.String()))
 	}
 	return a, nil

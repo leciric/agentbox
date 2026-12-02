@@ -342,14 +342,14 @@ func (m *Manager) importOpenCodeAccounts(ctx context.Context, a state.Agent, ver
 		}
 		command := strings.Join(append([]string{opencode.Command2}, quoted...), " ")
 		var out bytes.Buffer
-		if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, command, stdin, &out, &out); err != nil {
+		if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, command, stdin, &out, &out); err != nil {
 			return fmt.Errorf("%s: %w: %s", command, err, tail(out.String()))
 		}
 		return nil
 	}
 	read := func() ([]byte, error) { return m.readAgentFile(ctx, a, marker), nil }
 	write := func(b []byte) error {
-		return m.Incus.WriteFile(ctx, a.Instance, marker, b, m.User.UID, m.User.GID, 0o600)
+		return m.Runtime.WriteFile(ctx, a.Instance, marker, b, m.User.UID, m.User.GID, 0o600)
 	}
 	if err := syncOpenCodeImport(ctx, read, write, run, export, used); err != nil {
 		return fmt.Errorf("giving %s its OpenCode login: %w", a.Ref(), err)
@@ -374,7 +374,7 @@ func (m *Manager) ensureOpenCode2InAgent(ctx context.Context, a state.Agent) err
 	// reaches agents that already have an older one.
 	have := fmt.Sprintf("command -v %[1]s >/dev/null && grep -Fq %[2]s ~/.local/share/opencode2/node_modules/%[3]s/package.json",
 		opencode.Command2, shellQuote(`"version": "`+image.OpenCode2Version+`"`), pkg)
-	if m.Incus.UserExec(ctx, a.Instance, m.User.Name, have, nil, io.Discard, io.Discard) == nil {
+	if m.Runtime.UserExec(ctx, a.Instance, m.User.Name, have, nil, io.Discard, io.Discard) == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
@@ -386,7 +386,7 @@ func (m *Manager) ensureOpenCode2InAgent(ctx context.Context, a state.Agent) err
 		spec, pkg, shellQuote(`"version": "`+image.OpenCode2Version+`"`))
 	script := "mkdir -p ~/.local/bin ~/.local/share/opencode2 && flock ~/.local/share/opencode2.lock sh -c " + shellQuote(install)
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
 		if reason := npmNetworkError(out.String()); reason != "" || ctx.Err() != nil {
 			return fmt.Errorf("%s has no OpenCode 2 yet, and installing it needs the network, which its machine can't reach (%s): connect it and start it again, or switch back to OpenCode 1", a.Ref(), cmpOr(reason, "timed out"))
 		}
@@ -605,7 +605,7 @@ func (m *Manager) SetAccount(ctx context.Context, a state.Agent, want Logins) (s
 		return a, err
 	}
 	a.CodexAccount, a.OpenCodeAccounts, a.CursorAccount, a.GeminiAccount, a.CopilotAccount = logins.Codex, logins.OpenCode, logins.Cursor, logins.Gemini, logins.Copilot
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return a, err
 	}
@@ -618,7 +618,7 @@ func (m *Manager) SetAccount(ctx context.Context, a state.Agent, want Logins) (s
 	}
 	home := "/home/" + m.User.Name
 	for rel, b := range loginFiles(a.AI, auth) {
-		if err := m.Incus.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
 			return a, err
 		}
 	}

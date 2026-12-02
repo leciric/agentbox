@@ -25,7 +25,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 
 use super::AppView;
-use super::agent_status::{Action, lifecycle_actions};
+use super::agent_status::{Action, lifecycle_actions_of};
 use super::controls::Choice;
 use crate::{theme, toasts};
 
@@ -520,7 +520,9 @@ impl AppView {
         let here = self.current_agent();
         let here_agent = here.as_ref().and_then(|r| self.agent_by_ref(r));
         let states: Vec<Action> = match here_agent {
-            Some(a) => lifecycle_actions(&a.state),
+            Some(a) => {
+                lifecycle_actions_of(&a.state, super::settings::pool_of(&a.placement).is_some())
+            }
             None => vec![Action::Start, Action::Stop, Action::Pause, Action::Resume],
         };
         let android = here.is_none()

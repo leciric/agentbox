@@ -20,9 +20,11 @@ mod memory;
 mod notify;
 pub(super) mod panel;
 mod phone;
+mod pools;
 mod project;
 mod sent;
 mod setup;
+pub(super) use pools::{placement_choices, placement_value, pool_of};
 mod share;
 mod skills;
 mod tokens;
@@ -78,6 +80,9 @@ const MORE_FIELDS: &[(&str, &str, bool)] = &[
     ),
     ("transfer-import-pass", "transfer.passphrase.label", true),
     ("tunnel-hostname", "chat.example.com", false),
+    (pools::NAME, "team", false),
+    (pools::HUB, "https://hub.example.com", false),
+    (pools::TOKEN, "abx_k_…", true),
     ("share-name", "peers.namePlaceholder", false),
     ("share-slots", "0", false),
     ("share-link", "peers.linkPlaceholder", false),
@@ -118,6 +123,9 @@ pub struct SettingsPage {
     phone: phone::Phone,
     /// Settings → Share's paired AgentBoxes (share.rs).
     share: share::Share,
+    /// Settings → Agents → Pools, which a project's and the new agent
+    /// dialog's placement offer too (pools.rs).
+    pub(super) pools: pools::Pools,
     apps: apps::Apps,
     project: project::ProjectPage,
     /// skill_draft is the SKILL.md being written or edited.
@@ -225,6 +233,7 @@ impl SettingsPage {
             transfer: Default::default(),
             phone: Default::default(),
             share: Default::default(),
+            pools: Default::default(),
             apps: Default::default(),
             project: Default::default(),
             skill_draft: cx.new(|cx| gpui_component::input::TextareaState::new(window, cx)),
@@ -899,7 +908,14 @@ impl AppView {
             section("experimental", None, experimental),
             section("accounts", ai, self.accounts_groups()),
             section("models", ai, self.models_groups()),
-            section("agents", ai, self.agents_groups()),
+            section(
+                "agents",
+                ai,
+                self.agents_groups()
+                    .into_iter()
+                    .chain(self.pools_groups())
+                    .collect(),
+            ),
             section("skills", ai, self.skills_groups()),
             section("connectors", ai, self.connectors_groups()),
             section("memory", ai, self.memory_groups()),
@@ -1863,6 +1879,7 @@ impl AppView {
             self.load_accounts(window, cx);
             self.load_project(name.to_string(), window, cx);
             self.load_tokens(name.to_string(), cx);
+            self.load_pools(cx);
             return;
         }
         match id {
@@ -1877,6 +1894,7 @@ impl AppView {
                 self.load_share(cx);
             }
             "apps" => self.load_apps(cx),
+            "agents" => self.load_pools(cx),
             _ => {}
         }
     }
@@ -1890,6 +1908,7 @@ impl AppView {
             "tunnel-hostname" | "tunnel-token" => self.save_tunnel(cx),
             "share-name" | "share-slots" => self.share_commit(name, cx),
             "share-link" => self.join_share(window, cx),
+            pools::NAME | pools::HUB | pools::TOKEN => self.connect_pool(window, cx),
             apps::NAME => self.apps_pair(cx),
             "project-name" | "project-prefix" | "secret-name" | "secret-value" => {
                 if let Some(p) = self.open_project_name() {
@@ -1911,6 +1930,7 @@ impl AppView {
             .or_else(|| self.transfer_entry(e, cx))
             .or_else(|| self.phone_entry(e, cx))
             .or_else(|| self.share_entry(e, cx))
+            .or_else(|| self.pools_entry(e, cx))
             .or_else(|| self.apps_entry(e, cx))
             .or_else(|| self.project_entry(e, cx))
         {

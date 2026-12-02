@@ -154,6 +154,10 @@ type Project struct {
 	// no pull requests or CI, and an agent's branch lands with
 	// MergeAgentRequest instead. AgentPRs means nothing until it has one.
 	NoRemote bool `json:"noRemote"`
+	// GitHubRepo is the owner/name of its origin on GitHub; absent when its
+	// origin isn't on GitHub. A pool's agents clone it from there, so only a
+	// project that has one can place agents on a pool.
+	GitHubRepo string `json:"githubRepo,omitempty"`
 	// PRWatch is whether the daemon watches this project's agents' pull
 	// requests: "" to follow Settings.PRWatch, "on" or "off" to override it.
 	PRWatch string `json:"prWatch"`
@@ -183,6 +187,9 @@ type Project struct {
 	// pull request and media, and what it finds goes back to the agent once
 	// (AgentReview). On by default.
 	ReviewFinishes bool `json:"reviewFinishes"`
+	// Placement is where the project's new agents run: "pool:<name>" for a
+	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	Placement string `json:"placement,omitempty"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool      `json:"prWatching"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -457,6 +464,10 @@ type UpdateProjectRequest struct {
 	// ReviewFinishes turns on or off reviewing an agent's work before the
 	// project's chat hears it finished.
 	ReviewFinishes *bool `json:"reviewFinishes,omitempty"`
+	// Placement sets where the project's new agents run: "local" or "" for
+	// this machine, or "pool:<name>". A pool needs the project's origin to be
+	// on GitHub, and the pool to be connected.
+	Placement *string `json:"placement,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -1096,6 +1107,9 @@ type Agent struct {
 	BaseCommit string `json:"baseCommit"`
 	Worktree   string `json:"worktree"`
 	Source     string `json:"source"`
+	// Placement is where the agent's machine runs: absent for this machine, or
+	// "pool:<name>".
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount is the Claude Code account whose token the agent holds.
 	ClaudeAccount string `json:"claudeAccount"`
 	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
@@ -1150,6 +1164,13 @@ type Agent struct {
 	// its worktree and branch are there, and its machine is made as soon as
 	// the image is ready.
 	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is set while a pool agent's machine waits for a runner in its
+	// pool's queue, being made or started again; absent once a runner took
+	// it, and for an agent on this machine.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// CreateJob is the job making the agent, while one is: cancelling it
+	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
+	CreateJob string `json:"createJob,omitempty"`
 	// Memory is what the daemon holds of the agent: its machine waiting to
 	// boot. Absent when it holds nothing.
 	Memory *MemoryHold `json:"memory,omitempty"`
@@ -1282,6 +1303,9 @@ type CreateAgentRequest struct {
 	// StartAt, when set, is the commit or ref the agent's branch starts at
 	// instead of From's tip; From stays the branch it is based on.
 	StartAt string `json:"startAt,omitempty"`
+	// Placement is where the machine runs: "local", "pool:<name>", or empty
+	// for the project's.
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount overrides the project's Claude Code account for this agent.
 	ClaudeAccount string `json:"claudeAccount,omitempty"`
 	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
@@ -3373,6 +3397,8 @@ type AgentChange struct {
 	Memory *MemoryHold `json:"memory,omitempty"`
 	// WaitingForImage is Agent.WaitingForImage.
 	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is Agent.PoolQueue.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
@@ -4543,6 +4569,30 @@ type MCPPairingSecret struct {
 	Code          string     `json:"code,omitempty"`
 	CodeExpiresAt time.Time  `json:"codeExpiresAt,omitzero,omitempty"`
 	Token         string     `json:"token,omitempty"`
+}
+
+// Pool is a pool of machines, on a Kubernetes cluster reached through a hub,
+// that agents can run on (GET /v1/pools). It never carries the pool's token.
+type Pool struct {
+	Name string `json:"name"`
+	Hub  string `json:"hub"`
+}
+
+// PoolQueue is where a pool agent's machine is in its pool's queue
+// (Agent.PoolQueue).
+type PoolQueue struct {
+	// Position is its place in line, 1 being next; 0 when the hub didn't say.
+	Position int `json:"position,omitempty"`
+	// Waiting is set once it has been queued long enough that the pool is
+	// waiting for a machine, such as a node the cluster adds.
+	Waiting bool `json:"waiting,omitempty"`
+}
+
+// PoolConnectRequest is PUT /v1/pools/{name}: connects (or reconnects) a pool
+// with the pool token its admin gave out (abx_k_…).
+type PoolConnectRequest struct {
+	Hub   string `json:"hub"`
+	Token string `json:"token"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.

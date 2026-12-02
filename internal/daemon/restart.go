@@ -383,7 +383,7 @@ func (s *Server) continueAgent(ctx context.Context, it resumeItem) bool {
 		return false // it waits for you
 	}
 	unlock := s.wakes.lock(a.Ref())
-	inst, err := s.cfg.Incus.Instance(ctx, a.Instance)
+	inst, err := s.runtime().Instance(ctx, a.Instance)
 	if err != nil {
 		unlock()
 		s.notResumed(ctx, rt, fmt.Sprintf("its machine couldn't be found (%v)", err))

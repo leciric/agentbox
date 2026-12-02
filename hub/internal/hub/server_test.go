@@ -33,6 +33,12 @@ func newTestHub(t *testing.T) *testHub {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newTestHubWith(t, store)
+}
+
+// newTestHubWith serves a hub with store, which it closes when the test ends.
+func newTestHubWith(t *testing.T, store Store) *testHub {
+	t.Helper()
 	s := &Server{Store: store}
 	h := &testHub{t: t, server: s, http: httptest.NewServer(s.Handler()), store: store}
 	t.Cleanup(func() {

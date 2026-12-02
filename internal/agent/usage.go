@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
 )
@@ -114,7 +116,7 @@ func (m *Manager) sampleUsage(ctx context.Context) (*UsageSample, error) {
 			smp.io[a.Instance] = io
 		}
 	}
-	if smp.Instances, err = m.Incus.Instances(ctx); err != nil {
+	if smp.Instances, err = m.Runtime.Instances(ctx); err != nil {
 		return nil, err
 	}
 	smp.at = time.Now()
@@ -139,7 +141,8 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 	if host.MemTotal, host.MemUsed, err = hostMemory(); err != nil {
 		return HostUsage{}, nil, err
 	}
-	if host.PoolUsed, host.PoolTotal, err = m.Incus.PoolSpace(ctx, "default"); err != nil {
+	// A runtime with no storage pool of its own has none to show.
+	if host.PoolUsed, host.PoolTotal, err = m.storage().PoolSpace(ctx, "default"); err != nil && !errors.Is(err, agentrt.ErrUnsupported) {
 		return HostUsage{}, nil, err
 	}
 

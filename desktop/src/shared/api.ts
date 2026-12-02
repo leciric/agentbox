@@ -34,6 +34,7 @@ export interface Project {
   iosForwardPorts: number[];
   agentPRs: boolean;
   noRemote: boolean;
+  githubRepo?: string;
   prWatch: string;
   syncBase: boolean;
   settleHours: number;
@@ -41,6 +42,7 @@ export interface Project {
   pickUpIssues: boolean;
   pullRequests: boolean;
   reviewFinishes: boolean;
+  placement?: string;
   prWatching: boolean;
   createdAt: string;
   iconVersion: number;
@@ -158,6 +160,7 @@ export interface UpdateProjectRequest {
   pickUpIssues?: boolean;
   pullRequests?: boolean;
   reviewFinishes?: boolean;
+  placement?: string;
 }
 
 export interface Section {
@@ -396,6 +399,7 @@ export interface Agent {
   baseCommit: string;
   worktree: string;
   source: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -414,6 +418,8 @@ export interface Agent {
   changesRequested?: string;
   state: string;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
+  createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
   hold?: string;
@@ -533,6 +539,7 @@ export interface CreateAgentRequest {
   contextWindow?: string;
   from?: string;
   startAt?: string;
+  placement?: string;
   claudeAccount?: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -1141,6 +1148,7 @@ export interface AgentChange {
   removed?: boolean;
   memory?: MemoryHold;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
   reclaimed?: string;
   hold?: string;
 }
@@ -2433,6 +2441,7 @@ export interface FleetAgent {
   baseCommit: string;
   worktree: string;
   source: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -2451,6 +2460,8 @@ export interface FleetAgent {
   changesRequested?: string;
   state: string;
   waitingForImage?: boolean;
+  poolQueue?: PoolQueue;
+  createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
   hold?: string;
@@ -2872,6 +2883,21 @@ export interface HubCreateEnvironmentRequest {
 export interface HubEnvironmentToken {
   environment: HubEnvironment;
   token: string;
+}
+
+export interface Pool {
+  name: string;
+  hub: string;
+}
+
+export interface PoolConnectRequest {
+  hub: string;
+  token: string;
+}
+
+export interface PoolQueue {
+  position?: number;
+  waiting?: boolean;
 }
 
 export interface RemoteStatus {

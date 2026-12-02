@@ -1272,10 +1272,17 @@ export function leadChat(): T.ChatThread {
 // homeAskChats is the Home chat asking this project's lead something with
 // tell_lead, and the lead's answer, as each chat shows them: the question and
 // its answer are cards on both sides (a thread from T.HomeProject).
-export function homeAskChats(): { lead: T.ChatItem[]; home: T.ChatItem[] } {
+// With byLead, it is the other way round: the lead asks the Home chat to run
+// something on the user's computer (message_project send to home), and the
+// Home chat answers.
+export function homeAskChats(byLead = false): { lead: T.ChatItem[]; home: T.ChatItem[] } {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
-  const question = 'Is the fix for the login 500s deployed yet? The user wants to tell the support team.';
-  const answer = 'Not yet: agent-12’s PR #81 is green and waiting for review. Once merged it deploys in about 10 minutes.';
+  const question = byLead
+    ? 'Can you run `adb devices` on the user’s computer? agent-12 needs to know whether the phone is attached before it installs the build.'
+    : 'Is the fix for the login 500s deployed yet? The user wants to tell the support team.';
+  const answer = byLead
+    ? 'Ran `adb devices` (you approved it): one device, `R58M12345  device`, a Galaxy S23 over USB. No emulator running.'
+    : 'Not yet: agent-12’s PR #81 is green and waiting for review. Once merged it deploys in about 10 minutes.';
   const card = (id: string, project: string, direction: string, kind: string, hop: number, text: string, ago: number): T.ChatItem => ({
     id,
     turn: id,
@@ -1285,9 +1292,11 @@ export function homeAskChats(): { lead: T.ChatItem[]; home: T.ChatItem[] } {
     createdAt: at(ago),
     updatedAt: at(ago),
   });
+  const [ask, hear] = byLead ? (['out', 'in'] as const) : (['in', 'out'] as const);
+  const [homeAsk, homeHear] = byLead ? (['in', 'out'] as const) : (['out', 'in'] as const);
   return {
-    lead: [card('hq1', '_home', 'in', 'sent', 0, question, 60_000), card('hq2', '_home', 'out', 'reply', 1, answer, 30_000)],
-    home: [card('hh1', PROJECT, 'out', 'sent', 0, question, 60_000), card('hh2', PROJECT, 'in', 'reply', 1, answer, 30_000)],
+    lead: [card('hq1', '_home', ask, 'sent', 0, question, 60_000), card('hq2', '_home', hear, 'reply', 1, answer, 30_000)],
+    home: [card('hh1', PROJECT, homeAsk, 'sent', 0, question, 60_000), card('hh2', PROJECT, homeHear, 'reply', 1, answer, 30_000)],
   };
 }
 

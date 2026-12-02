@@ -6,12 +6,15 @@ import type * as T from '../../shared/api';
 
 export type LifecycleAction = 'pause' | 'resume' | 'start' | 'stop';
 
-export function lifecycleActions(state: string): LifecycleAction[] {
+// pooled is an agent whose machine is a pool's pod, which can't be paused:
+// a pod is there or it isn't. One starting, waiting for a runner, can be
+// stopped, which takes it out of the pool's queue.
+export function lifecycleActions(state: string, pooled = false): LifecycleAction[] {
   const actions: LifecycleAction[] = [];
-  if (state === 'running') actions.push('pause');
+  if (state === 'running' && !pooled) actions.push('pause');
   if (state === 'paused') actions.push('resume');
   if (state === 'stopped') actions.push('start');
-  if (state === 'running' || state === 'paused') actions.push('stop');
+  if (state === 'running' || state === 'paused' || state === 'starting') actions.push('stop');
   return actions;
 }
 

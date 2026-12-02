@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/state"
 )
@@ -43,6 +44,10 @@ func (m *Manager) Snapshot(ctx context.Context, a state.Agent, name string, cons
 }
 
 func (m *Manager) takeSnapshot(ctx context.Context, a state.Agent, name string, consistent bool) (Snapshot, error) {
+	// Checked first: a machine that can't be snapshotted isn't paused for it.
+	if !m.hasSnapshots() {
+		return Snapshot{}, agentrt.Unsupported("snapshots")
+	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return Snapshot{}, err
@@ -51,7 +56,7 @@ func (m *Manager) takeSnapshot(ctx context.Context, a state.Agent, name string, 
 	if _, err := repo.ResolveRef(ref); err == nil {
 		return Snapshot{}, fmt.Errorf("%s already has a snapshot named %q", a.Ref(), name)
 	}
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -68,17 +73,17 @@ func (m *Manager) takeSnapshot(ctx context.Context, a state.Agent, name string, 
 	}
 	if consistent && running {
 		// Freeze the machine, then record the worktree again, so both halves match exactly.
-		if err := m.Incus.Pause(ctx, a.Instance); err != nil {
+		if err := m.Runtime.Pause(ctx, a.Instance); err != nil {
 			_ = repo.DeleteRef(ref)
 			return Snapshot{}, err
 		}
-		defer func() { _ = m.Incus.Resume(context.WithoutCancel(ctx), a.Instance) }()
+		defer func() { _ = m.Runtime.Resume(context.WithoutCancel(ctx), a.Instance) }()
 		if commit, err = gitrepo.SnapshotWorktree(a.Worktree, ref, message); err != nil {
 			_ = repo.DeleteRef(ref)
 			return Snapshot{}, fmt.Errorf("snapshotting the worktree: %w", err)
 		}
 	}
-	if err := m.Incus.CreateSnapshot(ctx, a.Instance, name); err != nil {
+	if err := m.snapshots().CreateSnapshot(ctx, a.Instance, name); err != nil {
 		_ = repo.DeleteRef(ref)
 		return Snapshot{}, err
 	}
@@ -86,13 +91,17 @@ func (m *Manager) takeSnapshot(ctx context.Context, a state.Agent, name string, 
 	return Snapshot{Name: name, CreatedAt: time.Now(), Head: head}, nil
 }
 
-// Snapshots lists the agent's snapshots, oldest first.
+// Snapshots lists the agent's snapshots, oldest first: none when its machine
+// can't take any.
 func (m *Manager) Snapshots(ctx context.Context, a state.Agent) ([]Snapshot, error) {
+	if !m.hasSnapshots() {
+		return nil, nil
+	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return nil, err
 	}
-	machine, err := m.Incus.Snapshots(ctx, a.Instance)
+	machine, err := m.snapshots().Snapshots(ctx, a.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +121,9 @@ func (m *Manager) Snapshots(ctx context.Context, a state.Agent) ([]Snapshot, err
 // state it had before is kept on refs/agentbox/pre-restore/<agent>/<time>, so
 // commits made after the snapshot aren't lost.
 func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error {
+	if !m.hasSnapshots() {
+		return agentrt.Unsupported("snapshots")
+	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return err
@@ -120,12 +132,12 @@ func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error
 	if err != nil {
 		return fmt.Errorf("%s has no snapshot %q", a.Ref(), name)
 	}
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
 	if inst.Status == "Frozen" {
-		if err := m.Incus.Resume(ctx, a.Instance); err != nil {
+		if err := m.Runtime.Resume(ctx, a.Instance); err != nil {
 			return err
 		}
 		inst.Status = "Running"
@@ -139,14 +151,14 @@ func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error
 		return fmt.Errorf("saving the current worktree: %w", err)
 	}
 	m.logf("Restoring the machine to %s (the current worktree is saved on %s)", name, backup)
-	if err := m.Incus.RestoreSnapshot(ctx, a.Instance, name); err != nil {
+	if err := m.snapshots().RestoreSnapshot(ctx, a.Instance, name); err != nil {
 		return err
 	}
 	m.logf("Restoring the worktree and branch")
 	if err := gitrepo.RestoreWorktree(a.Worktree, commit); err != nil {
 		return err
 	}
-	if inst, err = m.Incus.Instance(ctx, a.Instance); err != nil {
+	if inst, err = m.Runtime.Instance(ctx, a.Instance); err != nil {
 		return err
 	}
 	if inst.Status != "Running" {
@@ -162,13 +174,13 @@ func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error
 		m.nodeModulesSources(ctx, a)
 		m.buildOutputSources(ctx, a)
 		ClearStaleCgroups(a.Instance)
-		err := m.Incus.Start(ctx, a.Instance)
+		err := m.Runtime.Start(ctx, a.Instance)
 		release()
 		if err != nil {
 			return err
 		}
 	}
-	if _, err := m.Incus.WaitReady(ctx, a.Instance, readyTimeout); err != nil {
+	if _, err := m.Runtime.WaitReady(ctx, a.Instance, readyTimeout); err != nil {
 		return err
 	}
 	// A snapshot taken before /t was capped brings back its uncapped fstab.
@@ -194,7 +206,7 @@ func (m *Manager) DeleteSnapshot(ctx context.Context, a state.Agent, name string
 	if _, err := repo.ResolveRef(ref); err != nil {
 		return fmt.Errorf("%s has no snapshot %q", a.Ref(), name)
 	}
-	if err := m.Incus.DeleteSnapshot(ctx, a.Instance, name); err != nil && !strings.Contains(err.Error(), "not found") {
+	if err := m.snapshots().DeleteSnapshot(ctx, a.Instance, name); err != nil && !strings.Contains(err.Error(), "not found") {
 		return err
 	}
 	return repo.DeleteRef(ref)
