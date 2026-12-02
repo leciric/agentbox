@@ -1,0 +1,668 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/hashicorp/yamux"
+
+	"agentbox/hubapi"
+)
+
+// The agent pool (hubapi/pool.go). A daemon queues a placement with a pool
+// token; a runner pod claims it with the pool's runner secret and opens a
+// tunnel with the one-time runner token the claim answered; the hub passes
+// the daemon's requests through to it. KEDA reads PathPoolPending and starts
+// the pods: the hub never calls Kubernetes. The queue is in the database;
+// the runners' tunnels are in this process, as environments' are.
+
+const (
+	// maxClaimWait is how long a claim is held open at most.
+	maxClaimWait = 30 * time.Second
+	// claimRecheck is how often a claim held open looks at the database
+	// again, for what this process wasn't told of: placements another
+	// process queued, or upkeep queued again.
+	claimRecheck = 5 * time.Second
+	// claimLease is how long a runner has from its claim to its tunnel. One
+	// that hasn't connected by then is taken to be gone (its pod died, or
+	// never got the answer), and its placement goes back to its place in the
+	// queue, where KEDA sees it again and starts another pod; after
+	// maxClaimAttempts runners, it fails instead.
+	claimLease       = 5 * time.Minute
+	maxClaimAttempts = 3
+	// endedShown is how long the admin's queue still shows an ended
+	// placement, and endedKept how long the hub keeps it at all: a retry
+	// with its idempotency key answers it until then.
+	endedShown = 24 * time.Hour
+	endedKept  = 30 * 24 * time.Hour
+	// poolUpkeepEvery is how often, at most, upkeep runs. It runs when
+	// the pool is asked about (KEDA reads the pending count every 30
+	// seconds by default), so an idle hub does nothing.
+	poolUpkeepEvery = 15 * time.Second
+	// touchPoolTokenEvery is how often, at most, a token's use is recorded.
+	touchPoolTokenEvery = 5 * time.Minute
+)
+
+// poolRunner is a runner whose tunnel is up.
+type poolRunner struct {
+	session *yamux.Session
+	proxy   *httputil.ReverseProxy
+}
+
+func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+	h(http.MethodPost+" "+hubapi.PathPoolPlacements, s.createPlacement)
+	h(http.MethodGet+" "+hubapi.PathPoolPlacements+"/{id}", s.getPlacement)
+	h(http.MethodDelete+" "+hubapi.PathPoolPlacements+"/{id}", s.deletePlacement)
+	h(hubapi.PoolRunnerAPI("{id}")+"/{path...}", s.runnerProxy)
+	h(http.MethodPost+" "+hubapi.PathPoolClaim, s.claim)
+	h(http.MethodGet+" "+hubapi.PathPoolPending, s.pending)
+	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
+
+	h(http.MethodGet+" "+hubapi.PathPoolTokens, s.listPoolTokens)
+	h(http.MethodPost+" "+hubapi.PathPoolTokens, s.createPoolToken)
+	h(http.MethodDelete+" "+hubapi.PathPoolTokens+"/{id}", s.deletePoolToken)
+	h(http.MethodGet+" "+hubapi.PathPoolQueue, s.poolQueue)
+	h(http.MethodDelete+" "+hubapi.PathPoolQueue+"/{id}", s.adminEndPlacement)
+}
+
+// poolCredential is the pool token (hubapi.PoolTokenUser) or runner secret
+// (hubapi.PoolTokenRunner) the request carries.
+func (s *Server) poolCredential(r *http.Request, kind string) (PoolToken, error) {
+	prefix, what := hubapi.PoolTokenPrefix, "a pool token"
+	if kind == hubapi.PoolTokenRunner {
+		prefix, what = hubapi.RunnerSecretPrefix, "the pool's runner secret"
+	}
+	token := bearer(r)
+	if !strings.HasPrefix(token, prefix) {
+		return PoolToken{}, httpError{http.StatusUnauthorized, "send " + what}
+	}
+	t, err := s.Store.PoolTokenByHash(r.Context(), hashToken(token))
+	if errors.Is(err, ErrNotFound) || (err == nil && t.Kind != kind) {
+		return PoolToken{}, httpError{http.StatusUnauthorized, "this hub doesn't know that token: it was revoked, or is another hub's"}
+	} else if err != nil {
+		return PoolToken{}, err
+	}
+	if now := time.Now(); now.Sub(t.LastUsedAt) > touchPoolTokenEvery {
+		if err := s.Store.TouchPoolToken(r.Context(), t.ID, now); err != nil {
+			s.logf("recording that a pool token was used: %v", err)
+		}
+	}
+	return t, nil
+}
+
+// NewPoolToken makes a pool token (hubapi.PoolTokenUser) or a runner secret
+// (hubapi.PoolTokenRunner), answering it and its secret, which nothing shows
+// again. createdBy is the user who made it, or "" from the command line.
+func NewPoolToken(ctx context.Context, store Store, kind, label, createdBy string) (PoolToken, string, error) {
+	label = strings.TrimSpace(label)
+	var secret string
+	switch kind {
+	case hubapi.PoolTokenUser:
+		secret = newToken(hubapi.PoolTokenPrefix)
+	case hubapi.PoolTokenRunner:
+		secret = newToken(hubapi.RunnerSecretPrefix)
+	default:
+		return PoolToken{}, "", fmt.Errorf("%q isn't a kind of pool token: use %s or %s", kind, hubapi.PoolTokenUser, hubapi.PoolTokenRunner)
+	}
+	switch {
+	case label == "" && kind == hubapi.PoolTokenUser:
+		return PoolToken{}, "", errors.New("say who the pool token is for: its label, like ana-laptop")
+	case label == "":
+		label = "runners"
+	case len(label) > 100:
+		return PoolToken{}, "", errors.New("the label is longer than 100 characters")
+	}
+	t := PoolToken{ID: newID("ptk_"), Kind: kind, Label: label, TokenHash: hashToken(secret), CreatedBy: createdBy, CreatedAt: time.Now()}
+	if err := store.CreatePoolToken(ctx, t); err != nil {
+		return PoolToken{}, "", err
+	}
+	return t, secret, nil
+}
+
+// RevokePoolToken deletes a pool token or runner secret. Every placement a
+// pool token made ends with it, as though its daemon had ended them: they're
+// nobody's any more. It answers the placements it ended.
+func RevokePoolToken(ctx context.Context, store Store, id string) (PoolToken, []string, error) {
+	tokens, err := store.PoolTokens(ctx)
+	if err != nil {
+		return PoolToken{}, nil, err
+	}
+	var t PoolToken
+	for _, x := range tokens {
+		if x.ID == id {
+			t = x
+		}
+	}
+	if t.ID == "" {
+		return PoolToken{}, nil, ErrNotFound
+	}
+	if err := store.DeletePoolToken(ctx, id); err != nil {
+		return PoolToken{}, nil, err
+	}
+	ended, err := store.EndTokenPlacements(ctx, id, time.Now())
+	return t, ended, err
+}
+
+// maxLen caps a field a client sends.
+func maxLen(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func checkPlacement(req hubapi.PoolPlacementRequest) error {
+	switch {
+	case req.IdempotencyKey == "":
+		return errors.New("an idempotency key is needed")
+	case len(req.IdempotencyKey) > 200:
+		return errors.New("the idempotency key is longer than 200 characters")
+	case req.Repo == "" || req.Branch == "":
+		return errors.New("a placement needs the repository and the branch")
+	case len(req.Repo) > 2000, len(req.Branch) > 255, len(req.Ref) > 255, len(req.Commit) > 64, len(req.Label) > 200:
+		return errors.New("a field of the placement is too long")
+	}
+	return nil
+}
+
+func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
+	tok, err := s.poolCredential(r, hubapi.PoolTokenUser)
+	if err != nil {
+		return err
+	}
+	var req hubapi.PoolPlacementRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	header := r.Header.Get(hubapi.PoolIdempotencyHeader)
+	if req.IdempotencyKey != "" && header != "" && req.IdempotencyKey != header {
+		return errors.New("the idempotency key and its header differ")
+	}
+	if req.IdempotencyKey == "" {
+		req.IdempotencyKey = header
+	}
+	if err := checkPlacement(req); err != nil {
+		return err
+	}
+	p, created, err := s.Store.CreatePlacement(r.Context(), Placement{
+		ID: newID("plc_"), TokenID: tok.ID, IdempotencyKey: req.IdempotencyKey, Label: req.Label,
+		Repo: req.Repo, Branch: req.Branch, Ref: req.Ref, Commit: req.Commit, CreatedAt: time.Now(),
+	})
+	if err != nil {
+		return err
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+		s.logf("%s queued %s for %s", tok.Label, p.ID, cmpOr(p.Label, p.Branch))
+		s.wakeClaims()
+	}
+	view, err := s.placementView(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, status, view)
+}
+
+// placementView is what a placement answers: as stored, with what depends
+// on the rest of the queue and on this process's tunnels.
+func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPlacement, error) {
+	out := hubapi.PoolPlacement{
+		ID: p.ID, Status: p.Status, Label: p.Label, Runner: p.Runner, Error: p.Error,
+		CreatedAt: p.CreatedAt, ClaimedAt: p.ClaimedAt, ConnectedAt: p.ConnectedAt, EndedAt: p.EndedAt,
+	}
+	switch p.Status {
+	case hubapi.PoolQueued:
+		n, err := s.Store.QueuePosition(ctx, p.Seq)
+		if err != nil {
+			return out, err
+		}
+		out.QueuePosition = n
+		out.Waiting = time.Since(p.CreatedAt) > hubapi.PoolWaitingAfter
+	case hubapi.PoolClaimed:
+		if s.poolRunner(p.ID) != nil {
+			out.Status = hubapi.PoolConnected
+		}
+	}
+	return out, nil
+}
+
+// ownPlacement is the placement in the path, if the request's pool token
+// made it. Another token's is no such placement, so that one user can't tell
+// that another's exist.
+func (s *Server) ownPlacement(r *http.Request) (PoolToken, Placement, error) {
+	tok, err := s.poolCredential(r, hubapi.PoolTokenUser)
+	if err != nil {
+		return PoolToken{}, Placement{}, err
+	}
+	p, err := s.Store.Placement(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) || (err == nil && p.TokenID != tok.ID) {
+		return PoolToken{}, Placement{}, httpError{http.StatusNotFound, "no such placement"}
+	}
+	return tok, p, err
+}
+
+func (s *Server) getPlacement(w http.ResponseWriter, r *http.Request) error {
+	_, p, err := s.ownPlacement(r)
+	if err != nil {
+		return err
+	}
+	view, err := s.placementView(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) deletePlacement(w http.ResponseWriter, r *http.Request) error {
+	tok, p, err := s.ownPlacement(r)
+	if err != nil {
+		return err
+	}
+	return s.answerEnd(w, r, p, tok.Label)
+}
+
+// answerEnd ends a placement and answers it as it ended.
+func (s *Server) answerEnd(w http.ResponseWriter, r *http.Request, p Placement, who string) error {
+	ended, err := s.endPlacement(r.Context(), p.ID)
+	if err != nil {
+		return err
+	}
+	if ended.Status != p.Status {
+		s.logf("%s ended %s: %s", who, p.ID, ended.Status)
+	}
+	view, err := s.placementView(r.Context(), ended)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, view)
+}
+
+// endPlacement cancels a queued placement or releases a claimed one, and
+// closes its runner's tunnel, which tells the runner to push its work and
+// exit when it dials again. Recording the end and dropping the tunnel happen
+// under poolMu, as a runner's connecting does, so that a runner connecting
+// just then can't keep a tunnel to an ended placement.
+func (s *Server) endPlacement(ctx context.Context, id string) (Placement, error) {
+	s.poolMu.Lock()
+	p, err := s.Store.EndPlacement(ctx, id, time.Now())
+	var run *poolRunner
+	if err == nil && hubapi.PoolEnded(p.Status) {
+		run = s.runners[id]
+		delete(s.runners, id)
+	}
+	s.poolMu.Unlock()
+	if run != nil {
+		_ = run.session.Close()
+	}
+	return p, err
+}
+
+// closeRunners drops the tunnels of placements that ended without this
+// process ending them: from the hub's command line, say.
+func (s *Server) closeRunners(ctx context.Context, ids []string) {
+	for _, id := range ids {
+		s.poolMu.Lock()
+		run := s.runners[id]
+		if run != nil {
+			if p, err := s.Store.Placement(ctx, id); err == nil && !hubapi.PoolEnded(p.Status) {
+				run = nil
+			} else {
+				delete(s.runners, id)
+			}
+		}
+		s.poolMu.Unlock()
+		if run != nil {
+			_ = run.session.Close()
+		}
+	}
+}
+
+func (s *Server) poolRunner(id string) *poolRunner {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	return s.runners[id]
+}
+
+// queuedSignal is closed when a placement is next queued.
+func (s *Server) queuedSignal() <-chan struct{} {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	if s.queued == nil {
+		s.queued = make(chan struct{})
+	}
+	return s.queued
+}
+
+// wakeClaims tells the claims held open that a placement was queued.
+func (s *Server) wakeClaims() {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	if s.queued != nil {
+		close(s.queued)
+		s.queued = nil
+	}
+}
+
+// poolUpkeep puts back in the queue the placements whose runner never
+// connected, drops the tunnels of placements that ended elsewhere, and
+// forgets placements that ended long ago. It runs at most every
+// poolUpkeepEvery.
+func (s *Server) poolUpkeep(ctx context.Context) {
+	s.poolMu.Lock()
+	if time.Since(s.poolUpkept) < poolUpkeepEvery {
+		s.poolMu.Unlock()
+		return
+	}
+	s.poolUpkept = time.Now()
+	ids := make([]string, 0, len(s.runners))
+	for id := range s.runners {
+		ids = append(ids, id)
+	}
+	s.poolMu.Unlock()
+
+	now := time.Now()
+	why := fmt.Sprintf("%d runners claimed it, and none connected within %s of its claim: see the runner pods' logs", maxClaimAttempts, claimLease)
+	if n, err := s.Store.RequeueClaims(ctx, now.Add(-claimLease), now, maxClaimAttempts, why); err != nil {
+		s.logf("putting unconnected claims back in the queue: %v", err)
+	} else if n > 0 {
+		s.logf("put %d placements back in the queue: their runners claimed them and never connected", n)
+		s.wakeClaims()
+	}
+	s.closeRunners(ctx, ids)
+	if err := s.Store.PrunePlacements(ctx, now.Add(-endedKept)); err != nil {
+		s.logf("forgetting old placements: %v", err)
+	}
+}
+
+func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolCredential(r, hubapi.PoolTokenRunner); err != nil {
+		return err
+	}
+	var req hubapi.PoolClaimRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	runner := cmpOr(maxLen(req.Hostname, 253), "runner")
+	version, arch := maxLen(req.Version, 64), maxLen(req.Arch, 32)
+	ctx := r.Context()
+	deadline := time.Now().Add(min(time.Duration(max(req.Wait, 0))*time.Second, maxClaimWait))
+	for {
+		s.poolUpkeep(ctx)
+		// Taken before looking, so that a placement queued after the look
+		// still wakes this claim.
+		queued := s.queuedSignal()
+		token := newToken(hubapi.RunnerTokenPrefix)
+		p, err := s.Store.ClaimPlacement(ctx, runner, version, arch, hashToken(token), time.Now())
+		if err == nil {
+			s.logf("runner %s (AgentBox %s, %s) claimed %s", runner, cmpOr(version, "?"), cmpOr(arch, "?"), p.ID)
+			view, err := s.placementView(ctx, p)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusOK, hubapi.PoolClaim{Placement: view, Request: p.Request(), RunnerToken: token})
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return nil
+		}
+		timer := time.NewTimer(min(left, claimRecheck))
+		select {
+		case <-queued:
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		}
+		timer.Stop()
+	}
+}
+
+func (s *Server) pending(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolCredential(r, hubapi.PoolTokenRunner); err != nil {
+		return err
+	}
+	s.poolUpkeep(r.Context())
+	n, err := s.Store.CountQueued(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, hubapi.PoolPending{Pending: n})
+}
+
+// runnerConnect accepts a runner's tunnel as connect accepts an
+// environment's: the hub is the yamux client, and opens a stream for every
+// request it passes through. A runner whose tunnel dropped dials again with
+// the same token, for as long as its placement hasn't ended.
+func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
+	token := bearer(r)
+	if !strings.HasPrefix(token, hubapi.RunnerTokenPrefix) {
+		return httpError{http.StatusUnauthorized, "connect with the runner token your claim answered"}
+	}
+	p, err := s.Store.PlacementByRunner(r.Context(), hashToken(token))
+	if errors.Is(err, ErrNotFound) {
+		return httpError{http.StatusUnauthorized, "unknown runner token"}
+	} else if err != nil {
+		return err
+	}
+	if hubapi.PoolEnded(p.Status) {
+		return httpError{http.StatusGone, "the placement has ended: push the work and exit"}
+	}
+	// Runners aren't browsers, and authenticate with their token.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return nil
+	}
+	conn.SetReadLimit(-1)
+	session, err := yamux.Client(websocket.NetConn(r.Context(), conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	if err != nil {
+		_ = conn.CloseNow()
+		return nil
+	}
+	run := &poolRunner{session: session}
+	run.proxy = &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "runner", "runner"
+			pr.Out.URL.Path = "/" + pr.In.PathValue("path")
+			pr.Out.URL.RawPath = ""
+			// The runner trusts the hub; the daemon's pool token stays here.
+			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("Cookie")
+			pr.Out.Header.Del("Origin")
+		},
+		Transport: &http.Transport{
+			DialContext:         func(context.Context, string, string) (net.Conn, error) { return session.Open() },
+			MaxIdleConnsPerHost: 32,
+			IdleConnTimeout:     90 * time.Second,
+		},
+		// Exec streams its output and upgrades to a WebSocket: nothing
+		// waits to fill a buffer.
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			_ = writeJSON(w, http.StatusBadGateway, hubapi.Error{Error: fmt.Sprintf("the runner %s didn't answer: %v", p.Runner, err)})
+		},
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+
+	s.poolMu.Lock()
+	// Ended or put back in the queue while the WebSocket was accepted:
+	// nothing to serve.
+	if err := s.Store.PlacementConnected(r.Context(), p.ID, time.Now()); err != nil {
+		s.poolMu.Unlock()
+		_ = session.Close()
+		return nil
+	}
+	if s.runners == nil {
+		s.runners = map[string]*poolRunner{}
+	}
+	old := s.runners[p.ID]
+	s.runners[p.ID] = run
+	s.poolMu.Unlock()
+	if old != nil {
+		_ = old.session.Close()
+	}
+	s.logf("runner %s connected for %s (from %s)", p.Runner, p.ID, clientIP(r))
+
+	<-session.CloseChan()
+	s.poolMu.Lock()
+	if s.runners[p.ID] == run {
+		delete(s.runners, p.ID)
+	}
+	s.poolMu.Unlock()
+	s.logf("runner %s disconnected from %s", p.Runner, p.ID)
+	return nil
+}
+
+// runnerProxy passes a daemon's request to the runner of its placement.
+func (s *Server) runnerProxy(w http.ResponseWriter, r *http.Request) error {
+	_, p, err := s.ownPlacement(r)
+	if err != nil {
+		return err
+	}
+	run := s.poolRunner(p.ID)
+	if run == nil {
+		why := "its runner isn't connected"
+		switch {
+		case p.Status == hubapi.PoolQueued:
+			why = "it is still queued"
+		case hubapi.PoolEnded(p.Status):
+			why = "it was " + p.Status
+		}
+		return httpError{http.StatusServiceUnavailable, "the placement has no runner to reach: " + why}
+	}
+	run.proxy.ServeHTTP(w, r)
+	return nil
+}
+
+// closePool drops every runner's tunnel. The placements stay claimed, and
+// their runners dial again, to this process or the next.
+func (s *Server) closePool() {
+	s.poolMu.Lock()
+	defer s.poolMu.Unlock()
+	for id, run := range s.runners {
+		_ = run.session.Close()
+		delete(s.runners, id)
+	}
+}
+
+// poolAdmin is the signed-in user, when they are the hub's owner: only they
+// manage its pool.
+func (s *Server) poolAdmin(r *http.Request) (User, error) {
+	u, _, err := s.authenticate(r)
+	if err != nil {
+		return User{}, err
+	}
+	owner, err := s.Store.Owner(r.Context())
+	if err != nil {
+		return User{}, err
+	}
+	if u.ID != owner.ID {
+		return User{}, httpError{http.StatusForbidden, "only the hub's owner manages its agent pool"}
+	}
+	return u, nil
+}
+
+func toAPIPoolToken(t PoolToken) hubapi.PoolToken {
+	return hubapi.PoolToken{ID: t.ID, Kind: t.Kind, Label: t.Label, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt}
+}
+
+func (s *Server) listPoolTokens(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolAdmin(r); err != nil {
+		return err
+	}
+	tokens, err := s.Store.PoolTokens(r.Context())
+	if err != nil {
+		return err
+	}
+	out := make([]hubapi.PoolToken, len(tokens))
+	for i, t := range tokens {
+		out[i] = toAPIPoolToken(t)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createPoolToken(w http.ResponseWriter, r *http.Request) error {
+	u, err := s.poolAdmin(r)
+	if err != nil {
+		return err
+	}
+	var req hubapi.PoolTokenRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	t, secret, err := NewPoolToken(r.Context(), s.Store, req.Kind, req.Label, u.ID)
+	if err != nil {
+		return err
+	}
+	s.logf("%s made the %s token %s (%s)", cmpOr(u.Email, u.Name), t.Kind, t.ID, t.Label)
+	return writeJSON(w, http.StatusCreated, hubapi.PoolTokenCreated{PoolToken: toAPIPoolToken(t), Secret: secret})
+}
+
+func (s *Server) deletePoolToken(w http.ResponseWriter, r *http.Request) error {
+	u, err := s.poolAdmin(r)
+	if err != nil {
+		return err
+	}
+	t, ended, err := RevokePoolToken(r.Context(), s.Store, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	s.closeRunners(r.Context(), ended)
+	s.logf("%s revoked the %s token %s (%s), ending %d placements", cmpOr(u.Email, u.Name), t.Kind, t.ID, t.Label, len(ended))
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// QueueEntry is a placement as the hub's admin sees it.
+func (s *Server) queueEntry(ctx context.Context, q QueuedPlacement) (hubapi.PoolQueueEntry, error) {
+	view, err := s.placementView(ctx, q.Placement)
+	return hubapi.PoolQueueEntry{
+		PoolPlacement: view, Token: q.TokenLabel, Repo: q.Repo, Branch: q.Branch,
+		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch,
+	}, err
+}
+
+func (s *Server) poolQueue(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolAdmin(r); err != nil {
+		return err
+	}
+	s.poolUpkeep(r.Context())
+	all, err := s.Store.PoolQueue(r.Context(), time.Now().Add(-endedShown))
+	if err != nil {
+		return err
+	}
+	out := make([]hubapi.PoolQueueEntry, len(all))
+	for i, q := range all {
+		if out[i], err = s.queueEntry(r.Context(), q); err != nil {
+			return err
+		}
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) adminEndPlacement(w http.ResponseWriter, r *http.Request) error {
+	u, err := s.poolAdmin(r)
+	if err != nil {
+		return err
+	}
+	p, err := s.Store.Placement(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		return httpError{http.StatusNotFound, "no such placement"}
+	} else if err != nil {
+		return err
+	}
+	return s.answerEnd(w, r, p, cmpOr(u.Email, u.Name))
+}

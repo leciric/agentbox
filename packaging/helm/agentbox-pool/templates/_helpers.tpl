@@ -1,0 +1,89 @@
+{{/* Names. 53 characters leaves room for the longest suffix (-postgres) in a 63-character DNS label. */}}
+{{- define "agentbox-pool.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 53 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "agentbox-pool.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 53 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 53 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 53 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agentbox-pool.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Labels every object has, and the ones that pick a component's pods. Call with (dict "ctx" . "component" "hub"). */}}
+{{- define "agentbox-pool.labels" -}}
+helm.sh/chart: {{ include "agentbox-pool.chart" .ctx }}
+{{ include "agentbox-pool.selectorLabels" . }}
+app.kubernetes.io/version: {{ .ctx.Chart.AppVersion | quote }}
+app.kubernetes.io/managed-by: {{ .ctx.Release.Service }}
+{{- end -}}
+
+{{- define "agentbox-pool.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "agentbox-pool.name" .ctx }}
+app.kubernetes.io/instance: {{ .ctx.Release.Name }}
+app.kubernetes.io/component: {{ .component }}
+{{- end -}}
+
+{{/* Images: the tag defaults to the chart's appVersion, which the release workflow sets to the image's. */}}
+{{- define "agentbox-pool.hubImage" -}}
+{{- printf "%s:%s" .Values.hub.image.repository (default .Chart.AppVersion .Values.hub.image.tag) -}}
+{{- end -}}
+
+{{- define "agentbox-pool.runnerImage" -}}
+{{- printf "%s:%s" .Values.runner.image.repository (default .Chart.AppVersion .Values.runner.image.tag) -}}
+{{- end -}}
+
+{{/* The hub inside the cluster: what runner pods and KEDA use. */}}
+{{- define "agentbox-pool.hubServiceURL" -}}
+{{- printf "http://%s-hub.%s.svc:%d" (include "agentbox-pool.fullname" .) .Release.Namespace (int .Values.hub.service.port) -}}
+{{- end -}}
+
+{{/* The Secret that holds the DSN (and, for the Postgres this chart runs, its password). */}}
+{{- define "agentbox-pool.databaseSecretName" -}}
+{{- if and (eq .Values.database.mode "external") .Values.database.external.existingSecret -}}
+{{- .Values.database.external.existingSecret -}}
+{{- else -}}
+{{- printf "%s-database" (include "agentbox-pool.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agentbox-pool.databaseSecretKey" -}}
+{{- if and (eq .Values.database.mode "external") .Values.database.external.existingSecret -}}
+{{- .Values.database.external.existingSecretKey -}}
+{{- else -}}
+dsn
+{{- end -}}
+{{- end -}}
+
+{{/* The Postgres password: the one given, the one the Secret already holds, or a new one. */}}
+{{- define "agentbox-pool.postgresPassword" -}}
+{{- if .Values.database.postgres.password -}}
+{{- .Values.database.postgres.password -}}
+{{- else -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-database" (include "agentbox-pool.fullname" .)) -}}
+{{- if and $existing (hasKey $existing.data "password") -}}
+{{- index $existing.data "password" | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 32 -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The runner secret's Secret, and whether there is one yet. */}}
+{{- define "agentbox-pool.runnerSecretName" -}}
+{{- default (printf "%s-runner" (include "agentbox-pool.fullname" .)) .Values.runnerSecret.existingSecret -}}
+{{- end -}}
+
+{{- define "agentbox-pool.runnerEnabled" -}}
+{{- if or .Values.runnerSecret.existingSecret .Values.runnerSecret.value -}}true{{- end -}}
+{{- end -}}

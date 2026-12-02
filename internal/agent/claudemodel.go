@@ -232,7 +232,8 @@ func withClaudeKey(existing []byte, key string, value any, want bool) ([]byte, e
 // shape: Claude Code's settings.json, Codex's config.toml
 // (model_auto_compact_token_limit and [agents].max_concurrent_threads_per_session)
 // and OpenCode's opencode.json (subagent_depth — it has no absolute compact
-// window to set at all).
+// window to set at all, and OpenCode 2 has no equivalent of the depth cap:
+// the key is deprecated there and dropped without a word).
 func (m *Manager) PrepareChatModel(ctx context.Context, a state.Agent, model string, compactWindow int64) error {
 	if a.IsLead() && a.AI != "claude" {
 		// Its configuration is in the lead's HOME, written with its brief
@@ -254,7 +255,7 @@ func (m *Manager) PrepareChatModel(ctx context.Context, a state.Agent, model str
 		// creation, so a running agent's next chat follows the setting
 		// without waiting for its machine to restart.
 		return m.prepareAgentClaudeSettings(ctx, a, func(b []byte) ([]byte, error) {
-			return withClaudeSettings(b, merge, m.withBashEnv, withClaudeAttribution(m.creditAITool(ctx)))
+			return withClaudeSettings(b, merge, m.withBashEnv, withDoNotTrack, withClaudeAttribution(m.creditAITool(ctx)))
 		})
 	case "codex":
 		return m.prepareAgentCodexSettings(ctx, a, compactWindow)
@@ -262,6 +263,10 @@ func (m *Manager) PrepareChatModel(ctx context.Context, a state.Agent, model str
 		return m.prepareAgentOpenCodeSettings(ctx, a)
 	case "cursor":
 		return m.prepareAgentCursorSettings(ctx, a)
+	case "gemini":
+		return m.prepareAgentGeminiSettings(ctx, a)
+	case "copilot":
+		return m.prepareAgentCopilotSettings(ctx, a)
 	default:
 		return nil
 	}
@@ -278,7 +283,7 @@ func (m *Manager) prepareAgentCodexSettings(ctx context.Context, a state.Agent, 
 		return err
 	}
 	config := codexConfigFor(a.Worktree, agentMCPServers(home, connectors), compactWindow)
-	return m.Incus.WriteFile(ctx, a.Instance, home+"/.codex/config.toml", []byte(config), m.User.UID, m.User.GID, 0o600)
+	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.codex/config.toml", []byte(config), m.User.UID, m.User.GID, 0o600)
 }
 
 // prepareAgentOpenCodeSettings does the same for OpenCode's opencode.json.
@@ -288,11 +293,18 @@ func (m *Manager) prepareAgentOpenCodeSettings(ctx context.Context, a state.Agen
 	if err != nil {
 		return err
 	}
-	config, err := openCodeConfig(agentMCPServers(home, connectors), a.Autonomous)
+	version, err := m.openCodeVersion(ctx)
 	if err != nil {
 		return err
 	}
-	return m.Incus.WriteFile(ctx, a.Instance, home+"/.config/opencode/opencode.json", config, m.User.UID, m.User.GID, 0o600)
+	config, err := openCodeConfig(version, agentMCPServers(home, connectors), a.Autonomous)
+	if err != nil {
+		return err
+	}
+	if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/.config/opencode/opencode.json", config, m.User.UID, m.User.GID, 0o600); err != nil {
+		return err
+	}
+	return m.importOpenCodeAccounts(ctx, a, version)
 }
 
 // prepareAgentClaudeSettings merges into the settings of the agent's own user,
@@ -303,19 +315,19 @@ func (m *Manager) prepareAgentClaudeSettings(ctx context.Context, a state.Agent,
 	// A machine with no settings file yet is not an error: the merge starts
 	// from nothing. Anything else that went wrong shows up as unparseable
 	// content, which the merge refuses rather than overwrites.
-	_ = m.Incus.UserExec(ctx, a.Instance, m.User.Name, "cat "+shellQuote(path)+" 2>/dev/null", nil, &existing, io.Discard)
+	_ = m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "cat "+shellQuote(path)+" 2>/dev/null", nil, &existing, io.Discard)
 	merged, err := merge(existing.Bytes())
 	if err != nil || merged == nil {
 		return err
 	}
-	return m.Incus.WriteFile(ctx, a.Instance, path, merged, m.User.UID, m.User.GID, 0o600)
+	return m.Runtime.WriteFile(ctx, a.Instance, path, merged, m.User.UID, m.User.GID, 0o600)
 }
 
 // prepareLeadClaudeSettings does the same for a project's lead, whose Claude
 // Code runs on the host rather than in a machine — but in the private HOME
 // configureLead wrote, not the user's own.
 func (m *Manager) prepareLeadClaudeSettings(a state.Agent, merge func([]byte) ([]byte, error)) error {
-	path := filepath.Join(m.Paths.LeadHome(a.Project), claudeSettingsFile)
+	path := filepath.Join(m.leadHome(a), claudeSettingsFile)
 	existing, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -387,7 +399,7 @@ const (
 // in its settings.json, or 0 when nothing there sets it and Claude Code picks
 // one itself. A value Claude Code wouldn't accept is read as unset too.
 func (m *Manager) LeadPromptCacheTTL(a state.Agent) time.Duration {
-	existing, err := os.ReadFile(filepath.Join(m.Paths.LeadHome(a.Project), claudeSettingsFile))
+	existing, err := os.ReadFile(filepath.Join(m.leadHome(a), claudeSettingsFile))
 	if err != nil {
 		return 0
 	}

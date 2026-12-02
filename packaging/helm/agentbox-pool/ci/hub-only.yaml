@@ -1,0 +1,6 @@
+# The first install: the hub, with no runner secret yet.
+database:
+  mode: sqlite
+  sqlite:
+    persistence:
+      existingClaim: hub-data

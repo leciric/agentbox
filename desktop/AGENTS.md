@@ -7,7 +7,18 @@ desktop app is a key in `en-US.ts` and `pt-BR.ts`, shown with `useT()`/`t()` fro
 `renderer/lib/i18n.tsx`; `i18n.test.ts` and the typecheck fail when pt-BR lacks a key. A language
 is a catalog file plus a line in `languages.ts`. The CLI, the brief and the chats stay in English.
 
-## Previewing the rail and the sidebar
+## Design tokens
+
+**The look is one set of tokens for both apps**:
+[`desktop/src/shared/design-tokens.json`](src/shared/design-tokens.json) holds the colours
+(dark and light), type scale, spacing, radii and elevation. `node desktop/scripts/tokens.mjs`
+writes `desktop/src/renderer/tokens.css` and `native/crates/app/src/theme/tokens.rs` from it;
+a test in each app fails when they are stale. Don't write a colour, a `text-[Npx]` or a shadow
+recipe in a component: ask for a role (`styles.css` says what each is for). Panels are flat with
+a hairline, regions are separated by `border-line-faint`, labels are sentence case, and only
+menus (`shadow-pop`) and dialogs (`shadow-modal`) cast a shadow.
+
+## Previewing the sidebar and the right-hand panel
 
 Both are narrow fixed-width columns, prone to overflow: a `<pre>`, an unbroken URL, or any flex/grid
 child without `min-w-0` widens them. `desktop/src/renderer/dev/preview.tsx` renders both against
@@ -22,9 +33,9 @@ npm --prefix desktop run preview -- --shots out --only window-         # only th
 ```
 
 `?app=project` (or `home`, `pulls`, `agent-99`, `settings`) renders the whole App, where below `lg`
-the sidebar and below `xl` the rail become drawers; a page wider than its window is reported too.
+the sidebar and below 1100px the right-hand panel become drawers; a page wider than its window is reported too.
 
-A scenario is a URL (`?open=agent-99&theme=light`, see the comment atop `preview.tsx`). `--against`
+A scenario is a URL (`?app=agent-99&theme=light`, see the comment atop `preview.tsx`). `--against`
 checks the ref out into a throwaway worktree (refs after #82 only). It uses `/usr/bin/chromium` when
 present, else `npx playwright install chromium` once.
 
