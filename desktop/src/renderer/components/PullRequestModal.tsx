@@ -748,7 +748,9 @@ export function PullDiff({
   const diff = useQuery({
     queryKey: ['pullDiff', project, pr.number, pr.headSha, path],
     queryFn: () => api.pullFileDiff(project, pr.number, path),
-    staleTime: Infinity,
+    // A head's diff never changes; one read under no known head (the phone's
+    // list didn't have the pull request) is read again when opened again.
+    staleTime: pr.headSha ? Infinity : 0,
     enabled,
   });
   const done = diff.isSuccess || diff.isError;

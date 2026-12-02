@@ -20,7 +20,6 @@ export function PhonePullFilesScreen({ project, number, header }: { project: str
   // The pull request's title and head, from the list the phone came from.
   const pulls = useQuery({ queryKey: ['projectPullRequests', project], queryFn: () => api.projectPullRequests(project) });
   const pr = pulls.data?.pullRequests.find((p) => p.number === number);
-  // The desktop's key: a pull request opened on both reads GitHub once.
   // The files and each diff belong to a head: keyed on its SHA, and fetched
   // only once the list has answered, so a new head never shows the old patch.
   const headSha = pr?.headSha ?? '';
