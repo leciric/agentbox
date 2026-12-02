@@ -156,6 +156,11 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal("a started pool agent holds no placement")
 	}
 
+	// Work since the last push, which the runner pushes before it goes: if
+	// it did so after the refs were deleted, the WIP ref would be back.
+	if err := os.WriteFile(filepath.Join(ws2, "later.txt"), []byte("later\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.m.Destroy(ctx, a, agent.DestroyOptions{Force: true, DeleteBranch: true}); err != nil {
 		t.Fatal(err)
 	}
