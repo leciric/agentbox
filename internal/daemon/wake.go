@@ -65,7 +65,7 @@ func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.Ch
 		return told{}, err
 	}
 	// Most messages go to a machine that runs: no lock for those.
-	if inst, err := s.cfg.Incus.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+	if inst, err := s.runtime().Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
 		item, err := s.chat.SendMessage(a, msg)
 		return told{item: item}, err
 	}
@@ -73,10 +73,10 @@ func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.Ch
 	// both start its machine.
 	defer s.wakes.lock(a.Ref())()
 	m := s.manager(s.cfg.Log)
-	inst, err := s.cfg.Incus.Instance(ctx, a.Instance)
+	inst, err := s.runtime().Instance(ctx, a.Instance)
 	if err != nil {
-		// Incus can't say: the chat takes the message as it always has, and
-		// says what went wrong if its machine can't be reached.
+		// Its runtime can't say: the chat takes the message as it always
+		// has, and says what went wrong if its machine can't be reached.
 		s.logf("%s: looking at its machine before telling it something: %v", a.Ref(), err)
 		item, err := s.chat.SendMessage(a, msg)
 		return told{item: item}, err
@@ -97,10 +97,11 @@ func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.Ch
 		if err := s.diskPausedRefusal(a.Ref()); err != nil {
 			return told{}, err
 		}
-		if s.bootWaits() {
+		if _, pooled := agent.PoolOf(a); s.bootWaits() || pooled {
 			// Its boot may wait its turn, or for the user's computer
-			// (admitBoot): the message waits in its chat meanwhile, and
-			// nobody waits on it.
+			// (admitBoot), and a pool's machine for a runner, minutes on a
+			// cluster adding a node: the message waits in its chat
+			// meanwhile, and nobody waits on it.
 			item, err := s.chat.HoldMessage(a, msg)
 			if err != nil {
 				return told{}, err
@@ -184,9 +185,9 @@ func (s *Server) prTellAgent(ctx context.Context, a state.Agent, text string) (t
 	if a.Status != state.AgentReady {
 		return told{}, fmt.Errorf("%s is %s", a.Ref(), a.Status)
 	}
-	// Nor can one whose machine Incus can't find: tellAgent would leave the
+	// Nor can one whose machine can't be found: tellAgent would leave the
 	// message in its chat, where nobody would see it fail.
-	if _, err := s.cfg.Incus.Instance(ctx, a.Instance); err != nil {
+	if _, err := s.runtime().Instance(ctx, a.Instance); err != nil {
 		return told{}, err
 	}
 	return s.tellAgent(ctx, a, text)
@@ -266,7 +267,7 @@ func (s *Server) tellUnlessRetired(ctx context.Context, a state.Agent, text stri
 	retired := s.retired[a.Ref()]
 	s.mu.Unlock()
 	if retired {
-		if inst, err := s.cfg.Incus.Instance(ctx, a.Instance); err == nil && inst.Status != "Running" {
+		if inst, err := s.runtime().Instance(ctx, a.Instance); err == nil && inst.Status != "Running" {
 			s.logf("%s was retired and its machine is %s: not starting it for %s", a.Ref(), inst.Status, headWords(text, 60))
 			return told{}, nil
 		}

@@ -149,6 +149,9 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	}
 	a.PoolPlacement = placed.ID
 	m.Pools.Add(a.Instance, pool.Machine{Pool: poolName, Placement: placed.ID})
+	// Starting, not Running, until it is set up below: nothing may start
+	// its AI tool before its logins are there.
+	defer m.Pools.SettingUp(a.Instance)()
 	if err := m.Store.SetAgentPoolPlacement(ctx, a.Project, a.Name, placed.ID); err != nil {
 		return a, "state", err
 	}
@@ -254,6 +257,11 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
 		m.keepPoolSocket(a)
 		return m.ensureSession(ctx, a)
+	}
+	if m.Pools.BeingSetUp(a.Instance) {
+		// Another start or its create holds the placement, and sets it up:
+		// ending that placement below would undo it.
+		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	}
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
