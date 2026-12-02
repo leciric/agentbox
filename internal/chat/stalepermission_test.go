@@ -115,6 +115,48 @@ func TestARequestWhoseToolCallEndedIsGivenUp(t *testing.T) {
 	}
 }
 
+// A subagent that ends while a request about one of its tool calls waits has
+// gone on without the answer: the request is given up there and then, as when
+// the call itself ends, not when the main turn does.
+func TestARequestOfASubagentThatEndedIsGivenUp(t *testing.T) {
+	t.Parallel()
+	proceed, finish, asked := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	f := newFakeTool(func(f *fakeTool, sid, text string) acp.PromptResponse {
+		f.update(sid, `{"sessionUpdate":"subagent_spawned","subagentSessionId":"task-1","name":"general-purpose","task":"run the tests"}`)
+		f.update("task-1", `{"sessionUpdate":"tool_call","toolCallId":"sub-1","title":"npm test","kind":"execute","status":"pending"}`)
+		go func() { asked <- f.ask("task-1", `{"toolCallId":"sub-1"}`) }()
+		<-proceed
+		f.update(sid, `{"sessionUpdate":"subagent_state_update","subagentSessionId":"task-1","state":"failed"}`)
+		<-finish
+		return acp.PromptResponse{StopReason: "end_turn"}
+	})
+	m, _ := newManager(t, openStore(t), f)
+	if _, err := m.Send(testAgent, "Run the tests"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the request", func(th api.ChatThread) bool { return th.Session.State == api.ChatWaiting })
+	close(proceed)
+	select {
+	case got := <-asked:
+		if got != "cancelled" {
+			t.Errorf("the subagent's request was answered %q, want cancelled", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the subagent's request was never given up")
+	}
+	th := waitThread(t, m, testAgent, "the request to be given up", func(th api.ChatThread) bool {
+		return find(th, "permission", 0).Permission.Outcome == "cancelled"
+	})
+	if th.Session.State != api.ChatRunning {
+		t.Errorf("the agent's chat is %q with its turn still running, want running", th.Session.State)
+	}
+	if att := m.Attention(testAgent.Ref()); att.Permissions != 0 {
+		t.Errorf("the agent's Attention() = %+v, want nothing waiting", att)
+	}
+	close(finish)
+	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+}
+
 // A request settled while the daemon routes the agent's changes to another
 // session of the lead (its session closed, or another became the most
 // recently active) settles the card the first one showed.

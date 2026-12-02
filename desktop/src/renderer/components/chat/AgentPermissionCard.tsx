@@ -1,9 +1,9 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX, ShieldOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
-import { agentPermissionState } from '../../lib/chat';
+import { agentPermissionState, chatKey } from '../../lib/chat';
 import { useT } from '../../lib/i18n';
 import { cn, errorMessage } from '../../lib/utils';
 import { DiffView } from './ChangedFiles';
@@ -38,7 +38,15 @@ export function AgentPermissionCard({ item, chatRef }: { item: T.ChatItem; chatR
   const answer = useMutation({ mutationFn: (option: string) => api.answerChat(ap.ref, ap.item, option), onError: (err) => toast.error(errorMessage(err)) });
   // Dismiss settles the card alone, for a request dealt with somewhere it
   // never heard of, which would otherwise mark the session as needing you.
-  const dismiss = useMutation({ mutationFn: () => api.dismissAgentPermission(chatRef!, item.id), onError: (err) => toast.error(errorMessage(err)) });
+  // The card it answers with is the one to show: settled already, when the
+  // event that settled it never reached this chat, it sends none again.
+  const queryClient = useQueryClient();
+  const dismiss = useMutation({
+    mutationFn: () => api.dismissAgentPermission(chatRef!, item.id),
+    onSuccess: (settled) =>
+      queryClient.setQueryData<T.ChatThread>(chatKey(chatRef!), (th) => th && { ...th, items: th.items.map((it) => (it.id === settled.id ? settled : it)) }),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const state = agentPermissionState(permission);
   const waiting = state === 'waiting';
   const detail = tool?.command || tool?.paths?.[0];

@@ -135,6 +135,9 @@ func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about 
 		return q, ctx.Err()
 	case <-time.After(askTimeout):
 		_ = s.store.CancelQuestions(context.WithoutCancel(ctx), a.Project, a.Name)
+		// The app drops it from the questions waiting on the user.
+		q.Status = state.QuestionCancelled
+		s.events.publish(api.EventQuestion, toAPIQuestion(q))
 		return q, fmt.Errorf("nobody answered within %s: decide it yourself, and say what you chose", askTimeout)
 	}
 }

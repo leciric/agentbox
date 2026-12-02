@@ -142,7 +142,12 @@ function QuestionRow({ project, question: q }: { project: string; question: T.Qu
     onSuccess: (closed) => {
       queryClient.setQueryData<T.Question[]>(['questions', project], (qs) => qs?.map((x) => (x.id === closed.id ? closed : x)));
     },
-    onError: (err) => toast.error(errorMessage(err)),
+    onError: (err) => {
+      toast.error(errorMessage(err));
+      // Most likely settled already, by an answer or a timeout this list
+      // missed: read it again rather than keep offering it.
+      void queryClient.invalidateQueries({ queryKey: ['questions', project] });
+    },
   });
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-xl border border-line bg-surface-faint py-1.5 pr-1.5 pl-3" data-project-question={q.id}>
