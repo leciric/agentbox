@@ -1309,6 +1309,9 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// The running cost Claude Code last reported for a chat's session, which
+	// it carries into a resume of that session (Chat.SessionCost).
+	`ALTER TABLE chats ADD COLUMN session_cost REAL NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

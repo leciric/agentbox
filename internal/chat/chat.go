@@ -1919,8 +1919,15 @@ func (c *conversation) connect(ad *adapter) error {
 			it.Text = fmt.Sprintf("This is a new %s session, which doesn't remember the conversation above: the earlier session couldn't be resumed (%v).", tool, explain(resumeErr))
 		}
 	}
+	if previous != "" && resumeErr == nil && resp.SessionID == previous && a.AI == "claude" {
+		// Claude Code restores a resumed session's running cost, so the first
+		// usage_update after a wake carries everything it cost before: what
+		// the ledger booked then is already booked (tokens.go).
+		ad.spend = spend{cost: c.stored.SessionCost, booked: c.stored.SessionCost}
+	}
 	if c.stored.SessionID != resp.SessionID {
 		c.stored.SessionID = resp.SessionID
+		c.stored.SessionCost = 0
 		if err := c.m.Store.SaveChat(context.Background(), a.Project, a.Name, c.stored); err != nil {
 			c.m.logf("chat %s: saving the session: %v", a.Ref(), err)
 		}

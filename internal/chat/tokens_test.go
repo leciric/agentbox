@@ -278,3 +278,56 @@ func TestLimitsStayWithTheSessionsAccount(t *testing.T) {
 		t.Errorf("the thread has %d messages of yours after the restart, want all 3", users)
 	}
 }
+
+// ledgerTotal waits for n rows and adds up their cost.
+func ledgerTotal(t *testing.T, store *state.Store, n int) float64 {
+	t.Helper()
+	total := 0.0
+	for _, r := range ledger(t, store, n) {
+		total += r.CostUSD
+	}
+	return total
+}
+
+// TestAWokenSessionsEarlierCostIsNotBookedAgain: Claude Code restores a
+// resumed session's running cost (its total_cost_usd counts the turns before
+// the resume), so the first turn after a chat wakes reports everything the
+// session cost before plus itself. Only the turn's own part is new.
+func TestAWokenSessionsEarlierCostIsNotBookedAgain(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	m, _ := newManager(t, store, newFakeTool(quotaTurn(0.50)))
+	if _, err := m.Send(testAgent, "build it"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the first turn", turnsEnded(1))
+	ledgerTotal(t, store, 2)
+	m.Close()
+
+	// The chat wakes in a new adapter, which resumes session-1 and carries
+	// on from its 0.50: the turn itself cost 0.20.
+	woken := newFakeTool(quotaTurn(0.70))
+	woken.resume = true
+	m2, _ := newManager(t, store, woken)
+	if _, err := m2.Send(testAgent, "and the tests"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m2, testAgent, "the turn after waking", turnsEnded(2))
+	if total := ledgerTotal(t, store, 4); !near(total, 0.70) {
+		t.Errorf("the ledger's costs add up to %v, want the session's 0.70: the earlier 0.50 was booked again", total)
+	}
+	m2.Close()
+
+	// A resume whose total starts over (Claude Code restores it only for the
+	// session it ran last in that directory) books all of what it reports.
+	fresh := newFakeTool(quotaTurn(0.05))
+	fresh.resume = true
+	m3, _ := newManager(t, store, fresh)
+	if _, err := m3.Send(testAgent, "one more"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m3, testAgent, "the turn after a fresh total", turnsEnded(3))
+	if total := ledgerTotal(t, store, 6); !near(total, 0.75) {
+		t.Errorf("the ledger's costs add up to %v, want 0.75", total)
+	}
+}
