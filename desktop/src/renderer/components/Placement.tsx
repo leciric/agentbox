@@ -112,7 +112,7 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       htmlFor="project-placement"
       description={t('placement.description')}
       control={
-        <div className="grid gap-1.5" data-project-placement>
+        <div className="grid w-full gap-1.5" data-project-placement>
           <PlacementPicker id="project-placement" label={t('placement.label')} value={value} options={options} disabled={save.isPending} align="end" onChange={(placement) => save.mutate(placement)} />
           {hasPools && !project.githubRepo && (
             <p className="text-caption leading-snug text-amber-300" data-placement-reason>
