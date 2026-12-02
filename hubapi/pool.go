@@ -185,3 +185,61 @@ type PoolPending struct {
 	// Pending is how many placements are queued and unclaimed.
 	Pending int `json:"pending"`
 }
+
+// A hub's admin manages its pool with a session (the hub's owner only): the
+// pool tokens it gives users, the runner secrets its pods claim with, and
+// every placement, whoever made it.
+const (
+	// PathPoolTokens lists the pool tokens and runner secrets (GET,
+	// []PoolToken), makes one (POST a PoolTokenRequest, answering a
+	// PoolTokenCreated: the only time its secret is shown) and revokes one
+	// (DELETE PathPoolTokens/<id>), which ends every placement a pool token
+	// made.
+	PathPoolTokens = "/v1/pool/tokens"
+	// PathPoolQueue is every placement that hasn't ended, and those that
+	// ended in the last day (GET, []PoolQueueEntry), oldest first; DELETE
+	// PathPoolQueue/<id> ends one, as its daemon would.
+	PathPoolQueue = "/v1/pool/queue"
+)
+
+// The kinds of PoolToken.
+const (
+	PoolTokenUser   = "pool"   // a pool token (PoolTokenPrefix), which places agents
+	PoolTokenRunner = "runner" // a runner secret (RunnerSecretPrefix), which claims them
+)
+
+// PoolToken is a pool token or a runner secret, as its admin sees it: never
+// the secret itself, which the hub doesn't keep.
+type PoolToken struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // PoolTokenUser or PoolTokenRunner
+	// Label says who or what has it: "Ana's laptop", "aks-arm64".
+	Label      string    `json:"label"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastUsedAt time.Time `json:"lastUsedAt,omitzero"`
+}
+
+// PoolTokenRequest asks for a new pool token or runner secret.
+type PoolTokenRequest struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+}
+
+// PoolTokenCreated answers a PoolTokenRequest, with the secret, once.
+type PoolTokenCreated struct {
+	PoolToken
+	Secret string `json:"secret"`
+}
+
+// PoolQueueEntry is a placement as the hub's admin sees it: what its daemon
+// sees, and whose it is and what it asked for.
+type PoolQueueEntry struct {
+	PoolPlacement
+	// Token is the label of the pool token that made it.
+	Token  string `json:"token"`
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	// RunnerVersion and RunnerArch are what its runner claimed it with.
+	RunnerVersion string `json:"runnerVersion,omitempty"`
+	RunnerArch    string `json:"runnerArch,omitempty"`
+}

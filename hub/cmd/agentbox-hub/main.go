@@ -156,7 +156,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&ts.tailnet, "tailscale-tailnet", "", "with --transport tailscale, the tailnet environments join, as its admin console names it (default: $AGENTBOX_HUB_TAILSCALE_TAILNET, or \"-\", the key's own)")
 	cmd.Flags().StringVar(&ts.tag, "tailscale-tag", "", "with --transport tailscale, the tag environments' nodes get (default: $AGENTBOX_HUB_TAILSCALE_TAG, or "+hub.DefaultTailscaleTag+")")
 	cmd.Flags().StringVar(&ts.clientID, "tailscale-oauth-client", "", "with --transport tailscale, the ID of an OAuth client that makes each environment a key, with its secret in $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET or the file $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET_FILE (default: $AGENTBOX_HUB_TAILSCALE_OAUTH_CLIENT; none: the auth key in $AGENTBOX_HUB_TAILSCALE_AUTHKEY or the file $AGENTBOX_HUB_TAILSCALE_AUTHKEY_FILE)")
-	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL))
+	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL))
 	return cmd
 }
 
