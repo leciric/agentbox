@@ -4243,6 +4243,10 @@ pub struct RetiredAgent {
     pub branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub reason: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unpushed: bool,
+    #[serde(rename = "unpushedUnknown", skip_serializing_if = "is_empty")]
+    pub unpushed_unknown: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

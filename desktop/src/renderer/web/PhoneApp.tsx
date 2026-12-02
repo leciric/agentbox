@@ -16,6 +16,9 @@
 // again (reconnect.ts) under a "Reconnecting…" bar, and everything is read
 // again once it's back, so nothing sent meanwhile goes missing.
 //
+// An agent's screen has a ⋯ that pauses, resumes, stops or retires it and
+// sets its goal (PhoneAgentActions.tsx).
+//
 // A phone the user let merge (its "merge" scope, turned on in the app on the
 // computer) also gets each project's open pull requests, and merges one only
 // after confirming it here: the daemon refuses a phone's merge that doesn't
@@ -49,6 +52,7 @@ import { PhoneMode } from '../lib/useDictation';
 import { PhoneMediaScreen } from './PhoneMedia';
 import { PhonePullFilesScreen } from './PhonePullFiles';
 import { PhoneUsageScreen } from './PhoneUsage';
+import { AgentActionsButton } from './PhoneAgentActions';
 import { seen } from './seen';
 
 // Nav is how a screen moves: open pushes a screen, so back (the arrow, or
@@ -177,6 +181,9 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
   };
   const project = route.kind === 'list' ? undefined : route.kind === 'agent' ? route.ref.split('/')[0] : route.project;
   const merge = (phone.scopes ?? []).includes('merge');
+  // Controlling an agent (PhoneAgentActions) takes the chat scope, as
+  // starting one does.
+  const control = (phone.scopes ?? []).includes('chat');
   return (
     // The page runs under the notch and the home bar (web.html's
     // viewport-fit=cover), and keeps clear of them itself.
@@ -213,7 +220,7 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
       ) : route.kind === 'pulls' ? (
         <PullsScreen project={route.project} highlight={route.pr} header={header} onOpen={nav.open} />
       ) : (
-        <AgentChatScreen agentRef={route.ref} merge={merge} header={header} onOpen={nav.open} />
+        <AgentChatScreen agentRef={route.ref} merge={merge} control={control} header={header} onOpen={nav.open} />
       )}
       <Switcher
         open={switching}
@@ -751,7 +758,7 @@ function ProjectChatScreen({ project, merge, header, onOpen }: { project: string
   );
 }
 
-function AgentChatScreen({ agentRef, merge, header, onOpen }: { agentRef: string; merge: boolean; header: HeaderNav; onOpen: (route: Route) => void }) {
+function AgentChatScreen({ agentRef, merge, control, header, onOpen }: { agentRef: string; merge: boolean; control: boolean; header: HeaderNav; onOpen: (route: Route) => void }) {
   const t = useT();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const agent = agents.data?.find((a) => a.ref === agentRef);
@@ -771,7 +778,16 @@ function AgentChatScreen({ agentRef, merge, header, onOpen }: { agentRef: string
         subtitle={agent?.title ? agent.name : undefined}
         status={agent ? agentChatStatus(agent, thread.data) : undefined}
         header={header}
-        action={pr && <PullChip label={t('web.phone.openPull', { number: pr.number })} text={`#${pr.number}`} checks={pr.checks} onClick={() => onOpen({ kind: 'pulls', project, pr: pr.number })} />}
+        action={
+          <>
+            {pr && <PullChip label={t('web.phone.openPull', { number: pr.number })} text={`#${pr.number}`} checks={pr.checks} onClick={() => onOpen({ kind: 'pulls', project, pr: pr.number })} />}
+            {agent && control && (
+              // Its own per agent: Back to another agent's screen keeps this one
+              // mounted, and a draft or dialog must not carry over to it.
+              <AgentActionsButton key={agent.ref} agent={agent} />
+            )}
+          </>
+        }
       />
       <div className="flex min-h-0 flex-1 flex-col">
         {agent ? (

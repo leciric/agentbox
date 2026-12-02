@@ -6,7 +6,9 @@
 // answer — with the connection to drop and get back.
 //
 //   ?phone=list             the chat list (the default)
-//   ?phone=chat             agent-12's chat, its turn running live
+//   ?phone=chat             agent-12's chat, its turn running live; its ⋯
+//                           pauses, stops, retires it and sets its goal
+//   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
 //   ?phone=pulls            the project's open pull requests, to merge one
 //   ?phone=usage            usage: the VM's memory and CPU, the accounts' limits and tokens
@@ -255,6 +257,37 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
       const file = new URLSearchParams(path.split('?')[1]).get('path') ?? '';
       return answer({ path: file, patch: patches[file] ?? '' } satisfies T.PullFileDiff);
     }
+    // Controlling an agent (web/PhoneAgentActions.tsx): its machine, its goal,
+    // and retiring it, where agent-09 has uncommitted work (refused) and
+    // agent-12 commits that aren't pushed (a warning).
+    const json = (typeof body === 'string' ? JSON.parse(body || '{}') : (body ?? {})) as Record<string, unknown>;
+    const lifecycle = method === 'POST' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/(pause|resume|stop|start)$/.exec(route) : null;
+    if (lifecycle) {
+      const a = agents.find((x) => x.ref === `${decodeURIComponent(lifecycle[1])}/${decodeURIComponent(lifecycle[2])}`);
+      if (a) a.state = { pause: 'paused', resume: 'running', start: 'running', stop: 'stopped' }[lifecycle[3]]!;
+      return answer(a);
+    }
+    const goalOf = /^\/v1\/agents\/([^/]+)\/([^/]+)\/goal$/.exec(route);
+    const goalAgent = goalOf && agents.find((x) => x.ref === `${decodeURIComponent(goalOf[1])}/${decodeURIComponent(goalOf[2])}`);
+    if (goalAgent && method === 'PUT') {
+      const spec = json as unknown as T.GoalSpec;
+      goalAgent.goal = { objective: spec.objective, source: 'agentbox', status: 'active', checks: spec.checks, checked: 0, budget: spec.budget ?? 10, continuations: 0, updatedAt: new Date().toISOString() };
+      return answer({ goal: goalAgent.goal, told: 'aside' } satisfies T.GoalResult);
+    }
+    if (goalAgent && method === 'DELETE') {
+      goalAgent.goal = goalAgent.goal && { ...goalAgent.goal, status: 'cleared' };
+      return answer({ goal: goalAgent.goal } as T.GoalResult);
+    }
+    const retireOf = method === 'POST' ? /^\/v1\/projects\/([^/]+)\/retire$/.exec(route) : null;
+    if (retireOf) {
+      const req = json as unknown as T.RetireRequest;
+      const a = agents.find((x) => x.project === decodeURIComponent(retireOf[1]) && x.name === req.agents?.[0]);
+      if (!a) return answer({ how: 'stop', retired: [], skipped: [] } satisfies T.RetireResult);
+      const who: T.RetiredAgent = { name: a.name, title: a.title, branch: a.branch };
+      if (a.name === 'agent-09') return answer({ how: 'stop', dryRun: req.dryRun, retired: [], skipped: [{ ...who, reason: `it has uncommitted work: committing it puts it on ${a.branch}` }] } satisfies T.RetireResult);
+      if (!req.dryRun) a.state = 'stopped';
+      return answer({ how: 'stop', dryRun: req.dryRun, retired: [{ ...who, unpushed: a.name === 'agent-12' }], skipped: [] } satisfies T.RetireResult);
+    }
     const ref = chatRef(route);
     if (method === 'GET' && ref && threads.has(ref)) return answer(threads.get(ref));
     if (method === 'POST' && route.endsWith('/chat/start')) return answer(session());
@@ -353,6 +386,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
 
   fakeSpeech(new URLSearchParams(location.search).get('speech'));
   if (mode === 'chat') location.hash = `#/a/${PROJECT}/agent-12`;
+  else if (mode === 'agent09') location.hash = `#/a/${PROJECT}/agent-09`;
   else if (mode === 'lead') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
   else if (mode === 'usage') location.hash = '#/u';

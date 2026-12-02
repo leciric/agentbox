@@ -2533,6 +2533,8 @@ export interface RetiredAgent {
   title?: string;
   branch?: string;
   reason?: string;
+  unpushed?: boolean;
+  unpushedUnknown?: boolean;
 }
 
 export interface RetireResult {

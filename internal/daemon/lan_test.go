@@ -547,7 +547,6 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/agents/p/a/ios/view", ""},
 		{"GET", "/v1/a-route-added-later", ""},
 		// Neither scoped nor never: still refused.
-		{"POST", "/v1/agents/p/a/stop", ""},
 		{"DELETE", "/v1/agents/p/a/chat", ""},
 		{"DELETE", "/v1/projects/p/chat", ""},
 		{"POST", "/v1/projects/p/pulls/12/labels", ""},
@@ -703,7 +702,7 @@ func TestLANNever(t *testing.T) {
 			"GET /v1/lan/phones/phone_1/audit", "GET /v1/remote", "PUT /v1/remote", "DELETE /v1/remote",
 		},
 		"creating or removing projects and agents": {
-			"POST /v1/projects", "DELETE /v1/projects/p", "POST /v1/projects/p/retire",
+			"POST /v1/projects", "DELETE /v1/projects/p",
 			"POST /v1/agents", "DELETE /v1/agents/p/a", "POST /v1/agents/p/a/fork", "POST /v1/agents/p/a/recreate",
 		},
 		"job logs": {"GET /v1/jobs/j/log"},
