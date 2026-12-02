@@ -6,12 +6,8 @@ name: CI
 # which of Go, the desktop app and the phone app a change touches, and the
 # jobs for the rest skip. macOS and Windows run on a push to main, or on a PR
 # labelled ci:full, when the change reaches what they test. govulncheck runs
-# weekly, on main, and on a PR that changes go.mod or go.sum. The native app
-# (native/) is checked on Linux, Windows cross-checked there too; its Windows
-# build and installer are made on main and on a PR labelled ci:full, when the
-# change reaches them; its macOS
-# check runs on main, or once when a PR is labelled ci:native-mac. A change to
-# this file or to scripts/ci-changes.sh runs everything.
+# weekly, on main, and on a PR that changes go.mod or go.sum. A change to this
+# file or to scripts/ci-changes.sh runs everything.
 on:
   push:
     branches: [main]
@@ -54,15 +50,13 @@ jobs:
   # as one verbatim.
   changes:
     name: Changes and PR title
-    if: github.event_name != 'schedule' && (github.event.action != 'labeled' || github.event.label.name == 'ci:full' || github.event.label.name == 'ci:native-mac')
+    if: github.event_name != 'schedule' && (github.event.action != 'labeled' || github.event.label.name == 'ci:full')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       go: ${{ steps.paths.outputs.go }}
       desktop: ${{ steps.paths.outputs.desktop }}
       mobile: ${{ steps.paths.outputs.mobile }}
-      native: ${{ steps.paths.outputs.native }}
-      native_windows: ${{ steps.paths.outputs.native_windows }}
       hub: ${{ steps.paths.outputs.hub }}
       helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
@@ -140,7 +134,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true native=true native_windows=true hub=true helm=true vuln=true macos=true windows=true
+            go=true desktop=true mobile=true hub=true helm=true vuln=true macos=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -152,7 +146,7 @@ jobs:
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             macos=true windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "native=$native" "native_windows=$native_windows" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
   # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
   # builds for a Mac. CI runs no Go tests: each change tests the packages it
@@ -293,160 +287,6 @@ jobs:
             echo "::error::Run npm --prefix desktop run build:machines-view and commit internal/machinesweb/static/vnc.js"
             exit 1
           }
-
-  # The native app (native/, Rust and GPUI): check, clippy and its tests, on
-  # Linux, with Windows type-checked from there. Its Windows build and
-  # installer are native-windows' below, its macOS check native-macos'.
-  native:
-    name: Native app
-    needs: changes
-    if: needs.changes.outputs.native == 'true' && github.event.action != 'labeled'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-    defaults:
-      run:
-        working-directory: native
-    steps:
-      - uses: actions/checkout@v7
-
-      # GPUI's Linux backends link against X11, Wayland and the Vulkan
-      # loader; the video player against FFmpeg (bindgen needs libclang),
-      # HTML previews against WebKitGTK, the notification chime against ALSA.
-      - run: >-
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
-          libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libx11-xcb-dev libxcb1-dev
-          libavformat-dev libavcodec-dev libswscale-dev libavutil-dev libclang-dev pkg-config
-          libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev
-
-      - run: rustup toolchain install stable --profile minimal -c clippy,rustfmt && rustup default stable
-
-      # Dependencies' build artifacts only (rust-cache drops the workspace's own
-      # and anything stale): all of native/target, debuginfo and incremental
-      # state included, grew past 3 GiB and killed the runner restoring it.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-
-      - run: cargo fmt --check
-
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - run: cargo test --workspace --locked
-
-      # Windows, type-checked from Linux: cheap, and the app's Windows code
-      # (WebView2, the platform layer) gets compiled. Without the video
-      # feature, whose FFmpeg isn't there for a cross target; GPUI's resource
-      # manifest wants llvm-rc.
-      - run: sudo apt-get install -yq --no-install-recommends llvm && rustup target add x86_64-pc-windows-msvc
-      - run: cargo check -p agentbox-native --locked --target x86_64-pc-windows-msvc --no-default-features
-
-  # The native app for Windows, built and packaged as the nightly and the
-  # release do (scripts/native-cli.sh, native-package.sh): the release build
-  # needs the Windows SDK's fxc.exe for GPUI's shaders, which the cross-check
-  # on Linux doesn't run, and the installer (native/packaging/windows) is
-  # installed silently, asked for the agentbox tool inside it and uninstalled.
-  # The installer is kept as the run's artifact for a week, to try on a real
-  # Windows: the runners have no WSL 2, so setting AgentBox up from it is
-  # checked by hand.
-  # At 2x a Linux minute and a release build of GPUI, it is gated like the
-  # Windows job: on main, and on a PR labelled ci:full (adding the label runs
-  # it), when the change reaches the app or its packaging.
-  native-windows:
-    name: Native app on Windows
-    needs: changes
-    if: >-
-      needs.changes.outputs.native_windows == 'true' &&
-      (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      VERSION: 0.0.0-ci.${{ github.run_number }}
-      AGENTBOX_VERSION: 0.0.0-ci.${{ github.run_number }}
-      CARGO_INCREMENTAL: '0'
-      CARGO_TERM_COLOR: always
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-
-      # The nightly's cache, which main's nightlies save: the same release
-      # build of the same dependencies.
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-          shared-key: nightly-native
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: go
-
-      - name: Build the agentbox tool
-        run: |
-          scripts/native-cli.sh windows "$VERSION" "$RUNNER_TEMP/cli"
-          {
-            echo "AGENTBOX_BUNDLED_CLI=$RUNNER_TEMP/cli/agentbox.exe"
-            echo "AGENTBOX_BUNDLED_CLI_LINUX=$RUNNER_TEMP/cli/agentbox-linux"
-          } >>"$GITHUB_ENV"
-
-      - name: Build it
-        working-directory: native
-        run: cargo build --release --locked -p agentbox-native --no-default-features
-
-      # NSIS makes the installer, and the runners don't have it: Chocolatey
-      # installs it, retried (its feed answers 503 now and then, and choco
-      # exits 0 when it does). This fails here, not in the next step, when
-      # makensis still isn't there; MAKENSIS tells that step where it is.
-      - name: NSIS, for the installer
-        run: |
-          makensis=$(scripts/find-makensis.sh --install)
-          echo "MAKENSIS=$makensis" >>"$GITHUB_ENV"
-
-      - name: Package it, and install it
-        run: scripts/native-package.sh windows "$VERSION" native-out
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: native-windows-installer
-          path: native-out/*-setup.exe
-          retention-days: 7
-          if-no-files-found: error
-
-  # The native app on macOS: GPUI's Mac backend needs the SDK (Metal shaders,
-  # Objective-C), so it can't be checked from Linux. macOS bills 10x, so this
-  # is a cargo check only, on pushes to main that change native/, and once on
-  # a PR when it's labelled ci:native-mac (remove and re-add it to run again).
-  native-macos:
-    name: Native app on macOS
-    needs: changes
-    if: >-
-      (github.event_name == 'push' && needs.changes.outputs.native == 'true') ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ci:native-mac')
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-    defaults:
-      run:
-        working-directory: native
-    steps:
-      - uses: actions/checkout@v7
-
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native
-
-      - run: cargo check -p agentbox-native --locked --no-default-features
 
   # The phone app (mobile/): lint, typecheck and its tests. Its typecheck
   # reads the desktop's shared/ (the API's types and the text's catalogs),

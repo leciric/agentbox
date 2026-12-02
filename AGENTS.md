@@ -74,10 +74,9 @@ AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's fro
   machines, published by `scripts/r2-publish.sh` with each stable release): `install.sh` on Linux
   and a Mac, `install.ps1` on Windows.
 - **The native app** (`native/`, Rust and GPUI, experimental) is a second client of the socket with
-  the `agentbox` tool built in (`scripts/native-cli.sh`), packaged by `scripts/native-package.sh`:
-  nightlies for Linux, Mac and Windows, releases for Windows, whose installer is
-  `native/packaging/windows/installer.nsi` (NSIS, per user). It sets the machine up itself where
-  there is none (`native/crates/app/src/app/machine_setup.rs`).
+  the `agentbox` tool built in (`scripts/native-cli.sh`), packaged by `scripts/native-package.sh`.
+  CI doesn't build or check it, and the nightly and release builds don't ship it any more: its
+  sources and those scripts stay in the repository, for building it by hand.
 
 ## Conventions
 
@@ -124,9 +123,8 @@ Windows 2x), so a run runs only what its files can break. A first job checks the
 conventional commit (`feat|fix|refactor|docs|chore|test|perf|ci`) and works out, with
 [`scripts/ci-changes.sh`](scripts/ci-changes.sh), what the change touches; the other jobs skip.
 Go is anything but `desktop/`, `mobile/`, `docs/`, `promo/`, `packaging/`, `scripts/`, `.github/` and
-root prose, plus `desktop/src/shared/api.ts` and the native app's generated
-`types.rs`: a file Go embeds or a test reads belongs under a package (or in that
-list). The desktop app is `desktop/` and `vnc.js`; the phone app is `mobile/` and the desktop's
+root prose, and `native/`, which no job builds, plus `desktop/src/shared/api.ts`: a file
+Go embeds or a test reads belongs under a package (or in that list). The desktop app is `desktop/` and `vnc.js`; the phone app is `mobile/` and the desktop's
 `shared/api.ts` and `shared/i18n/`. A change to `ci.yml` or `ci-changes.sh` runs everything, macOS
 and Windows included. A new push cancels the run it supersedes.
 
@@ -143,10 +141,6 @@ and Windows included. A new push cancels the run it supersedes.
   import (`go list -deps -test` of `internal/hostvm/...`, `internal/paths`, `internal/api` and `internal/iossim` for
   darwin; `internal/hostos` and `internal/hostwsl/...` for Windows), a file only that OS builds,
   and for macOS `scripts/mac-sign.sh` and the entitlements.
-- **The native app on Windows** (`native-windows`): a release build and the installer, installed
-  and uninstalled on the runner, on pushes to `main` and on a PR labelled `ci:full`, when the change
-  reaches `native/` or `scripts/native-(package|cli).sh` or `scripts/find-makensis.sh`. Linux type-checks it for Windows on every
-  native change. `WINDOWS_RUN=wine scripts/native-package.sh windows …` tries the packaging on Linux.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 
 Go caches are saved by `main`'s runs of Go vet, lint, tidy only, and restored by PRs. [Base image](.github/workflows/base-image.yml) runs on PRs that change
@@ -271,7 +265,6 @@ PR that bumps `version` in `desktop/package.json` and `desktop/package-lock.json
    `.deb`, `.pacman`, the Windows setup and portable `.exe`, the CLI for linux/darwin × amd64/arm64,
    and the signed Mac `.dmg`/`.zip` when Apple's signing secrets are set (skipped otherwise). Only
    when every build succeeds does it upload, write `SHA256SUMS` and publish (D49, D92, D94, D95).
-   The native app's Windows installer rides along: its job failing doesn't hold the release.
 
 Every build goes through `scripts/release-build.sh`: nothing uncommitted, and a version matching the
 tag. A failed build leaves the release a draft; rerunning the workflow picks up where it stopped.
