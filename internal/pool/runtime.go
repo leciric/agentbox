@@ -48,11 +48,15 @@ type Runtime struct {
 	Clients func(Config) *Client
 	// Poll is how often WaitReady asks the hub; 2 seconds when zero.
 	Poll time.Duration
+	// RunnerGone is how long a machine's runner may be gone after it
+	// connected before r ends its placement; RunnerGoneAfter when zero.
+	RunnerGone time.Duration
 
 	mu       sync.Mutex
 	machines map[string]Machine
-	sockets  map[string]string // the placement each kept socket is for, by name and path
-	queued   map[string]Queue  // where each machine waiting for a runner is in its pool's queue, by name
+	sockets  map[string]string    // the placement each kept socket is for, by name and path
+	queued   map[string]Queue     // where each machine waiting for a runner is in its pool's queue, by name
+	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
 }
 
 // Queue is where a machine waiting for a runner is in its pool's queue: its
@@ -86,6 +90,16 @@ func (r *Runtime) Queued(name string) (Queue, bool) {
 	q, ok := r.queued[name]
 	return q, ok
 }
+
+// RunnerGoneAfter is how long a placement may stay claimed after its runner
+// connected and went away before the daemon ends it, which stops the
+// machine. The hub keeps such a placement claimed for its daemon to end: it
+// can't tell a runner that will dial again, after the hub restarted or the
+// network dropped, from one whose pod was deleted, evicted, reached its
+// deadline or exited idle. A runner dials again within seconds; one that
+// exited pushed its work in progress first, which starting the agent again
+// brings back.
+const RunnerGoneAfter = 2 * time.Minute
 
 var (
 	_ agentrt.Runtime = (*Runtime)(nil)
@@ -187,7 +201,45 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 	if err != nil {
 		return incus.Instance{}, err
 	}
+	if r.runnerLeft(ctx, name, c, p) {
+		return incus.Instance{Name: name, Status: "Stopped"}, nil
+	}
 	return incus.Instance{Name: name, Status: status(p), LastUsedAt: p.ConnectedAt}, nil
+}
+
+// runnerLeft says whether p's runner connected and has been gone for
+// RunnerGone since, in which case it ends the placement: without that, the
+// machine would be Starting for good, waiting for a runner that never comes
+// back, since the hub hands a claimed placement to no other.
+func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p hubapi.PoolPlacement) bool {
+	left := p.Status == hubapi.PoolClaimed && !p.ConnectedAt.IsZero()
+	now := time.Now()
+	r.mu.Lock()
+	since, seen := r.left[p.ID]
+	switch {
+	case !left:
+		delete(r.left, p.ID)
+	case !seen:
+		if r.left == nil {
+			r.left = map[string]time.Time{}
+		}
+		r.left[p.ID] = now
+	}
+	r.mu.Unlock()
+	after := r.RunnerGone
+	if after <= 0 {
+		after = RunnerGoneAfter
+	}
+	if !left || !seen || now.Sub(since) < after {
+		return false
+	}
+	if err := r.end(ctx, name, c, p.ID); err != nil {
+		return false
+	}
+	r.mu.Lock()
+	delete(r.left, p.ID)
+	r.mu.Unlock()
+	return true
 }
 
 func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {

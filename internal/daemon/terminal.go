@@ -15,6 +15,26 @@ import (
 	"agentbox/internal/api"
 )
 
+// terminalCommand answers the command that reaches the agent's machine from
+// this one, through its runtime, for `agentbox shell` and `agentbox exec` on a
+// machine that isn't on this machine's Incus: without ?command its terminal,
+// attached to its tmux session (ShellArgs); with one, that command in its
+// worktree, on a terminal when ?tty=true (ExecArgs). On a pool it is
+// `agentbox pool exec`, which reaches the runner through the hub.
+func (s *Server) terminalCommand(w http.ResponseWriter, r *http.Request) error {
+	a, err := s.agentFromPath(r)
+	if err != nil {
+		return err
+	}
+	m := s.manager(nil)
+	q := r.URL.Query()
+	if command := q.Get("command"); command != "" {
+		tty, _ := strconv.ParseBool(q.Get("tty"))
+		return writeJSON(w, http.StatusOK, m.ExecArgs(a, command, tty))
+	}
+	return writeJSON(w, http.StatusOK, m.ShellArgs(a))
+}
+
 // terminal bridges a WebSocket to the agent's tmux session through a local
 // pseudo-terminal. Every connection is its own tmux client, so several viewers
 // see and type into the same session. Binary frames carry terminal bytes;

@@ -11,6 +11,7 @@ import (
 
 	"agentbox/hubapi"
 	"agentbox/internal/api"
+	"agentbox/internal/pool"
 	"agentbox/internal/state"
 )
 
@@ -121,5 +122,45 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
 		t.Errorf("disconnecting a pool nothing uses: %v", err)
+	}
+}
+
+// `agentbox shell` and `agentbox exec` on a pool agent run what the daemon's
+// runtime answers, `agentbox pool exec` with the machine's placement, not
+// `incus exec` on a machine this one doesn't have.
+func TestTerminalCommandOfAPoolAgent(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	repo := d.fixtureRepo(t, "hello-stack")
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := state.Agent{Project: p.Name, Name: "agent-01", Instance: "i1", Status: state.AgentReady, CreatedAt: time.Now(), Placement: "pool:gke", Worktree: "/workspace/app"}
+	if err := d.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.pools.Add(a.Instance, pool.Machine{Pool: "gke", Placement: "pl-1"})
+
+	shell, err := d.client.TerminalCommand(ctx, a.Ref(), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(shell[1:], " "); !strings.HasPrefix(got, "pool exec --pools-file ") ||
+		!strings.Contains(got, " --pool gke --placement pl-1 --user ") || !strings.Contains(got, " --tty -- tmux new-session -A -s ") ||
+		!strings.HasSuffix(got, " -c '/workspace/app'") {
+		t.Errorf("shell = %q", shell)
+	}
+	run, err := d.client.TerminalCommand(ctx, a.Ref(), "git status && ls", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(run[1:], " "); !strings.Contains(got, " --pool gke --placement pl-1 ") || strings.Contains(got, "--tty") ||
+		!strings.HasSuffix(got, " -- cd '/workspace/app' && git status && ls") {
+		t.Errorf("exec = %q", run)
+	}
+	if run, _ := d.client.TerminalCommand(ctx, a.Ref(), "ls", true); !strings.Contains(strings.Join(run, " "), " --tty -- cd ") {
+		t.Errorf("exec on a terminal = %q", run)
 	}
 }

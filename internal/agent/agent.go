@@ -2240,6 +2240,13 @@ func (m *Manager) ShellArgs(a state.Agent) []string {
 	return m.Runtime.UserArgs(a.Instance, m.User.Name, shellAttach(a.Worktree), true)
 }
 
+// ExecArgs is the command that runs command in the agent's worktree, in a
+// login shell as its own user, on a terminal when tty is set: Exec as a
+// command to run on this machine, which a pool agent's `agentbox exec` runs.
+func (m *Manager) ExecArgs(a state.Agent, command string, tty bool) []string {
+	return m.Runtime.UserArgs(a.Instance, m.User.Name, ExecCommand(a.Worktree, command), tty)
+}
+
 // ShellCommand is ShellArgs on Incus, run as incusPath: the incus command that
 // attaches a terminal to an agent's tmux session.
 func ShellCommand(incusPath, instance, user, worktree string) []string {
