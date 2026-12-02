@@ -417,10 +417,15 @@ func (r *Runtime) Rename(_ context.Context, name, to string) error {
 	return nil
 }
 
-// Delete ends the placement and forgets the machine.
+// Delete ends name's placement and forgets it. A runner still connected
+// pushes its work in progress first, as for a stop: ended without that, it
+// pushed as it exited, after `agentbox destroy --delete-branch` had deleted
+// that ref, which then stayed on the remote.
 func (r *Runtime) Delete(ctx context.Context, name string) error {
-	if err := r.ForceStop(ctx, name); err != nil {
-		return err
+	if err := r.StopWithin(ctx, name, 30*time.Second); err != nil {
+		if err := r.ForceStop(ctx, name); err != nil {
+			return err
+		}
 	}
 	r.Forget(name)
 	return nil
