@@ -25,6 +25,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/brief"
 	"agentbox/internal/credentials"
+	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
@@ -35,6 +36,8 @@ import (
 	"agentbox/internal/notes"
 	"agentbox/internal/opencode"
 	"agentbox/internal/paths"
+	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -262,8 +265,15 @@ func (m *Manager) ChatChoices(ctx context.Context, ai string, model, effort *str
 
 type Manager struct {
 	Store *state.Store
-	// Runtime runs the agents' machines: agentrt.Incus.
+	// Runtime runs the agents' machines: agentrt.Incus, or agentrt.Placed
+	// with Pools as its Remote when agents can be placed on pools.
 	Runtime agentrt.Runtime
+	// Pools are the machines of agents placed on pools (pool.go); nil where
+	// agents can't be.
+	Pools *pool.Runtime
+	// PoolRemote, when set, is where a pool agent's runner clones repo from
+	// instead of GitHub: for tests.
+	PoolRemote func(repo github.Repo) string
 	Paths   paths.Paths
 	Creds   credentials.Store
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
@@ -388,6 +398,8 @@ type CreateOptions struct {
 	// rather than From's tip: continuing a past agent starts at its branch,
 	// while From stays the branch its work goes back to.
 	StartAt string
+	// Placement is where the machine runs: local, pool:<name>, or empty for the project's.
+	Placement string
 	// ClaudeAccount picks a stored Claude Code account for this agent;
 	// empty means the project's account, then the machine's default.
 	ClaudeAccount string
@@ -500,11 +512,17 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			return state.Agent{}, err
 		}
 	}
-	if err := m.checkImageTool(ctx, opts.AI); err != nil {
+	onPool, err := m.placementFor(p, repo, opts.Placement)
+	if err != nil {
 		return state.Agent{}, err
 	}
-	if err := m.checkNesting(ctx, p); err != nil {
-		return state.Agent{}, err
+	if onPool == "" {
+		if err := m.checkImageTool(ctx, opts.AI); err != nil {
+			return state.Agent{}, err
+		}
+		if err := m.checkNesting(ctx, p); err != nil {
+			return state.Agent{}, err
+		}
 	}
 	ghAccount, err := m.GitHubAccountFor(p, opts.GitHubAccount)
 	if err != nil {
@@ -514,6 +532,10 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	var awaitImage func(context.Context, state.Agent) error
 	base, hasBase, err := m.ProjectBase(ctx, p.Name)
 	switch {
+	case onPool != "":
+		// A pool's runner image is its base; a project's saved base is a
+		// snapshot here, which no pod can start from.
+		source = ""
 	case err != nil:
 		return state.Agent{}, err
 	case hasBase && !opts.Clean:
@@ -550,6 +572,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		commit = newer
 	}
 	return m.build(ctx, plan{
+		pool:          onPool,
 		project:       p,
 		repo:          repo,
 		name:          opts.Name,
@@ -629,6 +652,7 @@ func (m *Manager) LockAgentWorktree(ctx context.Context, a state.Agent) error {
 
 // plan is everything build needs; Create and Fork fill it in differently.
 type plan struct {
+	pool          string // the pool the machine is placed on; "" is this machine
 	project       state.Project
 	repo          gitrepo.Repo
 	name          string // empty picks the next free agent-NN
@@ -716,7 +740,11 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		Connectors:       pl.connectors,
 		CreatedBySession: pl.leadSession,
 	}
-	if _, err := os.Stat(a.Worktree); err == nil {
+	if pl.pool != "" {
+		// The clone in the runner's pod is its worktree.
+		a.Worktree = runnerapi.Workspace
+		a.Placement = pool.PoolPrefix + pl.pool
+	} else if _, err := os.Stat(a.Worktree); err == nil {
 		return state.Agent{}, fmt.Errorf("%s already exists: remove it or choose another --name", a.Worktree)
 	}
 
@@ -817,6 +845,14 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 				return fail("chat defaults", err)
 			}
 		}
+	}
+
+	if pl.pool != "" {
+		placed, step, err := m.buildOnPool(ctx, pl, a, &undo)
+		if err != nil {
+			return fail(step, err)
+		}
+		return placed, nil
 	}
 
 	m.shareRoom(ctx, "creating "+a.Ref()+"'s worktree")
@@ -2200,6 +2236,21 @@ func (m *Manager) ShellArgs(a state.Agent) []string {
 	return m.Runtime.UserArgs(a.Instance, m.User.Name, shellAttach(a.Worktree), true)
 }
 
+// ExecArgs is the command that runs command in the agent's worktree, in a
+// login shell as its own user, on a terminal when tty is set: Exec as a
+// command to run on this machine, which a pool agent's `agentbox exec` runs.
+func (m *Manager) ExecArgs(a state.Agent, command string, tty bool) []string {
+	return m.Runtime.UserArgs(a.Instance, m.User.Name, ExecCommand(a.Worktree, command), tty)
+}
+
+// RootArgs is the command that runs the bash command as root in the agent's
+// machine with plain pipes, as a command to run on this machine: what
+// `agentbox ssh-proxy` starts an sshd with, for a machine that isn't on this
+// machine's Incus.
+func (m *Manager) RootArgs(a state.Agent, command string) []string {
+	return m.Runtime.RootArgs(a.Instance, command)
+}
+
 // ShellCommand is ShellArgs on Incus, run as incusPath: the incus command that
 // attaches a terminal to an agent's tmux session.
 func ShellCommand(incusPath, instance, user, worktree string) []string {
@@ -2241,6 +2292,12 @@ func (m *Manager) startedMeanwhile(ctx context.Context, a state.Agent) bool {
 }
 
 func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, error) {
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		if err := m.startOnPool(ctx, a); err != nil {
+			return incus.Instance{}, err
+		}
+		return m.Runtime.Instance(ctx, a.Instance)
+	}
 	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return inst, err
@@ -2362,6 +2419,9 @@ func (m *Manager) Stop(ctx context.Context, a state.Agent) error {
 			return err
 		}
 	}
+	if _, ok := PoolOf(a); ok {
+		m.stoppedOnPool(ctx, a)
+	}
 	// For "remove stopped agents' machines", which counts its days from here.
 	if err := m.Store.SetStoppedAt(ctx, a.Project, a.Name, time.Now()); err != nil {
 		m.logf("recording when %s was stopped: %v", a.Ref(), err)
@@ -2480,7 +2540,9 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 	installs := m.nodeModulesInstalls(ctx, a, err == nil && inst.Status == "Running")
 	switch {
 	case err == nil:
-		cleared := inst.Status == "Running"
+		// A pool's machine goes with its pod: nothing in it needs emptying
+		// first, and nothing of it is left behind here.
+		cleared := inst.Status == "Running" && !agentrt.IsRemote(m.Runtime, a.Instance)
 		if cleared {
 			m.clearWorktree(ctx, a)
 		} else {
@@ -2520,6 +2582,9 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 	if opts.Archived != nil {
 		opts.Archived()
 	}
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		m.forgetOnPool(context.WithoutCancel(ctx), repo, a, opts.DeleteBranch)
+	}
 	m.removeLeftovers(context.WithoutCancel(ctx), repo, a, opts)
 	return nil
 }
@@ -2537,14 +2602,18 @@ func (m *Manager) shareBusy() bool { return m.ShareBusy != nil && m.ShareBusy() 
 // removeLeftovers is what Destroy clears once the agent is archived: its
 // worktree, its branch when nothing would be lost, and its media when asked.
 func (m *Manager) removeLeftovers(ctx context.Context, repo gitrepo.Repo, a state.Agent, opts DestroyOptions) {
-	m.logf("Removing worktree %s", a.Worktree)
-	if m.WorktreeTrashed != nil && m.trashWorktree(repo, a) {
-		m.WorktreeTrashed()
-	} else {
-		m.shareRoom(ctx, "removing "+a.Ref()+"'s worktree")
-	}
-	if err := repo.RemoveWorktree(a.Worktree); err != nil {
-		m.logf("Removing worktree %s: %v", a.Worktree, err)
+	// A pool agent's worktree was in its pod, and its path names nothing
+	// here: removing it would remove whatever is there instead.
+	if _, onPool := PoolOf(a); !onPool {
+		m.logf("Removing worktree %s", a.Worktree)
+		if m.WorktreeTrashed != nil && m.trashWorktree(repo, a) {
+			m.WorktreeTrashed()
+		} else {
+			m.shareRoom(ctx, "removing "+a.Ref()+"'s worktree")
+		}
+		if err := repo.RemoveWorktree(a.Worktree); err != nil {
+			m.logf("Removing worktree %s: %v", a.Worktree, err)
+		}
 	}
 	deleteAgentRefs(repo, a.Name)
 	if a.Branch != "" && repo.BranchExists(a.Branch) {

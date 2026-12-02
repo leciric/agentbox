@@ -12,9 +12,9 @@ import (
 	"agentbox/internal/state"
 )
 
-// pool is the storage pool every agent's machine and every saved base lives
+// storagePool is the storage pool every agent's machine and every saved base lives
 // on; nothing here names another one (Usage.PoolSpace doesn't either).
-const pool = "default"
+const storagePool = "default"
 
 // DiskUsageItem is one thing measured: an agent's machine, a project's base,
 // a project's media, and so on.
@@ -60,20 +60,20 @@ func (m *Manager) DiskUsage(ctx context.Context, extra ...DiskUsageCategory) (Di
 
 	machines := DiskUsageCategory{Kind: api.DiskMachines, Label: "Agent machines"}
 	for _, a := range agents {
-		if used, err := m.storage().VolumeUsage(ctx, pool, a.Instance); err == nil {
+		if used, err := m.storage().VolumeUsage(ctx, storagePool, a.Instance); err == nil {
 			machines.Items = append(machines.Items, DiskUsageItem{Label: a.Ref(), Bytes: used})
 		}
 	}
 
 	bases := DiskUsageCategory{Kind: api.DiskBases, Label: "Base images and saved bases"}
-	if used, err := m.storage().VolumeUsage(ctx, pool, image.Base); err == nil {
+	if used, err := m.storage().VolumeUsage(ctx, storagePool, image.Base); err == nil {
 		bases.Items = append(bases.Items, DiskUsageItem{Label: "Base image", Bytes: used, Kind: api.DiskItemBaseImage})
 	}
 	for _, p := range projects {
-		if used, err := m.storage().VolumeUsage(ctx, pool, ProjectBaseInstance(p.Name)); err == nil {
+		if used, err := m.storage().VolumeUsage(ctx, storagePool, ProjectBaseInstance(p.Name)); err == nil {
 			bases.Items = append(bases.Items, DiskUsageItem{Label: p.Name + " base", Bytes: used, Kind: api.DiskItemProjectBase, Name: p.Name})
 		}
-		if used, err := m.storage().VolumeUsage(ctx, pool, PreviousBaseInstance(p.Name)); err == nil {
+		if used, err := m.storage().VolumeUsage(ctx, storagePool, PreviousBaseInstance(p.Name)); err == nil {
 			bases.Items = append(bases.Items, DiskUsageItem{Label: p.Name + " base (previous)", Bytes: used, Kind: api.DiskItemPreviousBase, Name: p.Name})
 		}
 	}
@@ -139,7 +139,7 @@ type AgentDisk struct {
 // MachineDisk is the bytes an agent's machine holds on the pool, without the
 // walk of its worktree AgentDisk adds.
 func (m *Manager) MachineDisk(ctx context.Context, a state.Agent) (int64, error) {
-	return m.storage().VolumeUsage(ctx, pool, a.Instance)
+	return m.storage().VolumeUsage(ctx, storagePool, a.Instance)
 }
 
 // AgentDisk measures one agent: its machine's root disk, the bytes its
@@ -149,7 +149,7 @@ func (m *Manager) MachineDisk(ctx context.Context, a state.Agent) (int64, error)
 // than repeating on every hover.
 func (m *Manager) AgentDisk(ctx context.Context, a state.Agent) AgentDisk {
 	var d AgentDisk
-	d.Machine, d.MachineErr = m.storage().VolumeUsage(ctx, pool, a.Instance)
+	d.Machine, d.MachineErr = m.storage().VolumeUsage(ctx, storagePool, a.Instance)
 	if a.Worktree == "" {
 		d.WorktreeErr = errors.New(a.Ref() + " has no worktree")
 	} else if m.shareBusy() && m.onShare(a.Worktree) {

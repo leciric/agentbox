@@ -87,6 +87,10 @@ type Exec interface {
 	// as UserExec does, attached to the terminal it runs in when tty is set,
 	// and with plain pipes otherwise.
 	UserArgs(name, user, command string, tty bool) []string
+	// RootArgs is the command line, run on this machine, that runs the bash
+	// command as root in the machine, with plain pipes: what carries a byte
+	// stream to a process in it (the sshd agentbox ssh-proxy starts).
+	RootArgs(name, command string) []string
 }
 
 // Proc is a command running in a machine, which UserStart started.

@@ -16,7 +16,8 @@ import (
 
 // sshProxyDaemon serves what ssh-proxy asks the daemon: its version, every
 // agent, and starting one. It answers with agents, and records the actions.
-func sshProxyDaemon(t *testing.T, agents []api.Agent) *[]string {
+// A test that wants more of the daemon gives routes that add it.
+func sshProxyDaemon(t *testing.T, agents []api.Agent, routes ...func(*http.ServeMux)) *[]string {
 	t.Helper()
 	sock := filepath.Join(t.TempDir(), "api.sock")
 	ln, err := net.Listen("unix", sock)
@@ -45,6 +46,9 @@ func sshProxyDaemon(t *testing.T, agents []api.Agent) *[]string {
 		}
 		http.NotFound(w, r)
 	})
+	for _, add := range routes {
+		add(mux)
+	}
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })

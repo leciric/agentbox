@@ -18,8 +18,14 @@ container of its own.
 - **An agent is a machine, a worktree and a branch**: an Incus container, a git worktree on
   `agentbox/<slug>` (prefix configurable, `internal/agent/branch.go`), its own network and a tmux
   terminal with its AI tool running. `agent.Manager` reaches machines through `agentrt.Runtime`
-  (`internal/agentrt`), whose devices, snapshots and storage are optional capabilities, with
-  `agentrt.Incus` its one implementation; only the base image needs Incus itself (`IncusOf`).
+  (`internal/agentrt`), whose devices, snapshots and storage are optional capabilities:
+  `agentrt.Incus`, and `agentrt.Placed`, which sends a pool agent's machine to `pool.Runtime`;
+  only the base image needs Incus itself (`IncusOf`).
+- **Pools** (`placement` `pool:<name>`, on a project or an agent): the machine is a runner pod in
+  a Kubernetes cluster behind a hub (`hubapi/pool.go`). `agentbox runner` (`internal/runner`)
+  claims a placement, clones the GitHub repository and serves `internal/runnerapi` through the
+  hub; `internal/pool` is the daemon's side. No worktree here, snapshots, devices, GPU or Android;
+  work in progress goes to `refs/agentbox/wip/<branch>`. Its image is `packaging/runner/`.
   A project's **lead** is its chat: it runs on the host with no machine, directs the agents over
   MCP and never does the work itself.
 - **Six AI tools**: Claude Code, Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI, driven by the app's chat through **ACP**
