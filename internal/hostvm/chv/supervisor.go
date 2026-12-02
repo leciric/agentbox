@@ -404,7 +404,14 @@ func daemonJSON(ctx context.Context, client *http.Client, method, path string, o
 	if err != nil {
 		return err
 	}
-	defer func() { _ = resp.Body.Close() }()
+	// Read to its end before it is closed: a JSON decoder stops at the end
+	// of the value, and closing a vsock connection with the rest unread (the
+	// newline, the last chunk) resets it, which Cloud Hypervisor logs, every
+	// 2 s for the loops that ask this often (repeatedLines).
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode/100 != 2 {
 		var e api.Error
 		_ = json.NewDecoder(resp.Body).Decode(&e)

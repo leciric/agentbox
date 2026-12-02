@@ -100,6 +100,57 @@ type prefixWriter struct {
 	w      io.Writer
 	mu     sync.Mutex
 	buf    []byte
+	// noisy is each repeatedLine's count since it was last written, and when
+	// that was; now is time.Now, or a test's.
+	noisy map[string]*noisyLine
+	now   func() time.Time
+}
+
+// repeatedLines are what Cloud Hypervisor says again and again with nothing
+// new in it, by what the line contains. "vsock: error reading from backing
+// stream … ConnectionReset" is a connection to the VM's vsock that the host's
+// end closed with something from the guest still unread: the supervisor's
+// own requests to the daemon did, one every 2 s (daemonJSON, hostload.HTTPPut,
+// which now read their answers to the end), and it filled vm.log with 363,000
+// such lines, 106 MB, in a week. Anything else that closes early (an ssh
+// session ending, a forward's client going) says it too, and none of it is
+// news: the first is written, then one line every noisyEvery saying how many.
+var repeatedLines = []string{"error reading from backing stream"}
+
+// noisyEvery is how often a repeated line is written again, with its count.
+const noisyEvery = 10 * time.Minute
+
+type noisyLine struct {
+	at    time.Time
+	since int
+}
+
+// line writes one line of the child's, unless it repeats (repeatedLines).
+func (p *prefixWriter) line(line []byte) {
+	for _, mark := range repeatedLines {
+		if !bytes.Contains(line, []byte(mark)) {
+			continue
+		}
+		now := time.Now()
+		if p.now != nil {
+			now = p.now()
+		}
+		if p.noisy == nil {
+			p.noisy = map[string]*noisyLine{}
+		}
+		n := p.noisy[mark]
+		if n == nil {
+			p.noisy[mark] = &noisyLine{at: now}
+			break // the first: as it is
+		}
+		if n.since++; now.Sub(n.at) < noisyEvery {
+			return
+		}
+		_, _ = fmt.Fprintf(p.w, "%s%s (%d like it in the last %s)\n", p.prefix, line, n.since, now.Sub(n.at).Round(time.Second))
+		n.at, n.since = now, 0
+		return
+	}
+	_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, line)
 }
 
 func (p *prefixWriter) Write(b []byte) (int, error) {
@@ -111,11 +162,11 @@ func (p *prefixWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf[:i])
+		p.line(p.buf[:i])
 		p.buf = p.buf[i+1:]
 	}
 	if len(p.buf) > 64<<10 {
-		_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf)
+		p.line(p.buf)
 		p.buf = nil
 	}
 	return len(b), nil

@@ -35,6 +35,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
@@ -183,6 +184,9 @@ func HTTPPut(dial func(ctx context.Context) (net.Conn, error)) Put {
 		if err != nil {
 			return err
 		}
+		// Read to its end first: closing a vsock connection with any of the
+		// answer unread resets it, and Cloud Hypervisor logs each one.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		_ = resp.Body.Close()
 		if resp.StatusCode/100 != 2 {
 			return fmt.Errorf("PUT /v1/host/load: %s", resp.Status)
