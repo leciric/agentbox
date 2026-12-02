@@ -12,10 +12,12 @@ Codex and OpenCode with their ACP adapters), installed with mise into
 package list, copy it into the Dockerfile too.
 
 Claude Code, its ACP adapter, Cursor's SDK and Copilot CLI are not in the image
-(we may not redistribute them). `entrypoint.sh` installs them at pod start, at the
-versions in `tools.txt` (copied to `/usr/local/share/agentbox/tools.txt`), then
-runs `agentbox runner "$@"`. If that install fails it logs a warning and
-starts the runner anyway. The pod needs network access to npm and GitHub then.
+(we may not redistribute them). `entrypoint.sh` runs `agentbox runner "$@"` at
+once, and the runner installs them, at the versions in `tools.txt` (copied to
+`/usr/local/share/agentbox/tools.txt`), only after it has claimed a placement
+(`--prepare`); the pod turns Ready at the claim (`--ready-file`), so KEDA starts
+no second pod while the first installs. If that install fails it logs a warning
+and serves the placement anyway. The pod needs network access to npm and GitHub then.
 
 ## Build
 

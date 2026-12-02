@@ -14,13 +14,17 @@
         "enabled": { "type": "boolean" },
         "pollingInterval": { "type": "integer", "minimum": 1 },
         "maxReplicaCount": { "type": "integer", "minimum": 1 },
-        "scalingStrategy": { "enum": ["default", "custom", "accurate", "eager"] }
+        "scalingStrategy": { "enum": ["custom", "accurate", "eager"] },
+        "pendingPodConditions": { "type": "array", "items": { "type": "string" } },
+        "customScalingQueueLengthDeduction": { "type": "integer" },
+        "customScalingRunningJobPercentage": { "type": ["string", "number"] }
       }
     },
     "runner": {
       "type": "object",
       "properties": {
         "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "readinessPeriodSeconds": { "type": "integer", "minimum": 1 },
         "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
         "networkPolicy": {
           "type": "object",

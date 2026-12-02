@@ -125,16 +125,30 @@ runnerSecret:
 # kedacore/keda -n keda --create-namespace`.
 keda:
   enabled: true
-  # Seconds between two reads of the hub's pending count.
+  # Seconds between two reads of the hub's pending count. 5 is safe because
+  # of pendingPodConditions below: a pod that hasn't claimed its placement yet
+  # still counts against it, however long it takes to start.
   pollingInterval: 5
   # The most runner pods at once: the pool's size.
   maxReplicaCount: 40
   # The hub's pending count drops the moment a runner claims a placement, so it
   # holds only placements nobody has. `accurate` starts a pod for each of them
-  # (less the pods still starting, which haven't claimed one yet); the default
-  # strategy would take every running pod off the count too, and with 5 agents
-  # at work a 6th placement would wait for a pod forever.
+  # less the pods still pending; `default` would take every running pod off
+  # the count too, so with 5 agents at work a 6th placement would wait for a
+  # pod forever (and KEDA 2.20 refuses the name `default` anyway).
   scalingStrategy: accurate
+  # Which pod conditions make a job no longer pending. KEDA's default is the
+  # pod Running, but a runner pod runs a while before it claims (it used to
+  # install the agent tools first, about 75 s); with Running, a pod not yet
+  # claimed came off KEDA's pending count while its placement stayed on the
+  # hub's, and KEDA started another pod every poll (4 pods for one agent). The
+  # runner turns Ready only once it has claimed (its readinessProbe), so with
+  # Ready, the two counts agree.
+  pendingPodConditions: ["Ready"]
+  # Only for scalingStrategy: custom (KEDA's scalingStrategy fields): what
+  # comes off the queue length, and the share of running jobs that does.
+  customScalingQueueLengthDeduction: 0
+  customScalingRunningJobPercentage: "1.0"
   # Finished jobs kept for `kubectl logs`.
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 10
@@ -153,11 +167,18 @@ runner:
   args: []
   extraEnv: []
 
+  # How often the readiness probe looks for the runner's claim
+  # (keda.pendingPodConditions).
+  readinessPeriodSeconds: 2
+
   # Requests and NO limits: an agent builds and tests in bursts, and a limit
   # would throttle or OOM-kill it where a neighbour's spare capacity is free.
+  # The CPU request is small because an agent mostly waits on its model and
+  # bursts into idle CPU: a 1-CPU request fit only ~4 agents on a 4-vCPU
+  # node (Azure E4) that has memory for many more. Memory is what packs them.
   resources:
     requests:
-      cpu: "1"
+      cpu: 100m
       memory: 2Gi
 
   # The longest a runner pod lives, whatever the agent is doing: it is sent

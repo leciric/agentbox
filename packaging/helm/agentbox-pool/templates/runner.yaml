@@ -53,6 +53,17 @@ spec:
     strategy: gradual
   scalingStrategy:
     strategy: {{ .Values.keda.scalingStrategy }}
+    {{- if eq .Values.keda.scalingStrategy "custom" }}
+    customScalingQueueLengthDeduction: {{ .Values.keda.customScalingQueueLengthDeduction }}
+    customScalingRunningJobPercentage: {{ .Values.keda.customScalingRunningJobPercentage | quote }}
+    {{- end }}
+    # A runner pod is Ready only once it has claimed a placement (its probe,
+    # below): until then KEDA counts it as pending, as the hub still counts
+    # its placement, and starts no second pod for it. See values.yaml.
+    {{- with .Values.keda.pendingPodConditions }}
+    pendingPodConditions:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
   triggers:
     - type: metrics-api
       metadata:
@@ -110,9 +121,18 @@ spec:
                   secretKeyRef:
                     name: {{ $secretName }}
                     key: {{ .Values.runnerSecret.key }}
+              - name: AGENTBOX_RUNNER_READY_FILE
+                value: /run/agentbox/ready
               {{- with .Values.runner.extraEnv }}
               {{- toYaml . | nindent 14 }}
               {{- end }}
+            # Ready once the runner has claimed its placement, before it
+            # installs the agent tools: keda.pendingPodConditions.
+            readinessProbe:
+              exec:
+                command: [test, -f, /run/agentbox/ready]
+              periodSeconds: {{ .Values.runner.readinessPeriodSeconds }}
+              failureThreshold: 1
             # Requests only: see values.yaml.
             resources:
               {{- toYaml .Values.runner.resources | nindent 14 }}

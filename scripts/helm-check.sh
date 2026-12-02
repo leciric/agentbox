@@ -44,15 +44,20 @@ expect_refusal() { # expect_refusal <text the error must have> [helm flags]
 }
 expect_refusal 'database.external.dsn' --set database.mode=external
 expect_refusal '/database/mode' --set database.mode=mysql
+expect_refusal '/keda/scalingStrategy' --set keda.scalingStrategy=default
 
 # A runner pod's promises: no limits, no Kubernetes credentials, one runner per
-# pending placement and 40 at most, a deadline, and a NetworkPolicy.
+# pending placement (counted pending until it claims) and 40 at most, a deadline, and a NetworkPolicy.
 runner=$(render --set runnerSecret.value=abx_q_ci -s templates/runner.yaml)
 has() { grep -qE -- "$1" <<<"$runner" || fail "the runner pods lack: $2"; }
 has '^kind: ScaledJob' 'a KEDA ScaledJob'
 has '^ +- type: metrics-api' 'the metrics-api scaler'
 has '^ +valueLocation: pending' 'valueLocation pending'
 has '^ +strategy: accurate' 'the accurate scaling strategy'
+has '^ +pendingPodConditions:' 'pendingPodConditions'
+has '^ +- Ready$' 'the Ready pending condition'
+has '^ +readinessProbe:' 'a readiness probe on the claim'
+has '^ +value: /run/agentbox/ready$' 'the ready file the probe reads'
 has '^ +maxReplicaCount: 40$' 'maxReplicaCount 40'
 has '^ +activeDeadlineSeconds: [0-9]+' 'activeDeadlineSeconds'
 has '^ +kubernetes.io/arch: arm64' 'the arm64 nodeSelector'

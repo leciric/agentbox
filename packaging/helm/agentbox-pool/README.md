@@ -13,7 +13,8 @@ autoscaler.
 | An external Postgres by DSN or Secret (`external`), or SQLite on a PVC (`sqlite`) | `templates/database-secret.yaml`, `sqlite-pvc.yaml` |
 | ScaledJob (metrics-api on the hub's pending count, `accurate`, at most 40), the runner pod, a ServiceAccount, a NetworkPolicy | `templates/runner.yaml` |
 
-Runner pods ask for 1 CPU and 2 GiB and have no limits, never get a Kubernetes
+Runner pods ask for 100m CPU and 2 GiB (memory, not CPU, decides how many
+fit on a node) and have no limits, never get a Kubernetes
 token, run at most `runner.activeDeadlineSeconds`, and may reach the hub, DNS
 and the internet, nothing else. Every value is documented in
 [`values.yaml`](values.yaml).
