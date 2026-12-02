@@ -391,7 +391,10 @@ impl AppView {
         move |menu, window, cx| {
             let a = agent.clone();
             let r = a.r#ref.clone();
-            let actions = st::lifecycle_actions(&a.state);
+            let actions = st::lifecycle_actions_of(
+                &a.state,
+                super::settings::pool_of(&a.placement).is_some(),
+            );
             let item = |label: String, f: MenuAction| {
                 let view = view.clone();
                 PopupMenuItem::new(label).on_click(move |_, window, cx| {
@@ -1025,9 +1028,10 @@ impl AppView {
     pub(super) fn render_agent_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let a = self.open_agent()?.clone();
         let (text, tone) = st::chat_label(&a);
-        let primary = st::lifecycle_actions(&a.state)
-            .into_iter()
-            .find(|x| x.primary());
+        let primary =
+            st::lifecycle_actions_of(&a.state, super::settings::pool_of(&a.placement).is_some())
+                .into_iter()
+                .find(|x| x.primary());
         let r = a.r#ref.clone();
         let info_open = self.agent.info.as_deref() == Some(r.as_str());
         let menu_tip: SharedString = t("agent.view.moreActions").into();

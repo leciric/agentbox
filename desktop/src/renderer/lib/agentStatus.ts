@@ -25,6 +25,8 @@ export function chatLabel(agent: T.Agent): { text: string; tone: StatusTone } {
   const hold = onHold(agent);
   if (hold) return { text: hold.text, tone: agent.hold === 'idle' ? 'muted' : 'warning' };
   if (agent.state === 'initializing' || agent.state === 'queued') return { text: t('agent.status.initializing'), tone: 'live' };
+  // Its machine on its way up: a pool's pod its runner is connecting.
+  if (agent.state === 'starting') return { text: t('agent.status.starting'), tone: 'live' };
   if (agent.chat === 'waiting') return { text: t('agent.status.needsYou'), tone: 'urgent' };
   if (agent.state === 'incomplete') return { text: t('agent.status.needsAttention'), tone: 'error' };
   if (agent.state === 'missing') return { text: t('agent.status.missing'), tone: 'error' };

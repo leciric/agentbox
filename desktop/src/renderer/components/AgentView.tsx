@@ -155,7 +155,7 @@ export function AgentView({
   const chatty = !!agent && usesChat(agent);
   const place = agentPlace(tab);
   const active: AgentTab = !place.tab || (place.tab === 'chat' && !chatty) ? (chatty ? 'chat' : 'terminal') : place.tab;
-  const actions = lifecycleActions(agent?.state ?? '');
+  const actions = lifecycleActions(agent?.state ?? '', !!pool);
   const primary = actions.find((name) => lifecycleButton[name].primary);
   // The chat's New chat is the header's icon, and its ⋯ has the agent's own
   // items, five or so, with the copies and Reload tools under More.

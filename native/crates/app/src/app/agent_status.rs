@@ -161,6 +161,10 @@ pub fn chat_label(a: &impl AgentLike) -> (String, Tone) {
     if state == "initializing" || state == "queued" {
         return (t("agent.status.initializing"), Tone::Live);
     }
+    // Its machine on its way up: a pool's pod its runner is connecting.
+    if state == "starting" {
+        return (t("agent.status.starting"), Tone::Live);
+    }
     if chat == "waiting" {
         return (t("agent.status.needsYou"), Tone::Urgent);
     }
@@ -360,15 +364,19 @@ impl Action {
     }
 }
 
-pub fn lifecycle_actions(state: &str) -> Vec<Action> {
+/// lifecycle_actions_of is what an agent in state can be asked to do
+/// (lifecycleActions). pooled is an agent on a pool, whose pod can't be
+/// paused: it is there or it isn't. One starting, waiting for a runner, can
+/// be stopped, which takes it out of the pool's queue.
+pub fn lifecycle_actions_of(state: &str, pooled: bool) -> Vec<Action> {
     let mut out = Vec::new();
     match state {
-        "running" => out.push(Action::Pause),
+        "running" if !pooled => out.push(Action::Pause),
         "paused" => out.push(Action::Resume),
         "stopped" => out.push(Action::Start),
         _ => {}
     }
-    if state == "running" || state == "paused" {
+    if state == "running" || state == "paused" || state == "starting" {
         out.push(Action::Stop);
     }
     out
@@ -606,15 +614,17 @@ mod tests {
     #[test]
     fn lifecycle_follows_the_state() {
         assert_eq!(
-            lifecycle_actions("running"),
+            lifecycle_actions_of("running", false),
             vec![Action::Pause, Action::Stop]
         );
         assert_eq!(
-            lifecycle_actions("paused"),
+            lifecycle_actions_of("paused", false),
             vec![Action::Resume, Action::Stop]
         );
-        assert_eq!(lifecycle_actions("stopped"), vec![Action::Start]);
-        assert!(lifecycle_actions("missing").is_empty());
+        assert_eq!(lifecycle_actions_of("stopped", false), vec![Action::Start]);
+        assert_eq!(lifecycle_actions_of("running", true), vec![Action::Stop]);
+        assert_eq!(lifecycle_actions_of("starting", false), vec![Action::Stop]);
+        assert!(lifecycle_actions_of("missing", false).is_empty());
     }
 
     #[test]

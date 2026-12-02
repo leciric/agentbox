@@ -164,7 +164,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
 
   // An agent's lifecycle, offered as its state allows when it's the one
   // you're on; asked for, any agent.
-  const states = here ? lifecycleActions(agentOf(here)?.state ?? '') : (['start', 'stop', 'pause', 'resume'] as const);
+  const states = here ? lifecycleActions(agentOf(here)?.state ?? '', onPool(agentOf(here))) : (['start', 'stop', 'pause', 'resume'] as const);
   const lifecycle = (
     [
       ['start', Play, 'palette.done.start'],

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
+import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
 import { onPool, placementValue, places, poolOf, poolQueueLabel } from './placement.ts';
 
@@ -50,4 +51,11 @@ test("a queued pool agent says its place in line, then that it waits for the clu
   assert.equal(poolQueueLabel({ poolQueue: { position: 1, waiting: true } }), 'Waiting for a machine in the cluster');
   assert.equal(poolQueueLabel({}), undefined);
   assert.deepEqual(chatLabel({ state: 'initializing', poolQueue: { position: 2 } } as T.Agent), { text: 'In the pool’s queue, number 2', tone: 'live' });
+});
+
+test("a pool agent can't be paused, and one starting can be stopped", () => {
+  assert.deepEqual(lifecycleActions('running', true), ['stop']);
+  assert.deepEqual(lifecycleActions('running'), ['pause', 'stop']);
+  assert.deepEqual(lifecycleActions('starting', true), ['stop']);
+  assert.deepEqual(chatLabel({ state: 'starting' } as T.Agent), { text: 'Starting', tone: 'live' });
 });

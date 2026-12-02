@@ -1682,7 +1682,11 @@ func (s *Server) agentAction(action string) func(http.ResponseWriter, *http.Requ
 				_, err = s.finishCreate(a)
 				break
 			}
-			if s.bootWaits() {
+			// A pool agent's start waits for a runner to take its new
+			// placement, minutes on a cluster adding a node: aside too, its
+			// place in the queue showing meanwhile (Agent.PoolQueue), and
+			// stopping it the way out.
+			if s.bootWaits() || onPool(a) {
 				// Its boot waits its turn, or for the user's computer to be
 				// over its hard floor, On hold, for as long as that takes:
 				// not in the request, which the app gives up on after
