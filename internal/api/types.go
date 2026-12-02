@@ -2695,9 +2695,10 @@ type RetiredAgent struct {
 	Branch string `json:"branch,omitempty"` // where its work stays
 	Reason string `json:"reason,omitempty"` // why it was skipped, or what failed
 	// Unpushed is set, when agents are named, on one whose branch has
-	// commits that are nowhere else: not pushed, merged or in its pull
-	// request. Retiring keeps the branch, so they stay on it; it's said so
-	// the phone can warn before retiring it.
+	// commits that are nowhere else: not on a remote and not merged. A
+	// commit only in its pull request's head still counts, as retiring
+	// doesn't read the pull request. Retiring keeps the branch, so they stay
+	// on it; it's said so the phone can warn before retiring it.
 	Unpushed bool `json:"unpushed,omitempty"`
 	// UnpushedUnknown is set instead when its branch couldn't be read, so
 	// whether it has such commits isn't known: not the same as none.

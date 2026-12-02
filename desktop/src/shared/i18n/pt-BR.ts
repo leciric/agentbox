@@ -4120,6 +4120,7 @@ export const ptBR: Messages = {
   'web.phone.agent.retireUnpushed': 'A branch {branch} tem commits que não foram enviados a lugar nenhum. Aposentar os mantém na branch, só no computador.',
   'web.phone.agent.retireCheckFailed': 'Não foi possível ver o que aposentar deixaria para trás: {error}',
   'web.phone.agent.retireRetry': 'Verificar de novo',
+  'web.phone.agent.retireCheckEmpty': 'O AgentBox não disse nada sobre este agente',
   'web.phone.agent.retireUnpushedUnknown': 'Não foi possível ler a branch {branch}, então não se sabe se ela tem commits não enviados. Aposentar mantém a branch de qualquer jeito.',
   'web.phone.agent.retired': '{name} aposentado: máquina parada, branch mantida',
   'web.phone.mediaHint': 'Capturas de tela, gravações e arquivos',

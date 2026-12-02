@@ -308,9 +308,11 @@ function RetireDialog({ agent, open, onOpenChange }: { agent: T.Agent; open: boo
             <LoaderCircle className="size-4 animate-spin" />
             {t('web.phone.agent.retireChecking')}
           </p>
-        ) : dry.error ? (
+        ) : check === 'failed' ? (
+          // The check failed, or answered nothing about this agent (gone
+          // from its project since): either way, say so and offer it again.
           <div className="grid gap-2">
-            <Warning tone="rose">{t('web.phone.agent.retireCheckFailed', { error: errorMessage(dry.error) })}</Warning>
+            <Warning tone="rose">{t('web.phone.agent.retireCheckFailed', { error: dry.error ? errorMessage(dry.error) : t('web.phone.agent.retireCheckEmpty') })}</Warning>
             <SheetButton onClick={() => void dry.refetch()} disabled={dry.isFetching} icon={dry.isFetching ? <LoaderCircle className="size-4 animate-spin" /> : undefined} data-phone-retire-retry>
               {t('web.phone.agent.retireRetry')}
             </SheetButton>
