@@ -453,6 +453,78 @@ func TestRunnerExitsIdle(t *testing.T) {
 	}
 }
 
+// TestMachineStopsWhenItsRunnerLeaves checks a machine whose runner went
+// away without its placement ending (its pod deleted: SIGTERM) stops, once
+// it has been gone for RunnerGone, rather than starting for good, and that
+// its placement ends on the hub.
+func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	hub := hubtest.New(t)
+	repo, _ := origin(t)
+	pools := pool.File(t.TempDir())
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := pool.ClientFor(pools, "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: "gone", Repo: repo, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rctx, sigterm := context.WithCancel(ctx)
+	defer sigterm()
+	done := make(chan error, 1)
+	go func() {
+		dir := t.TempDir()
+		done <- runner.Run(rctx, runner.Config{
+			Hub: hub.URL, Secret: hub.RunnerSecret(), Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
+			ClaimFor: 10 * time.Second, PushEvery: time.Hour, Log: logWriter{t},
+		})
+	}()
+	if _, err := c.WaitConnected(ctx, p.ID, 20*time.Millisecond, nil); err != nil {
+		t.Fatal(err)
+	}
+	rt := &pool.Runtime{PoolsFile: pools, RunnerGone: 300 * time.Millisecond}
+	rt.Add("m", pool.Machine{Pool: "team", Placement: p.ID})
+	if inst, err := rt.Instance(ctx, "m"); err != nil || inst.Status != "Running" {
+		t.Fatalf("machine with its runner = %+v, %v", inst, err)
+	}
+
+	sigterm()
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the runner didn't exit on SIGTERM")
+	}
+	var statuses []string
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		inst, err := rt.Instance(ctx, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(statuses) == 0 || statuses[len(statuses)-1] != inst.Status {
+			statuses = append(statuses, inst.Status)
+		}
+		if inst.Status == "Stopped" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if got := strings.Join(statuses, " "); got != "Starting Stopped" && got != "Running Starting Stopped" {
+		t.Fatalf("statuses after the runner left = %q, want Starting until RunnerGone, then Stopped", got)
+	}
+	if ended, err := c.Placement(ctx, p.ID); err != nil || !hubapi.PoolEnded(ended.Status) {
+		t.Fatalf("placement after its runner left = %+v, %v; want it ended", ended, err)
+	}
+	if m, _ := rt.Machine("m"); m.Placement != "" {
+		t.Errorf("machine still holds placement %q", m.Placement)
+	}
+}
+
 // TestRunnerWithNothingToClaim checks a runner KEDA started for a placement
 // another runner took exits cleanly.
 func TestRunnerWithNothingToClaim(t *testing.T) {

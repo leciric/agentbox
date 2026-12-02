@@ -203,6 +203,31 @@ func TestIdleReclaimStopsAFinishedAgent(t *testing.T) {
 	}
 }
 
+// TestIdleReclaimLeavesAnAgentJustStarted: an agent started again after idle
+// reclaim stopped it isn't stopped at once for the time it idled before: its
+// clock starts again when it has started, as a message's would.
+func TestIdleReclaimLeavesAnAgentJustStarted(t *testing.T) {
+	t.Parallel()
+	d, a, _ := newIdleReclaimTest(t, true)
+	ctx := context.Background()
+	d.srv.setOutcome(a, api.AgentOutcomeDone, "")
+	d.srv.stepIdleReclaim(ctx, time.Now())
+	if got := instanceStatus(t, d); got != "Stopped" {
+		t.Fatalf("instance = %q after an hour finished, want Stopped", got)
+	}
+	if err := d.srv.startMachine(ctx, d.srv.manager(nil), a, "a start request"); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.stepIdleReclaim(ctx, time.Now().Add(time.Minute))
+	if got := instanceStatus(t, d); got != "Running" {
+		t.Fatalf("instance = %q a minute after it was started, want Running", got)
+	}
+	d.srv.stepIdleReclaim(ctx, time.Now().Add(11*time.Minute))
+	if got := instanceStatus(t, d); got != "Stopped" {
+		t.Fatalf("instance = %q 11 minutes after it was started, finished, want Stopped", got)
+	}
+}
+
 // TestIdleReclaimSaysWhatItStopped: what couldn't be frozen and was stopped
 // is said in the agent's chat, without starting a turn.
 func TestIdleReclaimSaysWhatItStopped(t *testing.T) {
