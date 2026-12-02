@@ -53,7 +53,7 @@ type Config struct {
 	AgentSocket string
 	// ClaimFor is how long the runner waits for a placement to claim before
 	// it exits: KEDA starts it for one that is pending, which another runner
-	// may have taken first. 10 minutes when zero.
+	// may have taken first. 1 minute when zero.
 	ClaimFor time.Duration
 	// IdleAfter is how long it runs with no request and no byte on any
 	// stream before it pushes its work and exits. 2 hours when zero.
@@ -61,6 +61,17 @@ type Config struct {
 	// PushEvery is how often it pushes its work in progress. 10 minutes when
 	// zero.
 	PushEvery time.Duration
+	// Prepare, when set, runs once the placement is claimed and before the
+	// tunnel opens: the pod's slow start (installing the agent tools) goes
+	// here, so a runner claims first. A failure is logged, not fatal: the
+	// daemon sees a tool missing.
+	Prepare func(ctx context.Context) error
+	// ReadyFile, when set, is written once the placement is claimed and
+	// removed when Run returns: the pod's readiness probe. Until it exists
+	// the pod counts as pending to KEDA (scalingStrategy.pendingPodConditions
+	// Ready), as its placement still does to the hub, so one queued agent
+	// gets one pod however long the pod takes to start.
+	ReadyFile string
 	// HTTP is the client for the hub; http.DefaultClient when nil.
 	HTTP *http.Client
 	Log  io.Writer
@@ -75,7 +86,7 @@ var errGone = errors.New("the placement ended")
 
 func (c *Config) defaults() {
 	if c.ClaimFor <= 0 {
-		c.ClaimFor = 10 * time.Minute
+		c.ClaimFor = time.Minute
 	}
 	if c.IdleAfter <= 0 {
 		c.IdleAfter = 2 * time.Hour
@@ -135,6 +146,19 @@ func Run(ctx context.Context, cfg Config) error {
 	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}}
 	r.touch()
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
+	if cfg.ReadyFile != "" {
+		if err := os.WriteFile(cfg.ReadyFile, []byte(claim.Placement.ID+"\n"), 0o644); err != nil {
+			r.logf("warning: writing the ready file %s: %v", cfg.ReadyFile, err)
+		}
+		defer func() { _ = os.Remove(cfg.ReadyFile) }()
+	}
+	if cfg.Prepare != nil {
+		r.logf("preparing the machine")
+		if err := cfg.Prepare(ctx); err != nil {
+			r.logf("warning: preparing the machine: %v", err)
+		}
+		r.touch()
+	}
 	if !onTmpfs(cfg.SecretsDir) {
 		r.logf("warning: %s isn't a tmpfs: mount a memory-backed emptyDir there, or credentials land on the node's disk", cfg.SecretsDir)
 	}

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -22,6 +24,7 @@ const RunnerSecretEnv = "AGENTBOX_RUNNER_SECRET"
 // newRunnerCmd is agentbox runner, which a pool's pod runs.
 func newRunnerCmd() *cobra.Command {
 	cfg := runner.Config{Version: version}
+	var prepare string
 	cmd := &cobra.Command{
 		Use:   "runner",
 		Short: "Run one pool agent's machine: what a pool's runner pod runs",
@@ -49,6 +52,13 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 				return fmt.Errorf("the runner needs its pool's runner secret in $%s", RunnerSecretEnv)
 			}
 			cfg.Log = cmd.ErrOrStderr()
+			if prepare != "" {
+				cfg.Prepare = func(ctx context.Context) error {
+					c := exec.CommandContext(ctx, "/bin/sh", "-c", prepare)
+					c.Stdout, c.Stderr = cmd.ErrOrStderr(), cmd.ErrOrStderr()
+					return c.Run()
+				}
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, os.Interrupt)
 			defer stop()
 			err := runner.Run(ctx, cfg)
@@ -63,7 +73,9 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 	f.StringVar(&cfg.Hub, "hub", os.Getenv("AGENTBOX_POOL_HUB"), "the hub's URL")
 	f.StringVar(&cfg.Workspace, "workspace", runnerapi.Workspace, "where the repository is cloned")
 	f.StringVar(&cfg.SecretsDir, "secrets-dir", runnerapi.SecretsDir, "the tmpfs credentials and secrets go to")
-	f.DurationVar(&cfg.ClaimFor, "claim-for", 10*time.Minute, "how long to wait for a placement to claim before exiting")
+	f.StringVar(&prepare, "prepare", os.Getenv("AGENTBOX_RUNNER_PREPARE"), "a shell command run once a placement is claimed, before serving it (the pod's tool setup)")
+	f.StringVar(&cfg.ReadyFile, "ready-file", os.Getenv("AGENTBOX_RUNNER_READY_FILE"), "a file written once a placement is claimed, for the pod's readiness probe")
+	f.DurationVar(&cfg.ClaimFor, "claim-for", time.Minute, "how long to wait for a placement to claim before exiting")
 	f.DurationVar(&cfg.IdleAfter, "idle", 2*time.Hour, "exit after this long with nothing to do")
 	f.DurationVar(&cfg.PushEvery, "push-every", 10*time.Minute, "how often to push the work in progress")
 	return cmd

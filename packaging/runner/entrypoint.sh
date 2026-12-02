@@ -4,9 +4,15 @@
 # Installs the agent tools the image may not carry (Claude Code, its ACP
 # adapter, Cursor's SDK and Copilot CLI: internal/image/published.go
 # `unpublished`) at the versions tools.txt pins, with mise, as the published
-# image's tools.sh does; then execs `agentbox runner "$@"`. A failed install is
-# a warning, not a failure: the runner starts and the daemon sees the tool
-# missing.
+# image's tools.sh does.
+#
+# The install takes about 75 s, so it runs AFTER the runner has claimed its
+# placement: this script execs `agentbox runner` at once and hands it
+# `$0 --install-tools` as its --prepare command. Until the claim the pod is
+# not Ready (--ready-file, the chart's readiness probe), so KEDA keeps
+# counting it as pending and starts no second pod for the same placement.
+# A failed install is a warning, not a failure: the runner serves the
+# placement and the daemon sees the tool missing.
 set -uo pipefail
 
 TOOLS_TXT=${AGENTBOX_TOOLS_TXT:-/usr/local/share/agentbox/tools.txt}
@@ -39,10 +45,14 @@ install_tools() {
   chmod -R a+rX /etc/mise 2>/dev/null || true
 }
 
-if [[ -f $TOOLS_TXT ]]; then
-  install_tools || log "warning: could not install the agent tools (${STARTUP_TOOLS[*]}); starting the runner without them"
-else
-  log "warning: $TOOLS_TXT not found, not installing the agent tools"
+if [[ ${1:-} == --install-tools ]]; then
+  if [[ -f $TOOLS_TXT ]]; then
+    install_tools || log "warning: could not install the agent tools (${STARTUP_TOOLS[*]}); serving the placement without them"
+  else
+    log "warning: $TOOLS_TXT not found, not installing the agent tools"
+  fi
+  exit 0
 fi
 
+export AGENTBOX_RUNNER_PREPARE=${AGENTBOX_RUNNER_PREPARE-"$0 --install-tools"}
 exec agentbox runner "$@"
