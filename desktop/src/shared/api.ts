@@ -4564,6 +4564,7 @@ export interface FanOutRequest {
   task: string;
   branch?: string;
   from?: string;
+  placement?: string;
   variants: FanOutVariant[];
   judge?: boolean;
 }

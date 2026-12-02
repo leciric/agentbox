@@ -139,7 +139,7 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 	for i, v := range req.Variants {
 		label := groupLabel(i + 1)
 		one := api.CreateAgentRequest{
-			Project: req.Project, Title: req.Title + " · " + label, Branch: groupBranch(base, i+1), From: req.From,
+			Project: req.Project, Title: req.Title + " · " + label, Branch: groupBranch(base, i+1), From: req.From, Placement: req.Placement,
 			Task: groupTask(req.Task, label, len(req.Variants)),
 			AI:   v.AI, Model: v.Model, Effort: v.Effort, ContextWindow: v.ContextWindow,
 			ClaudeAccount: v.ClaudeAccount, CodexAccount: v.CodexAccount, OpenCodeAccounts: v.OpenCodeAccounts, CursorAccount: v.CursorAccount, GeminiAccount: v.GeminiAccount, CopilotAccount: v.CopilotAccount,

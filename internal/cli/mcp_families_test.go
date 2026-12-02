@@ -168,8 +168,9 @@ func TestLeadToolsBudget(t *testing.T) {
 	// are always on (create_agent's goal was off in this count before), and
 	// tell_agent sets and clears a running agent's. 1 KiB more for todos, the
 	// user's todo list. 1 KiB more for appearance, the app's look, whose
-	// fields come back from its show rather than sitting in its schema.
-	const budget = 29<<10 + 1<<9 + 1<<9
+	// fields come back from its show rather than sitting in its schema. Half a
+	// KiB more for placement on create_agent and fan_out.
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}

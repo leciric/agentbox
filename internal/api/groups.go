@@ -18,6 +18,9 @@ type FanOutRequest struct {
 	// letter appended ("feat-login-a"); empty makes one from Title.
 	Branch string `json:"branch,omitempty"`
 	From   string `json:"from,omitempty"`
+	// Placement is where every agent of the group runs, as
+	// CreateAgentRequest.Placement; empty is the project's.
+	Placement string `json:"placement,omitempty"`
 	// Variants is one entry per agent, at least two and at most six.
 	Variants []FanOutVariant `json:"variants"`
 	// Judge asks the project's chat to compare the agents' work and

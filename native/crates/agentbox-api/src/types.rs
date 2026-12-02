@@ -7542,6 +7542,8 @@ pub struct FanOutRequest {
     pub branch: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub from: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
     #[serde(deserialize_with = "nullable")]
     pub variants: Vec<FanOutVariant>,
     #[serde(skip_serializing_if = "is_empty")]

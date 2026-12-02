@@ -158,6 +158,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 		}
 	}
 	mux.HandleFunc("GET /v1/project", withProject(s.leadProject))
+	mux.HandleFunc("GET /v1/project/pools", withProject(s.leadPools))
 	mux.HandleFunc("GET /v1/project/settings", withProject(s.leadSettings))
 	mux.HandleFunc("GET /v1/project/agents", withProject(s.fleet))
 	mux.HandleFunc("POST /v1/project/agents", withProject(s.leadCreateAgent))
@@ -260,6 +261,9 @@ func (s *Server) leadAgent(r *http.Request) (state.Agent, error) {
 
 // leadProject describes the project to its chat, which starts its tools from
 // it and has no use for what projectInfo reads from the repository.
+// leadPools lists the pools connected here, so create_agent can name them.
+func (s *Server) leadPools(w http.ResponseWriter, r *http.Request) error { return s.listPools(w, r) }
+
 func (s *Server) leadProject(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.store.Project(r.Context(), r.PathValue("project"))
 	if err != nil {

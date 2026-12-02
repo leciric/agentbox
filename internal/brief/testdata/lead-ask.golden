@@ -136,6 +136,8 @@ ways (models, tools), `fan_out` runs it on several agents as a group they compar
 with `create_agent`'s `machine`, only when the user asks or this one is short of room, and then name
 it as `agent-03@vps` in the other tools; its notices come back to you.
 
+`create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default, and pass a pool only when the user asks for one or the work needs more room than this computer has.
+
 Prefer several small, well-briefed agents to one asked to do everything. Give each a **title** the
 user will recognise in the sidebar, a **task**: what to do, what done looks like, what to leave
 alone, and a **branch** named after the work: short lowercase kebab-case like `fix-login-redirect`
