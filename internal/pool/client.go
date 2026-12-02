@@ -1,0 +1,428 @@
+package pool
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/hashicorp/yamux"
+
+	"agentbox/hubapi"
+	"agentbox/internal/runnerapi"
+)
+
+// ErrNoPlacement is what the hub answers about a placement it doesn't have,
+// or that another pool token made.
+var ErrNoPlacement = errors.New("the pool has no such placement")
+
+// ErrNotConnected is what reaching a runner answers while its placement has no
+// runner connected: queued, still starting, or gone.
+var ErrNotConnected = errors.New("the placement's runner isn't connected")
+
+// Client speaks to one pool: the hub's placement API, and through it the
+// runner of each placement.
+type Client struct {
+	Pool Config
+	// HTTP is the client for the hub; http.DefaultClient when nil.
+	HTTP *http.Client
+}
+
+func (c *Client) http() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+// do sends a JSON request to the hub with the pool token and decodes the
+// answer into out.
+func (c *Client) do(ctx context.Context, method, path string, header http.Header, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Pool.Hub+path, body)
+	if err != nil {
+		return err
+	}
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return c.answer(resp)
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("the pool %s's answer: %w", c.Pool.Name, err)
+	}
+	return nil
+}
+
+// answer is the error an answer that isn't a success means.
+func (c *Client) answer(resp *http.Response) error {
+	text, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	var e hubapi.Error
+	msg := strings.TrimSpace(string(text))
+	if json.Unmarshal(text, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("the hub of the pool %s doesn't take its token (%s): ask its admin for a new one, and connect it again", c.Pool.Name, msg)
+	case http.StatusNotFound:
+		return fmt.Errorf("%w (%s)", ErrNoPlacement, msg)
+	case http.StatusServiceUnavailable:
+		return fmt.Errorf("%w (%s)", ErrNotConnected, msg)
+	}
+	return fmt.Errorf("the pool %s answered %s: %s", c.Pool.Name, resp.Status, msg)
+}
+
+// Place asks the pool for a machine. Asking again with the same idempotency
+// key answers the same placement.
+func (c *Client) Place(ctx context.Context, req hubapi.PoolPlacementRequest) (hubapi.PoolPlacement, error) {
+	var out hubapi.PoolPlacement
+	h := http.Header{hubapi.PoolIdempotencyHeader: {req.IdempotencyKey}}
+	return out, c.do(ctx, http.MethodPost, hubapi.PathPoolPlacements, h, req, &out)
+}
+
+// Placement is the placement id as it stands.
+func (c *Client) Placement(ctx context.Context, id string) (hubapi.PoolPlacement, error) {
+	var out hubapi.PoolPlacement
+	return out, c.do(ctx, http.MethodGet, hubapi.PathPoolPlacements+"/"+url.PathEscape(id), nil, nil, &out)
+}
+
+// End cancels the placement id, or releases its runner.
+func (c *Client) End(ctx context.Context, id string) (hubapi.PoolPlacement, error) {
+	var out hubapi.PoolPlacement
+	return out, c.do(ctx, http.MethodDelete, hubapi.PathPoolPlacements+"/"+url.PathEscape(id), nil, nil, &out)
+}
+
+// WaitConnected polls the placement id until its runner is connected, telling
+// progress each time it changes (its status, place in the queue, or whether
+// it is waiting for a machine). It fails when the placement ends.
+func (c *Client) WaitConnected(ctx context.Context, id string, every time.Duration, progress func(hubapi.PoolPlacement)) (hubapi.PoolPlacement, error) {
+	var last hubapi.PoolPlacement
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-ctx.Done():
+				return last, ctx.Err()
+			case <-time.After(every):
+			}
+		}
+		p, err := c.Placement(ctx, id)
+		if err != nil {
+			return last, err
+		}
+		if progress != nil && (first || p.Status != last.Status || p.QueuePosition != last.QueuePosition || p.Waiting != last.Waiting) {
+			progress(p)
+		}
+		last = p
+		switch {
+		case p.Status == hubapi.PoolConnected:
+			return p, nil
+		case hubapi.PoolEnded(p.Status):
+			msg := "it was " + p.Status
+			if p.Error != "" {
+				msg += ": " + p.Error
+			}
+			return p, fmt.Errorf("the pool %s's placement %s ended before a runner connected: %s", c.Pool.Name, id, msg)
+		}
+	}
+}
+
+// runnerURL is the address of the runner's path for the placement id, through
+// the hub.
+func (c *Client) runnerURL(id, path string, q url.Values) string {
+	u := c.Pool.Hub + hubapi.PoolRunnerAPI(url.PathEscape(id)) + path
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	return u
+}
+
+// runner sends a JSON request to the placement's runner.
+func (c *Client) runner(ctx context.Context, method, id, path string, in, out any) error {
+	return c.do(ctx, method, hubapi.PoolRunnerAPI(url.PathEscape(id))+path, nil, in, out)
+}
+
+// Info is the runner's state.
+func (c *Client) Info(ctx context.Context, id string) (runnerapi.Info, error) {
+	var out runnerapi.Info
+	return out, c.runner(ctx, http.MethodGet, id, runnerapi.PathInfo, nil, &out)
+}
+
+// Setup gives the runner its credentials and secrets and has it clone the
+// repository, answering once it has.
+func (c *Client) Setup(ctx context.Context, id string, s runnerapi.Setup) (runnerapi.Info, error) {
+	var out runnerapi.Info
+	return out, c.runner(ctx, http.MethodPost, id, runnerapi.PathSetup, s, &out)
+}
+
+// Push has the runner push its work in progress now.
+func (c *Client) Push(ctx context.Context, id string) (runnerapi.Push, error) {
+	var out runnerapi.Push
+	return out, c.runner(ctx, http.MethodPost, id, runnerapi.PathPush, nil, &out)
+}
+
+// Release has the runner push its work in progress and exit.
+func (c *Client) Release(ctx context.Context, id string) (runnerapi.Push, error) {
+	var out runnerapi.Push
+	return out, c.runner(ctx, http.MethodPost, id, runnerapi.PathRelease, nil, &out)
+}
+
+// WriteFile writes content to path in the runner's pod.
+func (c *Client) WriteFile(ctx context.Context, id, path string, content []byte, uid, gid int, mode uint32) error {
+	q := url.Values{"path": {path}, "mode": {strconv.FormatUint(uint64(mode), 8)}, "uid": {strconv.Itoa(uid)}, "gid": {strconv.Itoa(gid)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.runnerURL(id, runnerapi.PathFiles, q), bytes.NewReader(content))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		return c.fileAnswer(resp, path)
+	}
+	return nil
+}
+
+// ReadFile opens path in the runner's pod; dir reads a directory, as a tar
+// stream of what is under it.
+func (c *Client) ReadFile(ctx context.Context, id, path string, dir bool) (io.ReadCloser, error) {
+	q := url.Values{"path": {path}}
+	if dir {
+		q.Set("dir", "1")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.runnerURL(id, runnerapi.PathFiles, q), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		defer func() { _ = resp.Body.Close() }()
+		return nil, c.fileAnswer(resp, path)
+	}
+	return resp.Body, nil
+}
+
+// fileAnswer is answer, where the runner's own 404 is the file missing
+// rather than the placement.
+func (c *Client) fileAnswer(resp *http.Response, path string) error {
+	if resp.StatusCode == http.StatusNotFound && resp.Header.Get(runnerapi.HeaderRunner) != "" {
+		return fmt.Errorf("%s: %w", path, fs.ErrNotExist)
+	}
+	return c.answer(resp)
+}
+
+// dial opens a WebSocket to the runner's path.
+func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*websocket.Conn, error) {
+	conn, resp, err := websocket.Dial(ctx, hubapi.WebSocketURL(c.runnerURL(id, path, q)), &websocket.DialOptions{
+		HTTPClient: c.http(),
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Pool.Token}},
+	})
+	if err != nil {
+		if resp != nil && resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusSwitchingProtocols {
+			return nil, c.answer(resp)
+		}
+		return nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+	}
+	conn.SetReadLimit(-1)
+	return conn, nil
+}
+
+// Dial is a connection to port on the runner's pod's loopback address: the
+// desktop's VNC server, Chromium's DevTools.
+func (c *Client) Dial(ctx context.Context, id string, port int) (net.Conn, error) {
+	conn, err := c.dial(ctx, id, runnerapi.PathDial, url.Values{"port": {strconv.Itoa(port)}})
+	if err != nil {
+		return nil, err
+	}
+	// The connection outlives ctx, which only bounds the dial.
+	return websocket.NetConn(context.WithoutCancel(ctx), conn, websocket.MessageBinary), nil
+}
+
+// Listen has the runner listen on the unix socket path in its pod, and
+// connects every connection to it to one dial makes here, until ctx ends or
+// the runner goes. It is how the agent's socket in the pod reaches the
+// daemon.
+func (c *Client) Listen(ctx context.Context, id, path string, dial func() (net.Conn, error)) error {
+	conn, err := c.dial(ctx, id, runnerapi.PathListen, url.Values{"path": {path}})
+	if err != nil {
+		return err
+	}
+	session, err := yamux.Server(websocket.NetConn(ctx, conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	if err != nil {
+		_ = conn.CloseNow()
+		return err
+	}
+	defer func() { _ = session.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
+	defer stop()
+	for {
+		stream, err := session.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("the runner's socket %s closed: %w", path, err)
+		}
+		go func() {
+			defer func() { _ = stream.Close() }()
+			local, err := dial()
+			if err != nil {
+				return
+			}
+			defer func() { _ = local.Close() }()
+			pipe(stream, local)
+		}()
+	}
+}
+
+// pipe copies both ways until both are done, or one fails.
+func pipe(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, src)
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = dst.Close()
+		}
+		done <- struct{}{}
+	}
+	go cp(a, b)
+	go cp(b, a)
+	<-done
+	<-done
+}
+
+// Run runs a command in the runner's pod: stdin goes to it (nil is none),
+// what it writes goes to stdout and stderr, and resizes, for one on a
+// terminal, are passed on. It returns the command's exit code once it ends;
+// ctx ending kills it. err is for a command that couldn't run.
+func (c *Client) Run(ctx context.Context, id string, req runnerapi.ExecRequest, stdin io.Reader, stdout, stderr io.Writer, resize <-chan runnerapi.Resize) (int, error) {
+	conn, err := c.dial(ctx, id, runnerapi.PathExec, nil)
+	if err != nil {
+		return -1, err
+	}
+	defer func() { _ = conn.CloseNow() }()
+	first, err := json.Marshal(req)
+	if err != nil {
+		return -1, err
+	}
+	if err := conn.Write(ctx, websocket.MessageText, first); err != nil {
+		return -1, err
+	}
+	send := func(kind byte, p []byte) error {
+		return conn.Write(ctx, websocket.MessageBinary, runnerapi.Frame(kind, p))
+	}
+	ended := make(chan struct{})
+	defer close(ended)
+	go func() {
+		if stdin == nil {
+			_ = send(runnerapi.FrameCloseStdin, nil)
+			return
+		}
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := stdin.Read(buf)
+			if n > 0 && send(runnerapi.FrameStdin, buf[:n]) != nil {
+				return
+			}
+			if err != nil {
+				_ = send(runnerapi.FrameCloseStdin, nil)
+				return
+			}
+		}
+	}()
+	if resize != nil {
+		go func() {
+			for {
+				select {
+				case <-ended:
+					return
+				case rs, ok := <-resize:
+					if !ok {
+						return
+					}
+					_ = conn.Write(ctx, websocket.MessageBinary, runnerapi.JSONFrame(runnerapi.FrameResize, rs))
+				}
+			}
+		}()
+	}
+	for {
+		_, msg, err := conn.Read(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return -1, ctx.Err()
+			}
+			return -1, fmt.Errorf("the command's connection to the runner ended before it did: %w", err)
+		}
+		kind, payload, err := runnerapi.ParseFrame(msg)
+		if err != nil {
+			continue
+		}
+		switch kind {
+		case runnerapi.FrameStdout:
+			if stdout != nil {
+				_, _ = stdout.Write(payload)
+			}
+		case runnerapi.FrameStderr:
+			if stderr != nil {
+				_, _ = stderr.Write(payload)
+			}
+		case runnerapi.FrameExit:
+			var e runnerapi.Exit
+			if err := json.Unmarshal(payload, &e); err != nil {
+				return -1, fmt.Errorf("the runner's exit frame: %w", err)
+			}
+			if e.Error != "" {
+				return e.Code, errors.New(e.Error)
+			}
+			return e.Code, nil
+		}
+	}
+}
+
+// ClientFor is the client for the pool named name, saved in poolsFile.
+func ClientFor(poolsFile, name string) (*Client, error) {
+	cfg, err := Find(poolsFile, name)
+	if err != nil {
+		return nil, err
+	}
+	return NewClient(cfg), nil
+}
