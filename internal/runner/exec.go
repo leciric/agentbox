@@ -1,0 +1,380 @@
+//go:build linux
+
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/creack/pty"
+	"github.com/hashicorp/yamux"
+
+	"agentbox/hubapi"
+	"agentbox/internal/runnerapi"
+)
+
+const rootPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// command is what an ExecRequest runs: as root, its argv; for a user, one
+// shell command in their login shell, as runuser -l does on Incus. A runner
+// that isn't root (under test) runs it as itself.
+func command(req runnerapi.ExecRequest) (*exec.Cmd, error) {
+	if len(req.Command) == 0 {
+		return nil, errors.New("no command")
+	}
+	var cmd *exec.Cmd
+	switch {
+	case os.Geteuid() != 0:
+		// Under test: everything runs as the runner does.
+		if req.User != "" {
+			cmd = exec.Command("bash", "-c", req.Command[0])
+		} else {
+			cmd = exec.Command(req.Command[0], req.Command[1:]...)
+		}
+		cmd.Env = os.Environ()
+	case req.User == "":
+		cmd = exec.Command(req.Command[0], req.Command[1:]...)
+		cmd.Env = []string{"PATH=" + rootPath, "HOME=/root", "LANG=C.UTF-8"}
+		cmd.Dir = "/root"
+	default:
+		cmd = exec.Command("runuser", "-l", req.User, "-c", req.Command[0])
+		cmd.Env = []string{"PATH=" + rootPath, "LANG=C.UTF-8"}
+	}
+	if req.TTY {
+		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	}
+	return cmd, nil
+}
+
+// serveExec runs a command for a WebSocket: its first message the
+// ExecRequest, then frames both ways until the command ends with FrameExit.
+// The command dies with its WebSocket.
+func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
+	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(4 << 20)
+	ctx := req.Context()
+	typ, first, err := conn.Read(ctx)
+	if err != nil || typ != websocket.MessageText {
+		_ = conn.Close(websocket.StatusPolicyViolation, "the first message is the request")
+		return
+	}
+	var er runnerapi.ExecRequest
+	if err := json.Unmarshal(first, &er); err != nil {
+		_ = conn.Close(websocket.StatusPolicyViolation, "the request isn't JSON")
+		return
+	}
+	send := func(kind byte, p []byte) error {
+		r.touch()
+		return conn.Write(ctx, websocket.MessageBinary, runnerapi.Frame(kind, p))
+	}
+	exit := func(code int, err error) {
+		e := runnerapi.Exit{Code: code}
+		if err != nil {
+			e.Error = err.Error()
+		}
+		_ = conn.Write(ctx, websocket.MessageBinary, runnerapi.JSONFrame(runnerapi.FrameExit, e))
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}
+	cmd, err := command(er)
+	if err != nil {
+		exit(-1, err)
+		return
+	}
+	p, err := start(cmd, er)
+	if err != nil {
+		exit(-1, err)
+		return
+	}
+	// Input, resizes and kills, until the WebSocket goes, which kills it.
+	go func() {
+		defer p.kill()
+		for {
+			_, msg, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			r.touch()
+			kind, payload, err := runnerapi.ParseFrame(msg)
+			if err != nil {
+				continue
+			}
+			switch kind {
+			case runnerapi.FrameStdin:
+				if _, err := p.stdin.Write(payload); err != nil {
+					p.closeStdin()
+				}
+			case runnerapi.FrameCloseStdin:
+				p.closeStdin()
+			case runnerapi.FrameResize:
+				var rs runnerapi.Resize
+				if json.Unmarshal(payload, &rs) == nil && p.tty != nil {
+					_ = pty.Setsize(p.tty, &pty.Winsize{Rows: uint16(rs.Rows), Cols: uint16(rs.Cols)})
+				}
+			case runnerapi.FrameKill:
+				p.kill()
+			}
+		}
+	}()
+	var copies sync.WaitGroup
+	pump := func(kind byte, from io.Reader) {
+		defer copies.Done()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := from.Read(buf)
+			if n > 0 && send(kind, buf[:n]) != nil {
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+	copies.Add(len(p.outputs))
+	for kind, out := range p.outputs {
+		go pump(kind, out)
+	}
+	if p.tty == nil {
+		// Pipes are read to their end before Wait closes them.
+		copies.Wait()
+		exit(exitCode(cmd.Wait()))
+		return
+	}
+	err = cmd.Wait()
+	{
+		// What the command wrote is in the terminal still: wait for it, a
+		// little, since a child that keeps the terminal open keeps it from
+		// ever ending.
+		done := make(chan struct{})
+		go func() { copies.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+		_ = p.tty.Close()
+	}
+	exit(exitCode(err))
+}
+
+// process is a started command: its input, its outputs by frame kind, and
+// its terminal when it has one.
+type process struct {
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	outputs   map[byte]io.Reader
+	tty       *os.File
+	stdinOnce sync.Once
+}
+
+func start(cmd *exec.Cmd, req runnerapi.ExecRequest) (*process, error) {
+	p := &process{cmd: cmd, outputs: map[byte]io.Reader{}}
+	if req.TTY {
+		rows, cols := req.Rows, req.Cols
+		if rows <= 0 || cols <= 0 {
+			rows, cols = 24, 80
+		}
+		tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
+		if err != nil {
+			return nil, err
+		}
+		p.tty, p.stdin = tty, tty
+		p.outputs[runnerapi.FrameStdout] = tty
+		return p, nil
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	p.stdin = stdin
+	p.outputs[runnerapi.FrameStdout] = stdout
+	p.outputs[runnerapi.FrameStderr] = stderr
+	return p, nil
+}
+
+func (p *process) closeStdin() {
+	p.stdinOnce.Do(func() {
+		if p.tty != nil {
+			_, _ = p.tty.Write([]byte{4}) // ^D: a terminal has no end of input
+			return
+		}
+		_ = p.stdin.Close()
+	})
+}
+
+// kill kills the command and everything in its process group (pty.Start
+// makes it a session leader, so its group is its own).
+func (p *process) kill() {
+	if p.cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
+	_ = p.cmd.Process.Kill()
+}
+
+func exitCode(err error) (int, error) {
+	if err == nil {
+		return 0, nil
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal()), nil
+		}
+		return ee.ExitCode(), nil
+	}
+	return -1, err
+}
+
+// serveDial carries one TCP connection to a port in the pod.
+func (r *runner) serveDial(w http.ResponseWriter, req *http.Request) {
+	port, err := strconv.Atoi(req.URL.Query().Get("port"))
+	if err != nil || port <= 0 || port > 65535 {
+		fail(w, http.StatusBadRequest, "port must be a TCP port")
+		return
+	}
+	target, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 10*time.Second)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer func() { _ = target.Close() }()
+	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(-1)
+	ws := websocket.NetConn(req.Context(), conn, websocket.MessageBinary)
+	defer func() { _ = ws.Close() }()
+	r.bridge(ws, target)
+}
+
+// bridge copies both ways until either side ends, touching the runner as
+// bytes go.
+func (r *runner) bridge(a, b net.Conn) {
+	done := make(chan struct{}, 2)
+	cp := func(dst, src net.Conn) {
+		_, _ = io.Copy(dst, activity{src, r})
+		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
+			_ = cw.CloseWrite()
+		} else {
+			_ = dst.Close()
+		}
+		done <- struct{}{}
+	}
+	go cp(a, b)
+	go cp(b, a)
+	<-done
+	// One side is done; give the other a moment to finish its half.
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+}
+
+// activity is a reader that touches the runner as it reads.
+type activity struct {
+	io.Reader
+	r *runner
+}
+
+func (a activity) Read(p []byte) (int, error) {
+	n, err := a.Reader.Read(p)
+	if n > 0 {
+		a.r.touch()
+	}
+	return n, err
+}
+
+// serveListen listens on a unix socket in the pod for the daemon, carrying
+// every connection to it back over the WebSocket as a yamux stream. Only one
+// WebSocket serves a path at a time: a new one takes it over, as a daemon
+// coming back after a restart does.
+func (r *runner) serveListen(w http.ResponseWriter, req *http.Request) {
+	path := filepath.Clean(req.URL.Query().Get("path"))
+	if !filepath.IsAbs(path) {
+		fail(w, http.StatusBadRequest, "path must be absolute")
+		return
+	}
+	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	conn.SetReadLimit(-1)
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	session, err := yamux.Client(websocket.NetConn(ctx, conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	if err != nil {
+		_ = conn.CloseNow()
+		return
+	}
+	defer func() { _ = session.Close() }()
+
+	r.mu.Lock()
+	if stop := r.listens[path]; stop != nil {
+		stop()
+	}
+	r.listens[path] = func() { _ = session.Close() }
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.listens, path)
+		r.mu.Unlock()
+	}()
+
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.Remove(path)
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		r.logf("listening on %s: %v", path, err)
+		return
+	}
+	defer func() { _ = l.Close(); _ = os.Remove(path) }()
+	// Every user in the pod reaches AgentBox through it, as on Incus.
+	_ = os.Chmod(path, 0o666)
+	go func() {
+		<-session.CloseChan()
+		_ = l.Close()
+	}()
+	for {
+		local, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer func() { _ = local.Close() }()
+			stream, err := session.Open()
+			if err != nil {
+				return
+			}
+			defer func() { _ = stream.Close() }()
+			r.bridge(local, stream)
+		}()
+	}
+}

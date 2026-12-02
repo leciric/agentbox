@@ -10,6 +10,7 @@ test('every screen survives its fragment, a name with a space too', () => {
     { kind: 'pulls', project: 'agentbox' },
     { kind: 'pulls', project: 'agentbox', pr: 482 },
     { kind: 'media', project: 'my app' },
+    { kind: 'pullFiles', project: 'my app', pr: 482 },
   ];
   for (const route of routes) assert.deepEqual(parseRoute(routeHash(route)), route.kind === 'pulls' && !route.pr ? { ...route, pr: undefined } : route);
 });
@@ -17,6 +18,7 @@ test('every screen survives its fragment, a name with a space too', () => {
 test('a fragment that names no screen is the list', () => {
   for (const hash of ['', '#', '#/', '#/a/only-project', '#/x/y', '#/p/', '#/m/']) assert.deepEqual(parseRoute(hash), { kind: 'list' });
   assert.deepEqual(parseRoute('#/pr/agentbox/not-a-number'), { kind: 'pulls', project: 'agentbox', pr: undefined });
+  assert.deepEqual(parseRoute('#/pr/agentbox/x/files'), { kind: 'pulls', project: 'agentbox', pr: undefined });
 });
 
 test('a fragment that would break the page, or split a name, is the list', () => {

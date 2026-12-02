@@ -23,6 +23,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/connectors"
@@ -42,6 +43,7 @@ import (
 	"agentbox/internal/omarchy"
 	"agentbox/internal/paths"
 	"agentbox/internal/pkgcache"
+	"agentbox/internal/pool"
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
 	"agentbox/internal/secrets"
@@ -299,19 +301,20 @@ type Server struct {
 	homeHost     homehost.Hub
 	homePlace    map[string]string // by session ref
 	lastStates   map[string]api.AgentChange
-	previewAddr  string                   // where the preview proxy listens; empty when it's off
-	previewIPs   map[string]previewTarget // agents' addresses, cached for the preview proxy
-	claudeLogins map[string]*claudeLogin  // in-app Claude Code logins, by job
-	githubLogins map[string]*githubLogin  // GitHub sign-ins through gh, by job
-	githubGH     github.GHLogin           // the gh they sign in with (githublogin.go)
-	installGH    bool                     // whether a sign-in installs a missing gh: in AgentBox's own VM
-	geminiLogins map[string]*claudeLogin  // Gemini CLI's Google sign-ins, by job
-	distilling   map[string]bool          // projects with a distillation running, by name
-	leadCaches   map[string]*leadCache    // leads' prompt caches and their cards, by project (cachecard.go)
-	snaps        snapStore                // SnapShots waiting for the app's composer (snaps.go)
-	leadWaits    map[string]bool          // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
-	toldWaiting  map[string]bool          // agents whose chat has been told they wait on background work, until they finish, by ref
-	reviews      map[string]*reviewRound  // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
+	previewAddr  string                     // where the preview proxy listens; empty when it's off
+	previewIPs   map[string]previewTarget   // agents' addresses, cached for the preview proxy
+	previewPools map[string]*http.Transport // the preview proxy's connections to pool machines, by machine name
+	claudeLogins map[string]*claudeLogin    // in-app Claude Code logins, by job
+	githubLogins map[string]*githubLogin    // GitHub sign-ins through gh, by job
+	githubGH     github.GHLogin             // the gh they sign in with (githublogin.go)
+	installGH    bool                       // whether a sign-in installs a missing gh: in AgentBox's own VM
+	geminiLogins map[string]*claudeLogin    // Gemini CLI's Google sign-ins, by job
+	distilling   map[string]bool            // projects with a distillation running, by name
+	leadCaches   map[string]*leadCache      // leads' prompt caches and their cards, by project (cachecard.go)
+	snaps        snapStore                  // SnapShots waiting for the app's composer (snaps.go)
+	leadWaits    map[string]bool            // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
+	toldWaiting  map[string]bool            // agents whose chat has been told they wait on background work, until they finish, by ref
+	reviews      map[string]*reviewRound    // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
 	// adversarial is the agents whose finish is under adversarial review, or
 	// was sent back by it, by ref; adversarialSent the agents sent back since
 	// the lead last asked them for work (adversarial.go).
@@ -377,8 +380,11 @@ type Server struct {
 	imageWaiters  int               // jobs waiting for the base image to be built (imagebuild.go)
 	agentsOnImage map[string]bool   // agents, by ref, being made once the base image is ready (imagebuild.go)
 	remote        *remote.Connector // the connection to a hub, when this machine is an environment
-	lan           *lanState         // phones chatting from the local network or a tunnel (lan.go)
-	mcpLocal      mcpLocalState     // other apps on this computer, over MCP without a hub (remotemcplocal.go)
+	// pools are the machines of agents placed on pools, which every
+	// manager shares: where each is, and the sockets kept to them.
+	pools    *pool.Runtime
+	lan      *lanState     // phones chatting from the local network or a tunnel (lan.go)
+	mcpLocal mcpLocalState // other apps on this computer, over MCP without a hub (remotemcplocal.go)
 	// firstImage is how fetchFirstImage checks the user mapping and starts
 	// the build: image.CheckHost and startImageBuild, unless a test says.
 	firstImage struct {
@@ -520,9 +526,10 @@ type Server struct {
 	// waking, under mu, are the agents whose machines start aside for a
 	// message, waiting for memory to boot (wakeAside).
 	waking map[string]bool
-	// making, under mu, are the agents a job of this daemon's is making:
-	// one marked creating that isn't was left incomplete (agenttasks.go).
-	making map[string]bool
+	// making, under mu, are the agents a job of this daemon's is making, and
+	// that job's ID: one marked creating that isn't was left incomplete
+	// (agenttasks.go).
+	making map[string]string
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -560,6 +567,7 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		cfg:              cfg,
 		store:            store,
+		pools:            &pool.Runtime{PoolsFile: pool.File(cfg.Paths.Config)},
 		icons:            newProjectIcons(),
 		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
@@ -568,6 +576,7 @@ func New(cfg Config) (*Server, error) {
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
 		previewIPs:       map[string]previewTarget{},
+		previewPools:     map[string]*http.Transport{},
 		claudeLogins:     map[string]*claudeLogin{},
 		githubLogins:     map[string]*githubLogin{},
 		installGH:        hostos.InVM(),
@@ -848,6 +857,10 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	// What an earlier release left queued starts now (leftoverqueue.go).
 	loops.Go(func() { s.startLeftoverQueue(ctx) })
 	s.startRemote(ctx)
+	// Agents placed on pools are where they were: their sockets come back.
+	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
+		s.logf("pool agents: %v", err)
+	}
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
 	go s.updateBaseTools(ctx)
@@ -972,10 +985,18 @@ func (s *Server) reconcile(ctx context.Context) {
 	}
 }
 
+// runtime is where the agents' machines run: Incus, and a pool for each
+// agent placed on one. What looks at one agent's machine asks it, not Incus,
+// which knows nothing of a pool agent's.
+func (s *Server) runtime() agentrt.Runtime {
+	return agentrt.Placed{Local: agentrt.Incus{Client: s.cfg.Incus}, Remote: s.pools}
+}
+
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
 		Store:            s.store,
-		Incus:            s.cfg.Incus,
+		Runtime:          s.runtime(),
+		Pools:            s.pools,
 		Paths:            s.cfg.Paths,
 		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
 		Secrets:          s.secrets(),
@@ -1166,6 +1187,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/chat/cache", s.chatCache)
 	sessionRoute("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
 	sessionRoute("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss", s.dismissAgentPermission(s.leadFromPath))
 	sessionRoute("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/runners", s.chatRunners)
 	sessionRoute("PUT /v1/projects/{project}/chat/runner", s.setChatRunner)
@@ -1192,6 +1214,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/agents/{project}/{agent}/review-notes/{id}", s.deleteReviewNote)
 	h("GET /v1/projects/{project}/questions", s.projectQuestions)
 	h("POST /v1/projects/{project}/questions/{id}/answer", s.answerAsUser)
+	h("POST /v1/projects/{project}/questions/{id}/dismiss", s.dismissQuestion)
 	h("POST /v1/projects/{project}/questions/{id}/credential", s.answerCredential)
 	h("POST /v1/projects/{project}/retire", s.retire)
 	h("GET /v1/projects/{project}/media", s.projectMedia)
@@ -1314,6 +1337,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/agents/{project}/{agent}/secrets/{name}", s.setAgentSecret)
 	h("DELETE /v1/agents/{project}/{agent}/secrets/{name}", s.removeAgentSecret)
 	h("GET /v1/agents/{project}/{agent}/terminal", s.terminal)
+	h("GET /v1/agents/{project}/{agent}/terminal/command", s.terminalCommand)
 	h("GET /v1/agents/{project}/{agent}/chat", s.getChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/search", s.searchChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/timeline", s.agentTimeline)
@@ -1433,6 +1457,10 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/remote", s.connectRemote)
 	h("DELETE /v1/remote", s.disconnectRemote)
 	h("POST /v1/remote/pair", s.pairRemote)
+	// The pools agents can run on, through a hub (pools.go).
+	h("GET /v1/pools", s.listPools)
+	h("PUT /v1/pools/{name}", s.connectPool)
+	h("DELETE /v1/pools/{name}", s.disconnectPool)
 	// Other apps paired over remote MCP (remotemcp.go). Like the rest of
 	// /v1/remote, these answer on this machine only (remoteHandler).
 	h("GET /v1/remote/mcp", s.getRemoteMCP)

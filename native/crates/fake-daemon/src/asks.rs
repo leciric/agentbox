@@ -325,6 +325,7 @@ fn permission(fake: &Fake, project: &str, agent: &str, title: &str, command: &st
         item: item.clone(),
         permission: perm.clone(),
         tool: Some(card_tool),
+        dismissed: false,
     };
     let lead = format!("{project}/lead");
     let card_item = ChatItem {

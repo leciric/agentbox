@@ -361,6 +361,7 @@ gpui_kit_assets::icon_assets!(
         CircleQuestionMark,
         CircleX,
         Clock,
+        Cloud,
         Copy,
         CornerDownLeft,
         CornerDownRight,

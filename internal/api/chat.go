@@ -422,7 +422,9 @@ type ChatPermission struct {
 	Outcome string                 `json:"outcome,omitempty"` // the ID of the option chosen, or "cancelled"; empty while it waits
 	// Approval is set when AgentBox asks rather than the AI tool: what it
 	// is about ("skill", "project" for a lead's first message to another
-	// project's, or "agent" for destroying an agent's uncommitted work), with Detail saying what would change and Diffs showing it.
+	// project's, "home" for a lead asking the Home chat, or "agent" for
+	// destroying an agent's uncommitted work), with Detail saying what would
+	// change and Diffs showing it.
 	Approval string     `json:"approval,omitempty"`
 	Detail   string     `json:"detail,omitempty"`
 	Diffs    []ChatDiff `json:"diffs,omitempty"`
@@ -448,6 +450,10 @@ type ChatAgentPermission struct {
 	// Tool is the call it asks about as the agent's chat had it, without its
 	// output: the command, the paths, the diffs.
 	Tool *ChatTool `json:"tool,omitempty"`
+	// Dismissed says the user settled the card by hand, as cancelled, from
+	// the lead's chat (POST /v1/projects/{p}/chat/agent-permissions/{item}/dismiss):
+	// the request was dealt with somewhere the card never heard of.
+	Dismissed bool `json:"dismissed,omitempty"`
 }
 
 // Approval options: what the user can answer a request for approval with.

@@ -22,7 +22,7 @@
 // say so.
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, Gauge, GitPullRequest, Images, LoaderCircle, MessagesSquare, Wifi, WifiOff } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, FileDiff, Gauge, GitPullRequest, Images, LoaderCircle, MessagesSquare, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -47,6 +47,7 @@ import { InstallNote } from './Install';
 import { PlainHTTPNote } from './PhonePair';
 import { PhoneMode } from '../lib/useDictation';
 import { PhoneMediaScreen } from './PhoneMedia';
+import { PhonePullFilesScreen } from './PhonePullFiles';
 import { PhoneUsageScreen } from './PhoneUsage';
 import { seen } from './seen';
 
@@ -201,6 +202,13 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
           // to where the screen was opened from.
           onProject={(next) => nav.swap({ kind: 'usage', project: next })}
           onOpenAgent={(ref) => nav.open({ kind: 'agent', ref })}
+        />
+      ) : route.kind === 'pullFiles' ? (
+        <PhonePullFilesScreen
+          key={`${route.project}#${route.pr}`}
+          project={route.project}
+          number={route.pr}
+          header={(title, subtitle) => <ScreenHeader title={title} subtitle={subtitle} header={header} />}
         />
       ) : route.kind === 'pulls' ? (
         <PullsScreen project={route.project} highlight={route.pr} header={header} onOpen={nav.open} />
@@ -857,6 +865,16 @@ function PullsScreen({ project, highlight, header, onOpen }: { project: string; 
                 ) : (
                   <div className="min-w-0 flex-1 px-1.5 py-1">{details}</div>
                 )}
+                {/* What it changes, file by file, before merging it. */}
+                <button
+                  type="button"
+                  aria-label={t('web.phone.pullChanges', { number: pr.number })}
+                  onClick={() => onOpen({ kind: 'pullFiles', project, pr: pr.number })}
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full text-secondary active:bg-surface-raised"
+                  data-phone-pull-changes={pr.number}
+                >
+                  <FileDiff className="size-5" />
+                </button>
                 <button
                   type="button"
                   disabled={pr.draft}

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import type { View } from '../App';
 import { canOpenDesktop, lifecycleActions, type LifecycleAction } from '../lib/agentActions';
+import { onPool } from '../lib/placement';
 import { api, type AgentAction } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import { countFeature, type AppFeature } from '../lib/usageStats';
@@ -86,7 +87,7 @@ export function AgentContextMenu({
 
   // The code editor its worktree opens in (lib/editor.ts), when one is found.
   const editor = useEditor();
-  const actions = lifecycleActions(agent.state);
+  const actions = lifecycleActions(agent.state, onPool(agent));
   // Pause, Resume and Start are in the menu, and Stop under More: Retire,
   // beside it, stops the agent and frees its machine too.
   const shown = actions.filter((a) => a !== 'stop');

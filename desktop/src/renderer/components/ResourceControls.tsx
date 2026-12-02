@@ -182,7 +182,7 @@ export function freeLabel(t: ReturnType<typeof useT>, free: FreeResources, style
 }
 
 // finished waits for a job to end, the way JobProgress follows one.
-async function finished(id: string): Promise<T.Job> {
+export async function finished(id: string): Promise<T.Job> {
   for (;;) {
     const job = await api.job(id);
     if (job.status !== 'running') return job;

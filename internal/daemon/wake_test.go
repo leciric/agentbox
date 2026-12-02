@@ -15,6 +15,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/github"
+	"agentbox/internal/pool"
 	"agentbox/internal/state"
 )
 
@@ -342,5 +343,28 @@ func TestAPRWatchTellWhileTheMachineStopsWaitsAndStartsIt(t *testing.T) {
 	defer mu.Unlock()
 	if len(leads) != 1 || !strings.Contains(leads[0], "starting its machine, which was stopped") {
 		t.Errorf("the project's chat heard %q; want agent-02 told, its machine started", leads)
+	}
+}
+
+// A message to a pool agent whose machine is stopped (idle reclaim handed its
+// pod back, say) starts it, as one to a machine on Incus does, aside since a
+// runner can take minutes: Incus, which knows nothing of the machine, isn't
+// what is asked, and the message isn't left in a chat with no machine.
+func TestTellingAStoppedPoolAgentStartsItsMachine(t *testing.T) {
+	t.Parallel()
+	w := newWakeTest(t)
+	ctx := context.Background()
+	a := state.Agent{Project: "hello-stack", Name: "agent-03", Instance: "ab-hello-stack-agent-03", AI: "claude", Status: state.AgentReady,
+		CreatedAt: time.Now(), Placement: "pool:gke", Branch: "agentbox/agent-03", Worktree: "/workspace"}
+	if err := w.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	w.srv.pools.Add(a.Instance, pool.Machine{Pool: "gke"}) // no placement: stopped
+	res, err := w.srv.tellAgent(ctx, a, "Carry on with the tests.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.woke != "started" {
+		t.Errorf("telling a stopped pool agent: woke %q, want its machine started", res.woke)
 	}
 }

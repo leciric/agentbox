@@ -19,7 +19,7 @@ out() { echo "$1=$2"; }
 
 # A change to how CI decides, or to the tools' versions, runs everything.
 if has '^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$'; then
-  for k in go desktop mobile native native_windows hub vuln macos windows; do out "$k" true; done
+  for k in go desktop mobile native native_windows hub helm vuln macos windows; do out "$k" true; done
   exit 0
 fi
 
@@ -61,6 +61,11 @@ if has '^(native/|scripts/(native-(package|cli)|find-makensis)\.sh$)'; then nati
 # tests run with everyone's, in the Go jobs.
 hub=false
 if has '^(hub/(cmd|internal|npm|scripts)/|hubapi/|go\.(mod|sum)$|mise\.toml$)'; then hub=true; fi
+
+# The pool's Helm chart: helm lint and helm template (scripts/helm-check.sh).
+# Nothing else reads it; the images it deploys are the Pool images workflow's.
+helm=false
+if has '^(packaging/helm/|scripts/helm-check\.sh$)'; then helm=true; fi
 
 vuln=false
 if has '^go\.(mod|sum)$'; then vuln=true; fi
@@ -125,6 +130,7 @@ out mobile "$mobile"
 out native "$native"
 out native_windows "$native_windows"
 out hub "$hub"
+out helm "$helm"
 out vuln "$vuln"
 out macos "$macos"
 out windows "$windows"

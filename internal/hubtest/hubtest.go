@@ -51,6 +51,7 @@ type Hub struct {
 	nextID   int
 	pairings map[string]*pairing    // by code
 	mcp      map[string]*mcpPairing // by ID
+	pool     poolState
 }
 
 // mcpPairing is an app paired over MCP: the environment it reaches, and the
@@ -78,7 +79,7 @@ type environment struct {
 // New starts a stand-in hub, and stops it when the test ends.
 func New(t *testing.T) *Hub {
 	t.Helper()
-	h := &Hub{t: t, envs: map[string]*environment{}, byToken: map[string]*environment{}, pairings: map[string]*pairing{}, mcp: map[string]*mcpPairing{}}
+	h := &Hub{t: t, envs: map[string]*environment{}, byToken: map[string]*environment{}, pairings: map[string]*pairing{}, mcp: map[string]*mcpPairing{}, pool: newPoolState()}
 	h.http = httptest.NewServer(h.handler())
 	h.URL = h.http.URL
 	t.Cleanup(func() {
@@ -89,6 +90,7 @@ func New(t *testing.T) *Hub {
 			}
 		}
 		h.mu.Unlock()
+		h.closePool()
 		h.http.Close()
 	})
 	return h
@@ -132,6 +134,7 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathMCPPairings+"/{id}/code", h.renewMCPCode)
 	mux.HandleFunc(http.MethodDelete+" "+hubapi.PathMCPPairings+"/{id}", h.deleteMCPPairing)
 	mux.HandleFunc(hubapi.PathMCP, h.mcpProxy)
+	h.registerPool(mux)
 	return mux
 }
 

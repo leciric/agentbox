@@ -70,7 +70,7 @@ func (m *Manager) MemoryUsage(ctx context.Context) (MemoryUsage, error) {
 	if err != nil {
 		return MemoryUsage{}, err
 	}
-	instances, err := m.Incus.Instances(ctx)
+	instances, err := m.Runtime.Instances(ctx)
 	if err != nil {
 		return MemoryUsage{}, err
 	}

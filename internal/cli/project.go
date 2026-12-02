@@ -182,7 +182,7 @@ func newProjectCmd(a *app) *cobra.Command {
 		Short: "Settings of one project",
 		Long:  `Settings that belong to one project, rather than to this installation.`,
 	}
-	cmd.AddCommand(newAddCmd(a), newProjectModelCmd(a), newProjectBranchPrefixCmd(a), newProjectRenameCmd(a), newProjectIOSPortsCmd(a))
+	cmd.AddCommand(newAddCmd(a), newProjectModelCmd(a), newProjectBranchPrefixCmd(a), newProjectRenameCmd(a), newProjectIOSPortsCmd(a), newProjectPlacementCmd(a))
 	return cmd
 }
 
@@ -330,6 +330,52 @@ func branchPrefixWords(prefix string) string {
 		return "no prefix — a new agent's branch is its name, like agent-01"
 	}
 	return prefix + " — a new agent's branch is like " + prefix + "agent-01"
+}
+
+// newProjectPlacementCmd shows or sets where a project's new agents run, in
+// newProjectBranchPrefixCmd's show-or-set shape.
+func newProjectPlacementCmd(a *app) *cobra.Command {
+	return &cobra.Command{
+		Use:   "placement <project> [local|pool:<name>]",
+		Short: "Where this project's new agents run",
+		Long: `Shows or sets where this project's new agents' machines run: local, on this
+machine, or pool:<name>, on a pool of a hub (agentbox pool list). A pool needs the
+project's origin to be on GitHub, since its agents clone it from there. Agents that
+already exist stay where they are; agentbox create --placement overrides it for one.`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				projects, err := c.Projects(cmd.Context())
+				if err != nil {
+					return err
+				}
+				for _, p := range projects {
+					if p.Is(args[0]) {
+						_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Placement))
+						return nil
+					}
+				}
+				return fmt.Errorf("no project named %q", args[0])
+			}
+			p, err := c.SetPlacement(cmd.Context(), args[0], args[1])
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", p.Called(), placementWords(p.Placement))
+			return nil
+		},
+	}
+}
+
+func placementWords(placement string) string {
+	if placement == "" {
+		return "local — new agents run on this machine"
+	}
+	return placement + " — new agents run on that pool"
 }
 
 func newProjectsCmd(a *app) *cobra.Command {

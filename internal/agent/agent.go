@@ -20,10 +20,12 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/android"
 	"agentbox/internal/api"
 	"agentbox/internal/brief"
 	"agentbox/internal/credentials"
+	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
@@ -34,6 +36,8 @@ import (
 	"agentbox/internal/notes"
 	"agentbox/internal/opencode"
 	"agentbox/internal/paths"
+	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -261,9 +265,17 @@ func (m *Manager) ChatChoices(ctx context.Context, ai string, model, effort *str
 
 type Manager struct {
 	Store *state.Store
-	Incus incus.Client
-	Paths paths.Paths
-	Creds credentials.Store
+	// Runtime runs the agents' machines: agentrt.Incus, or agentrt.Placed
+	// with Pools as its Remote when agents can be placed on pools.
+	Runtime agentrt.Runtime
+	// Pools are the machines of agents placed on pools (pool.go); nil where
+	// agents can't be.
+	Pools *pool.Runtime
+	// PoolRemote, when set, is where a pool agent's runner clones repo from
+	// instead of GitHub: for tests.
+	PoolRemote func(repo github.Repo) string
+	Paths   paths.Paths
+	Creds   credentials.Store
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
 	// file inside each one (secrets.go).
 	Secrets secrets.Store
@@ -386,6 +398,8 @@ type CreateOptions struct {
 	// rather than From's tip: continuing a past agent starts at its branch,
 	// while From stays the branch its work goes back to.
 	StartAt string
+	// Placement is where the machine runs: local, pool:<name>, or empty for the project's.
+	Placement string
 	// ClaudeAccount picks a stored Claude Code account for this agent;
 	// empty means the project's account, then the machine's default.
 	ClaudeAccount string
@@ -498,11 +512,17 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			return state.Agent{}, err
 		}
 	}
-	if err := m.checkImageTool(ctx, opts.AI); err != nil {
+	onPool, err := m.placementFor(p, repo, opts.Placement)
+	if err != nil {
 		return state.Agent{}, err
 	}
-	if err := m.checkNesting(ctx, p); err != nil {
-		return state.Agent{}, err
+	if onPool == "" {
+		if err := m.checkImageTool(ctx, opts.AI); err != nil {
+			return state.Agent{}, err
+		}
+		if err := m.checkNesting(ctx, p); err != nil {
+			return state.Agent{}, err
+		}
 	}
 	ghAccount, err := m.GitHubAccountFor(p, opts.GitHubAccount)
 	if err != nil {
@@ -512,12 +532,16 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	var awaitImage func(context.Context, state.Agent) error
 	base, hasBase, err := m.ProjectBase(ctx, p.Name)
 	switch {
+	case onPool != "":
+		// A pool's runner image is its base; a project's saved base is a
+		// snapshot here, which no pod can start from.
+		source = ""
 	case err != nil:
 		return state.Agent{}, err
 	case hasBase && !opts.Clean:
 		source = base.SnapshotRef()
 	default:
-		ready, err := image.Ready(ctx, m.Incus)
+		ready, err := m.baseReady(ctx)
 		if err != nil {
 			return state.Agent{}, err
 		}
@@ -548,6 +572,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		commit = newer
 	}
 	return m.build(ctx, plan{
+		pool:          onPool,
 		project:       p,
 		repo:          repo,
 		name:          opts.Name,
@@ -627,6 +652,7 @@ func (m *Manager) LockAgentWorktree(ctx context.Context, a state.Agent) error {
 
 // plan is everything build needs; Create and Fork fill it in differently.
 type plan struct {
+	pool          string // the pool the machine is placed on; "" is this machine
 	project       state.Project
 	repo          gitrepo.Repo
 	name          string // empty picks the next free agent-NN
@@ -714,7 +740,11 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		Connectors:       pl.connectors,
 		CreatedBySession: pl.leadSession,
 	}
-	if _, err := os.Stat(a.Worktree); err == nil {
+	if pl.pool != "" {
+		// The clone in the runner's pod is its worktree.
+		a.Worktree = runnerapi.Workspace
+		a.Placement = pool.PoolPrefix + pl.pool
+	} else if _, err := os.Stat(a.Worktree); err == nil {
 		return state.Agent{}, fmt.Errorf("%s already exists: remove it or choose another --name", a.Worktree)
 	}
 
@@ -817,6 +847,14 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		}
 	}
 
+	if pl.pool != "" {
+		placed, step, err := m.buildOnPool(ctx, pl, a, &undo)
+		if err != nil {
+			return fail(step, err)
+		}
+		return placed, nil
+	}
+
 	m.shareRoom(ctx, "creating "+a.Ref()+"'s worktree")
 	m.logf("Creating worktree %s on branch %s (from %s)", a.Worktree, a.Branch, a.BaseRef)
 	if err := pl.repo.AddWorktree(a.Worktree, a.Branch, a.BaseCommit, "agentbox: "+a.Ref()); err != nil {
@@ -890,7 +928,7 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return step(cleanup, m.Incus)
+		return step(cleanup, m.forSteps())
 	}
 
 	m.logf("Creating instance %s from %s", a.Instance, source)
@@ -900,14 +938,14 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	if source == image.SnapshotRef() {
 		release = image.UseBase()
 	}
-	err := run(func(ctx context.Context, c incus.Client) error { return c.Copy(ctx, source, a.Instance) })
+	err := run(func(ctx context.Context, c stepRuntime) error { return c.Copy(ctx, source, a.Instance) })
 	release()
 	if err != nil {
 		return "copying the base", err
 	}
-	*undo = append(*undo, func() { _ = m.Incus.Delete(cleanup, a.Instance) })
+	*undo = append(*undo, func() { _ = m.Runtime.Delete(cleanup, a.Instance) })
 
-	copied, err := m.Incus.Details(cleanup, a.Instance)
+	copied, err := m.devices().Details(cleanup, a.Instance)
 	if err != nil {
 		return "copying the base", err
 	}
@@ -915,13 +953,13 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	// A copy of another agent brings that agent's devices along: replace them.
 	for _, device := range copiedDevices {
 		if _, ok := copied.Devices[device]; ok {
-			steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, a.Instance, device) })
+			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 		}
 	}
 	// And its node_modules, which ensureNodeModules mounts this agent's own of.
 	for device := range copied.Devices {
 		if strings.HasPrefix(device, nodeModulesDevice) {
-			steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, a.Instance, device) })
+			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 		}
 	}
 	steps = append(steps,
@@ -930,10 +968,10 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 		// to anyone (doNotTrackEnv says why).
 		setConfig(a.Instance, doNotTrackConfig),
 		// Same paths as on the host, so the worktree's .git pointer resolves inside the agent.
-		func(ctx context.Context, c incus.Client) error {
+		func(ctx context.Context, c stepRuntime) error {
 			return c.AddDevice(ctx, a.Instance, "worktree", "disk", "source="+a.Worktree, "path="+a.Worktree)
 		},
-		func(ctx context.Context, c incus.Client) error {
+		func(ctx context.Context, c stepRuntime) error {
 			return c.AddDevice(ctx, a.Instance, "gitdir", "disk", "source="+repo.GitDir, "path="+repo.GitDir)
 		},
 	)
@@ -948,8 +986,8 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	}
 	steps = append(steps, m.gpuSteps(a.Instance, gpu, copied.Devices)...)
 	steps = append(steps,
-		func(ctx context.Context, _ incus.Client) error { return m.admit(ctx, a) },
-		func(ctx context.Context, c incus.Client) error {
+		func(ctx context.Context, _ stepRuntime) error { return m.admit(ctx, a) },
+		func(ctx context.Context, c stepRuntime) error {
 			ClearStaleCgroups(a.Instance)
 			return c.Start(ctx, a.Instance)
 		},
@@ -962,14 +1000,14 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 			return "devices", err
 		}
 	}
-	inst, err := m.Incus.WaitReady(ctx, a.Instance, readyTimeout)
+	inst, err := m.Runtime.WaitReady(ctx, a.Instance, readyTimeout)
 	if err != nil {
 		return "waiting for the machine", err
 	}
 	// A mount can be hidden by one the agent's OS makes at boot, so check, as the
 	// agent's user, that git works in the worktree.
 	var gitOut bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, "git -C "+shellQuote(a.Worktree)+" rev-parse --git-dir", nil, &gitOut, &gitOut); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "git -C "+shellQuote(a.Worktree)+" rev-parse --git-dir", nil, &gitOut, &gitOut); err != nil {
 		return "worktree mount", fmt.Errorf("the worktree isn't usable inside the agent: %w: %s", err, strings.TrimSpace(gitOut.String()))
 	}
 	// Tools that find a monorepo's root through git write next to the main
@@ -977,7 +1015,7 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	// directory only holds the .git mount, and root made it. Give it to the
 	// agent's user, so those writes land in the agent's own filesystem; the
 	// project's checkout on the host isn't mounted, and stays untouched.
-	if _, err := m.Incus.Exec(ctx, a.Instance, "chown", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID), filepath.Dir(repo.GitDir)); err != nil {
+	if _, err := m.Runtime.Exec(ctx, a.Instance, "chown", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID), filepath.Dir(repo.GitDir)); err != nil {
 		return "worktree mount", err
 	}
 	if err := m.EnsureAgentAPI(ctx, a); err != nil {
@@ -1032,7 +1070,7 @@ func (m *Manager) checkImageTool(ctx context.Context, ai string) error {
 	if ai != "codex" && ai != "opencode" {
 		return nil
 	}
-	installed, err := image.InstalledBuild(ctx, m.Incus)
+	installed, err := m.installedBuild(ctx)
 	if err != nil {
 		return nil
 	}
@@ -1446,7 +1484,7 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 	}
 
 	for _, f := range files {
-		if err := m.Incus.WriteFile(ctx, a.Instance, f.path, []byte(f.content), m.User.UID, m.User.GID, f.mode); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, f.path, []byte(f.content), m.User.UID, m.User.GID, f.mode); err != nil {
 			return err
 		}
 	}
@@ -1853,7 +1891,7 @@ func (m *Manager) writeAgentEnv(ctx context.Context, a state.Agent) error {
 	if err != nil {
 		return err
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, m.EnvPath(), []byte(env), m.User.UID, m.User.GID, 0o600); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, m.EnvPath(), []byte(env), m.User.UID, m.User.GID, 0o600); err != nil {
 		return err
 	}
 	return m.writeBashEnv(ctx, a)
@@ -1863,7 +1901,7 @@ func (m *Manager) writeAgentEnv(ctx context.Context, a state.Agent) error {
 // The token is a file inside it, so a stopped or paused agent can't be given
 // it now — it gets the current one when Start next writes its env file fresh.
 func (m *Manager) writeAgentEnvIfRunning(ctx context.Context, a state.Agent) error {
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -1885,14 +1923,14 @@ func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	home := "/home/" + m.User.Name
-	return m.Incus.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(gitConfig(gh != "", hooks)), m.User.UID, m.User.GID, 0o644)
+	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(gitConfig(gh != "", hooks)), m.User.UID, m.User.GID, 0o644)
 }
 
 // writeGitConfigIfRunning writes an agent's .gitconfig when its machine is
 // up, the same way writeAgentEnvIfRunning does for its env file: a stopped or
 // paused agent gets it fresh when Start next configures it.
 func (m *Manager) writeGitConfigIfRunning(ctx context.Context, a state.Agent) error {
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -1916,7 +1954,7 @@ func (m *Manager) RewriteAgentEnv(ctx context.Context) error {
 		if a.IsLead() || a.Status != state.AgentReady {
 			continue
 		}
-		if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+		if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 			continue
 		}
 		if err := m.writeAgentEnv(ctx, a); err != nil {
@@ -1962,7 +2000,7 @@ func (m *Manager) RewriteBriefs(ctx context.Context, project string) error {
 			}
 			continue
 		}
-		inst, err := m.Incus.Instance(ctx, a.Instance)
+		inst, err := m.Runtime.Instance(ctx, a.Instance)
 		if err != nil || inst.Status != "Running" {
 			continue
 		}
@@ -1986,7 +2024,7 @@ func (m *Manager) writeBrief(ctx context.Context, a state.Agent, ip string, envF
 		return err
 	}
 	for _, path := range m.briefPaths() {
-		if err := m.Incus.WriteFile(ctx, a.Instance, path, []byte(text), m.User.UID, m.User.GID, 0o644); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, path, []byte(text), m.User.UID, m.User.GID, 0o644); err != nil {
 			return err
 		}
 	}
@@ -2004,7 +2042,7 @@ func (m *Manager) Restack(ctx context.Context, a state.Agent, ref, commit string
 		return a, err
 	}
 	a.BaseRef, a.BaseCommit = ref, commit
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil || inst.Status != "Running" {
 		return a, nil
 	}
@@ -2140,7 +2178,7 @@ func (m *Manager) MoveAgentsGitHubAccount(ctx context.Context, project, from, to
 func (m *Manager) ensureSession(ctx context.Context, a state.Agent) error {
 	// Only a session about to be made opens the tool's window.
 	hasSession := fmt.Sprintf("tmux has-session -t %s 2>/dev/null", session)
-	if m.Incus.UserExec(ctx, a.Instance, m.User.Name, hasSession, nil, io.Discard, io.Discard) != nil {
+	if m.Runtime.UserExec(ctx, a.Instance, m.User.Name, hasSession, nil, io.Discard, io.Discard) != nil {
 		m.prepareToolWindow(ctx, a)
 	}
 	if err := m.writeHeavyShims(ctx, a); err != nil {
@@ -2162,7 +2200,7 @@ func (m *Manager) ensureSession(ctx context.Context, a state.Agent) error {
 	}
 	script += window
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, script, nil, &out, &out); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(out.String()))
 	}
 	return nil
@@ -2178,7 +2216,7 @@ func (m *Manager) PrepareShell(ctx context.Context, a state.Agent) error {
 
 // requireRunning returns an actionable error unless the agent is running.
 func (m *Manager) requireRunning(ctx context.Context, a state.Agent) error {
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -2187,20 +2225,46 @@ func (m *Manager) requireRunning(ctx context.Context, a state.Agent) error {
 		return nil
 	case "Frozen":
 		return fmt.Errorf("%s is paused: run agentbox resume %s", a.Ref(), a.Ref())
+	case "Starting":
+		// Starting it again does nothing: a pool's machine waits for a
+		// runner to take its placement, which can take minutes.
+		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	default:
 		return fmt.Errorf("%s is %s: run agentbox start %s", a.Ref(), strings.ToLower(inst.Status), a.Ref())
 	}
 }
 
-// ShellArgs is the command that attaches the terminal to the agent's tmux session.
+// ShellArgs is the command that attaches the terminal to the agent's tmux
+// session, as its own user, in its worktree.
 func (m *Manager) ShellArgs(a state.Agent) []string {
-	return ShellCommand(m.Incus.Path(), a.Instance, m.User.Name, a.Worktree)
+	return m.Runtime.UserArgs(a.Instance, m.User.Name, shellAttach(a.Worktree), true)
 }
 
-// ShellCommand is the incus command that attaches a terminal to an agent's tmux session.
+// ExecArgs is the command that runs command in the agent's worktree, in a
+// login shell as its own user, on a terminal when tty is set: Exec as a
+// command to run on this machine, which a pool agent's `agentbox exec` runs.
+func (m *Manager) ExecArgs(a state.Agent, command string, tty bool) []string {
+	return m.Runtime.UserArgs(a.Instance, m.User.Name, ExecCommand(a.Worktree, command), tty)
+}
+
+// RootArgs is the command that runs the bash command as root in the agent's
+// machine with plain pipes, as a command to run on this machine: what
+// `agentbox ssh-proxy` starts an sshd with, for a machine that isn't on this
+// machine's Incus.
+func (m *Manager) RootArgs(a state.Agent, command string) []string {
+	return m.Runtime.RootArgs(a.Instance, command)
+}
+
+// ShellCommand is ShellArgs on Incus, run as incusPath: the incus command that
+// attaches a terminal to an agent's tmux session.
 func ShellCommand(incusPath, instance, user, worktree string) []string {
-	return []string{incusPath, "exec", instance, "-t", "--", "runuser", "-l", user, "-c",
-		fmt.Sprintf("tmux new-session -A -s %s -c %s", session, shellQuote(worktree))}
+	return agentrt.Incus{Client: incus.Client{Bin: incusPath}}.UserArgs(instance, user, shellAttach(worktree), true)
+}
+
+// shellAttach is the shell command that attaches to an agent's tmux session,
+// or starts it, in its worktree.
+func shellAttach(worktree string) string {
+	return fmt.Sprintf("tmux new-session -A -s %s -c %s", session, shellQuote(worktree))
 }
 
 // ExecCommand is the shell command Exec runs inside the agent.
@@ -2213,7 +2277,7 @@ func (m *Manager) Exec(ctx context.Context, a state.Agent, command string, stdin
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
-	return m.Incus.UserExec(ctx, a.Instance, m.User.Name, "cd "+shellQuote(a.Worktree)+" && "+command, stdin, stdout, stderr)
+	return m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "cd "+shellQuote(a.Worktree)+" && "+command, stdin, stdout, stderr)
 }
 
 // Start boots a stopped agent (or resumes a paused one) and restores its tmux session.
@@ -2223,7 +2287,7 @@ func (m *Manager) Exec(ctx context.Context, a state.Agent, command string, stdin
 // Incus refuses with "The instance is already running". That machine is as
 // started as this one would have been: Start carries on with it.
 func (m *Manager) startedMeanwhile(ctx context.Context, a state.Agent) bool {
-	now, err := m.Incus.Instance(ctx, a.Instance)
+	now, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil || now.Status != "Running" {
 		return false
 	}
@@ -2232,20 +2296,26 @@ func (m *Manager) startedMeanwhile(ctx context.Context, a state.Agent) bool {
 }
 
 func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, error) {
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		if err := m.startOnPool(ctx, a); err != nil {
+			return incus.Instance{}, err
+		}
+		return m.Runtime.Instance(ctx, a.Instance)
+	}
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return inst, err
 	}
 	// An agent made before this is written, running or not: the key takes
 	// effect for the next command run in the machine.
-	if err := m.Incus.SetConfig(ctx, a.Instance, doNotTrackConfig); err != nil {
+	if err := m.devices().SetConfig(ctx, a.Instance, doNotTrackConfig); err != nil {
 		return inst, err
 	}
 	var booted bool
 	switch inst.Status {
 	case "Running":
 	case "Frozen":
-		if err := m.Incus.Resume(ctx, a.Instance); err != nil {
+		if err := m.Runtime.Resume(ctx, a.Instance); err != nil {
 			return inst, err
 		}
 	default:
@@ -2267,7 +2337,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 		m.ensureBuildOutputs(ctx, a)
 		m.buildOutputSources(ctx, a)
 		ClearStaleCgroups(a.Instance)
-		err := m.Incus.Start(ctx, a.Instance)
+		err := m.Runtime.Start(ctx, a.Instance)
 		release()
 		if err != nil && !m.startedMeanwhile(ctx, a) {
 			return inst, err
@@ -2279,7 +2349,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 			m.logf("clearing when %s was paused: %v", a.Ref(), err)
 		}
 	}
-	if inst, err = m.Incus.WaitReady(ctx, a.Instance, readyTimeout); err != nil {
+	if inst, err = m.Runtime.WaitReady(ctx, a.Instance, readyTimeout); err != nil {
 		return inst, err
 	}
 	if err := m.EnsureAgentAPI(ctx, a); err != nil {
@@ -2348,10 +2418,13 @@ func (m *Manager) Stop(ctx context.Context, a state.Agent) error {
 	defer m.holdNodeModules(a)()
 	// Read while it runs, for its Node.js ABI.
 	installs := m.nodeModulesInstalls(ctx, a, true)
-	if err := m.Incus.StopWithin(ctx, a.Instance, 30*time.Second); err != nil {
-		if err := m.Incus.ForceStop(ctx, a.Instance); err != nil {
+	if err := m.Runtime.StopWithin(ctx, a.Instance, 30*time.Second); err != nil {
+		if err := m.Runtime.ForceStop(ctx, a.Instance); err != nil {
 			return err
 		}
+	}
+	if _, ok := PoolOf(a); ok {
+		m.stoppedOnPool(ctx, a)
 	}
 	// For "remove stopped agents' machines", which counts its days from here.
 	if err := m.Store.SetStoppedAt(ctx, a.Project, a.Name, time.Now()); err != nil {
@@ -2365,7 +2438,7 @@ func (m *Manager) Stop(ctx context.Context, a state.Agent) error {
 // CPU. PausedAt is set to now, so "auto-stop idle agents" counts it as idle
 // from this moment rather than from whatever it was last doing before.
 func (m *Manager) Pause(ctx context.Context, a state.Agent) error {
-	if err := m.Incus.Pause(ctx, a.Instance); err != nil {
+	if err := m.Runtime.Pause(ctx, a.Instance); err != nil {
 		return err
 	}
 	if err := m.Store.SetPausedAt(ctx, a.Project, a.Name, time.Now()); err != nil {
@@ -2375,7 +2448,7 @@ func (m *Manager) Pause(ctx context.Context, a state.Agent) error {
 }
 
 func (m *Manager) Resume(ctx context.Context, a state.Agent) error {
-	if err := m.Incus.Resume(ctx, a.Instance); err != nil {
+	if err := m.Runtime.Resume(ctx, a.Instance); err != nil {
 		return err
 	}
 	if err := m.Store.SetPausedAt(ctx, a.Project, a.Name, time.Time{}); err != nil {
@@ -2465,24 +2538,26 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 		}
 		return err
 	}
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	// Read before the worktree is emptied: which lockfiles its node_modules
 	// were installed from, kept once the machine is gone.
 	installs := m.nodeModulesInstalls(ctx, a, err == nil && inst.Status == "Running")
 	switch {
 	case err == nil:
-		cleared := inst.Status == "Running"
+		// A pool's machine goes with its pod: nothing in it needs emptying
+		// first, and nothing of it is left behind here.
+		cleared := inst.Status == "Running" && !agentrt.IsRemote(m.Runtime, a.Instance)
 		if cleared {
 			m.clearWorktree(ctx, a)
 		} else {
 			m.handBackNodeModules(ctx, a)
 		}
 		m.logf("Deleting instance %s", a.Instance)
-		if delErr := m.Incus.Delete(ctx, a.Instance); delErr != nil {
+		if delErr := m.Runtime.Delete(ctx, a.Instance); delErr != nil {
 			// The instance may have been destroyed by an earlier attempt, or
 			// concurrently, between the check above and this call. Only a
 			// delete that still finds something there is a real failure.
-			if _, checkErr := m.Incus.Instance(ctx, a.Instance); !errors.Is(checkErr, incus.ErrNotFound) {
+			if _, checkErr := m.Runtime.Instance(ctx, a.Instance); !errors.Is(checkErr, agentrt.ErrNotFound) {
 				if cleared {
 					// Its commits are on its branch; what the worktree held
 					// besides is gone, and git can't read it any more.
@@ -2492,7 +2567,7 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 			}
 			m.logf("Instance %s was already gone: %v", a.Instance, delErr)
 		}
-	case !errors.Is(err, incus.ErrNotFound):
+	case !errors.Is(err, agentrt.ErrNotFound):
 		return restore(err)
 	}
 	// Now, with the machine gone and before the agent is archived: from
@@ -2511,6 +2586,9 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 	if opts.Archived != nil {
 		opts.Archived()
 	}
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		m.forgetOnPool(context.WithoutCancel(ctx), repo, a, opts.DeleteBranch)
+	}
 	m.removeLeftovers(context.WithoutCancel(ctx), repo, a, opts)
 	return nil
 }
@@ -2528,14 +2606,18 @@ func (m *Manager) shareBusy() bool { return m.ShareBusy != nil && m.ShareBusy() 
 // removeLeftovers is what Destroy clears once the agent is archived: its
 // worktree, its branch when nothing would be lost, and its media when asked.
 func (m *Manager) removeLeftovers(ctx context.Context, repo gitrepo.Repo, a state.Agent, opts DestroyOptions) {
-	m.logf("Removing worktree %s", a.Worktree)
-	if m.WorktreeTrashed != nil && m.trashWorktree(repo, a) {
-		m.WorktreeTrashed()
-	} else {
-		m.shareRoom(ctx, "removing "+a.Ref()+"'s worktree")
-	}
-	if err := repo.RemoveWorktree(a.Worktree); err != nil {
-		m.logf("Removing worktree %s: %v", a.Worktree, err)
+	// A pool agent's worktree was in its pod, and its path names nothing
+	// here: removing it would remove whatever is there instead.
+	if _, onPool := PoolOf(a); !onPool {
+		m.logf("Removing worktree %s", a.Worktree)
+		if m.WorktreeTrashed != nil && m.trashWorktree(repo, a) {
+			m.WorktreeTrashed()
+		} else {
+			m.shareRoom(ctx, "removing "+a.Ref()+"'s worktree")
+		}
+		if err := repo.RemoveWorktree(a.Worktree); err != nil {
+			m.logf("Removing worktree %s: %v", a.Worktree, err)
+		}
 	}
 	deleteAgentRefs(repo, a.Name)
 	if a.Branch != "" && repo.BranchExists(a.Branch) {
@@ -2601,14 +2683,14 @@ func (m *Manager) clearWorktree(ctx context.Context, a state.Agent) {
 		script += `; owner=$3; shift 3; for d; do chown -R "$owner" "$d"; done`
 		args = append(append(args, fmt.Sprintf("%d:%d", m.User.UID, m.User.GID)), mounts...)
 	}
-	_, _ = m.Incus.Exec(ctx, a.Instance, append([]string{"sh", "-c", script, "sh"}, args...)...)
+	_, _ = m.Runtime.Exec(ctx, a.Instance, append([]string{"sh", "-c", script, "sh"}, args...)...)
 }
 
 // handBackFiles gives files that container root created in the worktree
 // (Docker bind mounts, sudo) back to the host user, so git and the host can
 // manage them. It only works while the agent is running.
 func (m *Manager) handBackFiles(ctx context.Context, a state.Agent) {
-	_, _ = m.Incus.Exec(ctx, a.Instance, "chown", "-R", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID), a.Worktree)
+	_, _ = m.Runtime.Exec(ctx, a.Instance, "chown", "-R", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID), a.Worktree)
 }
 
 // Status is an agent plus its live instance state.
@@ -2618,6 +2700,9 @@ type Status struct {
 	IP    string
 	// StartedAt is when Incus last started its machine; zero when unknown.
 	StartedAt time.Time
+	// PoolQueue is where a pool agent's machine is in its pool's queue, while
+	// it waits there for a runner; nil otherwise.
+	PoolQueue *pool.Queue
 }
 
 func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
@@ -2625,7 +2710,7 @@ func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
 	if err != nil || len(agents) == 0 {
 		return nil, err
 	}
-	instances, err := m.Incus.Instances(ctx)
+	instances, err := m.Runtime.Instances(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -2671,6 +2756,11 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 		}
 		if a.Status == state.AgentQueued {
 			s.State = state.AgentQueued // no machine yet, and none looked for
+		}
+		if m.Pools != nil && a.Placement != "" {
+			if q, ok := m.Pools.Queued(a.Instance); ok {
+				s.PoolQueue = &q
+			}
 		}
 		if a.Status == state.AgentDestroying {
 			// Its machine is being deleted, and it is a past agent the moment

@@ -17,7 +17,7 @@ func (m *Manager) DiskWriters(ctx context.Context) ([]DiskWriter, error) {
 	}
 	// Only what runs: every ten seconds, a full listing with each machine's
 	// state was a third of what an idle daemon allocated (diskguard.go).
-	status, err := m.Incus.Statuses(ctx)
+	status, err := m.Runtime.Statuses(ctx)
 	if err != nil {
 		return nil, err
 	}

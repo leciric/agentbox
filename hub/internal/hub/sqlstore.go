@@ -144,6 +144,56 @@ var migrations = []string{
 		redirect_uris TEXT NOT NULL,
 		created_at BIGINT NOT NULL
 	);`,
+	// The agent pool (pool.go, poolstore.go): the tokens users place agents
+	// with and runners claim with, and the placements. seq orders the queue;
+	// a placement that is connected is stored as claimed, its tunnel being
+	// in the hub's memory.
+	`CREATE TABLE pool_tokens (
+		id TEXT PRIMARY KEY,
+		kind TEXT NOT NULL,
+		label TEXT NOT NULL,
+		token_hash TEXT NOT NULL UNIQUE,
+		created_by TEXT NOT NULL,
+		created_at BIGINT NOT NULL,
+		last_used_at BIGINT NOT NULL
+	);
+	CREATE TABLE pool_placements (
+		seq ` + serialKey + `,
+		id TEXT NOT NULL UNIQUE,
+		token_id TEXT NOT NULL,
+		idempotency_key TEXT NOT NULL,
+		label TEXT NOT NULL,
+		repo TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		from_ref TEXT NOT NULL,
+		from_commit TEXT NOT NULL,
+		status TEXT NOT NULL,
+		runner TEXT NOT NULL,
+		runner_version TEXT NOT NULL,
+		runner_arch TEXT NOT NULL,
+		runner_token_hash TEXT NOT NULL,
+		attempts INTEGER NOT NULL,
+		error TEXT NOT NULL,
+		created_at BIGINT NOT NULL,
+		claimed_at BIGINT NOT NULL,
+		connected_at BIGINT NOT NULL,
+		ended_at BIGINT NOT NULL,
+		UNIQUE (token_id, idempotency_key)
+	);
+	CREATE INDEX pool_placements_status ON pool_placements(status, seq);
+	CREATE INDEX pool_placements_runner ON pool_placements(runner_token_hash);`,
+}
+
+// serialKey stands, in a migration, for an integer primary key the database
+// numbers itself, which the two spell differently (dialect).
+const serialKey = "{serial key}"
+
+// dialect is a migration's statement as this store's database spells it.
+func (s *SQLStore) dialect(stmt string) string {
+	if s.postgres {
+		return strings.ReplaceAll(stmt, serialKey, "BIGSERIAL PRIMARY KEY")
+	}
+	return strings.ReplaceAll(stmt, serialKey, "INTEGER PRIMARY KEY AUTOINCREMENT")
 }
 
 func (s *SQLStore) migrate(ctx context.Context) error {
@@ -163,7 +213,7 @@ func (s *SQLStore) migrate(ctx context.Context) error {
 			if strings.TrimSpace(stmt) == "" {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			if _, err := tx.ExecContext(ctx, s.dialect(stmt)); err != nil {
 				_ = tx.Rollback()
 				return fmt.Errorf("migration %d: %w", i+1, err)
 			}

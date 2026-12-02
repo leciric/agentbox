@@ -51,6 +51,8 @@ pub struct NewAgent {
     claude_account: String,
     github_account: String,
     notify: String,
+    /// Where its machine runs (settings/pools.rs): "" is the project's.
+    placement: String,
     advanced: bool,
     /// The project the tool, model and effort were last started on.
     started_for: String,
@@ -278,6 +280,7 @@ impl AppView {
             claude_account: String::new(),
             github_account: String::new(),
             notify: String::new(),
+            placement: String::new(),
             advanced: false,
             started_for: String::new(),
             auth: None,
@@ -292,6 +295,7 @@ impl AppView {
             _subs: subs,
         })));
         cx.notify();
+        self.load_pools(cx);
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
             let auth = client.get::<AuthStatus>("/v1/auth").await.ok();
@@ -424,6 +428,7 @@ impl AppView {
             },
             github_account: d.github_account.clone(),
             finish_notice: d.notify.clone(),
+            placement: d.placement.clone(),
             ..Default::default()
         };
         let pick = AgentPick {
@@ -694,12 +699,46 @@ impl AppView {
                         .collect(),
                     &d.project,
                     false,
-                    set(|d, v| d.project = v),
+                    set(|d, v| {
+                        d.project = v;
+                        d.placement.clear();
+                    }),
                     Anchor::TopLeft,
                 ),
                 None,
             ),
         ];
+        // Where it runs, once there's a pool to choose (Settings → Agents →
+        // Pools): the project's placement until another is picked.
+        let places = super::settings::placement_choices(selected, self.pools());
+        if places.len() > 1 {
+            let saved = selected.map(|p| p.placement.as_str()).unwrap_or_default();
+            let default = places
+                .iter()
+                .find(|c| c.value.as_ref() == super::settings::placement_value(saved))
+                .map(|c| c.label.clone())
+                .unwrap_or_default();
+            body.push(field(
+                t("placement.agentLabel"),
+                controls::select_at(
+                    "new-agent-placement",
+                    places,
+                    if d.placement.is_empty() {
+                        super::settings::placement_value(saved)
+                    } else {
+                        &d.placement
+                    },
+                    false,
+                    set(|d, v| d.placement = v),
+                    Anchor::TopLeft,
+                ),
+                Some(if selected.is_some_and(|p| p.github_repo.is_empty()) {
+                    t("placement.needsGitHub")
+                } else {
+                    format!("{}: {default}", t("placement.projectDefault"))
+                }),
+            ));
+        }
         // The AI tool, two to a row.
         let tools: [(&str, String, String); 7] = [
             ("claude", "Claude Code".into(), "Anthropic".into()),

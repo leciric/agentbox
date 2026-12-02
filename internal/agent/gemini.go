@@ -144,9 +144,9 @@ func (m *Manager) geminiKeyEnv(a state.Agent, hide []string) string {
 func (m *Manager) syncGeminiKeyFile(ctx context.Context, a state.Agent) error {
 	path := "/home/" + m.User.Name + "/" + geminiKeyFile
 	if key := m.geminiKeyLogin(a); key != "" && a.Interface != state.InterfaceChat {
-		return m.Incus.WriteFile(ctx, a.Instance, path, []byte(key), m.User.UID, m.User.GID, 0o600)
+		return m.Runtime.WriteFile(ctx, a.Instance, path, []byte(key), m.User.UID, m.User.GID, 0o600)
 	}
-	_, err := m.Incus.Exec(ctx, a.Instance, "rm", "-f", path)
+	_, err := m.Runtime.Exec(ctx, a.Instance, "rm", "-f", path)
 	return err
 }
 
@@ -221,7 +221,7 @@ func (m *Manager) prepareAgentGeminiSettings(ctx context.Context, a state.Agent)
 		return err
 	}
 	settings := geminiSettings(agentMCPServers(home, connectors), m.geminiAuthType(ctx, a))
-	if err := m.Incus.WriteFile(ctx, a.Instance, home+"/"+geminiSettingsFile, settings, m.User.UID, m.User.GID, 0o600); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/"+geminiSettingsFile, settings, m.User.UID, m.User.GID, 0o600); err != nil {
 		return err
 	}
 	if a.AI != "gemini" {
@@ -235,7 +235,7 @@ func (m *Manager) prepareAgentGeminiSettings(ctx context.Context, a state.Agent)
 		return nil
 	}
 	for rel, b := range geminiLoginFiles(login) {
-		if err := m.Incus.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
+		if err := m.Runtime.WriteFile(ctx, a.Instance, home+"/"+rel, b, m.User.UID, m.User.GID, 0o600); err != nil {
 			return err
 		}
 	}

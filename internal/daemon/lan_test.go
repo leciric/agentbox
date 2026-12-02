@@ -518,7 +518,13 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/sessions/s/files/list", ""},
 		{"GET", "/v1/agents/p/a/files/sqlite", ""},
 		{"GET", "/v1/agents/p/a/diff", ""},
-		{"GET", "/v1/projects/p/pulls/12/diff", ""},
+		// A pull request's files and diffs are read; its worktree's diff is not.
+		{"GET", "/v1/projects/p/pulls/12/files", "read"},
+		{"GET", "/v1/projects/p/pulls/12/diff", "read"},
+		{"POST", "/v1/projects/p/pulls/12/diff", ""},
+		{"GET", "/v1/projects/p/pulls/x/diff", ""},
+		{"GET", "/v1/projects/p/pulls/12", ""},
+		{"POST", "/v1/projects/p/pulls/12/merge-when-green", ""},
 		// Usage, read only: tokens, limits and the VM's memory and CPU.
 		{"GET", "/v1/tokens", "read"},
 		{"GET", "/v1/tokens/turns", "read"},

@@ -91,6 +91,7 @@ func (s *Server) agentInfo(st agent.Status) api.Agent {
 		// the memory to boot its machine.
 		info.Memory = s.admitHold(info.Ref)
 		info.WaitingForImage = s.waitingOnImage(info.Ref)
+		info.CreateJob = s.makingJob(info.Ref)
 		return info
 	}
 	info.Chat = s.chat.State(info.Ref)
@@ -376,6 +377,25 @@ func (s *Server) answerChat(from agentFrom) func(http.ResponseWriter, *http.Requ
 			return err
 		}
 		item, err := s.chat.Answer(a, r.PathValue("item"), req.OptionID)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
+	}
+}
+
+// dismissAgentPermission answers
+// POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss: the user
+// settles a card of an agent's permission request in the lead's chat by hand,
+// once it was dealt with somewhere the card never heard of. Only the card
+// changes (chat.Manager.DismissAgentPermission).
+func (s *Server) dismissAgentPermission(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		lead, err := from(r)
+		if err != nil {
+			return err
+		}
+		item, err := s.chat.DismissAgentPermission(lead, r.PathValue("item"))
 		if err != nil {
 			return err
 		}

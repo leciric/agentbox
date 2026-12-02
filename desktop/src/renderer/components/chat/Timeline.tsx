@@ -1,5 +1,6 @@
 import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, Info, LoaderCircle } from 'lucide-react';
 import { personColor } from '../../lib/people';
+import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -53,8 +54,9 @@ export function Timeline({
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
   // An agent's turns end in checkpoints to roll back to or fork from; a
-  // project's chat has no worktree of its own to put back.
-  const checkpoints = useQuery({ queryKey: ['checkpoints', agent.ref], queryFn: () => api.checkpoints(agent.ref), enabled: !isProjectChat(agent.ref) && agent.state !== pastState });
+  // project's chat has no worktree of its own to put back, and a pool's
+  // machine has no snapshots to take them with.
+  const checkpoints = useQuery({ queryKey: ['checkpoints', agent.ref], queryFn: () => api.checkpoints(agent.ref), enabled: !isProjectChat(agent.ref) && agent.state !== pastState && !onPool(agent) });
   const byTurn = useMemo(() => new Map((checkpoints.data ?? []).filter((cp) => cp.kind === 'turn' && cp.turn).map((cp) => [cp.turn!, cp])), [checkpoints.data]);
   const latest = Math.max(0, ...Array.from(byTurn.values(), (cp) => cp.number));
   // The fold rows' labels are text, so the rows are made again when the language changes.
@@ -214,7 +216,7 @@ const TimelineRow = memo(
         // And a group of agents given one task: made, finished, decided.
         if (row.item.group) return <GroupCard item={row.item} />;
         // And one of the project's agents asking permission, answered here.
-        if (row.item.agentPermission) return <AgentPermissionCard item={row.item} />;
+        if (row.item.agentPermission) return <AgentPermissionCard item={row.item} chatRef={chatRef} />;
         return row.item.kind === 'error' ? (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-500/20 bg-rose-500/[0.06] px-3.5 py-2.5 text-ui text-rose-100" role="alert" data-chat-item="error" data-chat-id={row.item.id}>
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-rose-300" />
