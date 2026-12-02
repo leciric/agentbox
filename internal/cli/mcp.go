@@ -99,15 +99,19 @@ func choiceOf(description string, values ...string) map[string]any {
 // placementParam is create_agent's and fan_out's placement, naming the
 // project's default and the pools connected now.
 func placementParam(ctx context.Context, c *api.Client) map[string]any {
-	def, pools := "", []string(nil)
+	def, self, pools := "", "", []string(nil)
 	read, cancel := context.WithTimeout(ctx, startupRead)
 	defer cancel()
 	if p, err := c.ProjectSelf(read); err == nil {
-		def = p.Placement
+		def, self = p.Placement, p.Name
 	}
 	if found, err := c.ProjectPools(read); err == nil {
 		for _, p := range found {
-			pools = append(pools, "pool:"+p.Name)
+			serves := "serves no project"
+			if len(p.Projects) > 0 {
+				serves = "serves " + strings.Join(p.Projects, ", ")
+			}
+			pools = append(pools, "pool:"+p.Name+" ("+serves+")")
 		}
 	}
 	d := "\"local\" or \"pool:<name>\"; left out, this project's default placement"
@@ -118,7 +122,11 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 	if len(pools) == 0 {
 		d += "No pools connected."
 	} else {
-		d += "Connected: " + strings.Join(pools, ", ") + "."
+		d += "Connected: " + strings.Join(pools, "; ") + ". A pool takes only the agents of projects it serves"
+		if self != "" {
+			d += ": this one is " + self
+		}
+		d += "."
 	}
 	return str(d)
 }

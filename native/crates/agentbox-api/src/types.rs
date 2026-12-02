@@ -4823,6 +4823,8 @@ pub struct HubEnvironmentToken {
 pub struct Pool {
     pub name: String,
     pub hub: String,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

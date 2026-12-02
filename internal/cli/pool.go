@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,8 @@ func newPoolCmd(a *app) *cobra.Command {
 		Use:   "pool",
 		Short: "Pools of machines on a hub that agents can run on",
 		Long: `A pool is a Kubernetes cluster behind a hub, whose admin gives out a pool
-token (abx_k_…). Connect it, then place a project's agents on it with
+token (abx_k_…). Connect it, choose the projects it serves with agentbox
+pool projects <name> add <project>, then place a project's agents on it with
 agentbox project placement <project> pool:<name>, or one agent with
 agentbox create --placement pool:<name>.`,
 	}
@@ -49,7 +51,7 @@ agentbox create --placement pool:<name>.`,
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. Place agents on it with --placement %s%s.\n", p.Name, p.Hub, pool.PoolPrefix, p.Name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. It serves no project yet: agentbox pool projects %s add <project>, then place agents on it with --placement %s%s.\n", p.Name, p.Hub, p.Name, pool.PoolPrefix, p.Name)
 			return nil
 		},
 	}
@@ -58,7 +60,7 @@ agentbox create --placement pool:<name>.`,
 
 	list := &cobra.Command{
 		Use:   "list",
-		Short: "List the connected pools and the projects placed on them",
+		Short: "List the connected pools, the projects they serve and those placed on them",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client(cmd)
@@ -79,7 +81,7 @@ agentbox create --placement pool:<name>.`,
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tPROJECTS")
+			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tSERVES\tPLACED")
 			for _, p := range pools {
 				var used []string
 				for _, pr := range projects {
@@ -87,7 +89,7 @@ agentbox create --placement pool:<name>.`,
 						used = append(used, pr.Name)
 					}
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", p.Name, p.Hub, strings.Join(used, ", "))
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
 			}
 			return tw.Flush()
 		},
@@ -109,6 +111,58 @@ agentbox create --placement pool:<name>.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(connect, list, disconnect, newPoolExecCmd(a))
+	projects := &cobra.Command{
+		Use:   "projects <pool> [add|remove <project>]",
+		Short: "List, add or remove the projects a pool serves",
+		Long: `A pool serves only the projects chosen for it: placing any other project's
+agents on it is refused. With no action, lists the projects it serves.
+Removing a project leaves its agents already on the pool running; nothing new
+is placed there.`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 || (len(args) == 3 && (args[1] == "add" || args[1] == "remove")) {
+				return nil
+			}
+			return errors.New("usage: agentbox pool projects <pool> [add|remove <project>]")
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			var p api.Pool
+			switch {
+			case len(args) == 1:
+				pools, err := c.Pools(cmd.Context())
+				if err != nil {
+					return err
+				}
+				found := false
+				for _, q := range pools {
+					if q.Name == args[0] {
+						p, found = q, true
+					}
+				}
+				if !found {
+					return fmt.Errorf("there is no pool %q: agentbox pool list", args[0])
+				}
+			case args[1] == "add":
+				if p, err = c.AllowPoolProject(cmd.Context(), args[0], args[2]); err != nil {
+					return err
+				}
+			default:
+				if p, err = c.DisallowPoolProject(cmd.Context(), args[0], args[2]); err != nil {
+					return err
+				}
+			}
+			if len(p.Projects) == 0 {
+				_, _ = fmt.Fprintf(out, "Pool %s serves no project: agentbox pool projects %s add <project>\n", p.Name, p.Name)
+				return nil
+			}
+			_, _ = fmt.Fprintf(out, "Pool %s serves %s.\n", p.Name, strings.Join(p.Projects, ", "))
+			return nil
+		},
+	}
+	cmd.AddCommand(connect, list, disconnect, projects, newPoolExecCmd(a))
 	return cmd
 }

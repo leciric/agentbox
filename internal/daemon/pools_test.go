@@ -54,7 +54,7 @@ func TestPoolsConnectListDisconnect(t *testing.T) {
 		t.Fatalf("ConnectPool = %+v, %v", p, err)
 	}
 	pools, err := d.client.Pools(ctx)
-	if err != nil || len(pools) != 1 || pools[0] != (api.Pool{Name: "gke", Hub: hub}) {
+	if err != nil || len(pools) != 1 || pools[0].Name != "gke" || pools[0].Hub != hub || pools[0].Projects == nil || len(pools[0].Projects) != 0 {
 		t.Fatalf("Pools = %+v, %v", pools, err)
 	}
 	if err := d.client.DisconnectPool(ctx, "nope"); err == nil {
@@ -97,6 +97,16 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "https://github.com/acme/app.git").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
+	// A pool serves no project until it is chosen.
+	if _, err := set("pool:gke"); err == nil || !strings.Contains(err.Error(), "doesn't serve project "+p.Name) {
+		t.Errorf("a pool that doesn't serve the project: %v", err)
+	}
+	if _, err := d.client.AllowPoolProject(ctx, "gke", "nope"); err == nil {
+		t.Error("allowing a project that doesn't exist worked")
+	}
+	if pl, err := d.client.AllowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 1 || pl.Projects[0] != p.Name {
+		t.Fatalf("AllowPoolProject = %+v, %v", pl, err)
+	}
 	got, err := set("pool:gke")
 	if err != nil || got.Placement != "pool:gke" {
 		t.Fatalf("setting pool:gke: %+v, %v", got, err)
@@ -120,8 +130,24 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	if err := d.srv.store.RemoveAgent(ctx, p.Name, a.Name); err != nil {
 		t.Fatal(err)
 	}
+	if pl, err := d.client.DisallowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 0 {
+		t.Fatalf("DisallowPoolProject = %+v, %v", pl, err)
+	}
+	if _, err := set("pool:gke"); err == nil {
+		t.Error("placing a project on a pool after it was taken off the list worked")
+	}
+	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
 		t.Errorf("disconnecting a pool nothing uses: %v", err)
+	}
+	// Connected again, it starts from no projects.
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: fakeHub(t, 200), Token: hubapi.PoolTokenPrefix + "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if pools, _ := d.client.Pools(ctx); len(pools) != 1 || len(pools[0].Projects) != 0 {
+		t.Errorf("a reconnected pool kept its projects: %+v", pools)
 	}
 }
 

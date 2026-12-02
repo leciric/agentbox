@@ -146,3 +146,9 @@ func write(path string, pools []Config) error {
 	}
 	return os.Rename(tmp, path)
 }
+
+// NotAllowed is the error for placing project's agents on a pool that
+// doesn't serve it: a pool serves only the projects chosen for it.
+func NotAllowed(pool, project string) error {
+	return fmt.Errorf("pool %s doesn't serve project %s: allow it with agentbox pool projects %s add %s, or in Settings, Pools", pool, project, pool, project)
+}

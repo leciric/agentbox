@@ -93,6 +93,13 @@ func TestPoolAgent(t *testing.T) {
 	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:nope"}); err == nil || !strings.Contains(err.Error(), "no pool") {
 		t.Fatalf("creating on an unknown pool = %v", err)
 	}
+	// And one that serves the project.
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team"}); err == nil || !strings.Contains(err.Error(), "doesn't serve project") {
+		t.Fatalf("creating on a pool that doesn't serve the project = %v", err)
+	}
+	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
 
 	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello"})
 	if err != nil {
@@ -145,6 +152,16 @@ func TestPoolAgent(t *testing.T) {
 	ws2 := filepath.Join(dir, "ws2")
 	runnerDone = startRunner(t, hub, ws2, filepath.Join(dir, "secrets2"))
 	a, _ = f.st.Agent(ctx, "hello-stack", a.Name)
+	// Not on a pool that stopped serving the project.
+	if err := f.st.DisallowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Start(ctx, a); err == nil || !strings.Contains(err.Error(), "doesn't serve project") {
+		t.Fatalf("starting on a pool that no longer serves the project = %v", err)
+	}
+	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.m.Start(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +248,9 @@ func TestPoolAgentQueued(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
 	created := make(chan error, 1)
 	go func() {
 		_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team"})
