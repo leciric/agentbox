@@ -77,8 +77,11 @@ func tempRef(a state.Agent) string { return runnerapi.TempRefPrefix + a.Instance
 func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo *[]func()) (state.Agent, string, error) {
 	m.Pools.Add(a.Instance, pool.Machine{Pool: pl.pool})
 	*undo = append(*undo, func() {
-		_ = m.Pools.Delete(context.WithoutCancel(ctx), a.Instance)
-		m.Pools.Forget(a.Instance)
+		ctx := context.WithoutCancel(ctx)
+		_ = m.Pools.Delete(ctx, a.Instance)
+		// Its starting point went to the repository before the runner took
+		// it: a create cancelled or failed while queued takes it back.
+		m.forgetOnPool(ctx, pl.repo, a, false)
 	})
 	// The branch is on this machine too, where the agent started from, for
 	// git and the app to show; its commits come back when it pushes.

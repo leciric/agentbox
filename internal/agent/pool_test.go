@@ -273,4 +273,8 @@ func TestPoolAgentQueued(t *testing.T) {
 			t.Fatalf("placement %s is %s after cancelling", p.ID, p.Status)
 		}
 	}
+	// Nor is its starting point left on the remote.
+	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)", "refs/agentbox/"); strings.TrimSpace(out) != "" {
+		t.Fatalf("cancelling left refs on the remote: %s", out)
+	}
 }
