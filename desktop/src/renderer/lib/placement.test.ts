@@ -1,0 +1,53 @@
+// Run with `npm test` (node's own test runner, which strips the types).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type * as T from '../../shared/api';
+import { chatLabel } from './agentStatus.ts';
+import { onPool, placementValue, places, poolOf, poolQueueLabel } from './placement.ts';
+
+const pools: T.Pool[] = [
+  { name: 'team', hub: 'https://hub.acme.dev/' },
+  { name: 'gpu-lab', hub: 'http://k8s.example.com' },
+];
+
+test('a placement names a pool, or this machine', () => {
+  assert.equal(poolOf('pool:team'), 'team');
+  assert.equal(poolOf(''), undefined);
+  assert.equal(poolOf('local'), undefined);
+  assert.equal(poolOf(undefined), undefined);
+  assert.equal(onPool({ placement: 'pool:team' }), true);
+  assert.equal(onPool({ placement: undefined }), false);
+  assert.equal(placementValue(undefined), 'local');
+  assert.equal(placementValue('pool:team'), 'pool:team');
+});
+
+test('places list this machine, then the pools, by hub', () => {
+  const got = places({ githubRepo: 'acme/app' }, pools);
+  assert.deepEqual(
+    got.map((p) => [p.kind, p.value, p.detail, p.unavailable]),
+    [
+      ['local', 'local', 'A container on this computer', undefined],
+      ['pool', 'pool:team', 'A pod in the cluster behind hub.acme.dev', undefined],
+      ['pool', 'pool:gpu-lab', 'A pod in the cluster behind k8s.example.com', undefined],
+    ],
+  );
+});
+
+test("a project without an origin on GitHub can't pick a pool, and says why", () => {
+  const got = places({ githubRepo: undefined }, pools);
+  assert.equal(got[0].unavailable, undefined);
+  assert.ok(got.slice(1).every((p) => p.unavailable === 'Needs an origin on GitHub'));
+});
+
+test('a saved pool since disconnected is still listed', () => {
+  const got = places({ githubRepo: 'acme/app', placement: 'pool:gone' }, pools);
+  assert.equal(got.at(-1)?.value, 'pool:gone');
+});
+
+test("a queued pool agent says its place in line, then that it waits for the cluster", () => {
+  assert.equal(poolQueueLabel({ poolQueue: { position: 3 } }), 'In the pool’s queue, number 3');
+  assert.equal(poolQueueLabel({ poolQueue: {} }), 'In the pool’s queue');
+  assert.equal(poolQueueLabel({ poolQueue: { position: 1, waiting: true } }), 'Waiting for a machine in the cluster');
+  assert.equal(poolQueueLabel({}), undefined);
+  assert.deepEqual(chatLabel({ state: 'initializing', poolQueue: { position: 2 } } as T.Agent), { text: 'In the pool’s queue, number 2', tone: 'live' });
+});
