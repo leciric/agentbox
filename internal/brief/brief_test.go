@@ -427,7 +427,7 @@ func TestRenderLeadAutonomy(t *testing.T) {
 		"Never push to `main`, merge, release or tag unless the user asked",
 		"Before putting a top model on a large task",
 		// However many agents that takes.
-		"**Start one agent per task the user asks for, all at once.**",
+		"**One agent per task, all started at once.**",
 	}
 	ask, on := lead("ask"), lead("on")
 	for name, text := range map[string]string{"ask": ask, "on": on} {
@@ -501,7 +501,7 @@ func TestRenderLeadAgentModel(t *testing.T) {
 		has(t, text, "New agents start on `opus` with a 200k context window, chosen in AgentBox's",
 			"refuses a dearer model or a\nlonger window", "`haiku` for a mechanical job")
 		// What it is told about creating agents is untouched.
-		has(t, text, "**One agent, one task.**", "This project asks you to **propose rather than act**")
+		has(t, text, "**One agent per task, all started at once.**", "This project asks you to **propose rather than act**")
 	})
 
 	t.Run("a model for every agent", func(t *testing.T) {
@@ -694,17 +694,17 @@ func TestRenderLeadNotes(t *testing.T) {
 	}
 }
 
-// A lead is told about OpenCode only when agents can really run it, and then
-// it is told which models are OpenCode's rather than Claude Code's: the two
-// sets of names are not interchangeable in either direction.
+// A lead is told about OpenCode only when agents can really run it, and its
+// models are left to create_agent's description: about 190 names in a brief
+// resent on every call would cost thousands of tokens each time.
 func TestRenderLeadOpenCode(t *testing.T) {
-	lead := func(openCode []string, canSpawn bool) string {
+	lead := func(openCode, canSpawn bool) string {
 		t.Helper()
 		got, err := brief.RenderLead(brief.LeadData{
 			Project: "pawly", Root: "/src/pawly",
 			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
 			BaseRef:  "main", Autonomy: "ask", CanSpawn: canSpawn,
-			ModelMenu: []string{"opus", "sonnet"}, OpenCodeMenu: openCode,
+			ModelMenu: []string{"opus", "sonnet"}, OpenCodeReady: openCode,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -712,12 +712,13 @@ func TestRenderLeadOpenCode(t *testing.T) {
 		return got
 	}
 
-	text := lead([]string{"anthropic/claude-sonnet-5", "openai/gpt-5.4"}, true)
+	text := lead(true, true)
 	for _, want := range []string{
-		"### Agents can run OpenCode too",
+		"### Other tools agents can run",
 		"`create_agent`'s `ai`",
-		"`anthropic/claude-sonnet-5`, `openai/gpt-5.4`",
-		"Name it only when there is a reason",
+		"`opencode`: OpenCode",
+		"listed in `create_agent`'s `model` description",
+		"only when the task or the user asks",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the lead's brief doesn't mention %q", want)
@@ -726,7 +727,7 @@ func TestRenderLeadOpenCode(t *testing.T) {
 
 	// Nothing at all when OpenCode isn't set up, or when the lead has no tools
 	// to create agents with: a choice it can't make is noise.
-	for _, text := range []string{lead(nil, true), lead([]string{"anthropic/claude-sonnet-5"}, false)} {
+	for _, text := range []string{lead(false, true), lead(true, false)} {
 		if strings.Contains(text, "OpenCode") {
 			t.Errorf("the lead's brief offers OpenCode where it can't be used:\n%s", text)
 		}
@@ -820,7 +821,7 @@ func TestRenderLeadShell(t *testing.T) {
 		"Ask before anything you can't take back",
 		"isn't somewhere to keep work.", "`run_in_agent`", "`copy_to_agent` with `from`", "`copy_to_agent`",
 		// Output costs tokens, and real work is still an agent's.
-		"stays in this conversation", "`| tail -n 20`", "when a job turns into a session, it is an agent's",
+		"is re-sent on every later step", "`| tail -n 20`", "A job that turns into a session is an agent's",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("RenderLead() is missing %q:\n%s", want, text)
@@ -987,7 +988,7 @@ func TestRenderLeadRecheck(t *testing.T) {
 	on := render(true)
 	for _, want := range []string{
 		"**Rechecks.**", "`[recheck]`", "**Never retire one with uncommitted or unpushed\nwork**",
-		"Every agent starts at once.",
+		"Nothing waits or pauses for memory",
 	} {
 		if !strings.Contains(on, want) {
 			t.Errorf("with the recheck on, the brief doesn't say %q", want)

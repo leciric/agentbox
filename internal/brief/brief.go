@@ -200,12 +200,10 @@ type LeadData struct {
 	// names a model worth naming. Never empty for a Claude lead: the pinned
 	// list alone is enough before any chat has started.
 	ModelMenu []string
-	// OpenCodeMenu is the models OpenCode named for this installation's own
-	// OpenCode login, as its "provider/model" ids. It is empty unless agents
-	// can actually run OpenCode — the base image has it and there is a login —
-	// so a brief that lists models is a brief whose lead can really create
-	// OpenCode agents.
-	OpenCodeMenu []string
+	// OpenCodeReady is whether agents can actually run OpenCode: the base
+	// image has it and there is a login. Its models aren't listed here (about
+	// 190 of them, resent on every call): create_agent's description names them.
+	OpenCodeReady bool
 	// CursorReady is whether agents are signed in to Cursor, so the lead may
 	// create Cursor agents. Its models aren't listed here: create_agent's own
 	// description names them, with each one's effort levels.
