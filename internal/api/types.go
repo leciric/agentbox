@@ -4591,6 +4591,15 @@ type MCPPairingSecret struct {
 type Pool struct {
 	Name string `json:"name"`
 	Hub  string `json:"hub"`
+	// Projects are the projects whose agents may run on it, sorted; none
+	// until some are chosen.
+	Projects []string `json:"projects"`
+}
+
+// PoolProjectsRequest is PUT /v1/pools/{name}/projects: the projects the
+// pool serves, replacing those it did.
+type PoolProjectsRequest struct {
+	Projects []string `json:"projects"`
 }
 
 // PoolQueue is where a pool agent's machine is in its pool's queue

@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Cloud, Eye, EyeOff, LoaderCircle, Plug, Unplug } from 'lucide-react';
+import { Check, ChevronsUpDown, Cloud, Eye, EyeOff, FolderGit2, LoaderCircle, Plug, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { hubHost, poolOf } from '../lib/placement';
+import { projectLabel } from '../lib/projectName';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { usePools } from './Placement';
 import { Button } from './ui/button';
 import { Card, Notice } from './ui/card';
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from './ui/menu';
+import { selectTrigger } from './ui/select';
 import { Field, Input } from './ui/input';
 import { Tip } from './ui/tooltip';
 
@@ -58,6 +61,7 @@ export function PoolSettings() {
                       ? t('pools.list.idle')
                       : [usedBy > 0 && t('pools.list.projects', { count: usedBy }), running > 0 && t('pools.list.agents', { count: running })].filter(Boolean).join(' · ')}
                   </span>
+                  <PoolProjects pool={pool} projects={projects.data ?? []} onChanged={refresh} />
                   <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
                     <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
                       <Unplug />
@@ -85,6 +89,62 @@ export function PoolSettings() {
         }}
       />
     </div>
+  );
+}
+
+// PoolProjects chooses the projects a pool serves: a pool serves none until
+// some are chosen, and the daemon refuses to place any other project's agents
+// on it. Taking a project off leaves its agents already there running.
+function PoolProjects({ pool, projects, onChanged }: { pool: T.Pool; projects: T.Project[]; onChanged: () => Promise<unknown> }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const served = pool.projects ?? [];
+  const toggle = useMutation({
+    mutationFn: (project: string) => (served.includes(project) ? api.disallowPoolProject(pool.name, project) : api.allowPoolProject(pool.name, project)),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData<T.Pool[]>(['pools'], (old) => old?.map((p) => (p.name === updated.name ? updated : p)));
+      await onChanged();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const names = served.map((name) => {
+    const p = projects.find((pr) => pr.name === name);
+    return p ? projectLabel(p) : name;
+  });
+  const label = t('pools.projects.label', { name: pool.name });
+  return (
+    <Menu>
+      <MenuTrigger asChild>
+        <button type="button" aria-label={label} title={label} className={`${selectTrigger} w-full sm:w-56`} data-pool-projects={pool.name}>
+          <FolderGit2 className="size-3.5 shrink-0 text-subtle" />
+          <span className={`min-w-0 flex-1 truncate ${served.length === 0 ? 'text-amber-300' : ''}`}>{served.length === 0 ? t('pools.projects.none') : names.join(', ')}</span>
+          <ChevronsUpDown className="size-3.5 shrink-0 text-subtle" />
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="max-h-80 min-w-[max(var(--radix-popper-anchor-width),15rem)] max-w-[min(24rem,calc(100vw-2rem))] overflow-y-auto">
+        <MenuLabel>{t('pools.projects.heading', { name: pool.name })}</MenuLabel>
+        {projects.length === 0 && <p className="px-2 py-1.5 text-caption text-subtle">{t('pools.projects.empty')}</p>}
+        {projects.map((p) => {
+          const on = served.includes(p.name);
+          return (
+            <MenuItem
+              key={p.name}
+              icon={FolderGit2}
+              onSelect={(event) => {
+                event.preventDefault();
+                toggle.mutate(p.name);
+              }}
+              disabled={toggle.isPending}
+              hint={on ? <Check className="size-3.5 text-brand-300" /> : undefined}
+              data-pool-project={p.name}
+              data-pool-project-on={on ? '' : undefined}
+            >
+              <span className="truncate text-primary">{projectLabel(p)}</span>
+            </MenuItem>
+          );
+        })}
+      </MenuContent>
+    </Menu>
   );
 }
 

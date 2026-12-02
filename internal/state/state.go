@@ -1920,6 +1920,17 @@ var migrations = []string{
 	`ALTER TABLE projects ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE agents ADD COLUMN pool_placement TEXT NOT NULL DEFAULT ''`,
+	// The projects each pool serves (pool_projects.go): a pool allows none
+	// until some are chosen, so the projects and agents already placed on one
+	// keep it.
+	`CREATE TABLE pool_projects (
+		pool TEXT NOT NULL,
+		project TEXT NOT NULL,
+		PRIMARY KEY (pool, project)
+	)`,
+	`INSERT OR IGNORE INTO pool_projects (pool, project)
+		SELECT substr(placement, 6), name FROM projects WHERE placement LIKE 'pool:%'
+		UNION SELECT substr(placement, 6), project FROM agents WHERE placement LIKE 'pool:%'`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2745,6 +2756,7 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 var projectOwned = []string{
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
+	"pool_projects",
 	// Members first: they point at their group.
 	"agent_group_members",
 	"agent_groups",

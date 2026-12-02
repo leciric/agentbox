@@ -48,16 +48,23 @@ export function hubHost(hub: string): string {
 }
 
 // places is everything a project's agents can run on: this machine, then the
-// pools, each unavailable with its reason where the project can't use it.
-// A placement saved for a pool since disconnected is kept, so the picker still
-// says where the project's agents go.
-export function places(project: Pick<T.Project, 'githubRepo' | 'placement'> | undefined, pools: T.Pool[]): Place[] {
+// pools that serve the project (T.Pool.projects), each unavailable with its
+// reason where the project can't use it. A placement saved for a pool since
+// disconnected, or that stopped serving the project, is kept, so the picker
+// still says where the project's agents go.
+export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[]): Place[] {
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
+  const saved = poolOf(project?.placement);
   for (const pool of pools) {
+    if (project && !(pool.projects ?? []).includes(project.name)) {
+      if (pool.name === saved) {
+        out.push({ kind: 'pool', value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: t('placement.poolDetail', { hub: hubHost(pool.hub) }), unavailable: t('placement.notServed') });
+      }
+      continue;
+    }
     out.push({ kind: 'pool', value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: t('placement.poolDetail', { hub: hubHost(pool.hub) }), unavailable: needsGitHub });
   }
-  const saved = poolOf(project?.placement);
   if (saved && !pools.some((p) => p.name === saved)) {
     out.push({ kind: 'pool', value: poolPrefix + saved, name: t('placement.pool', { name: saved }), detail: '', unavailable: needsGitHub });
   }

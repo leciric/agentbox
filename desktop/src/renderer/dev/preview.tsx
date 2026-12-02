@@ -719,8 +719,8 @@ if (chat === 'imagewait') {
 // machine in the cluster, agent-112 running in its pod. The other projects
 // have no origin on GitHub, so their pools are greyed with the reason.
 const poolFixtures: T.Pool[] = [
-  { name: 'team', hub: 'https://hub.acme.dev' },
-  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com' },
+  { name: 'team', hub: 'https://hub.acme.dev', projects: fixtures.projects.map((p) => p.name) },
+  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
 ];
 if (pool) {
   const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
@@ -738,6 +738,14 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // Choosing a pool's projects (PoolSettings' PoolProjects).
+    const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
+    const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));
+    if (served && target && (method === 'PUT' || method === 'DELETE')) {
+      const project = decodeURIComponent(served[2]);
+      target.projects = method === 'PUT' ? [...new Set([...target.projects, project])].sort() : target.projects.filter((p) => p !== project);
+      return { status: 200, body: JSON.stringify(target), contentType: 'application/json' };
+    }
     return inner(method, path, body);
   };
 }

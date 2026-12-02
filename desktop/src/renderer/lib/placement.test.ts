@@ -7,8 +7,9 @@ import { chatLabel } from './agentStatus.ts';
 import { onPool, placementValue, places, poolOf, poolQueueLabel } from './placement.ts';
 
 const pools: T.Pool[] = [
-  { name: 'team', hub: 'https://hub.acme.dev/' },
-  { name: 'gpu-lab', hub: 'http://k8s.example.com' },
+  { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
+  { name: 'gpu-lab', hub: 'http://k8s.example.com', projects: ['app', 'web'] },
+  { name: 'other', hub: 'http://other.example.com', projects: ['web'] },
 ];
 
 test('a placement names a pool, or this machine', () => {
@@ -23,7 +24,7 @@ test('a placement names a pool, or this machine', () => {
 });
 
 test('places list this machine, then the pools, by hub', () => {
-  const got = places({ githubRepo: 'acme/app' }, pools);
+  const got = places({ name: 'app', githubRepo: 'acme/app' }, pools);
   assert.deepEqual(
     got.map((p) => [p.kind, p.value, p.detail, p.unavailable]),
     [
@@ -35,13 +36,22 @@ test('places list this machine, then the pools, by hub', () => {
 });
 
 test("a project without an origin on GitHub can't pick a pool, and says why", () => {
-  const got = places({ githubRepo: undefined }, pools);
+  const got = places({ name: 'app', githubRepo: undefined }, pools);
   assert.equal(got[0].unavailable, undefined);
   assert.ok(got.slice(1).every((p) => p.unavailable === 'Needs an origin on GitHub'));
 });
 
+test('only the pools that serve the project are offered, and a saved one that stopped says so', () => {
+  assert.deepEqual(
+    places({ name: 'web', githubRepo: 'acme/web' }, pools).map((p) => p.value),
+    ['local', 'pool:gpu-lab', 'pool:other'],
+  );
+  const got = places({ name: 'web', githubRepo: 'acme/web', placement: 'pool:team' }, pools);
+  assert.equal(got.find((p) => p.value === 'pool:team')?.unavailable, 'Doesn’t serve this project');
+});
+
 test('a saved pool since disconnected is still listed', () => {
-  const got = places({ githubRepo: 'acme/app', placement: 'pool:gone' }, pools);
+  const got = places({ name: 'app', githubRepo: 'acme/app', placement: 'pool:gone' }, pools);
   assert.equal(got.at(-1)?.value, 'pool:gone');
 });
 

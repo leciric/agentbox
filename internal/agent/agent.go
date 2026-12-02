@@ -512,7 +512,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 			return state.Agent{}, err
 		}
 	}
-	onPool, err := m.placementFor(p, repo, opts.Placement)
+	onPool, err := m.placementFor(ctx, p, repo, opts.Placement)
 	if err != nil {
 		return state.Agent{}, err
 	}

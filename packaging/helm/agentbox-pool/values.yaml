@@ -54,8 +54,12 @@ hub:
       cpu: 100m
       memory: 128Mi
   podAnnotations: {}
-  nodeSelector: {}
-  tolerations: []
+  # The hub's own node pool (aks-organic-dev's agentboxhub), apart from the
+  # runners'.
+  nodeSelector:
+    agentbox.io/pool: hub
+  tolerations:
+    - {key: agentbox.io/pool, operator: Equal, value: hub, effect: NoSchedule}
   affinity: {}
   priorityClassName: ""
 
@@ -85,8 +89,11 @@ database:
       requests:
         cpu: 100m
         memory: 256Mi
-    nodeSelector: {}
-    tolerations: []
+    # Beside the hub, on its node pool.
+    nodeSelector:
+      agentbox.io/pool: hub
+    tolerations:
+      - {key: agentbox.io/pool, operator: Equal, value: hub, effect: NoSchedule}
     affinity: {}
 
   external:
@@ -195,11 +202,16 @@ runner:
   shm:
     sizeLimit: 1Gi
 
-  # An AKS arm64 node pool; add the pool's taint to tolerations, like
-  #   - {key: agentbox.dev/pool, operator: Equal, value: runners, effect: NoSchedule}
+  # An AKS arm64 Spot node pool (aks-organic-dev's agentboxsp), labelled and
+  # tainted agentbox.io/pool=spaces and kubernetes.azure.com/scalesetpriority=spot.
+  # A Spot node can be evicted: its runner gets SIGTERM, pushes its work in
+  # progress and exits, and the agent's next start claims a new placement.
   nodeSelector:
     kubernetes.io/arch: arm64
-  tolerations: []
+    agentbox.io/pool: spaces
+  tolerations:
+    - {key: agentbox.io/pool, operator: Equal, value: spaces, effect: NoSchedule}
+    - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
   affinity: {}
   priorityClassName: ""
   podAnnotations: {}

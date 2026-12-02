@@ -96,6 +96,41 @@ func choiceOf(description string, values ...string) map[string]any {
 // tool's own description agrees with the parameter's rather than telling it in
 // one sentence that agents start on a model already chosen and in the next
 // that choosing is its job.
+// placementParam is create_agent's and fan_out's placement, naming the
+// project's default and the pools connected now.
+func placementParam(ctx context.Context, c *api.Client) map[string]any {
+	def, self, pools := "", "", []string(nil)
+	read, cancel := context.WithTimeout(ctx, startupRead)
+	defer cancel()
+	if p, err := c.ProjectSelf(read); err == nil {
+		def, self = p.Placement, p.Name
+	}
+	if found, err := c.ProjectPools(read); err == nil {
+		for _, p := range found {
+			serves := "serves no project"
+			if len(p.Projects) > 0 {
+				serves = "serves " + strings.Join(p.Projects, ", ")
+			}
+			pools = append(pools, "pool:"+p.Name+" ("+serves+")")
+		}
+	}
+	d := "\"local\" or \"pool:<name>\"; left out, this project's default placement"
+	if def != "" {
+		d += " (" + def + ")"
+	}
+	d += ". "
+	if len(pools) == 0 {
+		d += "No pools connected."
+	} else {
+		d += "Connected: " + strings.Join(pools, "; ") + ". A pool takes only the agents of projects it serves"
+		if self != "" {
+			d += ": this one is " + self
+		}
+		d += "."
+	}
+	return str(d)
+}
+
 func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]any, leadPicksModel bool, ready readyTools) {
 	var models, efforts, openCodeModels []string
 	var openCode, cursorReady, geminiReady, copilotReady bool
@@ -525,6 +560,7 @@ func windowChoice(window *string) string {
 // TestLeadToolsBudget holds the list to its size.
 func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 	settings, leadPicksModel, ready := chatSettingParams(ctx, c)
+	placementDoc := placementParam(ctx, c)
 	// Said once here, where every lead reads it, and not only in ai's
 	// description, which a machine with Claude Code alone doesn't offer.
 	runsTool := " Without ai it runs the tool you run, on your account for it, or Claude Code when agents can't run " +
@@ -596,7 +632,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"characters. Pass one every time; a taken one gets -2 appended"),
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
 					"agent's branch); the project's branch by default"),
-				"research": map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
+				"research":  map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
+				"placement": placementDoc,
 				"notify": choiceOf("\"off\" only records its finish instead of waking you (\"chat\", the default), for a job you needn't "+
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),
 				"connectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
@@ -605,18 +642,18 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 			}, accounts), settings), goals)),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
-					Goal                          string
-					GoalChecks                    []string `json:"goal_checks"`
-					GoalBudget                    int      `json:"goal_budget"`
-					Title, Task, From, AI, Branch string
-					Issue                         int
-					ClaudeAccount                 string            `json:"claude_account"`
-					CodexAccount                  string            `json:"codex_account"`
-					CursorAccount                 string            `json:"cursor_account"`
-					GeminiAccount                 string            `json:"gemini_account"`
-					CopilotAccount                string            `json:"copilot_account"`
-					OpenCodeAccounts              map[string]string `json:"opencode_accounts"`
-					Research                      bool
+					Goal                                     string
+					GoalChecks                               []string `json:"goal_checks"`
+					GoalBudget                               int      `json:"goal_budget"`
+					Title, Task, From, AI, Branch, Placement string
+					Issue                                    int
+					ClaudeAccount                            string            `json:"claude_account"`
+					CodexAccount                             string            `json:"codex_account"`
+					CursorAccount                            string            `json:"cursor_account"`
+					GeminiAccount                            string            `json:"gemini_account"`
+					CopilotAccount                           string            `json:"copilot_account"`
+					OpenCodeAccounts                         map[string]string `json:"opencode_accounts"`
+					Research                                 bool
 					// Pointers: an agent given no model is not the same as one
 					// asked for the empty model, and only the first falls back
 					// to what new agents start on.
@@ -656,7 +693,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					}
 				}
 				job, err := onMachine(c, args).CreateProjectAgent(ctx, api.CreateAgentRequest{
-					Title: in.Title, Task: in.Task, Issue: in.Issue, From: in.From, AI: ai, Branch: in.Branch,
+					Title: in.Title, Task: in.Task, Issue: in.Issue, From: in.From, AI: ai, Branch: in.Branch, Placement: in.Placement,
 					Autonomous: &autonomous, Model: in.Model, Effort: in.Effort,
 					ContextWindow:    in.ContextWindow,
 					ClaudeAccount:    in.ClaudeAccount,
@@ -686,20 +723,21 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"compares and keeps one of (it then opens its pull request; the rest are retired, branches kept). Only when the " +
 				"user asks to compare models or tools, or a hard task is worth trying several ways. You hear once, when the last finishes.",
 			Schema: object([]string{"title", "task", "variants"}, map[string]any{
-				"title":  str("a short name for the group, like \"Login page\"; each agent gets its letter after it"),
-				"task":   str("what to do, directly, the same for every agent"),
-				"branch": str("the slug every branch starts with, each getting its letter after it; at most 46 characters"),
-				"from":   str("the branch or agent branch they start from; the project's branch by default"),
-				"judge":  map[string]any{"type": "boolean", "description": "you are asked to compare them and recommend one once all have finished"},
+				"title":     str("a short name for the group, like \"Login page\"; each agent gets its letter after it"),
+				"task":      str("what to do, directly, the same for every agent"),
+				"branch":    str("the slug every branch starts with, each getting its letter after it; at most 46 characters"),
+				"from":      str("the branch or agent branch they start from; the project's branch by default"),
+				"placement": placementDoc,
+				"judge":     map[string]any{"type": "boolean", "description": "you are asked to compare them and recommend one once all have finished"},
 				"variants": map[string]any{"type": "array", "minItems": 2, "maxItems": 6,
 					"description": "one entry per agent (A, B, C…). Two alike run the same task twice",
 					"items":       object(nil, variantSettings(settings, ready))},
 			}),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
-					Title, Task, From, Branch string
-					Judge                     bool
-					Variants                  []struct {
+					Title, Task, From, Branch, Placement string
+					Judge                                bool
+					Variants                             []struct {
 						AI               string
 						Model, Effort    *string
 						ContextWindow    *string           `json:"context_window"`
@@ -714,7 +752,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				if err := decodeArgs(args, &in); err != nil {
 					return "", err
 				}
-				req := api.FanOutRequest{Title: in.Title, Task: in.Task, From: in.From, Branch: in.Branch, Judge: in.Judge}
+				req := api.FanOutRequest{Title: in.Title, Task: in.Task, From: in.From, Branch: in.Branch, Placement: in.Placement, Judge: in.Judge}
 				for i, v := range in.Variants {
 					ai, err := variantAI(v.AI, ready)
 					if err != nil {

@@ -2891,6 +2891,7 @@ export interface HubEnvironmentToken {
 export interface Pool {
   name: string;
   hub: string;
+  projects: string[];
 }
 
 export interface PoolConnectRequest {
@@ -4564,6 +4565,7 @@ export interface FanOutRequest {
   task: string;
   branch?: string;
   from?: string;
+  placement?: string;
   variants: FanOutVariant[];
   judge?: boolean;
 }

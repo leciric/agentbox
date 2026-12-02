@@ -1463,6 +1463,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/pools", s.listPools)
 	h("PUT /v1/pools/{name}", s.connectPool)
 	h("DELETE /v1/pools/{name}", s.disconnectPool)
+	h("PUT /v1/pools/{name}/projects", s.setPoolProjects)
+	h("PUT /v1/pools/{name}/projects/{project}", s.allowPoolProject)
+	h("DELETE /v1/pools/{name}/projects/{project}", s.disallowPoolProject)
 	// Other apps paired over remote MCP (remotemcp.go). Like the rest of
 	// /v1/remote, these answer on this machine only (remoteHandler).
 	h("GET /v1/remote/mcp", s.getRemoteMCP)

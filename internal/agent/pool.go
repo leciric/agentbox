@@ -41,8 +41,9 @@ func PoolOf(a state.Agent) (string, bool) {
 
 // placementFor is the pool an agent of p is created on: the one asked for, or
 // the project's; "" is this machine. A pool must be connected, and the
-// project's origin on GitHub, which the runner clones.
-func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string) (string, error) {
+// project's origin on GitHub, which the runner clones, and the pool must serve
+// the project.
+func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrepo.Repo, asked string) (string, error) {
 	placement := asked
 	if placement == "" {
 		placement = p.Placement
@@ -60,6 +61,9 @@ func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string)
 	if _, err := github.RepoOf(repo.Root); err != nil {
 		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
 	}
+	if err := m.poolAllows(ctx, name, p.Name); err != nil {
+		return "", err
+	}
 	if p.Nesting {
 		return "", errors.New("a pool's machines can't run Incus: turn nesting off for this project, or place its agents locally")
 	}
@@ -67,6 +71,18 @@ func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string)
 }
 
 var errNoPools = errors.New("no pool runtime")
+
+// poolAllows refuses a pool that doesn't serve project.
+func (m *Manager) poolAllows(ctx context.Context, name, project string) error {
+	ok, err := m.Store.PoolAllows(ctx, name, project)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return pool.NotAllowed(name, project)
+	}
+	return nil
+}
 
 // tempRef is where the daemon pushes an agent's starting commit, for its
 // runner to make the branch from when the repository doesn't have it.
@@ -266,6 +282,13 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 	_, repo, err := m.project(ctx, a.Project)
 	if err != nil {
 		return err
+	}
+	// A new placement is as much a placement as the first: the pool must
+	// still serve the project.
+	if name, ok := PoolOf(a); ok {
+		if err := m.poolAllows(ctx, name, a.Project); err != nil {
+			return err
+		}
 	}
 	if a.PoolPlacement != "" {
 		// What it held is over, or never connected: end it, so its pod

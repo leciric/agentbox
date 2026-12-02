@@ -566,3 +566,63 @@ func TestCreateAgentFollowsTheLeadsTool(t *testing.T) {
 		t.Errorf("reply = %q, want the fallback said", out)
 	}
 }
+
+// create_agent and fan_out take a placement, pass it to the daemon, and say in
+// their schema what the project's default is and which pools are connected.
+func TestLeadPlacementParam(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lead.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := make(chan api.CreateAgentRequest, 2)
+	groups := make(chan api.FanOutRequest, 2)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/project/pools", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode([]api.Pool{{Name: "aks", Hub: "https://hub", Projects: []string{"pawly", "web"}}, {Name: "gke", Hub: "https://hub"}})
+	})
+	mux.HandleFunc("GET /v1/project", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.Project{Name: "pawly", Placement: "pool:aks"})
+	})
+	mux.HandleFunc("POST /v1/project/agents", func(w http.ResponseWriter, r *http.Request) {
+		var req api.CreateAgentRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		agents <- req
+		_ = json.NewEncoder(w).Encode(api.Job{ID: "job-1"})
+	})
+	mux.HandleFunc("POST /v1/project/groups", func(w http.ResponseWriter, r *http.Request) {
+		var req api.FanOutRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		groups <- req
+		_ = json.NewEncoder(w).Encode(api.FanOutResult{})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{}")) })
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	byName := map[string]mcp.Tool{}
+	for _, tool := range projectTools(context.Background(), api.NewClient(socket)) {
+		byName[tool.Name] = tool
+	}
+	for _, name := range []string{"create_agent", "fan_out"} {
+		raw, _ := json.Marshal(byName[name].Schema)
+		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks (serves pawly, web); pool:gke (serves no project)", "this one is pawly"} {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("%s's schema doesn't say %q", name, want)
+			}
+		}
+	}
+	if _, err := byName["create_agent"].Run(json.RawMessage(`{"title":"T","task":"x","placement":"pool:aks"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-agents; got.Placement != "pool:aks" {
+		t.Errorf("create_agent sent placement %q", got.Placement)
+	}
+	if _, err := byName["fan_out"].Run(json.RawMessage(`{"title":"T","task":"x","placement":"local","variants":[{},{}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-groups; got.Placement != "local" {
+		t.Errorf("fan_out sent placement %q", got.Placement)
+	}
+}

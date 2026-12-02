@@ -246,6 +246,9 @@ export const api = {
   pools: () => call<T.Pool[]>('GET', '/v1/pools'),
   connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
   disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
+  // The projects a pool serves: none until some are chosen.
+  allowPoolProject: (name: string, project: string) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}/projects/${encodeURIComponent(project)}`),
+  disallowPoolProject: (name: string, project: string) => call<T.Pool>('DELETE', `/v1/pools/${encodeURIComponent(name)}/projects/${encodeURIComponent(project)}`),
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),
   updateLAN: (req: T.UpdateLANRequest) => call<T.LANStatus>('PATCH', '/v1/lan', req),
   pairLAN: () => call<T.LANPairing>('POST', '/v1/lan/pairings'),

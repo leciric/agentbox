@@ -56,6 +56,13 @@ func (c *Client) ProjectToolAccounts(ctx context.Context) ([]ToolAccount, error)
 	return out, c.do(ctx, http.MethodGet, c.leadPath("/tool-accounts"), nil, &out)
 }
 
+// ProjectPools lists the pools connected to this machine, which the lead may
+// place agents on.
+func (c *Client) ProjectPools(ctx context.Context) ([]Pool, error) {
+	var out []Pool
+	return out, c.do(ctx, http.MethodGet, c.leadPath("/pools"), nil, &out)
+}
+
 func (c *Client) ProjectSelf(ctx context.Context) (Project, error) {
 	var out Project
 	return out, c.do(ctx, http.MethodGet, c.leadPath(""), nil, &out)
