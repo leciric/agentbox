@@ -80,7 +80,7 @@ RUN specs=$(awk '!/^[[:space:]]*(#|$)/ && ($1=="-" || $1=="codex" || $1=="openco
  && echo "installing: $specs" \
  && mise use -g $specs \
  && mise prune --yes \
- && chmod -R a+rX /opt/mise /etc/mise \
+ && chmod -R a+rwX /opt/mise && chmod -R a+rX /etc/mise \
  && chmod -R a+rwX /var/cache/mise
 
 # Quick proof that the main tools run (tools.txt's own checks run as a user).
@@ -88,6 +88,23 @@ RUN go version && node --version && pnpm --version && gh --version | head -n 1 \
  && playwright-mcp --version && chromium --version
 
 COPY --from=gobuild /out/agentbox /usr/local/bin/agentbox
+# The agent's user, which the runner adds with useradd -m, runs every command
+# in a login shell (runuser -l), which drops the ENV above: it finds the tools
+# through its own mise data directory, a link to /opt/mise that /etc/skel
+# gives it (and the path the daemon expects, ~/.local/share/mise/shims), and
+# its PATH and the credentials AgentBox writes from profile.d, as the agents'
+# base image does (internal/image/system.sh). /opt/mise is writable by it
+# (the pod is one agent's) for a tool it installs itself, like an ACP adapter
+# tools.txt moved on.
+RUN install -d /etc/skel/.local/share \
+ && ln -s /opt/mise /etc/skel/.local/share/mise \
+ && printf '%s\n' \
+      'export LANG=C.UTF-8' \
+      'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"' \
+      '# Credentials AgentBox writes when it sets the agent up.' \
+      'if [ -f "$HOME/.config/agentbox/env" ]; then . "$HOME/.config/agentbox/env"; fi' \
+      >/etc/profile.d/agentbox.sh
+
 COPY packaging/runner/entrypoint.sh /usr/local/bin/agentbox-runner-entrypoint
 RUN chmod 0755 /usr/local/bin/agentbox-runner-entrypoint \
  && install -d -m 0700 /run/agentbox/secrets \
