@@ -20,11 +20,10 @@ import (
 // fakeHub answers claims with nothing for the first `empty` of them, then
 // with a placement, and refuses the tunnel (410) so Run ends.
 type fakeHub struct {
-	mu      sync.Mutex
-	empty   int
-	claims  int
-	claimed bool
-	events  []string
+	mu     sync.Mutex
+	empty  int
+	claims int
+	events []string
 }
 
 func (h *fakeHub) event(e string) {
