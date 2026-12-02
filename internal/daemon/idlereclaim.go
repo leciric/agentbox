@@ -9,33 +9,39 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
-	"agentbox/internal/chat"
 	"agentbox/internal/state"
 )
 
-// Idle reclaim ("reclaim idle agents' memory", Settings.IdleReclaim, off by
-// default): most of what fills the VM is what agents hold while nobody uses
-// them — their AI tool, the desktop's Xvnc and Chromium, dev servers,
-// watchers, Docker — which the governor (pressure.go) can't touch, as it
-// holds back only heavy commands. Two steps give it back:
+// Idle reclaim ("reclaim idle agents' memory", Settings.IdleReclaim, on
+// until somebody turns it off: state.Store.IdleReclaim reads it with FlagOn,
+// so a new install has it on): most of what fills the VM is what agents
+// hold while nobody uses them — their AI tool, the desktop's Xvnc and
+// Chromium, dev servers, watchers, Docker, and the file cache of everything
+// they read. The VM has no swap (19 Nov 2026), so none of what their
+// processes hold can be moved anywhere: only their file cache can be given
+// back while they run, and the rest by stopping the machine. Three steps:
 //
-//   - An agent whose chat has been idle IdleFreezeSeconds (no turn, no
-//     background work, no job, no question waiting, no recording, nobody on
-//     its desktop or terminal) has what it left running frozen and its
-//     machine's memory pushed out to swap (agent.FreezeIdle, the governor's
-//     freezer and memory.reclaim). It wakes as soon as anything touches it:
-//     a message or tell_agent, a turn starting by itself, its preview, its
-//     desktop or its terminal opened, a heavy command, stopping it. What
-//     can't be frozen without the chat is stopped instead, and the chat says
-//     so, without starting a turn.
+//   - An agent whose chat has been idle state.DefaultIdleReclaimAfter gives
+//     back the file cache it hasn't used lately (agent.ReclaimIdle, a
+//     bounded memory.reclaim): nothing is stopped or frozen, and the VM can
+//     shrink by it.
+//   - One idle IdleFreezeSeconds (no turn, no background work, no job, no
+//     question waiting, no recording, nobody on its desktop or terminal) has
+//     what it left running frozen (agent.FreezeIdle), which stops it using
+//     the CPU and growing, and its cold cache taken again. It wakes as soon
+//     as anything touches it: a message or tell_agent, a turn starting by
+//     itself, its preview, its desktop or its terminal opened, a heavy
+//     command, stopping it. What can't be frozen without the chat is left
+//     running: nothing is ever stopped for being unfreezable.
 //   - An agent that finished (its last turn judged done or idle) and stayed
-//     idle IdleStopSeconds has its machine stopped, as auto-stop idle agents
-//     would after hours, without the retired mark: the next message or
-//     tell_agent starts it again (tellAgentMessage).
+//     idle IdleStopSeconds has its machine stopped, which is what gives its
+//     processes' memory back, as auto-stop idle agents would after hours,
+//     without the retired mark: the next message or tell_agent starts it
+//     again (tellAgentMessage).
 //
 // This is kept to small functions of its own beside the governor's: what it
-// freezes is never a heavy run's cgroup, and an agent with a heavy run held
-// or going is left alone.
+// freezes is never a heavy run's cgroup, and an agent with a heavy run going
+// is left alone.
 
 // idleReclaimInterval is how often idle agents are looked at, when the
 // setting is on. Waits are counted in minutes.
@@ -79,8 +85,8 @@ type idleState struct {
 	// recovered is whether what a daemon before this one froze was woken,
 	// on its first step.
 	recovered bool
-	// reclaimed is when each agent's memory was last pushed out while it
-	// sat idle, the first tier, by ref.
+	// reclaimed is when each agent's cold file cache was last taken while
+	// it sat idle, the first tier, by ref.
 	reclaimed map[string]time.Time
 }
 
@@ -229,8 +235,8 @@ func (s *Server) stepIdleAgent(ctx context.Context, m *agent.Manager, st agent.S
 	if !frozen && idleFor >= freezeAfter {
 		return s.freezeIdle(ctx, st.Agent, idleFor)
 	}
-	// The first tier: what it holds pushed out to swap, nothing stopped or
-	// frozen, so it carries on as before, paging back what it touches.
+	// The first tier: the file cache it hasn't used lately given back,
+	// nothing stopped or frozen, so it carries on as before.
 	if !frozen && idleFor >= tiers.reclaim && reclaimedAt.Before(since) {
 		s.idle.mu.Lock()
 		s.idle.reclaimed[ref] = now
@@ -241,28 +247,28 @@ func (s *Server) stepIdleAgent(ctx context.Context, m *agent.Manager, st agent.S
 			}
 			before, after, err := s.idleCgroups.Reclaim(s.background(), st.Instance)
 			if err != nil {
-				s.logf("idle reclaim: pushing %s's memory out: %v", ref, err)
+				s.logf("idle reclaim: taking %s's cold file cache: %v", ref, err)
 				return
 			}
-			s.logf("idle reclaim: %s idle %s: its machine down from %s to %s", ref, idleFor.Round(time.Minute), agent.HumanBytes(before), agent.HumanBytes(after))
+			s.logf("idle reclaim: %s idle %s: its machine's file cache taken, down from %s to %s", ref, idleFor.Round(time.Minute), agent.HumanBytes(before), agent.HumanBytes(after))
 		}()
 		return false
 	}
 	return false
 }
 
-// idleTiers are how long an agent sits idle before its memory is pushed
-// out, before what it left running is frozen, and before its machine stops.
+// idleTiers are how long an agent sits idle before its cold file cache is
+// taken, before what it left running is frozen, and before its machine stops.
 type idleTiers struct{ reclaim, freeze, stop time.Duration }
 
 // idleUnfinishedStop is how long an agent that hasn't finished sits idle
-// before its machine stops: what it left running is frozen and out in swap
-// long before, so this is about the swap it holds, and someone may still
-// come back to answer it.
+// before its machine stops: what it left running is frozen long before, but
+// with no swap still holds all its memory, and this is what gives it back;
+// long, as someone may still come back to answer it.
 const idleUnfinishedStop = 3 * time.Hour
 
-// freezeIdle freezes what an idle agent left running and pushes its memory
-// out, aside: gigabytes take a while.
+// freezeIdle freezes what an idle agent left running and takes its cold file
+// cache, aside.
 func (s *Server) freezeIdle(ctx context.Context, a state.Agent, idleFor time.Duration) bool {
 	f, err := s.idleCgroups.Freeze(a.Instance)
 	if err != nil {
@@ -274,37 +280,23 @@ func (s *Server) freezeIdle(ctx context.Context, a state.Agent, idleFor time.Dur
 	s.idle.mu.Unlock()
 	s.countIdleFreeze()
 	go func() {
+		left := ""
+		if f.Left > 0 {
+			left = fmt.Sprintf(", %d that couldn't be frozen left running", f.Left)
+		}
 		if !s.mayReclaim(context.WithoutCancel(ctx), a.Instance) {
+			s.logf("idle reclaim: froze %s after %s idle (%s%s)", a.Ref(), idleFor.Round(time.Minute), frozenWords(f.Frozen), left)
 			return
 		}
 		before, after, err := s.idleCgroups.Reclaim(s.background(), a.Instance)
 		if err != nil {
-			s.logf("idle reclaim: pushing %s's memory out: %v", a.Ref(), err)
+			s.logf("idle reclaim: taking %s's cold file cache: %v", a.Ref(), err)
 		}
-		s.logf("idle reclaim: froze %s after %s idle (%s), its machine down from %s to %s",
-			a.Ref(), idleFor.Round(time.Minute), frozenWords(f.Frozen), agent.HumanBytes(before), agent.HumanBytes(after))
+		s.logf("idle reclaim: froze %s after %s idle (%s%s), its machine's file cache down from %s to %s",
+			a.Ref(), idleFor.Round(time.Minute), frozenWords(f.Frozen), left, agent.HumanBytes(before), agent.HumanBytes(after))
 	}()
-	if len(f.Stopped) > 0 {
-		go s.tellIdleStopped(context.WithoutCancel(ctx), a, f.Stopped)
-	}
-	s.captureEvent(ctx, a.Project, a.Name, "idle_frozen", map[string]any{"processes": len(f.Frozen), "stopped": len(f.Stopped)}, "")
+	s.captureEvent(ctx, a.Project, a.Name, "idle_frozen", map[string]any{"processes": len(f.Frozen), "left": f.Left}, "")
 	return true
-}
-
-// tellIdleStopped says in an agent's chat, without starting a turn, which of
-// its processes idle reclaim stopped because they couldn't be frozen: it, or
-// whoever writes next, reads it before carrying on.
-func (s *Server) tellIdleStopped(_ context.Context, a state.Agent, stopped []agent.IdleProcess) {
-	var what []string
-	for _, p := range stopped {
-		what = append(what, fmt.Sprintf("`%s` (%s)", headWords(p.Command, 80), agent.HumanBytes(p.RSS)))
-	}
-	text := "While this chat was idle, AgentBox stopped " + strings.Join(what, ", ") +
-		" to give the VM its memory back: it couldn't be paused and resumed later without pausing this chat too. " +
-		"Start it again if you still need it."
-	if err := s.chat.Notice(a, text, chat.NoticeOptions{}); err != nil {
-		s.logf("idle reclaim: telling %s what it stopped: %v", a.Ref(), err)
-	}
 }
 
 // stopFinishedIdle stops the machine of an agent that finished and stayed
@@ -323,7 +315,10 @@ func (s *Server) stopFinishedIdle(ctx context.Context, m *agent.Manager, a state
 	}
 	s.countIdleStop()
 	s.logf("idle reclaim: stopped %s's machine, %s after it finished", a.Ref(), idleFor.Round(time.Minute))
-	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": "idle_reclaim", "branch": a.Branch}, "")
+	// Not "agent_retired", as it was: the agent is On hold with everything
+	// kept, and its next message starts it; project memory read each of
+	// these as an agent that had gone.
+	s.captureEvent(ctx, a.Project, a.Name, "agent_idle_stopped", map[string]any{"how": "idle_reclaim", "branch": a.Branch, "idle_seconds": int(idleFor.Seconds())}, "")
 	s.record(ctx, api.AgentEvent{
 		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title,
 		Kind: api.AgentIdleStopped, Summary: fmt.Sprintf("Machine stopped %s after it finished, to free its memory; a message starts it again", idleDurationWords(idleFor)), At: time.Now(),

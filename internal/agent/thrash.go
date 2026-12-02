@@ -1,11 +1,12 @@
 package agent
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,32 +15,39 @@ import (
 	"agentbox/internal/hostos"
 )
 
-// An agent thrashing at its own memory.max is killed from here, because the
-// kernel won't do it soon enough. Its OOM killer runs only when reclaim
-// fails outright, and an agent at its limit always has something to
-// reclaim: its programs' own code, read back from the disk as soon as it
-// runs, and its swapped pages, read back from swap. In the load lab
-// (scripts/pressurelab.sh) a process holding its machine's memory.max plus a
-// GiB thrashed for 60 seconds with no swap at all, reading 22 GiB from the
-// VM's disk, and for more than 150 with a quarter of its limit in swap,
-// reading 64 GiB, before the kernel killed it; the daemon's requests took up
-// to 9 seconds meanwhile, waiting on the same disk.
+// An agent thrashing at its own memory limit is seen from here, because the
+// kernel won't act soon enough. Its OOM killer runs only when reclaim fails
+// outright, and an agent at its limit always has something to reclaim: its
+// programs' own code, read back from the disk as soon as it runs. In the
+// load lab (scripts/pressurelab.sh) a process holding its machine's
+// memory.max plus a GiB thrashed for 60 seconds with no swap at all, reading
+// 22 GiB from the VM's disk, before the kernel killed it; the daemon's
+// requests took up to 9 seconds meanwhile, waiting on the same disk.
 //
-// So, as systemd-oomd does with memory pressure: an agent that has spent
-// everything it may have — its memory.max in RAM and its memory.swap.max in
-// swap — and stays so look after look, its tasks stalled on memory for at
-// least ThrashShare of that time (memory.pressure's full), gets the process
-// holding the most memory in it killed (internal/daemon/pressure.go): what
-// the kernel would do if its code had nowhere to be read back from. The
+// The VM has no swap (19 Nov 2026), so what a machine can't give back is
+// what it holds that isn't file cache: its processes' anonymous memory, the
+// files in its tmpfs (/t, /dev/shm: shmem) and the kernel's own. A machine is
+// spent when that, not memory.current, is at its limit: file cache alone
+// fills a machine to memory.max and is given back the moment anything asks,
+// and until 2 Dec 2026 "at its limit with its swap full" was true of every
+// machine that had read enough files, since memory.swap.max is 0.
+//
+// So, as systemd-oomd does with memory pressure: an agent that is spent and
+// stays so look after look, its tasks stalled on memory for at least
+// ThrashShare of that time (memory.pressure's full), gets the process
+// holding the most memory in it killed (internal/daemon/pressure.go) —
+// when one holds enough for that to end it (ThrashMinVictim), and never what
+// its chat needs (markKept, as idle reclaim never freezes it). Otherwise
+// nothing is killed, and the agent is told what holds its memory. The
 // stall is measured between looks from the cumulative total, not avg10,
 // which lags by seconds; and it is a share of the whole span, because a
-// single-threaded process thrashing runs between its faults: in the load
-// lab its stall swung from 20% to 100% from one two-second look to the next,
+// single-threaded process thrashing runs between its faults: in the load lab
+// its stall swung from 20% to 100% from one two-second look to the next,
 // while the disk was saturated throughout.
 
 // ThrashShare is the least share of the time an agent that has spent its
-// memory and swap spends with every task stalled on memory to be thrashing.
-// A build that fits just stalls now and then, and hasn't filled its swap.
+// memory spends with every task stalled on memory to be thrashing. A build
+// that fits just stalls now and then.
 const ThrashShare = 0.2
 
 // ThrashSample is one look at whether an agent's machine is thrashing at its
@@ -47,10 +55,23 @@ const ThrashShare = 0.2
 type ThrashSample struct {
 	At      time.Time     // when it was read
 	Stalled time.Duration // memory.pressure's full total: all its tasks stalled on memory, ever
-	// Spent is a machine at its memory.max with its swap full: at its
-	// memory.swap.max, or none to be had.
+	// Spent is a machine whose memory that can't be given back (Held) is
+	// within spentSlack of its limit.
 	Spent bool
+	// Limit is where the machine is throttled: its memory.high, or its
+	// memory.max when it has no memory.high; 0 for none.
+	Limit int64
+	// Held is what it holds that can't be reclaimed without swap: all of
+	// memory.current but its file cache and reclaimable slab. Anon and Shmem
+	// are the parts of it in processes' own memory and in tmpfs files;
+	// Cache is what was left out.
+	Held, Anon, Shmem, Cache int64
 }
+
+// spentSlack is how far under its limit a machine's unreclaimable memory
+// still counts as all of it: a machine thrashing keeps a little file cache,
+// the code it is reading back. A twentieth, at least 64 MiB.
+func spentSlack(limit int64) int64 { return max(limit/20, 64<<20) }
 
 // StalledShare is the share of the time since an earlier sample a machine
 // spent with every task stalled on memory; 0 when no time passed.
@@ -92,88 +113,106 @@ func thrash(dir string, now time.Time) (ThrashSample, bool) {
 	}
 	read := func(f string) string { return strings.TrimSpace(readString(filepath.Join(dir, f))) }
 	limit, err1 := strconv.ParseInt(read("memory.max"), 10, 64)
+	if high, err := strconv.ParseInt(read("memory.high"), 10, 64); err == nil && high > 0 && (err1 != nil || high < limit) {
+		limit, err1 = high, nil
+	}
 	current, err2 := strconv.ParseInt(read("memory.current"), 10, 64)
-	if err1 != nil || err2 != nil {
-		return out, true // no limit: never spent
+	stat, err3 := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	if err1 != nil || err2 != nil || err3 != nil {
+		return out, true // no limit, or nothing to tell cache from the rest by: never spent
 	}
-	atLimit := current >= limit-max(limit/100, 16<<20)
-	swapped, _ := strconv.ParseInt(read("memory.swap.current"), 10, 64)
-	var swapFull bool
-	switch swapMax := read("memory.swap.max"); swapMax {
-	case "max":
-		// No limit (a machine with no memory.max): full when it has
-		// nothing in it, as the VM has no swap.
-		swapFull = swapped == 0
-	case "":
-		swapFull = true // no swap accounting: it can't be told apart
-	default:
-		n, err := strconv.ParseInt(swapMax, 10, 64)
-		swapFull = err == nil && swapped >= n-n/20
-	}
-	out.Spent = atLimit && swapFull
+	st := string(stat)
+	out.Limit = limit
+	out.Anon, out.Shmem = statValue(st, "anon"), statValue(st, "shmem")
+	out.Cache = statValue(st, "active_file") + statValue(st, "inactive_file") + statValue(st, "slab_reclaimable")
+	out.Held = max(current-out.Cache, 0)
+	out.Spent = out.Held >= limit-spentSlack(limit)
 	return out, true
 }
 
-// errNoVictim is a machine with no process the kernel would kill for memory.
-var errNoVictim = errors.New("no process to kill")
-
-// KillLargest kills the process in an agent's machine that holds the most
-// memory, in RAM and in swap, never one whose oom_score_adj is -1000. Not the
-// highest oom_score, as the kernel's OOM killer picks: in the load lab that
-// was a dbus-daemon holding 12 KiB, its oom_score raised by an oom_score_adj
-// its machine's systemd gave it, and killing it freed nothing. It kills
-// through sudo when the daemon may not itself (in AgentBox's VM, the
-// machine's processes are other users').
-func KillLargest(instance string) (OOMVictim, error) {
-	return killLargest(agentCgroup(cgroupRoot, instance), "/proc", killProcess)
+// ThrashHolder is one process holding memory in a thrashing machine.
+type ThrashHolder struct {
+	PID  int
+	Name string
+	// Anon is its anonymous memory (RssAnon): what killing it gives back.
+	// Not its file-backed or shared pages, which the kernel can drop or
+	// which outlive it.
+	Anon int64
+	// Kept is a process the machine or its chat needs (the AI tool, its
+	// adapter, its MCP servers, what those run under): never killed.
+	Kept bool
 }
 
-func killLargest(dir, proc string, kill func(pid int) error) (OOMVictim, error) {
-	var best OOMVictim
-	var bestHeld int64
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if path == dir {
-				return err
-			}
-			return nil // a cgroup that went meanwhile
-		}
-		if d.IsDir() || d.Name() != "cgroup.procs" {
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		for _, f := range strings.Fields(string(b)) {
-			pid, err := strconv.Atoi(f)
-			if err != nil {
-				continue
-			}
-			status := readString(filepath.Join(proc, f, "status"))
-			rss := statusBytes(status, "VmRSS:")
-			held := rss + statusBytes(status, "VmSwap:")
-			if held <= bestHeld {
-				continue
-			}
-			if adj, err := readInt(filepath.Join(proc, f, "oom_score_adj")); err == nil && adj == -1000 {
-				continue
-			}
-			bestHeld = held
-			best = OOMVictim{PID: pid, Name: strings.TrimSpace(readString(filepath.Join(proc, f, "comm"))), RSS: rss}
-		}
-		return nil
-	})
+// ThrashKill is what KillLargest did in a thrashing machine.
+type ThrashKill struct {
+	// Killed is the process killed, nil when none held enough to be worth it.
+	Killed *OOMVictim
+	// Largest are the processes holding the most, the biggest first, at most
+	// thrashHolders of them, what is never killed included: what the agent is
+	// told when nothing was killed.
+	Largest []ThrashHolder
+}
+
+// thrashHolders is how many of a machine's biggest processes ThrashKill names.
+const thrashHolders = 5
+
+// ThrashMinVictim is the least a process must hold for killing it to end a
+// machine's thrashing, for a machine limited to limit (its memory.max): the
+// distance from its memory.high to its memory.max (MemoryHighMargin), so the
+// kill takes the machine back under where it is throttled. Killing less
+// frees nothing that lasts: in a week of logs `claude` (225 MiB),
+// `kube-apiserver` (316 MiB) and an `ffmpeg` were killed in machines holding
+// 8 GiB, which were at their limit again the next look.
+func ThrashMinVictim(limit int64) int64 { return MemoryHighMargin(limit) }
+
+// KillLargest kills the process in an agent's machine that holds the most
+// anonymous memory, when it holds at least least, and says what holds the
+// most either way. Never one whose oom_score_adj is -1000, and never what
+// the machine or its chat needs (markKept): the AI tool, its ACP adapter,
+// its MCP servers and what those run under, whose loss ends the agent's
+// turn and frees a few hundred MiB. Not the highest oom_score, as the
+// kernel's OOM killer picks: in the load lab that was a dbus-daemon holding
+// 12 KiB, its oom_score raised by an oom_score_adj its machine's systemd
+// gave it. It kills through sudo when the daemon may not itself (in
+// AgentBox's VM, the machine's processes are other users').
+func KillLargest(instance string, least int64) (ThrashKill, error) {
+	return killLargest(agentCgroup(cgroupRoot, instance), "/proc", least, killProcess)
+}
+
+func killLargest(dir, proc string, least int64, kill func(pid int) error) (ThrashKill, error) {
+	procs, err := machineProcs(dir, proc, true)
 	if err != nil {
-		return OOMVictim{}, err
+		return ThrashKill{}, err
 	}
-	if bestHeld == 0 {
-		return OOMVictim{}, errNoVictim
+	markKept(procs)
+	var out ThrashKill
+	var best *idleProc
+	for _, p := range procs {
+		if p.anon <= 0 {
+			continue
+		}
+		kept := p.keep
+		if adj, err := readInt(filepath.Join(proc, strconv.Itoa(p.PID), "oom_score_adj")); err == nil && adj == -1000 {
+			kept = true
+		}
+		out.Largest = append(out.Largest, ThrashHolder{PID: p.PID, Name: p.Name, Anon: p.anon, Kept: kept})
+		if !kept && (best == nil || p.anon > best.anon || p.anon == best.anon && p.PID < best.PID) {
+			best = p
+		}
 	}
+	slices.SortFunc(out.Largest, func(a, b ThrashHolder) int {
+		return cmp.Or(cmp.Compare(b.Anon, a.Anon), cmp.Compare(a.PID, b.PID))
+	})
+	out.Largest = out.Largest[:min(len(out.Largest), thrashHolders)]
+	if best == nil || best.anon < least {
+		return out, nil
+	}
+	v := OOMVictim{PID: best.PID, Name: best.Name, RSS: best.anon}
 	if err := kill(best.PID); err != nil {
-		return best, fmt.Errorf("killing %s (pid %d): %w", best.Name, best.PID, err)
+		return out, fmt.Errorf("killing %s (pid %d): %w", best.Name, best.PID, err)
 	}
-	return best, nil
+	out.Killed = &v
+	return out, nil
 }
 
 func killProcess(pid int) error {
@@ -185,15 +224,4 @@ func killProcess(pid int) error {
 		return err
 	}
 	return sudo("kill", "", "-KILL", strconv.Itoa(pid))
-}
-
-// statusBytes reads a "Name:   123 kB" line of a /proc/<pid>/status in bytes.
-func statusBytes(status, name string) int64 {
-	for _, line := range strings.Split(status, "\n") {
-		if v, ok := strings.CutPrefix(line, name); ok {
-			kb, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
-			return kb << 10
-		}
-	}
-	return 0
 }

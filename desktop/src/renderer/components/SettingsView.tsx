@@ -127,7 +127,7 @@ import { pageStackModes, setPageStackMode, usePageStackMode } from "../lib/pageS
 import { useHatchConnected } from "./pages/usePages";
 import { VMMigrate } from "./VMMigrate";
 import { CHVSize, VMSize } from "./VMSize";
-import { VMSwap } from "./VMSwap";
+import { hasVMSwap, VMSwap } from "./VMSwap";
 import { kvmFixable, MoveToVM, moveToVMKeywords } from "./RunInVM";
 import { ExportSettings, ImportSettings } from "./TransferSettings";
 
@@ -1858,18 +1858,22 @@ function InstalledSettings({
                         <VMSize vm={vm!} busy={hostSetup.data?.resizing === true} />
                       ),
                   },
-                  {
-                    id: "vm-swap",
-                    description: t("vm.swap.description"),
-                    label: t("settings.entry.vm-swap.label"),
-                    keywords: t("settings.entry.vm-swap.keywords"),
-                    render: () =>
-                      chv ? (
-                        <VMSwap swap={chv.swap} running={chv.state === "running"} />
-                      ) : (
-                        <VMSwap swap={vm!.swap} running={vm!.status === "Running"} />
-                      ),
-                  },
+                  ...(hasVMSwap(chv ? chv.swap : vm!.swap)
+                    ? [
+                        {
+                          id: "vm-swap",
+                          description: t("vm.swap.description"),
+                          label: t("settings.entry.vm-swap.label"),
+                          keywords: t("settings.entry.vm-swap.keywords"),
+                          render: () =>
+                            chv ? (
+                              <VMSwap swap={chv.swap} running={chv.state === "running"} />
+                            ) : (
+                              <VMSwap swap={vm!.swap} running={vm!.status === "Running"} />
+                            ),
+                        },
+                      ]
+                    : []),
                 ],
               },
             ]

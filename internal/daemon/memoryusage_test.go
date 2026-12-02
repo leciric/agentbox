@@ -27,6 +27,25 @@ func TestMemoryUsageAPI(t *testing.T) {
 	}
 }
 
+// TestMemoryUsageSaysWhoIsIdle: an agent whose machine runs or is paused
+// with nothing going is idle, which is who is stopped first for the user's
+// computer's memory; one with a heavy command running, or stopped, isn't.
+func TestMemoryUsageSaysWhoIsIdle(t *testing.T) {
+	t.Parallel()
+	p := newPressureTest(t)
+	for machine, want := range map[string]bool{"running": true, "paused": true, "stopped": false, "": false} {
+		if got := p.srv.idleForMemory(p.ref, machine); got != want {
+			t.Errorf("an agent with nothing going, its machine %q: idle %v, want %v", machine, got, want)
+		}
+	}
+	if !p.start(t, "go-test") {
+		t.Fatal("the heavy command didn't start")
+	}
+	if p.srv.idleForMemory(p.ref, "running") {
+		t.Error("an agent with a heavy command running is idle")
+	}
+}
+
 // TestHostMemoryAPI: GET /v1/usage/host is this machine's /proc/meminfo and
 // CPUs, answered without Incus, which here fails every call.
 func TestHostMemoryAPI(t *testing.T) {

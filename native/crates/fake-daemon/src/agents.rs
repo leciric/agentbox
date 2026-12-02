@@ -456,6 +456,7 @@ pub async fn route(
                     state: a.state.clone(),
                     memory: (700 + 450 * i as i64) * 1024 * 1024,
                     swap: 0,
+                    idle: false,
                 })
                 .collect();
             json(

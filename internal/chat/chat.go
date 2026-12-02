@@ -2118,6 +2118,13 @@ func (c *conversation) run(ad *adapter) {
 	c.markSession()
 	c.flush(true)
 	c.m.logf("chat %s: %s", c.agent.Ref(), msg)
+	if ad.proc.ExitCause != nil {
+		// Killed, and by what, as far as the daemon knows: every time, so a
+		// kill is never just "exit status 137" in the log.
+		if cause := ad.proc.ExitCause(waitErr); cause != "" {
+			c.m.logf("chat %s: its AI tool was killed: %s", c.agent.Ref(), cause)
+		}
+	}
 	if midTurn && c.m.Lost != nil && !c.agent.IsLead() && !c.gone {
 		agent := c.agent
 		c.m.background.Go(func() { c.m.Lost(agent, msg) })

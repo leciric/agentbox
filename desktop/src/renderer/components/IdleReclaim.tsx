@@ -8,10 +8,11 @@ import { Select, SelectOption } from './ui/select';
 import { SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 
-const freezeTimes = [2 * 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60];
-const stopTimes = [5 * 60, 10 * 60, 30 * 60, 60 * 60, 2 * 60 * 60];
-const defaultFreeze = 5 * 60;
-const defaultStop = 10 * 60;
+const freezeTimes = [5 * 60, 10 * 60, 15 * 60, 30 * 60, 60 * 60, 2 * 60 * 60];
+const stopTimes = [10 * 60, 30 * 60, 60 * 60, 2 * 60 * 60, 4 * 60 * 60];
+// state.DefaultIdleFreezeAfter and DefaultIdleStopAfter.
+const defaultFreeze = 30 * 60;
+const defaultStop = 60 * 60;
 
 function minutesWords(seconds: number): string {
   const hours = seconds / 3600;
@@ -19,12 +20,13 @@ function minutesWords(seconds: number): string {
   return `${Math.round(seconds / 60)}m`;
 }
 
-// IdleReclaim is "reclaim idle agents' memory", an experiment and off by
-// default (internal/daemon/idlereclaim.go): an agent whose chat has been idle
-// a few minutes has its dev servers, desktop, watchers and Docker frozen and
-// pushed out to swap, woken as soon as anything touches it, and a finished one
-// has its machine stopped, started again by the next message. Off, AgentBox
-// behaves as it did before the setting existed.
+// IdleReclaim is "reclaim idle agents' memory", on until somebody turns it
+// off (internal/daemon/idlereclaim.go): an agent whose chat has been idle a
+// while gives back the file cache it no longer reads, then has its dev
+// servers, desktop, watchers and Docker frozen, woken as soon as anything
+// touches it, and a finished one has its machine stopped, started again by
+// the next message. The VM has no swap: only the stop frees what its
+// processes hold.
 export function IdleReclaim() {
   const t = useT();
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });

@@ -838,13 +838,13 @@ type Settings struct {
 	// IdleTimeSeconds is how long an agent may go idle before AutoStopIdle
 	// stops it; DefaultIdleTimeSeconds when nobody chose.
 	IdleTimeSeconds int `json:"idleTimeSeconds"`
-	// IdleReclaim is "reclaim idle agents' memory", an experiment: while on,
-	// an agent whose chat has been idle IdleFreezeSeconds has what it left
-	// running (dev servers, the desktop's browser, watchers, Docker) frozen
-	// and its memory pushed out to swap, woken as soon as something touches
-	// it, and one that finished and stayed idle IdleStopSeconds has its
-	// machine stopped, started again by the next message. Off unless it was
-	// turned on.
+	// IdleReclaim is "reclaim idle agents' memory": while on, an agent whose
+	// chat has been idle IdleFreezeSeconds has what it left running (dev
+	// servers, the desktop's browser, watchers, Docker) frozen and the file
+	// cache it no longer reads given back, woken as soon as something
+	// touches it, and one that finished and stayed idle IdleStopSeconds has
+	// its machine stopped, started again by the next message. On unless it
+	// was turned off.
 	IdleReclaim       bool `json:"idleReclaim"`
 	IdleFreezeSeconds int  `json:"idleFreezeSeconds"`
 	IdleStopSeconds   int  `json:"idleStopSeconds"`
@@ -1175,7 +1175,7 @@ type Agent struct {
 	// boot. Absent when it holds nothing.
 	Memory *MemoryHold `json:"memory,omitempty"`
 	// Reclaimed says idle reclaim has its memory (Settings.IdleReclaim):
-	// "frozen" when what it left running is frozen and pushed out to swap,
+	// "frozen" when what it left running is frozen by idle reclaim,
 	// "stopped" when its machine was stopped after it finished. Absent
 	// otherwise.
 	Reclaimed string `json:"reclaimed,omitempty"`
@@ -1913,6 +1913,12 @@ type MemoryUsageAgent struct {
 	State  string `json:"state"`
 	Memory int64  `json:"memory"`
 	Swap   int64  `json:"swap"`
+	// Idle says the daemon knows the agent to be doing nothing: its machine
+	// runs or is paused with no turn of its chat going, no background work
+	// it waits on and no heavy command. False for a busy one, and when the
+	// daemon can't say: what stops an agent for memory (the VM's front end,
+	// with the user's computer out of it) takes an idle one first.
+	Idle bool `json:"idle,omitempty"`
 }
 
 // ZramUsage is what a host's zram swap devices report: SwapBytes is the

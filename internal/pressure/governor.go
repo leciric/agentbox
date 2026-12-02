@@ -28,18 +28,18 @@ import (
 //
 // Pressure alone comes too late. PSI is an average over the last 10 seconds,
 // and it rises only once tasks already stall: on 2026-10-11, eight agents'
-// runs growing 50 MB/s each filled an 18 GiB VM and its 4.5 GiB of zram in 20
-// seconds while full pressure read 7, 11, then 5%. So the headroom is judged
-// too: once the VM has been given all the memory it may have (short of its
-// cap the host grows it), what it has available, how fast that falls and how
-// fast memory pushed out comes back say how close it is to running out, now
-// rather than ten seconds ago. See Judge.
+// runs growing 50 MB/s each filled an 18 GiB VM in 20 seconds while full
+// pressure read 7, 11, then 5%. So the headroom is judged too: once the VM
+// has been given all the memory it may have (short of its cap the host
+// grows it), what it has available, how fast that falls and how fast file
+// pages dropped come back say how close it is to running out, now rather
+// than ten seconds ago. See Judge.
 //
-// Not how full swap is, nor a share of memory: on 2026-10-12 the VM sat at
-// its 17.8 GiB cap with 6.2 GiB available and its zram 97% full of idle
-// agents' cold pages, PSI flat, for hours. Swap fills with cold pages and
-// stays full; that is the normal state of a VM that has been up a while, not
-// pressure.
+// The VM has no swap (19 Nov 2026), so what is available is all there is.
+// Judge used to wait for swap to fill before any of this counted (SwapFull,
+// SwapBusy): with none that was always so, and those fields and branches
+// went on 2 Dec 2026. A VM from an earlier release that still has its
+// swapfile is judged as one without, until `agentbox vm swap off`.
 
 // Policy is when the VM's memory counts as short (Runs.Why), and when it is
 // settled enough for a restart to carry on its next piece of work
@@ -54,15 +54,9 @@ type Policy struct {
 	Calm   float64
 
 	// Floor is the memory, in bytes, the VM keeps available, or FloorShare
-	// of MemTotal when that is more: under it, at its cap with swap full,
-	// the VM is Out.
+	// of MemTotal when that is more: under it, at its cap, the VM is Out.
 	Floor      int64
 	FloorShare float64
-	// SwapFull is how full swap is when what is available is all that is
-	// left: with room in swap, the kernel makes more, and PSI shows what
-	// that costs. SwapBusy is how full it is when a fall toward the floor
-	// already holds new runs back.
-	SwapFull, SwapBusy float64
 	// Span is the least time a Trend is measured over, so one allocation
 	// isn't a ramp; Window the most it looks back.
 	Span, Window time.Duration
@@ -70,11 +64,10 @@ type Policy struct {
 	// within ShortWithin Short, and within TightWithin Tight.
 	OutWithin, ShortWithin, TightWithin time.Duration
 	// Churn is the rate, in bytes a second, of memory coming back in
-	// (Trend.Churn) at which, swap full, the working set doesn't fit: the
-	// VM is Tight, and Short under Low.
+	// (Trend.Churn) at which the working set doesn't fit: the VM is Tight,
+	// and Short under Low.
 	Churn float64
-	// Low is, in Floors, the memory available under which, swap full, the
-	// VM is Tight.
+	// Low is, in Floors, the memory available under which the VM is Tight.
 	Low float64
 }
 
@@ -85,29 +78,27 @@ type Trend struct {
 	// Fall is how fast MemAvailable falls, in bytes a second; 0 while it
 	// holds or rises.
 	Fall float64
-	// Churn is how fast memory pushed out comes back in (Mem.Refaulted), in
-	// bytes a second.
+	// Churn is how fast file pages dropped are read back in (Mem.Refaulted),
+	// in bytes a second.
 	Churn float64
 }
 
-// Headroom is how close the VM is to running out of memory. Low MemAvailable
-// alone isn't close: while swap has room the kernel makes more, and PSI
-// shows what that costs. Once swap is full, what is available is what is
-// left, and how fast it falls how long it lasts. With no swap, it always
-// was.
+// Headroom is how close the VM is to running out of memory: with no swap,
+// what is available is what is left, and how fast it falls how long it
+// lasts.
 type Headroom int
 
 const (
-	// Room: short of its cap, swap with room, or plenty available and
-	// nothing eating into it.
+	// Room: short of its cap, or plenty available and nothing eating into
+	// it.
 	Room Headroom = iota
-	// Tight: at its cap, swap full, and either little available or it
-	// falling, or the working set churning through swap.
+	// Tight: at its cap, and either little available or it falling, or the
+	// working set churning.
 	Tight
-	// Short: at its cap, swap full, available falling to the floor within
-	// ShortWithin, or churning under Low.
+	// Short: at its cap, available falling to the floor within ShortWithin,
+	// or churning under Low.
 	Short
-	// Out: at its cap, swap full, under the floor or about to be.
+	// Out: at its cap, under the floor or about to be.
 	Out
 )
 
@@ -120,9 +111,9 @@ const (
 	Stalling Reason = "stalling"
 	// Falling: what is available falls toward the floor.
 	Falling Reason = "falling"
-	// Churning: memory pushed out keeps coming back in.
+	// Churning: file pages dropped keep being read back in.
 	Churning Reason = "churning"
-	// Low: little is available, swap full.
+	// Low: little is available.
 	Low Reason = "low"
 )
 
@@ -143,7 +134,7 @@ func (p Policy) Judge(m Mem, tr Trend) (Headroom, Reason) {
 	if !m.AtCap() || floor <= 0 {
 		return Room, ""
 	}
-	avail, swap := float64(m.Available), m.SwapUsed()
+	avail := float64(m.Available)
 	// How long, in seconds, what is available lasts over the floor at the
 	// rate it falls.
 	lasts := math.Inf(1)
@@ -152,21 +143,20 @@ func (p Policy) Judge(m Mem, tr Trend) (Headroom, Reason) {
 	}
 	within := func(d time.Duration) bool { return lasts < d.Seconds() }
 	churning := p.Churn > 0 && tr.Churn >= p.Churn
-	full := swap >= p.SwapFull
 	switch {
-	case full && avail < floor:
+	case avail < floor:
 		return Out, Low
-	case full && within(p.OutWithin):
+	case within(p.OutWithin):
 		return Out, Falling
-	case full && within(p.ShortWithin):
+	case within(p.ShortWithin):
 		return Short, Falling
-	case full && churning && avail < p.Low*floor:
+	case churning && avail < p.Low*floor:
 		return Short, Churning
-	case full && avail < p.Low*floor:
+	case avail < p.Low*floor:
 		return Tight, Low
-	case full && churning:
+	case churning:
 		return Tight, Churning
-	case swap >= p.SwapBusy && within(p.TightWithin):
+	case within(p.TightWithin):
 		return Tight, Falling
 	}
 	return Room, ""
@@ -177,17 +167,15 @@ var DefaultPolicy = Policy{
 	Admit:  10,
 	Freeze: 20,
 	Calm:   5,
-	// From the 2026-10-11 trace: at its 18 GiB cap, zram full, the VM went
-	// from 7.8 GiB available to 5.9 to 2.3, ten seconds a reading, and
-	// stalled four seconds after the last. 5.9 falling 1.9 in ten seconds
-	// reaches the 1.8 GiB floor in 22: Short at that reading, and at the
-	// next, 0.5 over the floor falling 3.6, Out, seven minutes before the
-	// kernel killed. And from 2026-10-12's (trace20261012 in the tests): 6.2
-	// GiB available holding still, zram 97% full, is Room.
+	// From the 2026-10-11 trace: at its 18 GiB cap the VM went from 7.8 GiB
+	// available to 5.9 to 2.3, ten seconds a reading, and stalled four
+	// seconds after the last. 5.9 falling 1.9 in ten seconds reaches the 1.8
+	// GiB floor in 22: Short at that reading, and at the next, 0.5 over the
+	// floor falling 3.6, Out, seven minutes before the kernel killed. And
+	// from 2026-10-12's (trace20261012 in the tests): 6.2 GiB available
+	// holding still is Room.
 	Floor:       3 << 29, // 1.5 GiB
 	FloorShare:  0.1,
-	SwapFull:    0.9,
-	SwapBusy:    0.5,
 	Span:        10 * time.Second,
 	Window:      30 * time.Second,
 	OutWithin:   10 * time.Second,

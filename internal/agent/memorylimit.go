@@ -20,9 +20,9 @@ import (
 )
 
 // An agent's memory fails fast: its machine's cgroup gets a hard memory.max,
-// so a process that outgrows it is killed at once (and the agent told,
-// internal/daemon/pressure.go) rather than the agent crawling under a throttle
-// while the VM swaps. The limit is a share of the VM (AgentMemoryShare, half
+// so a process that outgrows it is killed (and the agent told,
+// internal/daemon/pressure.go), with a memory.high a little below it
+// (MemoryHighMargin) where its file cache is reclaimed first. The limit is a share of the VM (AgentMemoryShare, half
 // unless the user chose): one runaway build is killed inside its own machine
 // while the daemon, Incus and the other agents keep the rest. It was the VM
 // less an eighth, which let one agent building Rust take 16 of an 18 GiB VM:
@@ -63,16 +63,52 @@ func MemoryLimit(total int64, share int) int64 {
 	return total / 100 * int64(share)
 }
 
+// MemoryHighMargin is how far below its memory.max an agent's machine's
+// memory.high sits, for a machine limited to limit: a sixteenth of it, from
+// 256 MiB to 1 GiB, and never more than a quarter of a small one's.
+//
+// With no memory.high (it was "max" until 2 Dec 2026) a machine ran flat out
+// to its memory.max, where the kernel reclaims its file cache only as each
+// allocation fails, inside that allocation, and kills when one reclaim
+// finds nothing. With one, a machine past it has its cache reclaimed and its
+// allocating tasks slowed while it still has the margin to allocate from, so
+// a build's burst lands in the margin rather than on the OOM killer, and the
+// daemon's thrash watch (thrash.go), which looks every 2 s and acts after 6,
+// gets to see a machine that only holds what it can't give back before the
+// kernel does. The margin is what that takes and no more, as it is memory a
+// machine is slowed for using: 256 MiB is a compiler or a test binary
+// starting, several times the kernel's own reclaim batches; a sixteenth
+// keeps it in proportion (512 MiB of 8 GiB); past 1 GiB it would only cost.
+func MemoryHighMargin(limit int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	return min(max(limit/16, 256<<20), 1<<30, limit/4)
+}
+
+// MemoryHigh is memory.high for an agent's machine whose memory.max is
+// limit: limit less MemoryHighMargin, 0 (none) for no limit.
+func MemoryHigh(limit int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	return limit - MemoryHighMargin(limit)
+}
+
 // SetMemoryLimit sets an agent's machine's memory.max to limit (0 for none,
-// "max"), and takes off any memory.high an earlier release throttled it with.
-// It writes only what changes, and does nothing for a machine whose cgroup
-// isn't there: stopped, or not on cgroup2.
+// "max") and its memory.high to MemoryHigh below it, so both follow the VM
+// as its size changes (the daemon calls this every few seconds). It writes
+// only what changes, and does nothing for a machine whose cgroup isn't
+// there: stopped, or not on cgroup2.
 func SetMemoryLimit(instance string, limit int64) error {
-	dir := agentCgroup(cgroupRoot, instance)
-	if err := setCgroupLimit(dir, "memory.max", limit, writeCgroup); err != nil {
+	return setMemoryLimit(agentCgroup(cgroupRoot, instance), limit, writeCgroup)
+}
+
+func setMemoryLimit(dir string, limit int64, write func(path, value string) error) error {
+	if err := setCgroupLimit(dir, "memory.max", limit, write); err != nil {
 		return err
 	}
-	return setCgroupLimit(dir, "memory.high", 0, writeCgroup)
+	return setCgroupLimit(dir, "memory.high", MemoryHigh(limit), write)
 }
 
 func setCgroupLimit(dir, file string, limit int64, write func(path, value string) error) error {

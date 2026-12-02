@@ -98,9 +98,9 @@ type VMStatus struct {
 	Swap *VMSwap `json:"swap,omitempty"`
 }
 
-// VMSwap is the VM's swap, in bytes. `agentbox vm swap on` makes it a
-// swapfile on the VM's own disk, listed in its /etc/fstab so it's back after
-// a restart; the VM has none until then.
+// VMSwap is the VM's swap, in bytes. The VM has none; one made by
+// an earlier release may still have the swapfile `agentbox vm swap on` made,
+// which `agentbox vm swap off` takes away.
 type VMSwap struct {
 	// Size is the swapfile `agentbox vm swap` last made: 0 when it's off.
 	Size int64 `json:"size"`
@@ -114,10 +114,6 @@ type VMSwap struct {
 	// it can't be read.
 	DiskUsed int64 `json:"diskUsed,omitempty"`
 }
-
-// VMSwapDefault is the swapfile `agentbox vm swap on` makes when it isn't
-// given a size, and the app's switch starts at.
-const VMSwapDefault = int64(8) << 30
 
 // VMDiskBackstop is the free space on the host's disk below which the
 // supervisor pauses the VM (VMStatus.PausedForDisk): the last line, under

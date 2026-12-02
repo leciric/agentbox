@@ -55,11 +55,13 @@ import (
 // from the host's disk. Taking cache back every couple of minutes, down to a
 // small allowance, from a VM whose builds keep reading the same toolchains and
 // node_modules read the host's NVMe at tens of MB/s, hundreds of GB a day, and
-// froze its desktop. So the VM keeps a floor of file cache (cacheFloor) as part
-// of what it should have, beside use and headroom: the larger of an allowance
-// for a build (cacheAllowance), the guest's active file pages, which it has
-// read more than once lately, and what the guest's refaults have shown it
-// needs. A refault is a page read again soon after it was dropped
+// froze its desktop. So trims never take the cache below a floor (cacheFloor):
+// the larger of an allowance for a build (cacheAllowance), the guest's active
+// file pages, which it has read more than once lately, and what the guest's
+// refaults have shown it needs. The VM's size makes room for the allowance
+// and what refaults have shown (sizeKeep), beside use and headroom, but not
+// for every active page (2 Dec 2026): that held a VM with 4.4 GiB in use at
+// 16. A refault is a page read again soon after it was dropped
 // (workingset_refault_file): while they run above memRefaultHigh the floor is
 // too low, so it's raised to the cache it has plus what it is reading again,
 // and no trim is asked for memTrimBackoff, doubling while it keeps happening.
@@ -96,9 +98,10 @@ import (
 // available beyond that (hostCeiling): memory the VM was given but hasn't
 // touched yet is in both, so that sum stays the same as the guest fills what
 // it has, and a VM within it leaves the host its reserve even once it has
-// touched every page. Growing never passes it, and a VM that has more (the
-// desktop grew, or the VM grew before it) is shrunk back to it within
-// memShrinkAfterHost, never below its use and memHeadroomMin. On 18 Nov 2026
+// touched every page. Growing stops memReserveMargin short of it, and a VM
+// that has more than it (the desktop grew, or the VM grew before it) is
+// shrunk back to that margin under it within memShrinkAfterHost, never below
+// its use and memHeadroomMin. On 18 Nov 2026
 // the VM held 13.8 GiB of a 32 GiB host for 4.8 GiB in use, the host had
 // 5 to 7 GiB available of the 8 it keeps, and its kernel killed the VM six
 // times in 35 minutes: the cap of 14 GiB had been the target.
@@ -118,12 +121,24 @@ import (
 // at 10 GiB while its agents thrashed). What growing takes from the host's
 // own cache shows as its memory pressure, which does hold it.
 //
-// While the host has less than its reserve, the VM gives back: the target
-// keeps only its use, memHeadroomMin and the cache allowance (the floor
-// yields, refaults or not: the host comes first, and the cache it re-reads
-// costs the host's disk, not its memory), it shrinks after memShrinkAfterHost
-// by as little as memGranule, and its cache beyond that is trimmed every
-// memTrimEvery. A host that stalls on memory gets the same shrink timing and
+// While the host is low — from having less than its reserve available until
+// it has the reserve and memReserveMargin again (hostLow) — the VM gives
+// back: it doesn't grow, it shrinks after memShrinkAfterHost by as little as
+// memGranule to the margin under what the host can spare, which is where the
+// host stops being low, never below its use, memHeadroomMin and the cache
+// allowance, and its cache beyond the allowance is trimmed every
+// memTrimEvery (the trim floor yields, refaults or not: the host comes
+// first, and the cache it re-reads costs the host's disk, not its memory).
+// Until 2 Dec 2026 "low" was the host having a byte less than its reserve
+// on this sample, and the target then fell to use, memHeadroomMin and the
+// allowance at once, several GiB, to be grown back, right up to that same
+// line, the moment the host had its reserve again: vm.log has 15.8 → 12.5 →
+// 13.5 → 14.5 GiB within 3 s. Now the size the VM wants doesn't depend on
+// the host at all, only how much of it the VM may have; the band between
+// where growing stops and where giving back starts is memReserveMargin wide;
+// and a grow and a shrink are never within memTurnAfter of each other,
+// unless the host is critical or the guest is into its last memHeadroomMin.
+// A host that stalls on memory gets the same shrink timing and
 // trims, but the floor holds. Below hostCriticalAt (hostCritical) it shrinks at
 // once to its use and memHeadroomLeast and drops its caches: an agent's
 // process the guest kills is better than the host's kernel killing the VM.
@@ -207,6 +222,22 @@ const (
 	// memShrinkAfterHost is how long a lower target waits to be given back
 	// while the host has less than its reserve.
 	memShrinkAfterHost = 5 * time.Second
+	// memReserveMargin is the band above what the host keeps (HostKeep) that
+	// stops the VM's size following the host's every move around that line.
+	// The host is low from the moment it has less than HostKeep available
+	// until it has HostKeep and this again (memState.hostLow); the VM grows
+	// only to this much under what the host can spare (hostCeiling), so its
+	// own growth leaves the host at the top of the band, not on the line;
+	// and a VM shrunk for a low host is taken to that same point, not all
+	// the way to lean. 1 GiB: twice memGranule, and more than a desktop's
+	// available memory wanders in the seconds between two looks.
+	memReserveMargin = 1 * GiB
+	// memTurnAfter is the least time between a grow and the shrink after it,
+	// and between a shrink and the grow after it: a resize the other way
+	// sooner is the policy contradicting itself, and each shrink trims the
+	// guest's file cache. Only a host down to hostCriticalAt shrinks sooner,
+	// and only a guest with less than memHeadroomMin available grows sooner.
+	memTurnAfter = 30 * time.Second
 	// memCacheAllowanceMin and memCacheAllowanceShare (of use) are the file
 	// cache the VM keeps with the host not short: more than that, which sits
 	// in the headroom, is trimmed.
@@ -360,12 +391,6 @@ func FitHost(c Config, total int64) (Config, bool) {
 	return c, true
 }
 
-// hostShort reports whether the host is short of memory: stalling on it, or
-// with less than its reserve available.
-func (s memSample) hostShort() bool {
-	return s.HostTotal > 0 && (s.HostPressure > memHostPressure || s.HostAvailable < HostKeep(s.HostTotal))
-}
-
 // hostStalling reports whether the host stalls on memory (its PSI).
 func (s memSample) hostStalling() bool {
 	return s.HostTotal > 0 && s.HostPressure > memHostPressure
@@ -455,6 +480,13 @@ type memState struct {
 	// resize, or refaults at memRefaultLow or more (settled).
 	movedAt time.Time
 
+	// hostLow is the host having less than it keeps available, with
+	// hysteresis: set under HostKeep, cleared at HostKeep and
+	// memReserveMargin (observeHost). lastShrink is when the VM was last
+	// shrunk.
+	hostLow    bool
+	lastShrink time.Time
+
 	allIdleSince time.Time // since when every agent has been idle, by the daemon
 	floorSince   time.Time // since when the host has been under its floor
 	lastShed     time.Time // when an agent was last stopped for it
@@ -472,9 +504,17 @@ type memState struct {
 	Wanted int64
 }
 
-// observeHost keeps whether the host is under its floor, for booting and
-// shedding.
+// observeHost keeps whether the host is low (hostLow) and whether it is
+// under its floor, for booting and shedding.
 func (st *memState) observeHost(s memSample, now time.Time) {
+	switch {
+	case s.HostTotal <= 0:
+		st.hostLow = false
+	case s.belowReserve():
+		st.hostLow = true
+	case s.HostAvailable >= HostKeep(s.HostTotal)+memReserveMargin:
+		st.hostLow = false
+	}
 	st.HoldBoots = s.belowFloor()
 	switch {
 	case !s.belowFloor():
@@ -525,25 +565,19 @@ type memDecision struct {
 }
 
 // target is what the VM should have for s: what it uses, the file cache it
-// keeps (keep, from floorFor), plus headroom, rounded up to memGranule,
-// within Min and Cap. Use rising doesn't add to the headroom while the host
-// has less than its reserve.
+// keeps (keep, from sizeKeep), plus headroom, rounded up to memGranule,
+// within Min and Cap. The host's memory doesn't move it: what the host can
+// spare bounds it afterwards (decide), so it doesn't jump by GiB as the
+// host crosses a line.
 func (p memPolicy) target(s memSample, rate float64, keep int64) int64 {
-	if s.belowReserve() {
-		rate = 0
-	}
 	return p.clamp(s.Used() + keep + max(s.headroom(), int64(rate*memLookahead.Seconds())))
 }
 
 // busy is how many agents' machines are running with work under way.
 func (s memSample) busy() int { return s.Agents - min(max(s.Idle, 0), s.Agents) }
 
-// headroom is what the VM keeps beyond use for its agents to grow into: only
-// memHeadroomMin while the host has less than its reserve.
+// headroom is what the VM keeps beyond use for its agents to grow into.
 func (s memSample) headroom() int64 {
-	if s.belowReserve() {
-		return memHeadroomMin
-	}
 	return max(memHeadroomMin, int64(s.busy())*memHeadroomPerAgent+int64(s.Agents-s.busy())*memHeadroomIdleAgent)
 }
 
@@ -562,21 +596,32 @@ func (st *memState) cacheFloor(s memSample, p memPolicy) int64 {
 	return min(max(s.cacheAllowance(), s.activeFile(), st.floor), max(p.Cap/2, s.cacheAllowance()))
 }
 
-// floorFor is the floor the VM keeps of its cache now: the cache floor, or
-// only the allowance while the host has less than its reserve, refaults or
-// not, and once every agent has been idle for a while. A host stalling with
-// its reserve available is short of something a smaller cache won't give it.
+// floorFor is the floor trims keep of the VM's cache now: the cache floor,
+// or only the allowance while the host is low (hostLow), refaults or not,
+// and once every agent has been idle for a while. A host stalling with its
+// reserve available is short of something a smaller cache won't give it.
 func (st *memState) floorFor(s memSample, p memPolicy, now time.Time) int64 {
-	if s.belowReserve() || st.idle(now) {
+	if st.hostLow || st.idle(now) {
 		return s.cacheAllowance()
 	}
 	return st.cacheFloor(s, p)
 }
 
-// keep is the cache the target keeps room for: what of the floor the guest
-// caches.
-func (st *memState) keep(s memSample, p memPolicy, now time.Time) int64 {
-	return min(s.FileCache, st.floorFor(s, p, now))
+// sizeKeep is the file cache the target makes room for: the allowance, or
+// what refaults have shown the guest reads again (floor), never more than
+// half the cap, and no more than the guest caches. Not its active file
+// pages, which trims never take (cacheFloor) but the VM isn't sized for:
+// a page read twice is active from then on, so a VM that had run a day had
+// most of its cache active, and until 2 Dec 2026 a VM with 4.4 GiB in use
+// was held at its 16 GiB cap for cache nobody had shown it needed. A VM
+// shrunk onto cache it does need shows it by refaulting, which raises the
+// floor and the target with it (observeRefaults).
+func (st *memState) sizeKeep(s memSample, p memPolicy, now time.Time) int64 {
+	floor := s.cacheAllowance()
+	if !st.idle(now) {
+		floor = min(max(floor, st.floor), max(p.Cap/2, floor))
+	}
+	return min(s.FileCache, floor)
 }
 
 // observeRefaults follows the guest's refault rate and moves the floor by it:
@@ -705,7 +750,7 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 	if safe {
 		rate = 0
 	}
-	keep := st.keep(*s, p, now)
+	keep := st.sizeKeep(*s, p, now)
 	want := p.target(*s, rate, keep)
 	reason := fmt.Sprintf("uses %s with %d agents running, %d busy", gib(s.Used()), s.Agents, s.busy())
 	if rate*memLookahead.Seconds() > float64(s.headroom()) {
@@ -736,17 +781,32 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 	st.Ceiling = 0
 	if s.HostTotal > 0 {
 		ceiling := s.hostCeiling()
-		st.Ceiling = min(p.Cap, max(ceiling, p.Min))
-		if want > ceiling {
-			want = max(ceiling, min(lean, st.Requested))
-			reason = fmt.Sprintf("this machine has %s available and keeps %s for itself", gib(s.HostAvailable), gib(HostKeep(s.HostTotal)))
+		// Growing stops memReserveMargin short of it, so the VM's own growth
+		// leaves the host above the line where it gives back.
+		within := max(ceiling-memReserveMargin, 0)
+		st.Ceiling = min(p.Cap, max(within, p.Min))
+		kept := fmt.Sprintf("this machine has %s available and keeps %s for itself", gib(s.HostAvailable), gib(HostKeep(s.HostTotal)))
+		switch {
+		case st.Requested > ceiling || st.hostLow && !critical:
+			// More than the host can spare, or the host is low: given back
+			// to where the host has its reserve and the margin again, which
+			// is where it stops being low; never below lean, nor grown to
+			// it. Not all the way to lean whatever the host lacks: that took
+			// 3 GiB for a host 100 MiB under its reserve, and the VM grew
+			// back seconds later.
+			if back := max(within, min(lean, st.Requested)); want > back {
+				want, reason = back, kept
+			}
+		case want > max(within, st.Requested):
+			// Growing stops at the margin; a VM already in the band stays.
+			want, reason = max(within, st.Requested), kept+fmt.Sprintf(", and %s beyond it before the VM grows", gib(memReserveMargin))
 		}
 	}
 	if want > st.Requested {
 		want, reason = st.limitGrowth(*s, p, now, want, reason)
 	}
 	st.Wanted = 0
-	if need >= max(want, st.Requested)+memGranule && s.hostHolds(need) {
+	if need >= max(want, st.Requested)+memGranule && st.hostHolds(*s, need) {
 		st.Wanted = need
 	}
 	shrinkMin, shrinkAfter := memShrinkMin, memShrinkAfter
@@ -754,7 +814,7 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 	case critical:
 		shrinkMin, shrinkAfter = memGranule, 0
 		reason += fmt.Sprintf(", and this machine has only %s available of the %s it keeps", gib(s.HostAvailable), gib(HostKeep(s.HostTotal)))
-	case s.belowReserve():
+	case st.hostLow:
 		shrinkMin, shrinkAfter = memGranule, memShrinkAfterHost
 		reason += fmt.Sprintf(", and this machine has %s available of the %s it keeps", gib(s.HostAvailable), gib(HostKeep(s.HostTotal)))
 	case s.hostStalling():
@@ -779,9 +839,10 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 			st.lowSince, st.lowMax = now, want
 		}
 		st.lowMax = max(st.lowMax, want)
-		if now.Sub(st.lowSince) >= shrinkAfter {
+		// Not within memTurnAfter of having grown, unless the host is critical.
+		if now.Sub(st.lowSince) >= shrinkAfter && (critical || st.lastGrow.IsZero() || now.Sub(st.lastGrow) >= memTurnAfter) {
 			d = memDecision{Target: st.lowMax, Shrink: true, Reason: reason + fmt.Sprintf(" for %s", shrinkAfter)}
-			st.Requested = st.lowMax
+			st.Requested, st.lastShrink = st.lowMax, now
 			st.lowSince, st.lowMax = time.Time{}, 0
 		}
 	default:
@@ -802,10 +863,10 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 		// What's in the blocks it unplugs moves to the rest, which the target
 		// left room in for the floor: only the cache beyond it goes.
 		if n := min(s.InactiveFile, s.FileCache-st.floorFor(*s, p, now), s.Total-d.Target); n >= memTrimMin {
-			d.Trim, d.HostShort, st.lastTrim = n, s.hostShort(), now
+			d.Trim, d.HostShort, st.lastTrim = n, st.hostShort(*s), now
 		}
 	case d.Target == 0 && s.Resident > 0 && s.Resident-s.Used() > memReclaimMin &&
-		st.quiet(now, s.hostShort()) && now.Sub(st.lastReclaim) >= memReclaimEvery:
+		st.quiet(now, st.hostShort(*s)) && now.Sub(st.lastReclaim) >= memReclaimEvery:
 		d.Reclaim, st.lastReclaim = true, now
 		d.Reason = fmt.Sprintf("quiet, and holding %s of this machine's memory for %s in use", gib(s.Resident), gib(s.Used()))
 	case d.Target == 0 && s.Resident > 0:
@@ -819,17 +880,20 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 }
 
 // limitGrowth holds back or slows a grow from st.Requested to want, and says
-// why: none while the host stalls on memory or has less than it keeps, by
-// this sample; none within memGrowEvery of the last; and at most memGrowMax
-// at a time (memSafeGrowMax in safe mode). Never for the host having been
-// short a moment ago, nor for it being busy (24 Nov 2026).
+// why: none while the host stalls on memory or is low (hostLow); none within
+// memGrowEvery of the last; none within memTurnAfter of a shrink unless the
+// guest is into its last memHeadroomMin (use it has, not room it might
+// want); and at most memGrowMax at a time (memSafeGrowMax in safe mode).
+// Never for the host being busy (24 Nov 2026).
 func (st *memState) limitGrowth(s memSample, p memPolicy, now time.Time, want int64, reason string) (int64, string) {
 	switch {
 	case s.hostStalling():
 		return st.Requested, fmt.Sprintf("this machine stalled on memory %.0f%% of the last 10s", s.HostPressure)
-	case s.belowReserve():
+	case st.hostLow:
 		return st.Requested, fmt.Sprintf("this machine has %s available of the %s it keeps", gib(s.HostAvailable), gib(HostKeep(s.HostTotal)))
 	case !st.lastGrow.IsZero() && now.Sub(st.lastGrow) < memGrowEvery:
+		return st.Requested, reason
+	case !st.lastShrink.IsZero() && now.Sub(st.lastShrink) < memTurnAfter && s.Available >= memHeadroomMin:
 		return st.Requested, reason
 	}
 	step := int64(memGrowMax)
@@ -842,11 +906,18 @@ func (st *memState) limitGrowth(s memSample, p memPolicy, now time.Time, want in
 // hostHolds reports whether the host's memory is what keeps the VM from
 // growing to need now: past what the host can spare, or the host short or
 // stalling.
-func (s memSample) hostHolds(need int64) bool {
+func (st *memState) hostHolds(s memSample, need int64) bool {
 	if s.HostTotal <= 0 {
 		return false
 	}
-	return need > s.hostCeiling() || s.hostShort()
+	return need > s.hostCeiling()-memReserveMargin || st.hostShort(s)
+}
+
+// hostShort reports whether the host is short of memory by what st has seen:
+// stalling on it now, or low (hostLow). What the trims and the quiet reclaim
+// go by, so they don't start and stop as the host crosses the line.
+func (st *memState) hostShort(s memSample) bool {
+	return s.hostStalling() || st.hostLow
 }
 
 // trim is how much of the guest's inactive file cache to reclaim while it's
@@ -857,7 +928,7 @@ func (s memSample) hostHolds(need int64) bool {
 // trims off. With the host not short, only once the VM has settled (settled),
 // and then at most every memSettledTrimEvery.
 func (st *memState) trim(s memSample, p memPolicy, now time.Time) (int64, bool, string) {
-	short := s.hostShort()
+	short := st.hostShort(s)
 	every := memTrimEvery
 	if !short {
 		every = memSettledTrimEvery

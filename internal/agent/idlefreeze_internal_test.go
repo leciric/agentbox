@@ -78,8 +78,7 @@ func TestFreezeIdleFreezesWhatTheChatLeftRunningAndKeepsTheChat(t *testing.T) {
 	t.Parallel()
 	root, proc, machine := idleMachine(t)
 	var wrote []string
-	var stopped []int
-	f, err := freezeIdle(root, proc, "m", idleWrite(t, &wrote, nil), func(pid int) error { stopped = append(stopped, pid); return nil })
+	f, err := freezeIdle(root, proc, "m", idleWrite(t, &wrote, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +95,8 @@ func TestFreezeIdleFreezesWhatTheChatLeftRunningAndKeepsTheChat(t *testing.T) {
 	if len(f.Moved) != 2 || f.Moved[1777] != session || f.Moved[1778] != session {
 		t.Errorf("moved %v, want the dev server and its shell out of the chat's session", f.Moved)
 	}
-	if len(stopped) != 0 || len(f.Stopped) != 0 {
-		t.Errorf("stopped %v, %v; everything here could be frozen", stopped, f.Stopped)
+	if f.Left != 0 {
+		t.Errorf("left %d running; everything here could be frozen", f.Left)
 	}
 	if f.Frozen[0].PID != 1778 || f.Frozen[0].RSS != 1500<<20 {
 		t.Errorf("the biggest frozen is %+v, want the dev server", f.Frozen[0])
@@ -135,40 +134,28 @@ func TestFreezeIdleFreezesWhatTheChatLeftRunningAndKeepsTheChat(t *testing.T) {
 	}
 }
 
-func TestFreezeIdleStopsWhatItCantMoveWhenItsBig(t *testing.T) {
+// TestFreezeIdleLeavesWhatItCantMoveRunning: what can't be frozen without
+// the chat is left as it is, however big, never stopped: with no swap,
+// stopping it gave back memory nobody had asked for and lost the agent its
+// dev server.
+func TestFreezeIdleLeavesWhatItCantMoveRunning(t *testing.T) {
 	t.Parallel()
 	root, proc, machine := idleMachine(t)
 	idleProcs := filepath.Join(machine, idleCgroup, "cgroup.procs")
 	var wrote []string
-	var stopped []int
 	f, err := freezeIdle(root, proc, "m", idleWrite(t, &wrote, func(path, value string) bool {
 		return path == idleProcs // nothing moves
-	}), func(pid int) error { stopped = append(stopped, pid); return nil })
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The shell and its dev server are one tree: stopped from the top.
-	if !slices.Equal(stopped, []int{1777}) {
-		t.Errorf("stopped %v, want the dev server's tree, from its shell", stopped)
+	if len(f.Moved) != 0 || f.Left == 0 {
+		t.Errorf("moved %v, left %d running; want none moved, the dev server's tree left", f.Moved, f.Left)
 	}
-	if len(f.Stopped) != 1 || f.Stopped[0].RSS != 1504<<20 || !strings.Contains(f.Stopped[0].Command, "npm run dev") {
-		t.Errorf("reported stopping %+v", f.Stopped)
-	}
-	if len(f.Moved) != 0 {
-		t.Errorf("moved %v", f.Moved)
-	}
-}
-
-func TestStopStuckLeavesSmallProcesses(t *testing.T) {
-	t.Parallel()
-	procs := map[int]*idleProc{
-		10: {IdleProcess: IdleProcess{PID: 10, RSS: 4 << 20}},
-		11: {IdleProcess: IdleProcess{PID: 11, RSS: 8 << 20}, ppid: 10},
-	}
-	var stopped []int
-	out := stopStuck(procs, []*idleProc{procs[10], procs[11]}, func(pid int) error { stopped = append(stopped, pid); return nil })
-	if len(out) != 0 || len(stopped) != 0 {
-		t.Errorf("stopped %v for 12 MB", stopped)
+	for _, p := range f.Frozen {
+		if strings.Contains(p.Command, "npm run dev") {
+			t.Errorf("reported freezing %+v, which couldn't be moved", p)
+		}
 	}
 }
 
@@ -176,7 +163,7 @@ func TestThawIdleWithNothingKnownWakesWhatIsFrozenButRuns(t *testing.T) {
 	t.Parallel()
 	root, proc, machine := idleMachine(t)
 	var wrote []string
-	if _, err := freezeIdle(root, proc, "m", idleWrite(t, &wrote, nil), func(int) error { return nil }); err != nil {
+	if _, err := freezeIdle(root, proc, "m", idleWrite(t, &wrote, nil)); err != nil {
 		t.Fatal(err)
 	}
 	// The governor paused its run meanwhile.

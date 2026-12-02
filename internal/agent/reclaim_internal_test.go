@@ -18,13 +18,23 @@ import (
 const mib = 1 << 20
 
 // fakeCgroup is a machine's cgroup in a temporary directory, whose
-// memory.reclaim a test's writer answers.
+// memory.reclaim a test's writer answers: half of what it holds is file
+// cache it hasn't used lately, unless setCold says otherwise.
 func fakeCgroup(t *testing.T, current int64) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "lxc.payload.m")
 	writeCgroupFile(t, filepath.Join(dir, "memory.current"), strconv.FormatInt(current, 10)+"\n")
 	writeCgroupFile(t, filepath.Join(dir, "cgroup.events"), "populated 1\nfrozen 0\n")
+	setCold(t, dir, current/2)
 	return dir
+}
+
+// setCold sets the file cache a fake cgroup hasn't used lately, beside as
+// much it has, and some of its processes' own memory.
+func setCold(t *testing.T, dir string, n int64) {
+	t.Helper()
+	writeCgroupFile(t, filepath.Join(dir, "memory.stat"),
+		"anon 1073741824\nfile "+strconv.FormatInt(2*n, 10)+"\ninactive_file "+strconv.FormatInt(n, 10)+"\nactive_file "+strconv.FormatInt(n, 10)+"\n")
 }
 
 func setCurrent(t *testing.T, dir string, n int64) {
@@ -33,19 +43,29 @@ func setCurrent(t *testing.T, dir string, n int64) {
 }
 
 // What spun on 2026-11-06: agent-37's machine at 58 MB and agent-34's at
-// 12 MB, each asked for all of it. Near-empty cgroups are left alone now,
-// and so are those that are gone or have nothing running.
-func TestReclaimLeavesNearlyEmptyCgroupsAlone(t *testing.T) {
+// 12 MB, each asked for all of it. A cgroup with next to no cold cache is
+// left alone, however much it holds, and so are those that are gone or have
+// nothing running.
+func TestReclaimLeavesCgroupsWithNoColdCacheAlone(t *testing.T) {
 	t.Parallel()
 	never := func(context.Context, string, string, time.Duration) error {
-		t.Error("asked a cgroup with next to nothing in it to reclaim")
+		t.Error("asked a cgroup with next to no cold cache to reclaim")
 		return nil
 	}
-	for _, current := range []int64{12 * mib, 58 * mib, reclaimFloor + reclaimMinAsk - 1} {
+	for _, current := range []int64{12 * mib, 58 * mib, 8 << 30} {
 		dir := fakeCgroup(t, current)
+		setCold(t, dir, min(current/2, reclaimMinAsk-1)) // 8 GiB of it its processes' own: nowhere to go
 		if before, after, err := reclaimCgroup(t.Context(), dir, never); err != nil || before != current || after != current {
 			t.Errorf("reclaimCgroup at %d = %d, %d, %v", current, before, after, err)
 		}
+	}
+	// No memory.stat to say what is cache: nothing is asked.
+	blind := fakeCgroup(t, 8<<30)
+	if err := os.Remove(filepath.Join(blind, "memory.stat")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := reclaimCgroup(t.Context(), blind, never); err != nil {
+		t.Errorf("a cgroup with no memory.stat: %v", err)
 	}
 	gone := filepath.Join(t.TempDir(), "lxc.payload.gone")
 	if _, _, err := reclaimCgroup(t.Context(), gone, never); err != nil {
@@ -58,43 +78,45 @@ func TestReclaimLeavesNearlyEmptyCgroupsAlone(t *testing.T) {
 	}
 }
 
-// Never "everything current": what's above the floor, at most reclaimMax,
-// in chunks.
-func TestReclaimAsksForABoundedAmountInChunks(t *testing.T) {
+// Never "everything current", which timed out 35 times in a week with no
+// swap to push anything to: only the file cache not used lately, at most
+// reclaimMax, in chunks.
+func TestReclaimAsksOnlyForColdCacheInChunks(t *testing.T) {
 	t.Parallel()
-	dir := fakeCgroup(t, 16<<30)
-	current := int64(16 << 30)
-	var asked []int64
-	before, after, err := reclaimCgroup(t.Context(), dir, func(_ context.Context, path, value string, timeout time.Duration) error {
-		n, _ := strconv.ParseInt(value, 10, 64)
-		if filepath.Base(path) != "memory.reclaim" || timeout != reclaimWriteTimeout {
-			t.Errorf("wrote %s with %s", path, timeout)
+	ask := func(current, cold int64) (asked []int64, before, after int64) {
+		dir := fakeCgroup(t, current)
+		setCold(t, dir, cold)
+		before, after, err := reclaimCgroup(t.Context(), dir, func(_ context.Context, path, value string, timeout time.Duration) error {
+			n, _ := strconv.ParseInt(value, 10, 64)
+			if filepath.Base(path) != "memory.reclaim" || timeout != reclaimWriteTimeout {
+				t.Errorf("wrote %s with %s", path, timeout)
+			}
+			if n > reclaimChunk {
+				t.Errorf("asked for %d at once", n)
+			}
+			asked = append(asked, n)
+			current -= n
+			setCurrent(t, dir, current)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		asked = append(asked, n)
-		current -= n
-		setCurrent(t, dir, current)
-		return nil
-	})
-	var total int64
-	for _, n := range asked {
-		total += n
-		if n > reclaimChunk {
-			t.Errorf("asked for %d at once", n)
+		return asked, before, after
+	}
+	sum := func(ns []int64) (total int64) {
+		for _, n := range ns {
+			total += n
 		}
+		return total
 	}
-	if err != nil || total != reclaimMax || before != 16<<30 || after != 16<<30-reclaimMax {
-		t.Errorf("reclaimCgroup = %d, %d, %v, asking %d in all", before, after, err, total)
+	// 16 GiB held, 6 of it cold cache: reclaimMax of it, no more.
+	if asked, before, after := ask(16<<30, 6<<30); sum(asked) != reclaimMax || before != 16<<30 || after != 16<<30-reclaimMax {
+		t.Errorf("asked %d in all of a machine with 6 GiB cold, %d to %d", sum(asked), before, after)
 	}
-
-	// Just above the floor: only what's above it.
-	dir = fakeCgroup(t, reclaimFloor+100*mib)
-	asked = nil
-	if _, _, err := reclaimCgroup(t.Context(), dir, func(_ context.Context, _, value string, _ time.Duration) error {
-		n, _ := strconv.ParseInt(value, 10, 64)
-		asked = append(asked, n)
-		return errReclaimShort
-	}); err != nil || !slices.Equal(asked, []int64{100 * mib}) {
-		t.Errorf("asked %v, %v", asked, err)
+	// 8 GiB held, 300 MiB of it cold: 300 MiB, whatever else it holds.
+	if asked, _, after := ask(8<<30, 300*mib); !slices.Equal(asked, []int64{128 * mib, 128 * mib}) || after != 8<<30-256*mib {
+		t.Errorf("asked %v of a machine with 300 MiB cold, down to %d", asked, after)
 	}
 }
 

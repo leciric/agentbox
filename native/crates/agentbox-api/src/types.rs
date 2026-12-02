@@ -1818,6 +1818,8 @@ pub struct MemoryUsageAgent {
     pub state: String,
     pub memory: i64,
     pub swap: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub idle: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

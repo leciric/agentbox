@@ -1983,7 +1983,22 @@ func (s *Server) memoryUsage(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, toAPIMemoryUsage(usage))
+	out := toAPIMemoryUsage(usage)
+	for i, a := range out.Agents {
+		out.Agents[i].Idle = s.idleForMemory(a.Ref, a.State)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// idleForMemory says whether an agent is known to be doing nothing
+// (api.MemoryUsageAgent.Idle): its machine runs or is paused, with no turn
+// of its chat going, no background work it waits on and no heavy command.
+// What stops agents for the user's computer's memory takes these first.
+func (s *Server) idleForMemory(ref, machine string) bool {
+	if machine != "running" && machine != "paused" {
+		return false
+	}
+	return !s.chatBusy(ref) && !s.heavyHeld(ref)
 }
 
 func toAPICPUUsage(u agent.CPUUsage) api.CPUUsage {

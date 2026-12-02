@@ -18,18 +18,27 @@ import (
 	"agentbox/internal/hostos"
 )
 
-// Pushing a cgroup's memory out (memory.reclaim) is bounded, killable and
-// one at a time. On 2026-11-06 two `sudo tee …/memory.reclaim` writers,
-// orphaned when the 30-second sudo timeout killed sudo and not tee, spun for
-// 15 minutes each on cgroups holding 58 MB and 12 MB: asked for "all of
-// memory.current", the kernel kept swapping pages out that the machine
-// faulted straight back in, and the VM read 474 MiB/s from the host's disk
-// until the PC froze. So:
+// Reclaiming an idle cgroup's memory (memory.reclaim) takes only file cache
+// it hasn't used lately, and is bounded, killable and one at a time.
 //
-//   - a cgroup holding less than reclaimFloor above what it keeps is left
-//     alone, and no more than reclaimMax is asked for, in reclaimChunk
-//     writes, stopping as soon as the kernel falls short or memory.current
-//     stops going down: a cgroup with nothing cold left isn't churned;
+// The VM has no swap (19 Nov 2026), so nothing can be "pushed out": a
+// process's own memory stays where it is, and all memory.reclaim can take is
+// file cache and the kernel's reclaimable caches. Asked for more than the
+// cgroup has of those — it was asked for all of memory.current above a
+// floor, up to 4 GiB — the kernel scans the same lists again and again,
+// dropping the pages of programs that run (read straight back from the
+// disk) until the write is killed at its deadline: 35 times in a week of
+// logs. And on 2026-11-06, with swap, two `sudo tee …/memory.reclaim`
+// writers, orphaned when the 30-second sudo timeout killed sudo and not tee,
+// spun for 15 minutes each on cgroups holding 58 MB and 12 MB, and the VM
+// read 474 MiB/s from the host's disk until the PC froze. So:
+//
+//   - only what the cgroup's memory.stat says is inactive file cache
+//     (inactive_file: read once, or not lately) is asked for, never the
+//     active list, which is its programs and what they read again, and at
+//     most reclaimMax, in reclaimChunk writes, stopping as soon as the kernel
+//     falls short or memory.current stops going down; one with less than
+//     reclaimMinAsk of it is left alone;
 //   - every write is a child process (tee) with a deadline, killed with its
 //     process group when it passes or the caller gives up, and through sudo
 //     wrapped in timeout(1) as root, so it dies even if the daemon does;
@@ -37,15 +46,12 @@ import (
 //     another gives up after reclaimWait rather than pile up;
 //   - the daemon kills writers a daemon before it left (KillReclaimWriters).
 const (
-	// reclaimFloor is what a cgroup keeps: below it, reclaim pushes pages
-	// out that its processes need and fault straight back.
-	reclaimFloor int64 = 256 << 20
 	// reclaimMinAsk is the least worth asking for: less is a cgroup with
-	// next to nothing to give.
-	reclaimMinAsk int64 = 32 << 20
+	// next to no cold cache to give.
+	reclaimMinAsk int64 = 64 << 20
 	// reclaimMax is the most one reclaim asks for, and reclaimChunk the most
 	// one write does.
-	reclaimMax   int64 = 4 << 30
+	reclaimMax   int64 = 2 << 30
 	reclaimChunk int64 = 128 << 20
 	// reclaimTimeout bounds a whole reclaim, reclaimWriteTimeout one write
 	// (its writer killed after), and reclaimWait the wait for another.
@@ -79,9 +85,20 @@ var errReclaimTimeout = errors.New("reclaim write timed out and was killed")
 // kills what writes it; errReclaimShort when the kernel fell short.
 type reclaimWriter func(ctx context.Context, path, value string, timeout time.Duration) error
 
-// reclaimCgroup pushes out what the cgroup at dir holds above reclaimFloor,
-// at most reclaimMax, and says what it held before and after. A cgroup that
-// is gone, empty or near its floor is left alone.
+// coldCache is the file cache a cgroup hasn't used lately: memory.stat's
+// inactive_file. 0 when it can't be read.
+func coldCache(dir string) int64 {
+	b, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	if err != nil {
+		return 0
+	}
+	return statValue(string(b), "inactive_file")
+}
+
+// reclaimCgroup has the cgroup at dir give back the file cache it hasn't
+// used lately (coldCache), at most reclaimMax, and says what it held before
+// and after. A cgroup that is gone, empty or with next to no cold cache is
+// left alone.
 func reclaimCgroup(ctx context.Context, dir string, write reclaimWriter) (before, after int64, err error) {
 	before, err = cgroupCurrent(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -90,7 +107,8 @@ func reclaimCgroup(ctx context.Context, dir string, write reclaimWriter) (before
 	if err != nil {
 		return 0, 0, err
 	}
-	if !cgroupPopulated(dir) || before-reclaimFloor < reclaimMinAsk {
+	cold := coldCache(dir)
+	if !cgroupPopulated(dir) || cold < reclaimMinAsk {
 		return before, before, nil
 	}
 	reclaimingMu.Lock()
@@ -118,7 +136,7 @@ func reclaimCgroup(ctx context.Context, dir string, write reclaimWriter) (before
 	}
 	defer func() { <-reclaimSlot }()
 
-	left := min(before-reclaimFloor, reclaimMax)
+	left := min(cold, reclaimMax)
 	current := before
 	for left >= reclaimMinAsk && ctx.Err() == nil {
 		ask := min(left, reclaimChunk)
@@ -130,9 +148,9 @@ func reclaimCgroup(ctx context.Context, dir string, write reclaimWriter) (before
 		}
 		left -= ask
 		now, rerr := cgroupCurrent(dir)
-		// Fell short, gone, or no lower than before the write: what it
-		// pushes out comes straight back, and asking again only churns swap.
-		if short || rerr != nil || now >= current || now-reclaimFloor < reclaimMinAsk {
+		// Fell short, gone, or no lower than before the write: what it gives
+		// back is read straight back, and asking again only churns the disk.
+		if short || rerr != nil || now >= current {
 			current = now
 			break
 		}
@@ -194,7 +212,7 @@ func writeReclaim(ctx context.Context, path, value string, timeout time.Duration
 
 // KillReclaimWriters kills the memory.reclaim writers left in this machine,
 // by a daemon before this one or anyone else, and says how many: nothing
-// should be pushing memory out while the daemon starts, and one left over
+// should be reclaiming while the daemon starts, and one left over
 // can spin for as long as the machine runs.
 func KillReclaimWriters() int {
 	pids := reclaimWriters("/proc")
