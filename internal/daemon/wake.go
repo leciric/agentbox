@@ -168,8 +168,14 @@ func (s *Server) startMachine(ctx context.Context, m *agent.Manager, a state.Age
 	if err := s.serveAgentAPI(a.Instance); err != nil {
 		return err
 	}
-	_, err := m.Start(ctx, a)
-	return err
+	if _, err := m.Start(ctx, a); err != nil {
+		return err
+	}
+	// Started on purpose: its idle time counts from now, not from its last
+	// turn, which idle reclaim would otherwise stop it for again at once.
+	// From the end of the start, which a pool agent waits in the queue for.
+	s.touchIdle(a.Ref())
+	return nil
 }
 
 // prTellAgent is tellAgent for the pull request watch. An agent that isn't
