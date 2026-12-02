@@ -404,7 +404,20 @@ impl AppView {
                             self.open_chat("lead".into(), window, cx);
                         }
                     }
-                    Some(ix) => self.fleet[ix].state = change.state,
+                    Some(ix) => {
+                        let a = &mut self.fleet[ix];
+                        // A pool agent's place in its pool's queue moves
+                        // while its state stays initializing.
+                        a.pool_queue = change.pool_queue;
+                        if a.state != change.state {
+                            // Being made, it has a create job to cancel;
+                            // once made, none, which the fleet says again.
+                            if a.state == "initializing" {
+                                a.create_job.clear();
+                            }
+                            a.state = change.state;
+                        }
+                    }
                     None => self.load_fleet(window, cx),
                 }
                 self.sync_chat_agent(cx);
