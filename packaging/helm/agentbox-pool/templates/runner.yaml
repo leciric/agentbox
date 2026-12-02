@@ -123,6 +123,11 @@ spec:
                     key: {{ .Values.runnerSecret.key }}
               - name: AGENTBOX_RUNNER_READY_FILE
                 value: /run/agentbox/ready
+              {{- if .Values.runner.docker.enabled }}
+              # entrypoint.sh starts dockerd before the runner claims.
+              - name: AGENTBOX_RUNNER_DOCKER
+                value: "1"
+              {{- end }}
               {{- with .Values.runner.extraEnv }}
               {{- toYaml . | nindent 14 }}
               {{- end }}
@@ -133,6 +138,12 @@ spec:
                 command: [test, -f, /run/agentbox/ready]
               periodSeconds: {{ .Values.runner.readinessPeriodSeconds }}
               failureThreshold: 1
+            {{- if .Values.runner.docker.enabled }}
+            # dockerd needs it, and it lets the pod reach its node: see
+            # runner.docker in values.yaml.
+            securityContext:
+              privileged: true
+            {{- end }}
             # Requests only: see values.yaml.
             resources:
               {{- toYaml .Values.runner.resources | nindent 14 }}
@@ -144,6 +155,10 @@ spec:
                 mountPath: /workspace
               - name: shm
                 mountPath: /dev/shm
+              {{- if .Values.runner.docker.enabled }}
+              - name: docker
+                mountPath: /var/lib/docker
+              {{- end }}
         volumes:
           - name: secrets
             emptyDir:
@@ -161,6 +176,17 @@ spec:
               {{- with .Values.runner.shm.sizeLimit }}
               sizeLimit: {{ . }}
               {{- end }}
+          {{- if .Values.runner.docker.enabled }}
+          # Docker's storage: overlay2 needs a real filesystem under it, not
+          # the container's own overlay.
+          - name: docker
+            emptyDir:
+              {{- if .Values.runner.docker.sizeLimit }}
+              sizeLimit: {{ .Values.runner.docker.sizeLimit }}
+              {{- else }}
+              {}
+              {{- end }}
+          {{- end }}
         {{- with .Values.runner.nodeSelector }}
         nodeSelector:
           {{- toYaml . | nindent 10 }}

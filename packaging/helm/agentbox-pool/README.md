@@ -47,6 +47,19 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## Docker in runner pods
+
+`runner.docker.enabled` (off by default) gives each agent Docker and Docker
+Compose: the runner pod runs `dockerd` itself, with `/var/lib/docker` on an
+`emptyDir` (`runner.docker.sizeLimit`, none by default).
+
+**It makes the runner pods privileged**, and a privileged container can reach
+its node: its devices and kernel, every other pod on it, and the node's
+credentials. The agent runs code a model wrote, with sudo. Only turn it on with
+`runner.nodeSelector` and `runner.tolerations` pointing at a dedicated node pool,
+tainted so nothing else is scheduled there, and a namespace whose Pod Security
+level allows privileged pods. See `ci/runner-docker.yaml`.
+
 ## AKS
 
 - **A dedicated nodepool.** Taint it (`agentbox.dev/pool=runners:NoSchedule`) and
