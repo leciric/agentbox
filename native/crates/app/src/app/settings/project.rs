@@ -335,6 +335,14 @@ impl AppView {
                 n,
             )
             .modified(!p.agent_tool.is_empty()),
+            pentry(
+                "p-placement",
+                "placement.label",
+                t("placement.description"),
+                "settings.entry.pools.keywords",
+                n,
+            )
+            .modified(!p.placement.is_empty()),
         ];
         if rows.model {
             agents.push(
@@ -1171,6 +1179,55 @@ impl AppView {
                 }
                 if let Some(m) = pp.errors.get(&n) {
                     row.body.push(crate::app::controls::error_line(m.clone()));
+                }
+                row
+            }
+            "p-placement" => {
+                let mut row = self.more_row(e, None, cx);
+                let pools = self.pools();
+                row.control = Some(select(
+                    &format!("p-placement-{n}"),
+                    super::pools::placement_choices(Some(&p), pools),
+                    super::pools::placement_value(&p.placement),
+                    busy,
+                    self.psave(
+                        &n,
+                        |v| UpdateProjectRequest {
+                            placement: Some(v.into()),
+                            ..Default::default()
+                        },
+                        |p, _| {
+                            Some(match super::pools::pool_of(&p.placement) {
+                                Some(pool) => tv(
+                                    "placement.savedPool",
+                                    &[("name", (&label_of(p)).into()), ("pool", pool.into())],
+                                ),
+                                None => {
+                                    tv("placement.savedLocal", &[("name", (&label_of(p)).into())])
+                                }
+                            })
+                        },
+                        cx,
+                    ),
+                ));
+                if !pools.is_empty() && p.github_repo.is_empty() {
+                    row.body
+                        .push(note_in(t("placement.needsGitHub"), theme::amber(300)));
+                }
+                if pools.is_empty() && self.settings_page.pools.list.is_some() {
+                    row.body.push(
+                        h_flex()
+                            .child(button(
+                                "p-placement-connect",
+                                t("placement.connectPool"),
+                                Btn::Ghost,
+                                false,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.open_settings_at("agents".into(), window, cx)
+                                }),
+                            ))
+                            .into_any_element(),
+                    );
                 }
                 row
             }

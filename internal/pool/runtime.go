@@ -55,6 +55,7 @@ type Runtime struct {
 	mu       sync.Mutex
 	machines map[string]Machine
 	sockets  map[string]string    // the placement each kept socket is for, by name and path
+	queued   map[string]Queue     // where each machine waiting for a runner is in its pool's queue, by name
 	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
 	settings map[string]int       // how many setups of each machine are under way (SettingUp), by name
 }
@@ -90,6 +91,38 @@ func (r *Runtime) BeingSetUp(name string) bool {
 	return r.settings[name] > 0
 }
 
+// Queue is where a machine waiting for a runner is in its pool's queue: its
+// place in line, 1 being next, and whether it has waited long enough that
+// the pool is waiting for a machine (hubapi.PoolWaitingAfter), such as a
+// node the cluster adds.
+type Queue struct {
+	Position int
+	Waiting  bool
+}
+
+// SetQueued records where name is in its pool's queue, as its placement's
+// progress says; nil once it isn't queued any more.
+func (r *Runtime) SetQueued(name string, q *Queue) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if q == nil {
+		delete(r.queued, name)
+		return
+	}
+	if r.queued == nil {
+		r.queued = map[string]Queue{}
+	}
+	r.queued[name] = *q
+}
+
+// Queued is where name is in its pool's queue, while it waits there.
+func (r *Runtime) Queued(name string) (Queue, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	q, ok := r.queued[name]
+	return q, ok
+}
+
 // RunnerGoneAfter is how long a placement may stay claimed after its runner
 // connected and went away before the daemon ends it, which stops the
 // machine. The hub keeps such a placement claimed for its daemon to end: it
@@ -123,6 +156,7 @@ func (r *Runtime) Forget(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.machines, name)
+	delete(r.queued, name)
 }
 
 // Has reports whether name is one of r's machines: what agentrt.Placed routes

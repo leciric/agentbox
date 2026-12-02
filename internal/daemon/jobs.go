@@ -56,6 +56,15 @@ type job struct {
 	cancel  context.CancelFunc
 }
 
+// jobKey is the context key of the ID of the job a context runs (jobOf).
+type jobKey struct{}
+
+// jobOf is the ID of the job ctx is running, "" outside of one.
+func jobOf(ctx context.Context) string {
+	id, _ := ctx.Value(jobKey{}).(string)
+	return id
+}
+
 func newJobs(base context.Context, store jobStore, events *broker) *jobs {
 	return &jobs{base: base, store: store, events: events, byID: map[string]*job{}, latest: map[string]string{}}
 }
@@ -88,7 +97,7 @@ func (js *jobs) start(kind, target string, fn func(ctx context.Context, log io.W
 		defer js.wg.Done()
 		defer cancel()
 		ctx, span := trace.Start(ctx, "job "+kind, "target", target)
-		result, err := fn(ctx, j)
+		result, err := fn(context.WithValue(ctx, jobKey{}, j.info.ID), j)
 		span.End(err)
 		info, record := j.prepareFinish(result, err, ctx.Err())
 		// Persist before this job's terminal status becomes visible to

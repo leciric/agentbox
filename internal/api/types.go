@@ -154,6 +154,10 @@ type Project struct {
 	// no pull requests or CI, and an agent's branch lands with
 	// MergeAgentRequest instead. AgentPRs means nothing until it has one.
 	NoRemote bool `json:"noRemote"`
+	// GitHubRepo is the owner/name of its origin on GitHub; absent when its
+	// origin isn't on GitHub. A pool's agents clone it from there, so only a
+	// project that has one can place agents on a pool.
+	GitHubRepo string `json:"githubRepo,omitempty"`
 	// PRWatch is whether the daemon watches this project's agents' pull
 	// requests: "" to follow Settings.PRWatch, "on" or "off" to override it.
 	PRWatch string `json:"prWatch"`
@@ -1160,6 +1164,13 @@ type Agent struct {
 	// its worktree and branch are there, and its machine is made as soon as
 	// the image is ready.
 	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is set while a pool agent's machine waits for a runner in its
+	// pool's queue, being made or started again; absent once a runner took
+	// it, and for an agent on this machine.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// CreateJob is the job making the agent, while one is: cancelling it
+	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
+	CreateJob string `json:"createJob,omitempty"`
 	// Memory is what the daemon holds of the agent: its machine waiting to
 	// boot. Absent when it holds nothing.
 	Memory *MemoryHold `json:"memory,omitempty"`
@@ -3386,6 +3397,8 @@ type AgentChange struct {
 	Memory *MemoryHold `json:"memory,omitempty"`
 	// WaitingForImage is Agent.WaitingForImage.
 	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is Agent.PoolQueue.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
@@ -4563,6 +4576,16 @@ type MCPPairingSecret struct {
 type Pool struct {
 	Name string `json:"name"`
 	Hub  string `json:"hub"`
+}
+
+// PoolQueue is where a pool agent's machine is in its pool's queue
+// (Agent.PoolQueue).
+type PoolQueue struct {
+	// Position is its place in line, 1 being next; 0 when the hub didn't say.
+	Position int `json:"position,omitempty"`
+	// Waiting is set once it has been queued long enough that the pool is
+	// waiting for a machine, such as a node the cluster adds.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // PoolConnectRequest is PUT /v1/pools/{name}: connects (or reconnects) a pool
