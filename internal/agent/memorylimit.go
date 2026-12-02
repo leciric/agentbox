@@ -20,10 +20,13 @@ import (
 )
 
 // An agent's memory fails fast: its machine's cgroup gets a hard memory.max,
-// so a process that outgrows it is killed at once (and the agent told,
-// internal/daemon/pressure.go) rather than the agent crawling under a throttle
-// while the VM swaps. The limit is what one agent may have alone: the VM's
-// memory less what the VM keeps for itself and the other agents idling. How
+// so a process that outgrows it is killed (and the agent told,
+// internal/daemon/pressure.go), with a memory.high a little below it
+// (MemoryHighMargin) where its file cache is reclaimed first. The limit is a share of the VM (AgentMemoryShare, half
+// unless the user chose): one runaway build is killed inside its own machine
+// while the daemon, Incus and the other agents keep the rest. It was the VM
+// less an eighth, which let one agent building Rust take 16 of an 18 GiB VM:
+// the VM swapped to its disk, Incus stopped answering and the host froze. How
 // many agents' heavy commands run at once is the daemon's, from the VM's
 // measured pressure (package pressure), not this.
 //
@@ -33,26 +36,79 @@ import (
 // set memory.max too, but DropOldLimits takes that key off every machine,
 // and it doesn't follow the VM as it grows; this is written live.
 
-// MemoryLimit is memory.max for an agent in a VM of total bytes: total less
-// an eighth of it, and at least 1 GiB, which the VM keeps. 0 (none) when total
-// isn't known.
-func MemoryLimit(total int64) int64 {
+// The share of the VM one agent may have, in percent: DefaultAgentMemoryShare
+// unless the user chose (Settings.AgentMemoryShare), from MinAgentMemoryShare
+// to MaxAgentMemoryShare. Above 90% one agent can again starve the daemon and
+// Incus; under 10% a 4 GiB VM's agent couldn't run a compiler.
+const (
+	DefaultAgentMemoryShare = 50
+	MinAgentMemoryShare     = 10
+	MaxAgentMemoryShare     = 90
+)
+
+// MemoryLimit is memory.max for an agent in a VM of total bytes: share percent
+// of it (DefaultAgentMemoryShare for 0, and kept from MinAgentMemoryShare to
+// MaxAgentMemoryShare). total is the most the VM may grow to, not what it
+// was granted so far (HostMemory), so the limit follows the VM as its cap
+// changes without killing a build the VM is still growing for. 0 (none) when
+// total isn't known.
+func MemoryLimit(total int64, share int) int64 {
 	if total <= 0 {
 		return 0
 	}
-	return max(total-max(total/8, int64(1)<<30), total/2)
+	if share == 0 {
+		share = DefaultAgentMemoryShare
+	}
+	share = min(max(share, MinAgentMemoryShare), MaxAgentMemoryShare)
+	return total / 100 * int64(share)
+}
+
+// MemoryHighMargin is how far below its memory.max an agent's machine's
+// memory.high sits, for a machine limited to limit: a sixteenth of it, from
+// 256 MiB to 1 GiB, and never more than a quarter of a small one's.
+//
+// With no memory.high (it was "max" until 2 Dec 2026) a machine ran flat out
+// to its memory.max, where the kernel reclaims its file cache only as each
+// allocation fails, inside that allocation, and kills when one reclaim
+// finds nothing. With one, a machine past it has its cache reclaimed and its
+// allocating tasks slowed while it still has the margin to allocate from, so
+// a build's burst lands in the margin rather than on the OOM killer, and the
+// daemon's thrash watch (thrash.go), which looks every 2 s and acts after 6,
+// gets to see a machine that only holds what it can't give back before the
+// kernel does. The margin is what that takes and no more, as it is memory a
+// machine is slowed for using: 256 MiB is a compiler or a test binary
+// starting, several times the kernel's own reclaim batches; a sixteenth
+// keeps it in proportion (512 MiB of 8 GiB); past 1 GiB it would only cost.
+func MemoryHighMargin(limit int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	return min(max(limit/16, 256<<20), 1<<30, limit/4)
+}
+
+// MemoryHigh is memory.high for an agent's machine whose memory.max is
+// limit: limit less MemoryHighMargin, 0 (none) for no limit.
+func MemoryHigh(limit int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	return limit - MemoryHighMargin(limit)
 }
 
 // SetMemoryLimit sets an agent's machine's memory.max to limit (0 for none,
-// "max"), and takes off any memory.high an earlier release throttled it with.
-// It writes only what changes, and does nothing for a machine whose cgroup
-// isn't there: stopped, or not on cgroup2.
+// "max") and its memory.high to MemoryHigh below it, so both follow the VM
+// as its size changes (the daemon calls this every few seconds). It writes
+// only what changes, and does nothing for a machine whose cgroup isn't
+// there: stopped, or not on cgroup2.
 func SetMemoryLimit(instance string, limit int64) error {
-	dir := agentCgroup(cgroupRoot, instance)
-	if err := setCgroupLimit(dir, "memory.max", limit, writeCgroup); err != nil {
+	return setMemoryLimit(agentCgroup(cgroupRoot, instance), limit, writeCgroup)
+}
+
+func setMemoryLimit(dir string, limit int64, write func(path, value string) error) error {
+	if err := setCgroupLimit(dir, "memory.max", limit, write); err != nil {
 		return err
 	}
-	return setCgroupLimit(dir, "memory.high", 0, writeCgroup)
+	return setCgroupLimit(dir, "memory.high", MemoryHigh(limit), write)
 }
 
 func setCgroupLimit(dir, file string, limit int64, write func(path, value string) error) error {
@@ -86,6 +142,19 @@ type MemoryCounts struct {
 	OwnLimit int64
 	// Limit is its memory.max, 0 for none.
 	Limit int64
+	// Nested is each cgroup below the machine's (a container's --memory, a
+	// systemd slice) that has a memory.max of its own, by path from the
+	// machine's cgroup, with how many times it reached that limit. A kill
+	// there is for that limit, not the machine's or the VM's.
+	Nested map[string]NestedLimit
+}
+
+// NestedLimit is a cgroup inside an agent's machine with a memory limit.
+type NestedLimit struct {
+	// Limit is its memory.max.
+	Limit int64
+	// Reached is its memory.events.local oom count.
+	Reached int64
 }
 
 // MemoryEvents reads an agent's machine's MemoryCounts; ok is false when its
@@ -107,7 +176,37 @@ func memoryEvents(dir string) (MemoryCounts, bool) {
 	if b, err := os.ReadFile(filepath.Join(dir, "memory.max")); err == nil {
 		out.Limit, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 	}
+	out.Nested = nestedLimits(dir)
 	return out, true
+}
+
+// nestedLimits finds the cgroups below dir that have a memory.max.
+func nestedLimits(dir string) map[string]NestedLimit {
+	var out map[string]NestedLimit
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || path == dir {
+			return nil
+		}
+		b, err := os.ReadFile(filepath.Join(path, "memory.max"))
+		if err != nil {
+			return nil
+		}
+		limit, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		if err != nil || limit <= 0 { // "max": no limit
+			return nil
+		}
+		var reached int64
+		if b, err := os.ReadFile(filepath.Join(path, "memory.events.local")); err == nil {
+			reached = eventCount(b, "oom")
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if out == nil {
+			out = map[string]NestedLimit{}
+		}
+		out[rel] = NestedLimit{Limit: limit, Reached: reached}
+		return nil
+	})
+	return out
 }
 
 // eventCount is one count of a memory.events file.
@@ -207,7 +306,13 @@ func RunCgroup(instance, key string) string {
 }
 
 func runCgroup(root, instance, key string) string {
-	return filepath.Join(agentCgroup(root, instance), runCgroupPrefix+runKeyChars.ReplaceAllString(key, "_"))
+	return filepath.Join(agentCgroup(root, instance), RunCgroupName(key))
+}
+
+// RunCgroupName is a run's cgroup below its machine's, as
+// MachineProcess.Cgroup names it.
+func RunCgroupName(key string) string {
+	return runCgroupPrefix + runKeyChars.ReplaceAllString(key, "_")
 }
 
 // PlaceRun moves the process the agent knows as pid (in its machine's own
@@ -286,29 +391,18 @@ func freezeRun(root, instance, key string, on bool, write func(path, value strin
 	return write(path, value)
 }
 
-// ReclaimRun asks the kernel to push a paused run's memory out to swap (and
-// drop its page cache), so a paused run doesn't hold the VM's RAM. Without
-// swap only the cache goes. The kernel reclaims what it can and says when it
-// fell short, which isn't an error here.
-func ReclaimRun(instance, key string) error {
-	return reclaimRun(cgroupRoot, instance, key, writeCgroup)
-}
-
-func reclaimRun(root, instance, key string, write func(path, value string) error) error {
-	dir := runCgroup(root, instance, key)
-	b, err := os.ReadFile(filepath.Join(dir, "memory.current"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+// writeKernfs writes a cgroup file with plain blocking system calls. Not
+// os.WriteFile: cgroup files can be polled, so os makes them non-blocking,
+// and a memory.reclaim the kernel falls short on (EAGAIN) then waits for the
+// file to become writable, which it never does, rather than failing.
+func writeKernfs(path, value string) error {
+	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	current, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil || current <= 0 {
-		return err
-	}
-	if err := write(filepath.Join(dir, "memory.reclaim"), strconv.FormatInt(current, 10)); err != nil && !errors.Is(err, errReclaimShort) {
-		return err
+	defer func() { _ = syscall.Close(fd) }()
+	if _, err := syscall.Write(fd, []byte(value)); err != nil {
+		return &fs.PathError{Op: "write", Path: path, Err: err}
 	}
 	return nil
 }
@@ -348,7 +442,7 @@ func RemoveRun(instance, key string) error {
 // writeCgroup writes a cgroup file, through sudo when it isn't the daemon's
 // and the daemon runs in AgentBox's VM.
 func writeCgroup(path, value string) error {
-	err := os.WriteFile(path, []byte(value), 0)
+	err := writeKernfs(path, value)
 	if errors.Is(err, syscall.EAGAIN) {
 		return errReclaimShort
 	}
@@ -359,14 +453,8 @@ func writeCgroup(path, value string) error {
 }
 
 func makeCgroup(dir string) error {
-	err := os.Mkdir(dir, 0o755)
-	switch {
-	case err == nil, errors.Is(err, fs.ErrExist):
-		return nil
-	case !errors.Is(err, fs.ErrPermission) || !hostos.InVM():
-		return err
-	}
-	if err := sudo("mkdir", "", "-p", dir); err != nil {
+	sudoed, err := mkdirCgroupSudo(dir)
+	if err != nil || !sudoed {
 		return err
 	}
 	// Its freezer and reclaim are the daemon's user's from now on, so
@@ -375,6 +463,25 @@ func makeCgroup(dir string) error {
 	// run is paused. Without them it falls back to sudo.
 	_ = sudo("chown", "", strconv.Itoa(os.Getuid()), filepath.Join(dir, "cgroup.freeze"), filepath.Join(dir, "memory.reclaim"))
 	return nil
+}
+
+// mkdirCgroup makes a cgroup unless it is there, through sudo when it isn't
+// the daemon's to make and the daemon runs in AgentBox's VM.
+func mkdirCgroup(dir string) error {
+	_, err := mkdirCgroupSudo(dir)
+	return err
+}
+
+// mkdirCgroupSudo is mkdirCgroup, and says whether it took sudo.
+func mkdirCgroupSudo(dir string) (sudoed bool, err error) {
+	err = os.Mkdir(dir, 0o755)
+	switch {
+	case err == nil, errors.Is(err, fs.ErrExist):
+		return false, nil
+	case !errors.Is(err, fs.ErrPermission) || !hostos.InVM():
+		return false, err
+	}
+	return true, sudo("mkdir", "", "-p", dir)
 }
 
 func removeCgroup(dir string) error {
@@ -407,4 +514,81 @@ func sudo(command, stdin string, args ...string) error {
 		return fmt.Errorf("sudo %s %s: %w: %s", command, strings.Join(args, " "), err, msg)
 	}
 	return nil
+}
+
+// Machines left frozen for memory. The experimental "Pause whole agents for
+// memory" (gone, 24 Nov 2026) froze machines' cgroups whole and, swap full,
+// their heavy commands' (runs) instead, and a daemon from before it went may
+// have stopped with some still frozen. Nothing freezes either for memory now:
+// the daemon thaws what was left as it starts (daemon/leftfrozen.go).
+
+// ThawMachine thaws an agent's whole machine's cgroup. One with no cgroup
+// (stopped) has nothing to thaw.
+func ThawMachine(instance string) error {
+	return thawMachine(cgroupRoot, instance, writeCgroup)
+}
+
+func thawMachine(root, instance string, write func(path, value string) error) error {
+	path := filepath.Join(agentCgroup(root, instance), "cgroup.freeze")
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return write(path, "0")
+}
+
+// ThawRuns thaws every run of an agent's machine whose cgroup is frozen, and
+// reports how many it thawed. A machine with no cgroup has none.
+func ThawRuns(instance string) (int, error) {
+	return thawRuns(cgroupRoot, instance, writeCgroup)
+}
+
+func thawRuns(root, instance string, write func(path, value string) error) (int, error) {
+	dir := agentCgroup(root, instance)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), runCgroupPrefix) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name(), "cgroup.freeze")
+		if b, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(b)) != "1" {
+			continue
+		}
+		if err := write(path, "0"); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+	}
+	return n, errors.Join(errs...)
+}
+
+// MachineRunning reports whether an agent's machine has a cgroup with
+// processes in it, and whether it is frozen or being frozen: its
+// cgroup.freeze, what was asked, not cgroup.events' "frozen 1", what the
+// kernel has done. Under memory pressure a task stuck in reclaim takes
+// seconds to stop, and on 2026-10-23 the daemon, reading "frozen 0" for a
+// machine it had just frozen, froze it again every 2 seconds.
+func MachineRunning(instance string) (running, frozen bool) {
+	return machineRunning(cgroupRoot, instance)
+}
+
+func machineRunning(root, instance string) (running, frozen bool) {
+	dir := agentCgroup(root, instance)
+	b, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+	if err != nil {
+		return false, false
+	}
+	running = strings.Contains(string(b), "populated 1")
+	if f, err := os.ReadFile(filepath.Join(dir, "cgroup.freeze")); err == nil {
+		return running, strings.TrimSpace(string(f)) == "1"
+	}
+	return running, strings.Contains(string(b), "frozen 1")
 }

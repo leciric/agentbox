@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
 )
@@ -24,9 +26,13 @@ import (
 
 const defaultPreviewAddr = "127.0.0.1:7777"
 
+// previewTarget is where an agent's servers are: an address, for a machine on
+// this one's Incus, or, for a pool's machine, which has none here, its name,
+// reached through its runner (agentrt.Ports).
 type previewTarget struct {
-	ip string
-	at time.Time
+	ip       string
+	instance string
+	at       time.Time
 }
 
 func (s *Server) servePreview(ctx context.Context) {
@@ -60,13 +66,23 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	route := r.Header.Get(api.PreviewHeader)
 	// A connector's sign-in comes back to the proxy's own address rather
 	// than an agent's (connectors/flow.go).
-	if r.URL.Path == connectors.CallbackPath && (net.ParseIP(host) != nil || strings.EqualFold(host, "localhost")) {
+	if route == "" && r.URL.Path == connectors.CallbackPath && (net.ParseIP(host) != nil || strings.EqualFold(host, "localhost")) {
 		s.connectors.ServeCallback(w, r)
 		return
 	}
 	name, ok := strings.CutSuffix(strings.ToLower(host), ".localhost")
+	if route != "" {
+		// Only with a loopback Host, as the forwards send it: a page that
+		// rebinds its own name to 127.0.0.1 could set the header too.
+		if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			http.Error(w, "AgentBox preview: "+api.PreviewHeader+" needs a localhost Host", http.StatusForbidden)
+			return
+		}
+		name, ok = strings.ToLower(route), true
+	}
 	labels := strings.Split(name, ".")
 	if !ok || len(labels) != 3 {
 		http.Error(w, "AgentBox preview: open http://<port>.<agent>.<project>.localhost with this port", http.StatusNotFound)
@@ -78,17 +94,27 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project, agentName := labels[2], labels[1]
-	ip, err := s.previewIP(r.Context(), project, agentName)
+	to, err := s.previewTarget(r.Context(), project, agentName)
 	if err != nil {
 		http.Error(w, "AgentBox preview: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(ip, strconv.Itoa(port))}
+	s.touchIdle(project + "/" + agentName)
+	// A pool's machine has no address to dial: the proxy's transport asks its
+	// runner to dial the port on the pod's own loopback address instead, so
+	// the URL's host only has to be one the transport keeps connections by.
+	host, transport := to.ip, http.RoundTripper(nil)
+	if to.instance != "" {
+		host, transport = "localhost", s.previewPool(to.instance)
+	}
+	target := &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
 	proxy := &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			// Dev servers often check the Host header, and usually accept *.localhost.
 			pr.Out.Host = pr.In.Host
+			pr.Out.Header.Del(api.PreviewHeader)
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
@@ -98,31 +124,69 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
-// previewIP returns an agent's IP address, cached for a few seconds so that a
-// page's many requests don't each list the instances.
-func (s *Server) previewIP(ctx context.Context, project, name string) (string, error) {
+// previewTarget returns where an agent's servers are, cached for a few seconds
+// so that a page's many requests don't each list the instances.
+func (s *Server) previewTarget(ctx context.Context, project, name string) (previewTarget, error) {
 	key := project + "/" + name
 	s.mu.Lock()
 	cached, ok := s.previewIPs[key]
 	s.mu.Unlock()
 	if ok && time.Since(cached.at) < 5*time.Second {
-		return cached.ip, nil
+		return cached, nil
 	}
 	a, err := s.store.Agent(ctx, project, name)
 	if err != nil {
-		return "", fmt.Errorf("there's no agent %s", key)
+		return previewTarget{}, fmt.Errorf("there's no agent %s", key)
 	}
 	info, err := s.describe(ctx, a)
 	if err != nil {
-		return "", err
+		return previewTarget{}, err
 	}
-	if info.IP == "" {
-		return "", fmt.Errorf("%s is %s", key, info.State)
+	to := previewTarget{ip: info.IP, at: time.Now()}
+	if _, onPool := agent.PoolOf(a); onPool {
+		// A pool's machine has no address: it is there while it runs.
+		if info.State != "running" {
+			return previewTarget{}, fmt.Errorf("%s is %s", key, info.State)
+		}
+		to.instance = a.Instance
+	} else if info.IP == "" {
+		return previewTarget{}, fmt.Errorf("%s is %s", key, info.State)
 	}
 	s.mu.Lock()
-	s.previewIPs[key] = previewTarget{ip: info.IP, at: time.Now()}
+	s.previewIPs[key] = to
 	s.mu.Unlock()
-	return info.IP, nil
+	return to, nil
+}
+
+// previewPool is the transport the preview proxy reaches the pool machine
+// instance with: each connection is one its runner dials, to the port the
+// request is for. A page's requests share them, as they would an address's.
+func (s *Server) previewPool(instance string) *http.Transport {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t := s.previewPools[instance]; t != nil {
+		return t
+	}
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			_, p, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			port, err := strconv.Atoi(p)
+			if err != nil {
+				return nil, err
+			}
+			ports, ok := agentrt.PortsOf(s.runtime(), instance)
+			if !ok {
+				return nil, fmt.Errorf("%s's machine can't be dialed", instance)
+			}
+			return ports.DialPort(ctx, instance, port)
+		},
+		IdleConnTimeout: 30 * time.Second,
+	}
+	s.previewPools[instance] = t
+	return t
 }
 
 func (s *Server) previewInfo(w http.ResponseWriter, _ *http.Request) error {

@@ -25,6 +25,7 @@ import (
 	"agentbox/internal/image"
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
+	"agentbox/internal/sshconfig"
 )
 
 var version = "dev"
@@ -53,13 +54,28 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 		}
 		return api.HubClient{URL: h.URL, Token: h.Token}.Environment(e.ID), nil
 	}
+	// An agent has no daemon of its own, and one started here would be
+	// empty: every project and agent "not found". Only a nesting agent, which
+	// has its own Incus, runs one for real.
+	// The marker or the agent's socket, not insideAgent's hostname fallback,
+	// which any host named ab-… would match.
+	inAgent := onAgentMachine()
 	c := api.NewClient(a.paths.Socket())
 	autostart := os.Getenv("AGENTBOX_NO_AUTOSTART") == ""
 	if info, err := c.Version(cmd.Context()); err == nil {
+		// One that runs Incus is a nesting agent's; one that doesn't is used
+		// only when this process reaches Incus, which restartIfStale then
+		// restarts it to see (or one too old to say).
+		if inAgent && (info.Incus == nil || !*info.Incus) && !(incus.Client{}).Reachable() {
+			return nil, errInAgent()
+		}
 		if autostart {
 			a.restartIfStale(cmd, c, info)
 		}
 		return c, nil
+	}
+	if inAgent && !(incus.Client{}).Reachable() {
+		return nil, errInAgent()
 	}
 	if !autostart {
 		return nil, fmt.Errorf("the AgentBox daemon isn't running on %s: start it with agentbox daemon", c.Socket())
@@ -75,6 +91,17 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// errInAgent is a host command run inside an agent that isn't nesting.
+func errInAgent() error {
+	msg := "this runs inside an agent, where commands about the host's projects and agents " +
+		"(chat, exec, list, …) don't work. To reach the project's chat: agentbox ask for a decision, or end " +
+		"your turn saying what it should do, since it reads your last message when you finish"
+	if _, err := exec.LookPath((incus.Client{}).Path()); err == nil {
+		msg += ". In a nesting agent, run sudo agentbox host setup first: this user can't open Incus's socket yet"
+	}
+	return errors.New(msg)
 }
 
 // neededGroups are the groups that give AgentBox access to Incus and KVM.
@@ -269,10 +296,14 @@ func NewRootCmd() *cobra.Command {
 		newRemoveCmd(a),
 		newBriefCmd(a),
 		newNotesCmd(a),
+		newInstructionsCmd(a),
+		newExportCmd(a),
+		newImportCmd(a),
 		newScheduleCmd(a),
 		newAuthCmd(a),
 		newClaudeAccountCmd(a),
 		newGitHubAccountCmd(a),
+		newGitHubCmd(a),
 		newSecretsCmd(a),
 		newSkillsCmd(a),
 		newBrowserCookiesCmd(a),
@@ -284,6 +315,7 @@ func NewRootCmd() *cobra.Command {
 		newListCmd(a),
 		newPastCmd(a),
 		newTitleCmd(a),
+		newGoalCmd(a),
 		newChatCmd(a),
 		newFleetCmd(a),
 		newRetireCmd(a),
@@ -292,8 +324,12 @@ func NewRootCmd() *cobra.Command {
 		newMemoryCmd(a),
 		newAskCmd(a),
 		newHeavyCmd(a),
+		newRunCmd(a),
 		newTraceCmd(a),
+		newDebugCmd(a),
+		newDoctorCmd(a),
 		newHeavyHookCmd(),
+		newHeavyShimCmd(),
 		newHeavyJoinCmd(),
 		newQuestionsCmd(a),
 		newAnswerCmd(a),
@@ -313,6 +349,8 @@ func NewRootCmd() *cobra.Command {
 		newInterfaceCmd(a),
 		newShellCmd(a),
 		newExecCmd(a),
+		newSSHProxyCmd(a),
+		sshconfig.Command(),
 		newActionCmd(a, "start", "Start a stopped agent and its tmux session", "Started"),
 		newActionCmd(a, "stop", "Stop an agent (its worktree and branch stay)", "Stopped"),
 		newActionCmd(a, "pause", "Freeze an agent: its processes keep their memory but use no CPU", "Paused"),
@@ -324,9 +362,14 @@ func NewRootCmd() *cobra.Command {
 		newCheckpointsCmd(a),
 		newRollbackCmd(a),
 		newTopCmd(a),
+		newPsCmd(a),
+		newKillCmd(a),
 		newTokensCmd(a),
+		newTimingCmd(a),
 		newDestroyCmd(a),
 		newDiffCmd(a),
+		newMergeCmd(a),
+		newShareCmd(a),
 		newPathCmd(a),
 		newJobsCmd(a),
 		newEventsCmd(a),
@@ -336,15 +379,19 @@ func NewRootCmd() *cobra.Command {
 		newMediaCmd(a),
 		newMachinesCmd(a),
 		newAndroidCmd(a),
+		newIOSCmd(a),
 		newWhoamiCmd(),
 		newVersionCmd(a),
 		newReportCmd(a),
 		newRemoteCmd(a),
+		newPoolCmd(a),
+		newRunnerCmd(),
 		newPhoneCmd(a),
 		newLoginCmd(a),
 		newLogoutCmd(a),
 		newEnvCmd(a),
 		newWSLBridgeCmd(a),
+		newSetupFunnelCmd(a),
 	)
 	return root
 }

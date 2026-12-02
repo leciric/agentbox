@@ -100,6 +100,57 @@ type prefixWriter struct {
 	w      io.Writer
 	mu     sync.Mutex
 	buf    []byte
+	// noisy is each repeatedLine's count since it was last written, and when
+	// that was; now is time.Now, or a test's.
+	noisy map[string]*noisyLine
+	now   func() time.Time
+}
+
+// repeatedLines are what Cloud Hypervisor says again and again with nothing
+// new in it, by what the line contains. "vsock: error reading from backing
+// stream … ConnectionReset" is a connection to the VM's vsock that the host's
+// end closed with something from the guest still unread: the supervisor's
+// own requests to the daemon did, one every 2 s (daemonJSON, hostload.HTTPPut,
+// which now read their answers to the end), and it filled vm.log with 363,000
+// such lines, 106 MB, in a week. Anything else that closes early (an ssh
+// session ending, a forward's client going) says it too, and none of it is
+// news: the first is written, then one line every noisyEvery saying how many.
+var repeatedLines = []string{"error reading from backing stream"}
+
+// noisyEvery is how often a repeated line is written again, with its count.
+const noisyEvery = 10 * time.Minute
+
+type noisyLine struct {
+	at    time.Time
+	since int
+}
+
+// line writes one line of the child's, unless it repeats (repeatedLines).
+func (p *prefixWriter) line(line []byte) {
+	for _, mark := range repeatedLines {
+		if !bytes.Contains(line, []byte(mark)) {
+			continue
+		}
+		now := time.Now()
+		if p.now != nil {
+			now = p.now()
+		}
+		if p.noisy == nil {
+			p.noisy = map[string]*noisyLine{}
+		}
+		n := p.noisy[mark]
+		if n == nil {
+			p.noisy[mark] = &noisyLine{at: now}
+			break // the first: as it is
+		}
+		if n.since++; now.Sub(n.at) < noisyEvery {
+			return
+		}
+		_, _ = fmt.Fprintf(p.w, "%s%s (%d like it in the last %s)\n", p.prefix, line, n.since, now.Sub(n.at).Round(time.Second))
+		n.at, n.since = now, 0
+		return
+	}
+	_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, line)
 }
 
 func (p *prefixWriter) Write(b []byte) (int, error) {
@@ -111,11 +162,11 @@ func (p *prefixWriter) Write(b []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf[:i])
+		p.line(p.buf[:i])
 		p.buf = p.buf[i+1:]
 	}
 	if len(p.buf) > 64<<10 {
-		_, _ = fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.buf)
+		p.line(p.buf)
 		p.buf = nil
 	}
 	return len(b), nil
@@ -216,6 +267,9 @@ type Room struct {
 // hostCPUs is the host's cores.
 var hostCPUs = runtime.NumCPU
 
+// hostTotal is the host's memory, for what it keeps for itself (MaxCap).
+var hostTotal = hostMemory
+
 // roomFor is the Room for c on a host with cpus cores and memory bytes.
 func roomFor(c Config, cpus int, memory int64) Room {
 	return Room{CPUs: max(cpus, c.CPUs, 1), Memory: max(memory, c.MemoryCap)}
@@ -226,6 +280,9 @@ func roomFor(c Config, cpus int, memory int64) Room {
 func regionSize(c Config, room Room) int64 {
 	return max((room.Memory-c.MemoryMin)/memHotplugAlign*memHotplugAlign, 0)
 }
+
+// diskDirectIO is directIO, which tests replace.
+var diskDirectIO = directIO
 
 // chArgs is Cloud Hypervisor's command line for the VM; gpu adds the GPU
 // device crosvm serves on Layout.GPUSocket.
@@ -256,9 +313,19 @@ func chArgs(c Config, l Layout, room Room, gpu bool) []string {
 		args = append(args, "--rate-limit-group", fmt.Sprintf("id=disks,bw_size=%d,bw_refill_time=1000", c.IOLimit))
 		limit = ",rate_limit_group=disks"
 	}
+	// direct=on opens a disk with O_DIRECT, so the host doesn't cache what
+	// the guest already caches of it: without it every block the VM reads or
+	// writes stays in the host's page cache too, the same data twice. Only
+	// where the guest's sectors stay 512 bytes (directIO).
+	direct := func(path string) string {
+		if diskDirectIO(path) {
+			return ",direct=on"
+		}
+		return ""
+	}
 	disks := []string{
-		"path=" + l.RootDisk() + ",image_type=raw" + limit,
-		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool" + limit,
+		"path=" + l.RootDisk() + ",image_type=raw" + direct(l.RootDisk()) + limit,
+		"path=" + l.PoolDisk() + ",image_type=raw,serial=agentbox-pool" + direct(l.PoolDisk()) + limit,
 	}
 	if _, err := os.Stat(l.Seed()); err == nil {
 		// sparse=off: Cloud Hypervisor probes discard with fallocate, which a

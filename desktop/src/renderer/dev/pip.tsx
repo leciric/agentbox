@@ -1,5 +1,5 @@
 // The lead's picture-in-picture desktops (components/pip) in the dev preview,
-// with &pip=1 on ?app=project&v2=1: four agents at work, whose desktops are
+// with &pip=1 on ?app=project: four agents at work, whose desktops are
 // drawn (pipDesktops.tsx) where the app would stream them, three waiting for
 // review, today's screenshots and recordings, and a lead that reports on
 // them. "Finish agent-26" has one finish while you watch.
@@ -50,6 +50,8 @@ const agent = (name: string, title: string, ai: string, chat: string, createdMin
     codexAccount: '',
     openCodeAccounts: {},
     cursorAccount: '',
+    geminiAccount: '',
+    copilotAccount: '',
     interface: ai,
     state: 'running',
     ip: '',
@@ -133,6 +135,22 @@ const said: Said[] = [
 ];
 const done: Said = { who: 'lead', minutesAgo: 0, finished: 'agent-26', text: 'agent-26 fixed the flaky reconnect test: it reconnected before the old socket had closed. 50 of 50 runs pass under `-race` now.' };
 
+// agent-12's finishes and their reviews, newest first (lib/review's
+// latestReview): its first finish was sent back over one problem, and the
+// second passed, which its card says.
+const reviewEvents = (): T.AgentEvent[] => {
+  const ref = `${PROJECT}/agent-12`;
+  const at = (m: number) => ago(m * min);
+  const base = { project: PROJECT, agent: 'agent-12', ref, title: 'Add a "New project" button to the Sidebar' };
+  const problem = 'At 480px the New project button pushes the sidebar wider than the window (sidebar-with-new-project): give its label min-w-0 and truncate it.';
+  return [
+    { ...base, id: 'pip-rv2', kind: 'reviewed', at: at(2.6), review: { verdict: 'pass', round: 2, finish: 'pip-f2', earlier: [problem], model: 'claude-sonnet-4-5', images: 7 } },
+    { ...base, id: 'pip-f2', kind: 'finished', outcome: 'done', at: at(4) },
+    { ...base, id: 'pip-rv1', kind: 'reviewed', at: at(12), review: { verdict: 'problems', round: 1, finish: 'pip-f1', problems: [problem], sentBack: true, model: 'claude-sonnet-4-5', images: 6 } },
+    { ...base, id: 'pip-f1', kind: 'finished', outcome: 'done', at: at(14) },
+  ];
+};
+
 let thread: T.ChatThread;
 function chatItems(lines: Said[]): T.ChatItem[] {
   let turn = '';
@@ -169,7 +187,7 @@ export function sayInPip(item: T.ChatItem): T.ChatThread {
 const load: Record<string, [number, number]> = { 'agent-24': [38, 1.4], 'agent-25': [72, 2.1], 'agent-26': [140, 3.6], 'agent-27': [9, 0.8], 'agent-28': [55, 1.9], 'agent-12': [3, 0.6], 'agent-41': [1, 0.4] };
 const GiB = 1024 ** 3;
 const cpuUsage = (): T.CPUUsage => ({ hostCPU: 0, hostCores: 8, otherCPU: 0, agents: Object.entries(load).map(([name, [cpu]]) => ({ ref: `${PROJECT}/${name}`, state: 'running', cpu })) });
-const memoryUsage = (): T.MemoryUsage => ({ hostTotal: 32 * GiB, agentsUsed: 0, otherUsed: 0, swapTotal: 0, swapUsed: 0, agentsSwap: 0, agents: Object.entries(load).map(([name, [, gib]]) => ({ ref: `${PROJECT}/${name}`, state: 'running', memory: gib * GiB, swap: 0 })) });
+const memoryUsage = (): T.MemoryUsage => ({ hostTotal: 32 * GiB, agentsUsed: 0, otherUsed: 0, used: 0, fileCache: 0, leads: 0, agentbox: 0, kernel: 0, swapTotal: 0, swapUsed: 0, agentsSwap: 0, agents: Object.entries(load).map(([name, [, gib]]) => ({ ref: `${PROJECT}/${name}`, state: 'running', memory: gib * GiB, swap: 0 })) });
 
 // The end of each agent's terminal, for the rows without a desktop: agent-28
 // watches a CI run that moves on a step every two seconds, the finished ones
@@ -250,6 +268,7 @@ export function seedPip(queryClient: QueryClient): void {
     const agentThread = chat && pipThread(decodeURIComponent(chat[1]));
     if (agentThread) return json(agentThread);
     if (path === `/v1/projects/${PROJECT}/desktops`) return json(desktops());
+    if (path === `/v1/projects/${PROJECT}/agent-events`) return json(reviewEvents());
     if (/^\/v1\/projects\/[^/]+\/chat(\?|$)/.test(path) && path.startsWith(`/v1/projects/${PROJECT}/`)) return json(thread);
     if (path.startsWith('/v1/archived-agents')) return json([]);
     // What each agent's machine uses, for the panel's list.
@@ -268,6 +287,7 @@ export function seedPip(queryClient: QueryClient): void {
   queryClient.setQueryData(chatKey(`${PROJECT}/lead`), thread);
   queryClient.setQueryData(['media', `${PROJECT}/agent-26`], []);
   queryClient.setQueryData(['questions', PROJECT], []);
+  queryClient.setQueryData(['agentEvents', PROJECT], reviewEvents());
 }
 
 // PipFinish lands agent-26 as the preview runs: it stops using its desktop,
@@ -304,7 +324,7 @@ export function PipFinish() {
     using.add('agent-28');
     void queryClient.invalidateQueries({ queryKey: ['desktops'] });
   };
-  const button = 'rounded-lg border border-line-strong bg-overlay px-3 py-1.5 text-[12px] text-secondary shadow-md hover:text-title';
+  const button = 'rounded-lg border border-line-strong bg-overlay px-3 py-1.5 text-caption text-secondary shadow-pop hover:text-title';
   return (
     <div className="fixed bottom-3 left-[300px] z-40 flex gap-2">
       <button type="button" onClick={open} data-pip-use className={button}>

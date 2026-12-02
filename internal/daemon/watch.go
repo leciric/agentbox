@@ -15,10 +15,19 @@ import (
 )
 
 // watch publishes agent state changes and resource samples, but only while
-// someone is subscribed to the event stream.
+// someone is subscribed to the event stream: the app always is.
+//
+// Each tick is one listing of Incus's instances, which the usage is measured
+// against the last tick's and the agents' states are read from. It used to be
+// four a tick: one for the states, two a second apart for the usage, and one
+// more for the agents' CPU shares, whether anything had changed or not. With the
+// app open that was two full listings a second, every instance's state
+// gathered by Incus and decoded here, for the daemon's whole life: most of
+// its CPU when nothing else happens.
 func (s *Server) watch(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	var last *agent.UsageSample
 	for {
 		select {
 		case <-ctx.Done():
@@ -26,19 +35,31 @@ func (s *Server) watch(ctx context.Context) {
 		case <-ticker.C:
 		}
 		if s.events.subscribers() == 0 {
+			last = nil // a rate over the time nobody watched isn't worth showing
 			continue
 		}
-		s.refreshAgents(ctx)
-		if host, usage, err := s.manager(nil).Usage(ctx, time.Second); err == nil {
-			s.events.publish(api.EventUsage, toAPIUsage(host, usage))
-		}
+		last = s.watchOnce(ctx, last)
 	}
+}
+
+// watchOnce is one of watch's ticks, measured from last (nil: over a second),
+// and returns what the next one measures from.
+func (s *Server) watchOnce(ctx context.Context, last *agent.UsageSample) *agent.UsageSample {
+	m := s.manager(nil)
+	host, usage, now, err := m.UsageSince(ctx, last)
+	if err != nil {
+		s.refreshAgents(ctx)
+		return nil
+	}
+	if statuses, err := m.ListFrom(ctx, now.Instances); err == nil {
+		s.publishAgentChanges(statuses)
+	}
+	s.events.publish(api.EventUsage, toAPIUsage(host, usage))
+	return now
 }
 
 // refreshAgents publishes an event for every agent whose state changed.
 func (s *Server) refreshAgents(ctx context.Context) {
-	// Whatever changed changes how many agents share the VM's cores.
-	s.kickCPU()
 	if s.events.subscribers() == 0 {
 		return
 	}
@@ -49,21 +70,59 @@ func (s *Server) refreshAgents(ctx context.Context) {
 	s.publishAgentChanges(statuses)
 }
 
+// refreshAgentsBehind is refreshAgents for a request the user is waiting
+// on: listing every machine again is Incus's slowest answer, and the reply
+// doesn't need it, as the app hears what changed as events. Several asked
+// for at once make one more listing, not one each.
+func (s *Server) refreshAgentsBehind() {
+	s.refreshAgain.Store(true)
+	if !s.refreshing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		for {
+			for s.refreshAgain.Swap(false) {
+				s.refreshAgents(s.background())
+			}
+			s.refreshing.Store(false)
+			// One asked for as this one finished would be lost: it runs now.
+			if !s.refreshAgain.Load() || !s.refreshing.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	}()
+}
+
 // agentRemoved tells the app an agent is gone from the live ones — it is a
 // past agent now — without waiting for the next look at every agent.
 func (s *Server) agentRemoved(ref string) {
+	s.forgetActivity(ref)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.lastStates, ref)
 	s.events.publish(api.EventAgent, api.AgentChange{Ref: ref, Removed: true})
 }
 
+// forgetActivity drops what was kept of a removed agent's last activity,
+// which nothing reads once it's gone and nothing else ever let go of.
+func (s *Server) forgetActivity(ref string) {
+	s.terminalMu.Lock()
+	delete(s.terminalActivity, ref)
+	s.terminalMu.Unlock()
+	if s.idle != nil {
+		s.idle.mu.Lock()
+		delete(s.idle.touched, ref)
+		s.idle.mu.Unlock()
+	}
+}
+
+// publishAgentChanges publishes an event for every agent whose state changed.
 func (s *Server) publishAgentChanges(statuses []agent.Status) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	seen := map[string]bool{}
 	for _, st := range statuses {
-		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref())}
+		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue)}
 		seen[change.Ref] = true
 		if !sameChange(s.lastStates[change.Ref], change) {
 			s.lastStates[change.Ref] = change
@@ -150,9 +209,11 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 // sameChange reports whether two changes say the same.
 func sameChange(a, b api.AgentChange) bool {
 	am, bm := a.Memory, b.Memory
+	aq, bq := a.PoolQueue, b.PoolQueue
 	a.Memory, b.Memory = nil, nil
-	if a != b || (am == nil) != (bm == nil) {
+	a.PoolQueue, b.PoolQueue = nil, nil
+	if a != b || (am == nil) != (bm == nil) || (aq == nil) != (bq == nil) {
 		return false
 	}
-	return am == nil || *am == *bm
+	return (am == nil || *am == *bm) && (aq == nil || *aq == *bq)
 }

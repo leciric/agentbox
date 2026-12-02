@@ -34,8 +34,8 @@ import (
 //   - keepGroup settles it on one: the others are retired (stopped, their
 //     branches and worktrees kept) and the kept one is told to open its pull
 //     request, after which it goes to review like any agent.
-//   - judgeGroup asks the lead to compare them and recommend one with
-//     recommend_agent; the user still decides.
+//   - judgeGroup asks the lead to compare them and recommend one
+//     (compare_group's recommend); the user still decides.
 
 // groupLetters label a group's agents in the order it asked for them.
 const groupLetters = "ABCDEF"
@@ -89,6 +89,13 @@ func (s *Server) leadFanOut(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	req.Project = r.PathValue("project")
+	req.LeadSession = sessionFrom(r)
+	// A paired AgentBox that wrote last in this session chose its own
+	// computer for the agents it makes, and a group is those agents too
+	// (sharemachines.go).
+	if peer := s.runsOnPeer(req.Project, req.LeadSession); peer != "" {
+		return s.leadFanOutOnPeer(w, r, peer, req)
+	}
 	out, err := s.fanOut(r.Context(), req, true)
 	if err != nil {
 		return err
@@ -119,13 +126,31 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 	}
 	reqs := make([]api.CreateAgentRequest, len(req.Variants))
 	members := make([]state.GroupMember, len(req.Variants))
+	// The slots a peer's members hold (checkCreate) are their jobs' once
+	// they start; until then, a group that goes no further gives them back.
+	launched := make([]bool, len(req.Variants))
+	defer func() {
+		for i, one := range reqs {
+			if !launched[i] {
+				s.releaseShareSlot(one.ShareHold)
+			}
+		}
+	}()
 	for i, v := range req.Variants {
 		label := groupLabel(i + 1)
 		one := api.CreateAgentRequest{
 			Project: req.Project, Title: req.Title + " · " + label, Branch: groupBranch(base, i+1), From: req.From,
 			Task: groupTask(req.Task, label, len(req.Variants)),
 			AI:   v.AI, Model: v.Model, Effort: v.Effort, ContextWindow: v.ContextWindow,
-			ClaudeAccount: v.ClaudeAccount, CodexAccount: v.CodexAccount, OpenCodeAccounts: v.OpenCodeAccounts, CursorAccount: v.CursorAccount,
+			ClaudeAccount: v.ClaudeAccount, CodexAccount: v.CodexAccount, OpenCodeAccounts: v.OpenCodeAccounts, CursorAccount: v.CursorAccount, GeminiAccount: v.GeminiAccount, CopilotAccount: v.CopilotAccount,
+			LeadSession: req.LeadSession,
+			OriginID:    req.OriginID, OriginName: req.OriginName, OriginProject: req.OriginProject,
+		}
+		if req.OriginID != "" {
+			// What the other AgentBox's lead says of connectors names its
+			// own, which aren't here (shareGuestCreate).
+			none := []string{}
+			one.Connectors = &none
 		}
 		checked, err := s.checkCreate(ctx, one, byLead)
 		if err != nil {
@@ -138,7 +163,20 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 	if err != nil {
 		return api.FanOutResult{}, err
 	}
+	if req.OriginID != "" {
+		s.mu.Lock()
+		if s.groupFor == nil {
+			s.groupFor = map[string]state.PeerAgent{}
+		}
+		s.groupFor[g.ID] = state.PeerAgent{OriginID: req.OriginID, OriginName: req.OriginName, OriginProject: req.OriginProject}
+		s.mu.Unlock()
+	}
 	out := api.FanOutResult{Jobs: []api.Job{}}
+	for i, one := range reqs {
+		if one.ToolNotice != "" {
+			out.Notices = append(out.Notices, "Agent "+groupLabel(i+1)+": "+one.ToolNotice)
+		}
+	}
 	for i, one := range reqs {
 		position := i + 1
 		j, err := s.launchJob("create", one.Project, s.groupCreateJob(g.ID, position, one, byLead))
@@ -146,8 +184,14 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 			_ = s.store.SetGroupMember(ctx, g.ID, position, "", "", err.Error())
 			continue
 		}
+		launched[i] = true
 		_ = s.store.SetGroupMember(ctx, g.ID, position, j.ID, "", "")
 		out.Jobs = append(out.Jobs, j)
+		if one.OriginID != "" {
+			// A clone made for another AgentBox's lead stays while any of
+			// the group's agents is being made in it, and goes if none is.
+			s.trackPeerCreate(j.ID, one.Project)
+		}
 	}
 	s.countFeature(api.FeatureGroupFanOut)
 	if g, err = s.store.GroupByID(ctx, g.ID); err != nil {
@@ -161,13 +205,18 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 	// The project's chat shows the group from the start, as a card, whoever
 	// made it; a group the user made is news to the lead too, so it knows
 	// these agents are being compared rather than each one's to follow up.
-	who := "You ran"
-	if !byLead {
-		who = "The user ran"
+	// A group another AgentBox's lead made here has no chat on this computer
+	// to tell: a notice would open the project's lead, and that lead is not
+	// the one waiting on it.
+	if req.OriginID == "" {
+		who := "You ran"
+		if !byLead {
+			who = "The user ran"
+		}
+		s.tellSessionOf(ctx, g.Project, req.LeadSession, fmt.Sprintf("%s one task on %d agents at once, to compare them and keep one (group %s, %q): %s. "+
+			"They are told not to open pull requests until one is kept; you'll hear when all of them have finished. Task:\n\n%s",
+			who, len(g.Members), g.ID, g.Title, memberList(g), g.Task), chat.NoticeOptions{Group: g.ID})
 	}
-	s.tellLeadOf(ctx, g.Project, fmt.Sprintf("%s one task on %d agents at once, to compare them and keep one (group %s, %q): %s. "+
-		"They are told not to open pull requests until one is kept; you'll hear when all of them have finished. Task:\n\n%s",
-		who, len(g.Members), g.ID, g.Title, memberList(g), g.Task), chat.NoticeOptions{Group: g.ID})
 	return out, nil
 }
 
@@ -282,6 +331,26 @@ func (s *Server) groupMaybeDone(ctx context.Context, g state.Group) {
 	text := fmt.Sprintf("All %d agents of group %s (%q) have finished: %s. The user compares them in the app and keeps one.",
 		len(g.Members), g.ID, g.Title, memberList(g))
 	act := g.ByLead
+	// A group another AgentBox's lead made here: that lead is the one waiting
+	// on it, so it hears as it does of any agent of its, and the chat here is
+	// not told (fanOut). compare_group can't reach a group on another
+	// computer, so the lead reads the agents. With none of them made, each
+	// failing told the lead as it happened (createJob), and there is nothing
+	// to read or compare.
+	if origin, member, ok := s.groupOrigin(ctx, g); ok {
+		if member != "" {
+			s.sendPeerEvent(origin.OriginID, origin.OriginName, peerEvent{
+				Project: origin.OriginProject, Agent: member,
+				Notice: text + " They are compared where they ran, by that computer's user: compare_group can't reach them, so read their work " +
+					"with read_agent. Tell the user they are ready to compare, in a line; don't keep one yourself.",
+				Act: act,
+			})
+		}
+		s.mu.Lock()
+		delete(s.groupFor, g.ID)
+		s.mu.Unlock()
+		return
+	}
 	if g.Judge {
 		_ = s.store.SetGroupJudging(ctx, g.ID, true)
 		text += " " + judgeAsk(g)
@@ -289,10 +358,29 @@ func (s *Server) groupMaybeDone(ctx context.Context, g state.Group) {
 	} else if g.ByLead {
 		text += " Tell the user they are ready to compare, in a line; don't keep one yourself."
 	}
-	s.tellLeadOf(ctx, g.Project, text, chat.NoticeOptions{Act: act, Group: g.ID})
+	s.tellSessionOf(ctx, g.Project, s.groupSession(ctx, g), text, chat.NoticeOptions{Act: act, Group: g.ID})
 	if g.Judge {
 		s.publishGroup(g)
 	}
+}
+
+// groupOrigin is, for a group another AgentBox's lead made on this computer,
+// who that is and one of the agents it made here, "" when none was made; ok is
+// false for any other group. It is found from the agents, which outlast the
+// daemon, else from what fanOut kept of a group none of whose agents was made.
+func (s *Server) groupOrigin(ctx context.Context, g state.Group) (origin state.PeerAgent, member string, ok bool) {
+	for _, m := range g.Members {
+		if m.Agent == "" {
+			continue
+		}
+		if o, err := s.store.PeerAgent(ctx, g.Project, m.Agent); err == nil {
+			return o, m.Agent, true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	origin, ok = s.groupFor[g.ID]
+	return origin, "", ok
 }
 
 func memberList(g state.Group) string {
@@ -314,8 +402,8 @@ func memberList(g state.Group) string {
 // judgeAsk is what asks the lead to judge a group. Where the agents agree is
 // worth saying: the same change made independently is likely right.
 func judgeAsk(g state.Group) string {
-	return fmt.Sprintf("You were asked to judge them: read compare_group %s, look at their diffs (agent_diff) and what they showed, "+
-		"and call recommend_agent with the one you would keep and why, in two or three sentences: what it got right that the others "+
+	return fmt.Sprintf("You were asked to judge them: read compare_group(group %s), look at their diffs (read_agent, show diff) and what they showed, "+
+		"and call compare_group with recommend, the one you would keep, and why, in two or three sentences: what it got right that the others "+
 		"didn't, what they all agree on, and anything the pick still lacks. Then say the same to the user in a line. Don't keep or retire "+
 		"any of them: the user decides.", g.ID)
 }
@@ -390,7 +478,7 @@ func (s *Server) compareGroup(ctx context.Context, g state.Group) (api.Group, er
 			prs = entry.byAgent(heads)
 		}
 	}
-	changes := agentChanges(agents, changesOf)
+	changes := agentChanges(agents, prs, polledChangesOf(statuses))
 	changed := map[string]api.AgentChanges{}
 	for i, a := range agents {
 		changed[a.Name] = changes[i]
@@ -531,7 +619,7 @@ func (s *Server) settleGroup(ctx context.Context, g state.Group, keep string) (s
 	} else {
 		text += "."
 	}
-	s.tellLeadOf(ctx, g.Project, text, chat.NoticeOptions{Group: g.ID})
+	s.tellSessionOf(ctx, g.Project, s.groupSession(ctx, g), text, chat.NoticeOptions{Group: g.ID})
 	s.countFeature(api.FeatureGroupKeep)
 	g, err := s.store.GroupByID(ctx, g.ID)
 	if err != nil {
@@ -551,8 +639,8 @@ func (s *Server) judgeGroup(w http.ResponseWriter, r *http.Request) error {
 	if g.Settled() {
 		return errors.New("this group was already decided")
 	}
-	if _, err := s.manager(nil).Lead(r.Context(), g.Project); err != nil {
-		return fmt.Errorf("this project has no chat to judge with yet: %w", err)
+	if _, err := s.leadOf(r.Context(), g.Project, s.groupSession(r.Context(), g), "Judge "+g.Title, true); err != nil {
+		return fmt.Errorf("this project has no chat to judge with: %w", err)
 	}
 	if err := s.store.SetGroupJudging(r.Context(), g.ID, true); err != nil {
 		return err
@@ -561,7 +649,7 @@ func (s *Server) judgeGroup(w http.ResponseWriter, r *http.Request) error {
 	if info := groupInfo(g); info.Finished < len(g.Members) {
 		text += fmt.Sprintf(" Only %d of %d have finished: judge what is there, and say which are still working.", info.Finished, len(g.Members))
 	}
-	s.tellLeadOf(r.Context(), g.Project, text, chat.NoticeOptions{Act: true, Group: g.ID})
+	s.tellSessionOf(r.Context(), g.Project, s.groupSession(r.Context(), g), text, chat.NoticeOptions{Act: true, Group: g.ID})
 	if g, err = s.store.GroupByID(r.Context(), g.ID); err != nil {
 		return err
 	}

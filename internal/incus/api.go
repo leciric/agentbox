@@ -2,8 +2,11 @@ package incus
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -89,6 +92,38 @@ func (c Client) do(ctx context.Context, args []string, call func(incusclient.Ins
 	return err
 }
 
+// get reads path, under /1.0, from Incus' API into target, through do.
+//
+// It is for listings the daemon takes every few seconds: Instances is about
+// two thirds of everything the daemon allocates. The Go client's own getters
+// decode Incus' whole answer into its api types, then log it with
+// logger.Pretty, which indents all of it into a string whether or not
+// anything logs at debug level. Read raw, the answer decodes once, straight
+// into target, and what target doesn't name (snapshots, backups, counters) is
+// skipped rather than built. The live listing of 26 instances went from
+// 8.5 MB allocated per call to 1.9 MB (BenchmarkInstances).
+func (c Client) get(ctx context.Context, args []string, path string, target any) error {
+	return c.do(ctx, args, func(s incusclient.InstanceServer) error {
+		// RawQuery adds neither /1.0 nor the project, as the getters do.
+		info, err := s.GetConnectionInfo()
+		if err != nil {
+			return err
+		}
+		u, err := url.Parse("/1.0" + path)
+		if err != nil {
+			return err
+		}
+		q := u.Query()
+		q.Set("project", info.Project)
+		u.RawQuery = q.Encode()
+		resp, _, err := s.RawQuery(http.MethodGet, u.String(), nil, "")
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(resp.Metadata, target)
+	})
+}
+
 // fail wraps err the way run does a failed incus command: its own message,
 // after the command it stands for. Context errors stay matchable with
 // errors.Is, as incus' own error stays matchable in run.
@@ -109,7 +144,17 @@ func wait(ctx context.Context, op incusclient.Operation, err error) error {
 	}
 	for {
 		if err := op.WaitContext(ctx); err != nil {
-			return err
+			// Incus's own /wait gives up with ctx's deadline, a moment
+			// before ctx does, and answers that as an error of its own
+			// ("context deadline exceeded", status 200): the error is ctx's,
+			// so callers can tell a deadline from a failure.
+			if !serverWaitTimedOut(err) {
+				return err
+			}
+			if err := ended(ctx); err != nil {
+				return err
+			}
+			continue
 		}
 		if op.Get().StatusCode.IsFinal() {
 			return nil
@@ -118,6 +163,13 @@ func wait(ctx context.Context, op incusclient.Operation, err error) error {
 			return err
 		}
 	}
+}
+
+// serverWaitTimedOut reports whether err is Incus's /wait giving up on its
+// timeout rather than the operation failing.
+func serverWaitTimedOut(err error) bool {
+	var status api.StatusError
+	return errors.As(err, &status) && status.Status() == http.StatusOK && strings.Contains(err.Error(), context.DeadlineExceeded.Error())
 }
 
 // isNotFound reports whether Incus answered 404: an instance, snapshot or
