@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os/exec"
 
 	"github.com/spf13/cobra"
 
@@ -10,6 +11,10 @@ import (
 	"agentbox/internal/incus"
 	"agentbox/internal/sshconfig"
 )
+
+// serverScript is what runs in the machine: sshconfig.ServerScript, a variable
+// so that a test can run something that needs no sshd.
+var serverScript = sshconfig.ServerScript
 
 // newSSHProxyCmd is the ProxyCommand agentbox ssh-config writes for
 // <instance>.agentbox: ssh's stdin and stdout, which the front end forwards
@@ -46,9 +51,22 @@ func newSSHProxyCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// -T: no terminal, whatever stdin is, so the bytes go through as
-			// they are.
-			run := incus.Client{}.Command(cmd.Context(), "exec", "-T", ag.Instance, "--", "sh", "-c", sshconfig.ServerScript, "sh", key, u.Name)
+			var run *exec.Cmd
+			if onPool(ag) {
+				// Its machine is a runner pod, which `incus exec` doesn't
+				// know: the daemon's runtime reaches it through the hub, with
+				// plain pipes, so the bytes go through as they are.
+				script := "sh -c " + shellQuote(serverScript) + " sh " + shellQuote(key) + " " + shellQuote(u.Name)
+				argv, err := c.RootCommand(cmd.Context(), ag.Ref, script)
+				if err != nil {
+					return err
+				}
+				run = exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+			} else {
+				// -T: no terminal, whatever stdin is, so the bytes go through
+				// as they are.
+				run = incus.Client{}.Command(cmd.Context(), "exec", "-T", ag.Instance, "--", "sh", "-c", serverScript, "sh", key, u.Name)
+			}
 			run.Stdin, run.Stdout, run.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 			err = run.Run()
 			if code, ok := incus.ExitCode(err); ok {

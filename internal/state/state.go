@@ -1914,6 +1914,12 @@ var migrations = []string{
 	// Whether the project skips the review of an agent's work before its
 	// lead hears it finished (daemon/finishreview.go): 0, so on by default.
 	`ALTER TABLE projects ADD COLUMN finish_review_off INTEGER NOT NULL DEFAULT 0`,
+	// Where a project's new agents run: "" is this machine, "pool:<name>" a
+	// hub's pool (package pool). And where each agent runs, with the hub's
+	// placement ID while it holds one.
+	`ALTER TABLE projects ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN pool_placement TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2217,6 +2223,9 @@ type Project struct {
 	// screenshots, and sends what it finds back to the agent once before the
 	// lead is told (daemon/finishreview.go).
 	FinishReviewOff bool
+	// Placement is where the project's new agents run: "" for this machine,
+	// or "pool:<name>" (pool.ParsePlacement).
+	Placement string
 }
 
 // A project's PRWatch.
@@ -2459,7 +2468,7 @@ func (s *Store) SetProjectAgentDefaults(ctx context.Context, name string, d Proj
 	return err
 }
 
-const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, claude_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account, full_test_suite, pick_up_issues, pulls_off, agent_tool, agent_effort, agent_context_window, agent_mode, gemini_account, settle_hours, ios_forward_ports, copilot_account, finish_review_off`
+const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, claude_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account, full_test_suite, pick_up_issues, pulls_off, agent_tool, agent_effort, agent_context_window, agent_mode, gemini_account, settle_hours, ios_forward_ports, copilot_account, finish_review_off, placement`
 
 // projectPlacement is where the project sits in the sidebar (D79), read
 // beside the columns above rather than with them: it is written by the
@@ -2547,11 +2556,11 @@ func (s *Store) AddProject(ctx context.Context, p Project) error {
 		p.BranchPrefix = DefaultBranchPrefix
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Name, p.DisplayName, p.Root, p.CreatedAt.Unix(), p.ClaudeAccount, p.Autonomy, p.GitHubAccount, p.MediaRetentionDays,
 		p.FinishNotices, p.AgentModel, p.RolloverThreshold, p.ContextBudget, p.Consolidation, p.ConsolidationModel,
 		strings.Join(p.ClaudeAccounts, ","), p.BranchPrefix, p.Nesting, p.AgentPRs, p.PRWatch, p.BaseSyncOff,
-		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff)
+		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff, p.Placement)
 	return err
 }
 
@@ -2672,7 +2681,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		if err := rows.Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Section, &p.Position); err != nil {
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3292,7 +3301,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Section, &p.Position)
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position)
 	p.ClaudeAccounts = splitAccounts(allowed)
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
 	p.IOSForwardPorts = splitPorts(ports)
@@ -3349,6 +3358,12 @@ type Agent struct {
 	CursorAccount    string
 	GeminiAccount    string
 	CopilotAccount   string
+	// Placement is where the machine runs: "" for this machine, or
+	// "pool:<name>" (pool.ParsePlacement).
+	Placement string
+	// PoolPlacement is the hub's ID of the placement this agent holds on its
+	// pool, while it holds one (SetAgentPoolPlacement).
+	PoolPlacement string
 	// Interface is how you work with the agent's AI tool: in the app's chat
 	// (InterfaceChat), or on its own command line in the terminal (InterfaceCLI).
 	Interface string
@@ -3435,7 +3450,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -3461,9 +3476,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -3484,6 +3499,45 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 func (s *Store) SetAgentStatus(ctx context.Context, project, name, status string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE agents SET status = ? WHERE project = ? AND name = ?`, status, project, name)
 	return err
+}
+
+// SetAgentPoolPlacement records the hub's ID of the placement an agent holds
+// on its pool; "" when it holds none.
+func (s *Store) SetAgentPoolPlacement(ctx context.Context, project, name, placementID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET pool_placement = ? WHERE project = ? AND name = ?`, placementID, project, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetAgentWorktree records where an agent's worktree is in its machine: for
+// an agent on a pool, where its runner cloned the repository.
+func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET worktree = ? WHERE project = ? AND name = ?`, worktree, project, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectPlacement sets where a project's new agents run: "" for this
+// machine, or "pool:<name>". The caller has checked it.
+func (s *Store) SetProjectPlacement(ctx context.Context, name, placement string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
 }
 
 func (s *Store) SetAgentTitle(ctx context.Context, project, name, title string) error {
@@ -3724,7 +3778,7 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		var opencode string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)

@@ -1,0 +1,187 @@
+package hubapi
+
+import "time"
+
+// A pool is machines a hub hands out to agents: runner pods in a Kubernetes
+// cluster, which a KEDA ScaledJob starts while placements are pending. The hub
+// brokers everything and never calls the Kubernetes API itself.
+//
+//  1. A daemon with a pool token (PoolTokenPrefix) asks for a machine: POST a
+//     PoolPlacementRequest to PathPoolPlacements. The placement is queued, and
+//     PathPoolPending counts it, which KEDA's metrics-api scaler reads and
+//     starts a runner pod for.
+//  2. The runner claims it: POST a PoolClaimRequest to PathPoolClaim with the
+//     pool's runner secret (RunnerSecretPrefix), which every runner pod of the
+//     pool has. The claim answers the placement once, with a runner token
+//     (RunnerTokenPrefix) that is good for that one placement only.
+//  3. The runner dials PathPoolRunnerConnect with the runner token and serves
+//     its own API (internal/runnerapi) on the tunnel, framed as the
+//     environment's tunnel is (TunnelConfig): the runner is the yamux server,
+//     the hub the client, and every request the hub passes through is plain
+//     HTTP/1.1 on a stream of its own.
+//  4. The daemon polls the placement (GET PathPoolPlacements/<id>) until it is
+//     PoolConnected, then reaches the runner through the hub at
+//     PoolRunnerAPI(id), with its pool token. Credentials and secrets go to
+//     the runner that way, straight into its memory: the hub passes them
+//     through and keeps none.
+//  5. The daemon ends the placement with DELETE PathPoolPlacements/<id>: a
+//     queued one leaves the queue, and a claimed one is released, which closes
+//     the runner's tunnel and answers its next dial 410 Gone. The runner then
+//     pushes its work and exits, and its pod with it.
+
+// Pool tokens: who may place agents, and who may claim placements.
+const (
+	// PoolTokenPrefix marks a pool token, which a hub's admin generates for a
+	// user: the user gives AgentBox the hub's URL and this token
+	// (agentbox pool connect), and its daemon places agents on the pool with
+	// it, as "Authorization: Bearer <token>". A user sees and ends only the
+	// placements their own tokens made.
+	PoolTokenPrefix = "abx_k_"
+	// RunnerSecretPrefix marks a pool's runner secret: what every runner pod
+	// of the pool claims placements with, from a Kubernetes Secret the hub's
+	// admin creates. It claims and reads PathPoolPending, and does nothing
+	// else: it opens no tunnel.
+	RunnerSecretPrefix = "abx_q_"
+	// RunnerTokenPrefix marks a runner token: the one-time token a claim
+	// answers, which opens that runner's tunnel for that one placement. It
+	// is shown once, in the PoolClaim, and ends with the placement.
+	RunnerTokenPrefix = "abx_r_"
+)
+
+// A hub's pool endpoints.
+const (
+	// PathPoolPlacements is where a daemon asks for a machine: POST a
+	// PoolPlacementRequest, with its pool token, and get the PoolPlacement
+	// (201 Created; 200 OK with the placement the same IdempotencyKey made
+	// before). GET PathPoolPlacements/<id> is its PoolPlacement now, and
+	// DELETE PathPoolPlacements/<id> cancels or releases it, answering the
+	// PoolPlacement it ended as. Another token's placement is 404 Not Found.
+	PathPoolPlacements = "/v1/pool/placements"
+	// PathPoolClaim is where a runner claims the oldest queued placement:
+	// POST a PoolClaimRequest with the pool's runner secret, and get a
+	// PoolClaim, or 204 No Content when nothing was queued within its Wait.
+	PathPoolClaim = "/v1/pool/claim"
+	// PathPoolRunnerConnect is the WebSocket a runner dials to open its
+	// tunnel, with its runner token. A placement that has ended answers 410
+	// Gone, which tells the runner to push its work and exit; a token the
+	// hub doesn't know answers 401.
+	PathPoolRunnerConnect = "/v1/pool/runner/connect"
+	// PathPoolPending answers PoolPending: how many placements wait for a
+	// runner, for KEDA's metrics-api scaler (valueLocation "pending"), which
+	// sends the pool's runner secret as its bearer token.
+	PathPoolPending = "/v1/pool/pending"
+)
+
+// PoolRunnerAPI is the prefix under which a hub passes a daemon's requests
+// through to the runner of one of its placements, with the daemon's pool
+// token: below it, the daemon speaks the runner's own API (internal/runnerapi)
+// exactly as it would on the tunnel. Until the placement is PoolConnected it
+// answers 503 Service Unavailable.
+//
+// The id is the placement's, and must already be escaped for a path.
+func PoolRunnerAPI(id string) string {
+	return PathPoolPlacements + "/" + id + "/runner"
+}
+
+// PoolWaitingAfter is how long a placement waits in the queue before its
+// status says so (PoolPlacement.Waiting): long enough for KEDA to start a pod
+// on a node that is up, so what it says is that the cluster has no room for
+// one and is adding a node, or can't.
+const PoolWaitingAfter = 2 * time.Minute
+
+// PoolIdempotencyHeader carries a placement request's idempotency key too, for
+// a client that prefers the header to the field. Both, when sent, must agree.
+const PoolIdempotencyHeader = "Idempotency-Key"
+
+// PoolPlacementRequest asks a pool for a machine for one agent.
+type PoolPlacementRequest struct {
+	// IdempotencyKey makes asking again safe: a second request with the same
+	// key, from the same pool token, answers the placement the first made,
+	// whatever state it is in, instead of queuing another. A daemon sends
+	// one per start of an agent's machine, so a retry after a timeout doesn't
+	// start a second pod.
+	IdempotencyKey string `json:"idempotencyKey"`
+	// Label says what the placement is for, like "agentbox/agent-12": the hub
+	// shows it to its admin, beside the runner that has it.
+	Label string `json:"label"`
+	// Repo is the GitHub repository the runner clones, as an https URL like
+	// https://github.com/owner/name.git.
+	Repo string `json:"repo"`
+	// Branch is the agent's branch, which the runner checks out, or makes from
+	// Ref when the repository doesn't have it yet.
+	Branch string `json:"branch"`
+	// Ref is what the branch starts from when the repository doesn't have it:
+	// a ref the daemon pushed the agent's starting commit to (like
+	// refs/agentbox/tmp/<key>), or a branch that is there already.
+	Ref string `json:"ref,omitempty"`
+	// Commit is the commit Ref pointed at when the daemon asked, which the
+	// runner checks it still does.
+	Commit string `json:"commit,omitempty"`
+}
+
+// What a placement can be: queued until a runner claims it, claimed until the
+// runner's tunnel is up, connected while it is, and then released (the daemon
+// ended it, or its runner went away), cancelled (ended before a runner had
+// it) or failed (Error says why).
+const (
+	PoolQueued    = "queued"
+	PoolClaimed   = "claimed"
+	PoolConnected = "connected"
+	PoolReleased  = "released"
+	PoolCancelled = "cancelled"
+	PoolFailed    = "failed"
+)
+
+// PoolEnded reports whether a placement in status is over for good: nothing
+// will ever claim it or reach its runner again.
+func PoolEnded(status string) bool {
+	return status == PoolReleased || status == PoolCancelled || status == PoolFailed
+}
+
+// PoolPlacement is a placement as it stands.
+type PoolPlacement struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Label  string `json:"label,omitempty"`
+	// QueuePosition is where a queued placement is in the queue, 1 being the
+	// next a runner claims; 0 once it is claimed.
+	QueuePosition int `json:"queuePosition,omitempty"`
+	// Waiting is set while a placement has been queued for longer than
+	// PoolWaitingAfter: the pool is waiting for a machine.
+	Waiting bool `json:"waiting,omitempty"`
+	// Runner is the runner that claimed it: its pod's hostname.
+	Runner      string    `json:"runner,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	ClaimedAt   time.Time `json:"claimedAt,omitzero"`
+	ConnectedAt time.Time `json:"connectedAt,omitzero"`
+	EndedAt     time.Time `json:"endedAt,omitzero"`
+}
+
+// PoolClaimRequest is a runner asking for work.
+type PoolClaimRequest struct {
+	// Hostname is the runner pod's name, which the placement shows.
+	Hostname string `json:"hostname"`
+	// Version is the runner's AgentBox version, and Arch its architecture
+	// (amd64, arm64).
+	Version string `json:"version,omitempty"`
+	Arch    string `json:"arch,omitempty"`
+	// Wait is how long, in seconds, the hub may hold the request open for a
+	// placement to be queued before answering 204; 0 answers at once. A hub
+	// may wait less than asked.
+	Wait int `json:"wait,omitempty"`
+}
+
+// PoolClaim answers a claim: the placement, what it asked for, and the runner
+// token that opens its tunnel.
+type PoolClaim struct {
+	Placement   PoolPlacement        `json:"placement"`
+	Request     PoolPlacementRequest `json:"request"`
+	RunnerToken string               `json:"runnerToken"`
+}
+
+// PoolPending answers PathPoolPending.
+type PoolPending struct {
+	// Pending is how many placements are queued and unclaimed.
+	Pending int `json:"pending"`
+}

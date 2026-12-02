@@ -41,6 +41,7 @@ export interface Project {
   pickUpIssues: boolean;
   pullRequests: boolean;
   reviewFinishes: boolean;
+  placement?: string;
   prWatching: boolean;
   createdAt: string;
   iconVersion: number;
@@ -158,6 +159,7 @@ export interface UpdateProjectRequest {
   pickUpIssues?: boolean;
   pullRequests?: boolean;
   reviewFinishes?: boolean;
+  placement?: string;
 }
 
 export interface Section {
@@ -396,6 +398,7 @@ export interface Agent {
   baseCommit: string;
   worktree: string;
   source: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -533,6 +536,7 @@ export interface CreateAgentRequest {
   contextWindow?: string;
   from?: string;
   startAt?: string;
+  placement?: string;
   claudeAccount?: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;
@@ -2433,6 +2437,7 @@ export interface FleetAgent {
   baseCommit: string;
   worktree: string;
   source: string;
+  placement?: string;
   claudeAccount: string;
   codexAccount?: string;
   openCodeAccounts?: Record<string, string>;

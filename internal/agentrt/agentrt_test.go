@@ -123,6 +123,14 @@ func TestIncusUserArgs(t *testing.T) {
 	}
 }
 
+func TestIncusRootArgs(t *testing.T) {
+	inc := agentrt.Incus{Client: incus.Client{Bin: "/usr/bin/incus"}}
+	want := []string{"/usr/bin/incus", "exec", "ab-x", "-T", "--", "bash", "-c", "sshd -i"}
+	if got := inc.RootArgs("ab-x", "sshd -i"); !reflect.DeepEqual(got, want) {
+		t.Errorf("RootArgs = %q, want %q", got, want)
+	}
+}
+
 // TestIncusUserStartFailsWithNoProc: a start that fails gives a nil *Proc, not
 // one wrapping a nil incus.Proc, which a caller checking p != nil would use.
 func TestIncusUserStartFailsWithNoProc(t *testing.T) {

@@ -38,11 +38,19 @@ func (i Incus) UserArgs(name, user, command string, tty bool) []string {
 	return []string{i.Path(), "exec", name, terminal, "--", "runuser", "-l", user, "-c", command}
 }
 
+// RootArgs is `incus exec name -T -- bash -c command`.
+func (i Incus) RootArgs(name, command string) []string {
+	return []string{i.Path(), "exec", name, "-T", "--", "bash", "-c", command}
+}
+
 // IncusOf is the Incus client behind rt, for what only machines that are
 // Incus instances have, such as the base image they are copied from
-// (internal/image); ok is false for any other runtime.
+// (internal/image), or behind a Placed runtime's Local; ok is false for any
+// other runtime.
 func IncusOf(rt Runtime) (c incus.Client, ok bool) {
 	switch i := rt.(type) {
+	case Placed:
+		return IncusOf(i.Local)
 	case Incus:
 		return i.Client, true
 	case *Incus:

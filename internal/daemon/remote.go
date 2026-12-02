@@ -74,7 +74,7 @@ func (s *Server) readRemoteConfig() *remoteConfig {
 func (s *Server) remoteHandler() http.Handler {
 	routes := s.routes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/shutdown" || r.URL.Path == "/v1/remote" || strings.HasPrefix(r.URL.Path, "/v1/remote/") || r.URL.Path == "/v1/lan" || strings.HasPrefix(r.URL.Path, "/v1/lan/") {
+		if r.URL.Path == "/v1/shutdown" || r.URL.Path == "/v1/remote" || strings.HasPrefix(r.URL.Path, "/v1/remote/") || r.URL.Path == "/v1/pools" || strings.HasPrefix(r.URL.Path, "/v1/pools/") || r.URL.Path == "/v1/lan" || strings.HasPrefix(r.URL.Path, "/v1/lan/") {
 			_ = writeJSON(w, http.StatusForbidden, api.Error{Error: fmt.Sprintf("%s %s works only on the machine itself", r.Method, r.URL.Path)})
 			return
 		}

@@ -77,6 +77,8 @@ pub struct Project {
     pub pull_requests: bool,
     #[serde(rename = "reviewFinishes")]
     pub review_finishes: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
     #[serde(rename = "prWatching")]
     pub pr_watching: bool,
     #[serde(rename = "createdAt")]
@@ -296,6 +298,8 @@ pub struct UpdateProjectRequest {
     pub pull_requests: Option<bool>,
     #[serde(rename = "reviewFinishes", skip_serializing_if = "Option::is_none")]
     pub review_finishes: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -766,6 +770,8 @@ pub struct Agent {
     pub base_commit: String,
     pub worktree: String,
     pub source: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
     #[serde(rename = "claudeAccount")]
     pub claude_account: String,
     #[serde(rename = "codexAccount", skip_serializing_if = "is_empty")]
@@ -1002,6 +1008,8 @@ pub struct CreateAgentRequest {
     pub from: String,
     #[serde(rename = "startAt", skip_serializing_if = "is_empty")]
     pub start_at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
     #[serde(rename = "claudeAccount", skip_serializing_if = "is_empty")]
     pub claude_account: String,
     #[serde(rename = "codexAccount", skip_serializing_if = "is_empty")]
@@ -4062,6 +4070,8 @@ pub struct FleetAgent {
     pub base_commit: String,
     pub worktree: String,
     pub source: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
     #[serde(rename = "claudeAccount")]
     pub claude_account: String,
     #[serde(rename = "codexAccount", skip_serializing_if = "is_empty")]

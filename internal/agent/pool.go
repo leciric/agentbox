@@ -1,0 +1,339 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"agentbox/hubapi"
+	"agentbox/internal/api"
+	"agentbox/internal/github"
+	"agentbox/internal/gitrepo"
+	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
+	"agentbox/internal/state"
+)
+
+// An agent placed on a pool runs in a runner pod in a Kubernetes cluster, which
+// a hub hands out (internal/pool, agentbox runner). Its machine is its
+// placement there: creating or starting it asks the pool for one, waits for a
+// runner to claim it, gives the runner the agent's credentials and has it
+// clone the branch; stopping it has the runner push its work in progress and
+// ends the placement, and the pod with it. It has no worktree on this
+// machine — the clone in the pod is its worktree — and none of Incus'
+// snapshots, devices or GPU.
+
+// poolWait is how long creating or starting a pool agent waits for a runner.
+// A cluster adding a node for it takes minutes; one that can't, never.
+const poolWait = 30 * time.Minute
+
+// PoolOf is the pool a's machine is placed on, if any.
+func PoolOf(a state.Agent) (string, bool) {
+	name, err := pool.ParsePlacement(a.Placement)
+	return name, err == nil && name != ""
+}
+
+// placementFor is the pool an agent of p is created on: the one asked for, or
+// the project's; "" is this machine. A pool must be connected, and the
+// project's origin on GitHub, which the runner clones.
+func (m *Manager) placementFor(p state.Project, repo gitrepo.Repo, asked string) (string, error) {
+	placement := asked
+	if placement == "" {
+		placement = p.Placement
+	}
+	name, err := pool.ParsePlacement(placement)
+	if err != nil || name == "" {
+		return "", err
+	}
+	if m.Pools == nil {
+		return "", fmt.Errorf("this AgentBox can't place agents on pools: %w", errNoPools)
+	}
+	if _, err := pool.Find(m.Pools.PoolsFile, name); err != nil {
+		return "", err
+	}
+	if _, err := github.RepoOf(repo.Root); err != nil {
+		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
+	}
+	if p.Nesting {
+		return "", errors.New("a pool's machines can't run Incus: turn nesting off for this project, or place its agents locally")
+	}
+	return name, nil
+}
+
+var errNoPools = errors.New("no pool runtime")
+
+// tempRef is where the daemon pushes an agent's starting commit, for its
+// runner to make the branch from when the repository doesn't have it.
+func tempRef(a state.Agent) string { return runnerapi.TempRefPrefix + a.Instance }
+
+// buildOnPool is build's second half for an agent placed on a pool: the agent
+// is in the store already, with its chat's defaults.
+func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo *[]func()) (state.Agent, string, error) {
+	m.Pools.Add(a.Instance, pool.Machine{Pool: pl.pool})
+	*undo = append(*undo, func() {
+		_ = m.Pools.Delete(context.WithoutCancel(ctx), a.Instance)
+		m.Pools.Forget(a.Instance)
+	})
+	// The branch is on this machine too, where the agent started from, for
+	// git and the app to show; its commits come back when it pushes.
+	if !pl.repo.BranchExists(a.Branch) {
+		if err := gitRun(pl.repo.Root, "branch", a.Branch, a.BaseCommit); err != nil {
+			return a, "branch", err
+		}
+		*undo = append(*undo, func() { _ = pl.repo.DeleteBranch(a.Branch) })
+	}
+	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task)
+	if err != nil {
+		return a, step, err
+	}
+	if err := m.Store.SetAgentStatus(ctx, a.Project, a.Name, state.AgentReady); err != nil {
+		return a, "state", err
+	}
+	a.Status = state.AgentReady
+	return a, "", nil
+}
+
+// placeOnPool gets a's machine a placement and makes it the agent's: the
+// starting commit pushed to the agent's temporary ref, a runner claimed and
+// set up with the agent's credentials, its socket back to AgentBox, and its
+// configuration, brief and terminal as on any machine.
+func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.Repo, task string) (state.Agent, string, error) {
+	poolName, _ := PoolOf(a)
+	c, err := m.Pools.Client(poolName)
+	if err != nil {
+		return a, "pool", err
+	}
+	gh, err := github.RepoOf(repo.Root)
+	if err != nil {
+		return a, "pool", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
+	}
+	remote := "https://github.com/" + gh.Owner + "/" + gh.Name + ".git"
+	token, err := m.Creds.GitHubToken(a.GitHubAccount)
+	if err != nil {
+		return a, "pool", err
+	}
+	if m.PoolRemote != nil {
+		remote = m.PoolRemote(gh)
+	}
+
+	ref := tempRef(a)
+	m.logf("Pushing %s's starting point, %s, to %s on %s", a.Ref(), shortCommit(a.BaseCommit), ref, gh)
+	if err := pushRef(ctx, repo.Root, remote, token, a.BaseCommit, ref); err != nil {
+		return a, "pushing the starting point", err
+	}
+
+	key := fmt.Sprintf("%s-%d", a.Instance, time.Now().UnixNano())
+	req := hubapi.PoolPlacementRequest{
+		IdempotencyKey: key, Label: "agentbox/" + a.Ref(), Repo: remote,
+		Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
+	}
+	var placed hubapi.PoolPlacement
+	for try := 0; ; try++ {
+		// The same key makes a retry after a lost answer the same placement.
+		if placed, err = c.Place(ctx, req); err == nil || try == 2 || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(try+1) * time.Second)
+	}
+	if err != nil {
+		return a, "placing", err
+	}
+	a.PoolPlacement = placed.ID
+	m.Pools.Add(a.Instance, pool.Machine{Pool: poolName, Placement: placed.ID})
+	// Starting, not Running, until it is set up below: nothing may start
+	// its AI tool before its logins are there.
+	defer m.Pools.SettingUp(a.Instance)()
+	if err := m.Store.SetAgentPoolPlacement(ctx, a.Project, a.Name, placed.ID); err != nil {
+		return a, "state", err
+	}
+	m.logf("Asked the pool %s for a machine (%s)", poolName, placed.ID)
+
+	wctx, cancel := context.WithTimeout(ctx, poolWait)
+	defer cancel()
+	if _, err := c.WaitConnected(wctx, placed.ID, 2*time.Second, func(p hubapi.PoolPlacement) {
+		switch {
+		case p.Status == hubapi.PoolQueued && p.Waiting:
+			m.logf("Waiting for a machine: the pool has none free, %d in the queue (the cluster may be adding a node)", p.QueuePosition)
+		case p.Status == hubapi.PoolQueued:
+			m.logf("Queued for a machine: %d in the queue", p.QueuePosition)
+		case p.Status == hubapi.PoolClaimed:
+			m.logf("The runner %s took it, and is connecting", p.Runner)
+		case p.Status == hubapi.PoolConnected:
+			m.logf("The runner %s is connected", p.Runner)
+		}
+	}); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("no runner of the pool %s took it within %s: the cluster has no room, or its runners can't reach the hub", poolName, poolWait)
+		}
+		return a, "waiting for a machine", err
+	}
+
+	m.logf("Cloning %s into the runner and checking out %s", gh, a.Branch)
+	info, err := c.Setup(ctx, placed.ID, runnerapi.Setup{
+		Repo: remote, Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
+		User:     runnerapi.User{Name: m.User.Name, UID: m.User.UID, GID: m.User.GID},
+		GitToken: token, GitName: "AgentBox", GitEmail: "agentbox@users.noreply.github.com",
+	})
+	if err != nil {
+		return a, "setting the runner up", err
+	}
+	if info.Workspace != "" && info.Workspace != a.Worktree {
+		a.Worktree = info.Workspace
+		if err := m.Store.SetAgentWorktree(ctx, a.Project, a.Name, a.Worktree); err != nil {
+			return a, "state", err
+		}
+	}
+	if info.Restored {
+		m.logf("Its work in progress is back, on %s", shortCommit(info.Head))
+	}
+	m.keepPoolSocket(a)
+	m.logf("Configuring git, AI tool logins and the agent brief")
+	if err := m.configure(ctx, a, "", nil, task); err != nil {
+		return a, "configure", err
+	}
+	m.logf("Starting the tmux session")
+	if err := m.ensureSession(ctx, a); err != nil {
+		return a, "session", err
+	}
+	return a, "", nil
+}
+
+// keepPoolSocket serves the agent's socket in its pod from this daemon, as the
+// proxy device does on Incus: its tools reach AgentBox through it.
+func (m *Manager) keepPoolSocket(a state.Agent) {
+	if m.AgentSocket == nil || m.Pools == nil {
+		return
+	}
+	host := m.AgentSocket(a.Instance)
+	m.Pools.KeepSocket(a.Instance, api.InAgentSocket, func() (net.Conn, error) {
+		return net.Dial("unix", host)
+	})
+}
+
+// KeepPoolAgents tells m's pool runtime where every pool agent's machine is,
+// and serves the sockets of those holding a placement: what a daemon does as
+// it starts.
+func (m *Manager) KeepPoolAgents(ctx context.Context) error {
+	if m.Pools == nil {
+		return nil
+	}
+	agents, err := m.Store.Agents(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, a := range agents {
+		name, ok := PoolOf(a)
+		if !ok {
+			continue
+		}
+		m.Pools.Add(a.Instance, pool.Machine{Pool: name, Placement: a.PoolPlacement})
+		if a.PoolPlacement != "" {
+			m.keepPoolSocket(a)
+		}
+	}
+	return nil
+}
+
+// startOnPool starts a pool agent: nothing when its runner is connected, a new
+// placement otherwise, which picks its work in progress back up.
+func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
+	if inst, err := m.Runtime.Instance(ctx, a.Instance); err == nil && inst.Status == "Running" {
+		m.keepPoolSocket(a)
+		return m.ensureSession(ctx, a)
+	}
+	if m.Pools.BeingSetUp(a.Instance) {
+		// Another start or its create holds the placement, and sets it up:
+		// ending that placement below would undo it.
+		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
+	}
+	_, repo, err := m.project(ctx, a.Project)
+	if err != nil {
+		return err
+	}
+	if a.PoolPlacement != "" {
+		// What it held is over, or never connected: end it, so its pod
+		// doesn't linger.
+		_ = m.Runtime.ForceStop(ctx, a.Instance)
+	}
+	if _, step, err := m.placeOnPool(ctx, a, repo, ""); err != nil {
+		return &CreateError{Ref: a.Ref(), Step: step, Err: err}
+	}
+	return nil
+}
+
+// stoppedOnPool records that a pool agent holds no placement once stopped.
+func (m *Manager) stoppedOnPool(ctx context.Context, a state.Agent) {
+	if err := m.Store.SetAgentPoolPlacement(ctx, a.Project, a.Name, ""); err != nil {
+		m.logf("recording that %s holds no machine: %v", a.Ref(), err)
+	}
+}
+
+// forgetOnPool removes a destroyed pool agent's temporary ref from the
+// repository, and its work in progress with its branch when that goes too.
+func (m *Manager) forgetOnPool(ctx context.Context, repo gitrepo.Repo, a state.Agent, deleteBranch bool) {
+	m.Pools.Forget(a.Instance)
+	gh, err := github.RepoOf(repo.Root)
+	if err != nil {
+		return
+	}
+	token, err := m.Creds.GitHubToken(a.GitHubAccount)
+	if err != nil {
+		return
+	}
+	remote := "https://github.com/" + gh.Owner + "/" + gh.Name + ".git"
+	if m.PoolRemote != nil {
+		remote = m.PoolRemote(gh)
+	}
+	refs := []string{tempRef(a)}
+	if deleteBranch {
+		refs = append(refs, runnerapi.WIPRef(a.Branch))
+	}
+	for _, ref := range refs {
+		if err := pushRef(ctx, repo.Root, remote, token, "", ref); err != nil {
+			m.logf("removing %s from %s: %v", ref, gh, err)
+		}
+	}
+}
+
+// pushRef pushes commit from the repository at root to ref on remote, with
+// the GitHub token when there is one; no commit deletes ref.
+func pushRef(ctx context.Context, root, remote, token, commit, ref string) error {
+	args := []string{"-C", root}
+	if token != "" {
+		// The token reaches git's helper through its environment, never its
+		// command line.
+		args = append(args, "-c", "credential.helper=",
+			"-c", `credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$AGENTBOX_GIT_TOKEN"; }; f`)
+	}
+	args = append(args, "push", "--quiet", "--no-verify", "--force", remote, commit+":"+ref)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "AGENTBOX_GIT_TOKEN="+token)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git push %s: %v: %s", ref, err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+// gitRun runs git in the repository at root.
+func gitRun(root string, args ...string) error {
+	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func shortCommit(c string) string {
+	if len(c) > 12 {
+		return c[:12]
+	}
+	return c
+}
