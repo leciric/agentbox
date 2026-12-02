@@ -20,6 +20,7 @@
 //! FAKE_UPDATE_DELAY=<seconds> holds GET /v1/update/release that long (the app's checking state).
 //! FAKE_FLEET_DELAY_MS=<ms> holds GET /v1/projects/<p>/fleet that long (a slow daemon: what the
 //! rail shows while its agents are read), and FAKE_LOG=1 prints each request, "METHOD /path".
+//! FAKE_POOLS=1 connects two pools and puts the project's first agents on one (pools.rs).
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -42,6 +43,7 @@ mod chat;
 mod desktop;
 mod notify;
 mod panel;
+mod pools;
 mod processes;
 mod pulls;
 mod remote;
@@ -511,6 +513,7 @@ impl Fake {
                     }
                 };
                 agents::fleet_extras(&mut a, &opts.worktree, i);
+                pools::dress(&mut a, i);
                 // FAKE_MOODS: one agent in each state a card's monitor acts
                 // out, on each tool with a character, and nothing churning.
                 if moods() {
@@ -1120,6 +1123,10 @@ async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body
         Ok(res) => return Ok(res),
         Err(req) => *req,
     };
+    let req = match pools::route(&fake, req).await {
+        Ok(res) => return Ok(res),
+        Err(req) => *req,
+    };
     let req = match share::route(&fake, req).await {
         Ok(res) => return Ok(res),
         Err(req) => *req,
@@ -1258,6 +1265,7 @@ async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body
                 if fake.icon(&p.name).is_some() {
                     p.icon_version = 1;
                 }
+                pools::project(p, &fake);
             }
             json(StatusCode::OK, &all)
         }

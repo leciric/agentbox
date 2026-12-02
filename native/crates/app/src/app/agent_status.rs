@@ -2,7 +2,7 @@
 //! (lib/agentStatus.ts chatLabel and rank, lib/leadFirst.ts agentSt,
 //! lib/agentCounts.ts groupRows, lib/agentActions.ts): pure, so the rail, the
 //! agent's header and its menu say the same thing.
-use agentbox_api::{Agent, FleetAgent, MemoryHold};
+use agentbox_api::{Agent, FleetAgent, MemoryHold, PoolQueue};
 use agentbox_i18n::{t, tv};
 
 /// AgentLike is what these rules read of an agent: an Agent, or the fleet's
@@ -17,6 +17,7 @@ pub trait AgentLike {
     fn reclaimed(&self) -> &str;
     fn memory(&self) -> Option<&MemoryHold>;
     fn waiting_for_image(&self) -> bool;
+    fn pool_queue(&self) -> Option<&PoolQueue>;
     fn changes_requested(&self) -> bool;
     fn hold(&self) -> &str;
 }
@@ -50,6 +51,9 @@ macro_rules! agent_like {
             }
             fn waiting_for_image(&self) -> bool {
                 self.waiting_for_image
+            }
+            fn pool_queue(&self) -> Option<&PoolQueue> {
+                self.pool_queue.as_ref()
             }
             fn changes_requested(&self) -> bool {
                 !self.changes_requested.is_empty()
@@ -120,9 +124,29 @@ pub fn awaiting(a: &impl AgentLike) -> bool {
     a.state() == "running" && a.chat() == "ready" && a.background()
 }
 
+/// pool_queue_label says where a pool agent waiting for a runner is: its
+/// place in the pool's queue, then, once the pool has waited a while for a
+/// machine, that it waits for one in the cluster (lib/placement.ts
+/// poolQueueLabel). None while it isn't queued.
+pub fn pool_queue_label(a: &impl AgentLike) -> Option<String> {
+    let q = a.pool_queue()?;
+    Some(if q.waiting {
+        t("agent.status.poolWaiting")
+    } else {
+        tv(
+            "agent.status.poolQueued",
+            &[("position", q.position.into())],
+        )
+    })
+}
+
 /// chat_label is an agent's state in a few words and their tone (chatLabel).
 pub fn chat_label(a: &impl AgentLike) -> (String, Tone) {
     let (state, chat, outcome) = (a.state(), a.chat(), a.outcome());
+    // A pool agent waits for a runner in its pool's queue first.
+    if let Some(q) = pool_queue_label(a) {
+        return (q, Tone::Live);
+    }
     if state == "initializing" && a.waiting_for_image() {
         return (t("agent.status.waitingForImage"), Tone::Live);
     }
@@ -136,6 +160,10 @@ pub fn chat_label(a: &impl AgentLike) -> (String, Tone) {
     }
     if state == "initializing" || state == "queued" {
         return (t("agent.status.initializing"), Tone::Live);
+    }
+    // Its machine on its way up: a pool's pod its runner is connecting.
+    if state == "starting" {
+        return (t("agent.status.starting"), Tone::Live);
     }
     if chat == "waiting" {
         return (t("agent.status.needsYou"), Tone::Urgent);
@@ -336,15 +364,19 @@ impl Action {
     }
 }
 
-pub fn lifecycle_actions(state: &str) -> Vec<Action> {
+/// lifecycle_actions_of is what an agent in state can be asked to do
+/// (lifecycleActions). pooled is an agent on a pool, whose pod can't be
+/// paused: it is there or it isn't. One starting, waiting for a runner, can
+/// be stopped, which takes it out of the pool's queue.
+pub fn lifecycle_actions_of(state: &str, pooled: bool) -> Vec<Action> {
     let mut out = Vec::new();
     match state {
-        "running" => out.push(Action::Pause),
+        "running" if !pooled => out.push(Action::Pause),
         "paused" => out.push(Action::Resume),
         "stopped" => out.push(Action::Start),
         _ => {}
     }
-    if state == "running" || state == "paused" {
+    if state == "running" || state == "paused" || state == "starting" {
         out.push(Action::Stop);
     }
     out
@@ -447,6 +479,26 @@ mod tests {
             chat: chat.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_queued_pool_agent_says_its_place_then_that_it_waits_for_the_cluster() {
+        let mut queued = agent("initializing", "");
+        queued.pool_queue = Some(PoolQueue {
+            position: 3,
+            waiting: false,
+        });
+        assert_eq!(chat_label(&queued).0, "In the pool’s queue, number 3");
+        queued.pool_queue = Some(PoolQueue {
+            position: 1,
+            waiting: true,
+        });
+        assert_eq!(
+            chat_label(&queued),
+            (t("agent.status.poolWaiting"), Tone::Live)
+        );
+        queued.pool_queue = None;
+        assert_eq!(pool_queue_label(&queued), None);
     }
 
     #[test]
@@ -562,15 +614,17 @@ mod tests {
     #[test]
     fn lifecycle_follows_the_state() {
         assert_eq!(
-            lifecycle_actions("running"),
+            lifecycle_actions_of("running", false),
             vec![Action::Pause, Action::Stop]
         );
         assert_eq!(
-            lifecycle_actions("paused"),
+            lifecycle_actions_of("paused", false),
             vec![Action::Resume, Action::Stop]
         );
-        assert_eq!(lifecycle_actions("stopped"), vec![Action::Start]);
-        assert!(lifecycle_actions("missing").is_empty());
+        assert_eq!(lifecycle_actions_of("stopped", false), vec![Action::Start]);
+        assert_eq!(lifecycle_actions_of("running", true), vec![Action::Stop]);
+        assert_eq!(lifecycle_actions_of("starting", false), vec![Action::Stop]);
+        assert!(lifecycle_actions_of("missing", false).is_empty());
     }
 
     #[test]
