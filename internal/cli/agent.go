@@ -304,10 +304,16 @@ func printAgent(cmd *cobra.Command, ag api.Agent, took time.Duration) {
 	if ag.GitHubAccount != "" {
 		_, _ = fmt.Fprintf(w, "  account\t%s (GitHub)\n", ag.GitHubAccount)
 	}
-	_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	if name, err := pool.ParsePlacement(ag.Placement); err == nil && name != "" {
+		_, _ = fmt.Fprintf(w, "  machine\ta runner pod of the pool %s\n", name)
+	} else {
+		_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	}
 	_, _ = fmt.Fprintf(w, "  branch\t%s (from %s)\n", ag.Branch, ag.BaseRef)
 	_, _ = fmt.Fprintf(w, "  worktree\t%s\n", ag.Worktree)
-	_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	if ag.IP != "" {
+		_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	}
 	_ = w.Flush()
 	if ag.Interface == "chat" {
 		_, _ = fmt.Fprintf(out, "\nChat with it in the app, or: agentbox chat %s \"<message>\"", ag.Ref)
@@ -532,7 +538,7 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 				return err
 			}
 			msg := done + " " + ag.Ref
-			if action == "start" {
+			if action == "start" && ag.IP != "" { // a pool's machine has none
 				msg += " (ip " + ag.IP + ")"
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
