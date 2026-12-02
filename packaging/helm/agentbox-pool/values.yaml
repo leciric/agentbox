@@ -173,9 +173,12 @@ runner:
 
   # Requests and NO limits: an agent builds and tests in bursts, and a limit
   # would throttle or OOM-kill it where a neighbour's spare capacity is free.
+  # The CPU request is small because an agent mostly waits on its model and
+  # bursts into idle CPU: a 1-CPU request fit only ~4 agents on a 4-vCPU
+  # node (Azure E4) that has memory for many more. Memory is what packs them.
   resources:
     requests:
-      cpu: "1"
+      cpu: 100m
       memory: 2Gi
 
   # The longest a runner pod lives, whatever the agent is doing: it is sent
