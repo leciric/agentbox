@@ -982,10 +982,17 @@ func (s *Server) reconcile(ctx context.Context) {
 	}
 }
 
+// runtime is where the agents' machines run: Incus, and a pool for each
+// agent placed on one. What looks at one agent's machine asks it, not Incus,
+// which knows nothing of a pool agent's.
+func (s *Server) runtime() agentrt.Runtime {
+	return agentrt.Placed{Local: agentrt.Incus{Client: s.cfg.Incus}, Remote: s.pools}
+}
+
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
 		Store:            s.store,
-		Runtime:          agentrt.Placed{Local: agentrt.Incus{Client: s.cfg.Incus}, Remote: s.pools},
+		Runtime:          s.runtime(),
 		Pools:            s.pools,
 		Paths:            s.cfg.Paths,
 		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
