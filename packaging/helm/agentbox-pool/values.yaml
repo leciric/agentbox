@@ -1,0 +1,207 @@
+# AgentBox pool: the hub, its database, and the runner pods KEDA starts.
+#
+# The hub runs as ONE replica (its runner tunnels live in its process) and is
+# replaced rather than rolled (strategy Recreate). Runner pods are one-shot:
+# each claims one placement, serves one agent, pushes its work and exits.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# For a registry that needs credentials (GHCR packages are private until their
+# owner makes them public): names of kubernetes.io/dockerconfigjson Secrets.
+imagePullSecrets: []
+
+# --- The hub -----------------------------------------------------------------
+hub:
+  image:
+    repository: ghcr.io/leciric/agentbox-hub
+    tag: ""            # default: the chart's appVersion
+    pullPolicy: IfNotPresent
+
+  # The address daemons reach the hub at, like https://pool.example.com: it
+  # goes in the links the hub prints and makes (AGENTBOX_HUB_URL). The hub
+  # serves plain HTTP: terminate TLS in the Ingress.
+  url: ""
+
+  # Replaced, never rolled: a second hub running beside the first would hold
+  # none of its runners' tunnels. Set RollingUpdate yourself if you know better.
+  strategy:
+    type: Recreate
+
+  service:
+    type: ClusterIP
+    port: 8080
+
+  # Daemons reach the hub from outside the cluster through this. Runner pods
+  # and KEDA use the Service, not the Ingress. A runner's tunnel is a
+  # long-lived WebSocket: raise the controller's read/send timeouts (for
+  # ingress-nginx, nginx.ingress.kubernetes.io/proxy-read-timeout and
+  # proxy-send-timeout: "3600").
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    host: ""
+    tls: []            # [{secretName: pool-tls, hosts: [pool.example.com]}]
+
+  # Appended to the hub's command line (it starts with --listen 0.0.0.0:8080),
+  # and to its environment.
+  extraArgs: []
+  extraEnv: []
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+
+# --- The hub's database ------------------------------------------------------
+database:
+  # postgres: a Postgres StatefulSet with a PVC, made here (the default).
+  # external: a Postgres you run: give its DSN below.
+  # sqlite:   a file on a PVC; the hub is replaced, not rolled.
+  mode: postgres
+
+  postgres:
+    image:
+      repository: docker.io/library/postgres
+      tag: 17-alpine
+      pullPolicy: IfNotPresent
+    user: agentbox
+    database: agentbox
+    # Empty: a random password, made once and kept across upgrades (it is read
+    # back from the Secret with `lookup`). Where the chart is rendered without
+    # a cluster to look in (Argo CD, `helm template | kubectl apply`), set it:
+    # a new one every render would lock the hub out of its own database.
+    password: ""
+    persistence:
+      size: 10Gi
+      storageClassName: ""     # "": the cluster's default class
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+  external:
+    # postgres://user:password@host:5432/dbname?sslmode=require
+    dsn: ""
+    # Or the name of a Secret that holds it, under existingSecretKey.
+    existingSecret: ""
+    existingSecretKey: dsn
+
+  sqlite:
+    persistence:
+      size: 5Gi
+      storageClassName: ""
+      existingClaim: ""
+
+# --- The pool's runner secret ------------------------------------------------
+# What every runner pod claims placements with (abx_q_…), and what KEDA's
+# metrics-api scaler sends as its bearer token. The hub makes it, once:
+#   kubectl exec deploy/<release>-agentbox-pool-hub -- /agentbox-hub pool runner-secret <label>
+# It is not something this chart can invent, as the hub has to know it. Until
+# one is given the chart installs the hub and its database only, and the runner
+# pieces (ScaledJob, TriggerAuthentication, NetworkPolicy, ServiceAccount)
+# appear on the upgrade that gives it.
+runnerSecret:
+  # The name of a Secret that holds it, under `key` (the one the hub's own
+  # instructions make: kubectl create secret generic agentbox-runner
+  # --from-literal=secret=abx_q_…). Better than `value`, which lands in Helm's
+  # release history.
+  existingSecret: ""
+  key: secret
+  # Or the secret itself: the chart then makes the Secret.
+  value: ""
+
+# --- KEDA ----------------------------------------------------------------------
+# KEDA itself (2.12 or newer) is installed apart: `helm install keda
+# kedacore/keda -n keda --create-namespace`.
+keda:
+  enabled: true
+  # Seconds between two reads of the hub's pending count.
+  pollingInterval: 5
+  # The most runner pods at once: the pool's size.
+  maxReplicaCount: 40
+  # The hub's pending count drops the moment a runner claims a placement, so it
+  # holds only placements nobody has. `accurate` starts a pod for each of them
+  # (less the pods still starting, which haven't claimed one yet); the default
+  # strategy would take every running pod off the count too, and with 5 agents
+  # at work a 6th placement would wait for a pod forever.
+  scalingStrategy: accurate
+  # Finished jobs kept for `kubectl logs`.
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 10
+
+# --- Runner pods -----------------------------------------------------------------
+runner:
+  image:
+    repository: ghcr.io/leciric/agentbox-runner
+    tag: ""            # default: the chart's appVersion
+    pullPolicy: IfNotPresent
+
+  # Where runners find the hub: the Service, inside the cluster, by default.
+  hubURL: ""
+
+  # Arguments of `agentbox runner`, like [--idle, 30m, --claim-for, 5m].
+  args: []
+  extraEnv: []
+
+  # Requests and NO limits: an agent builds and tests in bursts, and a limit
+  # would throttle or OOM-kill it where a neighbour's spare capacity is free.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+
+  # The longest a runner pod lives, whatever the agent is doing: it is sent
+  # SIGTERM, pushes its work and goes. A forgotten agent costs a node.
+  activeDeadlineSeconds: 28800
+  # Time to push the work in progress when the pod is told to stop.
+  terminationGracePeriodSeconds: 120
+
+  # Where the agent clones the repository. An emptyDir on the node's disk;
+  # sizeLimit evicts the pod when it fills ("" for no limit).
+  workspace:
+    sizeLimit: ""
+  # Chromium's /dev/shm, in memory.
+  shm:
+    sizeLimit: 1Gi
+
+  # An AKS arm64 node pool; add the pool's taint to tolerations, like
+  #   - {key: agentbox.dev/pool, operator: Equal, value: runners, effect: NoSchedule}
+  nodeSelector:
+    kubernetes.io/arch: arm64
+  tolerations: []
+  affinity: {}
+  priorityClassName: ""
+  podAnnotations: {}
+  podLabels: {}
+
+  networkPolicy:
+    enabled: true
+    # Everything a runner may reach besides the hub and DNS is "the internet":
+    # 0.0.0.0/0 less these ranges, which hold the cluster's pods and services,
+    # its nodes, the cloud's metadata service (169.254.169.254) and the VNet.
+    internetExceptCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+    # Where DNS is: CoreDNS in kube-system. A list of NetworkPolicyPeers.
+    dns:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+    # More egress rules, verbatim.
+    extraEgress: []

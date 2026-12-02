@@ -104,11 +104,11 @@ func withShimsFirst(cmdline string) string {
 // start, so they are always this daemon's own.
 func (m *Manager) writeHeavyShims(ctx context.Context, a state.Agent) error {
 	dir := "/home/" + m.User.Name + "/" + ShimDir
-	if err := m.Incus.WriteFile(ctx, a.Instance, dir+"/"+shimFile, []byte(ShimScript()), m.User.UID, m.User.GID, 0o755); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, dir+"/"+shimFile, []byte(ShimScript()), m.User.UID, m.User.GID, 0o755); err != nil {
 		return fmt.Errorf("writing the heavy commands' shim into %s: %w", a.Ref(), err)
 	}
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, shimLinks(dir), nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, shimLinks(dir), nil, &out, &out); err != nil {
 		return fmt.Errorf("linking the heavy commands' shims in %s: %w: %s", a.Ref(), err, strings.TrimSpace(out.String()))
 	}
 	return nil

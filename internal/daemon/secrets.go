@@ -303,7 +303,7 @@ func (s *Server) deliver(ctx context.Context, project, agent string) error {
 	if a.Status != state.AgentReady {
 		return nil // it is still being built; create writes the file itself
 	}
-	if inst, err := s.cfg.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+	if inst, err := s.runtime().Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 		return nil // it gets the file when it starts
 	}
 	if err := m.WriteSecrets(ctx, a); err != nil {

@@ -47,16 +47,12 @@ const oldBudgetCgroup = "agentbox"
 // it at a directory of their own; nothing else changes it.
 var OldBudgetDir = filepath.Join(cgroupRoot, oldBudgetCgroup)
 
-// An incusStep is one change to an instance, made later: steps are worked out
-// from what an instance has, then made one after another.
-type incusStep func(context.Context, incus.Client) error
-
 func setConfig(instance string, pairs ...string) incusStep {
-	return func(ctx context.Context, c incus.Client) error { return c.SetConfig(ctx, instance, pairs...) }
+	return func(ctx context.Context, c stepRuntime) error { return c.SetConfig(ctx, instance, pairs...) }
 }
 
 func unsetConfig(instance, key string) incusStep {
-	return func(ctx context.Context, c incus.Client) error { return c.UnsetConfig(ctx, instance, key) }
+	return func(ctx context.Context, c stepRuntime) error { return c.UnsetConfig(ctx, instance, key) }
 }
 
 // oldLimitSteps are the changes that take what an earlier release set off an
@@ -69,7 +65,7 @@ func unsetConfig(instance, key string) incusStep {
 func oldLimitSteps(instance string, have map[string]string, devices map[string]map[string]string) []incusStep {
 	var steps []incusStep
 	if _, ok := devices[oldGPUDevice]; ok {
-		steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, instance, oldGPUDevice) })
+		steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, instance, oldGPUDevice) })
 	}
 	for _, key := range oldLimitKeys {
 		if _, ok := have[key]; ok {
@@ -88,12 +84,12 @@ func oldLimitSteps(instance string, have map[string]string, devices map[string]m
 
 // dropOldLimits takes what an earlier release set off one instance.
 func (m *Manager) dropOldLimits(ctx context.Context, instance string) error {
-	d, err := m.Incus.Details(ctx, instance)
+	d, err := m.devices().Details(ctx, instance)
 	if err != nil {
 		return err
 	}
 	for _, step := range oldLimitSteps(instance, d.Config, d.Devices) {
-		if err := step(ctx, m.Incus); err != nil {
+		if err := step(ctx, m.forSteps()); err != nil {
 			return err
 		}
 	}
@@ -113,11 +109,16 @@ func (m *Manager) DropOldLimits(ctx context.Context) (changed int, err error) {
 // reports how many it changed: one `incus list`, and nothing more for a
 // machine that needs nothing.
 func (m *Manager) eachAgentMachine(ctx context.Context, stepsOf func(incus.Instance) []incusStep) (changed int, err error) {
+	// The steps change devices and configuration: a runtime without them
+	// has nothing to change.
+	if !m.hasDevices() {
+		return 0, nil
+	}
 	agents, err := m.Store.Agents(ctx, "")
 	if err != nil || len(agents) == 0 {
 		return 0, err
 	}
-	instances, err := m.Incus.Instances(ctx)
+	instances, err := m.Runtime.Instances(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -131,7 +132,7 @@ func (m *Manager) eachAgentMachine(ctx context.Context, stepsOf func(incus.Insta
 		}
 		steps := stepsOf(inst)
 		for _, step := range steps {
-			if err := step(ctx, m.Incus); err != nil {
+			if err := step(ctx, m.forSteps()); err != nil {
 				return changed, err
 			}
 		}

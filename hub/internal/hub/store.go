@@ -179,6 +179,9 @@ type Store interface {
 	// hold no token: registrations nobody finished signing in with.
 	PruneOAuthClients(ctx context.Context, before time.Time) error
 
+	// The agent pool (poolstore.go).
+	PoolStore
+
 	Close() error
 }
 

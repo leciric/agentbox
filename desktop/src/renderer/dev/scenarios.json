@@ -3263,5 +3263,72 @@
     "query": "running=agent&app=home&theme=dark",
     "width": 1440,
     "height": 900
+  },
+  {
+    "id": "pool-settings-dark",
+    "description": "Settings → Agents → Pools: connect a pool with a hub URL and a pool token, and the two pools connected, one where the project's agents run — dark",
+    "query": "settings=agents&pool=1&theme=dark",
+    "width": 1280,
+    "height": 2000
+  },
+  {
+    "id": "pool-settings-light",
+    "description": "Same as pool-settings-dark, light appearance, at a narrow width",
+    "query": "settings=agents&pool=1&theme=light",
+    "width": 480,
+    "height": 3000
+  },
+  {
+    "id": "pool-project-placement-dark",
+    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the two pools — dark",
+    "query": "settings=project:agentbox&pool=1&theme=dark",
+    "width": 1280,
+    "height": 1100,
+    "click": "[data-placement-picker]"
+  },
+  {
+    "id": "pool-project-no-github-dark",
+    "description": "A project without an origin on GitHub: its pools greyed in the Where agents run menu, with the reason — dark",
+    "query": "settings=project:a-project-with-a-name-so-long-it-should-never-be-allowed-to-widen-the-sidebar&pool=1&theme=dark",
+    "width": 1280,
+    "height": 1100,
+    "click": "[data-placement-picker]"
+  },
+  {
+    "id": "pool-new-agent-dark",
+    "description": "The New agent dialog: Runs on, the project's pool picked, its menu open — dark",
+    "query": "newagent=1&pool=1&theme=dark",
+    "width": 1280,
+    "height": 1000,
+    "click": "[data-placement-picker]"
+  },
+  {
+    "id": "pool-agent-queued-dark",
+    "description": "agent-110, third in its pool's queue: its header's Pool chip and the queue card with Cancel — dark",
+    "query": "app=agent-110&pool=1&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-waiting-dark",
+    "description": "agent-111, queued long enough that its pool waits for a machine in the cluster — dark",
+    "query": "app=agent-111&pool=1&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "pool-agent-menu-dark",
+    "description": "agent-112 running on a pool: its ⋯ has no Snapshots or Android — dark",
+    "query": "app=agent-112&pool=1&theme=dark",
+    "width": 1280,
+    "height": 900,
+    "click": "[data-agent-menu]"
+  },
+  {
+    "id": "pool-agent-list-dark",
+    "description": "The project's page: its agents list with agent-110 in its pool's queue and agent-111 waiting for a machine in the cluster — dark",
+    "query": "app=project&pool=1&theme=dark",
+    "width": 1440,
+    "height": 900
   }
 ]

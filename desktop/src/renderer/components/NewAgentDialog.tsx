@@ -9,10 +9,12 @@ import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
 import { choiceName } from '../lib/modelChoices';
+import { placementValue, places } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
 import { JobProgress } from './JobProgress';
+import { PlacementPicker } from './Placement';
 import { AIIcon, aiLabel } from './state';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
@@ -47,6 +49,8 @@ interface Form {
   // the project's own setting, "chat" wakes it and "off" only records the
   // finish. Only matters when the project's setting is "lead".
   notify: '' | 'chat' | 'off';
+  // Where its machine runs (lib/placement.ts): "" is the project's.
+  placement: string;
 }
 
 const emptyForm: Form = {
@@ -66,6 +70,7 @@ const emptyForm: Form = {
   claudeAccount: '',
   githubAccount: '',
   notify: '',
+  placement: '',
 };
 
 // A label or hint that is a brand's name is shown as it is; the rest are keys.
@@ -114,6 +119,9 @@ export function NewAgentDialog({
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, enabled: open && form.ai === 'opencode' });
   const base = useQuery({ queryKey: ['base', form.project], queryFn: () => api.base(form.project), enabled: open && form.project !== '' });
   const selected = projects.data?.find((p) => p.name === form.project);
+  // Where it can run: offered once there is a pool to choose (Settings → Agents → Pools).
+  const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
+  const placeOptions = places(selected, pools.data ?? []);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';
@@ -179,6 +187,7 @@ export function NewAgentDialog({
         githubAccount: form.githubAccount || undefined,
         finishNotice: form.notify || undefined,
         goal: form.ai !== 'none' && goalOpen ? specOf(goal) : undefined,
+        placement: form.placement || undefined,
       }),
     onSuccess: (started) => {
       setJob(started);
@@ -318,7 +327,7 @@ export function NewAgentDialog({
             </Field>
 
             <Field label={t('project.newAgent.projectLabel')} htmlFor="agent-project">
-              <Select id="agent-project" value={form.project} onChange={(value) => set('project', value)}>
+              <Select id="agent-project" value={form.project} onChange={(value) => setForm((f) => ({ ...f, project: value, placement: '' }))}>
                 {projects.data?.map((p) => (
                   <SelectOption key={p.name} value={p.name}>
                     {projectLabel(p)}
@@ -326,6 +335,16 @@ export function NewAgentDialog({
                 ))}
               </Select>
             </Field>
+
+            {placeOptions.length > 1 && (
+              <Field
+                label={t('placement.agentLabel')}
+                htmlFor="agent-placement"
+                hint={selected && !selected.githubRepo ? t('placement.needsGitHub') : t('placement.projectDefault') + ': ' + (placeOptions.find((o) => o.value === placementValue(selected?.placement))?.name ?? '')}
+              >
+                <PlacementPicker id="agent-placement" label={t('placement.agentLabel')} value={form.placement || placementValue(selected?.placement)} options={placeOptions} onChange={(value) => set('placement', value)} />
+              </Field>
+            )}
 
             <div className="grid gap-1.5">
               <Label>{t('project.newAgent.aiTool')}</Label>

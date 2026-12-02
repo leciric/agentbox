@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/gitrepo"
@@ -156,7 +157,7 @@ func setup(t *testing.T, inc incus.Client) fixture {
 	return fixture{
 		m: &agent.Manager{
 			Store:   st,
-			Incus:   inc,
+			Runtime: agentrt.Incus{Client: inc},
 			Paths:   paths.Paths{Config: t.TempDir(), Data: t.TempDir()},
 			Creds:   credentials.Store{Dir: t.TempDir()},
 			Secrets: secrets.Store{State: st, KeyPath: filepath.Join(t.TempDir(), "secrets.key")},
