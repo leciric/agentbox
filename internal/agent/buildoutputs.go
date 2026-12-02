@@ -139,7 +139,7 @@ func (m *Manager) buildOutputSource(instance, dir string) string {
 // while node_modules are kept there, and takes them out when they aren't.
 // Best-effort: without them, Cargo builds into the worktree as before.
 func (m *Manager) ensureBuildOutputs(ctx context.Context, a state.Agent) {
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		m.logf("%s keeps target/ in its worktree: %v", a.Ref(), err)
 		return
@@ -154,12 +154,12 @@ func (m *Manager) ensureBuildOutputs(ctx context.Context, a state.Agent) {
 				delete(want, name)
 				continue
 			}
-			if err := m.Incus.RemoveDevice(ctx, a.Instance, name); err != nil {
+			if err := m.devices().RemoveDevice(ctx, a.Instance, name); err != nil {
 				m.logf("removing %s from %s: %v", name, a.Ref(), err)
 			}
 		}
 		for name, w := range want {
-			if err := m.Incus.AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
+			if err := m.devices().AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
 				m.logf("%s keeps %s in its worktree: %v", a.Ref(), w[1], err)
 			}
 		}
@@ -235,7 +235,7 @@ func (m *Manager) buildOutputSources(ctx context.Context, a state.Agent) {
 	if m.NodeModules == nil {
 		return
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return
 	}

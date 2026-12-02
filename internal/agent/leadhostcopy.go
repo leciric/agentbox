@@ -59,7 +59,7 @@ func (m *Manager) CopyHostForLead(ctx context.Context, roots []string, from stri
 		packed <- err
 	}()
 	unpack := ExecCommand(dst.Worktree, "mkdir -p -- "+shellQuote(into)+" && tar -C "+shellQuote(into)+" -xf -")
-	unpackErr := m.Incus.UserExec(copyCtx, dst.Instance, m.User.Name, unpack, pr, io.Discard, dstErr)
+	unpackErr := m.Runtime.UserExec(copyCtx, dst.Instance, m.User.Name, unpack, pr, io.Discard, dstErr)
 	pr.CloseWithError(errors.New("the destination stopped reading"))
 	packErr := <-packed
 	switch {

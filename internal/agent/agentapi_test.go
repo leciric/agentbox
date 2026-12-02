@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/state"
 )
 
@@ -159,7 +160,7 @@ func TestEnsureRecordingStageMountsTheAgentsMedia(t *testing.T) {
 				devices = `{"recordings": {"type": "disk", "source": "` + strings.ReplaceAll(tc.source, "STAGE", stage) + `"}}`
 			}
 			inc, calls := loggingIncus(t, `case "$1" in query) echo '{"devices": `+devices+`}' ;; esac`)
-			f.m.Incus = inc
+			f.m.Runtime = agentrt.Incus{Client: inc}
 			staged, err := f.m.EnsureRecordingStage(context.Background(), a)
 			if err != nil || !staged {
 				t.Fatalf("EnsureRecordingStage() = %t, %v", staged, err)

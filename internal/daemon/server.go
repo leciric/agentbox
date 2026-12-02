@@ -23,6 +23,7 @@ import (
 
 	"agentbox/internal/acp"
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/connectors"
@@ -975,7 +976,7 @@ func (s *Server) reconcile(ctx context.Context) {
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
 		Store:            s.store,
-		Incus:            s.cfg.Incus,
+		Runtime:          agentrt.Incus{Client: s.cfg.Incus},
 		Paths:            s.cfg.Paths,
 		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
 		Secrets:          s.secrets(),

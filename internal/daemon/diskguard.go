@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/state"
@@ -330,7 +331,7 @@ func (s *Server) measureDisks(ctx context.Context) []agent.DiskSpace {
 	var spaces []agent.DiskSpace
 	byID := map[string]int{}
 	inVM := hostos.InVM()
-	if used, total, err := s.manager(nil).Incus.PoolSpace(ctx, "default"); err == nil && total > 0 {
+	if used, total, err := agentrt.StorageOf(s.manager(nil).Runtime).PoolSpace(ctx, "default"); err == nil && total > 0 {
 		label, advice := "storage pool", adviceAgents
 		if inVM {
 			label = "the agents' disk"
