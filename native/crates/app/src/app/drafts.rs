@@ -93,13 +93,20 @@ pub(super) fn prune(drafts: &mut HashMap<String, String>, known: &Known, scope: 
 }
 
 /// remember keeps what was typed in a chat, or lets go of its draft when
-/// there is none or its chat is gone, and says whether the drafts changed.
+/// there is none or its chat is a session that was closed or deleted, and says
+/// whether the drafts changed. An agent's is kept whatever the agents read say:
+/// one just made isn't in them yet, so only prune, on a read of the agents,
+/// lets go of an agent's draft.
 pub(super) fn remember(
     drafts: &mut HashMap<String, String>,
     known: &Known,
     r: &str,
     text: String,
 ) -> bool {
+    let known = Known {
+        agents: None,
+        ..*known
+    };
     if text.trim().is_empty() || known.is_gone(r) {
         drafts.remove(r).is_some()
     } else {
@@ -367,9 +374,17 @@ mod tests {
         // The same again is no change.
         assert!(!remember(&mut d, &known, "pawly/agent-01", "hi".into()));
         assert!(remember(&mut d, &known, "pawly/lead.s2", "yo".into()));
-        // The chat of a session closed, or an agent retired, keeps nothing.
+        // The chat of a session closed keeps nothing.
         assert!(!remember(&mut d, &known, "pawly/lead.s1", "late".into()));
-        assert!(!remember(&mut d, &known, "pawly/agent-02", "late".into()));
+        // An agent not in the list may be one just made, whose chat is open
+        // before the agents are read again: its draft is kept, and a read
+        // that doesn't list it is what lets it go.
+        assert!(remember(&mut d, &known, "pawly/agent-new", "hi".into()));
+        assert_eq!(
+            kept(&d),
+            ["pawly/agent-01", "pawly/agent-new", "pawly/lead.s2"]
+        );
+        assert!(prune(&mut d, &known, Scope::Agents));
         assert_eq!(kept(&d), ["pawly/agent-01", "pawly/lead.s2"]);
         // Emptied, it goes; and a draft of a chat that just went goes with it.
         assert!(remember(&mut d, &known, "pawly/agent-01", "  \n".into()));

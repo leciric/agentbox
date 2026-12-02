@@ -136,7 +136,7 @@ test('pruning lets go of the drafts, text and attachments, of chats that are gon
   setDraftAttachments('pawly/lead.s1', [picture('img-closed')]);
   setDraftAttachments('pawly/agent-02', [picture('img-retired')]);
   assert.ok(draftProjects().has('pawly'));
-  assert.deepEqual((await pruneDrafts(known())).sort(), ['pawly/agent-02', 'pawly/lead.s1']);
+  assert.deepEqual((await pruneDrafts(known)).sort(), ['pawly/agent-02', 'pawly/lead.s1']);
   assert.equal(getDraft('pawly/agent-02'), '');
   assert.equal(getDraft('pawly/lead.s1'), '');
   assert.deepEqual(getDraftAttachments('pawly/lead.s1'), []);
@@ -149,12 +149,23 @@ test('pruning lets go of the drafts, text and attachments, of chats that are gon
   setDraft('pawly/lead.s2', '');
   assert.ok(!draftProjects().has('pawly'));
   // Nothing more to let go of.
-  assert.deepEqual(await pruneDrafts(known()), []);
+  assert.deepEqual(await pruneDrafts(known), []);
 });
 
 test('a failed read of the agents prunes nothing', async () => {
   setDraft('pawly/agent-07', 'kept until the agents are read');
-  assert.deepEqual(await pruneDrafts(known({ agents: undefined })), []);
+  assert.deepEqual(await pruneDrafts(() => known({ agents: undefined })), []);
   assert.equal(getDraft('pawly/agent-07'), 'kept until the agents are read');
-  assert.deepEqual(await pruneDrafts(known()), ['pawly/agent-07']);
+  assert.deepEqual(await pruneDrafts(known), ['pawly/agent-07']);
+});
+
+test('a pass judges by what is known when it gets to it, not when it started', async () => {
+  setDraft('pawly/lead.s3', 'in a session the next read lists');
+  let now = known({ sessions: new Map([['pawly', new Set(['pawly/lead'])]]) });
+  const pass = pruneDrafts(() => now);
+  // The read that lists the session comes in while the pass waits on the attachments.
+  now = known({ sessions: new Map([['pawly', new Set(['pawly/lead', 'pawly/lead.s3'])]]) });
+  assert.deepEqual(await pass, []);
+  assert.equal(getDraft('pawly/lead.s3'), 'in a session the next read lists');
+  setDraft('pawly/lead.s3', '');
 });

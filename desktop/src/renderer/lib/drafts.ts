@@ -114,12 +114,15 @@ export function chatGone(ref: string, known: KnownChats): boolean {
 // gone, and says which. Left alone they'd flag their project for ever
 // (projectsWithDraft: a draft kept for a session since closed is as much the
 // lead's as the open one), or until maxEntries pushed them out. It waits for
-// the attachments to be read back, or those would return after it.
-export async function pruneDrafts(known: KnownChats): Promise<string[]> {
+// the attachments to be read back, or those would return after it, and asks
+// for what is known only then: a read that came in while it waited counts, and
+// a session it lists as open isn't let go of on what was known before.
+export async function pruneDrafts(known: () => KnownChats): Promise<string[]> {
   await hydrated;
+  const now = known();
   const kept = new Set([...cache].filter(([, text]) => text !== '').map(([ref]) => ref));
   for (const ref of attachments.keys()) kept.add(ref);
-  const gone = [...kept].filter((ref) => chatGone(ref, known));
+  const gone = [...kept].filter((ref) => chatGone(ref, now));
   for (const ref of gone) {
     setDraft(ref, '');
     cache.delete(ref);
