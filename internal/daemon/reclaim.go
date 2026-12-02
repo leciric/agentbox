@@ -7,8 +7,8 @@ import (
 	"agentbox/internal/state"
 )
 
-// mayReclaim reports whether an agent's machine may have its memory pushed
-// out now: it is one of the daemon's agents, ready (not stopped, On hold,
+// mayReclaim reports whether an agent's machine may have its cold file cache
+// taken now: it is one of the daemon's agents, ready (not stopped, On hold,
 // being removed or gone), and its machine runs. A reclaim is started aside,
 // often seconds after it was decided; on 2026-11-06 one spun on a machine
 // no longer in the daemon's list. Machines that stopped meanwhile are left

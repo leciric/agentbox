@@ -9,37 +9,32 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
-
-	"agentbox/internal/hostos"
 )
 
 // Idle reclaim (internal/daemon/idlereclaim.go): an agent whose chat has
-// been idle a while has what it left running frozen and its memory pushed
-// out to swap, and woken again when something touches it. What stays
-// running is what the machine and its chat need to take the next message:
-// its init and system daemons, the AI tool with its adapter and MCP servers,
-// and the processes those run under. Everything else in the machine — dev
-// servers, the desktop's Xvnc and Chromium, watchers, Docker and its
-// containers — is frozen.
+// been idle a while has what it left running frozen, and woken again when
+// something touches it. The VM has no swap, so freezing gives no memory
+// back by itself: it stops what was left running from using the CPU and
+// from growing, and the file cache it no longer reads is what ReclaimIdle
+// takes. What stays running is what the machine and its chat need to take
+// the next message: its init and system daemons, the AI tool with its
+// adapter and MCP servers, and the processes those run under. Everything
+// else in the machine — dev servers, the desktop's Xvnc and Chromium,
+// watchers, Docker and its containers — is frozen.
 //
 // A cgroup whose processes all freeze is frozen where it is, so the
 // machine's systemd keeps its units as they were. One that also holds what
 // must keep running (the chat's session, which ran the dev server the agent
 // left in the background) has the rest moved into a cgroup of their own
 // beside the machine's, like a heavy run's, and moved back as they wake.
-// What can't be moved can't be frozen without the chat, and is stopped
-// instead when it is big enough to matter. Then the whole machine's memory
-// is pushed out, the chat's included: what keeps running pages back in
-// whatever it touches, and that is all.
+// What can't be moved can't be frozen without the chat, and is left running.
+// Until 2 Dec 2026 it was stopped (SIGTERM) when it held 64 MiB or more:
+// that lost the agent a server it had started, to give back memory nothing
+// had asked for.
 
 // idleCgroup names the cgroup what idle reclaim moved is frozen in, beside
 // the machine's own and its runs'.
 const idleCgroup = "agentbox.idle"
-
-// IdleStopMinRSS is how big a process tree that can't be frozen has to be
-// for idle reclaim to stop it: anything smaller isn't worth losing.
-const IdleStopMinRSS = 64 << 20
 
 // IdleFreeze is what FreezeIdle did to one agent's machine, which ThawIdle
 // undoes.
@@ -51,11 +46,12 @@ type IdleFreeze struct {
 	Moved map[int]string `json:"moved,omitempty"`
 	// Frozen are the processes frozen, the biggest first.
 	Frozen []IdleProcess `json:"frozen,omitempty"`
-	// Stopped are the processes that couldn't be frozen and were stopped.
-	Stopped []IdleProcess `json:"stopped,omitempty"`
+	// Left is how many processes couldn't be frozen (their cgroup wouldn't
+	// freeze and they couldn't be moved) and run on.
+	Left int `json:"left,omitempty"`
 }
 
-// IdleProcess is one process idle reclaim froze or stopped.
+// IdleProcess is one process idle reclaim froze.
 type IdleProcess struct {
 	PID     int    `json:"pid"`
 	Name    string `json:"name"`
@@ -65,9 +61,9 @@ type IdleProcess struct {
 
 // FreezeIdle freezes what an idle agent's machine left running, as the
 // comment above says. A machine with nothing to freeze gives an empty
-// IdleFreeze. It doesn't push memory out: ReclaimIdle does, after.
+// IdleFreeze. It gives no memory back: ReclaimIdle takes the cache, after.
 func FreezeIdle(instance string) (*IdleFreeze, error) {
-	return freezeIdle(cgroupRoot, "/proc", instance, writeCgroup, stopProcess)
+	return freezeIdle(cgroupRoot, "/proc", instance, writeCgroup)
 }
 
 // idleProc is a process in an agent's machine as freezeIdle sees it.
@@ -80,7 +76,7 @@ type idleProc struct {
 	anon int64
 }
 
-func freezeIdle(root, proc, instance string, write func(path, value string) error, stop func(pid int) error) (*IdleFreeze, error) {
+func freezeIdle(root, proc, instance string, write func(path, value string) error) (*IdleFreeze, error) {
 	machine := agentCgroup(root, instance)
 	procs, err := machineProcs(machine, proc, false)
 	if err != nil {
@@ -130,64 +126,25 @@ func freezeIdle(root, proc, instance string, write func(path, value string) erro
 	}
 	if len(move) > 0 {
 		idle := filepath.Join(machine, idleCgroup)
-		var stuck []*idleProc
 		if err := makeCgroup(idle); err != nil {
-			stuck = move
-		} else {
+			out.Left = len(move)
+		} else if err := write(filepath.Join(idle, "cgroup.freeze"), "1"); err != nil {
 			// Frozen before anything moves in, so nothing it holds runs
 			// another moment where it lands.
-			if err := write(filepath.Join(idle, "cgroup.freeze"), "1"); err != nil {
-				stuck = move
-			} else {
-				for _, p := range move {
-					if err := write(filepath.Join(idle, "cgroup.procs"), strconv.Itoa(p.PID)); err != nil {
-						stuck = append(stuck, p)
-						continue
-					}
-					out.Moved[p.PID] = p.dir
-					out.Frozen = append(out.Frozen, p.IdleProcess)
+			out.Left = len(move)
+		} else {
+			for _, p := range move {
+				if err := write(filepath.Join(idle, "cgroup.procs"), strconv.Itoa(p.PID)); err != nil {
+					out.Left++ // it runs on, where it is
+					continue
 				}
+				out.Moved[p.PID] = p.dir
+				out.Frozen = append(out.Frozen, p.IdleProcess)
 			}
 		}
-		out.Stopped = stopStuck(procs, stuck, stop)
 	}
 	slices.SortFunc(out.Frozen, func(a, b IdleProcess) int { return int(b.RSS - a.RSS) })
 	return out, nil
-}
-
-// stopStuck stops the process trees idle reclaim couldn't freeze, those of
-// them big enough to matter: each from its topmost process stuck, which
-// takes what it started with it.
-func stopStuck(procs map[int]*idleProc, stuck []*idleProc, stop func(pid int) error) []IdleProcess {
-	isStuck := map[int]bool{}
-	for _, p := range stuck {
-		isStuck[p.PID] = true
-	}
-	tree := map[int]int64{}
-	var tops []*idleProc
-	for _, p := range stuck {
-		top := p
-		for parent := procs[top.ppid]; parent != nil && isStuck[parent.PID]; parent = procs[parent.ppid] {
-			top = parent
-		}
-		if top == p {
-			tops = append(tops, p)
-		}
-		tree[top.PID] += p.RSS
-	}
-	var out []IdleProcess
-	for _, p := range tops {
-		if tree[p.PID] < IdleStopMinRSS {
-			continue
-		}
-		if err := stop(p.PID); err != nil {
-			continue
-		}
-		ip := p.IdleProcess
-		ip.RSS = tree[p.PID]
-		out = append(out, ip)
-	}
-	return out
 }
 
 // machineProcs reads every process in a machine's cgroups, by number in the
@@ -388,9 +345,9 @@ func cgroupPopulated(dir string) bool {
 	return err == nil && strings.Contains(string(b), "populated 1")
 }
 
-// ReclaimIdle pushes an idle agent's machine's memory out to swap and drops
-// its page cache, down to reclaimFloor and at most reclaimMax at once
-// (reclaimCgroup): what keeps running pages back in what it touches. It says
+// ReclaimIdle has an idle agent's machine give back the file cache it
+// hasn't used lately, at most reclaimMax at once (reclaimCgroup): nothing of
+// its processes' own memory, which has nowhere to go with no swap. It says
 // how much the machine held before and after.
 func ReclaimIdle(ctx context.Context, instance string) (before, after int64, err error) {
 	return reclaimIdle(ctx, cgroupRoot, instance, writeReclaim)
@@ -406,18 +363,4 @@ func cgroupCurrent(dir string) (int64, error) {
 		return 0, err
 	}
 	return strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-}
-
-// stopProcess asks a process to end (SIGTERM), through sudo when it isn't
-// the daemon's and the daemon runs in AgentBox's VM.
-func stopProcess(pid int) error {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	err = p.Signal(syscall.SIGTERM)
-	if err == nil || !errors.Is(err, fs.ErrPermission) || !hostos.InVM() {
-		return err
-	}
-	return sudo("kill", "", "-TERM", strconv.Itoa(pid))
 }

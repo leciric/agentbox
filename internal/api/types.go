@@ -838,13 +838,13 @@ type Settings struct {
 	// IdleTimeSeconds is how long an agent may go idle before AutoStopIdle
 	// stops it; DefaultIdleTimeSeconds when nobody chose.
 	IdleTimeSeconds int `json:"idleTimeSeconds"`
-	// IdleReclaim is "reclaim idle agents' memory", an experiment: while on,
-	// an agent whose chat has been idle IdleFreezeSeconds has what it left
-	// running (dev servers, the desktop's browser, watchers, Docker) frozen
-	// and its memory pushed out to swap, woken as soon as something touches
-	// it, and one that finished and stayed idle IdleStopSeconds has its
-	// machine stopped, started again by the next message. Off unless it was
-	// turned on.
+	// IdleReclaim is "reclaim idle agents' memory": while on, an agent whose
+	// chat has been idle IdleFreezeSeconds has what it left running (dev
+	// servers, the desktop's browser, watchers, Docker) frozen and the file
+	// cache it no longer reads given back, woken as soon as something
+	// touches it, and one that finished and stayed idle IdleStopSeconds has
+	// its machine stopped, started again by the next message. On unless it
+	// was turned off.
 	IdleReclaim       bool `json:"idleReclaim"`
 	IdleFreezeSeconds int  `json:"idleFreezeSeconds"`
 	IdleStopSeconds   int  `json:"idleStopSeconds"`
@@ -1175,7 +1175,7 @@ type Agent struct {
 	// boot. Absent when it holds nothing.
 	Memory *MemoryHold `json:"memory,omitempty"`
 	// Reclaimed says idle reclaim has its memory (Settings.IdleReclaim):
-	// "frozen" when what it left running is frozen and pushed out to swap,
+	// "frozen" when what it left running is frozen by idle reclaim,
 	// "stopped" when its machine was stopped after it finished. Absent
 	// otherwise.
 	Reclaimed string `json:"reclaimed,omitempty"`

@@ -16,7 +16,7 @@ import (
 // installation's idle time: no chat turn in progress, no running job, no
 // pending question or credential request, no terminal input and no
 // recording. A paused agent counts as idle from when it was paused
-// (state.Agent.PausedAt), since it still holds its RAM and swap either way.
+// (state.Agent.PausedAt), since it still holds its memory either way.
 
 // autoStopIdleInterval is how often the daemon checks for agents idle long
 // enough to stop, when the setting is on. Idle times are counted in hours, so

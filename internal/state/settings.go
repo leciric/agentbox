@@ -357,7 +357,8 @@ const (
 	SettingLocalNodeModules = "local_node_modules"
 	// SettingIdleReclaim says whether the daemon reclaims idle agents'
 	// memory (daemon/idlereclaim.go): an agent idle SettingIdleFreezeAfter has
-	// what it left running frozen and pushed out to swap, woken when touched,
+	// what it left running frozen and its unused file cache given back, woken
+	// when touched,
 	// and one that finished and stayed idle SettingIdleStopAfter has its
 	// machine stopped, On hold (Agent.Hold), started again by the next
 	// message or by opening it. On until somebody turns it off (FlagOn): it
@@ -417,21 +418,30 @@ func (s *Store) SeenFeatures(ctx context.Context) ([]string, error) {
 	return seen, nil
 }
 
-// DefaultIdleFreezeAfter is how long an agent's chat is idle before idle
-// reclaim freezes what it left running, when nobody chose: longer than the
-// pause between reading a reply and answering it, short enough that a dev
-// server nobody looks at gives its memory back within minutes.
-const DefaultIdleFreezeAfter = 5 * time.Minute
+// The idle reclaim waits, when nobody chose. They were 2, 5 and 10 minutes,
+// set when an idle agent's memory went to swap and came back by itself;
+// with no swap (19 Nov 2026) freezing gives no memory back, and a stop is a
+// machine to boot again and every dev server gone, so each now waits for an
+// agent whose user has really left rather than stepped away: a coffee is ten
+// minutes, a meeting half an hour, lunch an hour.
 
 // DefaultIdleReclaimAfter is how long an agent's chat is idle before idle
-// reclaim pushes its machine's memory out to swap, the first tier: nothing
-// is stopped or frozen, and what it touches again pages back in.
-const DefaultIdleReclaimAfter = 2 * time.Minute
+// reclaim takes the file cache its machine hasn't used lately, the first
+// tier: nothing is stopped or frozen, and what it reads again comes from the
+// disk. Ten minutes, as it costs the agent next to nothing, but two had it
+// drop what a user reading a reply was about to have it read again.
+const DefaultIdleReclaimAfter = 10 * time.Minute
+
+// DefaultIdleFreezeAfter is how long an agent's chat is idle before idle
+// reclaim freezes what it left running: half an hour, so a dev server the
+// user is trying by hand, in a browser AgentBox doesn't see, outlives a
+// coffee and most meetings.
+const DefaultIdleFreezeAfter = 30 * time.Minute
 
 // DefaultIdleStopAfter is how long a finished agent stays idle before idle
-// reclaim stops its machine, when nobody chose: time to read what it did and
-// ask for a change without waiting on its machine to start.
-const DefaultIdleStopAfter = 10 * time.Minute
+// reclaim stops its machine: an hour, time to read what it did, try it and
+// ask for a change after lunch without waiting on its machine to start.
+const DefaultIdleStopAfter = time.Hour
 
 // IdleReclaim reads "reclaim idle agents' memory": on until somebody turns
 // it off, and its two waits, the defaults when nobody chose.
