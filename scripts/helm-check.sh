@@ -45,6 +45,14 @@ expect_refusal() { # expect_refusal <text the error must have> [helm flags]
 expect_refusal 'database.external.dsn' --set database.mode=external
 expect_refusal '/database/mode' --set database.mode=mysql
 expect_refusal '/keda/scalingStrategy' --set keda.scalingStrategy=default
+expect_refusal 'hub.httpRoute.parentRefs' --set hub.httpRoute.enabled=true
+
+# The Gateway API route and its Envoy policy, as applied by hand on AKS.
+route=$(render -f "$chart/ci/aks-gateway.yaml" -s templates/httproute.yaml)
+for want in '^kind: HTTPRoute' '^kind: BackendTrafficPolicy' '^ +sectionName: http$' \
+  '^ +requestTimeout: "0s"' '^ +streamIdleTimeout: "3600s"' '^ +value: /$' '^ +port: 8080$'; do
+  grep -qE -- "$want" <<<"$route" || fail "the HTTPRoute lacks: $want"
+done
 
 # A runner pod's promises: no limits, no Kubernetes credentials, one runner per
 # pending placement (counted pending until it claims) and 40 at most, a deadline, and a NetworkPolicy.

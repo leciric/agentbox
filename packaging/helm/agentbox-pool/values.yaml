@@ -44,6 +44,27 @@ hub:
     host: ""
     tls: []            # [{secretName: pool-tls, hosts: [pool.example.com]}]
 
+  # The Gateway API alternative to the Ingress (Envoy Gateway, Cilium, ...):
+  # an HTTPRoute to the hub's Service. Use one of the two.
+  httpRoute:
+    enabled: false
+    name: ""           # default: <release>-agentbox-pool-hub; set it to adopt a route made by hand
+    annotations: {}
+    hostnames: []      # [agentbox.example.com]
+    # The Gateways to attach to; sectionName picks the listener.
+    #   - {group: gateway.networking.k8s.io, kind: Gateway, name: envoy-gateway,
+    #      namespace: envoy-gateway, sectionName: http}
+    parentRefs: []
+    # Envoy Gateway only: a BackendTrafficPolicy on this route. A policy on a
+    # route replaces one on the Gateway, so it must carry what the hub needs:
+    # no request timeout (runner tunnels and streams are long-lived) and an
+    # idle timeout above the tunnels' quiet periods. It sets nothing else, so the
+    # hub's own JSON error bodies pass through untouched.
+    envoyTrafficPolicy:
+      enabled: false
+      requestTimeout: 0s
+      streamIdleTimeout: 3600s
+
   # Appended to the hub's command line (it starts with --listen 0.0.0.0:8080),
   # and to its environment.
   extraArgs: []

@@ -1,6 +1,6 @@
 AgentBox pool {{ .Chart.AppVersion }}: the hub is {{ include "agentbox-pool.fullname" . }}-hub, in {{ .Release.Namespace }}.
 {{- if .Values.hub.url }}
-Daemons reach it at {{ .Values.hub.url }}{{ if not .Values.hub.ingress.enabled }} (set hub.ingress.enabled, or point your own Ingress or load balancer at the Service){{ end }}.
+Daemons reach it at {{ .Values.hub.url }}{{ if not (or .Values.hub.ingress.enabled .Values.hub.httpRoute.enabled) }} (set hub.ingress.enabled or hub.httpRoute.enabled, or point your own Ingress or load balancer at the Service){{ end }}.
 {{- else }}
 
 hub.url is not set: the hub's links will say http://localhost:8080. Set it to the address daemons reach the hub at, like https://pool.example.com.
