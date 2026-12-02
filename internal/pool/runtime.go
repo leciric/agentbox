@@ -56,6 +56,38 @@ type Runtime struct {
 	machines map[string]Machine
 	sockets  map[string]string    // the placement each kept socket is for, by name and path
 	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
+	settings map[string]int       // how many setups of each machine are under way (SettingUp), by name
+}
+
+// SettingUp records that name's runner is being set up, until done is called:
+// the machine is Starting meanwhile, though its runner is connected, so that
+// nothing runs in it (its chat's AI tool, say) before the clone, the agent's
+// logins and its session are there. A tool started a moment too soon had no
+// credentials, and answered "Authentication required" for as long as it ran.
+func (r *Runtime) SettingUp(name string) (done func()) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.settings == nil {
+		r.settings = map[string]int{}
+	}
+	r.settings[name]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.settings[name]--; r.settings[name] <= 0 {
+				delete(r.settings, name)
+			}
+		})
+	}
+}
+
+// BeingSetUp says whether a setup of name is under way (SettingUp).
+func (r *Runtime) BeingSetUp(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.settings[name] > 0
 }
 
 // RunnerGoneAfter is how long a placement may stay claimed after its runner
@@ -170,7 +202,11 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 	if r.runnerLeft(ctx, name, c, p) {
 		return incus.Instance{Name: name, Status: "Stopped"}, nil
 	}
-	return incus.Instance{Name: name, Status: status(p), LastUsedAt: p.ConnectedAt}, nil
+	st := status(p)
+	if st == "Running" && r.BeingSetUp(name) {
+		st = "Starting"
+	}
+	return incus.Instance{Name: name, Status: st, LastUsedAt: p.ConnectedAt}, nil
 }
 
 // runnerLeft says whether p's runner connected and has been gone for

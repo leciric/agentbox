@@ -461,6 +461,14 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 	}
 	rt := &pool.Runtime{PoolsFile: pools, RunnerGone: 300 * time.Millisecond}
 	rt.Add("m", pool.Machine{Pool: "team", Placement: p.ID})
+	// Its runner is connected, but until the agent's manager has set it up
+	// it is starting: nothing may run its AI tool in it before its logins.
+	setUp := rt.SettingUp("m")
+	if inst, err := rt.Instance(ctx, "m"); err != nil || inst.Status != "Starting" {
+		t.Fatalf("machine being set up = %+v, %v; want Starting", inst, err)
+	}
+	setUp()
+	setUp()
 	if inst, err := rt.Instance(ctx, "m"); err != nil || inst.Status != "Running" {
 		t.Fatalf("machine with its runner = %+v, %v", inst, err)
 	}
