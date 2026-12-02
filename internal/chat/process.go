@@ -26,6 +26,10 @@ type Process struct {
 	// when it wasn't its own doing ("killed: out of memory, …"); "" when
 	// nothing did. A turn it ends fails with that rather than a closed pipe.
 	Killed func() string
+	// ExitCause, when set, says what the daemon knows about why the process
+	// was killed, given its Wait error, for the log beside its exit: "" for
+	// an exit that wasn't a kill.
+	ExitCause func(waitErr error) string
 
 	// Set for an adapter running somewhere the agent's paths don't reach —
 	// the Home chat's on the user's computer (package homehost): its sessions

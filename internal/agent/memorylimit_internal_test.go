@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -182,5 +183,55 @@ func TestAMachineBeingFrozenReadsAsFrozenBeforeTheKernelIsDone(t *testing.T) {
 	writeCgroupFile(t, filepath.Join(dir, "cgroup.freeze"), "0\n")
 	if _, frozen := machineRunning(root, "agentbox-p-1"); frozen {
 		t.Fatal("a thawed machine reads as frozen")
+	}
+}
+
+// TestSetMemoryLimitKeepsMemoryHighBelowMemoryMax: an agent's machine gets a
+// memory.high MemoryHighMargin below its memory.max, both following the
+// limit as the VM's size moves it, and both off with no limit.
+func TestSetMemoryLimitKeepsMemoryHighBelowMemoryMax(t *testing.T) {
+	t.Parallel()
+	const mib = 1 << 20
+	for _, tc := range []struct{ limit, margin int64 }{
+		{0, 0},
+		{400 * mib, 100 * mib},    // a tenth of a 4 GiB VM: a quarter at most
+		{2048 * mib, 256 * mib},   // the least
+		{8192 * mib, 512 * mib},   // a sixteenth
+		{32768 * mib, 1024 * mib}, // the most
+	} {
+		if got := MemoryHighMargin(tc.limit); got != tc.margin {
+			t.Errorf("MemoryHighMargin(%d MiB) = %d MiB, want %d", tc.limit/mib, got/mib, tc.margin/mib)
+		}
+		if got := MemoryHigh(tc.limit); got != tc.limit-tc.margin {
+			t.Errorf("MemoryHigh(%d MiB) = %d MiB", tc.limit/mib, got/mib)
+		}
+	}
+	dir := t.TempDir()
+	writeCgroupFile(t, filepath.Join(dir, "memory.max"), "max\n")
+	writeCgroupFile(t, filepath.Join(dir, "memory.high"), "max\n")
+	var writes []string
+	write := func(path, value string) error {
+		writes = append(writes, filepath.Base(path)+"="+value)
+		return os.WriteFile(path, []byte(value+"\n"), 0o644)
+	}
+	for _, step := range []struct {
+		limit int64
+		want  []string
+	}{
+		{8 * gib, []string{"memory.max=8589934592", "memory.high=8053063680"}},
+		{8 * gib, nil}, // nothing changed: nothing written
+		{6 * gib, []string{"memory.max=6442450944", "memory.high=6039797760"}}, // the VM shrank
+		{0, []string{"memory.max=max", "memory.high=max"}},
+	} {
+		writes = nil
+		if err := setMemoryLimit(dir, step.limit, write); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(writes, step.want) {
+			t.Errorf("limit %d: wrote %v, want %v", step.limit, writes, step.want)
+		}
+	}
+	if err := setMemoryLimit(filepath.Join(dir, "gone"), gib, write); err != nil {
+		t.Errorf("a machine with no cgroup: %v", err)
 	}
 }

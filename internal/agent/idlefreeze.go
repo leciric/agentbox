@@ -76,11 +76,13 @@ type idleProc struct {
 	ppid int
 	dir  string
 	keep bool
+	// anon is its anonymous memory (RssAnon), what ending it gives back.
+	anon int64
 }
 
 func freezeIdle(root, proc, instance string, write func(path, value string) error, stop func(pid int) error) (*IdleFreeze, error) {
 	machine := agentCgroup(root, instance)
-	procs, err := machineProcs(machine, proc)
+	procs, err := machineProcs(machine, proc, false)
 	if err != nil {
 		return nil, err
 	}
@@ -188,9 +190,10 @@ func stopStuck(procs map[int]*idleProc, stuck []*idleProc, stop func(pid int) er
 	return out
 }
 
-// machineProcs reads every process in a machine's cgroups but its runs' (the
-// governor's) and the idle cgroup's (frozen already), by number in the VM.
-func machineProcs(machine, proc string) (map[int]*idleProc, error) {
+// machineProcs reads every process in a machine's cgroups, by number in the
+// VM: all of them (the thrash kill, thrash.go), or but its runs' (heavy
+// commands, which are never frozen) and the idle cgroup's (frozen already).
+func machineProcs(machine, proc string, all bool) (map[int]*idleProc, error) {
 	procs := map[int]*idleProc{}
 	err := filepath.WalkDir(machine, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -202,7 +205,7 @@ func machineProcs(machine, proc string) (map[int]*idleProc, error) {
 		if !d.IsDir() {
 			return nil
 		}
-		if path != machine && (strings.HasPrefix(d.Name(), runCgroupPrefix) || d.Name() == idleCgroup) {
+		if !all && path != machine && (strings.HasPrefix(d.Name(), runCgroupPrefix) || d.Name() == idleCgroup) {
 			return fs.SkipDir
 		}
 		b, err := os.ReadFile(filepath.Join(path, "cgroup.procs"))
@@ -247,6 +250,9 @@ func readIdleProc(proc string, pid int) (*idleProc, bool) {
 		case "VmRSS":
 			kb, _ := strconv.ParseInt(strings.TrimSuffix(value, " kB"), 10, 64)
 			p.RSS = kb << 10
+		case "RssAnon":
+			kb, _ := strconv.ParseInt(strings.TrimSuffix(value, " kB"), 10, 64)
+			p.anon = kb << 10
 		}
 	}
 	if cmd, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {

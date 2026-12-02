@@ -507,12 +507,13 @@ type Server struct {
 	vmSwap         func() int64 // the VM's swap in bytes, -1 unknown
 	setCaps        func(instance string, caps agent.Caps) error
 	thrash         func(instance string) (agent.ThrashSample, bool)
-	killLargest    func(instance string) (agent.OOMVictim, error)
+	killLargest    func(instance string, least int64) (agent.ThrashKill, error)
 	thrashing      map[string]thrashState // by instance: watchMemory's
 	memoryEvents   func(instance string) (agent.MemoryCounts, bool)
 	oomVictim      func(instance string) (agent.OOMVictim, bool)
 	oomSeen        map[string]agent.MemoryCounts
 	oomAt          map[string]time.Time // when the watch last saw a machine's kills rise
+	lastKill       map[string]killNote  // by instance: AgentBox's own last kill there (chatkilled.go)
 	loggedOnce     map[string]string
 	// shared is the agents' and lead chats' shared memory ceilings
 	// (sharedmemory.go).
@@ -630,6 +631,7 @@ func New(cfg Config) (*Server, error) {
 		oomVictim:        agent.LastOOMVictim,
 		oomSeen:          map[string]agent.MemoryCounts{},
 		oomAt:            map[string]time.Time{},
+		lastKill:         map[string]killNote{},
 		loggedOnce:       map[string]string{},
 		shared:           newSharedCgroups(),
 		oomScorer:        agent.NewOOMScorer(),

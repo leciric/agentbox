@@ -417,11 +417,13 @@ func TestThrashingAgentLosesItsLargestProcess(t *testing.T) {
 		defer mu.Unlock()
 		return sample, true
 	}
-	p.srv.killLargest = func(instance string) (agent.OOMVictim, error) {
+	var least int64
+	p.srv.killLargest = func(instance string, min int64) (agent.ThrashKill, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		killed = append(killed, instance)
-		return agent.OOMVictim{Name: "node", PID: 777, RSS: 7 << 30}, nil
+		least = min
+		return agent.ThrashKill{Killed: &agent.OOMVictim{Name: "node", PID: 777, RSS: 7 << 30}}, nil
 	}
 	// Two seconds between looks, full percent of them stalled.
 	step := func(full float64, spent bool) {
@@ -454,6 +456,11 @@ func TestThrashingAgentLosesItsLargestProcess(t *testing.T) {
 	if kills() != 1 || killed[0] != p.instance {
 		t.Fatalf("killed %v after thrashFor, want %s once", killed, p.instance)
 	}
+	// Only a process holding the margin between the machine's memory.high and
+	// its memory.max (8 GiB, half the VM) is worth killing.
+	if want := agent.MemoryHighMargin(agent.MemoryLimit(16<<30, 0)); least != want || want < 511<<20 {
+		t.Errorf("asked for a victim of %d at least, want 512 MiB", least)
+	}
 	step(80, true) // the count starts again
 	if kills() != 1 {
 		t.Errorf("killed %v again at once", killed)
@@ -470,6 +477,131 @@ func TestThrashingAgentLosesItsLargestProcess(t *testing.T) {
 		if !strings.Contains(string(events()[0].Payload), want) {
 			t.Errorf("the event %s lacks %s", events()[0].Payload, want)
 		}
+	}
+}
+
+// TestThrashWithNoVictimTellsWhatHolds: when
+// the largest process AgentBox may kill holds too little (its memory is in
+// /t, or in the chat itself), nothing is killed and no kill is counted or
+// recorded: the agent is told what holds its memory, once in a while rather
+// than every six seconds, and a chat that dies of SIGKILL then is said to
+// have no cause AgentBox knows.
+func TestThrashWithNoVictimTellsWhatHolds(t *testing.T) {
+	t.Parallel()
+	p := newPressureTest(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	sample := agent.ThrashSample{At: time.Unix(1000, 0), Spent: true, Limit: 7680 << 20, Held: 7600 << 20, Anon: 1200 << 20, Shmem: 6300 << 20, Cache: 80 << 20}
+	asked := 0
+	p.srv.vmMemory = func() int64 { return 16 << 30 }
+	p.srv.thrash = func(string) (agent.ThrashSample, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return sample, true
+	}
+	p.srv.killLargest = func(string, int64) (agent.ThrashKill, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked++
+		return agent.ThrashKill{Largest: []agent.ThrashHolder{
+			{PID: 23, Name: "claude", Anon: 225 << 20, Kept: true},
+			{PID: 60, Name: "kube-apiserver", Anon: 316 << 20},
+		}}, nil
+	}
+	step := func() {
+		mu.Lock()
+		sample.At = sample.At.Add(2 * time.Second)
+		sample.Stalled += time.Second
+		mu.Unlock()
+		p.srv.watchMemory(ctx)
+	}
+	events := func(kind string) []memory.Event {
+		events, err := p.srv.memory().Events(ctx, "hello-stack", memory.EventFilter{Types: []string{kind}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return events
+	}
+	for range 40 { // 80 seconds of it: thrashFor passes a dozen times
+		step()
+	}
+	mu.Lock()
+	n := asked
+	mu.Unlock()
+	if n < 5 {
+		t.Fatalf("looked for a victim %d times in 80 s of thrashing", n)
+	}
+	waitFor(t, "the agent to be told", func() bool { return len(events("memory_spent")) > 0 })
+	time.Sleep(50 * time.Millisecond)
+	if got := events("memory_spent"); len(got) != 1 || !strings.Contains(string(got[0].Payload), `"shmem":6606028800`) {
+		t.Errorf("told %d times in 80 s, want once, with what holds it: %+v", len(got), got)
+	}
+	if got := events("oom_kill"); len(got) != 0 {
+		t.Errorf("recorded a kill that didn't happen: %+v", got)
+	}
+	// Told again once thrashToldEvery has passed.
+	mu.Lock()
+	sample.At = sample.At.Add(thrashToldEvery)
+	mu.Unlock()
+	for range 4 {
+		step()
+	}
+	waitFor(t, "the agent to be told again", func() bool { return len(events("memory_spent")) == 2 })
+
+	a, err := p.srv.store.AgentByInstance(ctx, p.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.srv.memoryEvents = func(string) (agent.MemoryCounts, bool) { return agent.MemoryCounts{Limit: 8 << 30}, true }
+	if why := p.srv.chatKilledWhy(a, errors.New("exit status 1")); why != "" {
+		t.Errorf("an exit that wasn't a kill: %q", why)
+	}
+	if why := p.srv.chatKilledWhy(a, errors.New("exit status 137")); !strings.Contains(why, "no cause known to AgentBox") {
+		t.Errorf("a kill nobody counted: %q", why)
+	}
+}
+
+// TestKilledChatSaysWhatKilledIt: a chat that exits with status 137 is given
+// its cause from what the daemon knows then: its own thrash kill, the
+// kernel's OOM killer in its machine, or its machine being stopped.
+func TestKilledChatSaysWhatKilledIt(t *testing.T) {
+	t.Parallel()
+	p := newPressureTest(t)
+	ctx := context.Background()
+	a, err := p.srv.store.AgentByInstance(ctx, p.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed := errors.New("exit status 137")
+	var mu sync.Mutex
+	counts := agent.MemoryCounts{Kills: 2, OwnLimit: 1, Limit: 8 << 30}
+	p.srv.vmMemory = func() int64 { return 16 << 30 }
+	p.srv.memoryEvents = func(string) (agent.MemoryCounts, bool) { mu.Lock(); defer mu.Unlock(); return counts, true }
+	p.srv.oomVictim = func(string) (agent.OOMVictim, bool) {
+		return agent.OOMVictim{Name: "claude", PID: 41, RSS: 3 << 30}, true
+	}
+	p.srv.watchMemory(ctx) // the first look: what was killed before counts for nothing
+	if why := p.srv.chatKilledWhy(a, killed); !strings.Contains(why, "no cause known") {
+		t.Errorf("before any kill: %q", why)
+	}
+	// The kernel kills in its machine, for its own limit, and the chat exits
+	// before the memory watch's next look.
+	mu.Lock()
+	counts.Kills, counts.OwnLimit = 3, 2
+	mu.Unlock()
+	why := p.srv.chatKilledWhy(a, killed)
+	for _, want := range []string{"the kernel's OOM killer killed `claude` (pid 41", "its machine's own limit of 8.0 GiB"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("a kernel kill: %q lacks %q", why, want)
+		}
+	}
+	p.srv.noteKill(p.instance, agent.OOMVictim{Name: "go", PID: 9, RSS: 2 << 30}, "thrash")
+	if why := p.srv.chatKilledWhy(a, killed); !strings.Contains(why, "AgentBox's own thrash kill took `go` (pid 9") {
+		t.Errorf("after a thrash kill: %q", why)
+	}
+	p.srv.expectStop(a.Ref())
+	if why := p.srv.chatKilledWhy(a, killed); !strings.Contains(why, "stopping its machine on purpose") {
+		t.Errorf("as its machine stops: %q", why)
 	}
 }
 

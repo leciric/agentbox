@@ -217,7 +217,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	srv.vmSwap = func() int64 { return 0 }
 	srv.setCaps = func(string, agent.Caps) error { return nil }
 	srv.thrash = func(string) (agent.ThrashSample, bool) { return agent.ThrashSample{}, false }
-	srv.killLargest = func(string) (agent.OOMVictim, error) { return agent.OOMVictim{}, nil }
+	srv.killLargest = func(string, int64) (agent.ThrashKill, error) { return agent.ThrashKill{}, nil }
 	srv.memoryEvents = func(string) (agent.MemoryCounts, bool) { return agent.MemoryCounts{}, false }
 	srv.oomVictim = func(string) (agent.OOMVictim, bool) { return agent.OOMVictim{}, false }
 	srv.shared.on = func() bool { return false }

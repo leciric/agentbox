@@ -519,11 +519,11 @@ func (s *Server) watchMemory(ctx context.Context) {
 		if err := s.setCaps(a.Instance, caps); err != nil {
 			s.logOnce("caps "+a.Instance, fmt.Sprintf("swap, cpu and pids caps: %s: %v", a.Ref(), err))
 		}
-		if a.Status != state.AgentReady {
-			continue
+		ready := a.Status == state.AgentReady
+		if ready {
+			s.raiseOOMScore(a.Ref(), a.Instance)
+			s.watchThrash(ctx, a, limit)
 		}
-		s.raiseOOMScore(a.Ref(), a.Instance)
-		s.watchThrash(ctx, a, limit)
 		now, ok := s.memoryEvents(a.Instance)
 		if !ok {
 			continue
@@ -535,6 +535,20 @@ func (s *Server) watchMemory(ctx context.Context) {
 			s.oomAt[a.Instance] = time.Now()
 		}
 		s.mu.Unlock()
+		if !known && now.Kills > 0 {
+			// Before this daemon was there to tell anyone: said once, so the
+			// log has every kill the daemon sees.
+			s.logf("memory: %s: %d of its machine's processes had been killed for memory before this daemon first looked (%d times at its own limit)", a.Ref(), now.Kills, now.OwnLimit)
+		}
+		if !ready {
+			// One being made has no chat to tell yet: its kills are logged.
+			if known && now.Kills > seen.Kills {
+				s.countOOMKills(now.Kills - seen.Kills)
+				s.logf("memory: %s: %d of its machine's processes killed for memory while it was being made (%d more times at its own limit of %s)",
+					a.Ref(), now.Kills-seen.Kills, now.OwnLimit-seen.OwnLimit, agent.HumanBytes(now.Limit))
+			}
+			continue
+		}
 		// The first look at a machine counts what was killed before this
 		// daemon was there to tell anyone.
 		if known && now.Kills > seen.Kills {
@@ -580,22 +594,31 @@ func (s *Server) lastMem() pressure.Mem {
 	return h.g.Last().Mem
 }
 
-// thrashFor is how long an agent stays spent — its memory and swap — and
-// stalled before its largest process is killed (agent/thrash.go): three
-// looks, so a build's moment at its peak isn't thrashing. In the load lab
-// every second of it was the VM's disk reading 200 MB/s and the daemon's
-// requests waiting seconds on it.
+// thrashFor is how long an agent stays spent — holding all it may of memory
+// that can't be given back — and stalled before its largest process is
+// killed (agent/thrash.go): three looks, so a build's moment at its peak
+// isn't thrashing. In the load lab every second of it was the VM's disk
+// reading 200 MB/s and the daemon's requests waiting seconds on it.
 const thrashFor = 6 * time.Second
 
+// thrashToldEvery is the least time between two messages telling an agent
+// what holds its memory when nothing in it was worth killing: it stays as it
+// is until the agent does something about it, and each message is a turn.
+const thrashToldEvery = 10 * time.Minute
+
 // thrashState is what watchThrash knows of one machine: the look it was
-// first seen spent at, zero when it isn't.
+// first seen spent at, zero when it isn't, and when it was last told what
+// holds its memory.
 type thrashState struct {
 	since agent.ThrashSample
+	told  time.Time
 }
 
-// watchThrash kills the largest process of an agent that has been thrashing
-// at its own limit for thrashFor, and tells it, as the kernel's OOM killer
-// would have, sooner.
+// watchThrash acts on an agent that has been thrashing at its own limit for
+// thrashFor: its largest process is killed, as the kernel's OOM killer would
+// have, sooner, and it is told; or, when nothing it may kill holds enough to
+// end it (agent.ThrashMinVictim), nothing is, and it is told what holds its
+// memory instead, at most every thrashToldEvery. limit is its memory.max.
 func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 	now, ok := s.thrash(a.Instance)
 	s.mu.Lock()
@@ -611,25 +634,58 @@ func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 	case st.since.At.IsZero():
 		st.since = now
 	}
-	kill := now.Spent && now.At.Sub(st.since.At) >= thrashFor && now.StalledShare(st.since) >= agent.ThrashShare
-	if kill {
+	act := now.Spent && now.At.Sub(st.since.At) >= thrashFor && now.StalledShare(st.since) >= agent.ThrashShare
+	stalled := now.StalledShare(st.since)
+	if act {
 		st.since = agent.ThrashSample{}
 	}
+	mayTell := st.told.IsZero() || now.At.Sub(st.told) >= thrashToldEvery
 	s.thrashing[a.Instance] = st
 	s.mu.Unlock()
-	if !kill {
+	if !act {
 		return
 	}
-	v, err := s.killLargest(a.Instance)
+	k, err := s.killLargest(a.Instance, agent.ThrashMinVictim(limit))
 	if err != nil {
 		s.logOnce("thrash "+a.Instance, fmt.Sprintf("memory: %s is thrashing at its limit: %v", a.Ref(), err))
 		return
 	}
+	held := fmt.Sprintf("%s that can't be given back with no swap (%s in its processes, %s in files in /t and /dev/shm, which are memory) of the %s it may have, and %s of file cache",
+		agent.HumanBytes(now.Held), agent.HumanBytes(now.Anon), agent.HumanBytes(now.Shmem), agent.HumanBytes(limit), agent.HumanBytes(now.Cache))
+	if k.Killed == nil {
+		// Nothing worth killing: said in the log every time, and to the agent
+		// now and then.
+		what := fmt.Sprintf("its machine holds %s, stalled on memory %.0f%% of the last %s; nothing was killed, as no process AgentBox may kill holds %s or more, so killing one would free nothing that lasts. The largest: %s",
+			held, stalled*100, thrashFor, agent.HumanBytes(agent.ThrashMinVictim(limit)), holderWords(k.Largest))
+		s.logf("memory: %s is thrashing at its limit and nothing was killed: %s", a.Ref(), what)
+		if !mayTell {
+			return
+		}
+		s.mu.Lock()
+		st := s.thrashing[a.Instance]
+		st.told = now.At
+		s.thrashing[a.Instance] = st
+		s.mu.Unlock()
+		text := "Your machine is out of memory and spending its time reclaiming rather than running: " + strings.Replace(what, "its machine holds", "it holds", 1) + ". " +
+			"Free some: delete what you no longer need under /t and /dev/shm (`du -sh /t/* | sort -h`), stop servers, containers and watchers you left running, and run fewer workers at once."
+		go func() {
+			ctx := context.WithoutCancel(ctx)
+			if _, err := s.tellUnlessRetired(ctx, a, text); err != nil {
+				s.logf("memory: telling %s what holds its memory: %v", a.Ref(), err)
+			}
+			s.captureEvent(ctx, a.Project, a.Name, "memory_spent", map[string]any{
+				"limit": limit, "held": now.Held, "anon": now.Anon, "shmem": now.Shmem, "cache": now.Cache,
+			}, "")
+		}()
+		return
+	}
+	v := *k.Killed
+	s.noteKill(a.Instance, v, "thrash")
 	s.countOOMKills(1)
-	text := fmt.Sprintf("`%s` (pid %d, using %s) was killed for memory: your machine had used all its memory (%s) for %s, "+
+	text := fmt.Sprintf("`%s` (pid %d, using %s) was killed for memory: your machine had held %s for %s, "+
 		"and was reading its programs back from the disk more than running them. "+
 		"Run fewer packages or workers at once (go test -p 2 ./..., vitest --maxWorkers=2, make -j2, one test file at a time) and try again.",
-		v.Name, v.PID, agent.HumanBytes(v.RSS), agent.HumanBytes(limit), thrashFor)
+		v.Name, v.PID, agent.HumanBytes(v.RSS), held, thrashFor)
 	s.logf("memory: %s: %s", a.Ref(), text)
 	go func() {
 		ctx := context.WithoutCancel(ctx)
@@ -641,6 +697,23 @@ func (s *Server) watchThrash(ctx context.Context, a state.Agent, limit int64) {
 			"process": v.Name, "pid": v.PID, "rss": v.RSS,
 		}, "")
 	}()
+}
+
+// holderWords names a machine's biggest processes for the log and its agent,
+// saying which AgentBox never kills.
+func holderWords(hs []agent.ThrashHolder) string {
+	if len(hs) == 0 {
+		return "no process holds any"
+	}
+	var out []string
+	for _, h := range hs {
+		w := fmt.Sprintf("`%s` (pid %d) %s", h.Name, h.PID, agent.HumanBytes(h.Anon))
+		if h.Kept {
+			w += ", which your chat needs"
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, "; ")
 }
 
 // agentMemoryShare is the share of the VM, in percent, one agent may have

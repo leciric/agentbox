@@ -44,6 +44,7 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 		if p != nil {
 			proc := chat.StartRemote(p.Stdin, p.Stdout, p, stderr)
 			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved, auth
+			proc.ExitCause = func(waitErr error) string { return s.chatKilledWhy(a, waitErr) }
 			return proc, nil
 		}
 		// The incus command stands in for Incus (tests): ChatCommand below.
