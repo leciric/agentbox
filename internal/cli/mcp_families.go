@@ -482,7 +482,8 @@ func messageProjectTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"that touches it, an ask the user made (\"@other ask them …\"). Its lead is woken, and its reply comes into this chat. "+
 			"Write for a colleague who hasn't read this conversation, in a few lines; point at paths rather than pasting files. "+
 			"The first message between two projects waits for the user's approval. Project \"home\" is the user's Home chat, "+
-			"which may have a shell on the user's own computer: send it what to run or check there, and it answers once.",
+			"which may have a shell on the user's own computer: send it what to run or check there; each ask waits for the "+
+			"user's approval, and it answers once.",
 		"send: message to project's lead. align: start agreeing with project on topic, when both make the same change (one "+
 			"API shape, one library); you exchange replies until one of you settles it. reply: answer in thread_id, when its "+
 			"last message asked or it is an alignment (12 messages at most). settle: end alignment thread_id with summary, saved "+

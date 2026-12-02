@@ -24,7 +24,8 @@ type firstContacts struct {
 func (f *firstContacts) approve(_ context.Context, project string, req api.ChatPermission) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if req.Approval != "project" {
+	// First contact between two projects, or a lead asking the Home chat.
+	if req.Approval != "project" && req.Approval != "home" {
 		panic("asked to approve " + req.Approval)
 	}
 	if f.asked == nil {

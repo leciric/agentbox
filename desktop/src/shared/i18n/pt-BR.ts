@@ -2625,6 +2625,7 @@ export const ptBR: Messages = {
   'chat.permission.oneOf': '1 de {count}',
   'chat.permission.approval': 'O chat do projeto quer mudar uma skill',
   'chat.permission.projectApproval': 'O chat do projeto quer falar com o de outro projeto',
+  'chat.permission.homeApproval': 'O chat do projeto quer pedir algo ao chat Início, que pode rodá-lo no seu computador',
   'chat.permission.agentApproval': 'O chat do projeto quer destruir um agente com trabalho sem commit',
   'chat.permission.sending': 'Enviando…',
   'chat.permission.moreChoices': 'Outras formas de responder',
