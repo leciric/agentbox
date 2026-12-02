@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -76,6 +77,7 @@ func (c *conversation) book(ad *adapter, kind, turn string, res *acp.PromptRespo
 		timed = timing{output: res.MainOutput(), ms: timedMS}
 	}
 	cost := ad.spend.take()
+	c.rememberSessionCost(ad)
 	rows := tokenRows(state.TokenRow{
 		Project: c.agent.Project,
 		Agent:   c.agent.Name,
@@ -90,6 +92,24 @@ func (c *conversation) book(ad *adapter, kind, turn string, res *acp.PromptRespo
 	if len(rows) > 0 {
 		go c.m.recordTokens(rows)
 	}
+}
+
+// rememberSessionCost keeps the adapter's running total with the chat, for
+// the resume that restores it (state.Chat.SessionCost). The conversation is
+// locked; the write happens off the lock.
+func (c *conversation) rememberSessionCost(ad *adapter) {
+	if ad.sessionID == "" || ad.sessionID != c.stored.SessionID || ad.spend.cost == c.stored.SessionCost {
+		return
+	}
+	c.stored.SessionCost = ad.spend.cost
+	project, agent, stored := c.agent.Project, c.agent.Name, c.stored
+	stored.Options = maps.Clone(stored.Options)
+	stored.ToolAccounts = maps.Clone(stored.ToolAccounts)
+	c.m.background.Go(func() {
+		if err := c.m.Store.SaveChat(context.Background(), project, agent, stored); err != nil {
+			c.m.logf("chat %s/%s: saving the session's cost: %v", project, agent, err)
+		}
+	})
 }
 
 // timing is what a turn's main loop generated, in output tokens, and how

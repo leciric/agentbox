@@ -34,6 +34,11 @@ type Chat struct {
 	// ToolAccounts are the accounts chosen for the other tools, tool →
 	// account (codex, cursor), "" or missing for the project's.
 	ToolAccounts AccountMap
+	// SessionCost is the session's running cost as its adapter last reported
+	// it. Claude Code restores that total when it resumes the session, so the
+	// token ledger counts a woken session's cost from here rather than from
+	// zero; 0 whenever SessionID changes.
+	SessionCost float64
 }
 
 // ChatItems returns an agent's conversation, in order.
@@ -169,8 +174,8 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 func (s *Store) Chat(ctx context.Context, project, agent string) (Chat, error) {
 	c := Chat{Options: map[string]string{}}
 	var options, toolAccounts string
-	err := s.db.QueryRowContext(ctx, `SELECT session_id, options, handoff, tool, next_tool, account, tool_accounts FROM chats WHERE project = ? AND agent = ?`, project, agent).
-		Scan(&c.SessionID, &options, &c.Handoff, &c.Tool, &c.NextTool, &c.Account, &toolAccounts)
+	err := s.db.QueryRowContext(ctx, `SELECT session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost FROM chats WHERE project = ? AND agent = ?`, project, agent).
+		Scan(&c.SessionID, &options, &c.Handoff, &c.Tool, &c.NextTool, &c.Account, &toolAccounts, &c.SessionCost)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, nil
 	}
@@ -192,10 +197,10 @@ func (s *Store) SaveChat(ctx context.Context, project, agent string, c Chat) err
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO chats (project, agent, session_id, options, handoff, tool, next_tool, account, tool_accounts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO chats (project, agent, session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project, agent) DO UPDATE SET session_id = excluded.session_id, options = excluded.options, handoff = excluded.handoff,
-			tool = excluded.tool, next_tool = excluded.next_tool, account = excluded.account, tool_accounts = excluded.tool_accounts`,
-		project, agent, c.SessionID, string(options), c.Handoff, c.Tool, c.NextTool, c.Account, c.ToolAccounts.String())
+			tool = excluded.tool, next_tool = excluded.next_tool, account = excluded.account, tool_accounts = excluded.tool_accounts, session_cost = excluded.session_cost`,
+		project, agent, c.SessionID, string(options), c.Handoff, c.Tool, c.NextTool, c.Account, c.ToolAccounts.String(), c.SessionCost)
 	return err
 }
 

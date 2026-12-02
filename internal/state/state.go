@@ -1931,6 +1931,9 @@ var migrations = []string{
 	`INSERT OR IGNORE INTO pool_projects (pool, project)
 		SELECT substr(placement, 6), name FROM projects WHERE placement LIKE 'pool:%'
 		UNION SELECT substr(placement, 6), project FROM agents WHERE placement LIKE 'pool:%'`,
+	// The running cost Claude Code last reported for a chat's session, which
+	// it carries into a resume of that session (Chat.SessionCost).
+	`ALTER TABLE chats ADD COLUMN session_cost REAL NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
