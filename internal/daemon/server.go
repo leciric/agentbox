@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"agentbox/internal/acp"
 	"agentbox/internal/agent"
 	"agentbox/internal/agentrt"
@@ -298,23 +300,24 @@ type Server struct {
 	// homeHost is the desktop app's helper on the user's computer, which the
 	// Home chat runs through when it is there, and homePlace where its adapter
 	// last started, by session (homehost.go). homePlace is under mu.
-	homeHost     homehost.Hub
-	homePlace    map[string]string // by session ref
-	lastStates   map[string]api.AgentChange
-	previewAddr  string                     // where the preview proxy listens; empty when it's off
-	previewIPs   map[string]previewTarget   // agents' addresses, cached for the preview proxy
-	previewPools map[string]*http.Transport // the preview proxy's connections to pool machines, by machine name
-	claudeLogins map[string]*claudeLogin    // in-app Claude Code logins, by job
-	githubLogins map[string]*githubLogin    // GitHub sign-ins through gh, by job
-	githubGH     github.GHLogin             // the gh they sign in with (githublogin.go)
-	installGH    bool                       // whether a sign-in installs a missing gh: in AgentBox's own VM
-	geminiLogins map[string]*claudeLogin    // Gemini CLI's Google sign-ins, by job
-	distilling   map[string]bool            // projects with a distillation running, by name
-	leadCaches   map[string]*leadCache      // leads' prompt caches and their cards, by project (cachecard.go)
-	snaps        snapStore                  // SnapShots waiting for the app's composer (snaps.go)
-	leadWaits    map[string]bool            // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
-	toldWaiting  map[string]bool            // agents whose chat has been told they wait on background work, until they finish, by ref
-	reviews      map[string]*reviewRound    // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
+	homeHost       homehost.Hub
+	homePlace      map[string]string // by session ref
+	lastStates     map[string]api.AgentChange
+	previewAddr    string                     // where the preview proxy listens; empty when it's off
+	previewIPs     map[string]previewTarget   // agents' addresses, cached for the preview proxy
+	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
+	previewPools   map[string]*http.Transport // the preview proxy's connections to pool machines, by machine name
+	claudeLogins   map[string]*claudeLogin    // in-app Claude Code logins, by job
+	githubLogins   map[string]*githubLogin    // GitHub sign-ins through gh, by job
+	githubGH       github.GHLogin             // the gh they sign in with (githublogin.go)
+	installGH      bool                       // whether a sign-in installs a missing gh: in AgentBox's own VM
+	geminiLogins   map[string]*claudeLogin    // Gemini CLI's Google sign-ins, by job
+	distilling     map[string]bool            // projects with a distillation running, by name
+	leadCaches     map[string]*leadCache      // leads' prompt caches and their cards, by project (cachecard.go)
+	snaps          snapStore                  // SnapShots waiting for the app's composer (snaps.go)
+	leadWaits      map[string]bool            // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
+	toldWaiting    map[string]bool            // agents whose chat has been told they wait on background work, until they finish, by ref
+	reviews        map[string]*reviewRound    // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
 	// adversarial is the agents whose finish is under adversarial review, or
 	// was sent back by it, by ref; adversarialSent the agents sent back since
 	// the lead last asked them for work (adversarial.go).

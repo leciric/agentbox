@@ -349,6 +349,13 @@ func hasRealPage(pages []BrowserPage) bool {
 func (m *Manager) displayScreenshot(ctx context.Context, a state.Agent, file, id string) error {
 	tmp := "/tmp/agentbox-screenshot-" + id + ".png"
 	script := `[ -e /tmp/.X11-unix/X99 ] || { echo "the display isn't running: start the browser first" >&2; exit 1; }
+# A browser starting is up before its window is drawn (most of all on a fresh
+# pool pod, short of CPU): wait a little for the window, then for its paint.
+i=0
+while pgrep -u "$(id -u)" -x chromium >/dev/null && ! DISPLAY=:99 xdotool search --onlyvisible --class chromium >/dev/null 2>&1 && [ $i -lt 50 ]; do
+  i=$((i + 1)); sleep 0.2
+done
+[ $i -eq 0 ] || sleep 1
 ffmpeg -loglevel error -f x11grab -i :99 -frames:v 1 -y ` + tmp
 	if _, err := m.agentShell(ctx, a, script); err != nil {
 		return fmt.Errorf("taking the screenshot: %w", err)
