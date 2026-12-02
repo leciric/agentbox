@@ -1913,6 +1913,12 @@ type MemoryUsageAgent struct {
 	State  string `json:"state"`
 	Memory int64  `json:"memory"`
 	Swap   int64  `json:"swap"`
+	// Idle says the daemon knows the agent to be doing nothing: its machine
+	// runs or is paused with no turn of its chat going, no background work
+	// it waits on and no heavy command. False for a busy one, and when the
+	// daemon can't say: what stops an agent for memory (the VM's front end,
+	// with the user's computer out of it) takes an idle one first.
+	Idle bool `json:"idle,omitempty"`
 }
 
 // ZramUsage is what a host's zram swap devices report: SwapBytes is the

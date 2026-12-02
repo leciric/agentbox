@@ -1038,6 +1038,7 @@ export interface MemoryUsageAgent {
   state: string;
   memory: number;
   swap: number;
+  idle?: boolean;
 }
 
 export interface ZramUsage {
