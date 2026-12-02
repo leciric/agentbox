@@ -1,9 +1,9 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX, ShieldOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
-import { agentPermissionState } from '../../lib/chat';
+import { agentPermissionState, chatKey } from '../../lib/chat';
 import { useT } from '../../lib/i18n';
 import { cn, errorMessage } from '../../lib/utils';
 import { DiffView } from './ChangedFiles';
@@ -28,13 +28,25 @@ const outcomeKey = {
   approvedAlways: 'chat.agentPermission.approvedAlways',
   denied: 'chat.agentPermission.denied',
   gone: 'chat.agentPermission.gone',
+  dismissed: 'chat.agentPermission.dismissed',
 } as const;
 
-export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
+export function AgentPermissionCard({ item, chatRef }: { item: T.ChatItem; chatRef?: string }) {
   const t = useT();
   const ap = item.agentPermission!;
   const { permission, tool } = ap;
   const answer = useMutation({ mutationFn: (option: string) => api.answerChat(ap.ref, ap.item, option), onError: (err) => toast.error(errorMessage(err)) });
+  // Dismiss settles the card alone, for a request dealt with somewhere it
+  // never heard of, which would otherwise mark the session as needing you.
+  // The card it answers with is the one to show: settled already, when the
+  // event that settled it never reached this chat, it sends none again.
+  const queryClient = useQueryClient();
+  const dismiss = useMutation({
+    mutationFn: () => api.dismissAgentPermission(chatRef!, item.id),
+    onSuccess: (settled) =>
+      queryClient.setQueryData<T.ChatThread>(chatKey(chatRef!), (th) => th && { ...th, items: th.items.map((it) => (it.id === settled.id ? settled : it)) }),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const state = agentPermissionState(permission);
   const waiting = state === 'waiting';
   const detail = tool?.command || tool?.paths?.[0];
@@ -90,9 +102,25 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
           planApprove={permission.planApprove}
           keys
         />
-      ) : (
+      ) : null}
+      {waiting && chatRef ? (
+        <div className="mt-1.5 flex min-w-0 items-center gap-2 text-caption text-subtle">
+          <span className="min-w-0 flex-1">{t('chat.agentPermission.staleHint')}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-md px-1.5 py-0.5 transition hover:bg-surface-strong hover:text-primary disabled:opacity-50"
+            disabled={dismiss.isPending}
+            onClick={() => dismiss.mutate()}
+            title={t('chat.agentPermission.dismissTip')}
+            data-agent-permission-dismiss
+          >
+            {t('chat.agentPermission.dismiss')}
+          </button>
+        </div>
+      ) : null}
+      {waiting ? null : (
         <p className={cn('mt-1 text-caption', state === 'denied' ? 'text-rose-200/80' : state === 'gone' ? 'text-subtle' : 'text-emerald-200/80')} data-agent-permission-outcome>
-          {t(outcomeKey[state])}
+          {t(outcomeKey[ap.dismissed ? 'dismissed' : state])}
         </p>
       )}
     </div>

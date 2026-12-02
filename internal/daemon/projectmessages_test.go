@@ -24,7 +24,8 @@ type firstContacts struct {
 func (f *firstContacts) approve(_ context.Context, project string, req api.ChatPermission) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if req.Approval != "project" {
+	// First contact between two projects, or a lead asking the Home chat.
+	if req.Approval != "project" && req.Approval != "home" {
 		panic("asked to approve " + req.Approval)
 	}
 	if f.asked == nil {
@@ -302,15 +303,15 @@ func TestTheFirstMessageWaitsForTheUser(t *testing.T) {
 	}
 }
 
-// What a lead may not send: to itself, to Home, to nobody, nothing, or too
-// much. A secret is scrubbed, and a message can't close its own fence.
+// What a lead may not send: to itself, an alignment to Home, to nobody,
+// nothing, or too much. A secret is scrubbed, and a message can't close its own fence.
 func TestProjectMessagesAreCheckedScrubbedAndFenced(t *testing.T) {
 	t.Parallel()
 	d, _ := twoProjects(t)
 	ctx := context.Background()
 	for _, req := range []api.ProjectMessageRequest{
 		{Project: "web", Message: "me"},
-		{Project: state.HomeProject, Message: "home"},
+		{Project: state.HomeProject, Message: "home", Topic: "ports"},
 		{Project: "nope", Message: "who?"},
 		{Project: "api", Message: "   "},
 		{Project: "api", Message: strings.Repeat("x", maxProjectMessage+1)},

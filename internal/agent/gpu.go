@@ -347,9 +347,9 @@ func (m *Manager) gpuSteps(instance string, want VMGPU, devices map[string]map[s
 			continue
 		}
 		if ok {
-			steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, instance, d.name) })
+			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, instance, d.name) })
 		}
-		steps = append(steps, func(ctx context.Context, c incus.Client) error {
+		steps = append(steps, func(ctx context.Context, c stepRuntime) error {
 			if d.content != "" {
 				if err := writeProfile(strings.TrimPrefix(d.options[0], "source="), d.content); err != nil {
 					return err
@@ -360,7 +360,7 @@ func (m *Manager) gpuSteps(instance string, want VMGPU, devices map[string]map[s
 	}
 	for _, name := range vgpuDevices {
 		if _, ok := devices[name]; ok && !keep[name] {
-			steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, instance, name) })
+			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, instance, name) })
 		}
 	}
 	return steps
@@ -373,12 +373,12 @@ func (m *Manager) settleGPU(ctx context.Context, instance string) error {
 	if err != nil {
 		return err
 	}
-	devices, err := m.Incus.Devices(ctx, instance)
+	devices, err := m.devices().Devices(ctx, instance)
 	if err != nil {
 		return err
 	}
 	for _, step := range m.gpuSteps(instance, want, devices) {
-		if err := step(ctx, m.Incus); err != nil {
+		if err := step(ctx, m.forSteps()); err != nil {
 			return err
 		}
 	}

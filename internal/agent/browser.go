@@ -132,7 +132,7 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	}
 	m.installWallpaper(ctx, a)
 	m.installTheme(ctx, a)
-	return m.Incus.WriteFile(ctx, a.Instance, browserScriptPath, browserScript, 0, 0, 0o755)
+	return m.Runtime.WriteFile(ctx, a.Instance, browserScriptPath, browserScript, 0, 0, 0o755)
 }
 
 // addSocketProxy makes a port that listens on the agent's 127.0.0.1 reachable
@@ -158,7 +158,7 @@ func (m *Manager) addSocketProxy(ctx context.Context, a state.Agent, device, ser
 		return err
 	}
 	_ = os.Remove(socket) // left by an earlier device
-	err := m.Incus.AddDevice(ctx, a.Instance, device,
+	err := m.devices().AddDevice(ctx, a.Instance, device,
 		"proxy",
 		"listen=unix:"+socket,
 		fmt.Sprintf("connect=tcp:127.0.0.1:%d", port),
@@ -171,7 +171,7 @@ func (m *Manager) addSocketProxy(ctx context.Context, a state.Agent, device, ser
 
 func (m *Manager) runBrowserScript(ctx context.Context, a state.Agent, action string) error {
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, browserScriptPath+" "+action, nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, browserScriptPath+" "+action, nil, &out, &out); err != nil {
 		if msg := strings.TrimSpace(out.String()); msg != "" {
 			return fmt.Errorf("browser %s: %s", action, msg)
 		}
@@ -188,11 +188,11 @@ func (m *Manager) BrowserStatus(ctx context.Context, a state.Agent) (BrowserStat
 	if m.BrowserSocket == nil {
 		return status, nil
 	}
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil || inst.Status != "Running" {
 		return status, err
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return status, err
 	}
@@ -341,18 +341,41 @@ func (m *Manager) DialVNC(ctx context.Context, a state.Agent) (net.Conn, error) 
 }
 
 func (m *Manager) dialVNC(ctx context.Context, a state.Agent) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", m.BrowserSocket(a.Instance, "vnc"))
+	return m.dialBrowser(ctx, a, "vnc")
+}
+
+// dialBrowser reaches service's port on the agent's 127.0.0.1: through its
+// proxy device's socket here, or, for a pool's machine, which has no
+// devices, through its runner (runnerapi.PathDial).
+func (m *Manager) dialBrowser(ctx context.Context, a state.Agent, service string) (net.Conn, error) {
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		return m.Pools.DialPort(ctx, a.Instance, browserPorts[service].port)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unix", m.BrowserSocket(a.Instance, service))
+}
+
+// browserDevices are the agent's devices, as far as its desktop goes: a
+// pool's machine has none, and its runner reaches every port, as if it had
+// them all.
+func (m *Manager) browserDevices(ctx context.Context, a state.Agent) (map[string]map[string]string, error) {
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		all := map[string]map[string]string{}
+		for _, p := range browserPorts {
+			all[p.device] = nil
+		}
+		return all, nil
+	}
+	return m.devices().Devices(ctx, a.Instance)
 }
 
 // devtools is an HTTP client for the agent's DevTools endpoint, through its
 // proxy device. Chromium only answers requests addressed to 127.0.0.1 or
 // localhost, so URLs keep that host.
 func (m *Manager) devtools(a state.Agent) *http.Client {
-	socket := m.BrowserSocket(a.Instance, "cdp")
 	return &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			return m.dialBrowser(ctx, a, "cdp")
 		},
 	}}
 }

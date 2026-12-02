@@ -64,6 +64,7 @@ jobs:
       native: ${{ steps.paths.outputs.native }}
       native_windows: ${{ steps.paths.outputs.native_windows }}
       hub: ${{ steps.paths.outputs.hub }}
+      helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
       macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
@@ -139,7 +140,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true native=true native_windows=true hub=true vuln=true macos=true windows=true
+            go=true desktop=true mobile=true native=true native_windows=true hub=true helm=true vuln=true macos=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -151,7 +152,7 @@ jobs:
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             macos=true windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "native=$native" "native_windows=$native_windows" "hub=$hub" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "native=$native" "native_windows=$native_windows" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
   # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
   # builds for a Mac. CI runs no Go tests: each change tests the packages it
@@ -503,6 +504,25 @@ jobs:
             go-check-${{ runner.os }}-
 
       - run: hub/scripts/npm-check.sh "$RUNNER_TEMP/hub-npm"
+
+  # The pool's Helm chart (packaging/helm/agentbox-pool): helm lint and helm
+  # template, with the chart's defaults and each of its ci/ values files, and
+  # what the chart must refuse and promise (scripts/helm-check.sh). Its images
+  # are built by the Pool images workflow, which also pushes the chart.
+  helm:
+    name: Helm chart
+    needs: changes
+    if: needs.changes.outputs.helm == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.1
+
+      - run: scripts/helm-check.sh
 
   # The macOS agentbox, as a release builds it: with cgo, which the
   # experimental vz driver's bindings to Apple's Virtualization framework need

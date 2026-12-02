@@ -187,3 +187,32 @@ func TestFinishedJobsLeaveMemory(t *testing.T) {
 		t.Fatal("a running job isn't in memory")
 	}
 }
+
+// A job's context names it, which is how what it makes says which job to
+// cancel (api.Agent.CreateJob), and cancelling that job ends it cancelled.
+func TestJobContextNamesTheJob(t *testing.T) {
+	t.Parallel()
+	store := newFakeJobStore()
+	close(store.releaseFinish)
+	js := newJobs(context.Background(), store, newBroker())
+	if id := jobOf(context.Background()); id != "" {
+		t.Fatalf("jobOf outside a job = %q", id)
+	}
+	seen := make(chan string, 1)
+	j, err := js.start("create", "x", func(ctx context.Context, log io.Writer) (any, error) {
+		seen <- jobOf(ctx)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := <-seen; id != j.snapshot().ID {
+		t.Fatalf("jobOf in the job = %q; want %q", id, j.snapshot().ID)
+	}
+	j.cancel()
+	waitFor(t, "the job to finish", func() bool { return j.snapshot().Done() })
+	if st := j.snapshot().Status; st != api.JobCancelled {
+		t.Fatalf("a cancelled job is %s", st)
+	}
+}

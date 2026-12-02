@@ -49,7 +49,7 @@ func (m *Manager) nodeModulesMetaPath(a state.Agent) string {
 // machine copied from another agent loses that agent's. Best-effort: without
 // them the agent installs into its worktree, as before.
 func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		m.logf("%s keeps node_modules in its worktree: %v", a.Ref(), err)
 		return
@@ -64,12 +64,12 @@ func (m *Manager) ensureNodeModules(ctx context.Context, a state.Agent) {
 				delete(want, name)
 				continue
 			}
-			if err := m.Incus.RemoveDevice(ctx, a.Instance, name); err != nil {
+			if err := m.devices().RemoveDevice(ctx, a.Instance, name); err != nil {
 				m.logf("removing %s from %s: %v", name, a.Ref(), err)
 			}
 		}
 		for name, w := range want {
-			if err := m.Incus.AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
+			if err := m.devices().AddDevice(ctx, a.Instance, name, "disk", "source="+w[0], "path="+w[1]); err != nil {
 				m.logf("%s keeps %s in its worktree: %v", a.Ref(), w[1], err)
 			}
 		}
@@ -141,7 +141,7 @@ func (m *Manager) nodeModulesSources(ctx context.Context, a state.Agent) {
 	if meta, ok := m.nodeModulesMeta(a); ok {
 		m.NodeModules.Restore(a.Instance, a.Project, nodeModulesInstalls(a.Worktree, meta))
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return
 	}
@@ -228,12 +228,12 @@ func (m *Manager) handBackNodeModules(ctx context.Context, a state.Agent) {
 	}
 	m.logf("Starting %s to hand its node_modules back to you", a.Ref())
 	ClearStaleCgroups(a.Instance)
-	if err := m.Incus.Start(ctx, a.Instance); err != nil {
+	if err := m.Runtime.Start(ctx, a.Instance); err != nil {
 		m.logf("Starting %s: %v; what root made in its node_modules stays", a.Ref(), err)
 		return
 	}
 	args := append([]string{"chown", "-R", fmt.Sprintf("%d:%d", m.User.UID, m.User.GID)}, mounts...)
-	if _, err := m.Incus.Exec(ctx, a.Instance, args...); err != nil {
+	if _, err := m.Runtime.Exec(ctx, a.Instance, args...); err != nil {
 		m.logf("Handing %s's node_modules back: %v", a.Ref(), err)
 	}
 }
@@ -272,7 +272,7 @@ func (m *Manager) nodeABI(ctx context.Context, a state.Agent) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := "cd " + shellQuote(a.Worktree) + " && node -p process.versions.modules 2>/dev/null"
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, cmd, nil, &out, nil); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, cmd, nil, &out, nil); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(out.String())

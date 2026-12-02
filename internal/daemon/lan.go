@@ -936,6 +936,7 @@ var lanNever = []struct {
 	{"terminals", regexp.MustCompile(`^\S+ .*/terminal(/|$)`)},
 	{"the browser and Android views", regexp.MustCompile(`^\S+ /v1/agents/[^/]+/[^/]+/(browser|android)(/|$)`)},
 	{"pairing and the phone, share, remote and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share)(/|$)`)},
+	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
 	{"creating or removing projects and agents", regexp.MustCompile(`^(POST /v1/projects|DELETE /v1/projects/[^/]+|POST /v1/projects/[^/]+/retire|POST /v1/agents|DELETE /v1/agents/[^/]+/[^/]+|POST /v1/agents/[^/]+/[^/]+/(fork|recreate))/?$`)},
 	{"job logs", regexp.MustCompile(`^\S+ /v1/jobs/[^/]+/log(/|$)`)},
 }
@@ -1003,6 +1004,11 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume)$`), ""},
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), ""},
+	// Dismissing a card or a question that was settled elsewhere, which
+	// marks its session as needing you until it is: what the user says
+	// back about what the agent asked, like an answer.
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/dismiss$`), ""},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/agent-permissions/[^/]+/dismiss$`), state.PhoneScopeChat},
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), ""},

@@ -1,0 +1,12 @@
+# An external Postgres by DSN, with the pool's pieces off.
+database:
+  mode: external
+  external:
+    dsn: postgres://agentbox:secret@db.example.com:5432/agentbox?sslmode=require
+keda:
+  enabled: false
+runnerSecret:
+  value: abx_q_ci
+runner:
+  networkPolicy:
+    enabled: false

@@ -1,0 +1,218 @@
+// Package runnerapi is the API a pool's runner (agentbox runner) serves on its
+// tunnel, and the daemon speaks to it through the hub (hubapi.PoolRunnerAPI).
+// The hub only passes it through, which is why it isn't in hubapi: the hub
+// never reads it.
+//
+// Plain requests are JSON. What streams — a command's input and output, a
+// connection to a port in the pod, the agent's socket back to the daemon — is
+// a WebSocket of binary messages, so it goes through the hub's proxy and any
+// ingress in front of it unchanged.
+package runnerapi
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+// The runner's endpoints.
+const (
+	// PathInfo answers Info.
+	PathInfo = "/v1/runner"
+	// PathSetup takes a Setup, once: the credentials and secrets go into the
+	// runner's tmpfs, and it clones the repository and checks the branch out
+	// before it answers Info. A second Setup answers 409 Conflict.
+	PathSetup = "/v1/runner/setup"
+	// PathExec runs a command: a WebSocket whose first message is an
+	// ExecRequest (text), and whose binary messages after it are frames
+	// (Frame).
+	PathExec = "/v1/runner/exec"
+	// PathFiles reads and writes files in the pod: GET ?path=… answers the
+	// file, or with &dir=1 the directory as a tar stream of what is under it;
+	// PUT ?path=…&mode=0644&uid=…&gid=… writes the body to path, making its
+	// directories. A missing path answers 404.
+	PathFiles = "/v1/runner/files"
+	// PathDial is a WebSocket carrying one TCP connection to 127.0.0.1:port in
+	// the pod (?port=5900), its bytes as binary messages: the desktop's VNC
+	// server, Chromium's DevTools.
+	PathDial = "/v1/runner/dial"
+	// PathListen is a WebSocket the daemon opens to be dialled back: the
+	// runner listens on the unix socket ?path=… in the pod, and carries every
+	// connection to it as a yamux stream it opens over the WebSocket (the
+	// daemon is the yamux server). It is how the agent's own socket
+	// (/run/agentbox.sock) reaches the daemon. The socket goes away with the
+	// WebSocket.
+	PathListen = "/v1/runner/listen"
+	// PathPush commits what is uncommitted as a work-in-progress commit and
+	// pushes it (WIPRef), answering Push.
+	PathPush = "/v1/runner/push"
+	// PathRelease pushes as PathPush does, answers Push, and then the runner
+	// exits.
+	PathRelease = "/v1/runner/release"
+)
+
+// HeaderRunner is on every answer the runner itself gives, with its version,
+// so a client tells the runner's 404 (no such file) from the hub's (no such
+// placement).
+const HeaderRunner = "X-AgentBox-Runner"
+
+// Where a runner keeps things in its pod.
+const (
+	// Workspace is where it clones the repository: the agent's worktree.
+	Workspace = "/workspace"
+	// SecretsDir is the runner's tmpfs (the pod's memory-backed emptyDir),
+	// where credentials and secrets go. Files written with a mode that only
+	// their owner may read go there too, linked from where they were asked
+	// to be.
+	SecretsDir = "/run/agentbox/secrets"
+	// AgentSocket is where the agent's tools find AgentBox inside the
+	// machine, as they do on Incus.
+	AgentSocket = "/run/agentbox.sock"
+)
+
+// WIPRef is the ref a runner pushes its work in progress to, for branch: a
+// commit of everything in the worktree, committed or not, whose first parent
+// is the branch's HEAD as it was. It never touches the branch itself, so a
+// pull request and its CI see only what the agent pushed. A runner starting
+// on the branch again picks it up when the branch hasn't moved past it.
+func WIPRef(branch string) string { return "refs/agentbox/wip/" + branch }
+
+// TempRefPrefix is where a daemon pushes an agent's starting commit when the
+// repository doesn't have it (hubapi.PoolPlacementRequest.Ref).
+const TempRefPrefix = "refs/agentbox/tmp/"
+
+// WIPMarker is the subject of a work-in-progress commit.
+const WIPMarker = "agentbox: work in progress"
+
+// Info is a runner as it stands.
+type Info struct {
+	Version  string `json:"version"`
+	Hostname string `json:"hostname"`
+	Arch     string `json:"arch"`
+	// Ready is set once a Setup has cloned the repository.
+	Ready     bool   `json:"ready"`
+	Workspace string `json:"workspace"`
+	Branch    string `json:"branch,omitempty"`
+	// Head is the commit checked out once ready.
+	Head string `json:"head,omitempty"`
+	// Restored is set when the runner picked up a work-in-progress commit
+	// (WIPRef) and put its changes back in the worktree.
+	Restored bool `json:"restored,omitempty"`
+	// IdleSince is when the runner last saw a request or a byte on a stream.
+	IdleSince string `json:"idleSince,omitempty"`
+}
+
+// Setup is what a runner needs before it can work: what to clone, who the
+// agent's user is, and the credentials, files and secrets it gets. It goes
+// to the runner once, through the hub, which keeps none of it.
+type Setup struct {
+	// Repo, Branch, Ref and Commit are the placement's (hubapi.PoolPlacementRequest).
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Ref    string `json:"ref,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	// User is the agent's user, which the runner makes when its pod has
+	// none, and which owns the worktree.
+	User User `json:"user"`
+	// GitToken is the GitHub token the runner clones and pushes with, kept in
+	// its tmpfs.
+	GitToken string `json:"gitToken,omitempty"`
+	// GitName and GitEmail sign the work-in-progress commits.
+	GitName  string `json:"gitName,omitempty"`
+	GitEmail string `json:"gitEmail,omitempty"`
+	// Files are written before the clone: the AI tools' logins, the
+	// secrets' env file. Those whose Mode only their owner may read go to
+	// the tmpfs, linked from Path.
+	Files []File `json:"files,omitempty"`
+}
+
+// User is the agent's user in the pod.
+type User struct {
+	Name string `json:"name"`
+	UID  int    `json:"uid"`
+	GID  int    `json:"gid"`
+}
+
+// File is one file a Setup writes.
+type File struct {
+	Path    string `json:"path"`
+	Content []byte `json:"content"`
+	Mode    uint32 `json:"mode"`
+}
+
+// Push answers PathPush and PathRelease.
+type Push struct {
+	// Pushed is set when there was something to push, and it went.
+	Pushed bool `json:"pushed"`
+	// Ref and Commit are where it went (WIPRef) and what.
+	Ref    string `json:"ref,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	// Head is the branch's HEAD in the pod, the commit's first parent.
+	Head string `json:"head,omitempty"`
+}
+
+// ExecRequest starts a command (PathExec).
+type ExecRequest struct {
+	// Command is the argv, run as root when User is empty. With User, it is
+	// one shell command, run in a login shell of User (as runuser -l does).
+	Command []string `json:"command"`
+	User    string   `json:"user,omitempty"`
+	// TTY runs it on a terminal of Rows×Cols, whose output is all Stdout.
+	TTY  bool `json:"tty,omitempty"`
+	Rows int  `json:"rows,omitempty"`
+	Cols int  `json:"cols,omitempty"`
+}
+
+// A frame is one binary message on an exec WebSocket: its first byte says
+// what it is, and the rest is its payload.
+const (
+	FrameStdin  byte = 0 // client → runner: input
+	FrameStdout byte = 1 // runner → client
+	FrameStderr byte = 2 // runner → client
+	// FrameExit is the last frame the runner sends: an Exit, in JSON.
+	FrameExit byte = 3
+	// FrameResize is a Resize, in JSON, for a command on a terminal.
+	FrameResize byte = 4
+	// FrameCloseStdin says there is no more input.
+	FrameCloseStdin byte = 5
+	// FrameKill kills the command and what it started.
+	FrameKill byte = 6
+)
+
+// Exit is how a command ended: its exit code, or, when it couldn't run,
+// Error.
+type Exit struct {
+	Code  int    `json:"code"`
+	Error string `json:"error,omitempty"`
+}
+
+// Resize is a terminal's new size.
+type Resize struct {
+	Rows int `json:"rows"`
+	Cols int `json:"cols"`
+}
+
+// Frame is one exec frame of kind with payload.
+func Frame(kind byte, payload []byte) []byte {
+	out := make([]byte, 1+len(payload))
+	out[0] = kind
+	copy(out[1:], payload)
+	return out
+}
+
+// JSONFrame is a frame whose payload is v in JSON.
+func JSONFrame(kind byte, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("runnerapi: %v", err)) // only ever our own types
+	}
+	return Frame(kind, b)
+}
+
+// ParseFrame splits a frame into its kind and payload.
+func ParseFrame(msg []byte) (kind byte, payload []byte, err error) {
+	if len(msg) == 0 {
+		return 0, nil, errors.New("an empty exec frame")
+	}
+	return msg[0], msg[1:], nil
+}

@@ -19,7 +19,9 @@ export function openProject(project: string) {
 // settled: the same message shows in both chats, each from its own side, with
 // the other project's name and a link there. The Home chat asks a project's
 // lead through the same threads (T.HomeProject): the lead's chat shows the
-// question as from the Home chat, and the Home chat the lead's answer.
+// question as from the Home chat, and the Home chat the lead's answer. A
+// lead asks the Home chat the same way (message_project send to "home"),
+// usually to run something on the user's computer, and the Home chat answers.
 export function ProjectMessageCard({ item }: { item: T.ChatItem }) {
   const t = useT();
   const pm = item.projectMessage!;
@@ -31,7 +33,9 @@ export function ProjectMessageCard({ item }: { item: T.ChatItem }) {
   const title = settled
     ? t('chat.project.settled', { project: name })
     : home
-      ? t(incoming ? 'chat.project.fromHome' : 'chat.project.replyToHome')
+      ? pm.kind === 'reply'
+        ? t(incoming ? 'chat.project.replyFromHome' : 'chat.project.replyToHome')
+        : t(incoming ? 'chat.project.fromHome' : 'chat.project.toHome')
       : pm.kind === 'reply'
       ? t(incoming ? 'chat.project.replyFrom' : 'chat.project.replyTo', { project: name })
       : t(incoming ? 'chat.project.from' : 'chat.project.to', { project: name });

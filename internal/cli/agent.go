@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/image"
 	"agentbox/internal/incus"
+	"agentbox/internal/pool"
 	"agentbox/internal/state"
 )
 
@@ -246,6 +248,7 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&window, "context-window", "", "this agent's context window, where its chat compacts: any window from "+state.FormatContextWindow(state.MinContextWindow)+" up to its model's whole window, like 200k or 1m (a longer one is refused); default: the window new agents start with in Settings, then the installation's compact window")
 	f.StringVar(&effort, "effort", "", "how hard this agent thinks, as Claude Code names it, like xhigh or low (default: the effort new agents start on, then high)")
 	f.StringVar(&req.From, "from", "", "branch or commit to start from (default: the branch checked out in the project)")
+	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name> for a pool you connected with agentbox pool connect (default: the project's placement, agentbox project placement)")
 	f.StringVar(&req.ClaudeAccount, "claude-account", "", "a stored Claude Code account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CodexAccount, "codex-account", "", "with --ai codex, a stored Codex account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CursorAccount, "cursor-account", "", "with --ai cursor, a stored Cursor account for this agent (default: the project's, then this machine's default)")
@@ -301,10 +304,16 @@ func printAgent(cmd *cobra.Command, ag api.Agent, took time.Duration) {
 	if ag.GitHubAccount != "" {
 		_, _ = fmt.Fprintf(w, "  account\t%s (GitHub)\n", ag.GitHubAccount)
 	}
-	_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	if name, err := pool.ParsePlacement(ag.Placement); err == nil && name != "" {
+		_, _ = fmt.Fprintf(w, "  machine\ta runner pod of the pool %s\n", name)
+	} else {
+		_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	}
 	_, _ = fmt.Fprintf(w, "  branch\t%s (from %s)\n", ag.Branch, ag.BaseRef)
 	_, _ = fmt.Fprintf(w, "  worktree\t%s\n", ag.Worktree)
-	_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	if ag.IP != "" {
+		_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	}
 	_ = w.Flush()
 	if ag.Interface == "chat" {
 		_, _ = fmt.Fprintf(out, "\nChat with it in the app, or: agentbox chat %s \"<message>\"", ag.Ref)
@@ -403,11 +412,20 @@ func newShellCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			u, err := hostUser()
-			if err != nil {
-				return err
+			var argv []string
+			if onPool(ag) {
+				// Its machine is a runner pod: the daemon's runtime knows
+				// its placement and reaches it through the hub.
+				if argv, err = c.TerminalCommand(cmd.Context(), args[0], "", true); err != nil {
+					return err
+				}
+			} else {
+				u, err := hostUser()
+				if err != nil {
+					return err
+				}
+				argv = agent.ShellCommand(incus.Client{}.Path(), ag.Instance, u.Name, ag.Worktree)
 			}
-			argv := agent.ShellCommand(incus.Client{}.Path(), ag.Instance, u.Name, ag.Worktree)
 			bin, err := exec.LookPath(argv[0])
 			if err != nil {
 				return err
@@ -438,13 +456,26 @@ func newExecCmd(a *app) *cobra.Command {
 			if ag.State != "running" {
 				return notRunning(ag)
 			}
-			u, err := hostUser()
-			if err != nil {
-				return err
+			var run *exec.Cmd
+			if onPool(ag) {
+				// Its machine is a runner pod, which the daemon's runtime
+				// reaches through the hub; with a terminal here, as Incus
+				// decides below, the command gets one there.
+				tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+				argv, err := c.TerminalCommand(cmd.Context(), args[0], command, tty)
+				if err != nil {
+					return err
+				}
+				run = exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+			} else {
+				u, err := hostUser()
+				if err != nil {
+					return err
+				}
+				// The incus command, not the API: with a terminal on stdin it
+				// gives the command one too, as ssh does.
+				run = incus.Client{}.UserCommand(cmd.Context(), ag.Instance, u.Name, agent.ExecCommand(ag.Worktree, command))
 			}
-			// The incus command, not the API: with a terminal on stdin it
-			// gives the command one too, as ssh does.
-			run := incus.Client{}.UserCommand(cmd.Context(), ag.Instance, u.Name, agent.ExecCommand(ag.Worktree, command))
 			run.Stdin, run.Stdout, run.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 			err = run.Run()
 			if code, ok := incus.ExitCode(err); ok {
@@ -455,6 +486,12 @@ func newExecCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().SetInterspersed(false)
 	return cmd
+}
+
+// onPool is whether ag's machine is on a pool rather than this machine's Incus.
+func onPool(ag api.Agent) bool {
+	name, err := pool.ParsePlacement(ag.Placement)
+	return err == nil && name != ""
 }
 
 // commandLine joins the words after the agent into one shell command, as ssh
@@ -501,7 +538,7 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 				return err
 			}
 			msg := done + " " + ag.Ref
-			if action == "start" {
+			if action == "start" && ag.IP != "" { // a pool's machine has none
 				msg += " (ip " + ag.IP + ")"
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)

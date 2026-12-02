@@ -202,6 +202,29 @@ func homeTools(ctx context.Context, c *api.Client) []mcp.Tool {
 			},
 		},
 		{
+			Name: "reply_lead",
+			Description: "Answer what a project's lead asked you (it comes fenced in <project-message> with a thread id), " +
+				"once: what you ran or checked and what came back, cut to what it needs. Only this reaches it.",
+			Schema: object([]string{"thread_id", "message"}, map[string]any{
+				"thread_id": str("the thread's id, from the message you are answering"),
+				"message":   str("your answer; up to 4000 characters"),
+			}),
+			Run: func(args json.RawMessage) (string, error) {
+				var in struct {
+					ThreadID string `json:"thread_id"`
+					Message  string
+				}
+				if err := decode(args, &in); err != nil {
+					return "", err
+				}
+				t, err := c.HomeReplyLead(ctx, in.ThreadID, in.Message)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Answered %s's lead (thread %s).", t.Project, t.ID), nil
+			},
+		},
+		{
 			Name: "search_memory",
 			Description: "Search what a project remembers: its memories, the events its agents recorded and the " +
 				"reports they filed, with what is remembered for all projects beside them. Exact words work: a " +

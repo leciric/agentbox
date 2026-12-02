@@ -106,6 +106,46 @@ An assistant such as Claude, ChatGPT or Poke can use an environment over remote 
 `/mcp`: see [Using AgentBox from another app](other-apps.md). The environment's owner pairs each app
 on the machine itself, and the hub only relays.
 
+## An agent pool on Kubernetes
+
+A hub can hand out machines from a Kubernetes cluster: an agent placed on its **pool** runs in a
+runner pod of its own instead of on the user's machine. The hub keeps the queue and passes everything
+through; it never calls Kubernetes itself. [KEDA](https://keda.sh) starts a pod for each queued agent,
+and the pod claims it from the hub.
+
+Two kinds of secret make it work, which the hub's owner makes on the hub's page (signed in, under
+**Pool tokens and runner secrets**) or on the hub's machine, with the hub's `--db`:
+
+```bash
+npx agentbox-hub pool runner-secret aks-arm64   # what the pods claim agents with
+npx agentbox-hub pool token ana-laptop          # one per user: places agents on the pool
+npx agentbox-hub pool tokens                    # lists them; pool revoke <id> revokes one
+npx agentbox-hub pool queue                     # what is queued, running, or ended today
+```
+
+Each is shown once.
+
+- **The runner secret** (`abx_q_…`) goes in a Kubernetes Secret. Each runner pod gets it in
+  `AGENTBOX_RUNNER_SECRET`, along with the hub's address in `AGENTBOX_POOL_HUB` (the runner image is
+  `packaging/runner/`). KEDA's `metrics-api` scaler reads `<hub>/v1/pool/pending` with it as a bearer
+  token, with `valueLocation: pending`. That count leaves out agents a pod has claimed already, so
+  give the ScaledJob `scalingStrategy: accurate`. To change the secret, make another, put it in the
+  Secret, then revoke the old one: pods that claimed an agent already keep it.
+- **A pool token** (`abx_k_…`) is one user's. Their AgentBox connects to the pool with it:
+  `agentbox pool connect team https://hub.example.com --token-stdin`, then places agents there with
+  `agentbox create --placement pool:team`, or a whole project with
+  `agentbox project placement <project> pool:team`. A token sees and ends only the agents it placed.
+  Revoking it ends them all: their runners push their work in progress and exit.
+
+The page lists every placement, oldest first. An agent that has waited two minutes for a pod says
+**waiting for a machine**, which usually means the cluster is adding a node, or can't. Nothing in the
+queue expires. A pod that claims an agent and never connects back within five minutes is taken to have
+died: the agent goes back to its place in the queue for another pod, and fails after three. The owner
+can cancel or release any placement from the page.
+
+The hub keeps runners' connections in memory, as it does environments': run one hub process, not
+several behind a load balancer.
+
 ## Tailscale instead of Cloudflare
 
 ```bash

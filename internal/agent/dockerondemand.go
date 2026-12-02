@@ -64,7 +64,7 @@ fi
 // idle. Best-effort, like EnsureBrowser: Docker works either way.
 func (m *Manager) EnsureDockerOnDemand(ctx context.Context, a state.Agent) {
 	script := strings.Replace(dockerOnDemand, "@SCRIPT@", dockerIdleScript, 1)
-	if _, err := m.Incus.Exec(ctx, a.Instance, "bash", "-c", script); err != nil {
+	if _, err := m.Runtime.Exec(ctx, a.Instance, "bash", "-c", script); err != nil {
 		m.logf("%s's Docker runs from boot, as before: %v", a.Ref(), err)
 	}
 }

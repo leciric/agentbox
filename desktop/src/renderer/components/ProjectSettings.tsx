@@ -25,6 +25,7 @@ import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 import { ProjectToolCredentials } from './ToolCredential';
+import { ProjectPlacement } from './Placement';
 
 // The settings that belong to one project rather than to the whole
 // installation: what its agents run on and with which accounts, what they do
@@ -128,6 +129,14 @@ export function projectSettingGroups(project: T.Project): SettingGroup[] {
               },
             ]
           : []),
+        {
+          id: 'placement',
+          description: t('placement.description'),
+          label: t('placement.label'),
+          keywords: t('settings.entry.pools.keywords'),
+          modified: !!project.placement,
+          render: () => <ProjectPlacement project={project} />,
+        },
         {
           id: 'branch-prefix',
           description: t('defaults.project.prefixDescription', { example: `${project.branchPrefix}fix-login-redirect` }),

@@ -94,15 +94,15 @@ func (s *Server) recordMade(ctx context.Context, a state.Agent, t state.AgentTas
 	}
 }
 
-// beingMade marks the agent ref as one a job of this daemon is making,
+// beingMade marks the agent ref as one the job running in ctx is making,
 // until the func it returns is called.
-func (s *Server) beingMade(ref string) func() {
+func (s *Server) beingMade(ctx context.Context, ref string) func() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.making == nil {
-		s.making = map[string]bool{}
+		s.making = map[string]string{}
 	}
-	s.making[ref] = true
+	s.making[ref] = jobOf(ctx)
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -118,7 +118,7 @@ func (s *Server) unfinished(ctx context.Context, a state.Agent) bool {
 		return false
 	}
 	s.mu.Lock()
-	making := s.making[a.Ref()]
+	_, making := s.making[a.Ref()]
 	s.mu.Unlock()
 	if making {
 		return false
@@ -135,7 +135,7 @@ func (s *Server) unfinished(ctx context.Context, a state.Agent) bool {
 // meanwhile. A create job, so the agent reads as being made while it runs.
 func (s *Server) finishCreate(a state.Agent) (api.Job, error) {
 	s.mu.Lock()
-	if s.making[a.Ref()] {
+	if _, ok := s.making[a.Ref()]; ok {
 		s.mu.Unlock()
 		return api.Job{}, nil // a request a moment ago started it
 	}
@@ -143,9 +143,15 @@ func (s *Server) finishCreate(a state.Agent) (api.Job, error) {
 	if err := s.diskRefusal("making " + a.Ref() + "'s machine"); err != nil {
 		return api.Job{}, err
 	}
-	done := s.beingMade(a.Ref())
+	done := s.beingMade(context.Background(), a.Ref())
 	j, err := s.launchJob("create", a.Project, func(ctx context.Context, log io.Writer) (any, error) {
 		defer done()
+		// Now that the job has an ID, cancelling it is the app's way to stop.
+		s.mu.Lock()
+		if _, ok := s.making[a.Ref()]; ok {
+			s.making[a.Ref()] = jobOf(ctx)
+		}
+		s.mu.Unlock()
 		a, err := s.store.Agent(ctx, a.Project, a.Name)
 		if err != nil {
 			return nil, err
@@ -177,4 +183,12 @@ func (s *Server) finishCreate(a state.Agent) (api.Job, error) {
 		done()
 	}
 	return j, err
+}
+
+// makingJob is the ID of the job making the agent ref, while one of this
+// daemon's is (api.Agent.CreateJob).
+func (s *Server) makingJob(ref string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.making[ref]
 }
