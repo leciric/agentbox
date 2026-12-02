@@ -96,6 +96,13 @@ func (c *conversation) endSubagent(ad *adapter, u acp.SessionUpdate) {
 		return
 	}
 	sa.closeOpen(c)
+	// A request still waiting on one of its tool calls is over with it: the
+	// subagent went on, or ended, without the answer (toolEnded).
+	for id, it := range sa.tools {
+		if toolOpen(it.Tool) {
+			c.toolEnded(id)
+		}
+	}
 	c.stopTools(sa.tools)
 	sa.card.Subagent.State = u.State
 	c.touch(sa.card)
@@ -189,6 +196,9 @@ func (sa *subagent) updateTool(c *conversation, u acp.SessionUpdate) {
 	c.clockTool(sa.clocks, it.Tool, open, u, sa.card.Subagent.Name, sa.card.Turn, time.Now())
 	c.sawTool(it.Tool)
 	c.touch(it)
+	if open && !toolOpen(it.Tool) {
+		c.toolEnded(u.ToolCallID)
+	}
 }
 
 // stopTools marks tool calls that never finished as stopped.

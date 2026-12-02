@@ -450,6 +450,10 @@ type ChatAgentPermission struct {
 	// Tool is the call it asks about as the agent's chat had it, without its
 	// output: the command, the paths, the diffs.
 	Tool *ChatTool `json:"tool,omitempty"`
+	// Dismissed says the user settled the card by hand, as cancelled, from
+	// the lead's chat (POST /v1/projects/{p}/chat/agent-permissions/{item}/dismiss):
+	// the request was dealt with somewhere the card never heard of.
+	Dismissed bool `json:"dismissed,omitempty"`
 }
 
 // Approval options: what the user can answer a request for approval with.

@@ -1207,6 +1207,37 @@ export function leadOptions(): T.ChatOption[] {
   ];
 }
 
+function leadPermissionCard(at: string, outcome = ''): T.ChatItem {
+  return {
+    id: 'l3',
+    turn: 'l1',
+    kind: 'notice',
+    text: 'agent-94 asks permission to Run the tests: npm test',
+    agentPermission: {
+      agent: 'agent-94',
+      ref: `${PROJECT}/agent-94`,
+      ai: 'claude',
+      item: 'p94',
+      permission: {
+        callId: 't1',
+        title: 'Run the tests',
+        options: [
+          { id: 'allow', name: 'Yes', kind: 'allow_once' },
+          { id: 'reject', name: 'No', kind: 'reject_once' },
+        ],
+        ...(outcome ? { outcome } : {}),
+      },
+      tool: { callId: 't1', kind: 'execute', title: 'Run the tests', status: 'pending', command: 'npm test' },
+      ...(outcome ? { dismissed: true } : {}),
+    },
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+// The lead chat's events go on from its thread's seq (1): a gap reloads it.
+let devChatSeq = 1;
+
 export function leadChat(): T.ChatThread {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
   return {
@@ -1231,6 +1262,9 @@ export function leadChat(): T.ChatThread {
         createdAt: at(110_000),
         updatedAt: at(110_000),
       },
+      // An agent's permission request the lead's chat shows as a card, still
+      // waiting: what its Dismiss settles (internal/chat/leadpermission.go).
+      leadPermissionCard(at(90_000)),
     ],
   };
 }
@@ -2900,6 +2934,19 @@ export function installDevBridge(): void {
         for (const p of projects) p.githubAccount = name;
         const got = { old, name, projects: projects.map((p) => p.name), agents: [`${PROJECT}/agent-01`] };
         return { status: 200, body: JSON.stringify(got), contentType: 'application/json' };
+      }
+      // Dismissing the lead's permission card, or marking a question resolved,
+      // settles it the way the daemon does: the card through the chat's event.
+      const dismissedCard = method === 'POST' && /\/chat\/agent-permissions\/([^/]+)\/dismiss$/.exec(path);
+      if (dismissedCard) {
+        const item = leadPermissionCard(new Date().toISOString(), 'cancelled');
+        setTimeout(() => devEmit('chat', { agent: `${PROJECT}/lead`, seq: ++devChatSeq, item } satisfies T.ChatEvent), 50);
+        return { status: 200, body: JSON.stringify(item), contentType: 'application/json' };
+      }
+      const resolved = method === 'POST' && /\/questions\/([^/]+)\/dismiss$/.exec(path);
+      const closing = resolved && buildFixtures().questions.find((q) => q.id === decodeURIComponent(resolved[1]));
+      if (closing) {
+        return { status: 200, body: JSON.stringify({ ...closing, status: 'cancelled', answer: 'resolved in chat' }), contentType: 'application/json' };
       }
       // Answering a credential request gives back the question, answered, the
       // way the daemon does, so the rail and the chat can both be seen to

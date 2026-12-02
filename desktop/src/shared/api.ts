@@ -3698,6 +3698,7 @@ export interface ChatAgentPermission {
   item: string;
   permission: ChatPermission;
   tool?: ChatTool;
+  dismissed?: boolean;
 }
 
 export interface ChatTurnResult {

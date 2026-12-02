@@ -452,6 +452,10 @@ export const api = {
   reloadChatTools: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/reload`),
   answerChat: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
+  // Dismisses a card of an agent's permission request in a lead's chat that
+  // was settled somewhere it never heard of: only the card settles.
+  dismissAgentPermission: (leadRef: string, item: string) =>
+    call<T.ChatItem>('POST', `${chatBase(leadRef)}/agent-permissions/${encodeURIComponent(item)}/dismiss`),
   setChatOption: (ref: string, option: string, value: string) =>
     call<T.ChatSession>('PUT', `${chatBase(ref)}/options/${encodeURIComponent(option)}`, { value } satisfies T.ChatOptionRequest),
   clearChat: (ref: string) => call<void>('DELETE', chatBase(ref)),
@@ -600,6 +604,8 @@ export const api = {
   editReviewNote: (ref: string, id: number, req: T.EditReviewNoteRequest) => call<T.ReviewNote>('PATCH', `${agent(ref)}/review-notes/${id}`, req),
   deleteReviewNote: (ref: string, id: number) => call<void>('DELETE', `${agent(ref)}/review-notes/${id}`),
   questions: (name: string) => call<T.Question[]>('GET', `${project(name)}/questions?all=1`),
+  // Closes a question waiting on you without an answer: it was settled in the chat.
+  dismissQuestion: (name: string, id: string) => call<T.Question>('POST', `${project(name)}/questions/${encodeURIComponent(id)}/dismiss`),
   // An agent's credential request: the value goes to the daemon, which puts it
   // into the agent, and the agent is told only what happened (D95).
   answerCredential: (name: string, id: string, req: T.AnswerCredentialRequest) =>
