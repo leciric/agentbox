@@ -6,7 +6,7 @@ import { runningRefs, stopFailures } from './projectStop.ts';
 
 const agent = (project: string, name: string, state: string) => ({ ref: `${project}/${name}`, project, name, state }) as Agent;
 
-test('runningRefs: only the project\'s running agents, never its lead', () => {
+test('runningRefs: only the project\'s running and paused agents, never its lead', () => {
   const agents = [
     agent('a', 'one', 'running'),
     agent('a', 'two', 'paused'),
@@ -14,7 +14,7 @@ test('runningRefs: only the project\'s running agents, never its lead', () => {
     agent('a', LeadName, 'running'),
     agent('b', 'four', 'running'),
   ];
-  assert.deepEqual(runningRefs(agents, 'a'), ['a/one']);
+  assert.deepEqual(runningRefs(agents, 'a'), ['a/one', 'a/two']);
   assert.deepEqual(runningRefs(agents, 'b'), ['b/four']);
   assert.deepEqual(runningRefs(agents, 'c'), []);
 });
