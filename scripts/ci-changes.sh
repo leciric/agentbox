@@ -28,7 +28,7 @@ fi
 # package's own directory is Go whatever it holds (go:embed takes .md, .sh,
 # .tmpl and .txt files, and tests read testdata/). desktop/src/shared/api.ts
 # is Go's too: TestTypeScriptTypesAreUpToDate reads it, as
-not_go='^(desktop/|mobile/|native/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$|hub/(npm/|scripts/|[^/]+\.md$))'
+not_go='^(desktop/|mobile/|native/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$|hub/(npm/|scripts/|[^/]+\.md$))'
 go_too='^(desktop/src/shared/api\.ts)$'
 go=false
 if grep -qvE "$not_go" "$files" || has "$go_too"; then go=true; fi
@@ -36,7 +36,7 @@ if grep -qvE "$not_go" "$files" || has "$go_too"; then go=true; fi
 # The desktop app, the vnc.js its build writes into the Go tree, and the
 # feature catalogue its tests hold to the app's tabs (lib/features.test.ts).
 desktop=false
-if has '^(desktop/|internal/machinesweb/static/vnc\.js$|internal/features/features\.json$|mise\.toml$)'; then desktop=true; fi
+if grep -vE '(^|/)(AGENTS|CLAUDE)\.md$' "$files" | grep -qE '^(desktop/|internal/machinesweb/static/vnc\.js$|internal/features/features\.json$|mise\.toml$)'; then desktop=true; fi
 
 # The phone app, and what it imports of the desktop's: the API's types and
 # the text's catalogs.
