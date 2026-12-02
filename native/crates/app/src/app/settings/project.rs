@@ -1213,6 +1213,11 @@ impl AppView {
                 if !pools.is_empty() && p.github_repo.is_empty() {
                     row.body
                         .push(note_in(t("placement.needsGitHub"), theme::amber(300)));
+                } else if !pools.is_empty()
+                    && !pools.iter().any(|x| super::pools::serves(x, &p.name))
+                {
+                    row.body
+                        .push(note_in(t("placement.noPoolServes"), theme::amber(300)));
                 }
                 if pools.is_empty() && self.settings_page.pools.list.is_some() {
                     row.body.push(

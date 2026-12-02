@@ -31,6 +31,8 @@ pub(in crate::app) struct Pools {
     error: Option<String>,
     /// leaving is the pool whose Disconnect asks to be confirmed.
     leaving: Option<String>,
+    /// choosing is the pool whose project picker is open.
+    choosing: Option<String>,
 }
 
 /// pool_of is the pool a placement names, "pool:<name>"; None for this machine.
@@ -58,37 +60,53 @@ pub(in crate::app) fn placement_value(placement: &str) -> &str {
     }
 }
 
+/// serves says whether a pool takes a project's agents: a pool serves only
+/// the projects chosen for it (Pool.projects), and none until some are.
+pub(in crate::app) fn serves(pool: &Pool, project: &str) -> bool {
+    pool.projects.iter().any(|p| p == project)
+}
+
 /// placement_choices is everything a project's agents can run on
-/// (lib/placement.ts places): this machine, then the pools, each greyed with
-/// the reason where the project has no origin on GitHub, which a pool's
-/// agents clone it from. A saved pool since disconnected is still listed. A
-/// kind of place is a group of the menu, so another kind is one more group.
+/// (lib/placement.ts places): this machine, then the pools that serve the
+/// project, each greyed with the reason where the project has no origin on
+/// GitHub, which a pool's agents clone it from. A saved pool since
+/// disconnected, or that stopped serving the project, is still listed, the
+/// latter greyed with why. A kind of place is a group of the menu, so
+/// another kind is one more group.
 pub(in crate::app) fn placement_choices(project: Option<&Project>, pools: &[Pool]) -> Vec<Choice> {
     let mut out =
         vec![Choice::new(LOCAL, t("placement.local")).described(t("placement.localDetail"))];
     let no_github = project.is_some_and(|p| p.github_repo.is_empty());
     let group = t("settings.group.pools.title");
-    let pool = |name: &str, detail: String| Choice {
+    let saved = project.and_then(|p| pool_of(&p.placement));
+    let pool = |name: &str, detail: String, unserved: bool| Choice {
         value: format!("pool:{name}").into(),
         label: tv("placement.pool", &[("name", name.into())]),
         description: if no_github {
             t("placement.needsGitHubShort")
+        } else if unserved {
+            t("placement.notServed")
         } else {
             detail
         },
         group: group.clone(),
-        disabled: no_github,
+        disabled: no_github || unserved,
     };
     for p in pools {
+        let unserved = project.is_some_and(|x| !serves(p, &x.name));
+        if unserved && saved != Some(p.name.as_str()) {
+            continue;
+        }
         out.push(pool(
             &p.name,
             tv("placement.poolDetail", &[("hub", hub_host(&p.hub).into())]),
+            unserved,
         ));
     }
-    if let Some(saved) = project.and_then(|p| pool_of(&p.placement))
+    if let Some(saved) = saved
         && !pools.iter().any(|p| p.name == saved)
     {
-        out.push(pool(saved, String::new()));
+        out.push(pool(saved, String::new(), false));
     }
     out
 }
@@ -222,6 +240,154 @@ impl AppView {
         })
         .detach();
         cx.notify();
+    }
+
+    /// toggle_pool_project lets a pool serve a project, or stops it: the
+    /// project's agents already on the pool keep running.
+    fn toggle_pool_project(
+        &mut self,
+        pool: String,
+        project: String,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_page.pools.busy {
+            return;
+        }
+        self.settings_page.pools.busy = true;
+        let client = self.client.clone();
+        let method = if on { Method::DELETE } else { Method::PUT };
+        cx.spawn(async move |this, cx| {
+            let res = client
+                .raw(
+                    method,
+                    &format!("/v1/pools/{}/projects/{}", enc(&pool), enc(&project)),
+                    None,
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                let p = &mut this.settings_page.pools;
+                p.busy = false;
+                match res {
+                    Ok(_) => p.error = None,
+                    Err(e) => {
+                        Toast::new(Kind::Error, agentbox_api::client::message_of(&e)).show(cx)
+                    }
+                }
+                this.load_pools(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// pool_projects is a pool's project picker (PoolSettings.tsx
+    /// PoolProjects): the projects it serves, or that it serves none yet,
+    /// opening on a switch per project.
+    fn pool_projects(&self, pool: &Pool, cx: &mut Context<Self>) -> AnyElement {
+        let p = &self.settings_page.pools;
+        let open = p.choosing.as_deref() == Some(pool.name.as_str());
+        let names: Vec<String> = pool
+            .projects
+            .iter()
+            .map(|n| {
+                self.projects
+                    .iter()
+                    .find(|x| &x.name == n)
+                    .map(super::super::sidebar_actions::label_of)
+                    .unwrap_or_else(|| n.clone())
+            })
+            .collect();
+        let none = names.is_empty();
+        let label = tv("pools.projects.label", &[("name", (&pool.name).into())]);
+        let name = pool.name.clone();
+        let trigger = h_flex()
+            .id(SharedString::from(format!("pool-projects-{}", pool.name)))
+            .min_w_0()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(theme::radius::LG)
+            .border_1()
+            .border_color(theme::line_faint())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme::surface_faint()))
+            .tooltip(move |w, cx| super::super::controls::long_tip(label.clone().into(), w, cx))
+            .child(
+                crate::icons::ic("folder-git-2")
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(theme::subtle()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(if none {
+                        theme::amber(300)
+                    } else {
+                        theme::primary()
+                    })
+                    .child(if none {
+                        t("pools.projects.none")
+                    } else {
+                        names.join(", ")
+                    }),
+            )
+            .child(
+                crate::icons::ic("chevrons-up-down")
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(theme::subtle()),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let c = &mut this.settings_page.pools.choosing;
+                *c = if c.as_deref() == Some(name.as_str()) {
+                    None
+                } else {
+                    Some(name.clone())
+                };
+                cx.notify();
+            }));
+        let mut col = v_flex().gap_1().child(trigger);
+        if open {
+            let mut list = v_flex().gap_1().pl_2().child(note(tv(
+                "pools.projects.heading",
+                &[("name", (&pool.name).into())],
+            )));
+            if self.projects.is_empty() {
+                list = list.child(note(t("pools.projects.empty")));
+            }
+            for x in &self.projects {
+                let on = serves(pool, &x.name);
+                let (pn, xn) = (pool.name.clone(), x.name.clone());
+                list = list.child(
+                    h_flex()
+                        .gap_2()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(super::super::sidebar_actions::label_of(x)),
+                        )
+                        .child(super::super::controls::toggle(
+                            SharedString::from(format!("pool-project-{}-{}", pool.name, x.name)),
+                            on,
+                            p.busy,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.toggle_pool_project(pn.clone(), xn.clone(), on, cx)
+                            }),
+                        )),
+                );
+            }
+            col = col.child(list);
+        }
+        col.into_any_element()
     }
 
     pub(super) fn pools_entry(&self, e: &Entry, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -373,6 +539,7 @@ impl AppView {
                         ))
                     }),
             )
+            .child(self.pool_projects(pool, cx))
             .when(leaving, |el| {
                 el.child(note_in(
                     format!(
@@ -417,6 +584,7 @@ mod tests {
     // Not super::*, whose gpui::* brings gpui's own #[test].
     use super::{hub_host, placement_choices, placement_value, pool_of, valid_name};
     use agentbox_api::{Pool, Project};
+    use agentbox_i18n::t;
 
     #[test]
     fn a_placement_names_its_pool() {
@@ -432,8 +600,10 @@ mod tests {
         let pools = vec![Pool {
             name: "team".into(),
             hub: "https://hub.acme.dev".into(),
+            projects: vec!["app".into()],
         }];
         let on_github = Project {
+            name: "app".into(),
             github_repo: "acme/app".into(),
             placement: "pool:gone".into(),
             ..Default::default()
@@ -442,11 +612,49 @@ mod tests {
         let values: Vec<_> = got.iter().map(|c| c.value.to_string()).collect();
         assert_eq!(values, ["local", "pool:team", "pool:gone"]);
         assert!(got.iter().all(|c| !c.disabled));
-        let elsewhere = Project::default();
+        let elsewhere = Project {
+            name: "app".into(),
+            ..Default::default()
+        };
         let got = placement_choices(Some(&elsewhere), &pools);
         assert!(!got[0].disabled && got[1].disabled);
         assert_eq!(placement_value(""), "local");
         assert_eq!(placement_value("pool:team"), "pool:team");
+    }
+
+    #[test]
+    fn only_pools_serving_the_project_are_offered() {
+        let pools = vec![
+            Pool {
+                name: "team".into(),
+                hub: "https://hub.acme.dev".into(),
+                projects: vec!["other".into()],
+            },
+            Pool {
+                name: "gpu".into(),
+                hub: "https://hub.acme.dev".into(),
+                projects: vec![],
+            },
+        ];
+        let p = Project {
+            name: "app".into(),
+            github_repo: "acme/app".into(),
+            ..Default::default()
+        };
+        let values: Vec<_> = placement_choices(Some(&p), &pools)
+            .iter()
+            .map(|c| c.value.to_string())
+            .collect();
+        assert_eq!(values, ["local"]);
+        // The saved one stays, greyed with why.
+        let saved = Project {
+            placement: "pool:team".into(),
+            ..p
+        };
+        let got = placement_choices(Some(&saved), &pools);
+        assert_eq!(got.len(), 2);
+        assert!(got[1].disabled);
+        assert_eq!(got[1].description, t("placement.notServed"));
     }
 
     #[test]
