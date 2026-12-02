@@ -51,36 +51,17 @@ container of its own.
 AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's front end
 (`internal/hostvm`): `agentbox vm …` manages the VM, and every other command runs inside it.
 
-- **Linux**: Cloud Hypervisor (`agentbox vm init`, `internal/hostvm/chv`), booting a ready-made
-  disk with its packages installed (`vmdisk.go`, the `vmdisk-<version>` release the
-  [Published VM disk](.github/workflows/published-vm-disk.yml) workflow makes), or Debian's cloud
-  image when there's none, whose first boot installs them. Host mode (Incus on the
-  machine itself) is no longer offered, but still runs for installs from earlier releases until
-  `agentbox vm migrate` moves them (`MovePrompt` in `desktop/src/renderer/components/RunInVM.tsx`),
-  for root, inside agents, and with `AGENTBOX_FRONT_END=host` (CI); `hostvm.Front` decides.
-- **Mac** (D92): Lima, with krunkit when installed (gives memory back) and vz otherwise
-  (`internal/hostvm/krunkit.go`). The socket is forwarded to its usual path, the Mac's home is shared
-  at the same path, and media goes there (`AGENTBOX_MEDIA`). Android is off.
-  `AGENTBOX_FRONT_END=vm AGENTBOX_VM_TYPE=qemu` tests the front end on Linux.
-- **Worktrees in a VM** (Cloud Hypervisor, Lima, vz) are on the VM's own disk, still linked to the project's
-  repository on the host (`internal/agent/worktrees.go`); agents made before that, and an iOS
-  project's on a Mac, keep theirs on the share (`paths.SharedWorktrees`).
+- **Linux**: Cloud Hypervisor (`internal/hostvm/chv`); host mode only for older installs.
+- **Mac** (D92): Lima, with krunkit or vz. **Windows** (D94): a WSL 2 distro (`internal/hostwsl`).
+- **Installing**: `install.sh` and `install.ps1` in `internal/installsh`.
+- **The native app** (`native/`, Rust and GPUI, experimental): a second client of the socket; CI doesn't build it.
 
-- **Windows** (D94): `agentbox.exe` (`cmd/agentbox/main_windows.go`, `internal/hostwsl`) runs
-  everything in a WSL 2 distro of AgentBox's own, and relays the apps to its daemon over a named
-  pipe. `agentbox wsl install` installs WSL itself behind Windows' administrator prompt (exit
-  status 3: Windows has to restart), `agentbox wsl init` makes the distro; both apps' Setup run them.
-- **Installing** is one line per system, both scripts in `internal/installsh` (tested against fake
-  machines, published by `scripts/r2-publish.sh` with each stable release): `install.sh` on Linux
-  and a Mac, `install.ps1` on Windows.
-- **The native app** (`native/`, Rust and GPUI, experimental) is a second client of the socket with
-  the `agentbox` tool built in (`scripts/native-cli.sh`), packaged by `scripts/native-package.sh`.
-  CI doesn't build or check it, and the nightly and release builds don't ship it any more: its
-  sources and those scripts stay in the repository, for building it by hand.
+Details, VM disks and worktrees: [`internal/hostvm/AGENTS.md`](internal/hostvm/AGENTS.md).
 
 ## Conventions
 
 - **The app's text is translated**: every user-visible string is a key in `en-US.ts` and `pt-BR.ts`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
+- **The look is one set of tokens for both apps**: `desktop/src/shared/design-tokens.json`; details in [`desktop/AGENTS.md`](desktop/AGENTS.md).
 - **Migrations are appended, never edited**: `migrations` in
   [`internal/state/state.go`](internal/state/state.go), tracked with `PRAGMA user_version`.
 - **Decisions and features are explained in their pull request**: context, what was decided and
@@ -116,25 +97,6 @@ An agent's own machine has no Incus, so image builds, devices and networking can
 there, against fakes. **Nesting** gives an agent a real Incus of its own (`agentbox image build --incus`,
 then turn it on in the project's Settings); details in [`internal/agent/AGENTS.md`](internal/agent/AGENTS.md).
 
-## The hub
-
-The hub, the server half (D44), is its own program in [`hub/`](hub/), in this module:
-`hub/cmd/agentbox-hub` and `hub/internal/hub`, with the npm launcher `npx agentbox-hub` in
-`hub/npm/` (`hub/scripts/npm-build.sh` builds it, `hub/npm/PUBLISHING.md` publishes it). It was
-lintingdotdev/agentbox-hub until #547 brought it back. The two halves share only
-[`hubapi/`](hubapi/), the protocol: the hub imports it, and nothing else of AgentBox
-(`TestHubImportsOnlyHubapi`). `internal/` can't import the hub, which Go's `internal/` rule
-enforces, and `hubapi/` must never import `internal/` or the rest of this module.
-
-```bash
-go test ./hub/... ./hubapi/...
-go build -o bin/agentbox-hub ./hub/cmd/agentbox-hub
-hub/scripts/npm-build.sh 0.0.0-dev     # the npm packages, in hub/npm/dist/
-```
-
-CI runs no Go tests, the hub's included; a change to `hub/`, `hubapi/` or `go.mod`
-builds its npm packages and runs `npx agentbox-hub --version` from them (the Hub job).
-
 ## Commits
 
 Conventional commits: `feat: ...`, `fix: ...`, `refactor: ...`, `docs: ...`, and `chore(release): <version>` for a release.
@@ -144,4 +106,6 @@ Conventional commits: `feat: ...`, `fix: ...`, `refactor: ...`, `docs: ...`, and
 - [`.github/AGENTS.md`](.github/AGENTS.md): CI job by job, caches, and Releasing.
 - [`desktop/AGENTS.md`](desktop/AGENTS.md): translation, design tokens, and previewing the sidebar and the right-hand panel.
 - [`internal/image/AGENTS.md`](internal/image/AGENTS.md): the agents' base image, what may be published, `/t` tmpfs.
+- [`hub/AGENTS.md`](hub/AGENTS.md): the hub, its tests and CI.
+- [`internal/hostvm/AGENTS.md`](internal/hostvm/AGENTS.md): where it runs, per OS.
 - [`internal/agent/AGENTS.md`](internal/agent/AGENTS.md): nesting, testing against a real Incus.
