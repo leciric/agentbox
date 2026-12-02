@@ -423,9 +423,7 @@ func TestMemPolicyTrimsStopWhenTheyReadTheDisk(t *testing.T) {
 	reread := func(time.Duration) int64 { n := min(pending, perTick); pending -= n; return n }
 	for at := time.Duration(0); at < time.Hour; at += memTrimEvery {
 		tr, n := guestRun(t, p, st, x, at, memTrimEvery, reread, 1)
-		for _, a := range tr {
-			trims = append(trims, a)
-		}
+		trims = append(trims, tr...)
 		trimmed += n
 		if testing.Verbose() && n > 0 {
 			t.Logf("%s: trimmed %s, cache %s, refaults %.1f MiB/s, disk %.1f MiB/s, backoff %s", at, gib(n), gib(x.FileCache), st.refaultRate/(1<<20), st.diskReadRate/(1<<20), st.trimBackoff)
