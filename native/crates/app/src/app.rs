@@ -1720,6 +1720,7 @@ impl Render for AppView {
                                                 el.children(self.render_agent_header(cx))
                                                     .children(self.render_past_header(cx))
                                                     .children(self.render_machine_bar(cx))
+                                                    .children(self.render_pool_wait(cx))
                                                     .when(!lead_view, |el| {
                                                         el.children(self.render_session_tabs(cx))
                                                             .when(!no_session, |el| {

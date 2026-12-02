@@ -493,13 +493,16 @@ impl AppView {
                     )
                     .icon(crate::icons::ic("settings")),
                 );
-                menu = menu.item(
-                    item(
-                        t("agent.tab.snapshots"),
-                        Rc::new(move |this, _, cx| this.open_snapshots(cx)),
-                    )
-                    .icon(crate::icons::ic("camera")),
-                );
+                // A pool's machine is a pod, with no snapshots to take.
+                if super::settings::pool_of(&a.placement).is_none() {
+                    menu = menu.item(
+                        item(
+                            t("agent.tab.snapshots"),
+                            Rc::new(move |this, _, cx| this.open_snapshots(cx)),
+                        )
+                        .icon(crate::icons::ic("camera")),
+                    );
+                }
             }
             let (stop_ref, info_ref, branch) = (r.clone(), r.clone(), a.branch.clone());
             let (ip, worktree, shell) = (
@@ -1164,6 +1167,17 @@ impl AppView {
                         .child(label),
                 )
         };
+        // A pool agent says which pool its machine is a pod of.
+        let pool_chip = super::settings::pool_of(&a.placement).map(|pool| {
+            let tip: SharedString = tv("agent.pool.chipTip", &[("pool", pool.into())]).into();
+            chip(
+                "agent-pool",
+                "cloud",
+                tv("agent.pool.chip", &[("pool", pool.into())]),
+            )
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .into_any_element()
+        });
         let chip = match a.pr.as_ref().filter(|p| p.number > 0) {
             Some(pr) => {
                 let state = if pr.draft { "draft" } else { pr.state.as_str() };
@@ -1243,6 +1257,7 @@ impl AppView {
                         .flex_wrap()
                         .gap_1p5()
                         .child(badge)
+                        .when_some(pool_chip, |el, c| el.child(c))
                         .child(chip),
                 )
                 .child(
@@ -1428,6 +1443,14 @@ impl AppView {
                 false,
             ))
             .child(row(t("agent.info.branch"), a.branch.clone(), true))
+            .child(row(
+                t("agent.pool.runsOn"),
+                match super::settings::pool_of(&a.placement) {
+                    Some(pool) => tv("agent.pool.onPool", &[("pool", pool.into())]),
+                    None => t("agent.pool.thisMachine"),
+                },
+                false,
+            ))
             .child(row(t("agent.info.uptime"), time_ago(&a.created_at), false))
             .when(!a.ip.is_empty(), |el| {
                 el.child(row(t("agent.info.ip"), a.ip.clone(), true))
@@ -1552,6 +1575,113 @@ impl AppView {
 
     /// render_machine_bar is the strip that says the agent has a computer of
     /// its own, while the panel shows something else.
+    /// render_pool_wait is what a pool agent waiting for a runner shows under
+    /// its header (PoolWait): where it is in the pool's queue, then that the
+    /// pool waits for a machine in the cluster. Cancel stops the create job
+    /// making it, which takes it out of the queue and removes it; one started
+    /// again leaves the queue by being stopped.
+    pub(super) fn render_pool_wait(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let a = self.open_agent()?.clone();
+        let q = a.pool_queue.clone()?;
+        let pool = super::settings::pool_of(&a.placement)
+            .unwrap_or_default()
+            .to_string();
+        let body = if q.waiting {
+            t("agent.poolWait.waiting")
+        } else {
+            tv(
+                "agent.poolWait.queued",
+                &[("name", (&a.name).into()), ("position", q.position.into())],
+            )
+        };
+        let busy = self.agent.busy;
+        Some(
+            h_flex()
+                .id("pool-wait")
+                .flex_none()
+                .mx_4()
+                .mb_2()
+                .gap_3()
+                .items_start()
+                .px_4()
+                .py_3()
+                .rounded(theme::radius::XL)
+                .border_1()
+                .border_color(theme::sky(400).opacity(0.25))
+                .bg(theme::sky(400).opacity(0.06))
+                .child(crate::icons::spin(
+                    crate::icons::ic("loader-circle")
+                        .size(px(16.))
+                        .text_color(theme::sky(300)),
+                ))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(theme::text::UI)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::title())
+                                .child(tv("agent.poolWait.title", &[("pool", (&pool).into())])),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme::text::CAPTION)
+                                .text_color(theme::secondary())
+                                .child(body),
+                        ),
+                )
+                .child(controls::button(
+                    "pool-wait-cancel",
+                    t("agent.poolWait.cancel"),
+                    Btn::Secondary,
+                    busy,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.cancel_pool_wait(&a, cx)),
+                ))
+                .into_any_element(),
+        )
+    }
+
+    /// cancel_pool_wait takes a pool agent out of its pool's queue: its create
+    /// job cancelled, or the agent stopped when it was being started again.
+    fn cancel_pool_wait(&mut self, a: &FleetAgent, cx: &mut Context<Self>) {
+        if a.create_job.is_empty() {
+            let name = a.name.clone();
+            self.run_action(a.r#ref.clone(), Action::Stop, cx);
+            toasts::info(
+                cx,
+                tv("agent.poolWait.stopped", &[("name", (&name).into())]),
+            );
+            return;
+        }
+        self.agent.busy = true;
+        let client = self.client.clone();
+        let path = format!("/v1/jobs/{}/cancel", a.create_job);
+        let name = a.name.clone();
+        cx.spawn(async move |this, cx| {
+            let res = client
+                .raw(agentbox_api::client::Method::POST, &path, None)
+                .await;
+            this.update(cx, |this, cx| {
+                this.agent.busy = false;
+                match res {
+                    Ok(_) => toasts::info(
+                        cx,
+                        tv("agent.poolWait.cancelled", &[("name", (&name).into())]),
+                    ),
+                    Err(e) => toasts::error(cx, agentbox_api::client::message_of(&e)),
+                }
+                this.load_fleet_now(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub(super) fn render_machine_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let a = self.open_agent()?.clone();
         if self.panel_shows_agent() {
