@@ -127,7 +127,10 @@ func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about 
 		return answered, nil
 	case <-ctx.Done():
 		if s.runCtx == nil || s.runCtx.Err() == nil {
-			s.closeQuestion(context.WithoutCancel(ctx), q.ID, questionAbandoned)
+			// Answered in the moment it stopped waiting, it stays answered.
+			if _, err := s.closeQuestion(context.WithoutCancel(ctx), q.ID, questionAbandoned); err != nil {
+				s.logf("closing %s's question %s nobody waits on: %v", a.Ref(), q.ID, err)
+			}
 		}
 		return q, ctx.Err()
 	case <-time.After(askTimeout):
