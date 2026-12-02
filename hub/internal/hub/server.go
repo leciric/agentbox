@@ -62,6 +62,14 @@ type Server struct {
 	// authorization codes waiting to be exchanged, by hash.
 	mcpCodes   map[string]mcpCode
 	oauthCodes map[string]oauthCode
+
+	// The agent pool (pool.go): the runners whose tunnel is up, by
+	// placement; a channel closed when a placement is queued, for the
+	// claims held open; and when upkeep last ran.
+	poolMu     sync.Mutex
+	runners    map[string]*poolRunner
+	queued     chan struct{}
+	poolUpkept time.Time
 }
 
 type tunnel struct {
@@ -136,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	h(http.MethodGet+" "+hubapi.PathPeers, s.listPeers)
 	h(hubapi.PeerAPI("{id}")+"/{path...}", s.peerProxy)
 	s.mcpRoutes(mux, h)
+	s.poolRoutes(h)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))
@@ -659,8 +668,9 @@ func (s *Server) peerProxy(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// Close disconnects every environment.
+// Close disconnects every environment and runner.
 func (s *Server) Close() {
+	s.closePool()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.tunnels {

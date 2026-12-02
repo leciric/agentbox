@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,8 +32,25 @@ func eachStore(t *testing.T, fn func(t *testing.T, s Store)) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS environments, sessions, users, schema_migrations`); err != nil {
+		// Every table, whichever migrations made it: the next test starts
+		// from an empty database too.
+		rows, err := db.QueryContext(ctx, `SELECT tablename FROM pg_tables WHERE schemaname = current_schema()`)
+		if err != nil {
 			t.Fatal(err)
+		}
+		var tables []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			tables = append(tables, `"`+name+`"`)
+		}
+		_ = rows.Close()
+		if len(tables) > 0 {
+			if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+strings.Join(tables, ", ")+` CASCADE`); err != nil {
+				t.Fatal(err)
+			}
 		}
 		_ = db.Close()
 		s, err := OpenStore(ctx, dsn)

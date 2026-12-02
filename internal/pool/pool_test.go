@@ -61,9 +61,37 @@ func (w logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// testHub is the hub TestPoolAgentMachine places on: the stand-in
+// (internal/hubtest), or a real one when $AGENTBOX_TEST_POOL_HUB has its URL,
+// with a pool token in $AGENTBOX_TEST_POOL_TOKEN and a runner secret in
+// $AGENTBOX_TEST_POOL_RUNNER_SECRET (agentbox-hub pool token, agentbox-hub
+// pool runner-secret) and nothing in its queue. This package can't import
+// the hub, which is a program of its own (D44), so a real one runs apart.
+type testHub struct {
+	URL, Token, Secret string
+	run                string // makes idempotency keys this run's, on a hub that remembers the last
+}
+
+func newTestHub(t *testing.T) testHub {
+	if url := os.Getenv("AGENTBOX_TEST_POOL_HUB"); url != "" {
+		h := testHub{URL: url, Token: os.Getenv("AGENTBOX_TEST_POOL_TOKEN"), Secret: os.Getenv("AGENTBOX_TEST_POOL_RUNNER_SECRET")}
+		if h.Token == "" || h.Secret == "" {
+			t.Fatal("with $AGENTBOX_TEST_POOL_HUB, set $AGENTBOX_TEST_POOL_TOKEN and $AGENTBOX_TEST_POOL_RUNNER_SECRET too")
+		}
+		h.run = "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		t.Logf("placing on the hub at %s", url)
+		return h
+	}
+	h := hubtest.New(t)
+	return testHub{URL: h.URL, Token: h.PoolToken(), Secret: h.RunnerSecret()}
+}
+
+// key is an idempotency key of this run.
+func (h testHub) key(k string) string { return k + h.run }
+
 // startRunner runs a runner against hub until the test ends, answering what
 // Run returned.
-func startRunner(t *testing.T, hub *hubtest.Hub, name string) (ws, secrets string, done <-chan error) {
+func startRunner(t *testing.T, hub testHub, name string) (ws, secrets string, done <-chan error) {
 	t.Helper()
 	dir := t.TempDir()
 	ws, secrets = filepath.Join(dir, "workspace"), filepath.Join(dir, "secrets")
@@ -72,7 +100,7 @@ func startRunner(t *testing.T, hub *hubtest.Hub, name string) (ws, secrets strin
 	go func() {
 		defer close(finished)
 		ch <- runner.Run(ctx, runner.Config{
-			Hub: hub.URL, Secret: hub.RunnerSecret(), Hostname: name, Version: "test",
+			Hub: hub.URL, Secret: hub.Secret, Hostname: name, Version: "test",
 			Workspace: ws, SecretsDir: secrets, ClaimFor: 20 * time.Second, PushEvery: time.Hour,
 			Log: logWriter{t},
 		})
@@ -98,7 +126,7 @@ func me(t *testing.T) runnerapi.User {
 	return runnerapi.User{Name: u.Username, UID: uid, GID: gid}
 }
 
-// TestPoolAgentMachine places a machine on a stand-in hub, has a real runner
+// TestPoolAgentMachine places a machine on a hub (testHub), has a real runner
 // claim and set it up, works in it through Runtime, saves its work in
 // progress, stops it, and starts it again on another runner with that work
 // back where it was.
@@ -111,11 +139,11 @@ func TestPoolAgentMachine(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	hub := hubtest.New(t)
+	hub := newTestHub(t)
 	repo, main := origin(t)
 	bare := strings.TrimPrefix(repo, "file://")
 	pools := pool.File(t.TempDir())
-	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken()}); err != nil {
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.Token}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := pool.ClientFor(pools, "team")
@@ -126,7 +154,7 @@ func TestPoolAgentMachine(t *testing.T) {
 	// The daemon pushes the agent's starting commit to a temporary ref.
 	tmpRef := runnerapi.TempRefPrefix + "k1"
 	git(t, bare, "update-ref", tmpRef, main)
-	req := hubapi.PoolPlacementRequest{IdempotencyKey: "k1", Label: "agentbox/agent-1", Repo: repo, Branch: "agentbox/agent-1", Ref: tmpRef, Commit: main}
+	req := hubapi.PoolPlacementRequest{IdempotencyKey: hub.key("k1"), Label: "agentbox/agent-1", Repo: repo, Branch: "agentbox/agent-1", Ref: tmpRef, Commit: main}
 	p, err := c.Place(ctx, req)
 	if err != nil {
 		t.Fatal(err)
@@ -344,7 +372,7 @@ func TestPoolAgentMachine(t *testing.T) {
 	// Starting again is a new placement, on a new runner: the branch isn't
 	// on the remote, so it starts from the temporary ref, and its work in
 	// progress comes back on top.
-	p2, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: "k2", Label: req.Label, Repo: repo, Branch: req.Branch, Ref: tmpRef, Commit: main})
+	p2, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: hub.key("k2"), Label: req.Label, Repo: repo, Branch: req.Branch, Ref: tmpRef, Commit: main})
 	if err != nil {
 		t.Fatal(err)
 	}
