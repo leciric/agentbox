@@ -54,5 +54,58 @@ if [[ ${1:-} == --install-tools ]]; then
   exit 0
 fi
 
+# Docker, when the chart turns it on (runner.docker.enabled: a privileged pod,
+# /var/lib/docker on an emptyDir, AGENTBOX_RUNNER_DOCKER=1). dockerd starts
+# before the runner claims, so the agent finds it ready as on a local machine;
+# its log is /var/log/dockerd.log. A dockerd that won't start fails the pod
+# before it claims: an agent that was promised Docker gets none otherwise.
+#
+# When it's off, `docker` is replaced, ahead of /usr/bin in every PATH, by a
+# command that says so: the CLI alone would answer "Cannot connect to the
+# Docker daemon", which reads like something to fix.
+DOCKER_LOG=${AGENTBOX_DOCKER_LOG:-/var/log/dockerd.log}
+NO_DOCKER=/usr/local/bin/docker
+
+start_docker() {
+  local timeout=${AGENTBOX_DOCKER_TIMEOUT:-60} i
+  rm -f "$NO_DOCKER" /var/run/docker.pid /var/run/docker.sock
+  log "starting dockerd (log: $DOCKER_LOG)"
+  dockerd --group docker >>"$DOCKER_LOG" 2>&1 &
+  local pid=$!
+  for ((i = 0; i < timeout; i++)); do
+    if docker info >/dev/null 2>&1; then
+      log "dockerd is ready ($(docker version --format '{{.Server.Version}}' 2>/dev/null), storage $(docker info --format '{{.Driver}}' 2>/dev/null))"
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      log "error: dockerd exited; the end of $DOCKER_LOG:"
+      tail -n 20 "$DOCKER_LOG" >&2
+      return 1
+    fi
+    sleep 1
+  done
+  log "error: dockerd is not ready after ${timeout}s; the end of $DOCKER_LOG:"
+  tail -n 20 "$DOCKER_LOG" >&2
+  return 1
+}
+
+no_docker() {
+  cat >"$NO_DOCKER" <<'STUB'
+#!/bin/sh
+echo "docker: this machine has no Docker. It is a pool runner pod, and this pool runs without Docker (the chart's runner.docker.enabled is off). Run services another way, or ask for a local agent or a pool with Docker." >&2
+exit 1
+STUB
+  chmod 0755 "$NO_DOCKER"
+}
+
+if [[ ${AGENTBOX_RUNNER_DOCKER:-0} == 1 ]]; then
+  if ! start_docker; then
+    log "error: AGENTBOX_RUNNER_DOCKER=1 but Docker could not start. The pod must be privileged (runner.docker.enabled in the chart sets it)."
+    exit 1
+  fi
+else
+  no_docker
+fi
+
 export AGENTBOX_RUNNER_PREPARE=${AGENTBOX_RUNNER_PREPARE-"$0 --install-tools"}
 exec agentbox runner "$@"

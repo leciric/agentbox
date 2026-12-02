@@ -51,7 +51,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # system.sh: Base packages, minus nothing; the Browser and media step; Mesa.
-# Left out on purpose: Docker, openssh-server and Incus (no daemon in a pod).
+# Left out on purpose: openssh-server and Incus. Docker is its own step below.
 # hadolint ignore=DL3008
 RUN apt-get update -q \
  && apt-get install -y -q --no-install-recommends \
@@ -63,6 +63,31 @@ RUN apt-get update -q \
       xwallpaper adwaita-icon-theme librsvg2-common fonts-liberation fonts-dejavu-core fonts-noto-color-emoji ffmpeg \
       mesa-va-drivers mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 vainfo vulkan-tools mesa-utils \
  && rm -rf /var/lib/apt/lists/*
+
+# Docker Engine, the compose plugin and buildx, from Docker's apt repository
+# as system.sh installs them, but pinned (the repository serves the same
+# versions for amd64 and arm64). All Apache-2.0; sources in packaging/runner/
+# README.md. Installed always, started only when the pod is privileged and
+# AGENTBOX_RUNNER_DOCKER=1 (entrypoint.sh): the chart's runner.docker.enabled.
+# The agent's user, which the runner adds later with useradd, joins the docker
+# group through useradd's GROUPS default, as system.sh's usermod does locally.
+ARG DOCKER_VERSION=5:29.10.1-1~debian.13~trixie
+ARG CONTAINERD_VERSION=2.4.2-4~debian.13~trixie
+ARG COMPOSE_VERSION=5.8.1-1~debian.13~trixie
+ARG BUILDX_VERSION=0.39.1-1~debian.13~trixie
+RUN install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL --retry 3 https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+      >/etc/apt/sources.list.d/docker.list \
+ && apt-get update -q \
+ && apt-get install -y -q --no-install-recommends \
+      docker-ce="$DOCKER_VERSION" docker-ce-cli="$DOCKER_VERSION" containerd.io="$CONTAINERD_VERSION" \
+      docker-compose-plugin="$COMPOSE_VERSION" docker-buildx-plugin="$BUILDX_VERSION" \
+      iptables \
+ && rm -rf /var/lib/apt/lists/* \
+ && getent group docker >/dev/null \
+ && echo 'GROUPS=docker' >>/etc/default/useradd \
+ && docker --version && docker compose version && docker buildx version
 
 # mise, pinned, with its tools in /opt/mise for every user: the runner runs
 # commands as an agent user it creates later, so nothing lives under /root.

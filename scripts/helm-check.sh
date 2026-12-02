@@ -73,4 +73,14 @@ has '^kind: NetworkPolicy' 'a NetworkPolicy'
 if grep -qE '^ +limits:' <<<"$runner"; then fail "the runner pods have resource limits"; fi
 [ "$(grep -cE '^ *automountServiceAccountToken: false' <<<"$runner")" -ge 2 ] \
   || fail "the runner pods (and their ServiceAccount) must not mount a token"
+if grep -qE 'privileged|AGENTBOX_RUNNER_DOCKER|/var/lib/docker' <<<"$runner"; then
+  fail "the runner pods are privileged or run Docker by default"
+fi
+
+# runner.docker.enabled: privileged, Docker's storage on an emptyDir, the env var.
+runner=$(render -f "$chart/ci/runner-docker.yaml" -s templates/runner.yaml)
+has '^ +privileged: true$' 'privileged with runner.docker.enabled'
+has '^ +- name: AGENTBOX_RUNNER_DOCKER$' 'AGENTBOX_RUNNER_DOCKER with runner.docker.enabled'
+has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
+has '^ +sizeLimit: 50Gi$' "Docker's sizeLimit"
 echo "helm-check: ok"

@@ -223,6 +223,23 @@ runner:
   shm:
     sizeLimit: 1Gi
 
+  # Docker in the runner pod, so the agent can `docker run` and `docker compose
+  # up` as on a local machine. Off by default.
+  #
+  # RISK: it makes the runner pod PRIVILEGED (securityContext.privileged), which
+  # dockerd needs. A privileged container can reach its node: its devices, its
+  # kernel, and through them every other pod on it and the node's credentials.
+  # The agent in the pod runs code a model wrote, with sudo. Turn this on only
+  # for runners on a dedicated node pool, tainted so that nothing else lands
+  # there (runner.nodeSelector and runner.tolerations), on nodes you're willing
+  # to treat as the agent's, and check that the namespace's Pod Security level
+  # allows privileged pods.
+  docker:
+    enabled: false
+    # dockerd's /var/lib/docker (images, containers, volumes): an emptyDir on
+    # the node's disk. sizeLimit evicts the pod when it fills ("" for no limit).
+    sizeLimit: ""
+
   # An AKS arm64 Spot node pool (aks-organic-dev's agentboxsp), labelled and
   # tainted agentbox.io/pool=spaces and kubernetes.azure.com/scalesetpriority=spot.
   # A Spot node can be evicted: its runner gets SIGTERM, pushes its work in
