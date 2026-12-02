@@ -22,8 +22,8 @@ var homeSource string
 
 var (
 	tmpl     = template.Must(template.New("brief").Parse(source))
-	leadTmpl = template.Must(template.New("lead").Parse(leadSource))
-	homeTmpl = template.Must(template.New("home").Parse(homeSource))
+	leadTmpl = template.Must(template.New("lead").Funcs(template.FuncMap{"join": strings.Join}).Parse(leadSource))
+	homeTmpl = template.Must(template.New("home").Funcs(template.FuncMap{"join": strings.Join}).Parse(homeSource))
 )
 
 type Data struct {
@@ -35,13 +35,28 @@ type Data struct {
 	Worktree    string
 	Branch      string
 	BaseRef     string
-	IP          string // empty in previews, before the agent has an address
-	EnvFiles    []string
+	// Parent is the agent whose branch BaseRef is, when this one was made
+	// from it: its work is stacked on that agent's.
+	Parent   string
+	IP       string // empty in previews, before the agent has an address
+	EnvFiles []string
+	// NodeModules are the directories of the worktree whose node_modules are
+	// on the machine's own disk (agent/nodemodules.go), "." for its top.
+	NodeModules []string
+	// CargoTargets are the directories of the worktree whose Cargo target/
+	// is on the machine's own disk (agent/buildoutputs.go), "." for its top.
+	CargoTargets []string
 	// Secrets are the names of the secrets this agent has as environment
 	// variables (agentbox secrets). Values never come near the brief.
 	Secrets []string
 	Android bool // the project builds an Android app
-	GitHub  bool // AgentBox shares a GitHub token with agents
+	// IOS is whether the project builds an iOS app and the user's computer
+	// is a Mac, whose iOS Simulator agents drive with agentbox ios.
+	IOS bool
+	// IOSPorts are the ports the project lets its agents forward to the
+	// Mac's localhost (agentbox ios forward).
+	IOSPorts []int
+	GitHub   bool // AgentBox shares a GitHub token with agents
 	// Nesting is whether the project turned nesting on: the agent runs a real
 	// Incus daemon of its own, inside its own container.
 	Nesting bool
@@ -49,12 +64,24 @@ type Data struct {
 	// and open their own pull request. Off, the brief tells the agent not to
 	// push and leaves both to the user and the lead.
 	AgentPRs bool
+	// NoRemote is whether the project's repository has no remote: nothing to
+	// push to, so no pull request either, whatever AgentPRs says. The user
+	// merges the agent's branch here instead.
+	NoRemote bool
 	// CreditAITool is whether the user lets commits and pull requests credit
 	// the AI tool (state.SettingCreditAITool). Off, the brief asks the agent
 	// not to: Claude Code's settings and a commit-msg hook already keep its
 	// trailer out, but nothing else reaches the "Generated with …" line Codex
 	// and Cursor put in a pull request's body.
 	CreditAITool bool
+	// BuiltWithBadge is whether the user wants pull requests to end with a
+	// "Built with AgentBox" line (state.SettingBuiltWithBadge).
+	BuiltWithBadge bool
+	// FullSuite is whether the agent may run a whole test suite once before
+	// it finishes: its project allows them while the installation blocks
+	// them (state.SettingBlockFullSuite). Otherwise it runs the tests its
+	// change touches, and the whole suite only when asked by name.
+	FullSuite bool
 	// DesktopSubagent is whether the agent's AI tool is Claude Code, where
 	// the desktop and Playwright tools belong to a `desktop` subagent whose
 	// prompt carries the recording procedure. Off, the agent drives the
@@ -69,6 +96,10 @@ type Data struct {
 	// Host names the user's computer when VM is set: "Windows" or "a Mac"
 	// (hostos.Name).
 	Host string
+	// Instructions are the user's global instructions, the same for every
+	// agent and chat of every project (state.GlobalInstructions). Empty when
+	// there are none, and then the brief has no such section.
+	Instructions string
 	// Notes are the project's notes: what every agent of it should know,
 	// written by the user and by the project's lead (package notes). Empty
 	// when the project has none, and then the brief has no such section.
@@ -105,6 +136,7 @@ func groupThousands(n int64) string {
 }
 
 func Render(d Data) (string, error) {
+	d.Instructions = strings.TrimSpace(d.Instructions)
 	d.Notes = strings.TrimSpace(d.Notes)
 	d.Knowledge = fenced(d.Knowledge)
 	return render(tmpl, d)
@@ -125,6 +157,11 @@ func fenced(s string) string {
 // agents from the host, without a machine or a shell of its own.
 type LeadData struct {
 	Project string // the project's slug, as refs and URLs write it
+	// Session is the topic of the chat session this lead runs, and
+	// OtherSessions the project's other sessions' topics; both empty when it
+	// is the only one.
+	Session       string
+	OtherSessions []string
 	// ProjectName is what the user calls the project; empty is Project.
 	ProjectName string
 	Root        string // the project's main checkout
@@ -137,6 +174,10 @@ type LeadData struct {
 	// their own pull request, so the lead doesn't do it for them and retires
 	// one once its PR is open.
 	AgentPRs bool
+	// NoRemote is whether the project's repository has no remote: its
+	// agents' branches land by merging them here (agentbox merge), not
+	// through pull requests.
+	NoRemote bool
 	// Recheck is whether the daemon wakes the lead now and then with a
 	// status of its running agents ("lead rechecks agents"),
 	// which it may act on by retiring finished agents.
@@ -147,6 +188,9 @@ type LeadData struct {
 	// follow the model new agents start on, a model name they all get, or
 	// state.AgentModelAuto, which asks the lead to choose one per task.
 	AgentModel string
+	// AgentTool is the tool the project's agents run when the lead names
+	// none, as the brief names it ("OpenCode"); "" for the lead's own tool.
+	AgentTool string
 	// AgentDefaultModel and AgentDefaultWindow are what a Claude Code agent
 	// the lead creates starts on when it passes neither — Settings → Models,
 	// or the model the project names — with the window written the way
@@ -171,6 +215,12 @@ type LeadData struct {
 	// create Cursor agents. Its models aren't listed here: create_agent's own
 	// description names them, with each one's effort levels.
 	CursorReady bool
+	// GeminiReady is whether agents have a Gemini CLI login, so the lead may
+	// create Gemini CLI agents. Its models are create_agent's to list too.
+	GeminiReady bool
+	// CopilotReady is whether agents have a GitHub Copilot CLI login, so the
+	// lead may create Copilot agents. Its models are create_agent's to list.
+	CopilotReady bool
 	// ClaudeAccounts are the names of the Claude Code accounts this project may
 	// use: the machine's, less any its allow-list leaves out. The brief says
 	// nothing about spreading agents across them unless there is more than one
@@ -182,8 +232,16 @@ type LeadData struct {
 	// the Mac's home through Lima's mount (D92).
 	VM   bool
 	Host string
+	// IOS is Data's: the project builds an iOS app and the user's computer is
+	// a Mac, whose iOS Simulator its agents drive, though the lead can't.
+	IOS bool
+	// Instructions are Data's: the user's, for every agent and chat.
+	Instructions string
 	// Notes are the project's notes, the same ones its agents are given.
 	Notes string
+	// FinishReview is whether an agent's work is reviewed before the lead
+	// hears it finished, so its finish notices say "Reviewed: …".
+	FinishReview bool
 	// PRWatch is whether AgentBox watches this project's agents' pull
 	// requests and tells an agent when its own breaks. When it's off, the
 	// lead is asked to suggest turning it on the next time it's asked to fix
@@ -210,6 +268,7 @@ type NoteSuggestion struct {
 }
 
 func RenderLead(d LeadData) (string, error) {
+	d.Instructions = strings.TrimSpace(d.Instructions)
 	d.Notes = strings.TrimSpace(d.Notes)
 	d.Recap = fenced(d.Recap)
 	return render(leadTmpl, d)
@@ -220,9 +279,18 @@ func RenderLead(d LeadData) (string, error) {
 type HomeData struct {
 	Dir      string // its working directory, ~/.agentbox
 	Projects []HomeProject
+	// Session is the topic of the Home chat's session this runs, and
+	// OtherSessions its other sessions' topics; both empty when it has one.
+	Session       string
+	OtherSessions []string
 	// VM and Host are LeadData's: where the chat's shell is.
 	VM   bool
 	Host string
+	// OnHost is a chat whose AI tool runs on the user's own computer, not
+	// beside the daemon (package homehost): Host is then that computer, and
+	// HostHome its user's home folder.
+	OnHost   bool
+	HostHome string
 }
 
 // HomeProject is one project the Home chat is told about.

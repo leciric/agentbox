@@ -31,7 +31,7 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 	if m.AgentSocket == nil {
 		return nil
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (m *Manager) EnsureAgentAPI(ctx context.Context, a state.Agent) error {
 }
 
 func (m *Manager) addAgentAPIDevice(ctx context.Context, a state.Agent) error {
-	return m.Incus.AddDevice(ctx, a.Instance, agentAPIDevice,
+	return m.devices().AddDevice(ctx, a.Instance, agentAPIDevice,
 		"proxy",
 		"connect=unix:"+m.AgentSocket(a.Instance),
 		"listen=unix:"+api.InAgentSocket,
@@ -82,7 +82,7 @@ func (m *Manager) replugHiddenSocket(ctx context.Context, a state.Agent, boot bo
 	if boot {
 		check = "timeout 120 systemctl is-system-running --wait >/dev/null 2>&1; " + check
 	}
-	out, err := m.Incus.Exec(ctx, a.Instance, "sh", "-c", check)
+	out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", check)
 	if err != nil && boot {
 		// A running agent that can't be asked is asked again (the daemon's
 		// incuswatch.go): Incus may not be answering yet.
@@ -92,7 +92,7 @@ func (m *Manager) replugHiddenSocket(ctx context.Context, a state.Agent, boot bo
 		return nil
 	}
 	m.logf("%s's in-agent API socket is hidden under its /run: plugging it in again", a.Ref())
-	if err := m.Incus.RemoveDevice(ctx, a.Instance, agentAPIDevice); err != nil {
+	if err := m.devices().RemoveDevice(ctx, a.Instance, agentAPIDevice); err != nil {
 		return err
 	}
 	return m.addAgentAPIDevice(ctx, a)
@@ -126,11 +126,11 @@ func (m *Manager) goRecheckAgentAPI(ctx context.Context, a state.Agent) {
 // the old file and starts every new one on the new.
 func (m *Manager) pushBinary(ctx context.Context, instance string) error {
 	next := AgentBinaryPath + ".new"
-	if err := m.Incus.PushFile(ctx, m.Binary, instance, next, 0o755); err != nil {
+	if err := m.Runtime.PushFile(ctx, m.Binary, instance, next, 0o755); err != nil {
 		return err
 	}
-	if _, err := m.Incus.Exec(ctx, instance, "mv", "-f", next, AgentBinaryPath); err != nil {
-		_, _ = m.Incus.Exec(context.WithoutCancel(ctx), instance, "rm", "-f", next)
+	if _, err := m.Runtime.Exec(ctx, instance, "mv", "-f", next, AgentBinaryPath); err != nil {
+		_, _ = m.Runtime.Exec(context.WithoutCancel(ctx), instance, "rm", "-f", next)
 		return err
 	}
 	return nil

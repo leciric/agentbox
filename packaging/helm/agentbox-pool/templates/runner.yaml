@@ -1,0 +1,222 @@
+{{- if include "agentbox-pool.runnerEnabled" . }}
+{{- $fullname := include "agentbox-pool.fullname" . }}
+{{- $secretName := include "agentbox-pool.runnerSecretName" . }}
+{{- if not .Values.runnerSecret.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secretName }}
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+type: Opaque
+stringData:
+  {{ .Values.runnerSecret.key }}: {{ .Values.runnerSecret.value | quote }}
+---
+{{- end }}
+# Runner pods get no Kubernetes credentials: they run an AI agent's commands.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $fullname }}-runner
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+automountServiceAccountToken: false
+{{- if .Values.keda.enabled }}
+---
+# What KEDA's metrics-api scaler reads the hub's pending count with.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ $fullname }}-runner
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+spec:
+  secretTargetRef:
+    - parameter: bearerToken
+      name: {{ $secretName }}
+      key: {{ .Values.runnerSecret.key }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata:
+  name: {{ $fullname }}-runner
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+spec:
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
+  successfulJobsHistoryLimit: {{ .Values.keda.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.keda.failedJobsHistoryLimit }}
+  # An upgrade of the chart must not kill the agents at work: running jobs
+  # finish as they are, and only new ones get the new spec.
+  rollout:
+    strategy: gradual
+  scalingStrategy:
+    strategy: {{ .Values.keda.scalingStrategy }}
+    {{- if eq .Values.keda.scalingStrategy "custom" }}
+    customScalingQueueLengthDeduction: {{ .Values.keda.customScalingQueueLengthDeduction }}
+    customScalingRunningJobPercentage: {{ .Values.keda.customScalingRunningJobPercentage | quote }}
+    {{- end }}
+    # A runner pod is Ready only once it has claimed a placement (its probe,
+    # below): until then KEDA counts it as pending, as the hub still counts
+    # its placement, and starts no second pod for it. See values.yaml.
+    {{- with .Values.keda.pendingPodConditions }}
+    pendingPodConditions:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  triggers:
+    - type: metrics-api
+      metadata:
+        url: {{ printf "%s%s" (include "agentbox-pool.hubServiceURL" .) "/v1/pool/pending" | quote }}
+        valueLocation: pending
+        # One runner pod per pending placement.
+        targetValue: "1"
+        authMode: bearer
+      authenticationRef:
+        name: {{ $fullname }}-runner
+  jobTargetRef:
+    parallelism: 1
+    completions: 1
+    # A runner that fails has lost its placement: a new one is the scaler's to
+    # start, if a placement is still waiting.
+    backoffLimit: 0
+    activeDeadlineSeconds: {{ .Values.runner.activeDeadlineSeconds }}
+    template:
+      metadata:
+        labels:
+          {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "runner") | nindent 10 }}
+          {{- with .Values.runner.podLabels }}
+          {{- toYaml . | nindent 10 }}
+          {{- end }}
+        {{- with .Values.runner.podAnnotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        restartPolicy: Never
+        serviceAccountName: {{ $fullname }}-runner
+        automountServiceAccountToken: false
+        enableServiceLinks: false
+        terminationGracePeriodSeconds: {{ .Values.runner.terminationGracePeriodSeconds }}
+        {{- with .Values.imagePullSecrets }}
+        imagePullSecrets:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.runner.priorityClassName }}
+        priorityClassName: {{ . }}
+        {{- end }}
+        containers:
+          - name: runner
+            image: {{ include "agentbox-pool.runnerImage" . | quote }}
+            imagePullPolicy: {{ .Values.runner.image.pullPolicy }}
+            {{- with .Values.runner.args }}
+            args:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            env:
+              - name: AGENTBOX_POOL_HUB
+                value: {{ default (include "agentbox-pool.hubServiceURL" .) .Values.runner.hubURL | quote }}
+              - name: AGENTBOX_RUNNER_SECRET
+                valueFrom:
+                  secretKeyRef:
+                    name: {{ $secretName }}
+                    key: {{ .Values.runnerSecret.key }}
+              - name: AGENTBOX_RUNNER_READY_FILE
+                value: /run/agentbox/ready
+              {{- with .Values.runner.extraEnv }}
+              {{- toYaml . | nindent 14 }}
+              {{- end }}
+            # Ready once the runner has claimed its placement, before it
+            # installs the agent tools: keda.pendingPodConditions.
+            readinessProbe:
+              exec:
+                command: [test, -f, /run/agentbox/ready]
+              periodSeconds: {{ .Values.runner.readinessPeriodSeconds }}
+              failureThreshold: 1
+            # Requests only: see values.yaml.
+            resources:
+              {{- toYaml .Values.runner.resources | nindent 14 }}
+            volumeMounts:
+              # Credentials the daemon sends: in memory, never on the node's disk.
+              - name: secrets
+                mountPath: /run/agentbox/secrets
+              - name: workspace
+                mountPath: /workspace
+              - name: shm
+                mountPath: /dev/shm
+        volumes:
+          - name: secrets
+            emptyDir:
+              medium: Memory
+          - name: workspace
+            emptyDir:
+              {{- if .Values.runner.workspace.sizeLimit }}
+              sizeLimit: {{ .Values.runner.workspace.sizeLimit }}
+              {{- else }}
+              {}
+              {{- end }}
+          - name: shm
+            emptyDir:
+              medium: Memory
+              {{- with .Values.runner.shm.sizeLimit }}
+              sizeLimit: {{ . }}
+              {{- end }}
+        {{- with .Values.runner.nodeSelector }}
+        nodeSelector:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.runner.tolerations }}
+        tolerations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.runner.affinity }}
+        affinity:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+{{- end }}
+{{- if .Values.runner.networkPolicy.enabled }}
+---
+# A runner reaches the hub, DNS and the internet (git, npm, the model APIs),
+# and nothing else: not other pods, not the Kubernetes API, not the cloud's
+# metadata service. Nothing reaches it: it dials the hub, which tunnels back.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-runner
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "runner") | nindent 6 }}
+  # Ingress is listed with no rules: every connection in is denied.
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- with .Values.runner.networkPolicy.dns }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            {{- with .Values.runner.networkPolicy.internetExceptCIDRs }}
+            except:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+    {{- with .Values.runner.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}
