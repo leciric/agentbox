@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "database": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["postgres", "external", "sqlite"] }
+      }
+    },
+    "keda": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pollingInterval": { "type": "integer", "minimum": 1 },
+        "maxReplicaCount": { "type": "integer", "minimum": 1 },
+        "scalingStrategy": { "enum": ["default", "custom", "accurate", "eager"] }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "properties": {
+        "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+        "networkPolicy": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    }
+  }
+}

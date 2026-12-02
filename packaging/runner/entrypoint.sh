@@ -34,7 +34,9 @@ install_tools() {
   [[ ${#specs[@]} -gt 0 ]] || return 0
   log "installing ${specs[*]}"
   timeout "${AGENTBOX_TOOLS_TIMEOUT:-600}" mise use -g "${specs[@]}" || return 1
-  chmod -R a+rX "${MISE_DATA_DIR:-/opt/mise}" /etc/mise 2>/dev/null || true
+  # Writable by the agent's user too, as the Dockerfile leaves it.
+  chmod -R a+rwX "${MISE_DATA_DIR:-/opt/mise}" 2>/dev/null || true
+  chmod -R a+rX /etc/mise 2>/dev/null || true
 }
 
 if [[ -f $TOOLS_TXT ]]; then
