@@ -47,6 +47,23 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## AKS
+
+- **A dedicated nodepool.** Taint it (`agentbox.dev/pool=runners:NoSchedule`) and
+  label it, then set `nodeSelector` and `tolerations` on every component, as each
+  has its own: `hub.*`, `database.postgres.*` and `runner.*` (the runner's default
+  selector is `kubernetes.io/arch: arm64`; keep it if you override). A component
+  without them lands on any node. See `ci/aks-gateway.yaml`.
+- **Gateway API instead of an Ingress.** `hub.httpRoute.enabled` makes an
+  HTTPRoute to the hub's Service: give it `hostnames` and `parentRefs` (with
+  `sectionName` for the listener). With Envoy Gateway, `hub.httpRoute.envoyTrafficPolicy.enabled`
+  adds a BackendTrafficPolicy with `requestTimeout: 0s` and `streamIdleTimeout: 3600s`:
+  a policy on a route replaces the Gateway-wide one, and runner tunnels are long-lived.
+  To adopt a route made by hand, set `hub.httpRoute.name` to its name.
+- **Owner sign-in recovery.** If the owner's sign-in is lost, make a new link from
+  the hub itself:
+  `kubectl -n agentbox-pool exec deploy/pool-agentbox-pool-hub -- /agentbox-hub link`
+
 ## Notes
 
 - **Uninstalling keeps data**: the Postgres PVC (a StatefulSet's claims always
