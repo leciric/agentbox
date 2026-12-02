@@ -4186,6 +4186,7 @@ export const enUS = {
   'web.phone.allChats': 'All chats',
   'web.phone.waitingElsewhere': '{count, plural, one {# other chat wants you} other {# other chats want you}}',
   'web.phone.openPull': 'Pull request #{number}',
+  'web.phone.pullChanges': 'Changes in #{number}',
   'web.phone.openAgent': 'Open {agent}’s chat',
   'web.phone.mergeFailing': 'Its checks are failing.',
   'web.phone.mergePending': 'Its checks haven’t finished.',

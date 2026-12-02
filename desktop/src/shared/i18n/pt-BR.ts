@@ -4187,6 +4187,7 @@ export const ptBR: Messages = {
   'web.phone.allChats': 'Todas as conversas',
   'web.phone.waitingElsewhere': '{count, plural, one {# outra conversa precisa de você} other {# outras conversas precisam de você}}',
   'web.phone.openPull': 'Pull request #{number}',
+  'web.phone.pullChanges': 'Mudanças do #{number}',
   'web.phone.openAgent': 'Abrir a conversa de {agent}',
   'web.phone.mergeFailing': 'As verificações estão falhando.',
   'web.phone.mergePending': 'As verificações ainda não terminaram.',
