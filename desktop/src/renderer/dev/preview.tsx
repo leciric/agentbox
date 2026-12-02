@@ -42,6 +42,8 @@
 //   ?homeAsk=1              the Home chat asked the project's lead something
 //                           and got its answer: cards in both chats (with
 //                           &home=1 for the Home chat's side)
+//   ?homeAsk=lead           the other way round: the lead asked the Home chat
+//                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
 //                           its agents are waiting on at its end
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
@@ -836,8 +838,8 @@ queryClient.setQueryData(['instructions'], {
   updatedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
   limit: 4000,
 } satisfies T.Instructions);
-if (params.get('homeAsk') === '1') {
-  const { lead, home: homeItems } = homeAskChats();
+if (params.get('homeAsk') === '1' || params.get('homeAsk') === 'lead') {
+  const { lead, home: homeItems } = homeAskChats(params.get('homeAsk') === 'lead');
   // The lead's session most recently active is the one asked: either the
   // project opens on.
   for (const [ref, items] of [[`${PROJECT}/lead`, lead], [`${PROJECT}/lead.prod-login-500s`, lead], ['_home/lead', homeItems]] as const) {
@@ -846,6 +848,7 @@ if (params.get('homeAsk') === '1') {
       return { ...base, items: [...base.items, ...items] };
     });
   }
+  chooseSession(PROJECT, 'prod-login-500s');
 }
 if (media === 'all') seedAllMedia();
 else if (media) seedMedia(queryClient);
