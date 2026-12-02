@@ -2225,6 +2225,10 @@ func (m *Manager) requireRunning(ctx context.Context, a state.Agent) error {
 		return nil
 	case "Frozen":
 		return fmt.Errorf("%s is paused: run agentbox resume %s", a.Ref(), a.Ref())
+	case "Starting":
+		// Starting it again does nothing: a pool's machine waits for a
+		// runner to take its placement, which can take minutes.
+		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	default:
 		return fmt.Errorf("%s is %s: run agentbox start %s", a.Ref(), strings.ToLower(inst.Status), a.Ref())
 	}
