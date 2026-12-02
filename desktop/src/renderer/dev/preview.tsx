@@ -738,6 +738,14 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // Choosing a pool's projects (PoolSettings' PoolProjects).
+    const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
+    const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));
+    if (served && target && (method === 'PUT' || method === 'DELETE')) {
+      const project = decodeURIComponent(served[2]);
+      target.projects = method === 'PUT' ? [...new Set([...target.projects, project])].sort() : target.projects.filter((p) => p !== project);
+      return { status: 200, body: JSON.stringify(target), contentType: 'application/json' };
+    }
     return inner(method, path, body);
   };
 }
