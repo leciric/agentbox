@@ -212,6 +212,10 @@ vnc_clock=agentbox-vnc-clock
 hold_vnc='exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
 printf "RFB 003.008\n\001\001" >&3
 while read -r -u 3 -N 4096 _ 2>/dev/null; do :; done'
+# browser_shown says whether a Chromium window is mapped on the display.
+browser_shown() {
+  xdotool search --onlyvisible --class chromium >/dev/null 2>&1
+}
 wait_for() {
   i=0
   until "$@"; do
@@ -706,6 +710,10 @@ start)
       --user-data-dir="$profile" --remote-debugging-port=9222 --start-maximized about:blank >"$state/chromium.log" 2>&1 </dev/null &
     wait_for devtools || { echo "the browser didn't start: see $state/chromium.log" >&2; tail -n 5 "$state/chromium.log" >&2; exit 1; }
   fi
+  # DevTools answers before Chromium's window is on the display: on a fresh
+  # machine short of CPU (a pool's pod) seconds before, and a screenshot or
+  # recording taken in between shows a bare desktop. Wait for the window.
+  wait_for browser_shown || true
   # tint2 sometimes dies of SIGBUS as the desktop comes up, most often on a
   # machine's first start, leaving the browser alone on the screen: look
   # again once everything is up, and bring the dock back.

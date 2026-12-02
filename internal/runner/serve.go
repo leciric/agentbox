@@ -162,9 +162,32 @@ func ensureUser(u runnerapi.User) error {
 	if os.Geteuid() != 0 {
 		return nil
 	}
-	if _, err := user.Lookup(u.Name); err == nil {
-		return nil
+	if _, err := user.Lookup(u.Name); err != nil {
+		if err := addUser(u); err != nil {
+			return err
+		}
 	}
+	return writeSudoers(sudoersDir, u.Name)
+}
+
+// sudoersDir is where writeSudoers puts the agent's rule; a variable for tests.
+var sudoersDir = "/etc/sudoers.d"
+
+// writeSudoers gives the agent's user passwordless sudo, as personalise.sh
+// does on Incus: the pod is one agent's, so root in it is the agent's too.
+func writeSudoers(dir, name string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "90-agentbox")
+	tmp := filepath.Join(dir, ".90-agentbox.tmp") // sudo skips names with a dot
+	if err := os.WriteFile(tmp, []byte(name+" ALL=(ALL) NOPASSWD:ALL\n"), 0o440); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func addUser(u runnerapi.User) error {
 	if _, err := user.LookupGroupId(strconv.Itoa(u.GID)); err != nil {
 		if out, err := exec.Command("groupadd", "-g", strconv.Itoa(u.GID), u.Name).CombinedOutput(); err != nil {
 			return fmt.Errorf("groupadd: %v: %s", err, strings.TrimSpace(string(out)))

@@ -282,16 +282,32 @@ func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {
 	r.mu.Lock()
 	names := slices.Sorted(maps.Keys(r.machines))
 	r.mu.Unlock()
+	// One hub request each, a WAN round trip away: asked all at once, the
+	// list costs one round trip rather than one per machine (the preview
+	// proxy and every agent list wait on it).
+	insts := make([]incus.Instance, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for i, name := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			insts[i], errs[i] = r.Instance(ctx, name)
+		}()
+	}
+	wg.Wait()
 	var out []incus.Instance
-	for _, name := range names {
-		inst, err := r.Instance(ctx, name)
-		if err != nil {
+	for i := range names {
+		if err := errs[i]; err != nil {
 			if errors.Is(err, agentrt.ErrNotFound) {
 				continue
 			}
 			return nil, err
 		}
-		out = append(out, inst)
+		out = append(out, insts[i])
 	}
 	return out, nil
 }

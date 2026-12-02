@@ -125,7 +125,12 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 }
 
 // previewTarget returns where an agent's servers are, cached for a few seconds
-// so that a page's many requests don't each list the instances.
+// so that a page's many requests don't each list the instances. Past that, a
+// target up to a minute old is still answered while one lookup refreshes it
+// in the background, and requests that find none share one lookup: listing
+// the instances asks a pool's hub about each of its machines, a WAN round
+// trip away, and a page's requests each waiting on it was most of a pool
+// preview's lag.
 func (s *Server) previewTarget(ctx context.Context, project, name string) (previewTarget, error) {
 	key := project + "/" + name
 	s.mu.Lock()
@@ -134,6 +139,25 @@ func (s *Server) previewTarget(ctx context.Context, project, name string) (previ
 	if ok && time.Since(cached.at) < 5*time.Second {
 		return cached, nil
 	}
+	lookup := func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return s.lookupPreviewTarget(ctx, project, name)
+	}
+	if ok && time.Since(cached.at) < time.Minute {
+		s.previewLookups.DoChan(key, lookup)
+		return cached, nil
+	}
+	v, err, _ := s.previewLookups.Do(key, lookup)
+	if err != nil {
+		return previewTarget{}, err
+	}
+	return v.(previewTarget), nil
+}
+
+// lookupPreviewTarget finds where an agent's servers are, and caches it.
+func (s *Server) lookupPreviewTarget(ctx context.Context, project, name string) (previewTarget, error) {
+	key := project + "/" + name
 	a, err := s.store.Agent(ctx, project, name)
 	if err != nil {
 		return previewTarget{}, fmt.Errorf("there's no agent %s", key)
@@ -183,7 +207,11 @@ func (s *Server) previewPool(instance string) *http.Transport {
 			}
 			return ports.DialPort(ctx, instance, port)
 		},
-		IdleConnTimeout: 30 * time.Second,
+		// A browser opens six or more connections at once; Go keeps two
+		// idle by default, so every burst of a page redialled the rest
+		// through the hub, a TLS and WebSocket handshake each.
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
 	}
 	s.previewPools[instance] = t
 	return t

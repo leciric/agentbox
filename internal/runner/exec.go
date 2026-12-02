@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -101,9 +102,16 @@ func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
 		exit(-1, err)
 		return
 	}
-	// Input, resizes and kills, until the WebSocket goes, which kills it.
+	// Input, resizes and kills, until the WebSocket goes. A WebSocket that
+	// goes before the command has ended is a cancel, which kills its group;
+	// once it has ended, its background children (nohup cmd &) live on, as
+	// they do under incus exec.
 	go func() {
-		defer p.kill()
+		defer func() {
+			if !p.exited.Load() {
+				p.kill()
+			}
+		}()
 		for {
 			_, msg, err := conn.Read(ctx)
 			if err != nil {
@@ -149,25 +157,18 @@ func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
 	for kind, out := range p.outputs {
 		go pump(kind, out)
 	}
-	if p.tty == nil {
-		// Pipes are read to their end before Wait closes them.
-		copies.Wait()
-		exit(exitCode(cmd.Wait()))
-		return
-	}
 	err = cmd.Wait()
-	{
-		// What the command wrote is in the terminal still: wait for it, a
-		// little, since a child that keeps the terminal open keeps it from
-		// ever ending.
-		done := make(chan struct{})
-		go func() { copies.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-		}
-		_ = p.tty.Close()
+	p.exited.Store(true)
+	// What the command wrote may be in its pipes or terminal still: wait for
+	// it, a little, since a background child that kept them open (nohup cmd &
+	// without a redirect) keeps them from ever ending.
+	done := make(chan struct{})
+	go func() { copies.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
 	}
+	p.closeOutputs()
 	exit(exitCode(err))
 }
 
@@ -179,6 +180,19 @@ type process struct {
 	outputs   map[byte]io.Reader
 	tty       *os.File
 	stdinOnce sync.Once
+	// exited is set once the command has ended by itself.
+	exited atomic.Bool
+	// closers are the runner's ends of the command's pipes.
+	closers []io.Closer
+}
+
+func (p *process) closeOutputs() {
+	if p.tty != nil {
+		_ = p.tty.Close()
+	}
+	for _, c := range p.closers {
+		_ = c.Close()
+	}
 }
 
 func start(cmd *exec.Cmd, req runnerapi.ExecRequest) (*process, error) {
@@ -201,17 +215,29 @@ func start(cmd *exec.Cmd, req runnerapi.ExecRequest) (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Pipes of our own rather than StdoutPipe, which Wait closes: Wait
+	// returns when the command ends, not when the last child holding its
+	// output does.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
+	stderr, stderrW, err := os.Pipe()
 	if err != nil {
+		_ = stdout.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdout, cmd.Stderr = stdoutW, stderrW
+	err = cmd.Start()
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	if err != nil {
+		_ = stdout.Close()
+		_ = stderr.Close()
 		return nil, err
 	}
+	p.closers = []io.Closer{stdout, stderr}
 	p.stdin = stdin
 	p.outputs[runnerapi.FrameStdout] = stdout
 	p.outputs[runnerapi.FrameStderr] = stderr
@@ -229,7 +255,8 @@ func (p *process) closeStdin() {
 }
 
 // kill kills the command and everything in its process group (pty.Start
-// makes it a session leader, so its group is its own).
+// makes it a session leader, so its group is its own): an explicit FrameKill,
+// or a cancel (the WebSocket gone while it runs).
 func (p *process) kill() {
 	if p.cmd.Process == nil {
 		return
