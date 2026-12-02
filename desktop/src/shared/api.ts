@@ -2891,6 +2891,7 @@ export interface HubEnvironmentToken {
 export interface Pool {
   name: string;
   hub: string;
+  projects: string[];
 }
 
 export interface PoolConnectRequest {

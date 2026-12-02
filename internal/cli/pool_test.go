@@ -27,7 +27,7 @@ func TestPoolCmds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, out, "Connected pool gke", "--placement pool:gke")
+	mustContain(t, out, "Connected pool gke", "agentbox pool projects gke add", "--placement pool:gke")
 	if out, err = run(t, "", "pool", "list"); err != nil || !strings.Contains(out, "gke") || !strings.Contains(out, hub.URL) || strings.Contains(out, hubapi.PoolTokenPrefix) {
 		t.Errorf("pool list = %q, %v", out, err)
 	}
@@ -41,6 +41,21 @@ func TestPoolCmds(t *testing.T) {
 	}
 	if _, err := run(t, "", "project", "placement", "hello-stack", "pool:gke"); err == nil || !strings.Contains(err.Error(), "origin is on GitHub") {
 		t.Errorf("placing a project with no GitHub origin: %v", err)
+	}
+	if out, err = run(t, "", "pool", "projects", "gke"); err != nil || !strings.Contains(out, "serves no project") {
+		t.Errorf("pool projects = %q, %v", out, err)
+	}
+	if out, err = run(t, "", "pool", "projects", "gke", "add", "hello-stack"); err != nil || !strings.Contains(out, "Pool gke serves hello-stack.") {
+		t.Errorf("pool projects add = %q, %v", out, err)
+	}
+	if out, err = run(t, "", "pool", "list"); err != nil || !strings.Contains(out, "SERVES") || !strings.Contains(out, "hello-stack") {
+		t.Errorf("pool list = %q, %v", out, err)
+	}
+	if _, err := run(t, "", "pool", "projects", "gke", "drop", "hello-stack"); err == nil {
+		t.Error("an unknown action was accepted")
+	}
+	if out, err = run(t, "", "pool", "projects", "gke", "remove", "hello-stack"); err != nil || !strings.Contains(out, "serves no project") {
+		t.Errorf("pool projects remove = %q, %v", out, err)
 	}
 	if err := func() error { _, err := run(t, "", "pool", "disconnect", "gke"); return err }(); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,8 @@
 //! for a machine in the cluster, agent-03 running in its pod. Cancelling a
 //! queued agent's create job (POST /v1/jobs/<id>/cancel) removes it, as the
 //! daemon's rollback does. The other projects have no origin on GitHub.
+//! team serves the project and gpu-lab none yet; PUT and DELETE
+//! /v1/pools/<pool>/projects/<project> choose which a pool serves.
 use std::sync::Mutex;
 
 use agentbox_api::*;
@@ -23,6 +25,7 @@ pub fn on() -> bool {
 struct State {
     pools: Vec<Pool>,
     placement: String,
+    seeded: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -34,15 +37,30 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
             Pool {
                 name: "team".into(),
                 hub: "https://hub.acme.dev".into(),
+                projects: vec![],
             },
             Pool {
                 name: "gpu-lab".into(),
                 hub: "https://agents.k8s.example.com".into(),
+                projects: vec![],
             },
         ],
         placement: "pool:team".into(),
+        seeded: false,
     });
     f(st)
+}
+
+/// seed has team serve the fake's project, once.
+fn seed(fake: &Fake) {
+    with(|st| {
+        if !st.seeded {
+            st.seeded = true;
+            if let Some(team) = st.pools.iter_mut().find(|p| p.name == "team") {
+                team.projects = vec![fake.opts.project.clone()];
+            }
+        }
+    })
 }
 
 /// dress puts the project's first three agents on the pool, as its fleet is made.
@@ -105,7 +123,33 @@ pub async fn route(
         .map(|b| b.to_bytes())
         .unwrap_or_default();
     Ok(match (method, parts.as_slice()) {
-        (Method::GET, ["v1", "pools"]) => json(StatusCode::OK, &with(|st| st.pools.clone())),
+        (Method::GET, ["v1", "pools"]) => {
+            seed(fake);
+            json(StatusCode::OK, &with(|st| st.pools.clone()))
+        }
+        (m @ (Method::PUT | Method::DELETE), ["v1", "pools", name, "projects", project]) => {
+            seed(fake);
+            let allow = m == Method::PUT;
+            let got = with(|st| {
+                let pool = st.pools.iter_mut().find(|p| p.name == *name)?;
+                pool.projects.retain(|p| p != project);
+                if allow {
+                    pool.projects.push(project.to_string());
+                    pool.projects.sort();
+                }
+                Some(pool.clone())
+            });
+            match got {
+                Some(pool) => json(StatusCode::OK, &pool),
+                None => json(
+                    StatusCode::NOT_FOUND,
+                    &ApiError {
+                        error: format!("no pool {name}"),
+                        ..Default::default()
+                    },
+                ),
+            }
+        }
         (Method::PUT, ["v1", "pools", name]) => {
             let Ok(req) = serde_json::from_slice::<PoolConnectRequest>(&body) else {
                 return Ok(json(
@@ -128,6 +172,7 @@ pub async fn route(
             let pool = Pool {
                 name: name.to_string(),
                 hub: req.hub.trim_end_matches('/').into(),
+                projects: vec![],
             };
             with(|st| {
                 st.pools.retain(|p| p.name != *name);

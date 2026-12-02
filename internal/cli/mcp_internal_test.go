@@ -579,10 +579,10 @@ func TestLeadPlacementParam(t *testing.T) {
 	groups := make(chan api.FanOutRequest, 2)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/project/pools", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode([]api.Pool{{Name: "aks", Hub: "https://hub"}})
+		_ = json.NewEncoder(w).Encode([]api.Pool{{Name: "aks", Hub: "https://hub", Projects: []string{"pawly", "web"}}, {Name: "gke", Hub: "https://hub"}})
 	})
 	mux.HandleFunc("GET /v1/project", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(api.Project{Placement: "pool:aks"})
+		_ = json.NewEncoder(w).Encode(api.Project{Name: "pawly", Placement: "pool:aks"})
 	})
 	mux.HandleFunc("POST /v1/project/agents", func(w http.ResponseWriter, r *http.Request) {
 		var req api.CreateAgentRequest
@@ -607,7 +607,7 @@ func TestLeadPlacementParam(t *testing.T) {
 	}
 	for _, name := range []string{"create_agent", "fan_out"} {
 		raw, _ := json.Marshal(byName[name].Schema)
-		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks"} {
+		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks (serves pawly, web); pool:gke (serves no project)", "this one is pawly"} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s's schema doesn't say %q", name, want)
 			}

@@ -1583,6 +1583,24 @@ func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRe
 	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
 }
 
+// SetPoolProjects replaces the projects a pool serves.
+func (c *Client) SetPoolProjects(ctx context.Context, name string, projects []string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name)+"/projects", PoolProjectsRequest{Projects: projects}, &out)
+}
+
+// AllowPoolProject lets a pool serve a project.
+func (c *Client) AllowPoolProject(ctx context.Context, name, project string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name)+"/projects/"+url.PathEscape(project), nil, &out)
+}
+
+// DisallowPoolProject stops a pool serving a project.
+func (c *Client) DisallowPoolProject(ctx context.Context, name, project string) (Pool, error) {
+	var out Pool
+	return out, c.do(ctx, http.MethodDelete, "/v1/pools/"+url.PathEscape(name)+"/projects/"+url.PathEscape(project), nil, &out)
+}
+
 // DisconnectPool forgets a pool nothing runs on.
 func (c *Client) DisconnectPool(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/pools/"+url.PathEscape(name), nil, nil)

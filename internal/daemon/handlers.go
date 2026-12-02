@@ -669,7 +669,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		rewriteBrief()
 	}
 	if req.Placement != nil {
-		placement, err := s.checkPlacement(p, *req.Placement)
+		placement, err := s.checkPlacement(r.Context(), p, *req.Placement)
 		if err != nil {
 			return err
 		}
@@ -1328,7 +1328,7 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 		req.Placement = p.Placement
 	}
 	if req.Placement != "" {
-		placement, err := s.checkPlacement(p, req.Placement)
+		placement, err := s.checkPlacement(ctx, p, req.Placement)
 		if err != nil {
 			return fail(err)
 		}
