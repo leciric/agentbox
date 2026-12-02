@@ -87,8 +87,10 @@ func TestDiskSwapThresholdMakesZramTheLimit(t *testing.T) {
 func TestDiskSwapInUseIsOutWhereZramHasRoom(t *testing.T) {
 	p := DefaultPolicy
 	low := zramVM(int64(p.floor(zramVM(0, 0))/2), 0)
-	if h := p.Headroom(low, Trend{}); h != Room {
-		t.Fatalf("under the floor with zram half empty is %v, want Room", h)
+	// Swap with room in it isn't counted on any more: the VM has none, and
+	// one left from an earlier release is judged as none.
+	if h := p.Headroom(low, Trend{}); h != Out {
+		t.Fatalf("under the floor with zram half empty is %v, want Out", h)
 	}
 	low = zramVM(low.Available, 2*gb)
 	if h, why := p.Judge(low, Trend{}); h != Out || why != Low {

@@ -95,7 +95,7 @@ export interface VMStatus {
   // there's a VM and for one made without krunkit. brew: Homebrew can install
   // what's missing.
   krunkit?: { available: boolean; missing?: 'krunkit' | 'driver'; brew?: boolean };
-  swap?: T.VMSwap; // what `agentbox vm swap` set (size only)
+  swap?: T.VMSwap; // the swapfile an earlier release made (size only)
 }
 
 // VMPower is AgentBox's VM in VM mode (the daemon, Incus and every agent in
@@ -303,10 +303,10 @@ const bridge = {
   vm: {
     resize: (cpus: number, memory: string, restart?: boolean, disk?: string): Promise<void> =>
       ipcRenderer.invoke('vm:resize', cpus, memory, restart, disk),
-    // `agentbox vm swap`: a swapfile of size (like 8GiB) in the running VM,
-    // or none with null. Every agent keeps running; its output arrives on
+    // `agentbox vm swap off`: takes away the swapfile an earlier release made
+    // in the running VM. Every agent keeps running; its output arrives on
     // onSwapOutput, apart from a resize's.
-    swap: (size: string | null): Promise<void> => ipcRenderer.invoke('vm:swap', size),
+    swapOff: (): Promise<void> => ipcRenderer.invoke('vm:swap-off'),
     onSwapOutput: (fn: (text: string) => void) => listen('vm:swap-output', fn),
     onOutput: (fn: (text: string) => void) => listen('vm:output', fn),
     // In VM mode, the VM's power and memory; null when AgentBox isn't in VM

@@ -204,7 +204,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   },
   vm: {
     resize: unavailable('web.bridge.vmResize'),
-    swap: unavailable('web.bridge.vmSwap'),
+    swapOff: unavailable('web.bridge.vmSwap'),
     onSwapOutput: () => () => {},
     onOutput: () => () => {},
     power: () => Promise.resolve(null),

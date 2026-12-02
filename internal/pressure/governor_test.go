@@ -31,7 +31,7 @@ var t0 = time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)
 // again is the same run: nothing waits for memory (19 Nov 2026).
 func TestRunsStartAtOnceWhateverTheMemory(t *testing.T) {
 	g := NewRuns(DefaultPolicy)
-	for i, s := range []Sample{psi(80, 60), atCap(0.5, 4), psi(0, 0), {}} {
+	for i, s := range []Sample{psi(80, 60), atCap(0.5), psi(0, 0), {}} {
 		g.Observe(t0, s)
 		key := string(rune('a' + i))
 		if r := g.Ask("p/a", key, "go test ./...", time.Minute, t0); r.Started.IsZero() {
@@ -90,9 +90,9 @@ func TestWhyIsHowShortMemoryIs(t *testing.T) {
 		{"calm", psi(1, 0), ""},
 		{"some stall", psi(DefaultPolicy.Admit, 0), Stalling},
 		{"full stall", psi(0, DefaultPolicy.Freeze), Stalling},
-		{"under the floor, swap full", atCap(1, 4), Low},
+		{"under the floor", atCap(1), Low},
 		{"19 Nov 2026, agents at their shared limit", throttled, Stalling},
-		{"a full swap of cold pages with memory to spare", trace20261012(0), ""},
+		{"at its cap with memory to spare", trace20261012(0), ""},
 	} {
 		g := NewRuns(DefaultPolicy)
 		g.Observe(t0, c.s)
@@ -105,8 +105,9 @@ func TestWhyIsHowShortMemoryIs(t *testing.T) {
 	}
 }
 
-func atCap(availGiB, swapUsedGiB float64) Sample {
-	return Sample{Mem: Mem{Total: gibs(15.9), Cap: gibs(16), Available: gibs(availGiB), SwapTotal: gibs(4), SwapFree: gibs(4 - swapUsedGiB)}}
+// atCap is a VM of 15.9 GiB at its cap, with no swap, as every VM is now.
+func atCap(availGiB float64) Sample {
+	return Sample{Mem: Mem{Total: gibs(15.9), Cap: gibs(16), Available: gibs(availGiB)}}
 }
 
 func TestHeadroom(t *testing.T) {
@@ -121,21 +122,22 @@ func TestHeadroom(t *testing.T) {
 		tr   Trend
 		want Headroom
 	}{
-		{"short of its cap, nearly nothing available", Mem{Total: gibs(8), Cap: gibs(16), Available: gibs(0.1), SwapTotal: gibs(4)}, falling(1), Room},
-		{"at its cap with plenty available", atCap(8, 4).Mem, still, Room},
-		{"swap full of cold pages, a third available, still", atCap(5.5, 4).Mem, still, Room},
-		{"a third available, swap full, falling slowly", atCap(5.5, 4).Mem, falling(0.01), Room},
-		{"a third available, swap full, falling a byte a minute", atCap(5.5, 4).Mem, Trend{Fall: 1.0 / 60}, Room},
-		{"a third available, swap busy, falling", atCap(5.5, 2.5).Mem, falling(0.05), Tight},
-		{"little available, swap to spare", atCap(2, 1).Mem, still, Room},
-		{"little available, swap full, still", atCap(3, 4).Mem, still, Tight},
-		{"plenty available, swap full, churning", atCap(6, 4).Mem, churning, Tight},
-		{"little available, swap full, churning", atCap(3, 4).Mem, churning, Short},
-		{"swap full, falling to the floor in 20s", atCap(5.5, 4).Mem, falling(0.2), Short},
-		{"swap full, falling to the floor in 5s", atCap(3, 4).Mem, falling(0.3), Out},
-		{"under the floor, swap full", atCap(1, 4).Mem, still, Out},
-		{"under the floor, swap to spare", atCap(1, 2).Mem, still, Room},
-		{"nearly nothing available, no swap", Mem{Total: gibs(16), Available: gibs(1)}, still, Out},
+		{"short of its cap, nearly nothing available", Mem{Total: gibs(8), Cap: gibs(16), Available: gibs(0.1)}, falling(1), Room},
+		{"at its cap with plenty available", atCap(8).Mem, still, Room},
+		{"a third available, still", atCap(5.5).Mem, still, Room},
+		{"a third available, falling slowly", atCap(5.5).Mem, falling(0.01), Room},
+		{"a third available, falling a byte a minute", atCap(5.5).Mem, Trend{Fall: 1.0 / 60}, Room},
+		{"a third available, falling", atCap(5.5).Mem, falling(0.05), Tight},
+		{"little available, still", atCap(3).Mem, still, Tight},
+		{"plenty available, churning", atCap(6).Mem, churning, Tight},
+		{"little available, churning", atCap(3).Mem, churning, Short},
+		{"falling to the floor in 20s", atCap(5.5).Mem, falling(0.2), Short},
+		{"falling to the floor in 5s", atCap(3).Mem, falling(0.3), Out},
+		{"under the floor", atCap(1).Mem, still, Out},
+		// A VM from an earlier release that still has its swapfile is judged
+		// as one without: the swap is neither counted on nor waited for.
+		{"under the floor, a swapfile left with room in it", Mem{Total: gibs(15.9), Cap: gibs(16), Available: gibs(1), SwapTotal: gibs(4), SwapFree: gibs(3)}, still, Out},
+		{"nearly nothing available, a VM that doesn't grow", Mem{Total: gibs(16), Available: gibs(1)}, still, Out},
 		{"unread", Mem{}, falling(1), Room},
 	} {
 		if got := p.Headroom(tc.mem, tc.tr); got != tc.want {
@@ -147,7 +149,7 @@ func TestHeadroom(t *testing.T) {
 func TestATrendIsMeasuredOverASpan(t *testing.T) {
 	g := NewRuns(DefaultPolicy)
 	at := func(sec int, availGiB, refaultedGiB float64) Trend {
-		s := atCap(availGiB, 4)
+		s := atCap(availGiB)
 		s.Mem.Refaulted = gibs(refaultedGiB)
 		g.Observe(t0.Add(time.Duration(sec)*time.Second), s)
 		return g.Trend()
