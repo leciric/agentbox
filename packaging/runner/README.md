@@ -33,6 +33,8 @@ For one platform, loaded locally: `--platform linux/amd64 --load`.
 
 - Runs as root, working directory `/workspace`. The runner creates the agent's
   user at setup and drops to it for commands.
+  Those run in its login shell, which gets the tools from `/etc/skel`'s link
+  to `/opt/mise` and its PATH and credentials from `/etc/profile.d/agentbox.sh`.
 - `/run/agentbox/secrets` must be a memory-backed `emptyDir` (`medium: Memory`)
   in the pod spec, so credentials never reach a disk. The image creates the
   directory (mode 0700) for running outside Kubernetes.
