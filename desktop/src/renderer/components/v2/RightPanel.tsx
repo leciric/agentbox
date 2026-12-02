@@ -24,6 +24,7 @@ import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api, browserViewPath } from '../../lib/api';
+import { onPool } from '../../lib/placement';
 import { onShowFiles } from '../../lib/files';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { clock, kindInfo, mediaUrl } from '../../lib/media';
@@ -311,8 +312,9 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
   // An agent of an Android project, or with an emulator running, has Android
   // on its switch, as in v1's tabs (AgentView); booted, with a green dot.
   const live = whose?.kind === 'agent' ? whose.agent : undefined;
-  const androidStatus = useQuery({ queryKey: ['android', live?.ref], queryFn: () => api.android(live!.ref), enabled: live?.state === 'running', refetchInterval: 15_000 });
-  const android = hasAndroid(projects.data?.find((p) => p.name === project), androidStatus.data);
+  // A pool's machine has no Android.
+  const androidStatus = useQuery({ queryKey: ['android', live?.ref], queryFn: () => api.android(live!.ref), enabled: live?.state === 'running' && !onPool(live), refetchInterval: 15_000 });
+  const android = !onPool(live) && hasAndroid(projects.data?.find((p) => p.name === project), androidStatus.data);
   // On a Mac, an agent has iOS too, the Mac's simulators, which it shares,
   // when there's Xcode or it's an iOS project (hasIOS).
   const info = useQuery({ queryKey: ['app-info'], queryFn: () => window.agentbox.info(), staleTime: Infinity });

@@ -242,6 +242,10 @@ export const api = {
   // This machine's connection to a hub, as an environment.
   remote: () => call<T.RemoteStatus>('GET', '/v1/remote'),
   pairRemote: (req: T.RemotePairRequest) => call<T.RemoteStatus>('POST', '/v1/remote/pair', req),
+  // The pools agents can run on, through a hub: a Kubernetes cluster's pods.
+  pools: () => call<T.Pool[]>('GET', '/v1/pools'),
+  connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
+  disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),
   updateLAN: (req: T.UpdateLANRequest) => call<T.LANStatus>('PATCH', '/v1/lan', req),
   pairLAN: () => call<T.LANPairing>('POST', '/v1/lan/pairings'),

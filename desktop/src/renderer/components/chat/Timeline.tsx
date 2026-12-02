@@ -1,5 +1,6 @@
 import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, Info, LoaderCircle } from 'lucide-react';
 import { personColor } from '../../lib/people';
+import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -53,8 +54,9 @@ export function Timeline({
   const t = useT();
   const [openTurns, setOpenTurns] = useState<ReadonlySet<string>>(() => new Set());
   // An agent's turns end in checkpoints to roll back to or fork from; a
-  // project's chat has no worktree of its own to put back.
-  const checkpoints = useQuery({ queryKey: ['checkpoints', agent.ref], queryFn: () => api.checkpoints(agent.ref), enabled: !isProjectChat(agent.ref) && agent.state !== pastState });
+  // project's chat has no worktree of its own to put back, and a pool's
+  // machine has no snapshots to take them with.
+  const checkpoints = useQuery({ queryKey: ['checkpoints', agent.ref], queryFn: () => api.checkpoints(agent.ref), enabled: !isProjectChat(agent.ref) && agent.state !== pastState && !onPool(agent) });
   const byTurn = useMemo(() => new Map((checkpoints.data ?? []).filter((cp) => cp.kind === 'turn' && cp.turn).map((cp) => [cp.turn!, cp])), [checkpoints.data]);
   const latest = Math.max(0, ...Array.from(byTurn.values(), (cp) => cp.number));
   // The fold rows' labels are text, so the rows are made again when the language changes.

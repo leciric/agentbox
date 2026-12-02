@@ -3,11 +3,12 @@ import {
   ArrowLeft,
   Box,
   Camera,
+  ChevronDown,
   CircleX,
+  Cloud,
   CodeXml,
   Copy,
   Ellipsis,
-  ChevronDown,
   GitBranch,
   GitPullRequest,
   KeyRound,
@@ -28,6 +29,8 @@ import type * as T from '../../shared/api';
 import { LeadName } from '../../shared/api';
 import type { View } from '../App';
 import { lifecycleActions, usesChat, type LifecycleAction } from '../lib/agentActions';
+import { poolOf } from '../lib/placement';
+import { PoolWait } from './Placement';
 import { awaiting, chatLabel, prState, statusTip, type StatusTone } from '../lib/agentStatus';
 import { api, isLeadName, type AgentAction } from '../lib/api';
 import { composeIn } from '../lib/drafts';
@@ -103,11 +106,13 @@ export function AgentView({
   const openAt = useChatOpenAt(refProject, refName);
   const agent = agents.data?.find((a) => a.ref === agentRef);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const android = useQuery({ queryKey: ['android', agentRef], queryFn: () => api.android(agentRef), enabled: agent?.state === 'running' });
+  // A pool's machine is a pod, with none of Incus's snapshots, GPU or Android.
+  const pool = poolOf(agent?.placement);
+  const android = useQuery({ queryKey: ['android', agentRef], queryFn: () => api.android(agentRef), enabled: agent?.state === 'running' && !pool });
   // Only Android projects get the tab, unless an emulator was started anyway.
-  const hasAndroid = projects.data?.some((p) => p.name === agent?.project && p.android) || android.data?.running === true;
+  const hasAndroid = !pool && (projects.data?.some((p) => p.name === agent?.project && p.android) || android.data?.running === true);
   // v2's ⋯ names Snapshots and Android by what they start until there is something in them.
-  const snapshots = useQuery({ queryKey: ['snapshots', agentRef], queryFn: () => api.snapshots(agentRef), enabled: !!agent });
+  const snapshots = useQuery({ queryKey: ['snapshots', agentRef], queryFn: () => api.snapshots(agentRef), enabled: !!agent && !pool });
   // Its pull request, the one its review card and its row in the panel name too.
   const pr = useAgentPr({ ref: agentRef, project: refProject });
   // The code editor its worktree opens in (lib/editor.ts), when one is found.
@@ -213,9 +218,11 @@ export function AgentView({
       <MenuItem icon={Settings} onSelect={() => onTab('machine')}>
         {t('agent.tab.settings')}
       </MenuItem>
-      <MenuItem icon={Camera} onSelect={() => onTab('snapshots')}>
-        {t((snapshots.data?.length ?? 0) > 0 ? 'agent.tab.snapshots' : 'agent.view.openSnapshots')}
-      </MenuItem>
+      {!pool && (
+        <MenuItem icon={Camera} onSelect={() => onTab('snapshots')}>
+          {t((snapshots.data?.length ?? 0) > 0 ? 'agent.tab.snapshots' : 'agent.view.openSnapshots')}
+        </MenuItem>
+      )}
       {hasAndroid && (
         <MenuItem icon={Smartphone} onSelect={() => onTab('android')}>
           {t(android.data?.running ? 'agent.tab.android' : 'agent.view.openAndroid')}
@@ -270,6 +277,11 @@ export function AgentView({
           {editingTitle && <AgentTitle agent={agent} editing={editingTitle} onEditing={setEditingTitle} onSave={(title) => rename.mutate(title)} />}
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <StatusDetails agent={agent} pr={pr} />
+            {pool && (
+              <Chip icon={Cloud} label={t('agent.pool.chipTip', { pool })} data-agent-pool={pool}>
+                {t('agent.pool.chip', { pool })}
+              </Chip>
+            )}
             {pr ? (
               <Chip icon={GitPullRequest} mono label={pr.title} onClick={() => void window.agentbox.openExternal(pr.url)}>
                 #{pr.number} {prState(pr)}
@@ -322,6 +334,7 @@ export function AgentView({
       <GoalBar agent={agent} onEdit={() => setEditingGoal(true)} />
       <GoalDialog agent={agent} open={editingGoal} onClose={() => setEditingGoal(false)} />
       <AgentMachineBar agent={agent} />
+      <PoolWait agent={agent} />
 
       <Tabs value={active} onValueChange={(value) => onTab(value as AgentTab)} className="flex min-h-0 flex-1 flex-col">
         {chatty && active !== 'chat' && (
@@ -359,7 +372,13 @@ export function AgentView({
             </SettingsSections>
           </TabsContent>
           <TabsContent value="snapshots">
-            <SnapshotsTab agent={agent} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
+            {pool ? (
+              <div className="p-5">
+                <Notice tone="info">{t('agent.pool.noSnapshots')}</Notice>
+              </div>
+            ) : (
+              <SnapshotsTab agent={agent} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
+            )}
           </TabsContent>
         </div>
       </Tabs>
@@ -434,12 +453,14 @@ function Chip({
   label,
   onClick,
   children,
+  ...data
 }: {
   icon: ComponentType<{ className?: string }>;
   mono?: boolean;
   label: string;
   onClick?: () => void;
   children: ReactNode;
+  [attr: `data-${string}`]: string | undefined;
 }) {
   const className = cn(
     'inline-flex max-w-[280px] items-center gap-1.5 rounded-md border border-line bg-surface-faint px-2 py-0.5 text-caption text-muted',
@@ -455,11 +476,13 @@ function Chip({
   return (
     <Tip label={label}>
       {onClick ? (
-        <button className={className} onClick={onClick}>
+        <button className={className} onClick={onClick} {...data}>
           {content}
         </button>
       ) : (
-        <span className={className}>{content}</span>
+        <span className={className} {...data}>
+          {content}
+        </span>
       )}
     </Tip>
   );
