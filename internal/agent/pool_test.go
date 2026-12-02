@@ -208,3 +208,78 @@ func waitDone(t *testing.T, done <-chan error) {
 		t.Fatal("the runner didn't exit")
 	}
 }
+
+// TestPoolAgentQueued creates a pool agent no runner takes: while it waits,
+// its status says where it is in the pool's queue, and cancelling the create
+// removes it and ends its placement.
+func TestPoolAgentQueued(t *testing.T) {
+	dir := t.TempDir()
+	f := setup(t, fakeIncus(t, `case "$1" in list) echo '[]' ;; esac`))
+	bare := filepath.Join(dir, "origin.git")
+	testutil.Git(t, dir, "init", "-q", "--bare", bare)
+	testutil.Git(t, f.repo.Root, "push", "-q", bare, "HEAD:refs/heads/main")
+	testutil.Git(t, f.repo.Root, "remote", "add", "origin", "https://github.com/acme/hello-stack.git")
+	f.m.PoolRemote = func(github.Repo) string { return "file://" + bare }
+
+	hub := hubtest.New(t)
+	pools := pool.File(f.m.Paths.Config)
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken()}); err != nil {
+		t.Fatal(err)
+	}
+	f.m.Pools = &pool.Runtime{PoolsFile: pools, Poll: 20 * time.Millisecond}
+	f.m.Runtime = agentrt.Placed{Local: f.m.Runtime, Remote: f.m.Pools}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	created := make(chan error, 1)
+	go func() {
+		_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team"})
+		created <- err
+	}()
+
+	var queued agent.Status
+	deadline := time.Now().Add(30 * time.Second)
+	for queued.PoolQueue == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the agent never said where it is in the queue")
+		}
+		time.Sleep(20 * time.Millisecond)
+		statuses, err := f.m.List(context.Background(), "hello-stack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range statuses {
+			if s.PoolQueue != nil {
+				queued = s
+			}
+		}
+	}
+	if queued.PoolQueue.Position != 1 || queued.PoolQueue.Waiting {
+		t.Fatalf("queued = %+v; want first in line, not yet waiting for a machine", *queued.PoolQueue)
+	}
+
+	cancel()
+	select {
+	case err := <-created:
+		if err == nil {
+			t.Fatal("a cancelled create succeeded")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("cancelling didn't stop the create")
+	}
+	if statuses, _ := f.m.List(context.Background(), "hello-stack"); len(statuses) != 0 {
+		t.Fatalf("after cancelling, agents = %+v", statuses)
+	}
+	if _, ok := f.m.Pools.Queued(queued.Instance); ok {
+		t.Fatal("a cancelled agent is still queued")
+	}
+	for _, p := range hub.Placements() {
+		if !hubapi.PoolEnded(p.Status) {
+			t.Fatalf("placement %s is %s after cancelling", p.ID, p.Status)
+		}
+	}
+	// Nor is its starting point left on the remote.
+	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)", "refs/agentbox/"); strings.TrimSpace(out) != "" {
+		t.Fatalf("cancelling left refs on the remote: %s", out)
+	}
+}

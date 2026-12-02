@@ -2225,6 +2225,10 @@ func (m *Manager) requireRunning(ctx context.Context, a state.Agent) error {
 		return nil
 	case "Frozen":
 		return fmt.Errorf("%s is paused: run agentbox resume %s", a.Ref(), a.Ref())
+	case "Starting":
+		// Starting it again does nothing: a pool's machine waits for a
+		// runner to take its placement, which can take minutes.
+		return fmt.Errorf("%s's machine is starting: try again once it runs", a.Ref())
 	default:
 		return fmt.Errorf("%s is %s: run agentbox start %s", a.Ref(), strings.ToLower(inst.Status), a.Ref())
 	}
@@ -2696,6 +2700,9 @@ type Status struct {
 	IP    string
 	// StartedAt is when Incus last started its machine; zero when unknown.
 	StartedAt time.Time
+	// PoolQueue is where a pool agent's machine is in its pool's queue, while
+	// it waits there for a runner; nil otherwise.
+	PoolQueue *pool.Queue
 }
 
 func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
@@ -2749,6 +2756,11 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 		}
 		if a.Status == state.AgentQueued {
 			s.State = state.AgentQueued // no machine yet, and none looked for
+		}
+		if m.Pools != nil && a.Placement != "" {
+			if q, ok := m.Pools.Queued(a.Instance); ok {
+				s.PoolQueue = &q
+			}
 		}
 		if a.Status == state.AgentDestroying {
 			// Its machine is being deleted, and it is a past agent the moment

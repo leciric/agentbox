@@ -332,6 +332,14 @@ func (c *Client) AnswerQuestion(ctx context.Context, project, id, answer string)
 	return out, c.do(ctx, http.MethodPost, path, AnswerQuestionRequest{Answer: answer}, &out)
 }
 
+// DismissQuestion closes a question waiting on the user without an answer,
+// because it was settled in the chat some other way.
+func (c *Client) DismissQuestion(ctx context.Context, project, id string) (Question, error) {
+	var out Question
+	path := "/v1/projects/" + url.PathEscape(project) + "/questions/" + url.PathEscape(id) + "/dismiss"
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
+}
+
 // Sections lists the sidebar's sections, in the order it draws them (D79).
 func (c *Client) Sections(ctx context.Context) ([]Section, error) {
 	var out []Section

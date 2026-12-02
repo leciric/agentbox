@@ -55,13 +55,13 @@ const checksLabels: Record<string, MessageKey> = {
   pending: 'memory.pulls.checks.pending',
 };
 export const checksVariants: Record<string, BadgeVariant> = { passing: 'success', failing: 'danger', pending: 'warning' };
-const statusLabels: Record<string, MessageKey> = {
+export const statusLabels: Record<string, MessageKey> = {
   added: 'pulls.detail.status.added',
   removed: 'pulls.detail.status.removed',
   renamed: 'pulls.detail.status.renamed',
   copied: 'pulls.detail.status.copied',
 };
-const kindLabels: Record<Exclude<FileKind, 'code'>, MessageKey> = {
+export const kindLabels: Record<Exclude<FileKind, 'code'>, MessageKey> = {
   generated: 'pulls.detail.kind.generated',
   lockfile: 'pulls.detail.kind.lockfile',
   golden: 'pulls.detail.kind.golden',
@@ -660,7 +660,7 @@ function SelectedFile({ project, pr, file, onLoaded }: { project: string; pr: T.
         <FileSummary file={file} />
       </div>
       {file.hasDiff ? (
-        <Diff project={project} pr={pr} path={file.path} enabled onLoaded={onLoaded} />
+        <PullDiff project={project} pr={pr} path={file.path} enabled onLoaded={onLoaded} />
       ) : (
         <p className="px-3 py-2 text-caption text-subtle">{t('pulls.detail.noDiff')}</p>
       )}
@@ -720,7 +720,7 @@ function FileRow({
       </button>
       {open &&
         (file.hasDiff ? (
-          <Diff project={project} pr={pr} path={file.path} enabled={mayLoad} onLoaded={onLoaded} />
+          <PullDiff project={project} pr={pr} path={file.path} enabled={mayLoad} onLoaded={onLoaded} />
         ) : (
           <p className="px-3 py-2 text-caption text-subtle">{t('pulls.detail.noDiff')}</p>
         ))}
@@ -728,9 +728,10 @@ function FileRow({
   );
 }
 
-// Diff is one file's diff, read when its turn comes (nextToLoad) and
-// highlighted as its language.
-function Diff({
+// PullDiff is one file's diff, read when its turn comes (nextToLoad) and
+// highlighted as its language; wide lines scroll inside it, not the page
+// (the phone's pull request screen shows it too, web/PhoneApp.tsx).
+export function PullDiff({
   project,
   pr,
   path,
@@ -738,21 +739,23 @@ function Diff({
   onLoaded,
 }: {
   project: string;
-  pr: T.PullRequest;
+  pr: Pick<T.PullRequest, 'number' | 'headSha'>;
   path: string;
   enabled: boolean;
-  onLoaded: (path: string) => void;
+  onLoaded?: (path: string) => void;
 }) {
   const t = useT();
   const diff = useQuery({
     queryKey: ['pullDiff', project, pr.number, pr.headSha, path],
     queryFn: () => api.pullFileDiff(project, pr.number, path),
-    staleTime: Infinity,
+    // A head's diff never changes; one read under no known head (the phone's
+    // list didn't have the pull request) is read again when opened again.
+    staleTime: pr.headSha ? Infinity : 0,
     enabled,
   });
   const done = diff.isSuccess || diff.isError;
   useEffect(() => {
-    if (done) onLoaded(path);
+    if (done) onLoaded?.(path);
   }, [done, onLoaded, path]);
   const lines = diff.data ? parsePatch(diff.data.patch) : null;
   const tokens = useHighlighted(lines, languageOfPath(path));

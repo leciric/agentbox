@@ -77,8 +77,11 @@ func tempRef(a state.Agent) string { return runnerapi.TempRefPrefix + a.Instance
 func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo *[]func()) (state.Agent, string, error) {
 	m.Pools.Add(a.Instance, pool.Machine{Pool: pl.pool})
 	*undo = append(*undo, func() {
-		_ = m.Pools.Delete(context.WithoutCancel(ctx), a.Instance)
-		m.Pools.Forget(a.Instance)
+		ctx := context.WithoutCancel(ctx)
+		_ = m.Pools.Delete(ctx, a.Instance)
+		// Its starting point went to the repository before the runner took
+		// it: a create cancelled or failed while queued takes it back.
+		m.forgetOnPool(ctx, pl.repo, a, false)
 	})
 	// The branch is on this machine too, where the agent started from, for
 	// git and the app to show; its commits come back when it pushes.
@@ -156,7 +159,15 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 
 	wctx, cancel := context.WithTimeout(ctx, poolWait)
 	defer cancel()
+	// Where it is in the queue is the app's to show (Status.PoolQueue), until
+	// a runner takes it or the wait ends.
+	defer m.Pools.SetQueued(a.Instance, nil)
 	if _, err := c.WaitConnected(wctx, placed.ID, 2*time.Second, func(p hubapi.PoolPlacement) {
+		if p.Status == hubapi.PoolQueued {
+			m.Pools.SetQueued(a.Instance, &pool.Queue{Position: p.QueuePosition, Waiting: p.Waiting})
+		} else {
+			m.Pools.SetQueued(a.Instance, nil)
+		}
 		switch {
 		case p.Status == hubapi.PoolQueued && p.Waiting:
 			m.logf("Waiting for a machine: the pool has none free, %d in the queue (the cluster may be adding a node)", p.QueuePosition)

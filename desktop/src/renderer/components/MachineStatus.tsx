@@ -472,7 +472,7 @@ function MemoryPanel({ vm, status, project, onSelect }: { vm: VMPower | null; st
 // takes, and the rest (kernel and services). The agents' file cache comes
 // after, apart: it isn't counted as used, as the VM gives it back when it
 // must. Nothing from a daemon that doesn't measure it yet.
-function MemoryBreakdown({ usage }: { usage: T.MemoryUsage }) {
+export function MemoryBreakdown({ usage }: { usage: T.MemoryUsage }) {
   const t = useT();
   if (!usage.used) return null;
   const rows = [

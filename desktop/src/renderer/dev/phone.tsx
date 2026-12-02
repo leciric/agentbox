@@ -11,6 +11,9 @@
 //   ?phone=agent09          agent-09's chat, whose uncommitted work a retire refuses
 //   ?phone=lead             the project's chat, rich blocks and code in it
 //   ?phone=pulls            the project's open pull requests, to merge one
+//   ?phone=usage            usage: the VM's memory and CPU, the accounts' limits and tokens
+//   ?phone=diff             #482's files, its first file's diff open: a line too
+//                           wide for the phone scrolls inside the diff
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
 //   &controls=1             a button to drop the connection and get it back
@@ -30,7 +33,7 @@ import { TooltipProvider } from '../components/ui/tooltip';
 import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
 import { seen } from '../web/seen';
-import { buildFixtures, PROJECT, richChat } from './fixtures';
+import { buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
 
 const OTHER = 'reminders-app';
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
@@ -50,6 +53,64 @@ const pulls = (project: string): T.ProjectPullRequests => ({
           { number: 470, title: 'WIP: push notifications', state: 'open', checks: '', url: '', baseBranch: 'main', draft: true },
         ],
 });
+// pullFiles is what #482 (any pull request here) changes, and patches each
+// file's diff: a nested path, a line wider than a phone, an added file, a
+// lockfile, a picture and a rename.
+const pullFiles: T.PullRequestFiles = {
+  files: [
+    { path: 'web/src/reminders/ReminderList.tsx', status: 'modified', additions: 14, deletions: 3, hasDiff: true },
+    { path: 'web/src/reminders/snooze.ts', status: 'added', additions: 21, deletions: 0, hasDiff: true },
+    { path: 'web/src/reminders/dueDate.test.ts', previousPath: 'web/src/reminders/due.test.ts', status: 'renamed', additions: 4, deletions: 2, hasDiff: true },
+    { path: 'package-lock.json', status: 'modified', additions: 362, deletions: 31, hasDiff: true },
+    { path: 'docs/snooze.png', status: 'added', additions: 0, deletions: 0, hasDiff: false },
+  ],
+};
+const patches: Record<string, string> = {
+  'web/src/reminders/ReminderList.tsx': `@@ -1,9 +1,20 @@
+ import { useQuery } from '@tanstack/react-query';
+-import { listReminders } from './api';
++import { listReminders, snoozeReminder } from './api';
++import { byDueDate } from './dueDate';
+ 
+ export function ReminderList() {
+   const reminders = useQuery({ queryKey: ['reminders'], queryFn: listReminders });
+-  return <ul>{reminders.data?.map((r) => <li key={r.id}>{r.title}</li>)}</ul>;
++  const sorted = [...(reminders.data ?? [])].sort(byDueDate);
++  return (
++    <ul className="reminders">
++      {sorted.map((r) => (
++        <li key={r.id} className="reminder" data-due={r.dueAt} aria-label={\`\${r.title}, due \${new Date(r.dueAt).toLocaleDateString()}\`}>
++          {r.title}
++          <button onClick={() => snoozeReminder(r.id)}>Snooze</button>
++        </li>
++      ))}
++    </ul>
++  );
+ }
+@@ -40,6 +51,9 @@ export function EmptyReminders() {
+   return <p>Nothing due.</p>;
+ }
++
++// A reminder snoozed today comes back tomorrow at the same time.
++export const snoozeDays = 1;
+`,
+  'web/src/reminders/snooze.ts': `@@ -0,0 +1,21 @@
++// snooze moves a reminder to the same time tomorrow.
++export function snooze(dueAt: Date): Date {
++  const next = new Date(dueAt);
++  next.setDate(next.getDate() + 1);
++  return next;
++}
+`,
+  'web/src/reminders/dueDate.test.ts': `@@ -1,6 +1,8 @@
+-import { byDue } from './due';
++import { byDueDate } from './dueDate';
+`,
+  'package-lock.json': `@@ -1,4 +1,4 @@
+-  "version": "0.3.0",
++  "version": "0.4.0",
+`,
+};
 const session = (over: Partial<T.ChatSession> = {}): T.ChatSession => ({ state: 'ready', tool: 'claude', options: [], commands: [], ...over });
 
 type Bridge = {
@@ -185,8 +246,17 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     if (method === 'GET' && route === '/v1/auth') {
       return answer({ claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, claudeAccounts: [{ name: 'default', default: true, savedAt: at(86_400_000) }], codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: true, githubAccounts: [] } satisfies T.AuthStatus);
     }
+    // The Usage screen: the project's ledger, two accounts' limits (the VM's
+    // memory and CPU are seedMeterUsage's, answered by the dev bridge).
+    if (method === 'GET' && route === '/v1/tokens') return answer(projectTokenReport());
+    if (method === 'GET' && route === '/v1/limits') return answer(path.includes('tool=codex') ? [] : claudeLimits(true));
     const pullsOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)\/pulls$/.exec(route) : null;
     if (pullsOf) return answer(pulls(decodeURIComponent(pullsOf[1])));
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pulls\/[0-9]+\/files$/.test(route)) return answer(pullFiles);
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pulls\/[0-9]+\/diff$/.test(route)) {
+      const file = new URLSearchParams(path.split('?')[1]).get('path') ?? '';
+      return answer({ path: file, patch: patches[file] ?? '' } satisfies T.PullFileDiff);
+    }
     // Controlling an agent (web/PhoneAgentActions.tsx): its machine, its goal,
     // and retiring it, where agent-09 has uncommitted work (refused) and
     // agent-12 commits that aren't pushed (a warning).
@@ -319,10 +389,22 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   else if (mode === 'agent09') location.hash = `#/a/${PROJECT}/agent-09`;
   else if (mode === 'lead') location.hash = `#/p/${PROJECT}`;
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
+  else if (mode === 'usage') location.hash = '#/u';
+  else if (mode === 'diff') {
+    location.hash = `#/pr/${PROJECT}/482/files`;
+    // Open the first file once its row is there, as a tap would.
+    const timer = setInterval(() => {
+      const first = document.querySelector<HTMLButtonElement>('[data-phone-pull-file] button');
+      if (!first) return;
+      clearInterval(timer);
+      first.click();
+    }, 100);
+  }
   else if (!location.hash.startsWith('#/')) location.hash = '#/';
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
   connectEvents(queryClient);
+  seedMeterUsage(queryClient);
   const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: ['read', 'chat', 'answer', 'merge'] };
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>

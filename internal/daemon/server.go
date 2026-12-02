@@ -526,9 +526,10 @@ type Server struct {
 	// waking, under mu, are the agents whose machines start aside for a
 	// message, waiting for memory to boot (wakeAside).
 	waking map[string]bool
-	// making, under mu, are the agents a job of this daemon's is making:
-	// one marked creating that isn't was left incomplete (agenttasks.go).
-	making map[string]bool
+	// making, under mu, are the agents a job of this daemon's is making, and
+	// that job's ID: one marked creating that isn't was left incomplete
+	// (agenttasks.go).
+	making map[string]string
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -1186,6 +1187,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/chat/cache", s.chatCache)
 	sessionRoute("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
 	sessionRoute("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss", s.dismissAgentPermission(s.leadFromPath))
 	sessionRoute("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/runners", s.chatRunners)
 	sessionRoute("PUT /v1/projects/{project}/chat/runner", s.setChatRunner)
@@ -1212,6 +1214,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/agents/{project}/{agent}/review-notes/{id}", s.deleteReviewNote)
 	h("GET /v1/projects/{project}/questions", s.projectQuestions)
 	h("POST /v1/projects/{project}/questions/{id}/answer", s.answerAsUser)
+	h("POST /v1/projects/{project}/questions/{id}/dismiss", s.dismissQuestion)
 	h("POST /v1/projects/{project}/questions/{id}/credential", s.answerCredential)
 	h("POST /v1/projects/{project}/retire", s.retire)
 	h("GET /v1/projects/{project}/media", s.projectMedia)

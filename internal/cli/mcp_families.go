@@ -481,13 +481,15 @@ func messageProjectTool(ctx context.Context, c *api.Client) mcp.Tool {
 		"Talk to another of the user's projects' leads: a question about how it does something, a heads-up about a change "+
 			"that touches it, an ask the user made (\"@other ask them …\"). Its lead is woken, and its reply comes into this chat. "+
 			"Write for a colleague who hasn't read this conversation, in a few lines; point at paths rather than pasting files. "+
-			"The first message between two projects waits for the user's approval.",
+			"The first message between two projects waits for the user's approval. Project \"home\" is the user's Home chat, "+
+			"which may have a shell on the user's own computer: send it what to run or check there; each ask waits for the "+
+			"user's approval, and it answers once.",
 		"send: message to project's lead. align: start agreeing with project on topic, when both make the same change (one "+
 			"API shape, one library); you exchange replies until one of you settles it. reply: answer in thread_id, when its "+
 			"last message asked or it is an alignment (12 messages at most). settle: end alignment thread_id with summary, saved "+
 			"to both projects' memory; then tell your agents what changes. threads: this project's threads, newest first",
 		map[string]any{
-			"project":       str("send, align: the other project's name, as @mentions write it"),
+			"project":       str("send, align: the other project's name, as @mentions write it, or home for the Home chat"),
 			"thread_id":     str("reply, settle: the thread's id, from the message you are answering"),
 			"message":       str("send, align, reply: up to 4000 characters"),
 			"topic":         str("align: what to agree on, in a few words"),
@@ -502,6 +504,9 @@ func messageProjectTool(ctx context.Context, c *api.Client) mcp.Tool {
 			t, err := c.MessageProject(ctx, api.ProjectMessageRequest{Project: in.Project, Message: in.Message, ExpectsReply: in.ExpectsReply})
 			if err != nil {
 				return "", err
+			}
+			if t.Project == api.HomeProject {
+				return fmt.Sprintf("Asked the Home chat (thread %s). Its answer will come into this chat by itself; carry on meanwhile.", t.ID), nil
 			}
 			if in.ExpectsReply {
 				return fmt.Sprintf("Sent to %s's lead (thread %s). Its reply will come into this chat; carry on meanwhile.", t.Project, t.ID), nil

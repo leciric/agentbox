@@ -1053,6 +1053,10 @@ var lanReads = []*regexp.Regexp{
 	// (the composer's slash menu) and its icon.
 	regexp.MustCompile(`^/v1/projects/[^/]+/(lead|sessions|session-groups|fleet|questions|review|pulls|artifacts|skills|icon)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/sessions/[^/]+/(lead|output)$`),
+	// A pull request's files, with their +/- counts, and each one's diff, so
+	// a phone that may merge sees what it merges (read from GitHub, not the
+	// worktree: the code on the computer stays there).
+	regexp.MustCompile(`^/v1/projects/[^/]+/pulls/[0-9]+/(files|diff)$`),
 	// A chat: its items, a search of them, the pictures and files sent in
 	// it, its background tasks' output, its cache card and its runners.
 	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
@@ -1064,6 +1068,15 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
 	regexp.MustCompile(`^/v1/media/[^/]+/file$`),
+	// The phone app's Usage screen, read only: the token ledger and its
+	// turns (the Tokens tab), each Claude account's last reported usage
+	// limits (named as the app names them, nothing of the credential), and
+	// the VM's memory and CPU, by agent. Codex's limits are the same route
+	// with ?tool=codex. Trimming the disk, the host's disk and diagnostics
+	// stay the app's.
+	regexp.MustCompile(`^/v1/tokens(/turns)?$`),
+	regexp.MustCompile(`^/v1/limits$`),
+	regexp.MustCompile(`^/v1/usage/(memory|cpu)$`),
 }
 
 // lanWrites are what a phone may change, and the scope each needs.
@@ -1091,6 +1104,11 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), ""},
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), ""},
+	// Dismissing a card or a question that was settled elsewhere, which
+	// marks its session as needing you until it is: what the user says
+	// back about what the agent asked, like an answer.
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/dismiss$`), ""},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/agent-permissions/[^/]+/dismiss$`), state.PhoneScopeChat},
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), ""},
@@ -1136,17 +1154,15 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}/files/status",
 		"GET /v1/agents/{project}/{agent}/files/sqlite",
 	}},
-	{"Diffs, and pull requests' details, labels and merging when green: the phone lists pull requests and merges one, and shows no diff", []string{
+	{"Agents' worktree diffs, and pull requests' details, labels and merging when green: the phone lists pull requests, shows a pull request's diff and merges one", []string{
 		"POST /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"DELETE /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"POST /v1/projects/{project}/pulls/{number}/labels",
 		"GET /v1/projects/{project}/labels",
 		"GET /v1/projects/{project}/pulls/{number}",
-		"GET /v1/projects/{project}/pulls/{number}/diff",
 		"GET /v1/projects/{project}/pulls/image",
 		"GET /v1/archived-agents/{project}/{agent}/diff",
 		"GET /v1/agents/{project}/{agent}/diff",
-		"GET /v1/projects/{project}/pulls/{number}/files",
 	}},
 	{"The desktop app's customization (its colours, fonts, density, sidebar and custom CSS), which only the desktop app wears: the phone keeps a layout of its own", []string{
 		"GET /v1/customization",
@@ -1171,12 +1187,9 @@ var lanRefused = []struct {
 		"GET /v1/notifications",
 		"POST /v1/notifications/seen",
 	}},
-	{"Tokens, usage, limits and the machine's load", []string{
-		"GET /v1/tokens",
-		"GET /v1/tokens/turns",
+	{"The rest of usage and the machine's load: the phone's Usage screen reads tokens, limits and the VM's memory and CPU (lanReads); timing, recaps, disk, pressure and per-agent resources are the app's", []string{
 		"GET /v1/timing",
 		"GET /v1/recap",
-		"GET /v1/limits",
 		"GET /v1/pressure",
 		"GET /v1/agents/{project}/{agent}/disk",
 		"GET /v1/agents/{project}/{agent}/resources",
@@ -1184,8 +1197,6 @@ var lanRefused = []struct {
 		"GET /v1/usage/disk",
 		"POST /v1/usage/disk/trim",
 		"GET /v1/disk",
-		"GET /v1/usage/memory",
-		"GET /v1/usage/cpu",
 		"GET /v1/usage/host",
 		"GET /v1/usage-stats/pending",
 		"POST /v1/usage-events/setup",

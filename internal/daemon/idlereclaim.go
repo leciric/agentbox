@@ -165,7 +165,7 @@ func (s *Server) stepIdleReclaim(ctx context.Context, now time.Time) {
 				s.forgetFrozen(st.Ref()) // stopped or paused by something else
 				continue
 			}
-			if first {
+			if first && !onPool(st.Agent) {
 				// What a daemon before this one froze and didn't get to
 				// wake: this one knows nothing of it.
 				if err := s.idleCgroups.Thaw(st.Instance, nil); err != nil {
@@ -220,6 +220,11 @@ func (s *Server) stepIdleAgent(ctx context.Context, m *agent.Manager, st agent.S
 	// without finishing gets longer, for whoever reads it to answer.
 	if idleFor >= stopAfter && (finished || idleFor >= max(idleUnfinishedStop, stopAfter)) {
 		return s.stopFinishedIdle(ctx, m, st.Agent, idleFor)
+	}
+	// A pool's machine is a pod, whose cgroups aren't this machine's: it
+	// is only ever stopped, which hands the pod back.
+	if onPool(st.Agent) {
+		return false
 	}
 	if !frozen && idleFor >= freezeAfter {
 		return s.freezeIdle(ctx, st.Agent, idleFor)
@@ -445,4 +450,10 @@ func frozenWords(ps []agent.IdleProcess) string {
 		more = fmt.Sprintf(" and %d more", len(ps)-4)
 	}
 	return fmt.Sprintf("%d processes: %s%s", len(ps), strings.Join(names, ", "), more)
+}
+
+// onPool says a's machine is a pool's pod rather than one of this machine's.
+func onPool(a state.Agent) bool {
+	_, ok := agent.PoolOf(a)
+	return ok
 }

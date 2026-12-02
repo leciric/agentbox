@@ -63,6 +63,8 @@ pub struct Project {
     pub agent_p_rs: bool,
     #[serde(rename = "noRemote")]
     pub no_remote: bool,
+    #[serde(rename = "githubRepo", skip_serializing_if = "is_empty")]
+    pub github_repo: String,
     #[serde(rename = "prWatch")]
     pub pr_watch: String,
     #[serde(rename = "syncBase")]
@@ -810,6 +812,10 @@ pub struct Agent {
     pub state: String,
     #[serde(rename = "waitingForImage", skip_serializing_if = "is_empty")]
     pub waiting_for_image: bool,
+    #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
+    pub pool_queue: Option<PoolQueue>,
+    #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
+    pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryHold>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -1987,6 +1993,8 @@ pub struct AgentChange {
     pub memory: Option<MemoryHold>,
     #[serde(rename = "waitingForImage", skip_serializing_if = "is_empty")]
     pub waiting_for_image: bool,
+    #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
+    pub pool_queue: Option<PoolQueue>,
     #[serde(skip_serializing_if = "is_empty")]
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4110,6 +4118,10 @@ pub struct FleetAgent {
     pub state: String,
     #[serde(rename = "waitingForImage", skip_serializing_if = "is_empty")]
     pub waiting_for_image: bool,
+    #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
+    pub pool_queue: Option<PoolQueue>,
+    #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
+    pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryHold>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4802,6 +4814,29 @@ pub struct HubCreateEnvironmentRequest {
 pub struct HubEnvironmentToken {
     pub environment: HubEnvironment,
     pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pool {
+    pub name: String,
+    pub hub: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolConnectRequest {
+    pub hub: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolQueue {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub position: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6101,6 +6136,8 @@ pub struct ChatAgentPermission {
     pub permission: ChatPermission,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool: Option<ChatTool>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub dismissed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

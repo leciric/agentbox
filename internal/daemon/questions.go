@@ -76,68 +76,102 @@ func (s *Server) ask(instance string) func(http.ResponseWriter, *http.Request) e
 		if req.Question == "" {
 			return errors.New("no question: say what you need decided")
 		}
-		q := state.Question{
-			ID: newID(), Project: a.Project, Agent: a.Name,
-			Text: req.Question, Context: req.Context,
-			Status: state.QuestionPending, CreatedAt: time.Now(),
-		}
-		// Waiting before the question is stored, where it can be answered: an
-		// answer that came in between would find nobody to give it to, and the
-		// agent would wait out askTimeout for one it had already been sent.
-		ch := s.waiting.add(q.ID)
-		defer s.waiting.remove(q.ID)
-		if err := s.store.AddQuestion(r.Context(), q); err != nil {
+		answered, err := s.askAndWait(r.Context(), a, req.Question, req.Context)
+		if err != nil {
 			return err
 		}
-		s.captureEvent(r.Context(), a.Project, a.Name, "question_asked", map[string]any{
-			"questionId": q.ID, "question": q.Text, "context": q.Context,
-		}, "")
-		s.events.publish(api.EventQuestion, toAPIQuestion(q))
-		s.record(r.Context(), questionEvent(q, a.Title, api.AgentAsked, q.CreatedAt))
-		s.logf("%s asks its project's chat: %s", a.Ref(), req.Question)
-		s.wakeSessionOf(r.Context(), a, "asks something")
-		// Put it in front of the lead, and wake it: an agent waits on an answer,
-		// so a question always starts a turn whatever finishNotices says.
-		s.tellLeadAbout(r.Context(), a, questionNotice(q), chat.NoticeOptions{Act: true}, peerEvent{Status: state.RemoteAsking, Summary: q.Text, Question: q.ID})
-
-		select {
-		case answered := <-ch:
-			return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
-		case <-r.Context().Done():
-			return r.Context().Err()
-		case <-time.After(askTimeout):
-			q.Status = state.QuestionCancelled
-			_ = s.store.CancelQuestions(context.WithoutCancel(r.Context()), a.Project, a.Name)
-			return fmt.Errorf("nobody answered within %s: decide it yourself, and say what you chose", askTimeout)
-		}
+		return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
 	}
 }
 
-// askForTest runs the same path as the in-agent route, without HTTP.
-func (s *Server) askForTest(ctx context.Context, a state.Agent, question, about string) (api.Question, error) {
+// askAndWait puts an agent's question to its project's chat and waits for the
+// answer, as the in-agent route does.
+//
+// An agent that stops waiting has moved past its question: its ask was
+// stopped with its turn or its machine, or timed out in its tool's shell,
+// and whatever the lead or the user then says reaches it as a message. Left
+// waiting, the question would mark its session as needing the user for good
+// (sessionstatus.go), so it is closed there and then, unless the daemon is
+// the one stopping: a question then waits for the next one, whose answer is
+// told to the agent (answerQuestion).
+func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about string) (state.Question, error) {
 	q := state.Question{
-		ID: newID(), Project: a.Project, Agent: a.Name, Text: question, Context: about,
+		ID: newID(), Project: a.Project, Agent: a.Name,
+		Text: question, Context: about,
 		Status: state.QuestionPending, CreatedAt: time.Now(),
 	}
+	// Waiting before the question is stored, where it can be answered: an
+	// answer that came in between would find nobody to give it to, and the
+	// agent would wait out askTimeout for one it had already been sent.
 	ch := s.waiting.add(q.ID)
 	defer s.waiting.remove(q.ID)
 	if err := s.store.AddQuestion(ctx, q); err != nil {
-		return api.Question{}, err
+		return q, err
 	}
 	s.captureEvent(ctx, a.Project, a.Name, "question_asked", map[string]any{
 		"questionId": q.ID, "question": q.Text, "context": q.Context,
 	}, "")
+	s.events.publish(api.EventQuestion, toAPIQuestion(q))
 	s.record(ctx, questionEvent(q, a.Title, api.AgentAsked, q.CreatedAt))
+	s.logf("%s asks its project's chat: %s", a.Ref(), question)
 	s.wakeSessionOf(ctx, a, "asks something")
+	// Put it in front of the lead, and wake it: an agent waits on an answer,
+	// so a question always starts a turn whatever finishNotices says.
 	s.tellLeadAbout(ctx, a, questionNotice(q), chat.NoticeOptions{Act: true}, peerEvent{Status: state.RemoteAsking, Summary: q.Text, Question: q.ID})
+
 	select {
 	case answered := <-ch:
-		return toAPIQuestion(answered), nil
+		if answered.Status == state.QuestionCancelled {
+			return answered, fmt.Errorf("the question was closed without an answer (%s): decide it yourself, and say what you chose", answered.Answer)
+		}
+		return answered, nil
 	case <-ctx.Done():
-		return api.Question{}, ctx.Err()
+		if s.runCtx == nil || s.runCtx.Err() == nil {
+			// Answered in the moment it stopped waiting, it stays answered.
+			if _, err := s.closeQuestion(context.WithoutCancel(ctx), q.ID, questionAbandoned); err != nil {
+				s.logf("closing %s's question %s nobody waits on: %v", a.Ref(), q.ID, err)
+			}
+		}
+		return q, ctx.Err()
 	case <-time.After(askTimeout):
-		return api.Question{}, errors.New("nobody answered")
+		_ = s.store.CancelQuestions(context.WithoutCancel(ctx), a.Project, a.Name)
+		// The app drops it from the questions waiting on the user.
+		q.Status = state.QuestionCancelled
+		s.events.publish(api.EventQuestion, toAPIQuestion(q))
+		return q, fmt.Errorf("nobody answered within %s: decide it yourself, and say what you chose", askTimeout)
 	}
+}
+
+// Why a question was closed without an answer, as its answer says.
+const (
+	questionAbandoned      = "the agent stopped waiting for an answer"
+	questionResolvedInChat = "resolved in chat"
+)
+
+// closeQuestion closes a question still waiting without an answer, with why,
+// wakes the agent if it still waits, and tells the app. A question already
+// settled is left as it is, and returned with an error.
+func (s *Server) closeQuestion(ctx context.Context, id, why string) (state.Question, error) {
+	q, err := s.store.CancelQuestion(ctx, id, why)
+	if err != nil {
+		return q, err
+	}
+	s.captureEvent(ctx, q.Project, q.Agent, "question_closed", map[string]any{
+		"questionId": q.ID, "question": q.Text, "why": why,
+	}, "")
+	s.closeAnchoredSoon(q.Project)
+	s.waiting.resolve(q)
+	s.events.publish(api.EventQuestion, toAPIQuestion(q))
+	return q, nil
+}
+
+// askForTest runs the same path as the in-agent route, without HTTP.
+func (s *Server) askForTest(ctx context.Context, a state.Agent, question, about string) (api.Question, error) {
+	q, err := s.askAndWait(ctx, a, question, about)
+	if err != nil {
+		return api.Question{}, err
+	}
+	return toAPIQuestion(q), nil
 }
 
 func questionNotice(q state.Question) string {
@@ -290,6 +324,29 @@ func (s *Server) answerAsUser(w http.ResponseWriter, r *http.Request) error {
 		s.tellAnswered(r.Context(), answered, who)
 	}
 	return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
+}
+
+// dismissQuestion answers POST /v1/projects/{project}/questions/{id}/dismiss:
+// the user closes a question that waits on them, without an answer, because
+// it was settled in the chat some other way (the lead told the agent instead
+// of answering it, or the agent went on). An agent still waiting is told it
+// was closed, and decides for itself.
+func (s *Server) dismissQuestion(w http.ResponseWriter, r *http.Request) error {
+	q, err := s.store.Question(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if q.Project != r.PathValue("project") {
+		return fmt.Errorf("question %s: %w", q.ID, state.ErrNotFound)
+	}
+	if q.Credential() {
+		return fmt.Errorf("%s asks for %s: cancel it from its card in the app", q.Ref(), credentialWanted(q))
+	}
+	closed, err := s.closeQuestion(r.Context(), q.ID, questionResolvedInChat)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, toAPIQuestion(closed))
 }
 
 // errOnlyTheUser refuses the lead a credential request: the user answers it,

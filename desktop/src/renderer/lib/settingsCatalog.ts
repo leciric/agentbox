@@ -95,6 +95,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'agents', group: 'settings.group.lifecycle.title', id: 'auto-stop', label: 'settings.entry.auto-stop.label', keywords: 'settings.entry.auto-stop.keywords' },
   { section: 'agents', group: 'settings.group.lifecycle.title', id: 'remove-stopped', label: 'settings.entry.remove-stopped.label', keywords: 'settings.entry.remove-stopped.keywords' },
   { section: 'agents', group: 'settings.group.machines.title', id: 'agent-gpu', label: 'settings.entry.agent-gpu.label', keywords: 'settings.entry.agent-gpu.keywords' },
+  { section: 'agents', group: 'settings.group.pools.title', id: 'pools', label: 'settings.entry.pools.label', keywords: 'settings.entry.pools.keywords' },
   { section: 'skills', group: 'settings.group.skills.title', id: 'skills', label: 'settings.section.skills.title', keywords: 'settings.entry.skills.keywords' },
   { section: 'connectors', group: 'settings.group.connectors.title', id: 'connectors', label: 'settings.section.connectors.title', keywords: 'settings.entry.connectors.keywords' },
   { section: 'instructions', group: 'settings.group.instructions.title', id: 'global-instructions', label: 'settings.section.instructions.title', keywords: 'settings.entry.instructions.keywords' },

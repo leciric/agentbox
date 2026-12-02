@@ -42,6 +42,8 @@
 //   ?homeAsk=1              the Home chat asked the project's lead something
 //                           and got its answer: cards in both chats (with
 //                           &home=1 for the Home chat's side)
+//   ?homeAsk=lead           the other way round: the lead asked the Home chat
+//                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
 //                           its agents are waiting on at its end
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
@@ -320,6 +322,12 @@
 //                           and succeed
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
+//   ?pool=1                 pools connected (Settings → Agents → Pools), the
+//                           project's agents placed on one, and three agents
+//                           on it: agent-110 in its queue, agent-111 waiting
+//                           for a machine in the cluster, agent-112 running.
+//                           With ?newagent=1, ?settings=agents or
+//                           project:agentbox, or ?app=agent-110
 //   &free=progress|done|partial|error
 //                           Free resources' dialog part-way through stopping
 //                           the agents, with what it freed, with one agent
@@ -339,7 +347,7 @@
 //                           the Cloud Hypervisor VM's size, running with room
 //                           to resize it live, started by an older AgentBox
 //                           (a resize restarts it), or off
-//   ?phone=list|chat|lead|frame
+//   ?phone=list|chat|lead|pulls|usage|frame
 //                           the phone's web app against chats in every live
 //                           state, one running a turn over and over (dev/phone.tsx)
 // See scenarios.json for the set scripts/preview.mjs captures.
@@ -455,6 +463,7 @@ const running = params.get('running'); // '1' | 'all' | 'agent' | null (dev/runn
 const power = params.get('power');
 const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
+const pool = params.get('pool') === '1';
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
@@ -704,7 +713,36 @@ if (chat === 'imagewait') {
   const auth = api.auth;
   api.auth = async () => ({ ...(await auth()), claudeAccounts: [signedIn] });
 }
+// ?pool=1: two pools connected (Settings → Agents → Pools), the project's
+// agents placed on one of them, and three agents on it: agent-110 third in
+// the pool's queue, agent-111 queued long enough that the pool waits for a
+// machine in the cluster, agent-112 running in its pod. The other projects
+// have no origin on GitHub, so their pools are greyed with the reason.
+const poolFixtures: T.Pool[] = [
+  { name: 'team', hub: 'https://hub.acme.dev' },
+  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com' },
+];
+if (pool) {
+  const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
+  const at = new Date().toISOString();
+  const onTeam = { ...like, placement: 'pool:team', worktree: '/workspace', chat: undefined, outcome: undefined, ip: '', createdAt: at };
+  fixtures.agents.unshift(
+    { ...onTeam, ref: `${PROJECT}/agent-110`, name: 'agent-110', instance: 'ab-agentbox-agent-110', title: 'Retry webhooks with backoff', branch: 'agentbox/webhook-backoff', state: 'initializing', poolQueue: { position: 3 }, createJob: 'job-create-110' },
+    { ...onTeam, ref: `${PROJECT}/agent-111`, name: 'agent-111', instance: 'ab-agentbox-agent-111', title: 'Index the audit log by tenant', branch: 'agentbox/audit-index', state: 'initializing', poolQueue: { position: 1, waiting: true }, createJob: 'job-create-111' },
+    { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17' },
+  );
+  for (const p of fixtures.projects) {
+    if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
+  }
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => {
+    if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    return inner(method, path, body);
+  };
+}
 seedQueryClient(queryClient, fixtures);
+if (pool) queryClient.setQueryData(['pools'], poolFixtures);
 if (imageRun === 'downloading' || imageRun === 'failed') {
   const status: T.ImageStatus =
     imageRun === 'failed'
@@ -800,8 +838,8 @@ queryClient.setQueryData(['instructions'], {
   updatedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
   limit: 4000,
 } satisfies T.Instructions);
-if (params.get('homeAsk') === '1') {
-  const { lead, home: homeItems } = homeAskChats();
+if (params.get('homeAsk') === '1' || params.get('homeAsk') === 'lead') {
+  const { lead, home: homeItems } = homeAskChats(params.get('homeAsk') === 'lead');
   // The lead's session most recently active is the one asked: either the
   // project opens on.
   for (const [ref, items] of [[`${PROJECT}/lead`, lead], [`${PROJECT}/lead.prod-login-500s`, lead], ['_home/lead', homeItems]] as const) {
@@ -810,6 +848,7 @@ if (params.get('homeAsk') === '1') {
       return { ...base, items: [...base.items, ...items] };
     });
   }
+  chooseSession(PROJECT, 'prod-login-500s');
 }
 if (media === 'all') seedAllMedia();
 else if (media) seedMedia(queryClient);

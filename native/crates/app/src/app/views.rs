@@ -254,8 +254,9 @@ impl AppView {
             .as_ref()
             .filter(|(r, _)| *r == a.r#ref)
             .map(|(_, s)| s);
-        let android =
-            project.is_some_and(|p| p.android) || android_status.is_some_and(|s| s.running);
+        // A pool's machine is a pod, with no Android emulator.
+        let android = super::settings::pool_of(&a.placement).is_none()
+            && (project.is_some_and(|p| p.android) || android_status.is_some_and(|s| s.running));
         let browser = self.panel.browser_status().is_some_and(|b| {
             !browser_ports(&b.pages).is_empty()
                 || (b.running

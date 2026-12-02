@@ -1207,6 +1207,37 @@ export function leadOptions(): T.ChatOption[] {
   ];
 }
 
+function leadPermissionCard(at: string, outcome = ''): T.ChatItem {
+  return {
+    id: 'l3',
+    turn: 'l1',
+    kind: 'notice',
+    text: 'agent-94 asks permission to Run the tests: npm test',
+    agentPermission: {
+      agent: 'agent-94',
+      ref: `${PROJECT}/agent-94`,
+      ai: 'claude',
+      item: 'p94',
+      permission: {
+        callId: 't1',
+        title: 'Run the tests',
+        options: [
+          { id: 'allow', name: 'Yes', kind: 'allow_once' },
+          { id: 'reject', name: 'No', kind: 'reject_once' },
+        ],
+        ...(outcome ? { outcome } : {}),
+      },
+      tool: { callId: 't1', kind: 'execute', title: 'Run the tests', status: 'pending', command: 'npm test' },
+      ...(outcome ? { dismissed: true } : {}),
+    },
+    createdAt: at,
+    updatedAt: at,
+  };
+}
+
+// The lead chat's events go on from its thread's seq (1): a gap reloads it.
+let devChatSeq = 1;
+
 export function leadChat(): T.ChatThread {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
   return {
@@ -1231,6 +1262,9 @@ export function leadChat(): T.ChatThread {
         createdAt: at(110_000),
         updatedAt: at(110_000),
       },
+      // An agent's permission request the lead's chat shows as a card, still
+      // waiting: what its Dismiss settles (internal/chat/leadpermission.go).
+      leadPermissionCard(at(90_000)),
     ],
   };
 }
@@ -1238,10 +1272,17 @@ export function leadChat(): T.ChatThread {
 // homeAskChats is the Home chat asking this project's lead something with
 // tell_lead, and the lead's answer, as each chat shows them: the question and
 // its answer are cards on both sides (a thread from T.HomeProject).
-export function homeAskChats(): { lead: T.ChatItem[]; home: T.ChatItem[] } {
+// With byLead, it is the other way round: the lead asks the Home chat to run
+// something on the user's computer (message_project send to home), and the
+// Home chat answers.
+export function homeAskChats(byLead = false): { lead: T.ChatItem[]; home: T.ChatItem[] } {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();
-  const question = 'Is the fix for the login 500s deployed yet? The user wants to tell the support team.';
-  const answer = 'Not yet: agent-12’s PR #81 is green and waiting for review. Once merged it deploys in about 10 minutes.';
+  const question = byLead
+    ? 'Can you run `adb devices` on the user’s computer? agent-12 needs to know whether the phone is attached before it installs the build.'
+    : 'Is the fix for the login 500s deployed yet? The user wants to tell the support team.';
+  const answer = byLead
+    ? 'Ran `adb devices` (you approved it): one device, `R58M12345  device`, a Galaxy S23 over USB. No emulator running.'
+    : 'Not yet: agent-12’s PR #81 is green and waiting for review. Once merged it deploys in about 10 minutes.';
   const card = (id: string, project: string, direction: string, kind: string, hop: number, text: string, ago: number): T.ChatItem => ({
     id,
     turn: id,
@@ -1251,9 +1292,11 @@ export function homeAskChats(): { lead: T.ChatItem[]; home: T.ChatItem[] } {
     createdAt: at(ago),
     updatedAt: at(ago),
   });
+  const [ask, hear] = byLead ? (['out', 'in'] as const) : (['in', 'out'] as const);
+  const [homeAsk, homeHear] = byLead ? (['in', 'out'] as const) : (['out', 'in'] as const);
   return {
-    lead: [card('hq1', '_home', 'in', 'sent', 0, question, 60_000), card('hq2', '_home', 'out', 'reply', 1, answer, 30_000)],
-    home: [card('hh1', PROJECT, 'out', 'sent', 0, question, 60_000), card('hh2', PROJECT, 'in', 'reply', 1, answer, 30_000)],
+    lead: [card('hq1', '_home', ask, 'sent', 0, question, 60_000), card('hq2', '_home', hear, 'reply', 1, answer, 30_000)],
+    home: [card('hh1', PROJECT, homeAsk, 'sent', 0, question, 60_000), card('hh2', PROJECT, homeHear, 'reply', 1, answer, 30_000)],
   };
 }
 
@@ -2891,6 +2934,19 @@ export function installDevBridge(): void {
         for (const p of projects) p.githubAccount = name;
         const got = { old, name, projects: projects.map((p) => p.name), agents: [`${PROJECT}/agent-01`] };
         return { status: 200, body: JSON.stringify(got), contentType: 'application/json' };
+      }
+      // Dismissing the lead's permission card, or marking a question resolved,
+      // settles it the way the daemon does: the card through the chat's event.
+      const dismissedCard = method === 'POST' && /\/chat\/agent-permissions\/([^/]+)\/dismiss$/.exec(path);
+      if (dismissedCard) {
+        const item = leadPermissionCard(new Date().toISOString(), 'cancelled');
+        setTimeout(() => devEmit('chat', { agent: `${PROJECT}/lead`, seq: ++devChatSeq, item } satisfies T.ChatEvent), 50);
+        return { status: 200, body: JSON.stringify(item), contentType: 'application/json' };
+      }
+      const resolved = method === 'POST' && /\/questions\/([^/]+)\/dismiss$/.exec(path);
+      const closing = resolved && buildFixtures().questions.find((q) => q.id === decodeURIComponent(resolved[1]));
+      if (closing) {
+        return { status: 200, body: JSON.stringify({ ...closing, status: 'cancelled', answer: 'resolved in chat' }), contentType: 'application/json' };
       }
       // Answering a credential request gives back the question, answered, the
       // way the daemon does, so the rail and the chat can both be seen to
