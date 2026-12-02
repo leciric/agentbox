@@ -386,7 +386,7 @@ export function buildFixtures(): FixtureData {
       goal: { objective: 'The reminders page paginates at 50 and its tests pass', source: 'tool', status: 'met', checked: 2, updatedAt: new Date().toISOString() },
     }),
     // Idle reclaim holds their memory (T.Agent.reclaimed): one's dev server
-    // and browser frozen in swap, one's machine stopped after it finished.
+    // and browser frozen, one's machine stopped after it finished.
     agent({ ref: `${PROJECT}/agent-35`, title: 'Dark mode for settings', chat: 'ready', outcome: 'idle', reclaimed: 'frozen' }),
     agent({ ref: `${PROJECT}/agent-34`, title: 'Fix the CSV export', state: 'stopped', outcome: 'done', reclaimed: 'stopped' }),
     agent({ ref: `${PROJECT}/agent-36`, title: 'Search the docs', ai: 'opencode', state: 'stopped', outcome: 'resuming' }),
@@ -1866,32 +1866,17 @@ function fakeVM() {
         for (const fn of listeners) fn(line);
       }
     },
-    // `agentbox vm swap`, against ?chv='s VM: made in a moment, while it runs.
-    swap: async (size: string | null) => {
+    // `agentbox vm swap off`, against ?chv='s VM: an earlier release's
+    // swapfile taken away in a moment, while it runs.
+    swapOff: async () => {
       const chv = devState.hostSetup?.chv;
       if (!chv) throw new Error('AgentBox is not in VM mode');
       if (chv.state !== 'running') throw new Error("AgentBox's VM is off: start it (agentbox vm start), then change its swap");
-      const GiB = 1024 ** 3;
-      const bytes = size === null ? 0 : parseFloat(size) * GiB;
-      // The VM's 120 GiB disk has 40 GiB free and keeps 10 GiB of it free.
-      if (bytes > 30 * GiB)
-        throw new Error(
-          `a ${size} swapfile would leave ${Math.max(40 - bytes / GiB, 0).toFixed(1)} GiB free on the VM's disk, under the 10.0 GiB it keeps free (the disk floor, in Settings): make it at most 30GiB`,
-        );
-      const lines =
-        size === null
-          ? ['$ agentbox vm swap off\n', "==> Turning AgentBox's VM's swap off\n", '    (took 0.4s)\n', "AgentBox's VM has no swap now.\n"]
-          : [
-              `$ agentbox vm swap on --size ${size}\n`,
-              `==> Making a ${size} swapfile in AgentBox's VM\n`,
-              '    (took 1.2s)\n',
-              `AgentBox's VM has ${size} of swap now, a swapfile on its own disk that it keeps across restarts.\n`,
-            ];
-      for (const line of lines) {
+      for (const line of ['$ agentbox vm swap off\n', "==> Turning AgentBox's VM's swap off\n", '    (took 0.4s)\n', "AgentBox's VM has no swap now.\n"]) {
         await new Promise((resolve) => setTimeout(resolve, 300));
         for (const fn of swapListeners) fn(line);
       }
-      devState.hostSetup = { ...devState.hostSetup!, chv: { ...chv, swap: { size: bytes, total: bytes, used: 0 } } };
+      devState.hostSetup = { ...devState.hostSetup!, chv: { ...chv, swap: { size: 0, total: 0, used: 0 } } };
     },
     // The ?power= scenarios' VM (seedPower): each action takes a moment in
     // its transition, the way `agentbox vm start` and friends do.
@@ -2007,8 +1992,8 @@ let defaultsSettings = {
   dockerPruneOnStop: true,
   idleTimeSeconds: 2 * 60 * 60,
   idleReclaim: true,
-  idleFreezeSeconds: 5 * 60,
-  idleStopSeconds: 10 * 60,
+  idleFreezeSeconds: 30 * 60,
+  idleStopSeconds: 60 * 60,
   leadRecheck: false,
   leadRecheckMinutes: 20,
   leadSleep: true,
