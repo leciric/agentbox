@@ -211,11 +211,32 @@ func TestPhoneOnTheLocalNetwork(t *testing.T) {
 		{"GET", "/api/v1/projects/p/secrets"},
 		{"POST", "/api/v1/shutdown"},
 		{"DELETE", "/api/v1/agents/p/agent-01"},
+		// Usage is read, never changed or widened past what the Usage
+		// screen shows.
+		{"POST", "/api/v1/usage/disk/trim"},
+		{"GET", "/api/v1/usage/disk"},
+		{"GET", "/api/v1/usage/host"},
+		{"POST", "/api/v1/usage-events/setup"},
+		{"GET", "/api/v1/auth"},
 	} {
 		if code, _ := phone.do(c.method, c.path, "{}"); code != http.StatusForbidden {
 			t.Errorf("a phone's %s %s = %d, want 403", c.method, c.path, code)
 		}
 	}
+	// The Usage screen: the ledger and the limits answer as they do the app;
+	// the VM's memory and CPU are let through (this test's fake machines may
+	// not measure them).
+	for _, path := range []string{"/api/v1/tokens?since=5h", "/api/v1/tokens/turns?limit=10", "/api/v1/limits", "/api/v1/limits?tool=codex"} {
+		if code, body := phone.do("GET", path, ""); code != 200 {
+			t.Errorf("a phone's GET %s = %d %q, want 200", path, code, body)
+		}
+	}
+	for _, path := range []string{"/api/v1/usage/memory", "/api/v1/usage/cpu?interval=100ms"} {
+		if code, _ := phone.do("GET", path, ""); code == http.StatusForbidden || code == http.StatusUnauthorized {
+			t.Errorf("a phone's GET %s = %d, want it let through", path, code)
+		}
+	}
+
 	st, _ = d.client.LAN(ctx)
 	if len(st.Phones) != 1 || st.Phones[0].Name != "Pixel 8" || st.Phones[0].LastAddr != "127.0.0.1" {
 		t.Fatalf("Phones = %+v", st.Phones)
@@ -272,6 +293,8 @@ func TestPhoneOnTheLocalNetwork(t *testing.T) {
 		"refused chat POST /v1/projects/p/chat/messages 127.0.0.1",
 		"refused  PATCH /v1/lan/phones/" + id + " 127.0.0.1",
 		"refused merge POST /v1/projects/p/pulls/7/merge 127.0.0.1",
+		"refused  POST /v1/usage-events/setup 127.0.0.1",
+		"refused  POST /v1/usage/disk/trim 127.0.0.1",
 		"refused  DELETE /v1/agents/p/agent-01 127.0.0.1",
 	}
 	if len(lines) < len(want) || strings.Join(lines[:len(want)], "\n") != strings.Join(want, "\n") {
@@ -502,8 +525,21 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/pulls/x/diff", ""},
 		{"GET", "/v1/projects/p/pulls/12", ""},
 		{"POST", "/v1/projects/p/pulls/12/merge-when-green", ""},
-		{"GET", "/v1/tokens", ""},
-		{"GET", "/v1/tokens/turns", ""},
+		// Usage, read only: tokens, limits and the VM's memory and CPU.
+		{"GET", "/v1/tokens", "read"},
+		{"GET", "/v1/tokens/turns", "read"},
+		{"GET", "/v1/limits", "read"},
+		{"GET", "/v1/usage/memory", "read"},
+		{"GET", "/v1/usage/cpu", "read"},
+		{"POST", "/v1/tokens", ""},
+		{"POST", "/v1/usage/disk/trim", ""},
+		{"GET", "/v1/usage/disk", ""},
+		{"GET", "/v1/usage", ""},
+		{"GET", "/v1/usage/host", ""},
+		{"GET", "/v1/pressure", ""},
+		{"GET", "/v1/timing", ""},
+		{"GET", "/v1/limits/x", ""},
+		{"GET", "/v1/tokens/turns/x", ""},
 		{"GET", "/v1/transfer/export", ""},
 		{"GET", "/v1/diagnostics/spans", ""},
 		{"GET", "/v1/github/repos", ""},

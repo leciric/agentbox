@@ -30,3 +30,11 @@ test('the Home chat is a project route like any other', () => {
   const route = { kind: 'project', project: '_home' } as const;
   assert.deepEqual(parseRoute(routeHash(route)), route);
 });
+
+test('usage is every project, or one', () => {
+  assert.equal(routeHash({ kind: 'usage' }), '#/u');
+  assert.deepEqual(parseRoute('#/u'), { kind: 'usage', project: undefined });
+  assert.deepEqual(parseRoute('#/u/'), { kind: 'usage', project: undefined });
+  const one = { kind: 'usage', project: 'my app' } as const;
+  assert.deepEqual(parseRoute(routeHash(one)), one);
+});
