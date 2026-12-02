@@ -1304,6 +1304,19 @@ func (c *Client) AgentAction(ctx context.Context, ref, action string) (Agent, er
 	return out, c.agentDo(ctx, http.MethodPost, ref, "/"+action, nil, &out)
 }
 
+// TerminalCommand is the command that reaches ref's machine from the
+// daemon's machine, through its runtime: its terminal, attached to its tmux
+// session, when command is empty, else command in its worktree, on a
+// terminal when tty is set.
+func (c *Client) TerminalCommand(ctx context.Context, ref, command string, tty bool) ([]string, error) {
+	suffix := "/terminal/command"
+	if command != "" {
+		suffix += "?" + url.Values{"command": {command}, "tty": {strconv.FormatBool(tty)}}.Encode()
+	}
+	var out []string
+	return out, c.agentDo(ctx, http.MethodGet, ref, suffix, nil, &out)
+}
+
 func (c *Client) Diff(ctx context.Context, ref string, stat bool) (string, error) {
 	var out string
 	return out, c.agentDo(ctx, http.MethodGet, ref, "/diff?stat="+strconv.FormatBool(stat), nil, &out)
