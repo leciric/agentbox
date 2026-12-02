@@ -14,6 +14,7 @@ mod add_project;
 pub(crate) mod agent;
 mod alerts;
 mod cockpit;
+mod drafts;
 pub use alerts::initial_bounds;
 mod agent_settings;
 pub(crate) mod agent_status;

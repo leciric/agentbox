@@ -83,6 +83,51 @@ export function draftProjects(): ReadonlySet<string> {
   return (drafted ??= projectsWithDraft(cache, new Map([...attachments].map(([ref, d]) => [ref, d.items.length]))));
 }
 
+// What has been read of the chats that exist, to tell a draft whose chat is
+// gone from one whose chat just isn't read yet.
+export interface KnownChats {
+  // The projects whose chats this AgentBox keeps, Home included: a project
+  // another AgentBox shares (Project.remote) has agents that come and go with
+  // its connection, which isn't a reason to forget what was typed to them.
+  local: ReadonlySet<string>;
+  // Every agent's ref, undefined until the agents have been read.
+  agents: ReadonlySet<string> | undefined;
+  // Each project's open lead sessions' refs (awake or snoozed), for the
+  // projects read: a closed or deleted session isn't in them.
+  sessions: ReadonlyMap<string, ReadonlySet<string>>;
+}
+
+// chatGone is whether a ref names an agent that was retired or deleted, or a
+// lead session that was closed or deleted. Whatever isn't known to be gone
+// isn't. A project's own lead chat ("pawly/lead") is always there.
+export function chatGone(ref: string, known: KnownChats): boolean {
+  const [project, name, ...more] = ref.split('/');
+  if (!name || more.length || !known.local.has(project) || name === LeadName) return false;
+  if (name.startsWith(`${LeadName}.`)) {
+    const open = known.sessions.get(project);
+    return !!open && !open.has(ref);
+  }
+  return !!known.agents && !known.agents.has(ref);
+}
+
+// pruneDrafts lets go of the drafts, text and attachments, of chats that are
+// gone, and says which. Left alone they'd flag their project for ever
+// (projectsWithDraft: a draft kept for a session since closed is as much the
+// lead's as the open one), or until maxEntries pushed them out. It waits for
+// the attachments to be read back, or those would return after it.
+export async function pruneDrafts(known: KnownChats): Promise<string[]> {
+  await hydrated;
+  const kept = new Set([...cache].filter(([, text]) => text !== '').map(([ref]) => ref));
+  for (const ref of attachments.keys()) kept.add(ref);
+  const gone = [...kept].filter((ref) => chatGone(ref, known));
+  for (const ref of gone) {
+    setDraft(ref, '');
+    cache.delete(ref);
+    setDraftAttachments(ref, []);
+  }
+  return gone;
+}
+
 export const useDraftProjects = () =>
   useSyncExternalStore((l) => {
     listeners.add(l);

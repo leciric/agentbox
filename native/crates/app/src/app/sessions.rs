@@ -382,6 +382,8 @@ impl AppView {
                 }
                 this.sessions.lists.insert(project.clone(), list);
                 this.keep_sent(cx);
+                // The drafts of sessions closed or deleted since are no one's now.
+                this.prune_drafts(super::drafts::Scope::Sessions(&project));
                 if let Some(c) = closed {
                     this.sessions.closed.insert(project.clone(), c);
                 }
