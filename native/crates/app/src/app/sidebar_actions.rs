@@ -1366,24 +1366,14 @@ impl AppView {
     // ——— Drafts ———
 
     /// keep_draft remembers what the open chat's composer holds, before
-    /// another chat replaces it.
+    /// another chat replaces it (drafts.rs: not that of a chat that has gone).
     pub(super) fn keep_draft(&mut self, cx: &App) {
         let Some(chat) = &self.chat else {
             return;
         };
         let c = chat.read(cx);
-        let text = c.draft_text(cx);
-        let changed = if text.trim().is_empty() {
-            self.side.drafts.remove(&c.agent).is_some()
-        } else {
-            self.side.drafts.insert(c.agent.clone(), text.clone()) != Some(text)
-        };
-        if changed {
-            crate::prefs::set(
-                super::sidebar::DRAFTS,
-                serde_json::to_value(&self.side.drafts).unwrap_or_default(),
-            );
-        }
+        let (agent, text) = (c.agent.clone(), c.draft_text(cx));
+        self.remember_draft(&agent, text);
     }
 
     // ——— The foot ———

@@ -33,6 +33,7 @@ import { activeProjects, filterCount, foldLeads, leadLine, leadBusy, liveOrder, 
 import type { Tally } from '../../lib/agentCounts';
 import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useDraftProjects } from '../../lib/drafts';
+import { useDraftPruning } from '../../lib/useDraftPruning';
 import { useGroupIdle } from '../../lib/groupIdle';
 import { movePin, orderProjects, togglePin } from '../../lib/projectOrder';
 import { HelpMenu } from './Tour';
@@ -207,6 +208,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
 
   const grouping = useGroupIdle();
   const drafts = useDraftProjects();
+  useDraftPruning();
   const sec = useSections();
   const custom = useCustomizationQuery();
   // The user's own order of the projects in no section (the daemon's

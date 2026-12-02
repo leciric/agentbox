@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PendingImage } from './chatImages.ts';
-import { composed, draftAttachmentsLoaded, draftProjects, getDraft, getDraftAttachments, leadProject, projectsWithDraft, setAttachmentStore, setDraft, setDraftAttachments, type AttachmentStore, type StoredAttachments } from './drafts.ts';
+import { chatGone, composed, draftAttachmentsLoaded, draftProjects, getDraft, getDraftAttachments, leadProject, projectsWithDraft, pruneDrafts, setAttachmentStore, setDraft, setDraftAttachments, type AttachmentStore, type KnownChats, type StoredAttachments } from './drafts.ts';
 
 test('a ref with nothing typed has an empty draft', () => {
   assert.equal(getDraft('agent-never-seen'), '');
@@ -98,4 +98,74 @@ test('attachments are written through to the store, and read back from it after 
   setDraftAttachments('q/lead', []);
   assert.equal(kept['q/lead'], undefined);
   await setAttachmentStore(null);
+});
+
+// pawly: agent-01 is there, agent-02 was retired; its lead has session s2 open
+// and s1 closed. quill's sessions haven't been read, shared's is another
+// AgentBox's.
+const known = (over: Partial<KnownChats> = {}): KnownChats => ({
+  local: new Set(['pawly', 'quill']),
+  agents: new Set(['pawly/agent-01']),
+  sessions: new Map([['pawly', new Set(['pawly/lead', 'pawly/lead.s2'])]]),
+  ...over,
+});
+
+test('a chat is gone when its agent was retired or its session closed, and only then', () => {
+  assert.equal(chatGone('pawly/agent-01', known()), false);
+  assert.equal(chatGone('pawly/agent-02', known()), true);
+  assert.equal(chatGone('pawly/lead.s2', known()), false);
+  assert.equal(chatGone('pawly/lead.s1', known()), true);
+  // The lead's own chat is always there, listed or not.
+  assert.equal(chatGone('pawly/lead', known({ sessions: new Map([['pawly', new Set<string>()]]) })), false);
+  // Not read yet, so not gone: the agents, or a project's sessions.
+  assert.equal(chatGone('pawly/agent-02', known({ agents: undefined })), false);
+  assert.equal(chatGone('quill/lead.s1', known()), false);
+  // Not this AgentBox's to judge: a shared project, one not listed, something that is no chat's ref.
+  assert.equal(chatGone('shared/agent-01', known()), false);
+  assert.equal(chatGone('shared/lead.s1', known({ sessions: new Map([['shared', new Set<string>()]]) })), false);
+  assert.equal(chatGone('pawly', known()), false);
+  assert.equal(chatGone('pawly/agent-02/extra', known()), false);
+});
+
+test('pruning lets go of the drafts, text and attachments, of chats that are gone, and the project stops showing one', async () => {
+  setDraft('pawly/agent-01', 'to a live agent');
+  setDraft('pawly/agent-02', 'to a retired agent');
+  setDraft('pawly/lead.s2', 'in an open session');
+  setDraft('pawly/lead.s1', 'in a closed session');
+  setDraft('quill/lead.s1', 'unread sessions');
+  setDraftAttachments('pawly/lead.s1', [picture('img-closed')]);
+  setDraftAttachments('pawly/agent-02', [picture('img-retired')]);
+  assert.ok(draftProjects().has('pawly'));
+  assert.deepEqual((await pruneDrafts(known)).sort(), ['pawly/agent-02', 'pawly/lead.s1']);
+  assert.equal(getDraft('pawly/agent-02'), '');
+  assert.equal(getDraft('pawly/lead.s1'), '');
+  assert.deepEqual(getDraftAttachments('pawly/lead.s1'), []);
+  assert.deepEqual(getDraftAttachments('pawly/agent-02'), []);
+  assert.equal(getDraft('pawly/agent-01'), 'to a live agent');
+  assert.equal(getDraft('pawly/lead.s2'), 'in an open session');
+  assert.equal(getDraft('quill/lead.s1'), 'unread sessions');
+  // pawly still has its open session's draft, and quill's sessions weren't read; once pawly's is sent it stops showing.
+  assert.deepEqual([...draftProjects()].filter((p) => p === 'pawly' || p === 'quill').sort(), ['pawly', 'quill']);
+  setDraft('pawly/lead.s2', '');
+  assert.ok(!draftProjects().has('pawly'));
+  // Nothing more to let go of.
+  assert.deepEqual(await pruneDrafts(known), []);
+});
+
+test('a failed read of the agents prunes nothing', async () => {
+  setDraft('pawly/agent-07', 'kept until the agents are read');
+  assert.deepEqual(await pruneDrafts(() => known({ agents: undefined })), []);
+  assert.equal(getDraft('pawly/agent-07'), 'kept until the agents are read');
+  assert.deepEqual(await pruneDrafts(known), ['pawly/agent-07']);
+});
+
+test('a pass judges by what is known when it gets to it, not when it started', async () => {
+  setDraft('pawly/lead.s3', 'in a session the next read lists');
+  let now = known({ sessions: new Map([['pawly', new Set(['pawly/lead'])]]) });
+  const pass = pruneDrafts(() => now);
+  // The read that lists the session comes in while the pass waits on the attachments.
+  now = known({ sessions: new Map([['pawly', new Set(['pawly/lead', 'pawly/lead.s3'])]]) });
+  assert.deepEqual(await pass, []);
+  assert.equal(getDraft('pawly/lead.s3'), 'in a session the next read lists');
+  setDraft('pawly/lead.s3', '');
 });

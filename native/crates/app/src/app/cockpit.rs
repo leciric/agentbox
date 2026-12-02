@@ -243,18 +243,8 @@ impl AppView {
     /// chat opened again, here or in the app, has it back.
     fn keep_cockpit_draft(&mut self, chat: &Entity<ChatView>, cx: &App) {
         let c = chat.read(cx);
-        let text = c.draft_text(cx);
-        let changed = if text.trim().is_empty() {
-            self.side.drafts.remove(&c.agent).is_some()
-        } else {
-            self.side.drafts.insert(c.agent.clone(), text.clone()) != Some(text)
-        };
-        if changed {
-            crate::prefs::set(
-                super::sidebar::DRAFTS,
-                serde_json::to_value(&self.side.drafts).unwrap_or_default(),
-            );
-        }
+        let (agent, text) = (c.agent.clone(), c.draft_text(cx));
+        self.remember_draft(&agent, text);
     }
 
     /// drop_cockpit_chat lets go of one of the cockpit's chats, its draft kept.

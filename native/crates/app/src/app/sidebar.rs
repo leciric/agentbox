@@ -122,6 +122,9 @@ pub struct Sidebar {
     pub(super) agents: Vec<Agent>,
     /// Whether the first list of agents has arrived (Home's skeleton rows until then).
     pub(super) agents_loaded: bool,
+    /// Whether the last read of the agents answered: when it didn't, `agents`
+    /// is empty without saying that no agent exists (drafts.rs).
+    pub(super) agents_read: bool,
     pub(super) questions: HashMap<String, Vec<Question>>,
     /// Each project's lead's last line (GET /v1/projects/<p>/lead).
     lines: HashMap<String, ChatLine>,
@@ -216,6 +219,7 @@ impl Sidebar {
             activity: HashMap::new(),
             agents: Vec::new(),
             agents_loaded: false,
+            agents_read: false,
             questions: HashMap::new(),
             lines: HashMap::new(),
             review: Vec::new(),
@@ -313,16 +317,16 @@ impl AppView {
                 .get::<SidebarLayout>("/v1/sidebar")
                 .await
                 .unwrap_or_default();
-            let agents = client
-                .get::<Vec<Agent>>("/v1/agents")
-                .await
-                .unwrap_or_default();
+            let agents = client.get::<Vec<Agent>>("/v1/agents").await;
             this.update(cx, |this, cx| {
                 this.side.sections = sections;
                 this.side.sections.sort_by_key(|s| s.position);
                 this.side.hidden = layout.hidden.into_iter().collect();
-                this.side.agents = agents;
+                this.side.agents_read = agents.is_ok();
+                this.side.agents = agents.unwrap_or_default();
                 this.side.agents_loaded = true;
+                // The drafts of agents retired since are no one's now.
+                this.prune_drafts(super::drafts::Scope::Agents);
                 this.check_agents(cx);
                 cx.notify();
             })
@@ -529,29 +533,18 @@ impl AppView {
             .any(|(i, (st, _))| n[i] > 0 && self.side.st.iter().any(|s| s == st))
     }
 
-    /// has_draft is whether a project's lead has an unsent message.
+    /// has_draft is whether a project's lead has an unsent message: in the
+    /// chat open (one of its lead's: "lead" or "lead.<session>", as
+    /// lib/drafts.ts's leadProject, never an agent's), or kept from one that is
+    /// still there.
     fn has_draft(&self, project: &str, cx: &App) -> bool {
-        let lead = |r: &str| {
-            r.strip_prefix(project)
-                .and_then(|r| r.strip_prefix('/'))
-                .is_some_and(|rest| {
-                    !self
-                        .side
-                        .agents
-                        .iter()
-                        .any(|a| a.project == project && a.name == rest)
-                })
-        };
         if let Some(chat) = &self.chat {
             let c = chat.read(cx);
-            if lead(&c.agent) {
+            if super::drafts::lead_project(&c.agent) == Some(project) {
                 return !c.draft_text(cx).trim().is_empty();
             }
         }
-        self.side
-            .drafts
-            .iter()
-            .any(|(r, text)| lead(r) && !text.trim().is_empty())
+        self.has_lead_draft(project)
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
