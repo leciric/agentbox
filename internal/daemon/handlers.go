@@ -606,6 +606,8 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		Notes:       projectNotes,
 		Nesting:     p.Nesting,
 		AgentPRs:    p.AgentPRs,
+		// An agent not made yet gets the default tool, Claude Code.
+		DesktopSubagent: a.AI == "" || a.AI == "claude",
 
 		Knowledge:     knowledge,
 		CompactWindow: compactWindow,

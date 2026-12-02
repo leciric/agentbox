@@ -55,6 +55,11 @@ type Data struct {
 	// trailer out, but nothing else reaches the "Generated with …" line Codex
 	// and Cursor put in a pull request's body.
 	CreditAITool bool
+	// DesktopSubagent is whether the agent's AI tool is Claude Code, where
+	// the desktop and Playwright tools belong to a `desktop` subagent whose
+	// prompt carries the recording procedure. Off, the agent drives the
+	// display itself and the brief carries the procedure.
+	DesktopSubagent bool
 	// VM is set when AgentBox runs in a Linux VM on another OS: WSL 2 on
 	// Windows (package hostwsl, D94), or the VM it makes on a Mac (package
 	// hostvm, D92). The agent's address is then inside that VM, which the
