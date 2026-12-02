@@ -28,14 +28,14 @@ fi
 # package's own directory is Go whatever it holds (go:embed takes .md, .sh,
 # .tmpl and .txt files, and tests read testdata/). desktop/src/shared/api.ts
 # is Go's too: TestTypeScriptTypesAreUpToDate reads it.
-not_go='^(desktop/|mobile/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$)'
+not_go='^(desktop/|mobile/|docs/|promo/|packaging/|scripts/|\.github/|[^/]+\.md$|(.*/)?(AGENTS|CLAUDE)\.md$|LICENSE$|\.gitignore$|\.release-please-manifest\.json$)'
 go_too='^(desktop/src/shared/api\.ts|scripts/check-coverage\.sh|\.github/coverage-floor\.txt)$'
 go=false
 if grep -qvE "$not_go" "$files" || has "$go_too"; then go=true; fi
 
 # The desktop app, and the vnc.js its build writes into the Go tree.
 desktop=false
-if has '^(desktop/|internal/machinesweb/static/vnc\.js$|mise\.toml$)'; then desktop=true; fi
+if grep -vE '(^|/)(AGENTS|CLAUDE)\.md$' "$files" | grep -qE '^(desktop/|internal/machinesweb/static/vnc\.js$|mise\.toml$)'; then desktop=true; fi
 
 # The phone app, and what it imports of the desktop's: the API's types and
 # the text's catalogs.
