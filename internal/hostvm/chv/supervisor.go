@@ -494,6 +494,9 @@ func (s *supervisor) memoryLoop(ctx context.Context) {
 			movable = s.ensureMovable(ctx, sample)
 		}
 		sample.Resident, _ = s.m.resident()
+		if r, ok := s.m.(interface{ diskRead() (uint64, bool) }); ok {
+			sample.DiskRead, sample.DiskReadKnown = r.diskRead()
+		}
 		sample.HostTotal, sample.HostAvailable, sample.HostPressure = hostMemSample()
 		s.mu.Lock()
 		sample.Idle = s.idle
@@ -591,8 +594,8 @@ func idleAgents(ctx context.Context, client *http.Client) int {
 // trim has the guest reclaim d.Trim of its coldest file pages and compact
 // what's free, which free page reporting then returns to the host (and,
 // before a shrink, what's left of the cache moves out of the blocks to be
-// unplugged); with the host short, the host drops what it caches of the VM's disks too, which a
-// disk without direct=on keeps a second copy of.
+// unplugged); with the host short, the host drops what it caches of the VM's
+// disks too.
 func (s *supervisor) trim(ctx context.Context, d memDecision) {
 	started := time.Now()
 	if d.HostShort {

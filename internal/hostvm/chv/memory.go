@@ -50,45 +50,35 @@ import (
 // VM that's merely idle between builds isn't made to read everything again
 // from the host's disk each time.
 //
-// The guest's file cache is not headroom to be taken back on a fixed timer:
-// with its disks opened direct=on, every page it drops and needs again is read
-// from the host's disk. Taking cache back every couple of minutes, down to a
-// small allowance, from a VM whose builds keep reading the same toolchains and
-// node_modules read the host's NVMe at tens of MB/s, hundreds of GB a day, and
-// froze its desktop. So trims never take the cache below a floor (cacheFloor):
-// the larger of an allowance for a build (cacheAllowance), the guest's active
-// file pages, which it has read more than once lately, and what the guest's
-// refaults have shown it needs. The VM's size makes room for the allowance
-// and what refaults have shown (sizeKeep), beside use and headroom, but not
-// for every active page (2 Dec 2026): that held a VM with 4.4 GiB in use at
-// 16. A refault is a page read again soon after it was dropped
-// (workingset_refault_file): while they run above memRefaultHigh the floor is
-// too low, so it's raised to the cache it has plus what it is reading again,
-// and no trim is asked for memTrimBackoff, doubling while it keeps happening.
-// Calm for memFloorCalm, the floor comes down by an eighth and the backoff
-// resets.
+// The guest's file cache is kept small, and the disks' cache is the host's
+// (2 Dec 2026). The disks are opened without O_DIRECT (supervisor_procs.go),
+// so what the guest reads stays in the host's page cache too: the host's
+// kernel reclaims it on its own when it needs the memory, and it isn't the
+// VM's memory, which stays at the peak the guest cached up to however much
+// the host needs it back. With direct=on (#495 to #683) the guest's cache was
+// the only one, so every page it dropped and needed again was read from the
+// host's NVMe: trims waited for a VM that had settled, behind a floor of its
+// active pages and what its refaults showed, and a VM that kept building
+// never settled and held 11 GiB of cache at 15 GiB.
 //
-// The cache beyond the floor is trimmed in two cases: the guest reclaims up to
-// memTrimMax of its inactive file pages, never past the floor (memory.reclaim
-// on its root cgroup, which takes the coldest first, killed after
-// trimWriteTimeout), then compacts, and free page reporting returns it.
-//   - The host is short of memory — stalling on it (its own PSI above
-//     memHostPressure) or with less than it keeps (HostKeep) available — at
-//     most every memTrimEvery.
-//   - The VM is settled (25 Nov 2026), whether or not the host is short: it
-//     has not been resized for memSettleAfter, and its refaults have stayed
-//     under memRefaultLow that long (a guest that doesn't report them is
-//     never settled), at most every memSettledTrimEvery. A VM of 16 GiB with
-//     5.7 GiB in use held 11 GiB of file cache, 8.9 GiB of it inactive, on a
-//     host 80% used, and gave none of it back, as free page reporting only
-//     returns what's free. What keeps this from being the trim on a timer that
-//     froze that desktop is what it never takes: the floor, with every active
-//     page in it, and anything a refault has shown the guest reads again,
-//     which holds it off for memTrimBackoff.
+// So the cache beyond the allowance (cacheAllowance) is trimmed every
+// memTrimEvery, busy or not: the guest reclaims up to memTrimMax of its
+// inactive file pages, never past the allowance (memory.reclaim on its root
+// cgroup, which takes the coldest first, killed after trimWriteTimeout),
+// then compacts, and free page reporting returns it. What it reads again
+// comes from the host's memory. Not from its disk, unless the host dropped
+// it: when the guest reads again what it dropped (its refaults, above
+// memRefaultHigh) and Cloud Hypervisor reads the disk while it does (its
+// read_bytes, above memDiskReadHigh), the trims are taking what the host no
+// longer has, and no trim is asked for memTrimBackoff, doubling while it
+// keeps happening, back to memTrimBackoff after memTrimCalm past the last
+// backoff without it. The
+// host short of memory drops its cache of the disks with each trim
+// (dropImageCache) and doesn't wait for that, the host comes first.
 //
-// A shrink trims only the cache beyond the floor too, rather than dropping all
-// of it: the guest migrates what's left out of the blocks it unplugs, into the
-// floor the target kept room for.
+// A shrink trims only the cache beyond the allowance too, rather than
+// dropping all of it: the guest migrates what's left out of the blocks it
+// unplugs, into the room the target kept for the allowance.
 //
 // The cap is never more than the host's memory less HostReserve (MaxCap, a
 // small fixed 4 GiB), but it is only a ceiling, and the host's own reading
@@ -127,8 +117,7 @@ import (
 // memGranule to the margin under what the host can spare, which is where the
 // host stops being low, never below its use, memHeadroomMin and the cache
 // allowance, and its cache beyond the allowance is trimmed every
-// memTrimEvery (the trim floor yields, refaults or not: the host comes
-// first, and the cache it re-reads costs the host's disk, not its memory).
+// memTrimEvery, refaults or not.
 // Until 2 Dec 2026 "low" was the host having a byte less than its reserve
 // on this sample, and the target then fell to use, memHeadroomMin and the
 // allowance at once, several GiB, to be grown back, right up to that same
@@ -138,8 +127,7 @@ import (
 // where growing stops and where giving back starts is memReserveMargin wide;
 // and a grow and a shrink are never within memTurnAfter of each other,
 // unless the host is critical or the guest is into its last memHeadroomMin.
-// A host that stalls on memory gets the same shrink timing and
-// trims, but the floor holds. Below hostCriticalAt (hostCritical) it shrinks at
+// A host that stalls on memory gets the same shrink timing. Below hostCriticalAt (hostCritical) it shrinks at
 // once to its use and memHeadroomLeast and drops its caches: an agent's
 // process the guest kills is better than the host's kernel killing the VM.
 // Only the host under its hard floor holds boots (HoldBoots, now: under its
@@ -159,8 +147,8 @@ import (
 // no heavy command, by the daemon), the target keeps only the allowance too,
 // so the VM shrinks after memShrinkAfter, and its caches are dropped.
 //
-// Headroom is there for growth, which is instant; the cache floor is part of
-// the target, so cache up to it doesn't eat the headroom.
+// Headroom is there for growth, which is instant; the cache allowance is part
+// of the target, so cache up to it doesn't eat the headroom.
 
 const (
 	memHeadroomMin      = 2 * GiB
@@ -246,36 +234,23 @@ const (
 	memTrimMin             = 256 << 20
 	memTrimMax             = 2 * GiB
 	memTrimEvery           = 10 * time.Second
-	// memSettleAfter is how long the VM must have held still — not resized,
-	// its guest not reading dropped pages again (memRefaultLow) — before its
-	// cache beyond the floor is trimmed with the host not short, and
-	// memSettledTrimEvery the least time between two such trims. The first
-	// is the time a build takes to show whether it re-reads what was dropped;
-	// the second is what a bad trim costs to find out, a refault storm of up
-	// to memTrimMax read from the host's disk, before memTrimBackoff holds
-	// the next one off (until #683 it was every 2 minutes, with no floor).
-	memSettleAfter      = 3 * time.Minute
-	memSettledTrimEvery = 5 * time.Minute
 
 	// memRefaultHigh is the rate of refaults, in bytes a second, past which
-	// the guest's cache floor is too low: 2 MiB/s, 30k pages a minute. A VM
-	// keeping its working set refaults a few hundred pages a minute.
+	// the guest is reading again much of what it dropped: 2 MiB/s, 30k pages
+	// a minute. A VM keeping its working set refaults a few hundred pages a
+	// minute.
 	memRefaultHigh = 2 << 20
-	// memRefaultLow is the rate under which the floor is calm.
-	memRefaultLow = 256 << 10
-	// memRefaultAlpha smooths the rate over about 10 s of samples.
+	// memDiskReadHigh is the rate Cloud Hypervisor reads its disks at, in
+	// bytes a second, past which what the guest reads again comes from the
+	// host's disk rather than its cache.
+	memDiskReadHigh = 2 << 20
+	// memRefaultAlpha smooths both rates over about 10 s of samples.
 	memRefaultAlpha = 0.05
-	// memRefaultAhead is how much of what it reads again the floor makes
-	// room for when raised: a minute's worth.
-	memRefaultAhead = time.Minute
-	// memFloorRaiseEvery is how often the floor may be raised, so the cache
-	// can grow into it before it's raised again.
-	memFloorRaiseEvery = 30 * time.Second
-	// memFloorCalm is how long refaults stay under memRefaultLow before the
-	// floor comes down by an eighth and the trim backoff resets.
-	memFloorCalm = 10 * time.Minute
-	// memTrimBackoff is how long trims wait after refaults have shown the
-	// floor too low, doubling each time up to memTrimBackoffMax.
+	// memTrimCalm is how long trims must not have read the disk before
+	// memTrimBackoff starts again from its least.
+	memTrimCalm = 10 * time.Minute
+	// memTrimBackoff is how long trims wait after a trim read the host's
+	// disk, doubling each time up to memTrimBackoffMax.
 	memTrimBackoff    = 2 * time.Minute
 	memTrimBackoffMax = 30 * time.Minute
 	// pageSize is the guest's page, what /proc/vmstat counts in.
@@ -314,6 +289,11 @@ type memSample struct {
 	// RefaultsKnown says the guest reported it.
 	Refaults      uint64
 	RefaultsKnown bool
+	// DiskRead is what Cloud Hypervisor has read from its disks' files that
+	// the host didn't have cached (read_bytes in /proc/<pid>/io; filled in by
+	// the supervisor), and DiskReadKnown says it could be read.
+	DiskRead      uint64
+	DiskReadKnown bool
 	// Resident is what the VM holds of the host's memory (filled in by the
 	// supervisor, from the host's side); 0 when unknown.
 	Resident int64
@@ -468,17 +448,14 @@ type memState struct {
 	lastReclaim         time.Time
 	lastTrim            time.Time
 
-	prevRefaults  uint64
-	refaultsAt    time.Time // when prevRefaults was read; zero before the first
-	refaultRate   float64   // bytes a second, smoothed
-	floor         int64     // the cache floor refaults have shown it needs
-	floorRaisedAt time.Time
-	calmSince     time.Time     // since when refaults have been under memRefaultLow
-	trimBackoff   time.Duration // the wait after the next too-low floor
-	noTrimUntil   time.Time     // no trim before this: the floor was too low
-	// movedAt is when the VM last stopped being settled: the first sample, a
-	// resize, or refaults at memRefaultLow or more (settled).
-	movedAt time.Time
+	prevRefaults uint64
+	prevDiskRead uint64
+	refaultsAt   time.Time     // when prevRefaults was read; zero before the first
+	diskReadAt   time.Time     // when prevDiskRead was read; zero before the first
+	refaultRate  float64       // bytes a second, smoothed
+	diskReadRate float64       // bytes a second, smoothed
+	trimBackoff  time.Duration // the wait after the next time trims read the disk
+	noTrimUntil  time.Time     // no trim before this
 
 	// hostLow is the host having less than it keeps available, with
 	// hysteresis: set under HostKeep, cleared at HostKeep and
@@ -586,98 +563,49 @@ func (s memSample) cacheAllowance() int64 {
 	return max(memCacheAllowanceMin, int64(float64(s.Used())*memCacheAllowanceShare))
 }
 
-// activeFile is the guest's active file pages: read more than once lately.
-func (s memSample) activeFile() int64 { return max(s.FileCache-s.InactiveFile, 0) }
-
-// cacheFloor is the file cache the VM never trims below: the allowance, its
-// active file pages, or what refaults have shown it needs, whichever is
-// largest, and never more than half the cap.
-func (st *memState) cacheFloor(s memSample, p memPolicy) int64 {
-	return min(max(s.cacheAllowance(), s.activeFile(), st.floor), max(p.Cap/2, s.cacheAllowance()))
+// sizeKeep is the file cache the target makes room for: the allowance, and
+// no more than the guest caches. The disks' cache is the host's, so the VM
+// is sized for none beyond it.
+func (st *memState) sizeKeep(s memSample) int64 {
+	return min(s.FileCache, s.cacheAllowance())
 }
 
-// floorFor is the floor trims keep of the VM's cache now: the cache floor,
-// or only the allowance while the host is low (hostLow), refaults or not,
-// and once every agent has been idle for a while. A host stalling with its
-// reserve available is short of something a smaller cache won't give it.
-func (st *memState) floorFor(s memSample, p memPolicy, now time.Time) int64 {
-	if st.hostLow || st.idle(now) {
-		return s.cacheAllowance()
-	}
-	return st.cacheFloor(s, p)
-}
-
-// sizeKeep is the file cache the target makes room for: the allowance, or
-// what refaults have shown the guest reads again (floor), never more than
-// half the cap, and no more than the guest caches. Not its active file
-// pages, which trims never take (cacheFloor) but the VM isn't sized for:
-// a page read twice is active from then on, so a VM that had run a day had
-// most of its cache active, and until 2 Dec 2026 a VM with 4.4 GiB in use
-// was held at its 16 GiB cap for cache nobody had shown it needed. A VM
-// shrunk onto cache it does need shows it by refaulting, which raises the
-// floor and the target with it (observeRefaults).
-func (st *memState) sizeKeep(s memSample, p memPolicy, now time.Time) int64 {
-	floor := s.cacheAllowance()
-	if !st.idle(now) {
-		floor = min(max(floor, st.floor), max(p.Cap/2, floor))
-	}
-	return min(s.FileCache, floor)
-}
-
-// observeRefaults follows the guest's refault rate and moves the floor by it:
-// raised, and trims held off, while the guest reads again what it dropped;
-// lowered once that has stopped for memFloorCalm.
-func (st *memState) observeRefaults(s memSample, p memPolicy, now time.Time) {
-	if !s.RefaultsKnown {
+// smoothRate folds a counter's rise from prev at prevAt to cur at now, in
+// units of unit bytes, into rate, in bytes a second.
+func smoothRate(rate *float64, prev, cur uint64, prevAt, now time.Time, unit float64) {
+	if prevAt.IsZero() || cur < prev {
 		return
 	}
-	if !st.refaultsAt.IsZero() && s.Refaults >= st.prevRefaults {
-		if dt := now.Sub(st.refaultsAt).Seconds(); dt > 0 {
-			r := float64((s.Refaults-st.prevRefaults)*pageSize) / dt
-			st.refaultRate = st.refaultRate*(1-memRefaultAlpha) + r*memRefaultAlpha
-		}
-	}
-	st.prevRefaults, st.refaultsAt = s.Refaults, now
-	if st.refaultRate >= memRefaultLow {
-		st.movedAt = now
-	}
-	switch {
-	case st.refaultRate > memRefaultHigh:
-		st.calmSince = time.Time{}
-		if now.Sub(st.floorRaisedAt) < memFloorRaiseEvery {
-			return
-		}
-		st.floorRaisedAt = now
-		want := s.FileCache + int64(st.refaultRate*memRefaultAhead.Seconds())
-		st.floor = min(max(st.floor, want), max(p.Cap/2, s.cacheAllowance()))
-		st.trimBackoff = min(max(st.trimBackoff*2, memTrimBackoff), memTrimBackoffMax)
-		st.noTrimUntil = now.Add(st.trimBackoff)
-	case st.refaultRate < memRefaultLow:
-		if st.calmSince.IsZero() {
-			st.calmSince = now
-		} else if now.Sub(st.calmSince) >= memFloorCalm {
-			st.floor -= st.floor / 8
-			st.trimBackoff = 0
-			st.calmSince = now
-		}
-	default:
-		st.calmSince = time.Time{}
+	if dt := now.Sub(prevAt).Seconds(); dt > 0 {
+		*rate = *rate*(1-memRefaultAlpha) + float64(cur-prev)*unit/dt*memRefaultAlpha
 	}
 }
 
-// settled reports whether the VM has held still for memSettleAfter: not
-// resized, and its guest not reading dropped pages again. Only a guest that
-// reports its refaults can show that, so one that doesn't is never settled.
-func (st *memState) settled(s memSample, now time.Time) bool {
-	return s.RefaultsKnown && !st.movedAt.IsZero() && now.Sub(st.movedAt) >= memSettleAfter
+// observeThrash follows the guest's refaults and Cloud Hypervisor's disk
+// reads, and holds trims off while both are high: the guest reads again what
+// a trim dropped, and the host no longer has it (memTrimBackoff).
+func (st *memState) observeThrash(s memSample, now time.Time) {
+	if s.RefaultsKnown {
+		smoothRate(&st.refaultRate, st.prevRefaults, s.Refaults, st.refaultsAt, now, pageSize)
+		st.prevRefaults, st.refaultsAt = s.Refaults, now
+	}
+	if s.DiskReadKnown {
+		smoothRate(&st.diskReadRate, st.prevDiskRead, s.DiskRead, st.diskReadAt, now, 1)
+		st.prevDiskRead, st.diskReadAt = s.DiskRead, now
+	}
+	if !st.noTrimUntil.IsZero() && now.Sub(st.noTrimUntil) >= memTrimCalm {
+		st.trimBackoff, st.noTrimUntil = 0, time.Time{}
+	}
+	if st.refaultRate <= memRefaultHigh || st.diskReadRate <= memDiskReadHigh || now.Before(st.noTrimUntil) {
+		return
+	}
+	st.trimBackoff = min(max(st.trimBackoff*2, memTrimBackoff), memTrimBackoffMax)
+	st.noTrimUntil = now.Add(st.trimBackoff)
 }
 
 // observe keeps what decide needs from one sample to the next: how fast use
 // is rising, how busy the guest is, and since when no agent has run.
 func (st *memState) observe(s memSample, now time.Time) {
-	if st.movedAt.IsZero() {
-		st.movedAt = now
-	}
 	if !st.prevAt.IsZero() {
 		if dt := now.Sub(st.prevAt).Seconds(); dt > 0 {
 			r := max(float64(s.Used()-st.prevUsed)/dt, 0)
@@ -743,14 +671,14 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 		return memDecision{}
 	}
 	st.observe(*s, now)
-	st.observeRefaults(*s, p, now)
+	st.observeThrash(*s, now)
 	st.observeHost(*s, now)
 	safe := p.safe(now)
 	rate := st.rate
 	if safe {
 		rate = 0
 	}
-	keep := st.sizeKeep(*s, p, now)
+	keep := st.sizeKeep(*s)
 	want := p.target(*s, rate, keep)
 	reason := fmt.Sprintf("uses %s with %d agents running, %d busy", gib(s.Used()), s.Agents, s.busy())
 	if rate*memLookahead.Seconds() > float64(s.headroom()) {
@@ -848,9 +776,6 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 	default:
 		st.lowSince, st.lowMax = time.Time{}, 0
 	}
-	if d.Target != 0 {
-		st.movedAt = now
-	}
 	switch {
 	case critical && (d.Shrink || d.Target == 0 && s.Resident-s.Used() > memReclaimMin) && now.Sub(st.lastReclaim) >= memTrimEvery:
 		// Down to half its reserve: every page of cache goes, so the
@@ -861,8 +786,9 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 		}
 	case d.Shrink:
 		// What's in the blocks it unplugs moves to the rest, which the target
-		// left room in for the floor: only the cache beyond it goes.
-		if n := min(s.InactiveFile, s.FileCache-st.floorFor(*s, p, now), s.Total-d.Target); n >= memTrimMin {
+		// left room in for the allowance: only the cache beyond it goes,
+		// and none while trims are held off, as the guest can migrate it.
+		if n := min(s.InactiveFile, s.FileCache-s.cacheAllowance(), s.Total-d.Target); n >= memTrimMin && (st.hostShort(*s) || !now.Before(st.noTrimUntil)) {
 			d.Trim, d.HostShort, st.lastTrim = n, st.hostShort(*s), now
 		}
 	case d.Target == 0 && s.Resident > 0 && s.Resident-s.Used() > memReclaimMin &&
@@ -870,7 +796,7 @@ func (p memPolicy) decide(st *memState, s *memSample, now time.Time) memDecision
 		d.Reclaim, st.lastReclaim = true, now
 		d.Reason = fmt.Sprintf("quiet, and holding %s of this machine's memory for %s in use", gib(s.Resident), gib(s.Used()))
 	case d.Target == 0 && s.Resident > 0:
-		d.Trim, d.HostShort, d.Reason = st.trim(*s, p, now)
+		d.Trim, d.HostShort, d.Reason = st.trim(*s, now)
 	}
 	if st.shed(now) {
 		d.Shed = true
@@ -920,38 +846,28 @@ func (st *memState) hostShort(s memSample) bool {
 	return s.hostStalling() || st.hostLow
 }
 
-// trim is how much of the guest's inactive file cache to reclaim while it's
-// busy, and why, and whether the host was short: never past the floor
-// (floorFor), never while refaults have held trims off, and never more than
-// memTrimMax at once. With the host short of memory, every memTrimEvery; with
-// the host below its reserve, the shrink to lean gives back what refaults keep
-// trims off. With the host not short, only once the VM has settled (settled),
-// and then at most every memSettledTrimEvery.
-func (st *memState) trim(s memSample, p memPolicy, now time.Time) (int64, bool, string) {
+// trim is how much of the guest's inactive file cache to reclaim, and why,
+// and whether the host was short: never past the allowance, never more than
+// memTrimMax at once, every memTrimEvery, and none while trims have been
+// seen reading the host's disk (observeThrash) unless the host is short.
+func (st *memState) trim(s memSample, now time.Time) (int64, bool, string) {
 	short := st.hostShort(s)
-	every := memTrimEvery
-	if !short {
-		every = memSettledTrimEvery
-		if !st.settled(s, now) {
-			return 0, false, ""
-		}
-	}
-	if now.Before(st.noTrimUntil) {
+	if !short && now.Before(st.noTrimUntil) {
 		return 0, false, ""
 	}
-	floor := st.floorFor(s, p, now)
-	n := min(s.InactiveFile, s.FileCache-floor, memTrimMax)
-	if n < memTrimMin || now.Sub(st.lastTrim) < every || now.Sub(st.lastReclaim) < memTrimEvery {
+	keep := s.cacheAllowance()
+	n := min(s.InactiveFile, s.FileCache-keep, memTrimMax)
+	if n < memTrimMin || now.Sub(st.lastTrim) < memTrimEvery || now.Sub(st.lastReclaim) < memTrimEvery {
 		return 0, false, ""
 	}
 	st.lastTrim = now
-	reason := fmt.Sprintf("the VM has been settled for %s, and caches %s of files, keeping %s", now.Sub(st.movedAt).Round(time.Minute), gib(s.FileCache), gib(floor))
+	reason := fmt.Sprintf("the VM caches %s of files, keeping %s", gib(s.FileCache), gib(keep))
 	switch {
 	case !short:
 	case s.HostPressure > memHostPressure:
-		reason = fmt.Sprintf("this machine stalled on memory %.0f%% of the last 10s, and the VM caches %s of files, keeping %s", s.HostPressure, gib(s.FileCache), gib(floor))
+		reason = fmt.Sprintf("this machine stalled on memory %.0f%% of the last 10s, and the VM caches %s of files, keeping %s", s.HostPressure, gib(s.FileCache), gib(keep))
 	default:
-		reason = fmt.Sprintf("this machine has %s available, and the VM caches %s of files, keeping %s", gib(s.HostAvailable), gib(s.FileCache), gib(floor))
+		reason = fmt.Sprintf("this machine has %s available, and the VM caches %s of files, keeping %s", gib(s.HostAvailable), gib(s.FileCache), gib(keep))
 	}
 	return n, short, reason
 }

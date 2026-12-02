@@ -291,6 +291,15 @@ func (m *chMachine) resident() (vm, all int64) {
 	return vm, footprint(pids)
 }
 
+// diskRead is what Cloud Hypervisor has read from its disks that the host
+// didn't have cached, and whether it could be read.
+func (m *chMachine) diskRead() (uint64, bool) {
+	if !m.running() {
+		return 0, false
+	}
+	return diskReadBytes(m.cloud.pid())
+}
+
 // live is what the running VM can be resized to: every vCPU it booted with
 // room for, its virtio-mem region, and a bigger pool disk.
 func (m *chMachine) live(c Config) api.VMLimits {
