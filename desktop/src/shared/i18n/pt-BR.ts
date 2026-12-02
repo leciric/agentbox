@@ -4766,6 +4766,8 @@ export const ptBR: Messages = {
   'v2.sidebar.stopProjectTitle': 'Parar {project}?',
   'v2.sidebar.stopProjectBody': 'Isto para {count, plural, one {# agente} other {# agentes}}. Eles mantêm o trabalho e podem ser iniciados de novo.',
   'v2.sidebar.stopProjectConfirm': 'Parar agentes',
+  'v2.sidebar.stopProjectFailed': '{count, plural, one {# agente não parou} other {# agentes não pararam}}',
+  'v2.sidebar.stopProjectPartial': 'Alguns agentes não pararam',
   'v2.sidebar.unhide': 'Mostrar de novo',
   'v2.sidebar.hideFailed': 'Não foi possível salvar os projetos ocultos',
   'v2.sidebar.hidden': 'Ocultos',

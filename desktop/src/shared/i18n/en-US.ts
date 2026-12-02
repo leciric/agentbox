@@ -4765,6 +4765,8 @@ export const enUS = {
   'v2.sidebar.stopProjectTitle': 'Stop {project}?',
   'v2.sidebar.stopProjectBody': 'This stops {count, plural, one {# agent} other {# agents}}. They keep their work and can be started again.',
   'v2.sidebar.stopProjectConfirm': 'Stop agents',
+  'v2.sidebar.stopProjectFailed': '{count, plural, one {# agent did not stop} other {# agents did not stop}}',
+  'v2.sidebar.stopProjectPartial': 'Some agents did not stop',
   'v2.sidebar.unhide': 'Unhide',
   'v2.sidebar.hideFailed': 'Couldn’t save the hidden projects',
   'v2.sidebar.hidden': 'Hidden',

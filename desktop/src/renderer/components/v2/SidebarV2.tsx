@@ -263,6 +263,8 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   });
   const [naming, setNaming] = useState<{ id: string; move?: string } | null>(null); // a section being named: its id, or '' for a new one
   const [deleting, setDeleting] = useState<T.Section | null>(null);
+  // Stop project's dialog lives here, above the lists: a row moving from Projects to Idle as its agents stop is remounted, and must not close it.
+  const [stopping, setStopping] = useState<{ project: string; label: string; refs: string[] } | null>(null);
   // Until the agents are in, every project would read idle.
   const loaded = counts.loaded;
   // With nothing above it, the Idle list is the list: open, and not a fold.
@@ -378,6 +380,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         if (pinned.has(p.project.name)) setPins(pinsAfterHide(kept.pins, p.project.name));
         save(hide(layout, p.project.name));
       }}
+      onStop={(refs) => refs.length > 0 && setStopping({ project: p.project.name, label: projectLabel(p.project), refs })}
       onSelect={onSelect}
       onNewAgent={() => onNewAgent(p.project.name)}
       drag={drag}
@@ -728,6 +731,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           }}
         />
       )}
+      {stopping && <StopProjectDialog key={stopping.project} label={stopping.label} refs={stopping.refs} onClose={() => setStopping(null)} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => !open && setDeleting(null)}
@@ -1065,6 +1069,7 @@ function ProjectLead({
   view,
   onPin,
   onHide,
+  onStop,
   onSelect,
   onNewAgent,
   drag,
@@ -1083,6 +1088,8 @@ function ProjectLead({
   view: View;
   onPin: () => void;
   onHide: () => void;
+  // Stop project: its running agents' refs, as the menu was chosen.
+  onStop: (refs: string[]) => void;
   onSelect: (view: View) => void;
   onNewAgent: () => void;
   drag?: Drag;
@@ -1103,7 +1110,6 @@ function ProjectLead({
   const now = useNow(60_000);
   const [iconOpen, setIconOpen] = useState(false);
   const [talk, setTalk] = useState(false);
-  const [stopOpen, setStopOpen] = useState(false);
   const running = runningRefs(useQuery({ queryKey: ['agents'], queryFn: api.agents }).data ?? [], project.name);
   // Talk to another project, picked: the menu, closing, mustn't take the
   // focus back to the row, outside the picker opening under it, which closed
@@ -1298,7 +1304,7 @@ function ProjectLead({
         >
           {[
             ...main.flatMap(item),
-            <ContextMenuItem key="stop" icon={Square} disabled={running.length === 0} onSelect={() => setStopOpen(true)} data-v2-project-action="stop">
+            <ContextMenuItem key="stop" icon={Square} disabled={running.length === 0} onSelect={() => onStop(running)} data-v2-project-action="stop">
               {t('v2.sidebar.stopProject')}
             </ContextMenuItem>,
             <ContextMenuItem key="hide" icon={hidden ? Eye : EyeOff} onSelect={onHide} data-v2-project-action={hidden ? 'unhide' : 'hide'}>
@@ -1335,7 +1341,6 @@ function ProjectLead({
           ]}
         </ContextMenuContent>
       </ContextMenu>
-      <StopProjectDialog open={stopOpen} onOpenChange={setStopOpen} label={name} refs={running} />
       {/* Talk to another project's picker hangs under the row, from a point out
           of the flow: TalkToProject wraps its anchor in an inline-flex span,
           which here, in the row's block, would add a line under the preview. */}
