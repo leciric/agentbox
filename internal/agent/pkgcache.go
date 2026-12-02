@@ -133,7 +133,7 @@ func (m *Manager) applyPackageCache(ctx context.Context, a state.Agent) error {
 	if m.PackageCacheDir != nil {
 		source = m.PackageCacheDir(ctx)
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -143,17 +143,17 @@ func (m *Manager) applyPackageCache(ctx context.Context, a state.Agent) error {
 		return nil
 	}
 	if has && device["source"] != source {
-		if err := m.Incus.RemoveDevice(ctx, a.Instance, packageCacheDevice); err != nil {
+		if err := m.devices().RemoveDevice(ctx, a.Instance, packageCacheDevice); err != nil {
 			return err
 		}
 		has = false
 	}
 	if source != "" && !has {
-		if err := m.Incus.AddDevice(ctx, a.Instance, packageCacheDevice, "disk",
+		if err := m.devices().AddDevice(ctx, a.Instance, packageCacheDevice, "disk",
 			"source="+source, "path="+PackageCachePath); err != nil {
 			return err
 		}
 	}
-	_, err = m.Incus.Exec(ctx, a.Instance, "sh", "-c", m.packageCacheSetup())
+	_, err = m.Runtime.Exec(ctx, a.Instance, "sh", "-c", m.packageCacheSetup())
 	return err
 }

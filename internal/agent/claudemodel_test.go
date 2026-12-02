@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/credentials"
 	"agentbox/internal/image"
 	"agentbox/internal/incus"
@@ -181,11 +182,11 @@ func TestPrepareLeadChatModelMergesInPlace(t *testing.T) {
 // fakeIncus stands in for the incus binary with a shell script, the same
 // stand-in agent_test.go uses — duplicated here because a package's own test
 // files (agent) and its external ones (agent_test) don't share identifiers.
-func fakeIncus(t *testing.T, script string) incus.Client {
+func fakeIncus(t *testing.T, script string) agentrt.Incus {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "incus")
 	testutil.WriteExecutable(t, path, []byte("#!/bin/sh\n"+script))
-	return incus.Client{Bin: path}
+	return agentrt.Incus{Client: incus.Client{Bin: path}}
 }
 
 // TestPrepareChatModelOnlyClaudeCodeHasAModel: a chosen model is Claude
@@ -196,10 +197,10 @@ func TestPrepareChatModelOnlyClaudeCodeHasAModel(t *testing.T) {
 	t.Parallel()
 	for _, ai := range []string{"codex", "opencode"} {
 		m := &Manager{
-			Store: openTestStore(t),
-			Paths: paths.Paths{Data: t.TempDir()},
-			Incus: fakeIncus(t, "exit 0"),
-			User:  image.User{Name: "dev", UID: 1000, GID: 1000},
+			Store:   openTestStore(t),
+			Paths:   paths.Paths{Data: t.TempDir()},
+			Runtime: fakeIncus(t, "exit 0"),
+			User:    image.User{Name: "dev", UID: 1000, GID: 1000},
 		}
 		a := state.Agent{Project: "hello-stack", Name: "agent-01", AI: ai, Instance: "ab-hello-stack-agent-01", Worktree: "/worktree"}
 		if err := m.PrepareChatModel(t.Context(), a, "claude-fable-5-2", 200_000); err != nil {
@@ -232,10 +233,10 @@ fi
 exit 0
 `
 	m := &Manager{
-		Store: openTestStore(t),
-		Paths: paths.Paths{Data: t.TempDir()},
-		Incus: fakeIncus(t, script),
-		User:  image.User{Name: "dev", UID: 1000, GID: 1000},
+		Store:   openTestStore(t),
+		Paths:   paths.Paths{Data: t.TempDir()},
+		Runtime: fakeIncus(t, script),
+		User:    image.User{Name: "dev", UID: 1000, GID: 1000},
 	}
 
 	a := state.Agent{Project: "hello-stack", Name: "agent-01", AI: "codex", Instance: "ab-hello-stack-agent-01", Worktree: "/worktree"}
@@ -285,11 +286,11 @@ fi
 exit 0
 `
 	m := &Manager{
-		Store: openTestStore(t),
-		Creds: credentials.Store{Dir: t.TempDir()},
-		Paths: paths.Paths{Data: t.TempDir()},
-		Incus: fakeIncus(t, script),
-		User:  image.User{Name: "dev", UID: 1000, GID: 1000},
+		Store:   openTestStore(t),
+		Creds:   credentials.Store{Dir: t.TempDir()},
+		Paths:   paths.Paths{Data: t.TempDir()},
+		Runtime: fakeIncus(t, script),
+		User:    image.User{Name: "dev", UID: 1000, GID: 1000},
 	}
 	a := state.Agent{Project: "hello-stack", Name: "agent-01", AI: "opencode", Instance: "ab-hello-stack-agent-01", Worktree: "/worktree", Autonomous: true}
 	config := func(version string) map[string]any {

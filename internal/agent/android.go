@@ -186,7 +186,7 @@ func (m *Manager) StopAndroid(ctx context.Context, a state.Agent) error {
 	if started, err := m.androidStarted(ctx, a); err != nil || !started {
 		return err
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, androidScriptPath, androidScript, 0, 0, 0o755); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, androidScriptPath, androidScript, 0, 0, 0o755); err != nil {
 		return err
 	}
 	_, err := m.androidRun(ctx, a, "stop")
@@ -202,13 +202,13 @@ func (m *Manager) prepareAndroid(ctx context.Context, a state.Agent, sdk android
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
 	if _, ok := devices[kvmDevice]; !ok {
 		// 0666, because a device added while the agent runs doesn't get the kvm group.
-		if err := m.Incus.AddDevice(ctx, a.Instance, kvmDevice,
+		if err := m.devices().AddDevice(ctx, a.Instance, kvmDevice,
 			"unix-char",
 			"source=/dev/kvm",
 			"path=/dev/kvm",
@@ -218,11 +218,11 @@ func (m *Manager) prepareAndroid(ctx context.Context, a state.Agent, sdk android
 	}
 	if device, ok := devices[androidSDKDevice]; !ok || device["source"] != sdk.Path {
 		if ok {
-			if err := m.Incus.RemoveDevice(ctx, a.Instance, androidSDKDevice); err != nil {
+			if err := m.devices().RemoveDevice(ctx, a.Instance, androidSDKDevice); err != nil {
 				return err
 			}
 		}
-		if err := m.Incus.AddDevice(ctx, a.Instance, androidSDKDevice,
+		if err := m.devices().AddDevice(ctx, a.Instance, androidSDKDevice,
 			"disk",
 			"source="+sdk.Path,
 			"path="+sharedSDKPath,
@@ -231,7 +231,7 @@ func (m *Manager) prepareAndroid(ctx context.Context, a state.Agent, sdk android
 		}
 	}
 	if _, ok := devices[legacyAndroidViewDevice]; ok {
-		if err := m.Incus.RemoveDevice(ctx, a.Instance, legacyAndroidViewDevice); err != nil {
+		if err := m.devices().RemoveDevice(ctx, a.Instance, legacyAndroidViewDevice); err != nil {
 			return err
 		}
 	}
@@ -240,16 +240,16 @@ func (m *Manager) prepareAndroid(ctx context.Context, a state.Agent, sdk android
 			return err
 		}
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, androidProfilePath, []byte(androidProfile), 0, 0, 0o644); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, androidProfilePath, []byte(androidProfile), 0, 0, 0o644); err != nil {
 		return err
 	}
-	return m.Incus.WriteFile(ctx, a.Instance, androidScriptPath, androidScript, 0, 0, 0o755)
+	return m.Runtime.WriteFile(ctx, a.Instance, androidScriptPath, androidScript, 0, 0, 0o755)
 }
 
 // androidStarted reports whether the agent's emulator was ever started, which
 // gives it the stream's proxy device (or, before the stream, the view's).
 func (m *Manager) androidStarted(ctx context.Context, a state.Agent) (bool, error) {
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return false, err
 	}
@@ -281,7 +281,7 @@ func (m *Manager) AndroidStatus(ctx context.Context, a state.Agent) (AndroidStat
 	if m.BrowserSocket == nil {
 		return status, nil
 	}
-	if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+	if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 		return status, err
 	}
 	if started, err := m.androidStarted(ctx, a); err != nil || !started {
@@ -368,7 +368,7 @@ func (m *Manager) androidScreenshot(ctx context.Context, a state.Agent, file, id
 	if _, err := m.androidRun(ctx, a, "screenshot "+tmp); err != nil {
 		return fmt.Errorf("taking the screenshot: %w", err)
 	}
-	defer func() { _, _ = m.Incus.Exec(context.WithoutCancel(ctx), a.Instance, "rm", "-f", tmp) }()
-	err := m.Incus.PullFile(ctx, a.Instance, tmp, file)
+	defer func() { _, _ = m.Runtime.Exec(context.WithoutCancel(ctx), a.Instance, "rm", "-f", tmp) }()
+	err := m.Runtime.PullFile(ctx, a.Instance, tmp, file)
 	return err
 }

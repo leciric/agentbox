@@ -183,6 +183,9 @@ type Project struct {
 	// pull request and media, and what it finds goes back to the agent once
 	// (AgentReview). On by default.
 	ReviewFinishes bool `json:"reviewFinishes"`
+	// Placement is where the project's new agents run: "pool:<name>" for a
+	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	Placement string `json:"placement,omitempty"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool      `json:"prWatching"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -457,6 +460,10 @@ type UpdateProjectRequest struct {
 	// ReviewFinishes turns on or off reviewing an agent's work before the
 	// project's chat hears it finished.
 	ReviewFinishes *bool `json:"reviewFinishes,omitempty"`
+	// Placement sets where the project's new agents run: "local" or "" for
+	// this machine, or "pool:<name>". A pool needs the project's origin to be
+	// on GitHub, and the pool to be connected.
+	Placement *string `json:"placement,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -1096,6 +1103,9 @@ type Agent struct {
 	BaseCommit string `json:"baseCommit"`
 	Worktree   string `json:"worktree"`
 	Source     string `json:"source"`
+	// Placement is where the agent's machine runs: absent for this machine, or
+	// "pool:<name>".
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount is the Claude Code account whose token the agent holds.
 	ClaudeAccount string `json:"claudeAccount"`
 	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
@@ -1282,6 +1292,9 @@ type CreateAgentRequest struct {
 	// StartAt, when set, is the commit or ref the agent's branch starts at
 	// instead of From's tip; From stays the branch it is based on.
 	StartAt string `json:"startAt,omitempty"`
+	// Placement is where the machine runs: "local", "pool:<name>", or empty
+	// for the project's.
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount overrides the project's Claude Code account for this agent.
 	ClaudeAccount string `json:"claudeAccount,omitempty"`
 	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
@@ -4551,6 +4564,20 @@ type MCPPairingSecret struct {
 	Code          string     `json:"code,omitempty"`
 	CodeExpiresAt time.Time  `json:"codeExpiresAt,omitzero,omitempty"`
 	Token         string     `json:"token,omitempty"`
+}
+
+// Pool is a pool of machines, on a Kubernetes cluster reached through a hub,
+// that agents can run on (GET /v1/pools). It never carries the pool's token.
+type Pool struct {
+	Name string `json:"name"`
+	Hub  string `json:"hub"`
+}
+
+// PoolConnectRequest is PUT /v1/pools/{name}: connects (or reconnects) a pool
+// with the pool token its admin gave out (abx_k_…).
+type PoolConnectRequest struct {
+	Hub   string `json:"hub"`
+	Token string `json:"token"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.

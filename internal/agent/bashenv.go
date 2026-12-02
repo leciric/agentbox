@@ -19,7 +19,7 @@ func (m *Manager) bashEnv() string {
 }
 
 func (m *Manager) writeBashEnv(ctx context.Context, a state.Agent) error {
-	return m.Incus.WriteFile(ctx, a.Instance, m.BashEnvPath(), []byte(m.bashEnv()), m.User.UID, m.User.GID, 0o644)
+	return m.Runtime.WriteFile(ctx, a.Instance, m.BashEnvPath(), []byte(m.bashEnv()), m.User.UID, m.User.GID, 0o644)
 }
 
 // withBashEnv points BASH_ENV in Claude Code's settings.json at bash_env.

@@ -30,7 +30,7 @@ func TestTheChatRunsTheVersionAgentsWereMovedTo(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	calls := filepath.Join(t.TempDir(), "calls")
-	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t), Incus: fakeIncus(t, `echo "$*" >>`+calls+`
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t), Runtime: fakeIncus(t, `echo "$*" >>`+calls+`
 case "$*" in
   list*) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
   *"mise where 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'"*|*"mise where 'claude@99.1.0'"*) exit 1 ;;

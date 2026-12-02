@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/image"
-	"agentbox/internal/incus"
 	"agentbox/internal/state"
 )
 
@@ -35,19 +35,19 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 	if !repo.HasWorktree(a.Worktree) {
 		return state.Agent{}, fmt.Errorf("%s was stopped before its worktree was made, so there is nothing to finish: destroy it and create it again", a.Ref())
 	}
-	switch _, err := m.Incus.Instance(ctx, a.Instance); {
+	switch _, err := m.Runtime.Instance(ctx, a.Instance); {
 	case err == nil:
 		m.logf("Removing %s, which the interrupted create left half made", a.Instance)
-		if err := m.Incus.Delete(ctx, a.Instance); err != nil {
+		if err := m.Runtime.Delete(ctx, a.Instance); err != nil {
 			return state.Agent{}, err
 		}
-	case !errors.Is(err, incus.ErrNotFound):
+	case !errors.Is(err, agentrt.ErrNotFound):
 		return state.Agent{}, err
 	}
 	source := a.Source
 	if source == "" || source == image.SnapshotRef() {
 		source = image.SnapshotRef()
-		ready, err := image.Ready(ctx, m.Incus)
+		ready, err := m.baseReady(ctx)
 		if err != nil {
 			return state.Agent{}, err
 		}
@@ -76,7 +76,7 @@ func (m *Manager) FinishCreate(ctx context.Context, a state.Agent, task string) 
 		if _, err := m.takeSnapshot(ctx, a, initialSnapshot, false); err != nil {
 			return fail("snapshot", err)
 		}
-	} else if err := m.Incus.CreateSnapshot(ctx, a.Instance, initialSnapshot); err != nil {
+	} else if err := m.snapshots().CreateSnapshot(ctx, a.Instance, initialSnapshot); err != nil {
 		return fail("snapshot", err)
 	}
 	if err := m.Store.SetAgentStatus(ctx, a.Project, a.Name, state.AgentReady); err != nil {

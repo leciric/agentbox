@@ -26,6 +26,7 @@ import (
 	"agentbox/internal/image"
 	"agentbox/internal/iossim"
 	"agentbox/internal/notes"
+	"agentbox/internal/pool"
 	"agentbox/internal/state"
 )
 
@@ -67,7 +68,7 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
-		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, CreatedAt: p.CreatedAt}
+		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, Placement: p.Placement, CreatedAt: p.CreatedAt}
 	// One primary-key lookup: listProjects runs this for every project.
 	if v, err := s.store.ProjectIconVersion(ctx, p.Name); err == nil {
 		info.IconVersion = v
@@ -664,6 +665,16 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		// The lead's brief says what "Reviewed: …" in a finish means.
 		rewriteBrief()
 	}
+	if req.Placement != nil {
+		placement, err := s.checkPlacement(p, *req.Placement)
+		if err != nil {
+			return err
+		}
+		if err := s.store.SetProjectPlacement(r.Context(), p.Name, placement); err != nil {
+			return err
+		}
+		p.Placement = placement
+	}
 	return writeJSON(w, http.StatusOK, s.projectInfo(r.Context(), p))
 }
 
@@ -1095,6 +1106,7 @@ func toAPIAgent(st agent.Status) api.Agent {
 		BaseCommit: a.BaseCommit,
 		Worktree:   a.Worktree,
 		Source:     a.Source,
+		Placement:  a.Placement,
 
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
@@ -1298,6 +1310,19 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			req.From = a.Branch
 		}
 	}
+	// Where the machine runs: the project's, unless the request says.
+	if req.Placement == "" {
+		req.Placement = p.Placement
+	}
+	if req.Placement != "" {
+		placement, err := s.checkPlacement(p, req.Placement)
+		if err != nil {
+			return fail(err)
+		}
+		// "local" stays said, so that a creator reading "" as the project's
+		// placement doesn't send a local agent to the pool.
+		req.Placement = cmp.Or(placement, pool.Local)
+	}
 	if req.AI == "" {
 		req = s.defaultTool(ctx, p, req)
 	}
@@ -1463,6 +1488,7 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			ContextWindow: req.ContextWindow,
 			From:          req.From,
 			StartAt:       req.StartAt,
+			Placement:     req.Placement,
 
 			ClaudeAccount:    req.ClaudeAccount,
 			CodexAccount:     req.CodexAccount,

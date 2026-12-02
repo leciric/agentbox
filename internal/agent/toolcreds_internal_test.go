@@ -71,7 +71,7 @@ func TestAToolOnAnAccountStartsWithoutItsCredentialVariables(t *testing.T) {
 // after it that could source them back.
 func TestTheChatStartsWithoutTheCredentialVariables(t *testing.T) {
 	t.Parallel()
-	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Incus: fakeIncus(t, `case "$1" in
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Runtime: fakeIncus(t, `case "$1" in
   list) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
 esac`), Store: openInternalStore(t)}
 	m.User.Name = "dev"
@@ -203,7 +203,7 @@ func TestCredentialScriptReadsARealProcess(t *testing.T) {
 func TestToolCredentialNamesTheAccount(t *testing.T) {
 	t.Parallel()
 	sum := sha256Hex("sk-ant-oat01-work")
-	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Incus: fakeIncus(t, `case "$1" in
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Runtime: fakeIncus(t, `case "$1" in
   list) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
   exec) printf 'P 10 1 node\001/x/.bin/claude-agent-acp\nP 11 10 /x/claude\001--verbose\nE CLAUDE_CODE_OAUTH_TOKEN `+sum+`\nP 12 11 bash\001-c\001claude -p hi\nP 13 12 /x/claude\001-p\nE ANTHROPIC_API_KEY abc\n' ;;
 esac`)}
@@ -251,7 +251,7 @@ func TestToolCredentialNamesCodexAndOpenCodeAccounts(t *testing.T) {
 		if tc.agent.AI == "opencode" {
 			argv = `/x/opencode\001acp`
 		}
-		m := &Manager{Creds: creds, Incus: fakeIncus(t, `case "$1" in
+		m := &Manager{Creds: creds, Runtime: fakeIncus(t, `case "$1" in
   list) echo '[{"name":"i","status":"Running"}]' ;;
   exec) printf 'P 10 1 `+argv+`\nF `+sha256Hex(tc.file)+`\n' ;;
 esac`)}
@@ -292,7 +292,7 @@ func TestIsTool(t *testing.T) {
 // other tools say nothing.
 func TestClaudeChatsReportTheAgentboxEntrypoint(t *testing.T) {
 	t.Parallel()
-	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Incus: fakeIncus(t, `case "$1" in
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Runtime: fakeIncus(t, `case "$1" in
   list) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
 esac`), Store: openInternalStore(t)}
 	m.User.Name = "dev"
@@ -327,7 +327,7 @@ esac`), Store: openInternalStore(t)}
 // killed only the parent and left the session running behind it.
 func TestGeminiChatsDontRelaunchThemselves(t *testing.T) {
 	t.Parallel()
-	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Incus: fakeIncus(t, `case "$1" in
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Runtime: fakeIncus(t, `case "$1" in
   list) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
 esac`), Store: openInternalStore(t)}
 	m.User.Name = "dev"
@@ -437,7 +437,7 @@ func TestSyncOpenCodeImportReplacesARotatedKey(t *testing.T) {
 // reach npm's registry is told that, not handed npm's log.
 func TestOpenCode2InstallSaysWhenThereIsNoNetwork(t *testing.T) {
 	t.Parallel()
-	m := &Manager{Incus: fakeIncus(t, `
+	m := &Manager{Runtime: fakeIncus(t, `
 case "$*" in
   *"command -v"*) exit 1 ;;
   *"npm install"*) printf 'npm error code ENOTFOUND\nnpm error network request failed\n'; exit 1 ;;
@@ -474,7 +474,7 @@ func TestNpmNetworkError(t *testing.T) {
 func TestOpenCode2InstallChecksThePinAndTakesALock(t *testing.T) {
 	t.Parallel()
 	log := filepath.Join(t.TempDir(), "calls")
-	m := &Manager{Incus: fakeIncus(t, `printf '%s\n' "$*" >> `+shellQuote(log)+`
+	m := &Manager{Runtime: fakeIncus(t, `printf '%s\n' "$*" >> `+shellQuote(log)+`
 case "$*" in *"command -v"*) exit 1 ;; esac
 exit 0
 `), User: image.User{Name: "dev", UID: 1000, GID: 1000}}
