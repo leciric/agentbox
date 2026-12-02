@@ -719,8 +719,8 @@ if (chat === 'imagewait') {
 // machine in the cluster, agent-112 running in its pod. The other projects
 // have no origin on GitHub, so their pools are greyed with the reason.
 const poolFixtures: T.Pool[] = [
-  { name: 'team', hub: 'https://hub.acme.dev' },
-  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com' },
+  { name: 'team', hub: 'https://hub.acme.dev', projects: fixtures.projects.map((p) => p.name) },
+  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
 ];
 if (pool) {
   const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
