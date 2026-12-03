@@ -26,11 +26,14 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileDiff, Gauge, GitPullRequest, Images, LoaderCircle, MessagesSquare, Wifi, WifiOff } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import { openAgentEvent } from '../components/chat/AgentPermissionCard';
 import { ChatTab } from '../components/chat/ChatTab';
+import { AgentReviewCard, ReviewV2 } from '../components/v2/ReviewV2';
+import { phoneDecides, PhoneReviewContext, type PhoneReview } from '../lib/phoneReview';
+import { PhonePullFiles } from './PhonePullFiles';
 import { Elapsed } from '../components/chat/Timeline';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { homeAgentFrom } from '../components/HomeChatPanel';
@@ -184,10 +187,18 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
   // Controlling an agent (PhoneAgentActions) takes the chat scope, as
   // starting one does.
   const control = (phone.scopes ?? []).includes('chat');
+  // The review: the lead chat's evidence cards and a finished agent's card
+  // open the desktop's carousel, limited to what a phone may reach and decide
+  // (lib/phoneReview.ts).
+  const { verdicts, merge: merges } = phoneDecides(phone.scopes);
+  const review = useMemo<PhoneReview>(() => ({ verdicts, merge: merges, files: (project, pr) => <PhonePullFiles project={project} pr={pr} /> }), [verdicts, merges]);
+  const reviewRoute = route.kind === 'agent' ? route.ref : undefined;
   return (
     // The page runs under the notch and the home bar (web.html's
     // viewport-fit=cover), and keeps clear of them itself.
     <PhoneMode.Provider value>
+    <PhoneReviewContext.Provider value={review}>
+    <ReviewV2 onOpenChat={(item) => item.ref !== reviewRoute && nav.open({ kind: 'agent', ref: item.ref })}>
     <div className="flex h-dvh flex-col pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]" data-phone-app>
       <ConnectionBar />
       {route.kind === 'list' ? (
@@ -235,6 +246,8 @@ export function PhoneApp({ phone }: { phone: T.LANPhone }) {
         }}
       />
     </div>
+    </ReviewV2>
+    </PhoneReviewContext.Provider>
     </PhoneMode.Provider>
   );
 }
@@ -791,7 +804,9 @@ function AgentChatScreen({ agentRef, merge, control, header, onOpen }: { agentRe
       />
       <div className="flex min-h-0 flex-1 flex-col">
         {agent ? (
-          <ChatTab agent={agent} starting={start.isPending} onStart={() => start.mutate()} />
+          // A finished agent's card over its composer, as on the desktop
+          // (App.tsx): what it made, its pull request, and Review.
+          <ChatTab agent={agent} starting={start.isPending} onStart={() => start.mutate()} aboveComposer={(wake) => <AgentReviewCard agent={agent} wake={wake} />} />
         ) : (
           <Missing loading={agents.isPending} message={t('web.phone.missingAgent', { name: agentRef })} />
         )}

@@ -82,17 +82,25 @@ export function useAgentPr(agent: Pick<T.Agent, 'ref' | 'project'>, review = tru
 }
 
 // ReviewV2 gives what's under it a way to open the carousel on any agent,
-// and the Work page through onSelect.
-export function ReviewV2({ children, onSelect }: { children: ReactNode; onSelect: (view: View) => void }) {
+// and the Work page through onSelect. The phone (web/PhoneApp.tsx) has no
+// Work page: it passes no onSelect, and onOpenChat, the carousel's way to
+// the agent's chat.
+export function ReviewV2({ children, onSelect, onOpenChat }: { children: ReactNode; onSelect?: (view: View) => void; onOpenChat?: (item: T.ReviewItem) => void }) {
   const [session, setSession] = useState<ReviewSession | null>(null);
   const pages = useReviewPages(false, session !== null);
   const openReview: OpenReview = (opts) => setSession(startWalk([], opts));
-  const openWork: OpenWork = (opts = {}) => onSelect({ kind: 'work', ...opts });
+  const openWork: OpenWork | null = onSelect ? (opts = {}) => onSelect({ kind: 'work', ...opts }) : null;
+  const openChat =
+    onOpenChat &&
+    ((item: T.ReviewItem) => {
+      setSession(null);
+      onOpenChat(item);
+    });
   return (
     <OpenWorkContext.Provider value={openWork}>
       <OpenReviewContext.Provider value={openReview}>
         {children}
-        <ReviewDialog session={session} pages={pages} onSession={setSession} />
+        <ReviewDialog session={session} pages={pages} onSession={setSession} onOpenChat={openChat} />
       </OpenReviewContext.Provider>
     </OpenWorkContext.Provider>
   );

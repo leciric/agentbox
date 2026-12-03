@@ -595,6 +595,7 @@ export const ptBR: Messages = {
   'review.lookOnly.reviewed': 'Já revisado: nada espera um veredito.',
   'review.lookOnly.done': 'O pull request dele teve merge ou foi fechado: nada espera revisão.',
   'review.lookOnly.working': 'Ainda trabalhando: os vereditos vêm quando ele terminar.',
+  'review.phoneLookOnly': 'Este celular só pode olhar. Para revisar ou fazer merge por ele, permita em Celular, nas configurações do AgentBox no computador.',
   'review.mergeArmed': 'Pressione M de novo para fazer merge do #{number}',
   'review.agentPosition': 'Agente {n} de {count}',
   'review.back': 'Voltar',

@@ -14,6 +14,13 @@
 //   ?phone=usage            usage: the VM's memory and CPU, the accounts' limits and tokens
 //   ?phone=diff             #482's files, its first file's diff open: a line too
 //                           wide for the phone scrolls inside the diff
+//   ?phone=evidence         the project's chat ending on agent-15's and
+//                           agent-17's finished work: the evidence cards,
+//                           which open the review (dev/review.tsx's agents)
+//   ?phone=review           agent-15's chat, finished: the review card over
+//                           its composer, which opens the review
+//   &scopes=read,answer     the phone's scopes (all four by default): without
+//                           answer and merge the review can only look
 //   ?phone=frame            the list in a 390×844 frame in the middle of the
 //                           page, for watching it on a wide screen
 //   &controls=1             a button to drop the connection and get it back
@@ -34,6 +41,7 @@ import { connectEvents } from '../lib/events';
 import { PhoneApp } from '../web/PhoneApp';
 import { seen } from '../web/seen';
 import { buildFixtures, claudeLimits, PROJECT, projectTokenReport, richChat, seedMeterUsage } from './fixtures';
+import { seedReview } from './review';
 
 const OTHER = 'reminders-app';
 const at = (ago: number) => new Date(Date.now() - ago).toISOString();
@@ -184,6 +192,15 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     agentOf('agent-07', OTHER, { title: 'Flaky upload test', outcome: 'failed', outcomeNote: 'websocket: close 1006 (abnormal closure)' }),
     agentOf('agent-02', OTHER, { title: 'Dark mode for the calendar', state: 'stopped', chat: 'off' }),
   ];
+  // ?phone=evidence and =review: dev/review.tsx's finished agents, their
+  // media and pull requests.
+  const reviewing = mode === 'evidence' || mode === 'review';
+  if (reviewing) {
+    agents.push(
+      agentOf('agent-15', PROJECT, { title: 'Settings tabs no longer clip at 1024px', outcome: 'done', chat: 'ready' }),
+      agentOf('agent-17', PROJECT, { title: 'Markdown previews in the sidebar', outcome: 'done', chat: 'ready' }),
+    );
+  }
   const lead = (project: string, chat: string): T.ProjectChat => ({ project, ref: `${project}/lead`, started: true, chat, baseRef: 'main' });
   const leads: Record<string, T.ProjectChat> = { [PROJECT]: lead(PROJECT, 'running'), [OTHER]: lead(OTHER, 'ready'), _home: lead('_home', 'ready') };
 
@@ -216,9 +233,31 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     { kind: 'read', title: 'Read router.go', paths: ['/w/internal/api/router.go'] },
   ]));
 
+  if (reviewing) {
+    const finished = (id: string, agent: string, ago: number): T.ChatItem => ({ id, turn: 'lf', kind: 'notice', hidden: true, finished: [`${PROJECT}/${agent}`], text: `${agent} finished.`, createdAt: at(ago), updatedAt: at(ago) });
+    const thread = threads.get(`${PROJECT}/lead`)!;
+    threads.set(`${PROJECT}/lead`, {
+      ...thread,
+      session: session(),
+      items: [
+        ...thread.items.filter((it) => it.kind !== 'tool'),
+        finished('lf17', 'agent-17', 480_000),
+        { id: 'lf17a', turn: 'lf', kind: 'assistant', text: 'agent-17 finished the markdown previews. It hasn’t opened a PR yet: its diff is on the review’s Changes tab.', createdAt: at(475_000), updatedAt: at(475_000) },
+        finished('lf15', 'agent-15', 120_000),
+        { id: 'lf15a', turn: 'lf', kind: 'assistant', text: 'agent-15 fixed Settings’ clipped tabs. PR #371 is green, and its recording walks all four sizes.', createdAt: at(115_000), updatedAt: at(115_000) },
+      ] as T.ChatItem[],
+    });
+    leads[PROJECT] = lead(PROJECT, 'ready');
+    put(`${PROJECT}/agent-15`, settled('u15', 'Fix the Settings tabs that clip at 1024px.', 'Fixed: the tabs wrap instead of clipping, checked at four sizes. PR #371 is green.', 412_000, 120_000, [
+      { kind: 'edit', title: 'SettingsTabs.tsx', paths: ['/w/desktop/src/renderer/components/SettingsTabs.tsx'] },
+    ]));
+  }
+
   // What this phone read: agent-04's answer came after, so it is new.
   localStorage.removeItem('agentbox.phone.seen');
   seen.read(`${PROJECT}/agent-04`, at(600_000));
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
 
   // The bridge: the daemon's answers, its events and the connection.
   const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
@@ -250,7 +289,18 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     // memory and CPU are seedMeterUsage's, answered by the dev bridge).
     if (method === 'GET' && route === '/v1/tokens') return answer(projectTokenReport());
     if (method === 'GET' && route === '/v1/limits') return answer(path.includes('tool=codex') ? [] : claudeLimits(true));
-    const pullsOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)\/pulls$/.exec(route) : null;
+    // The review's agents' media, as dev/review.tsx seeded it, and their
+    // pull requests (its bridge, below).
+    const mediaOf = reviewing && method === 'GET' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/media$/.exec(route) : null;
+    if (mediaOf) return answer(queryClient.getQueryData(['media', `${decodeURIComponent(mediaOf[1])}/${decodeURIComponent(mediaOf[2])}`]) ?? []);
+    if (reviewing && method === 'GET' && route === `/v1/projects/${PROJECT}/media/counts`) {
+      const agent = new URLSearchParams(path.split('?')[1]).get('agent') ?? '';
+      const items = queryClient.getQueryData<T.MediaItem[]>(['media', `${PROJECT}/${agent}`]) ?? [];
+      const kinds: Record<string, number> = {};
+      for (const m of items) kinds[m.kind] = (kinds[m.kind] ?? 0) + 1;
+      return answer({ total: items.length, bytes: 0, kinds, favorites: 0, unseen: 0, agents: [], projects: [], matching: items.length, matchingBytes: 0 } satisfies T.MediaCounts);
+    }
+    const pullsOf = method === 'GET' && !(reviewing && route === `/v1/projects/${PROJECT}/pulls`) ? /^\/v1\/projects\/([^/]+)\/pulls$/.exec(route) : null;
     if (pullsOf) return answer(pulls(decodeURIComponent(pullsOf[1])));
     if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pulls\/[0-9]+\/files$/.test(route)) return answer(pullFiles);
     if (method === 'GET' && /^\/v1\/projects\/[^/]+\/pulls\/[0-9]+\/diff$/.test(route)) {
@@ -387,7 +437,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   fakeSpeech(new URLSearchParams(location.search).get('speech'));
   if (mode === 'chat') location.hash = `#/a/${PROJECT}/agent-12`;
   else if (mode === 'agent09') location.hash = `#/a/${PROJECT}/agent-09`;
-  else if (mode === 'lead') location.hash = `#/p/${PROJECT}`;
+  else if (mode === 'lead' || mode === 'evidence') location.hash = `#/p/${PROJECT}`;
+  else if (mode === 'review') location.hash = `#/a/${PROJECT}/agent-15`;
   else if (mode === 'pulls') location.hash = `#/pr/${PROJECT}`;
   else if (mode === 'usage') location.hash = '#/u';
   else if (mode === 'diff') {
@@ -402,10 +453,14 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   }
   else if (!location.hash.startsWith('#/')) location.hash = '#/';
 
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } } });
   connectEvents(queryClient);
   seedMeterUsage(queryClient);
-  const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: ['read', 'chat', 'answer', 'merge'] };
+  if (reviewing) {
+    seedReview(queryClient);
+    // Its pages' lead chat (dev/pages.ts) isn't this one's.
+    queryClient.removeQueries({ queryKey: ['chat', `${PROJECT}/lead`] });
+  }
+  const phone: T.LANPhone = { id: 'p1', name: 'Pixel 9', paired: at(86_400_000), scopes: params.get('scopes')?.split(',') ?? ['read', 'chat', 'answer', 'merge'] };
   createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <TooltipProvider delayDuration={250}>

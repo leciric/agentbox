@@ -594,6 +594,7 @@ export const enUS = {
   'review.lookOnly.reviewed': 'Already reviewed: nothing waits for a verdict.',
   'review.lookOnly.done': 'Its pull request was merged or closed: nothing waits for review.',
   'review.lookOnly.working': 'Still at work: the verdicts come when it finishes.',
+  'review.phoneLookOnly': "This phone can only look. To review or merge from it, allow it under Phone in AgentBox's settings on your computer.",
   'review.mergeArmed': 'Press M again to merge #{number}',
   'review.agentPosition': 'Agent {n} of {count}',
   'review.back': 'Back',
