@@ -147,6 +147,10 @@
 //   ?enforce=1              with ?settings=project:<name>: "Enforce this model" on, so the
 //                           project's model picker warns that Settings' model wins
 //   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
+//   ?share=many             with ?settings=phone: Share with several paired
+//                           AgentBoxes, thirty-odd projects and two sharing
+//                           theirs (dev/share.ts); a pairing link is taken
+//                           eight seconds after it is made
 //   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub;
@@ -397,6 +401,7 @@ import { api } from '../lib/api';
 import { Markdown } from '../components/chat/Markdown';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
+import { shareFixture } from './share';
 import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
@@ -1699,7 +1704,10 @@ function settingsBridge(): void {
   // The lists Skills, Connectors, Memory and a project's accounts and
   // credentials read, empty.
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
+  const share = params.get('share') === 'many' ? shareFixture(inner) : null;
   bridge.request = async (method, path, body) => {
+    const shared = share && (await share(method, path, body));
+    if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
