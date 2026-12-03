@@ -221,10 +221,24 @@ runner:
   # The CPU request is small because an agent mostly waits on its model and
   # bursts into idle CPU: a 1-CPU request fit only ~4 agents on a 4-vCPU
   # node (Azure E4) that has memory for many more. Memory is what packs them.
+  #
+  # ephemeral-storage is the exception, and has a limit: it is the node's OS
+  # disk (the workspace, the container's writable layer, logs, and with
+  # runner.docker the images). Without a request the scheduler packs runners
+  # onto one node until it hits DiskPressure, and the kubelet evicts pods it
+  # doesn't charge ("request is 0"), whichever are using the most. With one, the
+  # scheduler spreads runners by disk, and a runner over its LIMIT is evicted
+  # alone. The numbers assume a 96 GiB OS disk (AKS default for a spot pool),
+  # of which ~80 GiB is allocatable: 10Gi each fits 8 runners, where a runner
+  # that bursts to its 30Gi limit takes the room of 3. Scale them with the disk:
+  # allocatable / request = runners per node.
   resources:
     requests:
       cpu: 100m
       memory: 2Gi
+      ephemeral-storage: 10Gi
+    limits:
+      ephemeral-storage: 30Gi
 
   # The longest a runner pod lives, whatever the agent is doing: it is sent
   # SIGTERM, pushes its work and goes. A forgotten agent costs a node.
@@ -233,9 +247,10 @@ runner:
   terminationGracePeriodSeconds: 120
 
   # Where the agent clones the repository. An emptyDir on the node's disk;
-  # sizeLimit evicts the pod when it fills ("" for no limit).
+  # sizeLimit evicts the pod when it fills ("" for no limit). It counts toward
+  # the pod's ephemeral-storage limit above, so keep it below that.
   workspace:
-    sizeLimit: ""
+    sizeLimit: 20Gi
   # Chromium's /dev/shm, in memory.
   shm:
     sizeLimit: 1Gi
@@ -255,7 +270,17 @@ runner:
     enabled: false
     # dockerd's /var/lib/docker (images, containers, volumes): an emptyDir on
     # the node's disk. sizeLimit evicts the pod when it fills ("" for no limit).
-    sizeLimit: ""
+    sizeLimit: 30Gi
+    # Docker's images and layers need far more disk than the agent's checkout,
+    # and Kubernetes can't add quantities, so when docker is enabled these
+    # REPLACE the same keys of runner.resources (workspace 20Gi + docker 30Gi +
+    # the rest fit the limit). On a 96 GiB node (~80 GiB allocatable) a 25Gi
+    # request fits 3 runners. {} keeps runner.resources as it is.
+    resources:
+      requests:
+        ephemeral-storage: 25Gi
+      limits:
+        ephemeral-storage: 60Gi
 
   # An AKS arm64 Spot node pool (aks-organic-dev's agentboxsp), labelled and
   # tainted agentbox.io/pool=spaces and kubernetes.azure.com/scalesetpriority=spot.

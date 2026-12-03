@@ -160,7 +160,11 @@ spec:
             {{- end }}
             # Requests only: see values.yaml.
             resources:
-              {{- toYaml .Values.runner.resources | nindent 14 }}
+              {{- $resources := deepCopy .Values.runner.resources }}
+              {{- if .Values.runner.docker.enabled }}
+              {{- $resources = mergeOverwrite $resources (deepCopy (.Values.runner.docker.resources | default dict)) }}
+              {{- end }}
+              {{- toYaml $resources | nindent 14 }}
             volumeMounts:
               # Credentials the daemon sends: in memory, never on the node's disk.
               - name: secrets

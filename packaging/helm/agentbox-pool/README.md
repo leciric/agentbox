@@ -84,7 +84,7 @@ says otherwise. See `ci/entra.yaml`.
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker
 Compose: the runner pod runs `dockerd` itself, with `/var/lib/docker` on an
-`emptyDir` (`runner.docker.sizeLimit`, none by default).
+`emptyDir` (`runner.docker.sizeLimit`, 30Gi by default).
 
 **It makes the runner pods privileged**, and a privileged container can reach
 its node: its devices and kernel, every other pod on it, and the node's
@@ -92,6 +92,25 @@ credentials. The agent runs code a model wrote, with sudo. Only turn it on with
 `runner.nodeSelector` and `runner.tolerations` pointing at a dedicated node pool,
 tainted so nothing else is scheduled there, and a namespace whose Pod Security
 level allows privileged pods. See `ci/runner-docker.yaml`.
+
+## Disk
+
+Runner pods declare their node disk (`ephemeral-storage`), so the scheduler
+spreads them by disk and a runner over budget is evicted alone, instead of the
+node's DiskPressure evicting whichever pods use the most. Without a request the
+kubelet reports "request is 0" and picks victims the scheduler never counted.
+
+| | request | limit | emptyDir `sizeLimit` |
+|---|---|---|---|
+| default | 10Gi (`runner.resources`) | 30Gi | workspace 20Gi |
+| `runner.docker.enabled` | 25Gi (`runner.docker.resources`) | 60Gi | workspace 20Gi, docker 30Gi |
+
+The numbers assume a **96 GiB OS disk** (about 80 GiB allocatable after the
+system's share): 8 runners per node at 10Gi, 3 with Docker at 25Gi. A bigger
+disk fits more: allocatable / request is the runners per node. The limit counts
+every emptyDir, the writable layer and logs, so keep the `sizeLimit`s below it.
+With Docker on, `runner.docker.resources` replaces the same keys of
+`runner.resources`, because Helm can't add quantities.
 
 ## AKS
 
