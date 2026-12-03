@@ -294,7 +294,21 @@ runner:
     - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
   affinity: {}
   priorityClassName: ""
-  podAnnotations: {}
+  # A runner pod is an agent at work: the machine, its checkout and whatever it
+  # has not pushed yet. Its emptyDirs die with the pod, and AKS runs the cluster
+  # autoscaler with skip-nodes-with-local-storage=false, so they do not protect
+  # it. A runner asks for 100m CPU, so a node full of working agents looks
+  # underutilized, and the autoscaler scaled one down with 6 of them on it.
+  # These stop that, and the pod still ends by itself (runner.activeDeadlineSeconds,
+  # the runner's --idle), after which the node can go:
+  #   cluster-autoscaler.kubernetes.io/safe-to-evict: Cluster Autoscaler (AKS).
+  #   karpenter.sh/do-not-disrupt: Karpenter, and AKS node auto-provisioning (NAP).
+  # They do not stop a Spot eviction by Azure, a node upgrade's drain, or a
+  # `kubectl drain`: those are for the runner's SIGTERM handling. To let the
+  # autoscaler move runners anyway, set a key to "true" (or null to drop it).
+  podAnnotations:
+    cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    karpenter.sh/do-not-disrupt: "true"
   podLabels: {}
 
   networkPolicy:

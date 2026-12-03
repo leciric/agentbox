@@ -112,6 +112,18 @@ every emptyDir, the writable layer and logs, so keep the `sizeLimit`s below it.
 With Docker on, `runner.docker.resources` replaces the same keys of
 `runner.resources`, because Helm can't add quantities.
 
+## Autoscaler
+
+Runner pods carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` and
+`karpenter.sh/do-not-disrupt: "true"` (`runner.podAnnotations`). A runner is an
+agent at work and asks for little CPU, so a node full of them looks
+underutilized, and AKS's autoscaler (which runs with
+`skip-nodes-with-local-storage=false`, so emptyDirs protect nothing) removed a
+node with 6 working agents on it. With the annotations it leaves such a node
+alone until its runners end (`runner.activeDeadlineSeconds`, `--idle`). They do
+not stop a Spot eviction, a node upgrade or `kubectl drain`. To allow scale-down
+over runners, set a key to `"true"` or `null` in `runner.podAnnotations`.
+
 ## AKS
 
 - **A dedicated nodepool.** Taint it (`agentbox.dev/pool=runners:NoSchedule`) and
