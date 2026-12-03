@@ -187,6 +187,11 @@ type Server struct {
 
 	runCtx context.Context // Run's, for connections that outlive a request
 
+	// threadMu holds the check that a reply may be sent together with
+	// storing it, so two replies can't both find the other side spoke last
+	// (projectmessages.go).
+	threadMu sync.Mutex
+
 	// askLead runs a hidden prompt on a project chat's session and answers
 	// with what it said: the one thing a distillation (D76) needs that isn't
 	// a SQL statement. It is a field rather than a call so a test can put a
@@ -864,6 +869,7 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	loops.Go(func() { s.sendCrashes(ctx) })
 	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
+	loops.Go(func() { s.resumePairedLeads(ctx) })
 	// The turns the last daemon left running carry on (restart.go), once the
 	// API that their chats' tools call back is up.
 	loops.Go(func() { s.continueTurns(ctx) })
@@ -1464,7 +1470,13 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/share/peers/{id}/activity", s.sharePeerActivity)
 	h("DELETE /v1/share/peers/{id}", s.removeSharePeer)
 	h("POST /v1/share/remotes", s.addShareRemote)
+	h("PATCH /v1/share/remotes/{id}", s.updateShareRemote)
 	h("DELETE /v1/share/remotes/{id}", s.removeShareRemote)
+	// A paired AgentBox's leads, through the share gateway only
+	// (pairedleads.go).
+	h("POST /v1/projects/{project}/paired-leads", s.leadUpFromPeer)
+	h("POST /v1/paired-leads/ack", s.pairedLeadsAck)
+	h("PUT /v1/paired-leads/projects", s.pairedLeadProjects)
 	// Syncing with the AgentBoxes this one paired with (sync.go).
 	h("POST /v1/share/sync/plan", s.planSync)
 	h("POST /v1/share/sync", s.runSync)

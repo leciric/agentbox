@@ -1934,6 +1934,37 @@ var migrations = []string{
 	// The running cost Claude Code last reported for a chat's session, which
 	// it carries into a resume of that session (Chat.SessionCost).
 	`ALTER TABLE chats ADD COLUMN session_cost REAL NOT NULL DEFAULT 0`,
+	// Leads talking across paired AgentBoxes (daemon/pairedleads.go). On a
+	// peer, the projects of its own whose leads the owner's leads may
+	// message (none until the user picks some); on the owner, the same list
+	// as the peer last said it.
+	`ALTER TABLE share_remotes ADD COLUMN lead_projects TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE share_peers ADD COLUMN lead_projects TEXT NOT NULL DEFAULT '[]'`,
+	// What the other AgentBox's lead sent this one: by its key, each kept
+	// once, so one sent again is not done twice; held while this machine's
+	// user hasn't yet let the two projects talk, done once delivered or
+	// refused. origin is the remote's id or the peer's.
+	`CREATE TABLE paired_lead_ops (
+		op_key     TEXT PRIMARY KEY,
+		origin     TEXT NOT NULL,
+		project    TEXT NOT NULL,
+		peer       TEXT NOT NULL,
+		status     TEXT NOT NULL,
+		body       BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX paired_lead_ops_held ON paired_lead_ops (status, project, peer, created_at)`,
+	// On an owner, what its leads send a peer's leads, in order (by id),
+	// until the peer says it has it: its event stream carries each, and
+	// every one not yet acknowledged again when it connects.
+	`CREATE TABLE share_downbox (
+		id         INTEGER PRIMARY KEY,
+		peer_id    TEXT NOT NULL REFERENCES share_peers(id) ON DELETE CASCADE,
+		op_key     TEXT NOT NULL UNIQUE,
+		body       BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX share_downbox_by_peer ON share_downbox (peer_id, id)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2770,6 +2801,8 @@ var projectOwned = []string{
 	"agent_tasks",
 	// Which paired AgentBox made which agent (sharepeers.go).
 	"share_peer_agents",
+	// What a paired AgentBox's lead sent its lead (pairedleads.go).
+	"paired_lead_ops",
 	"peer_agents",
 	"remote_agents",
 	"lead_sessions",

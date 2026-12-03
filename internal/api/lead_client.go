@@ -344,6 +344,9 @@ type ProjectThread struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// Last is the thread's newest message.
 	Last *ProjectThreadMessage `json:"last,omitempty"`
+	// Kept says the other project is on a paired AgentBox that can't be
+	// reached now: what was just sent goes once it is back.
+	Kept bool `json:"kept,omitempty"`
 }
 
 // ProjectThreadMessage is one message in a thread.

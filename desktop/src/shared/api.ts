@@ -3214,10 +3214,15 @@ export interface ShareRemote {
   error?: string;
   machine: boolean;
   machineError?: string;
+  leadProjects: string[];
 }
 
 export interface AddShareRemoteRequest {
   link: string;
+}
+
+export interface UpdateShareRemoteRequest {
+  leadProjects?: string[];
 }
 
 export interface ProjectRemote {
@@ -3604,6 +3609,7 @@ export interface ChatProjectMessage {
   topic?: string;
   expectsReply?: boolean;
   hop: number;
+  machine?: string;
 }
 
 export interface ChatScheduledRun {

@@ -27,7 +27,11 @@ export function ProjectMessageCard({ item }: { item: T.ChatItem }) {
   const pm = item.projectMessage!;
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const home = pm.project === T.HomeProject;
-  const name = home ? t('chat.project.homeName') : projects.data?.find((p) => p.name === pm.project)?.displayName || pm.project;
+  // A project on a paired AgentBox (Settings → Share): this one lists it
+  // when that AgentBox shares it with this one, and names it either way.
+  const known = projects.data?.find((p) => p.name === pm.project);
+  const base = known?.displayName || (pm.machine ? pm.project.slice(pm.project.indexOf('~') + 1) : pm.project);
+  const name = home ? t('chat.project.homeName') : pm.machine ? t('chat.project.onMachine', { project: base, machine: pm.machine }) : base;
   const incoming = pm.direction === 'in';
   const settled = pm.kind === 'settled';
   const title = settled
@@ -58,15 +62,17 @@ export function ProjectMessageCard({ item }: { item: T.ChatItem }) {
         </span>
         {pm.topic && !settled && <span className="min-w-0 truncate rounded-md bg-violet-500/15 px-1.5 py-0.5 text-caption text-violet-200">{t('chat.project.aligning', { topic: pm.topic })}</span>}
         {pm.expectsReply && !pm.topic && <span className="rounded-md bg-surface-strong px-1.5 py-0.5 text-caption text-tertiary">{t('chat.project.expectsReply')}</span>}
-        <button
-          type="button"
-          className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-caption text-subtle transition hover:bg-surface-strong hover:text-primary"
-          onClick={() => openProject(pm.project)}
-          data-open-project={pm.project}
-        >
-          {t('chat.project.open', { project: name })}
-          <ExternalLink className="size-3.5" />
-        </button>
+        {(known || home || !pm.machine) && (
+          <button
+            type="button"
+            className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-caption text-subtle transition hover:bg-surface-strong hover:text-primary"
+            onClick={() => openProject(pm.project)}
+            data-open-project={pm.project}
+          >
+            {t('chat.project.open', { project: name })}
+            <ExternalLink className="size-3.5" />
+          </button>
+        )}
       </div>
       {settled && <p className="mt-1 text-caption text-emerald-200/80">{pm.topic ? `${pm.topic} · ${t('chat.project.agreed')}` : t('chat.project.agreed')}</p>}
       <div className="mt-1.5 min-w-0 break-words text-secondary" data-chat-text>

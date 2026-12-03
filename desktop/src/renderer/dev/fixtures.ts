@@ -1310,6 +1310,38 @@ export function homeAskChats(byLead = false): { lead: T.ChatItem[]; home: T.Chat
   };
 }
 
+// pairedLeadChats is the project's lead talking with a lead on a paired
+// AgentBox (Settings → Share): Ana's web asks, this lead answers. shareStatus
+// is Settings → Share with Alice's AgentBox paired, whose leads may message
+// this project's.
+export function pairedLeadChats(): T.ChatItem[] {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const card = (id: string, direction: string, kind: string, hop: number, text: string, ago: number): T.ChatItem => ({
+    id,
+    turn: id,
+    kind: 'notice',
+    text,
+    projectMessage: { project: 'peer_3f9a01~web', machine: 'Ana', direction, thread: 'th-paired-1', kind, expectsReply: hop === 0, hop },
+    createdAt: at(ago),
+    updatedAt: at(ago),
+  });
+  return [
+    card('pl1', 'in', 'message', 0, 'Which date format does `/v1/events` return? web parses it for the activity feed.', 60_000),
+    card('pl2', 'out', 'reply', 1, 'RFC 3339 in UTC, e.g. `2026-12-03T14:05:00Z`. It won’t change.', 30_000),
+  ];
+}
+
+export function pairedShareStatus(): T.ShareStatus {
+  const paired = new Date(Date.now() - 5 * 86_400_000).toISOString();
+  return {
+    name: 'Ana',
+    slots: 2,
+    ready: true,
+    peers: [],
+    remotes: [{ id: 'r1a2b3', name: 'Alice', url: 'https://alice-box.trycloudflare.com', paired, projects: 2, machine: true, leadProjects: [PROJECT] }],
+  };
+}
+
 // agent99Chat is agent-99's session as its info card reads it (model, effort,
 // context): nothing it says, since only session.options is read there.
 // agent99Goal is a goal AgentBox drives (agent goals), sent back twice so far:

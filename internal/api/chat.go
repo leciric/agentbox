@@ -249,6 +249,9 @@ type ChatProjectMessage struct {
 	ExpectsReply bool   `json:"expectsReply,omitempty"`
 	// Hop is the message's place in its thread, from 0.
 	Hop int `json:"hop"`
+	// Machine is the paired AgentBox the other project is on, by its
+	// name, when it isn't this one (Settings → Share).
+	Machine string `json:"machine,omitempty"`
 }
 
 const (

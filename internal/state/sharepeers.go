@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -368,6 +369,9 @@ type ShareRemote struct {
 	URL     string
 	Token   []byte // sealed by internal/secrets
 	Created time.Time
+	// LeadProjects are this machine's projects whose leads the owner's
+	// leads may message (internal/daemon/pairedleads.go).
+	LeadProjects []string
 }
 
 // AddShareRemote keeps a pairing with an owner.
@@ -379,7 +383,7 @@ func (s *Store) AddShareRemote(ctx context.Context, r ShareRemote) error {
 
 // ShareRemotes lists the pairings with owners, the oldest first.
 func (s *Store) ShareRemotes(ctx context.Context) ([]ShareRemote, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, url, token, created_at FROM share_remotes ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, url, token, created_at, lead_projects FROM share_remotes ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -388,10 +392,13 @@ func (s *Store) ShareRemotes(ctx context.Context) ([]ShareRemote, error) {
 	for rows.Next() {
 		var r ShareRemote
 		var created int64
-		if err := rows.Scan(&r.ID, &r.Name, &r.URL, &r.Token, &created); err != nil {
+		var leads string
+		if err := rows.Scan(&r.ID, &r.Name, &r.URL, &r.Token, &created, &leads); err != nil {
 			return nil, err
 		}
 		r.Created = time.Unix(created, 0)
+		r.LeadProjects = []string{}
+		_ = json.Unmarshal([]byte(leads), &r.LeadProjects)
 		out = append(out, r)
 	}
 	return out, rows.Err()

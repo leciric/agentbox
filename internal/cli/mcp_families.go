@@ -489,7 +489,7 @@ func messageProjectTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"last message asked or it is an alignment (12 messages at most). settle: end alignment thread_id with summary, saved "+
 			"to both projects' memory; then tell your agents what changes. threads: this project's threads, newest first",
 		map[string]any{
-			"project":       str("send, align: the other project's name, as @mentions write it, or home for the Home chat"),
+			"project":       str("send, align: the other project's name, as @mentions write it; <agentbox>~<project> on a paired AgentBox (both users approve the first message); home for the Home chat"),
 			"thread_id":     str("reply, settle: the thread's id, from the message you are answering"),
 			"message":       str("send, align, reply: up to 4000 characters"),
 			"topic":         str("align: what to agree on, in a few words"),
@@ -507,6 +507,9 @@ func messageProjectTool(ctx context.Context, c *api.Client) mcp.Tool {
 			}
 			if t.Project == api.HomeProject {
 				return fmt.Sprintf("Asked the Home chat (thread %s). Its answer will come into this chat by itself; carry on meanwhile.", t.ID), nil
+			}
+			if t.Kept {
+				return fmt.Sprintf("%s's AgentBox can't be reached now: the message (thread %s) goes to its lead when it is back. Carry on meanwhile.", t.Project, t.ID), nil
 			}
 			if in.ExpectsReply {
 				return fmt.Sprintf("Sent to %s's lead (thread %s). Its reply will come into this chat; carry on meanwhile.", t.Project, t.ID), nil

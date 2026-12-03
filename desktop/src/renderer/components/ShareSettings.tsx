@@ -375,6 +375,49 @@ function activityText(a: T.ShareActivity): string {
   return t('peers.did.other', { kind: a.kind });
 }
 
+// RemoteLeads picks which of this AgentBox's projects the leads of a
+// remote's projects may message (message_project): none until chosen.
+function RemoteLeads({ remote: r }: { remote: T.ShareRemote }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const local = (projects.data ?? []).filter((x) => !x.remote);
+  const open = r.leadProjects ?? [];
+  const update = useMutation({
+    mutationFn: (leadProjects: string[]) => api.updateShareRemote(r.id, { leadProjects }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['share'] }),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const toggle = (name: string) => update.mutate(open.includes(name) ? open.filter((x) => x !== name) : [...open, name]);
+  const chip = (on: boolean) =>
+    cn(
+      'rounded-full border px-2.5 py-0.5 text-caption transition-colors disabled:opacity-60',
+      on ? 'border-brand-400/50 bg-brand-500/15 text-primary' : 'border-line bg-surface-raised text-subtle hover:text-secondary',
+    );
+  if (local.length === 0) return null;
+  return (
+    <div className="grid gap-1 pl-7">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5" data-share-remote-leads>
+        <span className="mr-1 text-caption text-subtle">{t('peers.leadsMay')}</span>
+        {local.map((x) => (
+          <button
+            key={x.name}
+            type="button"
+            aria-pressed={open.includes(x.name)}
+            data-share-lead-project={x.name}
+            disabled={update.isPending}
+            className={chip(open.includes(x.name))}
+            onClick={() => toggle(x.name)}
+          >
+            {x.displayName || x.name}
+          </button>
+        ))}
+      </div>
+      {open.length === 0 && <p className="text-caption text-subtle">{t('peers.leadsNone')}</p>}
+    </div>
+  );
+}
+
 function ShareJoin() {
   const t = useT();
   const share = useShare();
@@ -432,27 +475,30 @@ function ShareJoin() {
         {remotes.length > 0 && (
           <ul className="grid gap-2" data-share-remotes>
             {remotes.map((r) => (
-              <li key={r.id} className="flex min-w-0 items-center gap-3 rounded-xl border border-line px-3 py-2.5" data-share-remote={r.id}>
-                <Monitor className="size-4 shrink-0 text-subtle" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-ui font-medium text-primary">{r.name}</p>
-                  <p className="break-words text-caption text-subtle [overflow-wrap:anywhere]">
-                    {t('peers.remoteProjects', { count: r.projects })} · <span className="font-mono">{r.url}</span>
-                  </p>
-                  {r.error && <SettingNote tone="error">{r.error}</SettingNote>}
-                  {!r.error && (
-                    <p className="break-words text-caption text-subtle [overflow-wrap:anywhere]" data-share-remote-machine={r.machine || undefined}>
-                      {r.machine ? t('peers.machineOn', { name: r.name }) : t('peers.machineOff', { name: r.name, why: r.machineError || t('peers.machineConnecting') })}
+              <li key={r.id} className="grid min-w-0 gap-3 rounded-xl border border-line px-3 py-2.5" data-share-remote={r.id}>
+                <div className="flex min-w-0 items-center gap-3">
+                  <Monitor className="size-4 shrink-0 text-subtle" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-ui font-medium text-primary">{r.name}</p>
+                    <p className="break-words text-caption text-subtle [overflow-wrap:anywhere]">
+                      {t('peers.remoteProjects', { count: r.projects })} · <span className="font-mono">{r.url}</span>
                     </p>
-                  )}
+                    {r.error && <SettingNote tone="error">{r.error}</SettingNote>}
+                    {!r.error && (
+                      <p className="break-words text-caption text-subtle [overflow-wrap:anywhere]" data-share-remote-machine={r.machine || undefined}>
+                        {r.machine ? t('peers.machineOn', { name: r.name }) : t('peers.machineOff', { name: r.name, why: r.machineError || t('peers.machineConnecting') })}
+                      </p>
+                    )}
+                  </div>
+                  <Button size="sm" variant="secondary" className="shrink-0" data-share-sync-button onClick={() => setSyncWith([r.id])}>
+                    <RefreshCw />
+                    {t('peers.sync.button')}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="shrink-0" disabled={forget.isPending} onClick={() => forget.mutate(r.id)}>
+                    {t('peers.forget')}
+                  </Button>
                 </div>
-                <Button size="sm" variant="secondary" className="shrink-0" data-share-sync-button onClick={() => setSyncWith([r.id])}>
-                  <RefreshCw />
-                  {t('peers.sync.button')}
-                </Button>
-                <Button size="sm" variant="ghost" className="shrink-0" disabled={forget.isPending} onClick={() => forget.mutate(r.id)}>
-                  {t('peers.forget')}
-                </Button>
+                <RemoteLeads remote={r} />
               </li>
             ))}
           </ul>
