@@ -107,6 +107,27 @@ the tag and lets your devices reach it; AgentBox's
 has the policy. A hub moved from Cloudflare to Tailscale keeps its zone, when
 it still has one, only to remove the tunnels it made before.
 
+## Sign in with Microsoft
+
+A hub can also sign people in with their Microsoft work account (Entra ID,
+OpenID Connect with PKCE; `internal/hub/entra.go`). Nobody is matched by
+email: someone signed in another way chooses **Link Microsoft account** on
+`/hub/`, which keeps that account's tenant and object ID, and from then on
+**Sign in with Microsoft** on the hub's sign-in and connect pages signs them
+in. An account nobody linked is refused, and none is ever made; claiming the
+hub with its setup link is unchanged.
+
+1. In the Entra admin center, register an app (single tenant) with a **Web**
+   redirect URI of `<the hub's URL>/hub/auth/entra/callback`, and give it a
+   client secret.
+2. Give the hub `AGENTBOX_HUB_ENTRA_TENANT` (the directory (tenant) ID),
+   `AGENTBOX_HUB_ENTRA_CLIENT_ID` (the application (client) ID), and the
+   secret in `AGENTBOX_HUB_ENTRA_CLIENT_SECRET` or a file named by
+   `AGENTBOX_HUB_ENTRA_CLIENT_SECRET_FILE`. Set `--url` too, so the redirect
+   URI doesn't depend on each request's Host.
+
+Without them the hub has no Microsoft button at all.
+
 ## Where it came from
 
 The hub was `internal/hub/` and `agentbox server` in AgentBox until

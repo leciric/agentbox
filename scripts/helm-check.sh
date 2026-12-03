@@ -91,4 +91,19 @@ has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
 has '^ +sizeLimit: 30Gi$' "Docker's sizeLimit"
 has '^ +ephemeral-storage: 25Gi$' 'the docker ephemeral-storage request'
 has '^ +ephemeral-storage: 60Gi$' 'the docker ephemeral-storage limit'
+
+# hub.auth.entra: off by default; on, its client secret only by reference to a
+# Secret made by hand, never a value or a Secret of the chart's.
+expect_refusal '/hub/auth/entra/clientSecret/existingSecret' --set hub.auth.entra.enabled=true
+expect_refusal '/hub/auth/entra/tenantId' --set hub.auth.entra.tenantId=common
+if render -s templates/hub.yaml | grep -q AGENTBOX_HUB_ENTRA; then fail "the hub signs in with Microsoft by default"; fi
+hub=$(render -f "$chart/ci/entra.yaml" -s templates/hub.yaml)
+grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_TENANT$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_TENANT"
+grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_ID$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_CLIENT_ID"
+grep -A4 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +name: "agentbox-hub-entra"$' \
+  || fail "the Entra client secret isn't read from the Secret agentbox-hub-entra"
+grep -A5 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +key: "client-secret"$' \
+  || fail "the Entra client secret's key isn't client-secret"
+if render -f "$chart/ci/entra.yaml" | grep -q 'name: agentbox-hub-entra$'; then fail "the chart makes the Entra Secret"; fi
+
 echo "helm-check: ok"

@@ -47,6 +47,39 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## Sign in with Microsoft
+
+`hub.auth.entra.enabled` (off by default) adds **Sign in with Microsoft** (Entra
+ID) to the hub's sign-in and connect pages. Nobody is matched by email: a user
+signed in another way chooses **Link Microsoft account** on `/hub/`, and from
+then on that Microsoft account signs them in; an account nobody linked is
+refused, and the setup link still claims the hub.
+
+1. Register a single-tenant app in Entra ID, with a **Web** redirect URI of
+   `<hub.url>/hub/auth/entra/callback` (like
+   `https://pool.example.com/hub/auth/entra/callback`), and give it a client
+   secret. `hub.url` must be set: it's where the redirect URI comes from.
+2. Put the client secret in a Secret yourself; the chart never makes it, nor
+   takes its value:
+
+   ```bash
+   kubectl -n agentbox-pool create secret generic agentbox-hub-entra --from-literal=client-secret=<the client secret>
+   ```
+
+3. Upgrade with the tenant and client IDs:
+
+   ```bash
+   helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
+     -n agentbox-pool --reset-then-reuse-values \
+     --set hub.auth.entra.enabled=true \
+     --set hub.auth.entra.tenantId=<directory (tenant) ID> \
+     --set hub.auth.entra.clientId=<application (client) ID> \
+     --set hub.auth.entra.clientSecret.existingSecret=agentbox-hub-entra
+   ```
+
+The key in the Secret is `client-secret` unless `hub.auth.entra.clientSecret.key`
+says otherwise. See `ci/entra.yaml`.
+
 ## Docker in runner pods
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker

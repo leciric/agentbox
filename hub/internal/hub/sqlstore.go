@@ -182,6 +182,16 @@ var migrations = []string{
 	);
 	CREATE INDEX pool_placements_status ON pool_placements(status, seq);
 	CREATE INDEX pool_placements_runner ON pool_placements(runner_token_hash);`,
+	// Sign in with Microsoft (entra.go): the Entra ID account a user linked,
+	// by tenant and object ID, never by email.
+	`CREATE TABLE entra_links (
+		user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+		tenant_id TEXT NOT NULL,
+		object_id TEXT NOT NULL,
+		username TEXT NOT NULL,
+		created_at BIGINT NOT NULL,
+		UNIQUE (tenant_id, object_id)
+	);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database
@@ -564,4 +574,52 @@ func (s *SQLStore) TunnelRequested(ctx context.Context, environmentID string, at
 func (s *SQLStore) DeleteEnvironmentTunnel(ctx context.Context, environmentID string) error {
 	_, err := s.exec(ctx, `DELETE FROM environment_tunnels WHERE environment_id = ?`, environmentID)
 	return err
+}
+
+// LinkEntra links a Microsoft account to a user, in place of the one it had.
+func (s *SQLStore) LinkEntra(ctx context.Context, l EntraLink) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM entra_links WHERE user_id = ?`), l.UserID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO entra_links (user_id, tenant_id, object_id, username, created_at) VALUES (?, ?, ?, ?, ?)`),
+		l.UserID, l.TenantID, l.ObjectID, l.Username, millis(l.CreatedAt)); err != nil {
+		if isUniqueViolation(err) {
+			return ErrExists
+		}
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) EntraLinkOf(ctx context.Context, userID string) (EntraLink, error) {
+	var l EntraLink
+	var created int64
+	err := s.queryRow(ctx, `SELECT user_id, tenant_id, object_id, username, created_at FROM entra_links WHERE user_id = ?`, userID).
+		Scan(&l.UserID, &l.TenantID, &l.ObjectID, &l.Username, &created)
+	if err != nil {
+		return EntraLink{}, notFound(err)
+	}
+	l.CreatedAt = fromMillis(created)
+	return l, nil
+}
+
+func (s *SQLStore) UserByEntra(ctx context.Context, tenantID, objectID string) (User, error) {
+	return s.scanUser(s.queryRow(ctx, `SELECT u.id, u.email, u.name, u.password_hash, u.created_at FROM users u
+		JOIN entra_links l ON l.user_id = u.id WHERE l.tenant_id = ? AND l.object_id = ?`, strings.ToLower(tenantID), strings.ToLower(objectID)))
+}
+
+func (s *SQLStore) UnlinkEntra(ctx context.Context, userID string) error {
+	res, err := s.exec(ctx, `DELETE FROM entra_links WHERE user_id = ?`, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
