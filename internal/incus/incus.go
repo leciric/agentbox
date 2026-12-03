@@ -69,6 +69,11 @@ func (c Client) runInput(ctx context.Context, stdin io.Reader, args ...string) (
 	if err := c.notAnsweringErr(); err != nil {
 		return "", c.fail(args, err)
 	}
+	if mutates(args) {
+		// Before and after: a listing started meanwhile must not be kept.
+		invalidateListings()
+		defer invalidateListings()
+	}
 	return c.runUnchecked(ctx, stdin, args...)
 }
 
@@ -196,6 +201,16 @@ func (i Instance) IPv4() string {
 // Instances lists every instance with its state, in Incus' own order, as
 // `incus list --format json` does.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
+	v, err := cachedListing(ctx, listKey{bin: c.Bin}, func(ctx context.Context) (any, error) {
+		return c.listInstances(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(v.([]Instance)), nil
+}
+
+func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 	args := []string{"list", "--format", "json"}
 	if c.cli() {
 		out, err := c.run(ctx, args...)
@@ -220,23 +235,34 @@ func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 // the kernel for every instance and which is most of what a listing costs it
 // and the daemon. For loops that only ask what runs (DiskWriters).
 func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
-	out := map[string]string{}
 	if c.cli() {
 		instances, err := c.Instances(ctx)
+		out := map[string]string{}
 		for _, inst := range instances {
 			out[inst.Name] = inst.Status
 		}
 		return out, err
 	}
-	var list []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
+	v, err := cachedListing(ctx, listKey{fast: true}, func(ctx context.Context) (any, error) {
+		var list []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		}
+		err := c.get(ctx, []string{"list", "--format", "json", "--fast"}, "/instances?recursion=1", &list)
+		out := map[string]string{}
+		for _, inst := range list {
+			out[inst.Name] = inst.Status
+		}
+		return out, err
+	})
+	out := map[string]string{}
+	if err != nil {
+		return out, err
 	}
-	err := c.get(ctx, []string{"list", "--format", "json", "--fast"}, "/instances?recursion=1", &list)
-	for _, inst := range list {
-		out[inst.Name] = inst.Status
+	for k, s := range v.(map[string]string) {
+		out[k] = s
 	}
-	return out, err
+	return out, nil
 }
 
 // Instance returns one instance with its state, or ErrNotFound.

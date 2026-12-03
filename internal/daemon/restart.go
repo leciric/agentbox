@@ -766,7 +766,7 @@ func (s *Server) postResumeAll(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) waitForIncus(ctx context.Context) error {
 	deadline := time.Now().Add(incusWaitLimit)
 	for {
-		_, err := s.cfg.Incus.Instances(ctx)
+		_, err := s.cfg.Incus.ProbeInstances(ctx)
 		if err == nil {
 			return nil
 		}

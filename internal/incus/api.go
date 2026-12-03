@@ -82,6 +82,10 @@ func (c Client) do(ctx context.Context, args []string, call func(incusclient.Ins
 		_, err := c.run(ctx, args...)
 		return err
 	}
+	if mutates(args) {
+		invalidateListings()
+		defer invalidateListings()
+	}
 	_, span := startSpan(ctx, args)
 	s, err := c.server(ctx)
 	if err == nil {
