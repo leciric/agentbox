@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Pod start for the pool runner image.
+# Runs under tini (PID 1), see the Dockerfile.
 #
 # Installs the agent tools the image may not carry (Claude Code, its ACP
 # adapter, Cursor's SDK and Copilot CLI: internal/image/published.go
@@ -107,5 +108,7 @@ else
   no_docker
 fi
 
+# tini (the image's ENTRYPOINT) is PID 1 and reaps orphans; exec keeps the
+# runner the process tini forwards SIGTERM to.
 export AGENTBOX_RUNNER_PREPARE=${AGENTBOX_RUNNER_PREPARE-"$0 --install-tools"}
 exec agentbox runner "$@"

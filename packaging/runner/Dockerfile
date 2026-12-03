@@ -56,7 +56,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update -q \
  && apt-get install -y -q --no-install-recommends \
       ca-certificates curl wget gnupg git tmux sudo build-essential jq ripgrep unzip xz-utils \
-      procps iproute2 iputils-ping less nano python3 python3-venv openssh-client \
+      procps tini iproute2 iputils-ping less nano python3 python3-venv openssh-client \
       libarchive-tools \
       tigervnc-standalone-server chromium \
       openbox tint2 pcmanfm xfce4-terminal xdotool x11-utils x11-xserver-utils \
@@ -136,4 +136,9 @@ RUN chmod 0755 /usr/local/bin/agentbox-runner-entrypoint \
  && install -d -m 0755 /workspace
 
 WORKDIR /workspace
-ENTRYPOINT ["/usr/local/bin/agentbox-runner-entrypoint"]
+# tini is PID 1: it reaps the orphans of everything the agent runs (git, esbuild,
+# dd, xargs...), which `agentbox runner` as PID 1 would leave as zombies, and
+# forwards SIGTERM to the entrypoint, which execs `agentbox runner` (its WIP
+# push on SIGTERM). No -g: the signal goes to that one process, not to the
+# whole group, so the agent's processes aren't killed before the push.
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agentbox-runner-entrypoint"]
