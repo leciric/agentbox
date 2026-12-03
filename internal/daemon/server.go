@@ -1314,6 +1314,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 		h("POST /v1/agents/{project}/{agent}/"+action, s.agentAction(action))
 	}
 	h("GET /v1/agents/{project}/{agent}/diff", s.diff)
+	h("POST /v1/agents/{project}/{agent}/pool-bench", s.poolBench)
 	h("POST /v1/agents/{project}/{agent}/merge", s.mergeAgent)
 	h("GET /v1/agents/{project}/{agent}/disk", s.agentDisk)
 	h("GET /v1/agents/{project}/{agent}/resources", s.agentResources)

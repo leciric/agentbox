@@ -36,6 +36,7 @@ func (r *runner) handler() http.Handler {
 	mux.HandleFunc(http.MethodPut+" "+runnerapi.PathFiles, r.serveWrite)
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathDial, r.serveDial)
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathListen, r.serveListen)
+	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathMux, r.serveMux)
 	mux.HandleFunc(http.MethodPost+" "+runnerapi.PathPush, func(w http.ResponseWriter, req *http.Request) {
 		p, err := r.pushWIP(req.Context())
 		if err != nil {

@@ -4596,6 +4596,37 @@ type Pool struct {
 	Projects []string `json:"projects"`
 }
 
+// PoolBenchRequest is POST /v1/agents/{project}/{agent}/pool-bench: time what
+// a user waits for with a pool agent, from the daemon, reading only.
+type PoolBenchRequest struct {
+	// Samples is how many times each operation runs; 5 when zero.
+	Samples int `json:"samples,omitempty"`
+	// Old also times the old way, a WebSocket through the hub for each
+	// connection and command, for comparing.
+	Old bool `json:"old,omitempty"`
+}
+
+// PoolBench is what POST .../pool-bench measured.
+type PoolBench struct {
+	Pool string `json:"pool"`
+	Hub  string `json:"hub"`
+	// Ops are the times on the runner's mux, as the daemon reaches it now.
+	Ops []PoolBenchOp `json:"ops"`
+	// Old are the same the old way, when asked for.
+	Old []PoolBenchOp `json:"old,omitempty"`
+}
+
+// PoolBenchOp is one operation's times.
+type PoolBenchOp struct {
+	Op string `json:"op"`
+	// SamplesMs are its times in milliseconds, in the order they ran: the
+	// first is a cold one.
+	SamplesMs []int64 `json:"samplesMs"`
+	MedianMs  int64   `json:"medianMs"`
+	Bytes     int64   `json:"bytes,omitempty"`
+	Error     string  `json:"error,omitempty"`
+}
+
 // PoolProjectsRequest is PUT /v1/pools/{name}/projects: the projects the
 // pool serves, replacing those it did.
 type PoolProjectsRequest struct {
