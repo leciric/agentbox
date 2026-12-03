@@ -48,6 +48,7 @@ import (
 	"agentbox/internal/pool"
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -522,8 +523,15 @@ type Server struct {
 	oomVictim      func(instance string) (agent.OOMVictim, bool)
 	oomSeen        map[string]agent.MemoryCounts
 	oomAt          map[string]time.Time // when the watch last saw a machine's kills rise
-	lastKill       map[string]killNote  // by instance: AgentBox's own last kill there (chatkilled.go)
-	loggedOnce     map[string]string
+	// Pool machines' kills (poolkills.go): what their runners last reported,
+	// and whether a look is under way; isPool and poolUsage are a test's
+	// stand-ins for the pools.
+	poolSeen     map[string]poolKills
+	poolWatching atomic.Bool
+	isPool       func(instance string) bool
+	poolUsage    func(ctx context.Context, instance string) (runnerapi.Usage, bool)
+	lastKill     map[string]killNote // by instance: AgentBox's own last kill there (chatkilled.go)
+	loggedOnce   map[string]string
 	// shared is the agents' and lead chats' shared memory ceilings
 	// (sharedmemory.go).
 	shared *sharedCgroups
@@ -640,6 +648,7 @@ func New(cfg Config) (*Server, error) {
 		oomVictim:        agent.LastOOMVictim,
 		oomSeen:          map[string]agent.MemoryCounts{},
 		oomAt:            map[string]time.Time{},
+		poolSeen:         map[string]poolKills{},
 		lastKill:         map[string]killNote{},
 		loggedOnce:       map[string]string{},
 		shared:           newSharedCgroups(),

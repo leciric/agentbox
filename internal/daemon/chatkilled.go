@@ -75,6 +75,10 @@ func (s *Server) chatKilledWhy(a state.Agent, waitErr error) string {
 	rose := read && known && now.Kills > seen.Kills
 	if rose || (!oomAt.IsZero() && time.Since(oomAt) < lostWindow) {
 		what := "a process"
+		if s.onPool(a.Instance) {
+			// A runner pod: its runner counted the kill (poolkills.go).
+			return "the kernel's OOM killer killed " + what + " in its runner pod for its Kubernetes node's memory, in the last " + lostWindow.String()
+		}
 		if s.oomVictim != nil {
 			if v, ok := s.oomVictim(a.Instance); ok {
 				what = fmt.Sprintf("`%s` (pid %d, using %s), the last it killed there,", v.Name, v.PID, agent.HumanBytes(v.RSS))

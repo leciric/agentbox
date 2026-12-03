@@ -154,6 +154,11 @@ func Run(ctx context.Context, cfg Config) error {
 	r.touch()
 	uctx, stopUsage := context.WithCancel(context.Background())
 	defer stopUsage()
+	if os.Geteuid() == 0 {
+		// Under test, a runner that isn't root has no pod to guard.
+		r.usage.guard = newOOMGuard()
+		go r.usage.guard.run(uctx, r.logf)
+	}
 	go r.usage.run(uctx)
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
 	if cfg.ReadyFile != "" {

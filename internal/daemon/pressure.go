@@ -518,8 +518,22 @@ func (s *Server) watchMemory(ctx context.Context) {
 	agentsHit, agentsLimit := s.watchShared(s.vmMemoryNow(), s.reachableMemory(total, time.Now()))
 	limit := agent.MemoryLimit(total, share)
 	caps := agent.AgentCaps(limit, s.vmSwap(), share)
+	var pooled []state.Agent
+	defer func() {
+		if len(pooled) > 0 {
+			go s.watchPoolKills(context.WithoutCancel(ctx), pooled)
+		}
+	}()
 	for _, a := range agents {
 		if a.IsLead() || a.Instance == "" {
+			continue
+		}
+		// A runner pod's memory is its node's, none of this VM's limits
+		// apply, and its kills are its runner's to count (poolkills.go).
+		if s.onPool(a.Instance) {
+			if a.Status == state.AgentReady {
+				pooled = append(pooled, a)
+			}
 			continue
 		}
 		// One being made runs its machine too — the old home pushed in,
@@ -795,12 +809,26 @@ type killCause struct {
 	// atCap is the VM's memory cap when it had grown all the way to it
 	// (vmAtCap), 0 otherwise.
 	atCap int64
+	// node is set for a pool agent's machine, a runner pod: the Kubernetes
+	// node that ran out, and what it has (nodeMemory, 0 unknown).
+	node       string
+	nodeMemory int64
+	pool       bool
+	// victim is the process killed when the caller knows it (a runner's
+	// report); nil looks for it in this VM's kernel log.
+	victim *agent.OOMVictim
 }
 
 // tellKilled tells an agent that n of its processes were killed for memory,
 // for a nested cgroup's limit, its own memory.max, or the VM's, and records it.
 func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killCause) {
-	v, found := s.oomVictim(a.Instance)
+	var v agent.OOMVictim
+	found := false
+	if k.victim != nil {
+		v, found = *k.victim, true
+	} else if !k.pool {
+		v, found = s.oomVictim(a.Instance)
+	}
 	what := "A process in your machine was"
 	if n > 1 {
 		what = fmt.Sprintf("%d processes in your machine were", n)
@@ -813,6 +841,16 @@ func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killC
 	}
 	var why string
 	switch {
+	case k.pool:
+		node := "the Kubernetes node your machine runs on"
+		if k.node != "" {
+			node += " (" + k.node
+			if k.nodeMemory > 0 {
+				node += ", " + agent.HumanBytes(k.nodeMemory)
+			}
+			node += ")"
+		}
+		why = node + " ran out of memory, with every agent's machine on it together; the commands you run are what the OOM killer takes first, so the same command at the same size will likely be killed again"
 	case k.nestedPath != "":
 		why = fmt.Sprintf("it was in a cgroup inside your machine, /%s, whose memory limit is %s (a container started with --memory, or a systemd slice); your machine and the VM had memory to spare, so raise that limit or run it without one",
 			k.nestedPath, agent.HumanBytes(k.nestedLimit))
@@ -827,7 +865,7 @@ func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killC
 	default:
 		why = "the VM ran out of memory, with every agent's work together"
 	}
-	if k.atCap > 0 && k.nestedPath == "" && !k.own {
+	if k.atCap > 0 && k.nestedPath == "" && !k.own && !k.pool {
 		// More for every agent comes from a bigger VM.
 		why += fmt.Sprintf("; the VM is at its %s memory cap, which the user can raise with `agentbox vm resize --memory-cap` on their computer", agent.HumanBytes(k.atCap))
 	}
@@ -840,6 +878,8 @@ func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killC
 	}
 	cause := "vm"
 	switch {
+	case k.pool:
+		cause = "node"
 	case k.nestedPath != "":
 		cause = "nested"
 	case k.own:
@@ -853,6 +893,9 @@ func (s *Server) tellKilled(ctx context.Context, a state.Agent, n int64, k killC
 	}
 	if cause == "agents" {
 		payload["shared_limit"] = k.sharedLimit
+	}
+	if k.pool && k.node != "" {
+		payload["node"] = k.node
 	}
 	if found {
 		payload["process"], payload["pid"], payload["rss"] = v.Name, v.PID, v.RSS
