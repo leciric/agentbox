@@ -549,8 +549,9 @@ function useRailAgents(project: string | null) {
   // And what the latest one with words said, for v2's list.
   const lastSummary = new Map<string, string>();
   for (const ev of events.data ?? []) if (ev.summary && !lastSummary.has(ev.ref)) lastSummary.set(ev.ref, ev.summary);
-  const mine = (agents.data ?? []).filter((a) => a.project === project).toSorted((a, b) => rank(a) - rank(b));
   const asking = (agent: T.Agent) => isAsking(questions.data, agent.ref);
+  // What needs you first, a pending question included (rank takes it in).
+  const mine = (agents.data ?? []).filter((a) => a.project === project).toSorted((a, b) => rank(a, asking(a)) - rank(b, asking(b)));
   // An agent with a question waiting on you stays on top, whatever its chat is doing.
   const moving = mine.filter((a) => !settled(a) || asking(a));
   const finished = mine.filter((a) => settled(a) && !asking(a));
