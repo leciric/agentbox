@@ -90,6 +90,7 @@ func (r *runner) info() runnerapi.Info {
 		Version:   r.cfg.Version,
 		Hostname:  r.cfg.Hostname,
 		Arch:      runtime.GOARCH,
+		Node:      r.cfg.Node,
 		Workspace: r.cfg.Workspace,
 		Branch:    r.claim.Request.Branch,
 		Ready:     r.setup != nil,

@@ -11,6 +11,7 @@ import { chatLabel, memoryHold, rank, type StatusTone } from '../lib/agentStatus
 import { useCpuHistory } from '../lib/useCpuHistory';
 import { cn, humanBytes, humanRate, shortRate } from '../lib/utils';
 import { AgentContextMenu } from './AgentContextMenu';
+import { PlaceBadge } from './PlaceBadge';
 import { ProjectIcon } from './ProjectIcon';
 import { Sparkline } from './Sparkline';
 import { LiveAgentAvatar } from './state';
@@ -198,6 +199,7 @@ function AgentFleetRow({
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate text-ui font-medium text-primary">{agent.title || agent.name}</span>
+          <PlaceBadge agent={agent} />
           {agent.title && <span className="hidden shrink-0 font-mono text-xs text-faint lg:inline">{agent.name}</span>}
         </span>
         {columns.project && (

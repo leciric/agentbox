@@ -17,7 +17,7 @@ import { selectTrigger } from './ui/select';
 import { Field, Input } from './ui/input';
 import { Tip } from './ui/tooltip';
 
-// PoolSettings is Settings → Agents → Pools: the Kubernetes clusters, each
+// PoolSettings is Settings → General → Pools: the Kubernetes clusters, each
 // behind a hub, that this machine can place agents on (`agentbox pool
 // connect|list|disconnect`). Connecting asks the hub first; the token is
 // write-only, as the daemon never gives it back. A pool a project or an agent

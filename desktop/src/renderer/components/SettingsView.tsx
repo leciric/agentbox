@@ -1100,6 +1100,21 @@ function InstalledSettings({
           ],
         },
         {
+          id: "pools",
+          title: t("settings.group.pools.title"),
+          description: t("settings.group.pools.description"),
+          cards: true,
+          entries: [
+            {
+              id: "pools",
+              description: t("settings.group.pools.description"),
+              label: t("settings.entry.pools.label"),
+              keywords: t("settings.entry.pools.keywords"),
+              render: () => <PoolSettings />,
+            },
+          ],
+        },
+        {
           id: "commits",
           title: t("settings.group.commits.title"),
           entries: [
@@ -1611,21 +1626,6 @@ function InstalledSettings({
               keywords: t("settings.entry.agent-gpu.keywords"),
               modified: changed((s) => s.agentGPU),
               render: () => <AgentGPU />,
-            },
-          ],
-        },
-        {
-          id: "pools",
-          title: t("settings.group.pools.title"),
-          description: t("settings.group.pools.description"),
-          cards: true,
-          entries: [
-            {
-              id: "pools",
-              description: t("settings.group.pools.description"),
-              label: t("settings.entry.pools.label"),
-              keywords: t("settings.entry.pools.keywords"),
-              render: () => <PoolSettings />,
             },
           ],
         },

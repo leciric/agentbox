@@ -1450,11 +1450,32 @@ impl AppView {
             .child(row(
                 t("agent.pool.runsOn"),
                 match super::settings::pool_of(&a.placement) {
-                    Some(pool) => tv("agent.pool.onPool", &[("pool", pool.into())]),
+                    Some(pool) => format!(
+                        "{} · {}",
+                        tv("agent.pool.onPool", &[("pool", pool.into())]),
+                        super::agent_status::runs_on(
+                            &a.placement,
+                            &a.state,
+                            a.pool_queue.as_ref(),
+                            a.pool_runner.as_ref()
+                        )
+                        .label
+                    ),
                     None => t("agent.pool.thisMachine"),
                 },
                 false,
             ))
+            .when_some(a.pool_runner.clone(), |el, r| {
+                el.child(row(t("agent.runsOn.pod"), r.pod, true)).child(row(
+                    t("agent.runsOn.node"),
+                    if r.node.is_empty() {
+                        t("agent.runsOn.nodeUnknown")
+                    } else {
+                        r.node
+                    },
+                    true,
+                ))
+            })
             .child(row(t("agent.info.uptime"), time_ago(&a.created_at), false))
             .when(!a.ip.is_empty(), |el| {
                 el.child(row(t("agent.info.ip"), a.ip.clone(), true))

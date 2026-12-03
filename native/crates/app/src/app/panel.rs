@@ -126,6 +126,8 @@ pub struct Panel {
     /// Each agent's standing as last drawn, and when it last went from
     /// working to finished: that tile bursts once (motion::celebrate).
     seen: std::cell::RefCell<HashMap<String, (St, Option<std::time::Instant>)>>,
+    /// The pools were asked for once, for the list's place badges.
+    pub pools_asked: std::cell::Cell<bool>,
     pub folded: bool,
     pub list_beside: bool,
     pub(super) views: HashMap<String, PView>,
@@ -221,6 +223,7 @@ impl Panel {
             }
         });
         Self {
+            pools_asked: Default::default(),
             folded: false,
             list_beside: false,
             views: HashMap::new(),
@@ -1379,6 +1382,11 @@ impl AppView {
             Whose::Agent(r) => self.render_agent_view(r, cx),
             Whose::Past(r) => self.render_past_view(r, cx),
         };
+        // Where an agent runs, between its header and its view (RunsOn.tsx).
+        let runs_on = match &whose {
+            Whose::Agent(r) => self.agent_by_ref(r).map(|a| render_runs_on(a)),
+            _ => None,
+        };
         v_flex()
             .w(px(width))
             .flex_none()
@@ -1387,6 +1395,7 @@ impl AppView {
             .border_l_1()
             .border_color(theme::line_faint())
             .child(header)
+            .children(runs_on)
             .child(div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
                 crate::motion::fade_in(div().size_full().child(body), body_key),
             ))
@@ -1937,8 +1946,39 @@ impl AppView {
     }
 
     /// list_row is one agent: its monitor, then its lines (AgentLine).
+    /// uses_pools says whether the open project's agent list marks each
+    /// agent as local or on a pool (PlaceBadge.tsx projectUsesPools): its new
+    /// agents go to a pool, a pool serves it, or one of its agents is on one.
+    pub(super) fn uses_pools(&self, project: &str, cx: &mut Context<Self>) -> bool {
+        if self.settings_page.pools.list.is_none() && !self.panel.pools_asked.get() {
+            self.panel.pools_asked.set(true);
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |this, cx| this.load_pools(cx)));
+        }
+        let on_pool = |placement: &str| super::settings::pool_of(placement).is_some();
+        self.projects
+            .iter()
+            .any(|p| p.name == project && on_pool(&p.placement))
+            || self
+                .pools()
+                .iter()
+                .any(|p| p.projects.iter().any(|n| n == project))
+            || self
+                .side
+                .agents
+                .iter()
+                .any(|a| a.project == project && on_pool(&a.placement))
+            || self
+                .fleet
+                .iter()
+                .any(|a| a.project == project && on_pool(&a.placement))
+    }
+
     fn list_row(&self, r: &ListRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let a = &r.agent;
+        let place = self
+            .uses_pools(&a.project, cx)
+            .then(|| place_badge(&a.r#ref, &a.placement));
         let title = if a.title.is_empty() {
             a.name.clone()
         } else {
@@ -2089,6 +2129,7 @@ impl AppView {
                                     })
                                     .child(title),
                             )
+                            .children(place)
                             .when_some(st::number(&a.name), |el, n| {
                                 el.child(
                                     div()
@@ -3563,4 +3604,136 @@ fn peek_lines(s: &agentbox_api::ChatSession) -> Vec<String> {
         ));
     }
     out
+}
+
+/// render_runs_on is the line atop an agent's panel that says where its
+/// machine runs (RunsOn.tsx): this machine, or a pool with the runner pod and
+/// node it got, and whether it is queued, waiting for a machine or running.
+fn render_runs_on(a: &FleetAgent) -> AnyElement {
+    let w = super::agent_status::runs_on(
+        &a.placement,
+        &a.state,
+        a.pool_queue.as_ref(),
+        a.pool_runner.as_ref(),
+    );
+    let dot = match w.state {
+        "running" => Some(theme::emerald(400)),
+        "queued" | "waiting" | "starting" => Some(theme::amber(400)),
+        "other" => Some(theme::rose(400)),
+        "stopped" => Some(theme::faint()),
+        _ => None,
+    };
+    let (icon, place, detail) = match &w.pool {
+        Some(pool) => (
+            "cloud",
+            tv("agent.runsOn.pool", &[("pool", pool.as_str().into())]),
+            w.label.clone(),
+        ),
+        None => (
+            "laptop",
+            t("agent.runsOn.local"),
+            t("agent.runsOn.localDetail"),
+        ),
+    };
+    let pill = |icon: &str, tip: String, text: String| {
+        h_flex()
+            .id(SharedString::from(format!("runs-on-{icon}")))
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .child(crate::icons::ic(icon).size(px(12.)).flex_none())
+            .child(div().min_w_0().truncate().child(text))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+    };
+    v_flex()
+        .flex_none()
+        .min_w_0()
+        .gap(px(2.))
+        .px_3()
+        .py_1p5()
+        .border_b_1()
+        .border_color(theme::line_faint())
+        .text_size(theme::text::CAPTION)
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .child(
+                    crate::icons::ic(icon)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(theme::subtle()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::secondary())
+                        .child(place),
+                )
+                .when(w.pool.is_none(), |el| {
+                    el.child(div().flex_none().text_color(theme::subtle()).child("·"))
+                })
+                .when_some(dot, |el, c| {
+                    el.child(div().flex_none().size(px(6.)).rounded_full().bg(c))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::subtle())
+                        .child(detail),
+                ),
+        )
+        .when_some(w.pod.clone(), |el, pod| {
+            el.child(
+                h_flex()
+                    .min_w_0()
+                    .pl_5()
+                    .gap_3()
+                    .font_family(theme::mono())
+                    .text_size(theme::text::MICRO)
+                    .text_color(theme::subtle())
+                    .child(pill("box", t("agent.runsOn.pod"), pod))
+                    .child(pill(
+                        "server",
+                        t("agent.runsOn.node"),
+                        w.node
+                            .clone()
+                            .unwrap_or_else(|| t("agent.runsOn.nodeUnknown")),
+                    )),
+            )
+        })
+        .into_any_element()
+}
+
+/// place_badge marks an agent in a list as on this machine or on a pool, the
+/// pool's name on hover (PlaceBadge.tsx).
+pub(super) fn place_badge(r: &str, placement: &str) -> AnyElement {
+    let pool = super::settings::pool_of(placement).map(str::to_string);
+    let tip = match &pool {
+        Some(p) => tv("agent.pool.chip", &[("pool", p.as_str().into())]),
+        None => t("agent.pool.thisMachine"),
+    };
+    h_flex()
+        .id(SharedString::from(format!("place-{r}")))
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .px_1()
+        .rounded(px(4.))
+        .text_size(theme::text::MICRO)
+        .map(|el| match &pool {
+            Some(_) => el
+                .bg(theme::sky(500).opacity(0.15))
+                .text_color(theme::sky(300)),
+            None => el.bg(theme::surface_strong()).text_color(theme::subtle()),
+        })
+        .child(crate::icons::ic(if pool.is_some() { "cloud" } else { "laptop" }).size(px(12.)))
+        .when_some(pool, |el, p| {
+            el.child(div().max_w(px(64.)).truncate().child(p))
+        })
+        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .into_any_element()
 }

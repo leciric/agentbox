@@ -65,6 +65,7 @@ type Runtime struct {
 	queued   map[string]Queue     // where each machine waiting for a runner is in its pool's queue, by name
 	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
 	settings map[string]int       // how many setups of each machine are under way (SettingUp), by name
+	runners  map[string]Runner    // the runner each machine's placement has, by name
 	usage    map[string]reported  // each machine's latest usage report, by name
 }
 
@@ -187,6 +188,78 @@ var (
 // NewClient is a pool's Client with the default HTTP client.
 func NewClient(c Config) *Client { return &Client{Pool: c} }
 
+// Runner is the runner pod a machine's placement has, for the apps to show
+// where the agent runs.
+type Runner struct {
+	Placement string
+	// Pod is the runner pod's name, and Node the Kubernetes node it runs on
+	// ("" until the runner said, or when its chart doesn't tell it).
+	Pod, Node string
+	asked     bool // its Info was asked for
+}
+
+// Runner is the runner pod name's placement has; false while none took it.
+func (r *Runtime) Runner(name string) (Runner, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runners[name]
+	if !ok || run.Pod == "" || run.Placement != r.machines[name].Placement {
+		return Runner{}, false
+	}
+	return run, true
+}
+
+// SetRunnerInfo records what name's runner, for placement, said of itself
+// (Setup, Info).
+func (r *Runtime) SetRunnerInfo(name, placement string, info runnerapi.Info) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.setRunner(name, Runner{Placement: placement, Pod: info.Hostname, Node: info.Node, asked: true})
+}
+
+// setRunner records run for name; r.mu is held.
+func (r *Runtime) setRunner(name string, run Runner) {
+	if r.runners == nil {
+		r.runners = map[string]Runner{}
+	}
+	r.runners[name] = run
+}
+
+// noteRunner records the runner p has for name, asking it for its node once
+// per placement, the first time it is seen connected: a daemon that started
+// after the runner was set up knows only its pod from the hub.
+func (r *Runtime) noteRunner(ctx context.Context, name string, c *Client, p hubapi.PoolPlacement) {
+	r.mu.Lock()
+	run := r.runners[name]
+	if p.Runner == "" || hubapi.PoolEnded(p.Status) {
+		delete(r.runners, name)
+		r.mu.Unlock()
+		return
+	}
+	if run.Placement != p.ID || run.Pod != p.Runner {
+		run = Runner{Placement: p.ID, Pod: p.Runner}
+	}
+	ask := p.Status == hubapi.PoolConnected && !run.asked
+	run.asked = run.asked || ask
+	r.setRunner(name, run)
+	r.mu.Unlock()
+	if !ask {
+		return
+	}
+	ictx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	info, err := c.Info(ictx, p.ID)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur := r.runners[name]; cur.Placement == p.ID {
+		cur.Node = info.Node
+		r.setRunner(name, cur)
+	}
+}
+
 // Add tells r about a machine, replacing what it knew about name.
 func (r *Runtime) Add(name string, m Machine) {
 	r.mu.Lock()
@@ -203,6 +276,7 @@ func (r *Runtime) Forget(name string) {
 	defer r.mu.Unlock()
 	delete(r.machines, name)
 	delete(r.queued, name)
+	delete(r.runners, name)
 	delete(r.usage, name)
 }
 
@@ -283,6 +357,7 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 	if r.runnerLeft(ctx, name, c, p) {
 		return incus.Instance{Name: name, Status: "Stopped"}, nil
 	}
+	r.noteRunner(ctx, name, c, p)
 	st := status(p)
 	if st == "Running" && r.BeingSetUp(name) {
 		st = "Starting"

@@ -2704,6 +2704,9 @@ type Status struct {
 	// PoolQueue is where a pool agent's machine is in its pool's queue, while
 	// it waits there for a runner; nil otherwise.
 	PoolQueue *pool.Queue
+	// PoolRunner is the runner pod a pool agent's machine has, once one took
+	// its placement; nil otherwise.
+	PoolRunner *pool.Runner
 }
 
 func (m *Manager) List(ctx context.Context, project string) ([]Status, error) {
@@ -2761,6 +2764,9 @@ func (m *Manager) statuses(ctx context.Context, agents []state.Agent, instances 
 		if m.Pools != nil && a.Placement != "" {
 			if q, ok := m.Pools.Queued(a.Instance); ok {
 				s.PoolQueue = &q
+			}
+			if run, ok := m.Pools.Runner(a.Instance); ok {
+				s.PoolRunner = &run
 			}
 		}
 		if a.Status == state.AgentDestroying {

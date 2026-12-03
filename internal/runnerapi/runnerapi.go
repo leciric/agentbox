@@ -56,6 +56,10 @@ const (
 	PathUsage = "/v1/runner/usage"
 )
 
+// NodeEnv names the node a runner's pod runs on: the chart sets it from
+// spec.nodeName.
+const NodeEnv = "AGENTBOX_RUNNER_NODE"
+
 // HeaderRunner is on every answer the runner itself gives, with its version,
 // so a client tells the runner's 404 (no such file) from the hub's (no such
 // placement).
@@ -94,6 +98,9 @@ type Info struct {
 	Version  string `json:"version"`
 	Hostname string `json:"hostname"`
 	Arch     string `json:"arch"`
+	// Node is the Kubernetes node the pod runs on (NodeEnv); "" when the
+	// pod wasn't told.
+	Node string `json:"node,omitempty"`
 	// Ready is set once a Setup has cloned the repository.
 	Ready     bool   `json:"ready"`
 	Workspace string `json:"workspace"`

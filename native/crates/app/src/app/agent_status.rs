@@ -2,7 +2,7 @@
 //! (lib/agentStatus.ts chatLabel and rank, lib/leadFirst.ts agentSt,
 //! lib/agentCounts.ts groupRows, lib/agentActions.ts): pure, so the rail, the
 //! agent's header and its menu say the same thing.
-use agentbox_api::{Agent, FleetAgent, MemoryHold, PoolQueue};
+use agentbox_api::{Agent, FleetAgent, MemoryHold, PoolQueue, PoolRunner};
 use agentbox_i18n::{t, tv};
 
 /// AgentLike is what these rules read of an agent: an Agent, or the fleet's
@@ -138,6 +138,83 @@ pub fn pool_queue_label(a: &impl AgentLike) -> Option<String> {
             &[("position", q.position.into())],
         )
     })
+}
+
+/// RunsOn is where an agent's machine runs, as its panel says it
+/// (lib/placement.ts runsOn): this machine, or a pool with the runner pod and
+/// node it got and how far it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunsOn {
+    pub pool: Option<String>,
+    /// local, queued, waiting, starting, running, stopped or other.
+    pub state: &'static str,
+    pub label: String,
+    pub pod: Option<String>,
+    pub node: Option<String>,
+}
+
+pub fn runs_on(
+    placement: &str,
+    state: &str,
+    queue: Option<&PoolQueue>,
+    runner: Option<&PoolRunner>,
+) -> RunsOn {
+    let state_name = state;
+    let Some(pool) = placement.strip_prefix("pool:").filter(|p| !p.is_empty()) else {
+        return RunsOn {
+            pool: None,
+            state: "local",
+            label: t("agent.runsOn.local"),
+            pod: None,
+            node: None,
+        };
+    };
+    let on = |state: &'static str, label: String| RunsOn {
+        pool: Some(pool.to_string()),
+        state,
+        label,
+        pod: None,
+        node: None,
+    };
+    if let Some(q) = queue {
+        return if q.waiting {
+            on("waiting", t("agent.status.poolWaiting"))
+        } else {
+            on(
+                "queued",
+                tv(
+                    "agent.status.poolQueued",
+                    &[("position", q.position.into())],
+                ),
+            )
+        };
+    }
+    let at = |state: &'static str, key: &str, with_pod: bool| {
+        let label = if key == "agent.runsOn.unknown" {
+            tv(key, &[("state", state_name.into())])
+        } else {
+            t(key)
+        };
+        let r = runner.filter(|_| with_pod);
+        RunsOn {
+            pod: r.map(|r| r.pod.clone()),
+            node: r.map(|r| r.node.clone()).filter(|n| !n.is_empty()),
+            ..on(state, label)
+        }
+    };
+    match state {
+        // A daemon that just started knows the pod once it asks the hub.
+        "running" if runner.is_some() => at("running", "agent.runsOn.running", true),
+        "running" => at("running", "agent.runsOn.runningNoRunner", true),
+        "initializing" | "queued" | "starting" if runner.is_some() => {
+            at("starting", "agent.runsOn.starting", true)
+        }
+        "initializing" | "queued" | "starting" => at("queued", "agent.runsOn.placing", true),
+        "stopped" | "missing" => at("stopped", "agent.runsOn.stopped", false),
+        "paused" => at("other", "agent.runsOn.paused", true),
+        "incomplete" => at("other", "agent.runsOn.incomplete", false),
+        _ => at("other", "agent.runsOn.unknown", true),
+    }
 }
 
 /// chat_label is an agent's state in a few words and their tone (chatLabel).
@@ -479,6 +556,46 @@ mod tests {
             chat: chat.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_agent_says_where_it_runs() {
+        assert_eq!(runs_on("", "running", None, None).state, "local");
+        let q = PoolQueue {
+            position: 2,
+            waiting: false,
+        };
+        let w = runs_on("pool:team", "initializing", Some(&q), None);
+        assert_eq!((w.pool.as_deref(), w.state), (Some("team"), "queued"));
+        assert_eq!(w.label, "In the pool’s queue, number 2");
+        let r = PoolRunner {
+            pod: "runner-7x2".into(),
+            node: "aks-pool-1".into(),
+        };
+        let w = runs_on("pool:team", "running", None, Some(&r));
+        assert_eq!(
+            (w.state, w.pod.as_deref(), w.node.as_deref()),
+            ("running", Some("runner-7x2"), Some("aks-pool-1"))
+        );
+        assert_eq!(
+            runs_on("pool:team", "stopped", None, Some(&r)).state,
+            "stopped"
+        );
+        // "Asking the pool" only while it's being made with no runner.
+        let label =
+            |state: &str, r: Option<&PoolRunner>| runs_on("pool:team", state, None, r).label;
+        assert_eq!(label("initializing", None), t("agent.runsOn.placing"));
+        assert_eq!(
+            runs_on("pool:team", "initializing", None, Some(&r)).state,
+            "starting"
+        );
+        assert_eq!(label("running", None), t("agent.runsOn.runningNoRunner"));
+        assert_eq!(label("paused", Some(&r)), t("agent.runsOn.paused"));
+        assert_eq!(
+            runs_on("pool:team", "incomplete", None, None).state,
+            "other"
+        );
+        assert_eq!(runs_on("pool:team", "stopped", None, Some(&r)).pod, None);
     }
 
     #[test]

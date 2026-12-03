@@ -44,7 +44,9 @@ type Config struct {
 	Secret string
 	// Hostname is the pod's name, which the hub shows beside the placement.
 	Hostname string
-	Version  string
+	// Node is the Kubernetes node it runs on: runnerapi.NodeEnv by default.
+	Node    string
+	Version string
 	// Workspace is where the repository is cloned (runnerapi.Workspace),
 	// SecretsDir the tmpfs credentials go to (runnerapi.SecretsDir), and
 	// AgentSocket where the agent's socket is served (runnerapi.AgentSocket).
@@ -108,6 +110,9 @@ func (c *Config) defaults() {
 	}
 	if c.Hostname == "" {
 		c.Hostname, _ = os.Hostname()
+	}
+	if c.Node == "" {
+		c.Node = os.Getenv(runnerapi.NodeEnv)
 	}
 	c.Hub = strings.TrimRight(c.Hub, "/")
 }

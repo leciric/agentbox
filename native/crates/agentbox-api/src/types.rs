@@ -814,6 +814,8 @@ pub struct Agent {
     pub waiting_for_image: bool,
     #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
     pub pool_queue: Option<PoolQueue>,
+    #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
+    pub pool_runner: Option<PoolRunner>,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2042,6 +2044,8 @@ pub struct AgentChange {
     pub waiting_for_image: bool,
     #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
     pub pool_queue: Option<PoolQueue>,
+    #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
+    pub pool_runner: Option<PoolRunner>,
     #[serde(skip_serializing_if = "is_empty")]
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
@@ -4167,6 +4171,8 @@ pub struct FleetAgent {
     pub waiting_for_image: bool,
     #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
     pub pool_queue: Option<PoolQueue>,
+    #[serde(rename = "poolRunner", skip_serializing_if = "Option::is_none")]
+    pub pool_runner: Option<PoolRunner>,
     #[serde(rename = "createJob", skip_serializing_if = "is_empty")]
     pub create_job: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4886,6 +4892,14 @@ pub struct PoolQueue {
     pub position: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub waiting: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolRunner {
+    pub pod: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub node: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-//! Settings → Agents → Pools (PoolSettings.tsx): the Kubernetes clusters, each
+//! Settings → General → Pools (PoolSettings.tsx): the Kubernetes clusters, each
 //! behind a hub, that this machine can place agents on (GET, PUT and DELETE
 //! /v1/pools; `agentbox pool connect|list|disconnect`). Connecting asks the
 //! hub first; the token is write-only, as the daemon never gives it back. A

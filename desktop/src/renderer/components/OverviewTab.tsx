@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { poolOf } from '../lib/placement';
+import { poolOf, runsOn } from '../lib/placement';
 import { formatDateTime, useT } from '../lib/i18n';
 import { cn, errorMessage, humanBytes, humanRate, shortCommit, shortRate } from '../lib/utils';
 import { aiLabel, StateBadge } from './state';
@@ -55,8 +55,18 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
                 {agent.instance}
               </Row>
               <Row label={t('agent.pool.runsOn')}>
-                <span data-agent-runs-on={poolOf(agent.placement) ?? 'local'}>{poolOf(agent.placement) ? t('agent.pool.onPool', { pool: poolOf(agent.placement)! }) : t('agent.pool.thisMachine')}</span>
+                <span data-agent-runs-on={poolOf(agent.placement) ?? 'local'}>{poolOf(agent.placement) ? `${t('agent.pool.onPool', { pool: poolOf(agent.placement)! })} · ${runsOn(agent).label}` : t('agent.pool.thisMachine')}</span>
               </Row>
+              {agent.poolRunner && (
+                <>
+                  <Row label={t('agent.runsOn.pod')} mono>
+                    {agent.poolRunner.pod}
+                  </Row>
+                  <Row label={t('agent.runsOn.node')} mono>
+                    {agent.poolRunner.node || t('agent.runsOn.nodeUnknown')}
+                  </Row>
+                </>
+              )}
               {poolOf(agent.placement) && (
                 <p className="mt-3 text-caption leading-relaxed text-subtle" data-agent-pool-missing>
                   {t('agent.pool.missing')}

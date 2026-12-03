@@ -120,13 +120,13 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
             </p>
           )}
           {pools.isSuccess && !hasPools && (pools.data?.length ?? 0) > 0 && (
-            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('agents')} data-placement-not-served>
+            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-not-served>
               <Cloud className="size-3" />
               {t('placement.noPoolServes')}
             </button>
           )}
           {pools.isSuccess && (pools.data?.length ?? 0) === 0 && (
-            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('agents')} data-placement-connect>
+            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-connect>
               <Plus className="size-3" />
               {t('placement.connectPool')}
             </button>

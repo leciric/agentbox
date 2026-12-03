@@ -886,6 +886,9 @@ impl AppView {
                                     a.title.clone()
                                 }),
                         )
+                        .when(self.uses_pools(&a.project, cx), |el| {
+                            el.child(super::panel::place_badge(&a.r#ref, &a.placement))
+                        })
                         .when(!a.title.is_empty() && lg, |el| {
                             el.child(
                                 div()

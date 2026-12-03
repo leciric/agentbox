@@ -122,7 +122,7 @@ func (s *Server) publishAgentChanges(statuses []agent.Status) {
 	defer s.mu.Unlock()
 	seen := map[string]bool{}
 	for _, st := range statuses {
-		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue)}
+		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner)}
 		seen[change.Ref] = true
 		if !sameChange(s.lastStates[change.Ref], change) {
 			s.lastStates[change.Ref] = change
@@ -210,10 +210,12 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 func sameChange(a, b api.AgentChange) bool {
 	am, bm := a.Memory, b.Memory
 	aq, bq := a.PoolQueue, b.PoolQueue
+	ar, br := a.PoolRunner, b.PoolRunner
 	a.Memory, b.Memory = nil, nil
 	a.PoolQueue, b.PoolQueue = nil, nil
-	if a != b || (am == nil) != (bm == nil) || (aq == nil) != (bq == nil) {
+	a.PoolRunner, b.PoolRunner = nil, nil
+	if a != b || (am == nil) != (bm == nil) || (aq == nil) != (bq == nil) || (ar == nil) != (br == nil) {
 		return false
 	}
-	return (am == nil || *am == *bm) && (aq == nil || *aq == *bq)
+	return (am == nil || *am == *bm) && (aq == nil || *aq == *bq) && (ar == nil || *ar == *br)
 }

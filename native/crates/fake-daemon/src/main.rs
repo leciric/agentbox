@@ -861,6 +861,11 @@ impl Fake {
                     continue;
                 }
                 let a = &mut fleet[2 + (n * 7) % (len - 2)];
+                // A pool agent's machine can't pause: it keeps still, as
+                // its pod does (pools.rs).
+                if a.placement.starts_with("pool:") {
+                    continue;
+                }
                 a.state = match a.state.as_str() {
                     "running" => "paused",
                     "paused" => "stopped",
@@ -870,6 +875,8 @@ impl Fake {
                 AgentChange {
                     r#ref: a.r#ref.clone(),
                     state: a.state.clone(),
+                    pool_queue: a.pool_queue.clone(),
+                    pool_runner: a.pool_runner.clone(),
                     ..Default::default()
                 }
             };

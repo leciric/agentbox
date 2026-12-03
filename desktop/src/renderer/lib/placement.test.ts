@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { onPool, placementValue, places, poolOf, poolQueueLabel } from './placement.ts';
+import { onPool, placementValue, places, poolOf, poolQueueLabel, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 
 const pools: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
@@ -68,4 +68,39 @@ test("a pool agent can't be paused, and one starting can be stopped", () => {
   assert.deepEqual(lifecycleActions('running'), ['pause', 'stop']);
   assert.deepEqual(lifecycleActions('starting', true), ['stop']);
   assert.deepEqual(chatLabel({ state: 'starting' } as T.Agent), { text: 'Starting', tone: 'live' });
+});
+
+test('an agent says where it runs: this machine, or its pool with its pod, node and state', () => {
+  assert.deepEqual(runsOn({ placement: '', state: 'running' }), { kind: 'local', state: 'local', label: 'This machine' });
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing', poolQueue: { position: 2 } }).label, 'In the pool’s queue, number 2');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing', poolQueue: { position: 2, waiting: true } }).state, 'waiting');
+  assert.deepEqual(runsOn({ placement: 'pool:team', state: 'running', poolRunner: { pod: 'runner-7x2', node: 'aks-pool-1' } }), {
+    kind: 'pool', pool: 'team', state: 'running', label: 'Running in a runner pod', pod: 'runner-7x2', node: 'aks-pool-1',
+  });
+  assert.equal(runsOn({ placement: 'pool:team', state: 'running', poolRunner: { pod: 'p' } }).node, undefined);
+  assert.equal(runsOn({ placement: 'pool:team', state: 'stopped' }).state, 'stopped');
+});
+
+test("a hub's pools are found whatever its URL's scheme or trailing slash", () => {
+  assert.deepEqual(poolsOnHub('https://hub.acme.dev', pools), ['team']);
+  assert.deepEqual(poolsOnHub('http://nowhere.dev', pools), []);
+  assert.deepEqual(poolsOnHub('https://hub.acme.dev', undefined), []);
+});
+
+test('only a project with a pool marks its agents as local or pool', () => {
+  assert.equal(projectUsesPools('app', [], pools, []), true); // team serves it
+  assert.equal(projectUsesPools('solo', [{ name: 'solo', placement: 'pool:x' } as T.Project], [], []), true);
+  assert.equal(projectUsesPools('solo', [], [], [{ project: 'solo', placement: 'pool:team' }]), true);
+  assert.equal(projectUsesPools('solo', [{ name: 'solo' } as T.Project], pools, [{ project: 'solo', placement: '' }]), false);
+});
+
+test('a pool agent in any state gets an accurate label, never "asking" unless it is being made', () => {
+  const r = { pod: 'p', node: 'n' };
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing' }).label, 'Asking the pool for a machine');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing', poolRunner: r }).state, 'starting');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'running' }).label, 'Running: its runner pod isn’t known yet');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'paused', poolRunner: r }).label, 'Paused: a pool’s machine can’t pause, so check it');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'incomplete' }).state, 'other');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'weird' }).label, 'Its pod’s state isn’t known (weird)');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'stopped', poolRunner: r }).pod, undefined);
 });
