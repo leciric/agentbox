@@ -15,6 +15,8 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/state"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // "Ready to review" is the agents whose work is done and waiting for the user
@@ -404,6 +406,9 @@ func (s *Server) projectReview(w http.ResponseWriter, r *http.Request) error {
 	return reviewList(w, r, items)
 }
 
+// projectsConcurrency bounds how many projects are read at once.
+const projectsConcurrency = 8
+
 // allReview is GET /v1/review: every project's agents ready to review,
 // newest first, or reviewed (reviewList).
 func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
@@ -412,13 +417,26 @@ func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Each project's git reads are independent: run them side by side, and
+	// join them in project order so the list doesn't depend on who finished
+	// first.
+	per := make([][]api.ReviewItem, len(projects))
+	errs := make([]error, len(projects))
+	var g errgroup.Group
+	g.SetLimit(projectsConcurrency)
+	for i, p := range projects {
+		g.Go(func() error {
+			per[i], errs[i] = s.projectReviewItems(ctx, p)
+			return nil
+		})
+	}
+	_ = g.Wait()
 	var items []api.ReviewItem
-	for _, p := range projects {
-		more, err := s.projectReviewItems(ctx, p)
-		if err != nil {
-			return err
+	for i := range projects {
+		if errs[i] != nil {
+			return errs[i]
 		}
-		items = append(items, more...)
+		items = append(items, per[i]...)
 	}
 	return reviewList(w, r, items)
 }
