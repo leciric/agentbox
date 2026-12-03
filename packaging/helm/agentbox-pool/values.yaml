@@ -222,23 +222,21 @@ runner:
   # bursts into idle CPU: a 1-CPU request fit only ~4 agents on a 4-vCPU
   # node (Azure E4) that has memory for many more. Memory is what packs them.
   #
-  # ephemeral-storage is the exception, and has a limit: it is the node's OS
-  # disk (the workspace, the container's writable layer, logs, and with
-  # runner.docker the images). Without a request the scheduler packs runners
-  # onto one node until it hits DiskPressure, and the kubelet evicts pods it
-  # doesn't charge ("request is 0"), whichever are using the most. With one, the
-  # scheduler spreads runners by disk, and a runner over its LIMIT is evicted
-  # alone. The numbers assume a 96 GiB OS disk (AKS default for a spot pool),
-  # of which ~80 GiB is allocatable: 10Gi each fits 8 runners, where a runner
-  # that bursts to its 30Gi limit takes the room of 3. Scale them with the disk:
-  # allocatable / request = runners per node.
+  # ephemeral-storage has a request and NO limit: it is the node's OS disk (the
+  # workspace, the container's writable layer, logs, and with runner.docker the
+  # images), and an agent must have all the disk it needs. The 5Gi request only
+  # makes the scheduler keep ~5Gi per runner, so it spreads runners by disk
+  # instead of packing them onto one node; it is a floor, not a cap. Nothing
+  # evicts a runner for crossing a limit of its own. Under DiskPressure the
+  # kubelet evicts first whoever is furthest above their request. On a 96 GiB
+  # OS disk (~80 GiB allocatable) 5Gi each fits 16 runners: allocatable /
+  # request = runners per node. Whoever wants a per-pod cap can add
+  # `limits: {ephemeral-storage: ...}` here.
   resources:
     requests:
       cpu: 100m
       memory: 2Gi
-      ephemeral-storage: 10Gi
-    limits:
-      ephemeral-storage: 30Gi
+      ephemeral-storage: 5Gi
 
   # The longest a runner pod lives, whatever the agent is doing: it is sent
   # SIGTERM, pushes its work and goes. A forgotten agent costs a node.
@@ -247,10 +245,9 @@ runner:
   terminationGracePeriodSeconds: 120
 
   # Where the agent clones the repository. An emptyDir on the node's disk;
-  # sizeLimit evicts the pod when it fills ("" for no limit). It counts toward
-  # the pod's ephemeral-storage limit above, so keep it below that.
+  # sizeLimit evicts the pod when it fills; "" is no limit (the default).
   workspace:
-    sizeLimit: 20Gi
+    sizeLimit: ""
   # Chromium's /dev/shm, in memory.
   shm:
     sizeLimit: 1Gi
@@ -269,18 +266,13 @@ runner:
   docker:
     enabled: false
     # dockerd's /var/lib/docker (images, containers, volumes): an emptyDir on
-    # the node's disk. sizeLimit evicts the pod when it fills ("" for no limit).
-    sizeLimit: 30Gi
-    # Docker's images and layers need far more disk than the agent's checkout,
-    # and Kubernetes can't add quantities, so when docker is enabled these
-    # REPLACE the same keys of runner.resources (workspace 20Gi + docker 30Gi +
-    # the rest fit the limit). On a 96 GiB node (~80 GiB allocatable) a 25Gi
-    # request fits 3 runners. {} keeps runner.resources as it is.
-    resources:
-      requests:
-        ephemeral-storage: 25Gi
-      limits:
-        ephemeral-storage: 60Gi
+    # the node's disk. sizeLimit evicts the pod when it fills; "" is no limit.
+    sizeLimit: ""
+    # Replaces the same keys of runner.resources when docker is enabled (Helm
+    # can't add quantities). Empty: docker gets the same 5Gi request and no
+    # disk limit as without it. Set `requests.ephemeral-storage` here to keep
+    # more disk per runner for images, e.g. 25Gi.
+    resources: {}
 
   # An AKS arm64 Spot node pool (aks-organic-dev's agentboxsp), labelled and
   # tainted agentbox.io/pool=spaces and kubernetes.azure.com/scalesetpriority=spot.
