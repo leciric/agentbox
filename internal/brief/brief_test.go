@@ -77,6 +77,8 @@ func TestRender(t *testing.T) {
 			IP:       "10.239.149.27",
 			GitHub:   true,
 			AgentPRs: true,
+			// Claude Code: the recording procedure is the desktop subagent's.
+			DesktopSubagent: true,
 		},
 		// A repository with no remote (one made from a plain folder): nothing
 		// to push, whatever AgentPRs says.
@@ -351,12 +353,12 @@ func TestRenderAgentPRs(t *testing.T) {
 	}
 	on, off := render(true), render(false)
 	for _, want := range []string{"push `agentbox/feat-x` to `origin` and open a pull request",
-		"conventional commit", "agentbox media save <media>", "--attach '/tmp/<media>.png#", "Never push to `main`, merge or close a pull request"} {
+		"conventional commit", "agentbox media save <name>", "--attach '/tmp/<name>.png#", "Never push to `main`, merge or close a pull request"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("on: the brief doesn't say %q", want)
 		}
 	}
-	for _, not := range []string{"Don't push.", "**Don't push, and don't open"} {
+	for _, not := range []string{"Don't push.", "Don't open, merge or close anything"} {
 		if strings.Contains(on, not) {
 			t.Errorf("on: the brief still says %q", not)
 		}
@@ -1108,6 +1110,23 @@ func TestRenderLeadAgentTool(t *testing.T) {
 		}
 		if !strings.Contains(got, want) {
 			t.Errorf("with AgentTool %q the brief doesn't say %q", tool, want)
+		}
+	}
+}
+
+// TestRenderDesktopSubagent checks the recording procedure is in the brief
+// only for tools with no desktop subagent to carry it.
+func TestRenderDesktopSubagent(t *testing.T) {
+	for _, sub := range []bool{true, false} {
+		got, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "b", BaseRef: "main", DesktopSubagent: sub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(got, "~/walks/<name>.json"); has == sub {
+			t.Errorf("DesktopSubagent %v: procedure in the brief is %v", sub, has)
+		}
+		if has := strings.Contains(got, "Hand each walkthrough to the `desktop` subagent"); has != sub {
+			t.Errorf("DesktopSubagent %v: hand-off in the brief is %v", sub, has)
 		}
 	}
 }

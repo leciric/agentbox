@@ -817,6 +817,8 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		AgentPRs:     p.AgentPRs,
 		NoRemote:     gitrepo.NoRemote(p.Root),
 		FullSuite:    p.FullTestSuite && s.blockFullSuite(r.Context()),
+		// An agent not made yet gets the default tool, Claude Code.
+		DesktopSubagent: a.AI == "" || a.AI == "claude",
 
 		Knowledge:     knowledge,
 		CompactWindow: compactWindow,

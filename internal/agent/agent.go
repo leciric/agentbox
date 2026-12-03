@@ -274,8 +274,8 @@ type Manager struct {
 	// PoolRemote, when set, is where a pool agent's runner clones repo from
 	// instead of GitHub: for tests.
 	PoolRemote func(repo github.Repo) string
-	Paths   paths.Paths
-	Creds   credentials.Store
+	Paths      paths.Paths
+	Creds      credentials.Store
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
 	// file inside each one (secrets.go).
 	Secrets secrets.Store
@@ -1778,33 +1778,34 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		return "", err
 	}
 	return brief.Render(brief.Data{
-		Project:        a.Project,
-		ProjectName:    p.DisplayName,
-		Agent:          a.Name,
-		Title:          a.Title,
-		Worktree:       a.Worktree,
-		Branch:         a.Branch,
-		BaseRef:        a.BaseRef,
-		Parent:         m.stackParent(ctx, a),
-		IP:             ip,
-		EnvFiles:       envFiles,
-		NodeModules:    m.nodeModulesDirs(a),
-		CargoTargets:   m.buildOutputDirs(a),
-		Secrets:        secretNames,
-		Android:        android.IsProject(a.Worktree),
-		IOS:            hostos.OS() == "darwin" && iossim.IsProject(a.Worktree),
-		IOSPorts:       p.IOSForwardPorts,
-		GitHub:         m.Creds.HasGitHubLogin(),
-		VM:             hostos.InVM(),
-		Host:           hostos.Name(),
-		Instructions:   instructions,
-		Notes:          projectNotes,
-		Nesting:        p.Nesting,
-		AgentPRs:       p.AgentPRs,
-		NoRemote:       gitrepo.NoRemote(p.Root),
-		CreditAITool:   m.creditAITool(ctx),
-		FullSuite:      p.FullTestSuite && m.blockFullSuite(ctx),
-		BuiltWithBadge: m.builtWithBadge(ctx),
+		Project:         a.Project,
+		ProjectName:     p.DisplayName,
+		Agent:           a.Name,
+		Title:           a.Title,
+		Worktree:        a.Worktree,
+		Branch:          a.Branch,
+		BaseRef:         a.BaseRef,
+		Parent:          m.stackParent(ctx, a),
+		IP:              ip,
+		EnvFiles:        envFiles,
+		NodeModules:     m.nodeModulesDirs(a),
+		CargoTargets:    m.buildOutputDirs(a),
+		Secrets:         secretNames,
+		Android:         android.IsProject(a.Worktree),
+		IOS:             hostos.OS() == "darwin" && iossim.IsProject(a.Worktree),
+		IOSPorts:        p.IOSForwardPorts,
+		GitHub:          m.Creds.HasGitHubLogin(),
+		VM:              hostos.InVM(),
+		Host:            hostos.Name(),
+		Instructions:    instructions,
+		Notes:           projectNotes,
+		Nesting:         p.Nesting,
+		AgentPRs:        p.AgentPRs,
+		NoRemote:        gitrepo.NoRemote(p.Root),
+		CreditAITool:    m.creditAITool(ctx),
+		FullSuite:       p.FullTestSuite && m.blockFullSuite(ctx),
+		BuiltWithBadge:  m.builtWithBadge(ctx),
+		DesktopSubagent: a.AI == "claude",
 
 		Knowledge:     knowledge,
 		CompactWindow: compactWindow,
