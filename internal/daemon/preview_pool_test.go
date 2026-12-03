@@ -138,6 +138,9 @@ func TestPreviewReachesAPoolAgentThroughItsRunner(t *testing.T) {
 	if _, err := c.End(ctx, placed.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The daemon keeps a running machine's status for a moment (pool's
+	// placementOf): the first request finds the runner gone, which drops it.
+	_, _ = get(port)
 	d.srv.mu.Lock()
 	delete(d.srv.previewIPs, a.Ref())
 	d.srv.mu.Unlock()

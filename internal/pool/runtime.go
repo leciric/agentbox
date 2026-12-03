@@ -484,6 +484,7 @@ func (r *Runtime) ExecInput(ctx context.Context, stdin io.Reader, name string, c
 	}
 	var stdout, stderr bytes.Buffer
 	code, err := c.Run(ctx, id, runnerapi.ExecRequest{Command: command}, stdin, &stdout, &stderr, nil)
+	r.gone(id, err)
 	if err != nil {
 		return stdout.String(), fmt.Errorf("%s in %s: %w", strings.Join(command, " "), name, err)
 	}
@@ -693,7 +694,17 @@ func (r *Runtime) DialPort(ctx context.Context, name string, port int) (net.Conn
 	if err != nil {
 		return nil, err
 	}
-	return c.Dial(ctx, id, port)
+	conn, err := c.Dial(ctx, id, port)
+	r.gone(id, err)
+	return conn, err
+}
+
+// gone drops what the hub last said about the placement id when reaching its
+// runner found it gone, so the next status asks again.
+func (r *Runtime) gone(id string, err error) {
+	if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrNoPlacement) {
+		r.forgetStatus(id)
+	}
 }
 
 // ServeSocket has name's runner listen on the unix socket path in its pod and
