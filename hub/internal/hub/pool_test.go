@@ -584,17 +584,40 @@ func TestPoolEndedElsewhere(t *testing.T) {
 func TestPoolPage(t *testing.T) {
 	h, owner := adminHub(t, nil)
 	someone := h.signIn("someone@example.com")
-	get := func(token string) string {
-		resp := h.do("GET", "/hub/", token, nil)
+	get := func(path, token string) (int, string) {
+		resp := h.do("GET", path, token, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return string(body)
+		return resp.StatusCode, string(body)
 	}
-	if body := get(owner); !strings.Contains(body, "Agent pool") || !strings.Contains(body, "Make a runner secret") {
-		t.Error("the owner's page has no pool")
+	// The owner's console has the pool: its overview, agents and secrets.
+	for path, want := range map[string]string{"/hub/": `id="st-running"`, "/hub/agents": `id="tab-history"`, "/hub/secrets": `id="pool-token-form"`} {
+		if code, body := get(path, owner); code != http.StatusOK || !strings.Contains(body, want) || !strings.Contains(body, `href="/hub/secrets"`) {
+			t.Errorf("owner %s: %d, %s shown = %v", path, code, want, strings.Contains(body, want))
+		}
 	}
-	if body := get(someone); strings.Contains(body, "Agent pool") {
-		t.Error("someone else's page has the pool")
+	// Anyone else signed in has the rest of it, and not the pool.
+	if code, body := get("/hub/", someone); code != http.StatusOK || strings.Contains(body, `id="st-running"`) || strings.Contains(body, `href="/hub/secrets"`) || !strings.Contains(body, `href="/hub/devices"`) {
+		t.Errorf("someone's overview: %d", code)
+	}
+	for _, path := range []string{"/hub/agents", "/hub/secrets"} {
+		if code, _ := get(path, someone); code != http.StatusNotFound {
+			t.Errorf("someone %s: %d", path, code)
+		}
+	}
+	for _, path := range []string{"/hub/devices", "/hub/environments"} {
+		if code, body := get(path, someone); code != http.StatusOK || !strings.Contains(body, `class="active"`) {
+			t.Errorf("someone %s: %d", path, code)
+		}
+	}
+	// Signed out, every console page sends the browser to the home page,
+	// which offers to connect it.
+	for _, path := range []string{"/hub/agents", "/hub/secrets", "/hub/devices", "/hub/environments"} {
+		resp := h.do("GET", path, "", nil)
+		_ = resp.Body.Close()
+		if resp.Request.URL.Path != "/hub/" {
+			t.Errorf("signed out %s: ended at %s", path, resp.Request.URL.Path)
+		}
 	}
 }
 

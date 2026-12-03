@@ -15,7 +15,7 @@ import (
 //go:embed mcp.html
 var mcpHTML string
 
-var mcpTemplate = template.Must(template.New("mcp").Parse(mcpHTML))
+var mcpTemplate = template.Must(template.Must(template.New("mcp").Parse(mcpHTML)).Parse(styleHTML))
 
 // authorizeParams are the OAuth parameters the page carries from its first
 // request to its last, as hidden fields.
