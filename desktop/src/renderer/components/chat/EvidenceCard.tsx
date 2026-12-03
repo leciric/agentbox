@@ -235,8 +235,11 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line-faint p-2.5">
-        <div className="flex min-w-0 flex-1 gap-1.5">
+      {/* The thumbnails keep their width (flex-basis auto): where the card is
+          too narrow for them and the actions, a phone's, the actions wrap to a
+          row of their own, at its right, rather than lie over them. */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-line-faint p-2.5" data-evidence-actions>
+        <div className="flex min-w-0 flex-[1_1_auto] gap-1.5 overflow-hidden">
           {shots.map((s) => (
             <button
               key={s.id}
@@ -256,7 +259,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
           )}
         </div>
         {item && (
-          <Button size="sm" onClick={review_} data-evidence-review>
+          <Button size="sm" className="ml-auto" onClick={review_} data-evidence-review>
             {t('evidence.review')}
           </Button>
         )}
