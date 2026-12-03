@@ -109,7 +109,7 @@ hub:
     node:                          # a runner node's allocatable resources
       cpu: 3860m
       memory: 28Gi
-      ephemeral-storage: 80Gi      # the 96 GiB OS disk
+      ephemeral-storage: 180Gi     # the 200 GB ephemeral OS disk, on local NVMe
     budgetPerMonth: 300            # what the estimates are measured against; 0: none
 
   resources:

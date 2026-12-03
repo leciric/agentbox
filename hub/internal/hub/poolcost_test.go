@@ -10,7 +10,7 @@ import (
 // aksOrganicDev is the chart's default hub.cost: aks-organic-dev, eastus2.
 const aksOrganicDev = `{"hubPerHour":0.062,"hubDiskPerMonth":9.9,"databasePerMonth":10,
 	"nodeSize":"Standard_E4pds_v6","spotPerHour":0.043243,"payAsYouGoPerHour":0.234,"minNodes":0,"maxNodes":7,
-	"node":{"cpu":"3860m","memory":"28Gi","ephemeral-storage":"80Gi"},
+	"node":{"cpu":"3860m","memory":"28Gi","ephemeral-storage":"180Gi"},
 	"runner":{"cpu":"100m","memory":"2Gi","ephemeral-storage":"5Gi"},"budgetPerMonth":300}`
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
@@ -20,7 +20,7 @@ func TestPoolCostEstimate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Memory packs them: 28Gi / 2Gi = 14, before disk (16) and CPU (38).
+	// Memory packs them: 28Gi / 2Gi = 14, before disk (36) and CPU (38).
 	if c.perNode != 14 {
 		t.Fatalf("runners per node = %d, want 14", c.perNode)
 	}
