@@ -299,6 +299,12 @@ func (s *Server) agentByRef(ctx context.Context, ref string) (state.Agent, error
 	return s.store.Agent(ctx, project, name)
 }
 
+// poolMachine is whether instance is a pool agent's machine, a runner pod
+// whose memory is the cluster's, not this VM's.
+func (s *Server) poolMachine(instance string) bool {
+	return s.pools != nil && s.pools.Has(instance)
+}
+
 // startHeavy is POST /v1/self/heavy: a heavy command of the calling agent's
 // starting, or asking again while it runs. It starts at once: nothing waits
 // for memory (api.HeavyRequest.WaitSeconds is a daemon before this one's),
@@ -319,6 +325,12 @@ func (s *Server) startHeavy(instance string) func(http.ResponseWriter, *http.Req
 		ttl := heavyTTL
 		if req.TTLSeconds > 0 {
 			ttl = min(time.Duration(req.TTLSeconds)*time.Second, heavyMaxTTL)
+		}
+		// A pool agent's machine is a pod whose memory belongs to the cluster:
+		// it starts at once, uncounted, with the worker counts as they are
+		// (Workers 0), and nothing of it is kept here.
+		if s.poolMachine(instance) {
+			return writeJSON(w, http.StatusOK, api.HeavyStart{Started: true})
 		}
 		a, err := s.store.AgentByInstance(r.Context(), instance)
 		if err != nil {
@@ -371,6 +383,11 @@ func (s *Server) joinHeavy(instance string) func(http.ResponseWriter, *http.Requ
 		if req.PID <= 0 {
 			return fmt.Errorf("say which process joins it")
 		}
+		// A pod's PIDs are not in any cgroup of this VM.
+		if s.poolMachine(instance) {
+			w.WriteHeader(http.StatusNoContent)
+			return nil
+		}
 		a, err := s.store.AgentByInstance(r.Context(), instance)
 		if err != nil {
 			return err
@@ -402,6 +419,10 @@ func (s *Server) endHeavy(instance string) func(http.ResponseWriter, *http.Reque
 		var end api.HeavyEnd
 		if err := readJSON(r, &end); err != nil {
 			return err
+		}
+		if s.poolMachine(instance) { // nothing was kept for it
+			w.WriteHeader(http.StatusNoContent)
+			return nil
 		}
 		a, err := s.store.AgentByInstance(r.Context(), instance)
 		if err != nil {

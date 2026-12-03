@@ -16,6 +16,7 @@ import (
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/memory"
+	"agentbox/internal/pool"
 	"agentbox/internal/pressure"
 	"agentbox/internal/state"
 )
@@ -794,5 +795,41 @@ func TestAgentCapsFollowTheShareAndTheVMsSwap(t *testing.T) {
 	p.srv.watchMemory(ctx)
 	if c := got(); c.SwapMax != 0 || c.PidsMax != agent.AgentPidsMax {
 		t.Errorf("unreadable swap: caps = %+v, want swap untouched", c)
+	}
+}
+
+// A pool agent's machine is a pod whose memory is the cluster's: its heavy
+// run starts at once, isn't counted among the VM's runs, and joining it and
+// ending it touch no cgroup of this VM (its PIDs aren't in the machine).
+func TestPoolAgentHeavyIsNeitherQueuedNorJoined(t *testing.T) {
+	t.Parallel()
+	p := newPressureTest(t)
+	p.srv.pools.Add(p.instance, pool.Machine{Pool: "gke", Placement: "pl-1"})
+	p.set(90, 60)
+	p.setAvailable(0.5, 4)
+	p.srv.stepPressure(context.Background())
+
+	if got := p.ask(t, p.instance, "build"); !got.Started || got.Workers != 0 {
+		t.Fatalf("start = %+v, want started with the worker counts left alone", got)
+	}
+	if runs := p.srv.heavy.g.Running(); len(runs) != 0 {
+		t.Errorf("the VM counts %d runs for a pool agent", len(runs))
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/self/heavy/build/join", strings.NewReader(`{"pid":44372}`))
+	r.SetPathValue("key", "build")
+	if err := p.srv.joinHeavy(p.instance)(w, r); err != nil || w.Code != http.StatusNoContent {
+		t.Fatalf("join = %d, %v", w.Code, err)
+	}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest(http.MethodDelete, "/v1/self/heavy/build", strings.NewReader(`{}`))
+	r.SetPathValue("key", "build")
+	if err := p.srv.endHeavy(p.instance)(w, r); err != nil || w.Code != http.StatusNoContent {
+		t.Fatalf("end = %d, %v", w.Code, err)
+	}
+	p.cg.mu.Lock()
+	defer p.cg.mu.Unlock()
+	if len(p.cg.placed) != 0 || len(p.cg.removed) != 0 {
+		t.Errorf("cgroups touched: placed %v, removed %v", p.cg.placed, p.cg.removed)
 	}
 }
