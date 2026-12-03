@@ -3,7 +3,8 @@
 //! project's agents are placed on one of them (its placement saved by PATCH
 //! /v1/projects/<p>), and the first three of its agents are on it: agent-01
 //! third in the pool's queue, agent-02 queued long enough that the pool waits
-//! for a machine in the cluster, agent-03 running in its pod. Cancelling a
+//! for a machine in the cluster, agent-03 running in its pod (its runner pod
+//! and node named). Cancelling a
 //! queued agent's create job (POST /v1/jobs/<id>/cancel) removes it, as the
 //! daemon's rollback does. The other projects have no origin on GitHub.
 //! team serves the project and gpu-lab none yet; PUT and DELETE
@@ -82,7 +83,13 @@ pub fn dress(a: &mut FleetAgent, i: usize) {
                 waiting: i == 1,
             });
         }
-        _ => a.state = "running".into(),
+        _ => {
+            a.state = "running".into();
+            a.pool_runner = Some(PoolRunner {
+                pod: "agentbox-runner-7x2kq".into(),
+                node: "aks-agents-38212945-vmss000004".into(),
+            });
+        }
     }
 }
 

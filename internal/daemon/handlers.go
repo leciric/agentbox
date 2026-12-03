@@ -1105,6 +1105,15 @@ func toAPIPoolQueue(q *pool.Queue) *api.PoolQueue {
 	return &api.PoolQueue{Position: q.Position, Waiting: q.Waiting}
 }
 
+// toAPIPoolRunner is the runner pod a pool agent's machine runs in, for the
+// API; nil while none took it.
+func toAPIPoolRunner(r *pool.Runner) *api.PoolRunner {
+	if r == nil {
+		return nil
+	}
+	return &api.PoolRunner{Pod: r.Pod, Node: r.Node}
+}
+
 func toAPIAgent(st agent.Status) api.Agent {
 	a := st.Agent
 	return api.Agent{
@@ -1122,6 +1131,7 @@ func toAPIAgent(st agent.Status) api.Agent {
 		Source:     a.Source,
 		Placement:  a.Placement,
 		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
+		PoolRunner: toAPIPoolRunner(st.PoolRunner),
 
 		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,

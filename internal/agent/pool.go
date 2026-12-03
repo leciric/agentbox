@@ -210,6 +210,7 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	if err != nil {
 		return a, "setting the runner up", err
 	}
+	m.Pools.SetRunnerInfo(a.Instance, placed.ID, info)
 	if info.Workspace != "" && info.Workspace != a.Worktree {
 		a.Worktree = info.Workspace
 		if err := m.Store.SetAgentWorktree(ctx, a.Project, a.Name, a.Worktree); err != nil {

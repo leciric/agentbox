@@ -410,6 +410,7 @@ impl AppView {
                         // A pool agent's place in its pool's queue moves
                         // while its state stays initializing.
                         a.pool_queue = change.pool_queue;
+                        a.pool_runner = change.pool_runner;
                         if a.state != change.state {
                             // Being made, it has a create job to cancel;
                             // once made, none, which the fleet says again.

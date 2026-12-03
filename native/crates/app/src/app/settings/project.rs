@@ -1228,7 +1228,7 @@ impl AppView {
                                 Btn::Ghost,
                                 false,
                                 cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.open_settings_at("agents".into(), window, cx)
+                                    this.open_settings_at("general".into(), window, cx)
                                 }),
                             ))
                             .into_any_element(),

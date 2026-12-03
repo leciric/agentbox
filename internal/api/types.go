@@ -1168,6 +1168,10 @@ type Agent struct {
 	// pool's queue, being made or started again; absent once a runner took
 	// it, and for an agent on this machine.
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// PoolRunner is the runner pod a pool agent's machine runs in, once a
+	// runner took its placement; absent before, and for an agent on this
+	// machine.
+	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
 	// CreateJob is the job making the agent, while one is: cancelling it
 	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
 	CreateJob string `json:"createJob,omitempty"`
@@ -3414,6 +3418,8 @@ type AgentChange struct {
 	WaitingForImage bool `json:"waitingForImage,omitempty"`
 	// PoolQueue is Agent.PoolQueue.
 	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// PoolRunner is Agent.PoolRunner.
+	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
 	// Reclaimed is Agent.Reclaimed.
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
@@ -4610,6 +4616,16 @@ type PoolQueue struct {
 	// Waiting is set once it has been queued long enough that the pool is
 	// waiting for a machine, such as a node the cluster adds.
 	Waiting bool `json:"waiting,omitempty"`
+}
+
+// PoolRunner is the runner pod a pool agent's machine runs in
+// (Agent.PoolRunner).
+type PoolRunner struct {
+	// Pod is the runner pod's name.
+	Pod string `json:"pod"`
+	// Node is the Kubernetes node the pod runs on; absent when the runner
+	// didn't say (a chart from before it did).
+	Node string `json:"node,omitempty"`
 }
 
 // PoolConnectRequest is PUT /v1/pools/{name}: connects (or reconnects) a pool

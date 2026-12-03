@@ -121,6 +121,11 @@ spec:
                   secretKeyRef:
                     name: {{ $secretName }}
                     key: {{ .Values.runnerSecret.key }}
+              # Shown beside the agent in the apps (runnerapi.NodeEnv).
+              - name: AGENTBOX_RUNNER_NODE
+                valueFrom:
+                  fieldRef:
+                    fieldPath: spec.nodeName
               - name: AGENTBOX_RUNNER_READY_FILE
                 value: /run/agentbox/ready
               {{- if .Values.runner.docker.enabled }}

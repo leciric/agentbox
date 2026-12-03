@@ -3266,15 +3266,15 @@
   },
   {
     "id": "pool-settings-dark",
-    "description": "Settings → Agents → Pools: connect a pool with a hub URL and a pool token, and the two pools connected, one where the project's agents run — dark",
-    "query": "settings=agents&pool=1&theme=dark",
+    "description": "Settings → General → Pools: connect a pool with a hub URL and a pool token, and the two pools connected, one where the project's agents run — dark",
+    "query": "settings=general&pool=1&theme=dark",
     "width": 1280,
     "height": 2000
   },
   {
     "id": "pool-settings-light",
     "description": "Same as pool-settings-dark, light appearance, at a narrow width",
-    "query": "settings=agents&pool=1&theme=light",
+    "query": "settings=general&pool=1&theme=light",
     "width": 480,
     "height": 3000
   },

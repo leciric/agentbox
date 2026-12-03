@@ -1,10 +1,11 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, ExternalLink, Laptop, Link2, LoaderCircle, LogIn, LogOut, MonitorSmartphone, Server, ShieldCheck } from 'lucide-react';
+import { Check, ChevronsUpDown, Cloud, ExternalLink, Laptop, Link2, LoaderCircle, LogIn, LogOut, MonitorSmartphone, Server, ShieldCheck } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { EnvironmentTarget, HubAppPairing } from '../../preload';
 import type { HubDevice, HubPairingInfo, RemoteStatus } from '../../shared/api';
 import { api } from '../lib/api';
+import { poolsOnHub } from '../lib/placement';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { QRCode } from './PhoneSettings';
@@ -69,6 +70,9 @@ export function EnvironmentSwitcher() {
   // This machine's own connection to a hub, which only the app managing it
   // can change.
   const local = !web && current?.kind === 'local';
+  // A hub with no environment is often only a pool's (Settings → General →
+  // Pools): it is listed as that, not as an AgentBox to manage.
+  const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: !web && (hubs.data?.length ?? 0) > 0 });
   const remoteStatus = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && (hubs.data?.length ?? 0) > 0, refetchInterval: 10_000 });
 
   return (
@@ -97,13 +101,35 @@ export function EnvironmentSwitcher() {
               {t('shell.env.thisMachine')}
             </MenuItem>
           )}
-          {hubs.data?.map((hub, i) => (
+          {hubs.data?.map((hub, i) => {
+            const empty = environments[i]?.data?.length === 0;
+            const onPools = poolsOnHub(hub.url, pools.data);
+            if (empty) {
+              // Nothing to manage on it: one line says what it is, and this
+              // machine can still become its first environment.
+              return (
+                <Fragment key={hub.url}>
+                  {(!web || i > 0) && <MenuSeparator />}
+                  <MenuLabel>
+                    <span className="flex min-w-0 items-center gap-1.5" data-hub-no-environments={onPools.length ? 'pool' : 'empty'}>
+                      {onPools.length > 0 && <Cloud className="size-3 shrink-0" />}
+                      <span className="truncate">{hostOf(hub.url)}</span>
+                    </span>
+                  </MenuLabel>
+                  <div className="px-2.5 pb-1.5 text-xs leading-snug text-subtle">{onPools.length > 0 ? t('shell.env.poolHub', { pools: onPools.join(', '), count: onPools.length }) : t('shell.env.none')}</div>
+                  {local && <ConnectThisItem hub={hub.url} status={remoteStatus.data} onSelect={() => setConnectingThis(hub.url)} />}
+                  <MenuItem icon={LogOut} onSelect={() => logout.mutate(hub.url)} hint={hub.email}>
+                    {t('shell.env.signOut')}
+                  </MenuItem>
+                </Fragment>
+              );
+            }
+            return (
             <Fragment key={hub.url}>
               {(!web || i > 0) && <MenuSeparator />}
               <MenuLabel>{hostOf(hub.url)}</MenuLabel>
               {environments[i]?.isPending && <div className="px-2.5 py-1.5 text-xs text-subtle">{t('common.loading')}</div>}
               {environments[i]?.error && <div className="px-2.5 py-1.5 text-xs text-rose-300">{errorMessage(environments[i].error)}</div>}
-              {environments[i]?.data?.length === 0 && <div className="px-2.5 py-1.5 text-xs text-subtle">{t('shell.env.none')}</div>}
               {environments[i]?.data?.map((env) => {
                 const selected = remote && current.hub === hub.url && current.environmentId === env.id;
                 return (
@@ -133,7 +159,8 @@ export function EnvironmentSwitcher() {
                 {t('shell.env.signOut')}
               </MenuItem>
             </Fragment>
-          ))}
+            );
+          })}
           {!web && (
             <>
               <MenuSeparator />

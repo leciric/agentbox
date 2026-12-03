@@ -1379,6 +1379,11 @@ impl AppView {
             Whose::Agent(r) => self.render_agent_view(r, cx),
             Whose::Past(r) => self.render_past_view(r, cx),
         };
+        // Where an agent runs, between its header and its view (RunsOn.tsx).
+        let runs_on = match &whose {
+            Whose::Agent(r) => self.agent_by_ref(r).map(|a| render_runs_on(a)),
+            _ => None,
+        };
         v_flex()
             .w(px(width))
             .flex_none()
@@ -1387,6 +1392,7 @@ impl AppView {
             .border_l_1()
             .border_color(theme::line_faint())
             .child(header)
+            .children(runs_on)
             .child(div().flex_1().min_h_0().min_w_0().overflow_hidden().child(
                 crate::motion::fade_in(div().size_full().child(body), body_key),
             ))
@@ -3563,4 +3569,93 @@ fn peek_lines(s: &agentbox_api::ChatSession) -> Vec<String> {
         ));
     }
     out
+}
+
+/// render_runs_on is the line atop an agent's panel that says where its
+/// machine runs (RunsOn.tsx): this machine, or a pool with the runner pod and
+/// node it got, and whether it is queued, waiting for a machine or running.
+fn render_runs_on(a: &FleetAgent) -> AnyElement {
+    let w = super::agent_status::runs_on(
+        &a.placement,
+        &a.state,
+        a.pool_queue.as_ref(),
+        a.pool_runner.as_ref(),
+    );
+    let dot = match w.state {
+        "running" => Some(theme::emerald(400)),
+        "queued" | "waiting" => Some(theme::amber(400)),
+        "stopped" => Some(theme::faint()),
+        _ => None,
+    };
+    let (icon, place, detail) = match &w.pool {
+        Some(pool) => ("cloud", tv("agent.runsOn.pool", &[("pool", pool.as_str().into())]), w.label.clone()),
+        None => ("laptop", t("agent.runsOn.local"), t("agent.runsOn.localDetail")),
+    };
+    let pill = |icon: &str, tip: String, text: String| {
+        h_flex()
+            .id(SharedString::from(format!("runs-on-{icon}")))
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .child(crate::icons::ic(icon).size(px(12.)).flex_none())
+            .child(div().min_w_0().truncate().child(text))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+    };
+    v_flex()
+        .flex_none()
+        .min_w_0()
+        .gap(px(2.))
+        .px_3()
+        .py_1p5()
+        .border_b_1()
+        .border_color(theme::line_faint())
+        .text_size(theme::text::CAPTION)
+        .child(
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .child(
+                    crate::icons::ic(icon)
+                        .size(px(14.))
+                        .flex_none()
+                        .text_color(theme::subtle()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::secondary())
+                        .child(place),
+                )
+                .when(w.pool.is_none(), |el| el.child(div().flex_none().text_color(theme::subtle()).child("·")))
+                .when_some(dot, |el, c| {
+                    el.child(div().flex_none().size(px(6.)).rounded_full().bg(c))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme::subtle())
+                        .child(detail),
+                ),
+        )
+        .when_some(w.pod.clone(), |el, pod| {
+            el.child(
+                h_flex()
+                    .min_w_0()
+                    .pl_5()
+                    .gap_3()
+                    .font_family(theme::mono())
+                    .text_size(theme::text::MICRO)
+                    .text_color(theme::subtle())
+                    .child(pill("box", t("agent.runsOn.pod"), pod))
+                    .child(pill(
+                        "server",
+                        t("agent.runsOn.node"),
+                        w.node.clone().unwrap_or_else(|| t("agent.runsOn.nodeUnknown")),
+                    )),
+            )
+        })
+        .into_any_element()
 }

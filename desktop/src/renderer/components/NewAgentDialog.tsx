@@ -119,7 +119,7 @@ export function NewAgentDialog({
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, enabled: open && form.ai === 'opencode' });
   const base = useQuery({ queryKey: ['base', form.project], queryFn: () => api.base(form.project), enabled: open && form.project !== '' });
   const selected = projects.data?.find((p) => p.name === form.project);
-  // Where it can run: offered once there is a pool to choose (Settings → Agents → Pools).
+  // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
   const placeOptions = places(selected, pools.data ?? []);
   const allowedAccounts = selected?.claudeAccounts ?? [];

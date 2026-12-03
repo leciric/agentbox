@@ -419,6 +419,7 @@ export interface Agent {
   state: string;
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
+  poolRunner?: PoolRunner;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -1150,6 +1151,7 @@ export interface AgentChange {
   memory?: MemoryHold;
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
+  poolRunner?: PoolRunner;
   reclaimed?: string;
   hold?: string;
 }
@@ -2462,6 +2464,7 @@ export interface FleetAgent {
   state: string;
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
+  poolRunner?: PoolRunner;
   createJob?: string;
   memory?: MemoryHold;
   reclaimed?: string;
@@ -2902,6 +2905,11 @@ export interface PoolConnectRequest {
 export interface PoolQueue {
   position?: number;
   waiting?: boolean;
+}
+
+export interface PoolRunner {
+  pod: string;
+  node?: string;
 }
 
 export interface RemoteStatus {

@@ -322,7 +322,7 @@
 //                           and succeed
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
-//   ?pool=1                 pools connected (Settings → Agents → Pools), the
+//   ?pool=1                 pools connected (Settings → General → Pools), the
 //                           project's agents placed on one, and three agents
 //                           on it: agent-110 in its queue, agent-111 waiting
 //                           for a machine in the cluster, agent-112 running.
@@ -713,7 +713,7 @@ if (chat === 'imagewait') {
   const auth = api.auth;
   api.auth = async () => ({ ...(await auth()), claudeAccounts: [signedIn] });
 }
-// ?pool=1: two pools connected (Settings → Agents → Pools), the project's
+// ?pool=1: two pools connected (Settings → General → Pools), the project's
 // agents placed on one of them, and three agents on it: agent-110 third in
 // the pool's queue, agent-111 queued long enough that the pool waits for a
 // machine in the cluster, agent-112 running in its pod. The other projects
@@ -729,7 +729,7 @@ if (pool) {
   fixtures.agents.unshift(
     { ...onTeam, ref: `${PROJECT}/agent-110`, name: 'agent-110', instance: 'ab-agentbox-agent-110', title: 'Retry webhooks with backoff', branch: 'agentbox/webhook-backoff', state: 'initializing', poolQueue: { position: 3 }, createJob: 'job-create-110' },
     { ...onTeam, ref: `${PROJECT}/agent-111`, name: 'agent-111', instance: 'ab-agentbox-agent-111', title: 'Index the audit log by tenant', branch: 'agentbox/audit-index', state: 'initializing', poolQueue: { position: 1, waiting: true }, createJob: 'job-create-111' },
-    { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17' },
+    { ...onTeam, ref: `${PROJECT}/agent-112`, name: 'agent-112', instance: 'ab-agentbox-agent-112', title: 'Speed up the CSV export', branch: 'agentbox/csv-speed', state: 'running', chat: 'idle', ip: '10.244.3.17', poolRunner: { pod: 'agentbox-runner-7x2kq', node: 'aks-agents-38212945-vmss000004' } },
   );
   for (const p of fixtures.projects) {
     if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
@@ -750,7 +750,13 @@ if (pool) {
   };
 }
 seedQueryClient(queryClient, fixtures);
-if (pool) queryClient.setQueryData(['pools'], poolFixtures);
+if (pool) {
+  queryClient.setQueryData(['pools'], poolFixtures);
+  // Signed in to the pool's hub, which serves the pool alone: the environment
+  // switcher lists it as the pool's hub, not as an AgentBox to manage.
+  queryClient.setQueryData(['hubs'], [{ url: 'https://hub.acme.dev', email: 'ada@acme.dev' }]);
+  queryClient.setQueryData(['hub-environments', 'https://hub.acme.dev'], []);
+}
 if (imageRun === 'downloading' || imageRun === 'failed') {
   const status: T.ImageStatus =
     imageRun === 'failed'

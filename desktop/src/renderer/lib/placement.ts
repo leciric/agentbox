@@ -1,6 +1,6 @@
 // Where an agent's machine runs (T.Agent.placement, T.Project.placement):
 // this machine, or a pool — a Kubernetes cluster's pods, handed out by a hub
-// (Settings → Agents → Pools). The daemon stores "" for this machine and
+// (Settings → General → Pools). The daemon stores "" for this machine and
 // "pool:<name>" for a pool; a request may say "local" for this machine, which
 // is what the pickers send, so that a new agent's "this machine" isn't read
 // as "the project's".
@@ -79,4 +79,39 @@ export function poolQueueLabel(agent: Pick<T.Agent, 'poolQueue'>): string | unde
   if (!q) return undefined;
   if (q.waiting) return t('agent.status.poolWaiting');
   return t('agent.status.poolQueued', { position: q.position ?? 0 });
+}
+
+// RunsOn is where an agent's machine runs, as its panel says it: this
+// machine, or a pool with its runner pod and node and how far it got.
+export interface RunsOn {
+  kind: PlaceKind;
+  pool?: string;
+  // queued (with its place in line), waiting (for a machine in the cluster),
+  // running (a runner pod took it), or stopped (no pod).
+  state: 'queued' | 'waiting' | 'running' | 'stopped' | 'local';
+  // The state in words.
+  label: string;
+  pod?: string;
+  node?: string;
+}
+
+export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRunner' | 'state'>): RunsOn {
+  const pool = poolOf(agent.placement);
+  if (!pool) return { kind: 'local', state: 'local', label: t('agent.runsOn.local') };
+  const q = agent.poolQueue;
+  if (q) return { kind: 'pool', pool, state: q.waiting ? 'waiting' : 'queued', label: poolQueueLabel(agent)! };
+  const r = agent.poolRunner;
+  if (r && agent.state !== 'stopped') {
+    return { kind: 'pool', pool, state: 'running', label: t(agent.state === 'running' ? 'agent.runsOn.running' : 'agent.runsOn.starting'), pod: r.pod, node: r.node || undefined };
+  }
+  if (agent.state === 'stopped' || agent.state === 'missing') return { kind: 'pool', pool, state: 'stopped', label: t('agent.runsOn.stopped') };
+  return { kind: 'pool', pool, state: 'queued', label: t('agent.runsOn.placing') };
+}
+
+// poolsOnHub is the pools connected through hub, by name: a hub signed in to
+// for its pool alone has no AgentBox to manage, and the environment switcher
+// says so rather than list it as one.
+export function poolsOnHub(hub: string, pools: T.Pool[] | undefined): string[] {
+  const host = hubHost(hub);
+  return (pools ?? []).filter((p) => hubHost(p.hub) === host).map((p) => p.name);
 }

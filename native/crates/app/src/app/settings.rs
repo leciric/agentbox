@@ -123,7 +123,7 @@ pub struct SettingsPage {
     phone: phone::Phone,
     /// Settings → Share's paired AgentBoxes (share.rs).
     share: share::Share,
-    /// Settings → Agents → Pools, which a project's and the new agent
+    /// Settings → General → Pools, which a project's and the new agent
     /// dialog's placement offer too (pools.rs).
     pub(super) pools: pools::Pools,
     apps: apps::Apps,
@@ -714,7 +714,7 @@ impl AppView {
         let page = &self.settings_page;
         let s = page.settings.as_ref();
         let changed = |f: fn(&Settings) -> bool| s.is_some_and(f);
-        let general =
+        let mut general =
             vec![
                 group(
                     "appearance",
@@ -890,6 +890,13 @@ impl AppView {
                 ],
             ),
         ];
+        // Pools sit in General, before Commits (SettingsView.tsx): where
+        // agents run is the installation's, not one AI tool's.
+        let at = general
+            .iter()
+            .position(|g| g.id == "commits")
+            .unwrap_or(general.len());
+        general.splice(at..at, self.pools_groups());
         let ai = Some("settings.nav.ai");
         let machine = Some("settings.nav.machine");
         let mut out = vec![
@@ -911,10 +918,7 @@ impl AppView {
             section(
                 "agents",
                 ai,
-                self.agents_groups()
-                    .into_iter()
-                    .chain(self.pools_groups())
-                    .collect(),
+                self.agents_groups(),
             ),
             section("skills", ai, self.skills_groups()),
             section("connectors", ai, self.connectors_groups()),
@@ -1894,7 +1898,7 @@ impl AppView {
                 self.load_share(cx);
             }
             "apps" => self.load_apps(cx),
-            "agents" => self.load_pools(cx),
+            "general" => self.load_pools(cx),
             _ => {}
         }
     }

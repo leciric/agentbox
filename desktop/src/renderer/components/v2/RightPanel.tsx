@@ -25,6 +25,7 @@ import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api, browserViewPath } from '../../lib/api';
 import { onPool } from '../../lib/placement';
+import { RunsOn } from './RunsOn';
 import { onShowFiles } from '../../lib/files';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { clock, kindInfo, mediaUrl } from '../../lib/media';
@@ -422,6 +423,7 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
           </div>
         ) : whose && view ? (
           <div className="flex min-h-0 flex-1 flex-col">
+            {whose.kind === 'agent' && <RunsOn agent={whose.agent} />}
             <Body project={project} chat={chat} whose={whose} view={view} width={width} focus={panel.focus} onSelect={onSelect} />
           </div>
         ) : (

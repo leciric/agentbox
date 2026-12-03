@@ -482,6 +482,7 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 		done <- runner.Run(rctx, runner.Config{
 			Hub: hub.URL, Secret: hub.RunnerSecret(), Workspace: filepath.Join(dir, "ws"), SecretsDir: filepath.Join(dir, "s"),
 			ClaimFor: 10 * time.Second, PushEvery: time.Hour, Log: logWriter{t},
+			Hostname: "runner-gone-0", Node: "aks-nodepool1-0",
 		})
 	}()
 	if _, err := c.WaitConnected(ctx, p.ID, 20*time.Millisecond, nil); err != nil {
@@ -499,6 +500,11 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 	setUp()
 	if inst, err := rt.Instance(ctx, "m"); err != nil || inst.Status != "Running" {
 		t.Fatalf("machine with its runner = %+v, %v", inst, err)
+	}
+	// The apps show where it runs: the pod from the hub, its node from the
+	// runner, asked once it is connected.
+	if run, ok := rt.Runner("m"); !ok || run.Pod != "runner-gone-0" || run.Node != "aks-nodepool1-0" {
+		t.Fatalf("runner = %+v, %v; want runner-gone-0 on aks-nodepool1-0", run, ok)
 	}
 
 	sigterm()
@@ -530,6 +536,9 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 	}
 	if m, _ := rt.Machine("m"); m.Placement != "" {
 		t.Errorf("machine still holds placement %q", m.Placement)
+	}
+	if run, ok := rt.Runner("m"); ok {
+		t.Errorf("stopped machine still has runner %+v", run)
 	}
 }
 
