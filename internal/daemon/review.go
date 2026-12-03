@@ -202,8 +202,13 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 	// finish: a count taken then predates whatever it took in from main or
 	// pushed since, and one an older daemon took was measured from a base far
 	// behind main (gitrepo.DiffBase).
-	var done []state.Agent
+	var done, pooled []state.Agent
 	for _, a := range kept {
+		if _, ok := finishes[a.Name]; ok && onPool(a) {
+			// Its worktree is in its pod: its branch here is what it pushed.
+			pooled = append(pooled, a)
+			continue
+		}
 		if _, ok := finishes[a.Name]; ok && a.Worktree != "" {
 			if _, err := os.Stat(a.Worktree); err == nil {
 				done = append(done, a)
@@ -219,6 +224,9 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 	}
 	for i, c := range agentChanges(done, prs, measure) {
 		changes[done[i].Name] = c
+	}
+	for i, c := range agentChanges(pooled, prs, func(a state.Agent, onto ...string) api.AgentChanges { return branchChanges(p.Root, a, onto...) }) {
+		changes[pooled[i].Name] = c
 	}
 	marks := s.mergeMarks(ctx, p.Name)
 	out := make([]liveEntry, 0, len(kept))

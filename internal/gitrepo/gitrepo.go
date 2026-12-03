@@ -494,6 +494,13 @@ func Dirty(worktree string) (bool, error) {
 // pushed hasn't changed what it started from. fallback is also the base when
 // no branch shares history with HEAD.
 func DiffBase(worktree, baseRef, fallback string, onto ...string) string {
+	return DiffBaseAt(worktree, "HEAD", baseRef, fallback, onto...)
+}
+
+// DiffBaseAt is DiffBase for rev, a commit of the repository at dir, rather
+// than a worktree's HEAD: a pool agent's branch, whose worktree is in its pod.
+func DiffBaseAt(dir, rev, baseRef, fallback string, onto ...string) string {
+	worktree := dir
 	branches := onto
 	if len(onto) == 0 {
 		if baseRef != "" && baseRef != "HEAD" {
@@ -517,13 +524,13 @@ func DiffBase(worktree, baseRef, fallback string, onto ...string) string {
 		if refs := strings.Fields(out); len(refs) > 0 {
 			// merge-base of HEAD and several commits is HEAD's best common
 			// ancestor with a merge of them all: the newest of theirs it has.
-			base, _ = run(worktree, append([]string{"merge-base", "HEAD"}, refs...)...)
+			base, _ = run(worktree, append([]string{"merge-base", rev}, refs...)...)
 		}
 	}
 	if base == "" {
 		return fallback
 	}
-	if wt := (Repo{Root: worktree}); len(onto) == 0 && fallback != "" && fallback != base && wt.IsAncestor(base, fallback) && wt.IsAncestor(fallback, "HEAD") {
+	if wt := (Repo{Root: worktree}); len(onto) == 0 && fallback != "" && fallback != base && wt.IsAncestor(base, fallback) && wt.IsAncestor(fallback, rev) {
 		return fallback
 	}
 	return base
@@ -563,6 +570,21 @@ func DiffWorktree(worktree, base string, stat bool, paths ...string) (string, er
 		args = append(append(args, "--"), paths...)
 	}
 	return output(worktree, nil, args...)
+}
+
+// DiffRevs is DiffWorktree for rev, a commit of the repository at dir, rather
+// than a worktree's files: committed work with no worktree here to read, a
+// pool agent's. With stat it is --stat, as DiffWorktree's.
+func DiffRevs(dir, base, rev string, stat bool, paths ...string) (string, error) {
+	args := []string{"diff"}
+	if stat {
+		args = append(args, "--stat")
+	}
+	args = append(args, base, rev)
+	if len(paths) > 0 {
+		args = append(append(args, "--"), paths...)
+	}
+	return output(dir, nil, args...)
 }
 
 // FileStat is one file's lines added and removed in a diff; Binary for a
