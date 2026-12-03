@@ -65,6 +65,23 @@ hub:
       requestTimeout: 0s
       streamIdleTimeout: 3600s
 
+  # Sign-in options besides the hub's own pairing and setup links.
+  auth:
+    # "Sign in with Microsoft" (Entra ID, OpenID Connect). Off by default. A
+    # signed-in user links their Microsoft account from the hub's page; nobody
+    # is matched by email, and no account is made. Register a single-tenant
+    # app with the Web redirect URI <hub.url>/hub/auth/entra/callback, and put
+    # its client secret in a Secret you make yourself (the chart never makes it
+    # nor takes the value):
+    #   kubectl -n <namespace> create secret generic agentbox-hub-entra --from-literal=client-secret=<the secret>
+    entra:
+      enabled: false
+      tenantId: ""       # the directory (tenant) ID, a GUID
+      clientId: ""       # the application (client) ID
+      clientSecret:
+        existingSecret: ""
+        key: client-secret
+
   # Appended to the hub's command line (it starts with --listen 0.0.0.0:8080),
   # and to its environment.
   extraArgs: []

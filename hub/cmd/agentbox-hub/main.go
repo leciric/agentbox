@@ -100,6 +100,12 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.Cloudflare, s.Tailscale, err = transportConfig(ts, cfZone); err != nil {
 				return err
 			}
+			if s.Entra, err = entraConfig(); err != nil {
+				return err
+			}
+			if s.Entra != nil && publicURL == "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
+			}
 			if s.Cloudflare != nil || s.Tailscale != nil {
 				go s.CleanTunnelsEvery(ctx, time.Hour)
 			}
@@ -321,6 +327,29 @@ func secret(name, what string) (string, error) {
 		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// entraConfig is the hub's Entra ID app registration, for Sign in with
+// Microsoft, or nil when none is set. The client secret, like the other
+// secrets, comes from the environment or a file, never a flag.
+func entraConfig() (*hub.Entra, error) {
+	tenant := strings.TrimSpace(os.Getenv("AGENTBOX_HUB_ENTRA_TENANT"))
+	clientID := strings.TrimSpace(os.Getenv("AGENTBOX_HUB_ENTRA_CLIENT_ID"))
+	clientSecret, err := secret("AGENTBOX_HUB_ENTRA_CLIENT_SECRET", "the Entra client secret")
+	if err != nil {
+		return nil, err
+	}
+	if tenant == "" && clientID == "" && clientSecret == "" {
+		return nil, nil
+	}
+	if tenant == "" {
+		return nil, errors.New("an Entra client ID or secret, but no tenant: set $AGENTBOX_HUB_ENTRA_TENANT to the directory (tenant) ID")
+	}
+	e, err := hub.NewEntra(tenant, clientID, clientSecret)
+	if err != nil {
+		return nil, fmt.Errorf("%w (set $AGENTBOX_HUB_ENTRA_TENANT, $AGENTBOX_HUB_ENTRA_CLIENT_ID and $AGENTBOX_HUB_ENTRA_CLIENT_SECRET or $AGENTBOX_HUB_ENTRA_CLIENT_SECRET_FILE)", err)
+	}
+	return e, nil
 }
 
 // cloudflareConfig is where the hub makes environments' addresses for phones,

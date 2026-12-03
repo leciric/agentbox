@@ -86,6 +86,19 @@ spec:
             - name: AGENTBOX_HUB_URL
               value: {{ . | trimSuffix "/" | quote }}
             {{- end }}
+            {{- with .Values.hub.auth.entra }}
+            {{- if .enabled }}
+            - name: AGENTBOX_HUB_ENTRA_TENANT
+              value: {{ required "hub.auth.entra.tenantId: the directory (tenant) ID, when hub.auth.entra.enabled" .tenantId | quote }}
+            - name: AGENTBOX_HUB_ENTRA_CLIENT_ID
+              value: {{ required "hub.auth.entra.clientId: the application (client) ID, when hub.auth.entra.enabled" .clientId | quote }}
+            - name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "hub.auth.entra.clientSecret.existingSecret: the Secret with the client secret, when hub.auth.entra.enabled" .clientSecret.existingSecret | quote }}
+                  key: {{ .clientSecret.key | default "client-secret" | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.hub.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
