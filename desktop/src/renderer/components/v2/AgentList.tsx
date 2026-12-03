@@ -185,41 +185,51 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
         );
     });
 
+  // A block with something waiting on you goes above the blocks that only
+  // work, whichever session is shown; otherwise the order stays (stable).
+  const needsYou = (rows: typeof groups) => rows.some((g) => g.group === 'needs');
+  const entries: { needs: boolean; node: React.ReactNode }[] = blocks.flatMap((sn) => {
+    const rows = only((a) => a.leadSession === sn.id);
+    if (rows.length === 0) return [];
+    return [
+      {
+        needs: needsYou(rows),
+        node: (
+          <div key={sn.id} className="pt-2" data-session-color={sessionColor(sessionList, sn)} data-list-session={sn.id}>
+            <div className="flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption font-medium text-secondary">
+              <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: 'var(--session)' }} />
+              <span className="min-w-0 truncate">{sn.topic}</span>
+              <SessionStatusMark session={sn} unread={sn.id !== shown?.id && isUnread(sn, seenSessions[sn.ref])} />
+              <span className="tabular-nums font-normal text-faint">{rows.reduce((n, g) => n + g.rows.length, 0)}</span>
+            </div>
+            {renderGroups(rows)}
+          </div>
+        ),
+      },
+    ];
+  });
+  const others = blocks.length > 0 ? only((a) => !sessionList.some((x) => x.id === a.leadSession)) : [];
+  if (others.length > 0) {
+    entries.push({
+      needs: needsYou(others),
+      node: (
+        <div key="other" className="pt-2" data-list-session="">
+          <div className="flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption font-medium text-secondary">
+            <span className="min-w-0 truncate">{t('panel.session.other')}</span>
+            <span className="tabular-nums font-normal text-faint">{others.reduce((n, g) => n + g.rows.length, 0)}</span>
+          </div>
+          {renderGroups(others)}
+        </div>
+      ),
+    });
+  }
+  const ordered = entries.toSorted((x, y) => Number(y.needs) - Number(x.needs));
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-3 pt-1" data-panel-list={project}>
       {!rail.loaded && <RailSkeleton />}
       {blocks.length === 0 && renderGroups(groups)}
-      {blocks.map((sn) => {
-        const rows = only((a) => a.leadSession === sn.id);
-        const color = sessionColor(sessionList, sn);
-        return (
-          rows.length > 0 && (
-            <div key={sn.id} className="pt-2" data-session-color={color} data-list-session={sn.id}>
-              <div className="flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption font-medium text-secondary">
-                <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: 'var(--session)' }} />
-                <span className="min-w-0 truncate">{sn.topic}</span>
-                <SessionStatusMark session={sn} unread={sn.id !== shown?.id && isUnread(sn, seenSessions[sn.ref])} />
-                <span className="tabular-nums font-normal text-faint">{rows.reduce((n, g) => n + g.rows.length, 0)}</span>
-              </div>
-              {renderGroups(rows)}
-            </div>
-          )
-        );
-      })}
-      {blocks.length > 0 && (() => {
-        const rows = only((a) => !sessionList.some((x) => x.id === a.leadSession));
-        return (
-          rows.length > 0 && (
-            <div className="pt-2" data-list-session="">
-              <div className="flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption font-medium text-secondary">
-                <span className="min-w-0 truncate">{t('panel.session.other')}</span>
-                <span className="tabular-nums font-normal text-faint">{rows.reduce((n, g) => n + g.rows.length, 0)}</span>
-              </div>
-              {renderGroups(rows)}
-            </div>
-          )
-        );
-      })()}
+      {ordered.map((x) => x.node)}
       {rail.remote.length > 0 && (
         <section className="pt-1.5" data-list-group="remote">
           <h3 className="flex h-7 min-w-0 items-center gap-1.5 px-2 text-caption font-normal text-muted">
