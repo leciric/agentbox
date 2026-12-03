@@ -187,6 +187,35 @@ func (r *Runtime) Usage(ctx context.Context, name string, maxAge time.Duration) 
 	return u, nil
 }
 
+// Push has name's runner push its work in progress now (runnerapi.PathPush),
+// and answers what it pushed, or, with nothing new, the HEAD it would have
+// pushed it on.
+func (r *Runtime) Push(ctx context.Context, name string) (runnerapi.Push, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return runnerapi.Push{}, err
+	}
+	p, err := c.Push(ctx, id)
+	if err != nil {
+		r.gone(id, err)
+	}
+	return p, err
+}
+
+// Restore has name's runner put its worktree back to a checkpoint
+// (runnerapi.PathRestore).
+func (r *Runtime) Restore(ctx context.Context, name string, in runnerapi.Restore) (runnerapi.Push, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return runnerapi.Push{}, err
+	}
+	p, err := c.Restore(ctx, id, in)
+	if err != nil {
+		r.gone(id, err)
+	}
+	return p, err
+}
+
 // SettingUp records that name's runner is being set up, until done is called:
 // the machine is Starting meanwhile, though its runner is connected, so that
 // nothing runs in it (its chat's AI tool, say) before the clone, the agent's

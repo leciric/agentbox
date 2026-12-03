@@ -26,6 +26,10 @@ import (
 // or that another pool token made.
 var ErrNoPlacement = errors.New("the pool has no such placement")
 
+// ErrRunnerTooOld is a runner answering that it has no such endpoint: its
+// image predates what was asked of it.
+var ErrRunnerTooOld = errors.New("the runner is older than this daemon and can't do that: its pool needs a newer runner image")
+
 // ErrNotConnected is what reaching a runner answers while its placement has no
 // runner connected: queued, still starting, or gone.
 var ErrNotConnected = errors.New("the placement's runner isn't connected")
@@ -227,6 +231,36 @@ func (c *Client) Push(ctx context.Context, id string) (runnerapi.Push, error) {
 func (c *Client) Release(ctx context.Context, id string) (runnerapi.Push, error) {
 	var out runnerapi.Push
 	return out, c.runner(ctx, http.MethodPost, id, runnerapi.PathRelease, nil, &out)
+}
+
+// Restore has the runner put its worktree back to a checkpoint
+// (runnerapi.PathRestore). A runner without that endpoint answers
+// ErrRunnerTooOld.
+func (c *Client) Restore(ctx context.Context, id string, in runnerapi.Restore) (runnerapi.Push, error) {
+	var out runnerapi.Push
+	b, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	cl, base, _ := c.runnerHTTP(ctx, id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+runnerapi.PathRestore, bytes.NewReader(b))
+	if err != nil {
+		return out, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return out, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusNotFound && resp.Header.Get(runnerapi.HeaderRunner) != "":
+		return out, fmt.Errorf("%w (runner %s)", ErrRunnerTooOld, resp.Header.Get(runnerapi.HeaderRunner))
+	case resp.StatusCode/100 != 2:
+		return out, c.answer(resp)
+	}
+	return out, json.NewDecoder(resp.Body).Decode(&out)
 }
 
 // WriteFile writes content to path in the runner's pod.

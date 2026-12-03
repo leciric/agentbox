@@ -45,7 +45,9 @@ func (m *Manager) Snapshot(ctx context.Context, a state.Agent, name string, cons
 
 func (m *Manager) takeSnapshot(ctx context.Context, a state.Agent, name string, consistent bool) (Snapshot, error) {
 	// Checked first: a machine that can't be snapshotted isn't paused for it.
-	if !m.hasSnapshots() {
+	// A pool agent's can't, whatever this machine's runtime takes, and its
+	// worktree isn't here to record.
+	if _, onPool := PoolOf(a); onPool || !m.hasSnapshots() {
 		return Snapshot{}, agentrt.Unsupported("snapshots")
 	}
 	_, repo, err := m.project(ctx, a.Project)
@@ -121,7 +123,7 @@ func (m *Manager) Snapshots(ctx context.Context, a state.Agent) ([]Snapshot, err
 // state it had before is kept on refs/agentbox/pre-restore/<agent>/<time>, so
 // commits made after the snapshot aren't lost.
 func (m *Manager) Restore(ctx context.Context, a state.Agent, name string) error {
-	if !m.hasSnapshots() {
+	if _, onPool := PoolOf(a); onPool || !m.hasSnapshots() {
 		return agentrt.Unsupported("snapshots")
 	}
 	_, repo, err := m.project(ctx, a.Project)
@@ -257,6 +259,9 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 			return state.Agent{}, fmt.Errorf("%s's checkpoint %s is gone from the repository", src.Ref(), cp.ID)
 		}
 	}
+	if poolName, onPool := PoolOf(src); onPool {
+		return m.forkOnPool(ctx, src, poolName, opts, p, repo, title, logins, cp)
+	}
 	name := opts.Snapshot
 	if name == "" {
 		name = "fork-" + time.Now().UTC().Format("20060102-150405")
@@ -296,6 +301,49 @@ func (m *Manager) Fork(ctx context.Context, src state.Agent, opts ForkOptions) (
 		tree:       tree,
 		copyEnv:    true,
 		connectors: src.Connectors, // a copy is given what its source was
+	})
+}
+
+// forkOnPool is Fork for a source on a pool, whose machine is a runner's pod:
+// no copy of it can be made, so the fork is a new machine on the same pool,
+// its branch where the checkpoint's was (or the source's now, with none
+// asked for) and its files the checkpoint's, which its runner puts back as
+// it clones (poolForkWIP).
+func (m *Manager) forkOnPool(ctx context.Context, src state.Agent, poolName string, opts ForkOptions, p state.Project, repo gitrepo.Repo, title string, logins Logins, cp state.Checkpoint) (state.Agent, error) {
+	if opts.Snapshot != "" {
+		return state.Agent{}, fmt.Errorf("%s is on a pool, which has no snapshots: fork it from a checkpoint", src.Ref())
+	}
+	if err := m.poolAllows(ctx, poolName, src.Project); err != nil {
+		return state.Agent{}, err
+	}
+	tree, head, baseRef := cp.Commit, cp.Head, src.Ref()+"@"+cp.ID
+	if cp.ID == "" {
+		// Its files as they are now, taken the way a checkpoint is.
+		name := "fork-" + time.Now().UTC().Format("20060102-150405")
+		ref := snapshotRef(src.Name, name)
+		m.logf("Snapshotting %s", src.Ref())
+		var err error
+		if tree, head, err = m.snapshotOnPool(ctx, src, ref, "agentbox snapshot "+src.Ref()+"@"+name); err != nil {
+			return state.Agent{}, err
+		}
+		defer func() { _ = repo.DeleteRef(ref) }()
+		baseRef = src.Ref()
+	}
+	return m.build(ctx, plan{
+		pool:          poolName,
+		project:       p,
+		repo:          repo,
+		name:          opts.Name,
+		title:         title,
+		ai:            src.AI,
+		autonomous:    src.Autonomous,
+		logins:        logins,
+		githubAccount: src.GitHubAccount, // its runner clones and pushes as the source's did
+		iface:         src.Interface,
+		baseRef:       baseRef,
+		baseCommit:    head,
+		tree:          tree,
+		connectors:    src.Connectors,
 	})
 }
 
