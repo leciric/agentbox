@@ -192,7 +192,7 @@ func (c *muxConn) CloseWrite() error { return c.Stream.Close() }
 // Close ends the stream both ways: yamux's own Close only half-closes it.
 func (c *muxConn) Close() error {
 	err := c.Stream.Close()
-	_ = c.Stream.SetReadDeadline(time.Now())
+	_ = c.SetReadDeadline(time.Now())
 	return err
 }
 

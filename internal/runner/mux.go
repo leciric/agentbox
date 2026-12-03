@@ -39,7 +39,7 @@ func (r *runner) serveMux(w http.ResponseWriter, req *http.Request) {
 	srv := &http.Server{Handler: r.handler(), ReadHeaderTimeout: time.Minute}
 	go func() { _ = srv.Serve(conns) }()
 	defer func() { _ = srv.Close() }()
-	defer conns.Close()
+	defer func() { _ = conns.Close() }()
 	for {
 		stream, err := session.Accept()
 		if err != nil {
@@ -147,7 +147,7 @@ func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 // CloseWrite half-closes the stream: closing a yamux stream sends its FIN and
 // leaves it readable until the other side's.
-func (c *bufferedConn) CloseWrite() error { return c.Conn.Close() }
+func (c *bufferedConn) CloseWrite() error { return c.Close() }
 
 // streamListener hands mux streams to an http.Server.
 type streamListener struct {
