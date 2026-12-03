@@ -98,3 +98,10 @@ export function asPod(a: T.AgentProcesses): T.AgentProcesses {
   const pod = podOf();
   return { ...a, trees: [], pod, memory: pod.memory, cpu: pod.cpu, processes: pod.processes, killable: 0 };
 }
+
+// packageCacheRequest answers Diagnostics' package-cache card, which nothing
+// else in the preview did, so Settings → Diagnostics crashed on its parts.
+export function packageCacheRequest(method: string, path: string): { status: number; body: string; contentType: string } | undefined {
+  if (method !== 'GET' || path !== '/v1/diagnostics/package-cache') return undefined;
+  return json(200, { on: true, bytes: 3.1 * GiB, maxBytes: 20 * GiB, parts: [{ name: 'go/build', bytes: 1.9 * GiB }, { name: 'npm', bytes: 1.2 * GiB }] } satisfies T.DiagnosticsPackageCache);
+}

@@ -417,7 +417,7 @@ import { seedIssues } from './issues';
 import { setUiOffice } from '../lib/uiOffice';
 import { openRunning } from '../lib/running';
 import { runningRequest, seedRunning } from './running';
-import { podRequest } from './pod';
+import { packageCacheRequest, podRequest } from './pod';
 import { seedOffice, stubProjectChats } from './office';
 import { seedCockpit } from './cockpit';
 import { setGroupIdle } from '../lib/groupIdle';
@@ -1045,6 +1045,7 @@ if (linuxHost === 'move') {
 // Always answered (empty unless seeded): the sidebar counts what is running.
 devRequests.push(runningRequest);
 if (podAgent) devRequests.push(podRequest);
+devRequests.push(packageCacheRequest);
 if (running || podAgent) seedRunning(podAgent);
 if (running) {
   if (running !== 'agent') openRunning(running === 'all' ? undefined : PROJECT);
