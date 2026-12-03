@@ -307,6 +307,8 @@ export const api = {
   customization: () => call<T.CustomizationStatus>('GET', '/v1/customization'),
   resetCustomization: () => call<T.CustomizationStatus>('DELETE', '/v1/customization'),
   projects: () => call<T.Project[]>('GET', '/v1/projects'),
+  // project is one project with its envFiles, which the list leaves empty.
+  project: (name: string) => call<T.Project>('GET', `/v1/projects/${encodeURIComponent(name)}`),
   addProject: (req: T.AddProjectRequest) => call<T.Project>('POST', '/v1/projects', req),
   // cloneProject starts the job that clones a repository and adds it: the
   // finished job's result is the Project.

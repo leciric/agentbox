@@ -517,7 +517,8 @@ func TestPoolAdmin(t *testing.T) {
 		queue := decode[[]hubapi.PoolQueueEntry](t, h.do("GET", hubapi.PathPoolQueue, owner, nil), 200)
 		if len(queue) != 2 || queue[0].ID != p.ID || queue[0].Token != "cy" || queue[0].Status != hubapi.PoolClaimed || queue[0].Runner != "pod-7" ||
 			queue[0].RunnerVersion != "1.2.3" || queue[0].RunnerArch != "arm64" || queue[0].Repo != "https://github.com/o/r.git" || queue[0].Branch != "agentbox/x" ||
-			queue[1].ID != mine.ID || queue[1].Token != "ana" || queue[1].QueuePosition != 1 {
+			queue[1].ID != mine.ID || queue[1].Token != "ana" || queue[1].QueuePosition != 1 ||
+			queue[0].TokenID != made.ID || queue[1].TokenID == "" || queue[1].TokenID == made.ID {
 			t.Fatalf("queue = %+v", queue)
 		}
 		// The admin ends any placement.
@@ -594,5 +595,34 @@ func TestPoolPage(t *testing.T) {
 	}
 	if body := get(someone); strings.Contains(body, "Agent pool") {
 		t.Error("someone else's page has the pool")
+	}
+}
+
+// TestPoolGraphPage: /hub/pool, the pool's graph, is the owner's alone, and
+// the home page links to it.
+func TestPoolGraphPage(t *testing.T) {
+	h, owner := adminHub(t, nil)
+	someone := h.signIn("someone@example.com")
+	get := func(path, token string) (int, string) {
+		resp := h.do("GET", path, token, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(body)
+	}
+	if code, body := get("/hub/pool", owner); code != http.StatusOK || !strings.Contains(body, `id="graph"`) || !strings.Contains(body, "Show ended") {
+		t.Errorf("owner: %d, graph shown = %v", code, strings.Contains(body, `id="graph"`))
+	}
+	if _, body := get("/hub/", owner); !strings.Contains(body, `href="/hub/pool"`) {
+		t.Error("the owner's home page has no link to the graph")
+	}
+	if code, body := get("/hub/pool", someone); code != http.StatusNotFound || strings.Contains(body, `id="graph"`) {
+		t.Errorf("someone else: %d", code)
+	}
+	// Signed out, it's sent to the home page, which offers to connect.
+	resp := h.do("GET", "/hub/pool", "", nil)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.Request.URL.Path != "/hub/" || strings.Contains(string(body), `id="graph"`) {
+		t.Errorf("signed out: ended at %s", resp.Request.URL.Path)
 	}
 }

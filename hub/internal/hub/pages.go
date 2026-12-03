@@ -22,7 +22,7 @@ var pagesHTML string
 var pagesTemplate = template.Must(template.New("page").Parse(pagesHTML))
 
 type pageData struct {
-	Page      string // home, setup, approve, connect or entra
+	Page      string // home, setup, approve, connect, pool or entra
 	SignedIn  bool
 	Claimed   bool
 	Passwords bool
@@ -45,13 +45,25 @@ type pageData struct {
 func (s *Server) pages(mux *http.ServeMux) {
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			s.renderPage(w, http.StatusOK, s.pageData(r, name))
+			d := s.pageData(r, name)
+			if name == "pool" && !d.Owner {
+				// The pool's graph is the owner's alone: anyone else is sent
+				// to the home page, which tells them what they can do.
+				if !d.SignedIn {
+					http.Redirect(w, r, "/hub/", http.StatusSeeOther)
+				} else {
+					http.NotFound(w, r)
+				}
+				return
+			}
+			s.renderPage(w, http.StatusOK, d)
 		}
 	}
 	mux.HandleFunc("GET /hub/{$}", page("home"))
 	mux.HandleFunc("GET "+hubapi.PathSetupPage, page("setup"))
 	mux.HandleFunc("GET "+hubapi.PathApprovePage, page("approve"))
 	mux.HandleFunc("GET /hub/connect", page("connect"))
+	mux.HandleFunc("GET /hub/pool", page("pool"))
 	mux.HandleFunc("GET /hub/qr.svg", s.qrImage)
 	mux.HandleFunc("POST /hub/session", s.browserSession)
 	s.entraRoutes(mux)
