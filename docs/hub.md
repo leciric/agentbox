@@ -80,8 +80,9 @@ connected device. `agentbox remote status` says how it's doing, `agentbox remote
   last 10 minutes.
 - **Devices…** lists what's connected, and when each was last used; **Revoke** signs one out for
   good. It can ask again, and needs approving again.
-- In a browser, the hub's own page (`https://hub.example.com/hub/`) does both, and lists the
-  environments. A browser that isn't connected yet connects at `/hub/connect`.
+- In a browser, the hub's own console (`https://hub.example.com/hub/`) does both: **Devices**
+  approves a code and lists what's signed in, and **Environments** lists the machines that connect,
+  online or not. A browser that isn't connected yet connects at `/hub/connect`.
 
 An unused device signs out after 90 days.
 
@@ -139,11 +140,18 @@ Each is shown once.
   `agentbox project placement <project> pool:team`. A token sees and ends only the agents it placed.
   Revoking it ends them all: their runners push their work in progress and exit.
 
-The page lists every placement, oldest first. An agent that has waited two minutes for a pod says
-**waiting for a machine**, which usually means the cluster is adding a node, or can't. Nothing in the
-queue expires. A pod that claims an agent and never connects back within five minutes is taken to have
-died: the agent goes back to its place in the queue for another pod, and fails after three. The owner
-can cancel or release any placement from the page.
+The hub's owner sees the pool in the hub's console. **Overview** counts what runs, starts and waits,
+against the pool's size when the hub knows it (`--pool-max 40`, or `AGENTBOX_HUB_POOL_MAX`; the Helm
+chart sets it from `keda.maxReplicaCount`). **Agents** lists every agent running or queued, with its
+repository, branch, pool token, runner pod and when its AgentBox last reached it, and ends any of them;
+its **History** tab lists the agents that ended in the last 30 days, with how and why, to search and
+page through. **Graph** draws the same agents under the pool tokens that placed them, and **Secrets**
+makes and revokes pool tokens and runner secrets, each shown once, and says when each was last used.
+
+An agent that has waited two minutes for a pod says **waiting for a machine**, which usually means the
+cluster is adding a node, or can't. Nothing in the queue expires. A pod that claims an agent and never
+connects back within five minutes is taken to have died: the agent goes back to its place in the queue
+for another pod, and fails after three.
 
 The hub keeps runners' connections in memory, as it does environments': run one hub process, not
 several behind a load balancer.
