@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { onPool, placementValue, places, poolOf, poolQueueLabel, poolsOnHub, runsOn } from './placement.ts';
+import { onPool, placementValue, places, poolOf, poolQueueLabel, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 
 const pools: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
@@ -85,4 +85,11 @@ test("a hub's pools are found whatever its URL's scheme or trailing slash", () =
   assert.deepEqual(poolsOnHub('https://hub.acme.dev', pools), ['team']);
   assert.deepEqual(poolsOnHub('http://nowhere.dev', pools), []);
   assert.deepEqual(poolsOnHub('https://hub.acme.dev', undefined), []);
+});
+
+test('only a project with a pool marks its agents as local or pool', () => {
+  assert.equal(projectUsesPools('app', [], pools, []), true); // team serves it
+  assert.equal(projectUsesPools('solo', [{ name: 'solo', placement: 'pool:x' } as T.Project], [], []), true);
+  assert.equal(projectUsesPools('solo', [], [], [{ project: 'solo', placement: 'pool:team' }]), true);
+  assert.equal(projectUsesPools('solo', [{ name: 'solo' } as T.Project], pools, [{ project: 'solo', placement: '' }]), false);
 });

@@ -126,6 +126,8 @@ pub struct Panel {
     /// Each agent's standing as last drawn, and when it last went from
     /// working to finished: that tile bursts once (motion::celebrate).
     seen: std::cell::RefCell<HashMap<String, (St, Option<std::time::Instant>)>>,
+    /// The pools were asked for once, for the list's place badges.
+    pub pools_asked: std::cell::Cell<bool>,
     pub folded: bool,
     pub list_beside: bool,
     pub(super) views: HashMap<String, PView>,
@@ -221,6 +223,7 @@ impl Panel {
             }
         });
         Self {
+            pools_asked: Default::default(),
             folded: false,
             list_beside: false,
             views: HashMap::new(),
@@ -1943,8 +1946,39 @@ impl AppView {
     }
 
     /// list_row is one agent: its monitor, then its lines (AgentLine).
+    /// uses_pools says whether the open project's agent list marks each
+    /// agent as local or on a pool (PlaceBadge.tsx projectUsesPools): its new
+    /// agents go to a pool, a pool serves it, or one of its agents is on one.
+    pub(super) fn uses_pools(&self, project: &str, cx: &mut Context<Self>) -> bool {
+        if self.settings_page.pools.list.is_none() && !self.panel.pools_asked.get() {
+            self.panel.pools_asked.set(true);
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |this, cx| this.load_pools(cx)));
+        }
+        let on_pool = |placement: &str| super::settings::pool_of(placement).is_some();
+        self.projects
+            .iter()
+            .any(|p| p.name == project && on_pool(&p.placement))
+            || self
+                .pools()
+                .iter()
+                .any(|p| p.projects.iter().any(|n| n == project))
+            || self
+                .side
+                .agents
+                .iter()
+                .any(|a| a.project == project && on_pool(&a.placement))
+            || self
+                .fleet
+                .iter()
+                .any(|a| a.project == project && on_pool(&a.placement))
+    }
+
     fn list_row(&self, r: &ListRow, active: bool, cx: &mut Context<Self>) -> AnyElement {
         let a = &r.agent;
+        let place = self
+            .uses_pools(&a.project, cx)
+            .then(|| place_badge(&a.r#ref, &a.placement));
         let title = if a.title.is_empty() {
             a.name.clone()
         } else {
@@ -2095,6 +2129,7 @@ impl AppView {
                                     })
                                     .child(title),
                             )
+                            .children(place)
                             .when_some(st::number(&a.name), |el, n| {
                                 el.child(
                                     div()
@@ -3588,8 +3623,16 @@ fn render_runs_on(a: &FleetAgent) -> AnyElement {
         _ => None,
     };
     let (icon, place, detail) = match &w.pool {
-        Some(pool) => ("cloud", tv("agent.runsOn.pool", &[("pool", pool.as_str().into())]), w.label.clone()),
-        None => ("laptop", t("agent.runsOn.local"), t("agent.runsOn.localDetail")),
+        Some(pool) => (
+            "cloud",
+            tv("agent.runsOn.pool", &[("pool", pool.as_str().into())]),
+            w.label.clone(),
+        ),
+        None => (
+            "laptop",
+            t("agent.runsOn.local"),
+            t("agent.runsOn.localDetail"),
+        ),
     };
     let pill = |icon: &str, tip: String, text: String| {
         h_flex()
@@ -3628,7 +3671,9 @@ fn render_runs_on(a: &FleetAgent) -> AnyElement {
                         .text_color(theme::secondary())
                         .child(place),
                 )
-                .when(w.pool.is_none(), |el| el.child(div().flex_none().text_color(theme::subtle()).child("·")))
+                .when(w.pool.is_none(), |el| {
+                    el.child(div().flex_none().text_color(theme::subtle()).child("·"))
+                })
                 .when_some(dot, |el, c| {
                     el.child(div().flex_none().size(px(6.)).rounded_full().bg(c))
                 })
@@ -3653,9 +3698,41 @@ fn render_runs_on(a: &FleetAgent) -> AnyElement {
                     .child(pill(
                         "server",
                         t("agent.runsOn.node"),
-                        w.node.clone().unwrap_or_else(|| t("agent.runsOn.nodeUnknown")),
+                        w.node
+                            .clone()
+                            .unwrap_or_else(|| t("agent.runsOn.nodeUnknown")),
                     )),
             )
         })
+        .into_any_element()
+}
+
+/// place_badge marks an agent in a list as on this machine or on a pool, the
+/// pool's name on hover (PlaceBadge.tsx).
+pub(super) fn place_badge(r: &str, placement: &str) -> AnyElement {
+    let pool = super::settings::pool_of(placement).map(str::to_string);
+    let tip = match &pool {
+        Some(p) => tv("agent.pool.chip", &[("pool", p.as_str().into())]),
+        None => t("agent.pool.thisMachine"),
+    };
+    h_flex()
+        .id(SharedString::from(format!("place-{r}")))
+        .flex_none()
+        .items_center()
+        .gap(px(2.))
+        .px_1()
+        .rounded(px(4.))
+        .text_size(theme::text::MICRO)
+        .map(|el| match &pool {
+            Some(_) => el
+                .bg(theme::sky(500).opacity(0.15))
+                .text_color(theme::sky(300)),
+            None => el.bg(theme::surface_strong()).text_color(theme::subtle()),
+        })
+        .child(crate::icons::ic(if pool.is_some() { "cloud" } else { "laptop" }).size(px(12.)))
+        .when_some(pool, |el, p| {
+            el.child(div().max_w(px(64.)).truncate().child(p))
+        })
+        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
         .into_any_element()
 }

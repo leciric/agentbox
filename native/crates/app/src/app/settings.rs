@@ -915,11 +915,7 @@ impl AppView {
             section("experimental", None, experimental),
             section("accounts", ai, self.accounts_groups()),
             section("models", ai, self.models_groups()),
-            section(
-                "agents",
-                ai,
-                self.agents_groups(),
-            ),
+            section("agents", ai, self.agents_groups()),
             section("skills", ai, self.skills_groups()),
             section("connectors", ai, self.connectors_groups()),
             section("memory", ai, self.memory_groups()),

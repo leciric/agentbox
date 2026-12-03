@@ -115,3 +115,12 @@ export function poolsOnHub(hub: string, pools: T.Pool[] | undefined): string[] {
   const host = hubHost(hub);
   return (pools ?? []).filter((p) => hubHost(p.hub) === host).map((p) => p.name);
 }
+
+// projectUsesPools says whether a project's agent lists mark each agent as
+// local or on a pool: once its new agents go to a pool, a pool serves it, or
+// one of its agents is on one. A project with none looks as it always did.
+export function projectUsesPools(project: string, projects: T.Project[] | undefined, pools: T.Pool[] | undefined, agents: Pick<T.Agent, 'project' | 'placement'>[] | undefined): boolean {
+  if (poolOf(projects?.find((p) => p.name === project)?.placement)) return true;
+  if ((pools ?? []).some((p) => (p.projects ?? []).includes(project))) return true;
+  return (agents ?? []).some((a) => a.project === project && !!poolOf(a.placement));
+}

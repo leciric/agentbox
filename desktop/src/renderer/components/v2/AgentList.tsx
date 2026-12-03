@@ -12,6 +12,7 @@
 // back arrow there comes back to the lead and this list. Folded (AgentStrip),
 // the list is a strip of tiny monitors with each agent's initials and state.
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { PlaceBadge } from '../PlaceBadge';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert } from 'lucide-react';
@@ -368,6 +369,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
           <span className="flex min-w-0 items-center gap-1.5 leading-[18px]">
             <span className={cn('min-w-0 flex-1 truncate text-ui font-medium', active ? 'text-title' : st === 'done' ? 'text-subtle' : 'text-primary', !agent.title && 'font-mono text-caption')}>{title}</span>
             <FrozenBadge agent={agent} />
+            <PlaceBadge agent={agent} />
             {agent.goal && (
               <span className="relative z-10 flex">
                 <GoalChip goal={agent.goal} ai={agent.ai} compact />

@@ -181,7 +181,10 @@ pub fn runs_on(
         } else {
             on(
                 "queued",
-                tv("agent.status.poolQueued", &[("position", q.position.into())]),
+                tv(
+                    "agent.status.poolQueued",
+                    &[("position", q.position.into())],
+                ),
             )
         };
     }
@@ -198,9 +201,7 @@ pub fn runs_on(
                 }),
             )
         },
-        _ if state == "stopped" || state == "missing" => {
-            on("stopped", t("agent.runsOn.stopped"))
-        }
+        _ if state == "stopped" || state == "missing" => on("stopped", t("agent.runsOn.stopped")),
         _ => on("queued", t("agent.runsOn.placing")),
     }
 }
@@ -565,7 +566,10 @@ mod tests {
             (w.state, w.pod.as_deref(), w.node.as_deref()),
             ("running", Some("runner-7x2"), Some("aks-pool-1"))
         );
-        assert_eq!(runs_on("pool:team", "stopped", None, Some(&r)).state, "stopped");
+        assert_eq!(
+            runs_on("pool:team", "stopped", None, Some(&r)).state,
+            "stopped"
+        );
     }
 
     #[test]
