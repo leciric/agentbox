@@ -584,17 +584,40 @@ func TestPoolEndedElsewhere(t *testing.T) {
 func TestPoolPage(t *testing.T) {
 	h, owner := adminHub(t, nil)
 	someone := h.signIn("someone@example.com")
-	get := func(token string) string {
-		resp := h.do("GET", "/hub/", token, nil)
+	get := func(path, token string) (int, string) {
+		resp := h.do("GET", path, token, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return string(body)
+		return resp.StatusCode, string(body)
 	}
-	if body := get(owner); !strings.Contains(body, "Agent pool") || !strings.Contains(body, "Make a runner secret") {
-		t.Error("the owner's page has no pool")
+	// The owner's console has the pool: its overview, agents and secrets.
+	for path, want := range map[string]string{"/hub/": `id="st-running"`, "/hub/agents": `id="tab-history"`, "/hub/secrets": `id="pool-token-form"`} {
+		if code, body := get(path, owner); code != http.StatusOK || !strings.Contains(body, want) || !strings.Contains(body, `href="/hub/secrets"`) {
+			t.Errorf("owner %s: %d, %s shown = %v", path, code, want, strings.Contains(body, want))
+		}
 	}
-	if body := get(someone); strings.Contains(body, "Agent pool") {
-		t.Error("someone else's page has the pool")
+	// Anyone else signed in has the rest of it, and not the pool.
+	if code, body := get("/hub/", someone); code != http.StatusOK || strings.Contains(body, `id="st-running"`) || strings.Contains(body, `href="/hub/secrets"`) || !strings.Contains(body, `href="/hub/devices"`) {
+		t.Errorf("someone's overview: %d", code)
+	}
+	for _, path := range []string{"/hub/agents", "/hub/secrets"} {
+		if code, _ := get(path, someone); code != http.StatusNotFound {
+			t.Errorf("someone %s: %d", path, code)
+		}
+	}
+	for _, path := range []string{"/hub/devices", "/hub/environments"} {
+		if code, body := get(path, someone); code != http.StatusOK || !strings.Contains(body, `class="active"`) {
+			t.Errorf("someone %s: %d", path, code)
+		}
+	}
+	// Signed out, every console page sends the browser to the home page,
+	// which offers to connect it.
+	for _, path := range []string{"/hub/agents", "/hub/secrets", "/hub/devices", "/hub/environments"} {
+		resp := h.do("GET", path, "", nil)
+		_ = resp.Body.Close()
+		if resp.Request.URL.Path != "/hub/" {
+			t.Errorf("signed out %s: ended at %s", path, resp.Request.URL.Path)
+		}
 	}
 }
 
@@ -730,5 +753,73 @@ func TestPoolRunnerLeft(t *testing.T) {
 				t.Fatalf("after its tunnel closed = %+v", got)
 			}
 		})
+	})
+}
+
+// TestPoolStatsAndHistory: the console's counts, its history of ended
+// placements, and when each live one was last reached.
+func TestPoolStatsAndHistory(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h, owner := adminHub(t, s)
+		h.server.PoolMax = 40
+		someone := h.signIn("someone@example.com")
+		for _, path := range []string{hubapi.PathPoolStats, hubapi.PathPoolHistory} {
+			if code := status(h.do("GET", path, someone, nil)); code != http.StatusForbidden {
+				t.Errorf("%s as someone else = %d", path, code)
+			}
+			if code := status(h.do("GET", path, h.token, nil)); code != http.StatusUnauthorized {
+				t.Errorf("%s with a pool token = %d", path, code)
+			}
+		}
+
+		running, _ := h.place(h.token, "running")
+		starting, _ := h.place(h.token, "starting")
+		ended, _ := h.place(h.token, "ended")
+		h.place(h.token, "queued")
+		session, _, err := h.fakeRunner(h.claim("pod-1", 0).RunnerToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = session.Close() }()
+		h.waitStatus(running.ID, hubapi.PoolConnected)
+		h.claim("pod-2", 0)
+		if got := decode[hubapi.PoolPlacement](t, h.do("DELETE", hubapi.PathPoolQueue+"/"+ended.ID, owner, nil), 200); got.Status != hubapi.PoolCancelled {
+			t.Fatalf("ended = %+v", got)
+		}
+
+		stats := decode[hubapi.PoolStats](t, h.do("GET", hubapi.PathPoolStats, owner, nil), 200)
+		if want := (hubapi.PoolStats{Queued: 1, Starting: 1, Running: 1, Max: 40, Cancelled: 1}); stats != want {
+			t.Errorf("stats = %+v, want %+v", stats, want)
+		}
+
+		before := time.Now().Add(-time.Second)
+		if code := status(h.do("GET", hubapi.PoolRunnerAPI(running.ID)+"/v1/runner", h.token, nil)); code != http.StatusOK {
+			t.Fatalf("through the hub = %d", code)
+		}
+		for _, q := range decode[[]hubapi.PoolQueueEntry](t, h.do("GET", hubapi.PathPoolQueue, owner, nil), 200) {
+			switch q.ID {
+			case running.ID:
+				if q.LastActiveAt.Before(before) {
+					t.Errorf("last active = %v, before %v", q.LastActiveAt, before)
+				}
+			case starting.ID:
+				if !q.LastActiveAt.IsZero() {
+					t.Errorf("a runner that never connected was active at %v", q.LastActiveAt)
+				}
+			}
+		}
+
+		page := decode[hubapi.PoolHistory](t, h.do("GET", hubapi.PathPoolHistory+"?status=cancelled&q=ENDED&limit=10", owner, nil), 200)
+		if page.Total != 1 || len(page.Placements) != 1 || page.Placements[0].ID != ended.ID || page.Placements[0].Token != "ana" || page.Placements[0].EndedAt.IsZero() {
+			t.Errorf("history = %+v", page)
+		}
+		if page := decode[hubapi.PoolHistory](t, h.do("GET", hubapi.PathPoolHistory+"?status=failed", owner, nil), 200); page.Total != 0 || page.Placements == nil {
+			t.Errorf("no failures = %+v", page)
+		}
+		for _, q := range []string{"?status=queued", "?limit=-1", "?offset=x"} {
+			if code := status(h.do("GET", hubapi.PathPoolHistory+q, owner, nil)); code != http.StatusBadRequest {
+				t.Errorf("history%s = %d", q, code)
+			}
+		}
 	})
 }

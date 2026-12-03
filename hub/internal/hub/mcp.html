@@ -4,33 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect an app to AgentBox</title>
+{{template "style"}}
 <style>
-  :root { color-scheme: light dark; --bg: #0d0f12; --card: #16191e; --line: #262a31; --text: #e8eaed; --sub: #9aa0a8; --brand: #7c8cff; --bad: #f87171; }
-  @media (prefers-color-scheme: light) { :root { --bg: #f5f6f8; --card: #fff; --line: #e2e5ea; --text: #15181d; --sub: #5d6470; --brand: #4f5fe0; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 520px; margin: 0 auto; padding: 40px 20px 60px; }
-  header { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
-  header .logo { width: 28px; height: 28px; border-radius: 8px; background: var(--brand); display: grid; place-items: center; color: #fff; font-weight: 700; }
-  header h1 { font-size: 16px; margin: 0; }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
-  h2 { font-size: 15px; margin: 0 0 6px; }
-  p { margin: 0 0 12px; color: var(--sub); }
-  b { color: var(--text); }
-  button { font: inherit; font-weight: 500; border: 1px solid var(--line); background: transparent; color: var(--text); padding: 7px 14px; border-radius: 9px; cursor: pointer; }
-  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
-  input[type=text] { font: 600 20px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); width: 100%; margin-bottom: 12px; }
-  .row { display: flex; gap: 8px; }
-  .error { color: var(--bad); }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 16px; }
-  dt { color: var(--sub); } dd { margin: 0; overflow-wrap: anywhere; }
+  .solo .panel input[type=text] { font: 600 18px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 9px 12px; width: 100%; margin-bottom: 12px; }
   .warn { border-left: 3px solid var(--bad); padding-left: 10px; }
 </style>
 </head>
 <body>
-<main>
-  <header><div class="logo">A</div><h1>AgentBox hub</h1></header>
-  <section>
+<div class="solo">
+  <div class="brandmark">{{template "logo"}}<span>AgentBox hub</span></div>
+  <section class="panel">
   {{if .Fatal}}
     <h2>This app can't be connected</h2>
     <p class="error">{{.Fatal}}</p>
@@ -63,7 +46,7 @@
     </form>
   {{end}}
   </section>
-</main>
+</div>
 </body>
 </html>
 {{define "params"}}{{range $name, $value := .Params}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}{{end}}

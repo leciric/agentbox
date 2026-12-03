@@ -32,7 +32,7 @@ Publishing the npm package: [`npm/PUBLISHING.md`](npm/PUBLISHING.md).
 | `cmd/agentbox-hub/` | The binary. It was `agentbox server` in the AgentBox CLI. |
 | `internal/hub/server.go` | The HTTP server: sessions, environments, the tunnel endpoint, and the reverse proxy to a connected environment. |
 | `internal/hub/pairing.go` | The setup link, pairing (a device or an environment asks, a signed-in device approves its code), and devices. |
-| `internal/hub/pages.go`, `pages.html` | The hub's own pages: setup, approval, connecting a browser, and the list of environments and devices. |
+| `internal/hub/pages.go`, `pages.html`, `style.html` | The hub's own pages: the console (overview, the pool's agents and their history, its graph, secrets, devices, environments), setup, approval and connecting a browser. One template, no build step; `style.html` is the look, after AgentBox's design tokens, shared with `mcp.html`. |
 | `internal/hub/mcp.go`, `mcppage.go`, `mcp.html`, `mcpstore.go` | Remote MCP for other apps (Claude, ChatGPT, Poke): the `/mcp` endpoint that relays to an environment, its pairings, and the OAuth an app signs in with (metadata, registration, the page that asks for a pairing's code, tokens). |
 | `internal/hub/pool.go`, `poolstore.go`, `cmd/agentbox-hub/pool.go` | The Kubernetes agent pool (`hubapi/pool.go`): pool tokens and runner secrets, the placement queue (claimed with `FOR UPDATE SKIP LOCKED` on Postgres, one `UPDATE … RETURNING` on SQLite), runners' claims and tunnels, the pass-through to a runner, the pending count KEDA reads, and `agentbox-hub pool`. |
 | `internal/hub/store.go`, `sqlstore.go` | Accounts, devices (sessions), setup links and environments, in Postgres or SQLite, with the migrations. |

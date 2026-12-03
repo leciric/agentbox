@@ -283,3 +283,84 @@ func TestPoolStoreClaimsAtOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestPoolStoreCountsAndHistory(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		if c, err := s.PoolCounts(ctx, now, now); err != nil || c != (PoolCounts{}) {
+			t.Fatalf("counts of nothing = %+v, %v", c, err)
+		}
+		if err := s.CreatePoolToken(ctx, PoolToken{ID: "tok_a", Kind: hubapi.PoolTokenUser, Label: "Ana-Laptop", TokenHash: "ha", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		// released (a), cancelled (b), failed (c), claimed (d), queued (e, f).
+		a, b, c := queue(t, s, "tok_a", "alpha"), queue(t, s, "tok_b", "beta"), queue(t, s, "tok_b", "gamma_1")
+		if _, err := s.ClaimPlacement(ctx, "pod-a", "1.0", "amd64", "ha1", now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.EndPlacement(ctx, a.ID, now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.EndPlacement(ctx, b.ID, now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.ClaimPlacement(ctx, "pod-c", "", "", "hc1", now.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RequeueClaims(ctx, now, now.Add(-30*time.Minute), 1, "no runner connected"); err != nil {
+			t.Fatal(err)
+		}
+		d := queue(t, s, "tok_a", "delta")
+		if _, err := s.ClaimPlacement(ctx, "pod-d", "", "", "hd1", now); err != nil {
+			t.Fatal(err)
+		}
+		queue(t, s, "tok_a", "epsilon")
+		queue(t, s, "tok_a", "zeta")
+
+		got, err := s.PoolCounts(ctx, now.Add(time.Minute), now.Add(-90*time.Minute))
+		want := PoolCounts{Queued: 2, Waiting: 2, Claimed: 1, Released: 0, Cancelled: 1, Failed: 1}
+		if err != nil || got != want {
+			t.Fatalf("counts = %+v, %v; want %+v", got, err, want)
+		}
+		if got, _ = s.PoolCounts(ctx, now.Add(-time.Hour), time.Time{}); got.Waiting != 0 || got.Released != 1 {
+			t.Errorf("counts since ever = %+v", got)
+		}
+
+		ids := func(list []QueuedPlacement) string {
+			var out []string
+			for _, p := range list {
+				out = append(out, p.ID)
+			}
+			return fmt.Sprint(out)
+		}
+		list, total, err := s.PoolHistory(ctx, PoolHistoryFilter{})
+		if err != nil || total != 3 || ids(list) != fmt.Sprint([]string{c.ID, b.ID, a.ID}) {
+			t.Fatalf("history = %s (%d), %v", ids(list), total, err)
+		}
+		if list[2].TokenLabel != "Ana-Laptop" || list[0].Error != "no runner connected" || list[2].Runner != "pod-a" {
+			t.Errorf("history entries = %+v", list)
+		}
+		for _, tc := range []struct {
+			f     PoolHistoryFilter
+			want  []string
+			total int
+		}{
+			{PoolHistoryFilter{Status: hubapi.PoolFailed}, []string{c.ID}, 1},
+			{PoolHistoryFilter{Query: "ana-LAPTOP"}, []string{a.ID}, 1},     // the token's label, any case
+			{PoolHistoryFilter{Query: "agentbox/ beta"}, []string{b.ID}, 1}, // every word
+			{PoolHistoryFilter{Query: "pod-a"}, []string{a.ID}, 1},
+			{PoolHistoryFilter{Query: "a_1"}, []string{c.ID}, 1}, // _ is no wildcard
+			{PoolHistoryFilter{Query: "%"}, nil, 0},
+			{PoolHistoryFilter{Query: "delta"}, nil, 0}, // not ended
+			{PoolHistoryFilter{Limit: 2}, []string{c.ID, b.ID}, 3},
+			{PoolHistoryFilter{Limit: 2, Offset: 2}, []string{a.ID}, 3},
+		} {
+			list, total, err := s.PoolHistory(ctx, tc.f)
+			if err != nil || total != tc.total || ids(list) != fmt.Sprint(tc.want) {
+				t.Errorf("history %+v = %s (%d), %v; want %v (%d)", tc.f, ids(list), total, err, tc.want, tc.total)
+			}
+		}
+		_ = d
+	})
+}
