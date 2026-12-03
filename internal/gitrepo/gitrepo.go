@@ -531,7 +531,10 @@ func DiffBase(worktree, baseRef, fallback string, onto ...string) string {
 
 // MeasureWorktree is DiffWorktree's --stat against base and Dirty, for a
 // measurement in the background (a stopped agent's changes): every git it
-// runs is at the lowest CPU and I/O priority.
+// runs is at the lowest CPU and I/O priority. It leaves the worktree's index
+// as it was (GIT_OPTIONAL_LOCKS=0): the index is part of what a measurement
+// is kept against (WorktreeStamp), and git status refreshing it, every time
+// with fsmonitor on, made each measurement the reason for the next.
 func MeasureWorktree(worktree, base string) (stat string, dirty bool, err error) {
 	tree, err := worktreeTreeWith(worktree, lowOutput)
 	if err != nil {
@@ -540,7 +543,7 @@ func MeasureWorktree(worktree, base string) (stat string, dirty bool, err error)
 	if stat, err = lowOutput(worktree, nil, "diff", "--stat", base, tree); err != nil {
 		return "", false, err
 	}
-	status, err := lowOutput(worktree, nil, "status", "--porcelain")
+	status, err := lowOutput(worktree, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain")
 	return stat, strings.TrimSpace(status) != "", err
 }
 
