@@ -70,13 +70,13 @@ has '^ +maxReplicaCount: 40$' 'maxReplicaCount 40'
 has '^ +activeDeadlineSeconds: [0-9]+' 'activeDeadlineSeconds'
 has '^ +kubernetes.io/arch: arm64' 'the arm64 nodeSelector'
 has '^kind: NetworkPolicy' 'a NetworkPolicy'
-# No CPU or memory limit (an agent bursts); the disk alone has one, so a runner
-# over its budget is evicted alone and the scheduler counts it.
+# No CPU, memory or disk limit (an agent bursts, and must have all the disk it
+# needs); the disk has a 5Gi request, so the scheduler counts each runner.
 if grep -qE '^ +(cpu|memory): .*' <<<"$(sed -n '/^ *limits:/,/^ *requests:/p' <<<"$runner")"; then
   fail "the runner pods have CPU or memory limits"
 fi
-has '^ +ephemeral-storage: 10Gi$' 'an ephemeral-storage request'
-has '^ +ephemeral-storage: 30Gi$' 'an ephemeral-storage limit'
+has '^ +ephemeral-storage: 5Gi$' 'an ephemeral-storage request'
+if grep -qE '^ *limits:' <<<"$runner"; then fail "the runner pods have resource limits"; fi
 [ "$(grep -cE '^ *automountServiceAccountToken: false' <<<"$runner")" -ge 2 ] \
   || fail "the runner pods (and their ServiceAccount) must not mount a token"
 if grep -qE 'privileged|AGENTBOX_RUNNER_DOCKER|/var/lib/docker' <<<"$runner"; then
@@ -88,9 +88,8 @@ runner=$(render -f "$chart/ci/runner-docker.yaml" -s templates/runner.yaml)
 has '^ +privileged: true$' 'privileged with runner.docker.enabled'
 has '^ +- name: AGENTBOX_RUNNER_DOCKER$' 'AGENTBOX_RUNNER_DOCKER with runner.docker.enabled'
 has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
-has '^ +sizeLimit: 30Gi$' "Docker's sizeLimit"
-has '^ +ephemeral-storage: 25Gi$' 'the docker ephemeral-storage request'
-has '^ +ephemeral-storage: 60Gi$' 'the docker ephemeral-storage limit'
+has '^ +ephemeral-storage: 5Gi$' 'the docker ephemeral-storage request'
+if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have resource limits"; fi
 
 # hub.auth.entra: off by default; on, its client secret only by reference to a
 # Secret made by hand, never a value or a Secret of the chart's.
