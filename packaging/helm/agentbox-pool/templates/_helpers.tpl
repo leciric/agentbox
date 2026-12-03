@@ -87,3 +87,10 @@ dsn
 {{- define "agentbox-pool.runnerEnabled" -}}
 {{- if or .Values.runnerSecret.existingSecret .Values.runnerSecret.value -}}true{{- end -}}
 {{- end -}}
+
+{{/* Refuse to render runners that cannot start: with KEDA on and no runner secret the ScaledJob would silently vanish (an upgrade without it once left a pool with no runners). A hub with no runners is keda.enabled=false. */}}
+{{- define "agentbox-pool.requireRunnerSecret" -}}
+{{- if and .Values.keda.enabled (not (include "agentbox-pool.runnerEnabled" .)) -}}
+{{- fail "keda.enabled is true but there is no runner secret, so no runner pods (ScaledJob) would be installed. Set runnerSecret.existingSecret (or runnerSecret.value), or set keda.enabled=false to run the hub with no runners. On `helm upgrade`, keep earlier values with --reset-then-reuse-values." -}}
+{{- end -}}
+{{- end -}}

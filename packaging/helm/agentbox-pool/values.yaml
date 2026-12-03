@@ -152,9 +152,10 @@ database:
 # metrics-api scaler sends as its bearer token. The hub makes it, once:
 #   kubectl exec deploy/<release>-agentbox-pool-hub -- /agentbox-hub pool runner-secret <label>
 # It is not something this chart can invent, as the hub has to know it. Until
-# one is given the chart installs the hub and its database only, and the runner
-# pieces (ScaledJob, TriggerAuthentication, NetworkPolicy, ServiceAccount)
-# appear on the upgrade that gives it.
+# one is given, set keda.enabled=false (the hub and its database only): with
+# keda.enabled the chart refuses to render without one. The runner pieces
+# (ScaledJob, TriggerAuthentication, NetworkPolicy, ServiceAccount) appear on
+# the upgrade that gives it.
 runnerSecret:
   # The name of a Secret that holds it, under `key` (the one the hub's own
   # instructions make: kubectl create secret generic agentbox-runner

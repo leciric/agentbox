@@ -28,19 +28,24 @@ and `agentbox-runner`) pullable by it: public, or with `imagePullSecrets`.
 ```bash
 helm install pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
   -n agentbox-pool --create-namespace \
+  --set keda.enabled=false \
   --set hub.url=https://pool.example.com \
   --set hub.ingress.enabled=true --set hub.ingress.host=pool.example.com
 ```
 
-That installs the hub and its database. The runner pieces appear once the chart
-is given the pool's **runner secret**, which the hub makes (the chart can't
+That installs the hub and its database only: `keda.enabled=false` is how the
+chart runs a hub with no runners. With KEDA enabled (the default) the chart
+**refuses to render** (`helm template`, `install`, `upgrade`) unless it has a
+runner secret, so an upgrade can't silently drop the ScaledJob; on upgrades keep
+your earlier values (`--reset-then-reuse-values`). The runner pieces appear once
+the chart is given the pool's **runner secret**, which the hub makes (the chart can't
 invent one: the hub has to know it), and shows once:
 
 ```bash
 kubectl -n agentbox-pool exec deploy/pool-agentbox-pool-hub -- /agentbox-hub pool runner-secret aks-arm64
 kubectl -n agentbox-pool create secret generic agentbox-runner --from-literal=secret=abx_q_…
 helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
-  -n agentbox-pool --reset-then-reuse-values --set runnerSecret.existingSecret=agentbox-runner
+  -n agentbox-pool --reset-then-reuse-values --set keda.enabled=true --set runnerSecret.existingSecret=agentbox-runner
 ```
 
 Each user's pool token, for `agentbox pool connect`, comes from the same place:
