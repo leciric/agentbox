@@ -258,6 +258,9 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
   const [iconOpen, setIconOpen] = useState(false);
   const [showBrief, setShowBrief] = useState(false);
   const brief = useQuery({ queryKey: ['brief', name], queryFn: () => api.brief(name), enabled: section === 'brief' && showBrief });
+  // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this tab asks for them.
+  const detail = useQuery({ queryKey: ['project', name], queryFn: () => api.project(name), enabled: section === 'repository' });
+  const envFiles = detail.data?.envFiles ?? [];
   return (
     <>
     <SettingsSections label={t('project.view.settingsLabel', { name })} sections={projectSettingsSections(t)} value={section} onValueChange={onSection}>
@@ -273,7 +276,7 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
               {project.branch}
             </Row>
             <Row label={t('project.view.envFiles')} mono>
-              {project.envFiles.length > 0 ? project.envFiles.join(', ') : t('project.view.envNone')}
+              {envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone')}
             </Row>
           </Card>
           <ProjectBasePanel project={project} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
