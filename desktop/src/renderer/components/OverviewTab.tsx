@@ -24,6 +24,9 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
   const events = useQuery({ queryKey: ['agentEvents', agent.project], queryFn: () => api.agentEvents(agent.project) });
   const idleStop = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'idle_stopped');
   const dockerPruned = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'docker_pruned');
+  // A pool agent's runner taken away: replaced by itself, or given up on.
+  const machine = events.data?.find((ev) => ev.ref === agent.ref && (ev.kind === 'machine_replaced' || ev.kind === 'machine_lost'));
+  const machineShown = machine && (machine.kind === 'machine_lost' ? agent.state === 'stopped' : agent.state !== 'stopped');
   const mine = usage.data?.agents?.find((a) => a.ref === agent.ref);
   const cpu = mine?.cpu ?? 0;
   const cores = usage.data?.host.cores ?? 0;
@@ -39,6 +42,11 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
               <Row label={t('agent.overview.state')}>
                 <StateBadge state={agent.state} />
                 {agent.state === 'stopped' && idleStop && <span className="text-tertiary ml-2 text-sm">{idleStop.summary}</span>}
+                {machineShown && (
+                  <span data-machine-event className="text-tertiary ml-2 text-sm">
+                    {machine.summary}
+                  </span>
+                )}
                 {agent.state === 'stopped' && dockerPruned && (
                   <span data-docker-pruned className="text-tertiary ml-2 text-sm">
                     {dockerPruned.summary}

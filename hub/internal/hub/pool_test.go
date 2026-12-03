@@ -626,3 +626,109 @@ func TestPoolGraphPage(t *testing.T) {
 		t.Errorf("signed out: ended at %s", resp.Request.URL.Path)
 	}
 }
+
+// waitLeft waits for the placement's runner to have left for want.
+func (h *poolHub) waitLeft(id, want string) hubapi.PoolPlacement {
+	h.t.Helper()
+	var p hubapi.PoolPlacement
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if p = h.placement(id); p.Left == want {
+			return p
+		}
+	}
+	h.t.Fatalf("placement %s left %q, want %q (%+v)", id, p.Left, want, p)
+	return p
+}
+
+// TestPoolRunnerLeft has the placement say why its runner left: vanished when
+// its tunnel dropped without a word, which dialling again undoes; draining
+// when it said so, which its tunnel dropping doesn't turn into vanished; and
+// released when its daemon ended it.
+func TestPoolRunnerLeft(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+
+		t.Run("vanished", func(t *testing.T) {
+			p, _ := h.place(h.token, "vanished")
+			c := h.claim("pod-v", 0)
+			session, _, err := h.fakeRunner(c.RunnerToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.waitStatus(p.ID, hubapi.PoolConnected); got.Left != "" {
+				t.Fatalf("connected, left = %q", got.Left)
+			}
+			_ = session.Close()
+			got := h.waitLeft(p.ID, hubapi.PoolLeftVanished)
+			if got.Status != hubapi.PoolClaimed || got.LeftAt.IsZero() || got.LeftPushed {
+				t.Fatalf("vanished = %+v", got)
+			}
+			// It dials again: it is back.
+			if _, _, err := h.fakeRunner(c.RunnerToken); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.waitStatus(p.ID, hubapi.PoolConnected); got.Left != "" || !got.LeftAt.IsZero() {
+				t.Fatalf("dialled again = %+v", got)
+			}
+		})
+
+		t.Run("draining", func(t *testing.T) {
+			p, _ := h.place(h.token, "draining")
+			c := h.claim("pod-d", 0)
+			session, _, err := h.fakeRunner(c.RunnerToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.waitStatus(p.ID, hubapi.PoolConnected)
+			if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, c.RunnerToken, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftDraining})); code != http.StatusNoContent {
+				t.Fatalf("leaving = %d", code)
+			}
+			// Still connected while it pushes.
+			if got := h.placement(p.ID); got.Status != hubapi.PoolConnected || got.Left != hubapi.PoolLeftDraining || got.LeftPushed {
+				t.Fatalf("draining = %+v", got)
+			}
+			if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, c.RunnerToken, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftDraining, Pushed: true})); code != http.StatusNoContent {
+				t.Fatalf("pushed = %d", code)
+			}
+			_ = session.Close()
+			got := h.waitStatus(p.ID, hubapi.PoolClaimed)
+			if got.Left != hubapi.PoolLeftDraining || !got.LeftPushed {
+				t.Fatalf("drained = %+v", got)
+			}
+			// What it said stays, ended or not.
+			ended := decode[hubapi.PoolPlacement](t, h.do("DELETE", hubapi.PathPoolPlacements+"/"+p.ID, h.token, nil), 200)
+			if ended.Left != hubapi.PoolLeftDraining {
+				t.Fatalf("ended = %+v", ended)
+			}
+		})
+
+		t.Run("refused", func(t *testing.T) {
+			if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, h.secret, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftDraining})); code != http.StatusUnauthorized {
+				t.Fatalf("with the runner secret = %d", code)
+			}
+			h.place(h.token, "refused")
+			c := h.claim("pod-r", 0)
+			if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, c.RunnerToken, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftVanished})); code != http.StatusBadRequest {
+				t.Fatalf("saying it vanished = %d", code)
+			}
+		})
+
+		t.Run("released", func(t *testing.T) {
+			p, _ := h.place(h.token, "released")
+			c := h.claim("pod-x", 0)
+			if _, _, err := h.fakeRunner(c.RunnerToken); err != nil {
+				t.Fatal(err)
+			}
+			h.waitStatus(p.ID, hubapi.PoolConnected)
+			ended := decode[hubapi.PoolPlacement](t, h.do("DELETE", hubapi.PathPoolPlacements+"/"+p.ID, h.token, nil), 200)
+			if ended.Left != hubapi.PoolLeftReleased || ended.LeftAt.IsZero() {
+				t.Fatalf("released = %+v", ended)
+			}
+			// Its tunnel closing as it ends isn't vanishing.
+			time.Sleep(100 * time.Millisecond)
+			if got := h.placement(p.ID); got.Left != hubapi.PoolLeftReleased {
+				t.Fatalf("after its tunnel closed = %+v", got)
+			}
+		})
+	})
+}

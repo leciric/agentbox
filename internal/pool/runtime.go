@@ -55,18 +55,98 @@ type Runtime struct {
 	// placement stands before Instance asks again (placementOf);
 	// StatusForDefault when zero, and never when negative.
 	StatusFor time.Duration
+	// OnLost, when set, is told of a machine whose runner went away on its
+	// own — said it was stopping (SIGTERM: a spot preemption, an eviction,
+	// a drain or scale-down) or idle, or vanished for RunnerGone — once r
+	// has ended its placement. It runs on a goroutine of its own, once per
+	// placement, and never for a machine stopped through r (Stop, ForceStop).
+	OnLost func(name string, lost Lost)
 
 	statusMu sync.Mutex
 	statuses map[string]*placementStatus // the last answer about each placement, by ID
 
 	mu       sync.Mutex
 	machines map[string]Machine
-	sockets  map[string]string    // the placement each kept socket is for, by name and path
-	queued   map[string]Queue     // where each machine waiting for a runner is in its pool's queue, by name
-	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
-	settings map[string]int       // how many setups of each machine are under way (SettingUp), by name
-	runners  map[string]Runner    // the runner each machine's placement has, by name
-	usage    map[string]reported  // each machine's latest usage report, by name
+	sockets  map[string]string      // the placement each kept socket is for, by name and path
+	queued   map[string]Queue       // where each machine waiting for a runner is in its pool's queue, by name
+	left     map[string]time.Time   // when each placement was first seen without the runner that connected for it, by ID
+	settings map[string]int         // how many setups of each machine are under way (SettingUp), by name
+	runners  map[string]Runner      // the runner each machine's placement has, by name
+	usage    map[string]reported    // each machine's latest usage report, by name
+	replaced map[string][]time.Time // when each machine was placed again after it was lost (TryReplace), by name
+}
+
+// Lost is a machine's runner gone on its own, as the hub said.
+type Lost struct {
+	// Placement is the placement it held, which has ended.
+	Placement string
+	// Why is hubapi.PoolLeftDraining, PoolLeftIdle or PoolLeftVanished.
+	Why string
+	// Pushed is set when the runner said it pushed its work in progress
+	// as it went; a runner that vanished may have pushed it last only
+	// periodically.
+	Pushed bool
+	// Pod and Node are where it ran, when known.
+	Pod, Node string
+}
+
+// Involuntary reports whether the runner was taken away rather than left on
+// its own: its pod told to stop, or gone without a word. An idle runner
+// left because nothing used it.
+func (l Lost) Involuntary() bool {
+	return l.Why == hubapi.PoolLeftDraining || l.Why == hubapi.PoolLeftVanished
+}
+
+// Reason says in a few words why the machine went, for its agent's activity.
+func (l Lost) Reason() string {
+	pod := "its runner pod"
+	if l.Pod != "" {
+		pod += " " + l.Pod
+		if l.Node != "" {
+			pod += " on " + l.Node
+		}
+	}
+	switch l.Why {
+	case hubapi.PoolLeftDraining:
+		s := pod + " was told to stop (spot preemption, eviction, drain or scale-down)"
+		if l.Pushed {
+			s += " and pushed its work first"
+		}
+		return s
+	case hubapi.PoolLeftIdle:
+		return pod + " exited idle"
+	}
+	return pod + " vanished without a word (its node lost, or the pod killed) and didn't come back"
+}
+
+// ResetReplaced forgets name's replacements (TryReplace): somebody started
+// it by hand.
+func (r *Runtime) ResetReplaced(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.replaced, name)
+}
+
+// TryReplace records an attempt to place name again after it was lost, and
+// reports whether it may: no more than max in the last within.
+func (r *Runtime) TryReplace(name string, now time.Time, max int, within time.Duration) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var recent []time.Time
+	for _, at := range r.replaced[name] {
+		if now.Sub(at) < within {
+			recent = append(recent, at)
+		}
+	}
+	if len(recent) >= max {
+		r.replaced[name] = recent
+		return false
+	}
+	if r.replaced == nil {
+		r.replaced = map[string][]time.Time{}
+	}
+	r.replaced[name] = append(recent, now)
+	return true
 }
 
 // reported is a usage report, and when this daemon got it.
@@ -369,8 +449,12 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 // RunnerGone since, in which case it ends the placement: without that, the
 // machine would be Starting for good, waiting for a runner that never comes
 // back, since the hub hands a claimed placement to no other.
+//
+// A runner that said why it went (draining, idle) won't dial again: its
+// placement ends as soon as its tunnel is down. OnLost hears of it.
 func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p hubapi.PoolPlacement) bool {
 	left := p.Status == hubapi.PoolClaimed && !p.ConnectedAt.IsZero()
+	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle
 	now := time.Now()
 	r.mu.Lock()
 	since, seen := r.left[p.ID]
@@ -388,16 +472,47 @@ func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p huba
 	if after <= 0 {
 		after = RunnerGoneAfter
 	}
-	if !left || !seen || now.Sub(since) < after {
+	if !left || (!said && (!seen || now.Sub(since) < after)) {
 		return false
 	}
-	if err := r.end(ctx, name, c, p.ID); err != nil {
+	r.mu.Lock()
+	run := r.runners[name]
+	r.mu.Unlock()
+	ended, err := r.endHeld(ctx, name, c, p.ID)
+	if err != nil {
 		return false
 	}
 	r.mu.Lock()
 	delete(r.left, p.ID)
 	r.mu.Unlock()
+	if ended && r.OnLost != nil {
+		why := p.Left
+		if !said {
+			why = hubapi.PoolLeftVanished
+		}
+		lost := Lost{Placement: p.ID, Why: why, Pushed: p.LeftPushed, Pod: p.Runner}
+		if run.Placement == p.ID {
+			lost.Node = run.Node
+		}
+		go r.OnLost(name, lost)
+	}
 	return true
+}
+
+// Going reports whether name's runner is going or gone: its placement isn't
+// connected, or its runner said it is leaving. It asks the hub, not what r
+// last heard: it is for an agent's AI tool that just exited, which is about
+// to be lost with its machine, or crashed. False when the hub can't say.
+func (r *Runtime) Going(ctx context.Context, name string) bool {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return false
+	}
+	p, err := r.askPlacement(ctx, c, id)
+	if err != nil {
+		return false
+	}
+	return p.Status != hubapi.PoolConnected || p.Left != ""
 }
 
 func (r *Runtime) Instances(ctx context.Context) ([]incus.Instance, error) {
@@ -527,17 +642,26 @@ func (r *Runtime) ForceStop(ctx context.Context, name string) error {
 
 // end ends the placement id of name, which then holds none.
 func (r *Runtime) end(ctx context.Context, name string, c *Client, id string) error {
+	_, err := r.endHeld(ctx, name, c, id)
+	return err
+}
+
+// endHeld is end, reporting whether name still held id until now: false when
+// something else (a stop, another end) took it off name first.
+func (r *Runtime) endHeld(ctx context.Context, name string, c *Client, id string) (bool, error) {
 	defer r.forgetStatus(id)
 	if _, err := c.End(ctx, id); err != nil && !errors.Is(err, ErrNoPlacement) {
-		return err
+		return false, err
 	}
 	r.mu.Lock()
-	if m, ok := r.machines[name]; ok && m.Placement == id {
-		m.Placement = ""
-		r.machines[name] = m
+	defer r.mu.Unlock()
+	m, ok := r.machines[name]
+	if !ok || m.Placement != id {
+		return false, nil
 	}
-	r.mu.Unlock()
-	return nil
+	m.Placement = ""
+	r.machines[name] = m
+	return true, nil
 }
 
 func (r *Runtime) Pause(context.Context, string) error  { return agentrt.Unsupported("pausing") }
@@ -871,8 +995,15 @@ func (r *Runtime) KeepSocket(name, path string, dial func() (net.Conn, error)) {
 			if errors.Is(err, ErrNoPlacement) || errors.Is(err, agentrt.ErrNotFound) {
 				return
 			}
+			// The runner's side dropped: what the hub says of it now is also
+			// how a runner that went away is noticed with nobody looking,
+			// at no cost while it stays connected (runnerLeft).
 			if c, cerr := r.Client(m.Pool); cerr == nil {
-				if p, perr := c.Placement(context.Background(), m.Placement); errors.Is(perr, ErrNoPlacement) || (perr == nil && hubapi.PoolEnded(p.Status)) {
+				p, perr := r.askPlacement(context.Background(), c, m.Placement)
+				if errors.Is(perr, ErrNoPlacement) || (perr == nil && hubapi.PoolEnded(p.Status)) {
+					return
+				}
+				if perr == nil && r.runnerLeft(context.Background(), name, c, p) {
 					return
 				}
 			}

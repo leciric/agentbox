@@ -66,6 +66,7 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodPost+" "+hubapi.PathPoolClaim, s.claim)
 	h(http.MethodGet+" "+hubapi.PathPoolPending, s.pending)
 	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
+	h(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, s.runnerLeaving)
 
 	h(http.MethodGet+" "+hubapi.PathPoolTokens, s.listPoolTokens)
 	h(http.MethodPost+" "+hubapi.PathPoolTokens, s.createPoolToken)
@@ -219,6 +220,7 @@ func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPla
 	out := hubapi.PoolPlacement{
 		ID: p.ID, Status: p.Status, Label: p.Label, Runner: p.Runner, Error: p.Error,
 		CreatedAt: p.CreatedAt, ClaimedAt: p.ClaimedAt, ConnectedAt: p.ConnectedAt, EndedAt: p.EndedAt,
+		Left: p.Left, LeftPushed: p.LeftPushed, LeftAt: p.LeftAt,
 	}
 	switch p.Status {
 	case hubapi.PoolQueued:
@@ -231,6 +233,10 @@ func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPla
 	case hubapi.PoolClaimed:
 		if s.poolRunner(p.ID) != nil {
 			out.Status = hubapi.PoolConnected
+			if out.Left == hubapi.PoolLeftVanished {
+				// It dialled again, as the database is about to say.
+				out.Left, out.LeftAt = "", time.Time{}
+			}
 		}
 	}
 	return out, nil
@@ -518,11 +524,51 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 
 	<-session.CloseChan()
 	s.poolMu.Lock()
-	if s.runners[p.ID] == run {
+	current := s.runners[p.ID] == run
+	if current {
 		delete(s.runners, p.ID)
 	}
+	closing := s.poolClosing
 	s.poolMu.Unlock()
 	s.logf("runner %s disconnected from %s", p.Runner, p.ID)
+	if current && !closing {
+		// Gone without a word, unless it said why (runnerLeaving), or its
+		// placement ended: the database keeps what it said over this.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		defer cancel()
+		if err := s.Store.PlacementLeft(ctx, p.ID, hubapi.PoolLeftVanished, false, time.Now()); err != nil {
+			s.logf("recording that the runner of %s left: %v", p.ID, err)
+		}
+	}
+	return nil
+}
+
+// runnerLeaving records a runner saying it is going away on its own
+// (hubapi.PathPoolRunnerLeaving): its daemon then replaces it as soon as its
+// tunnel is down, instead of waiting to see whether it dials again.
+func (s *Server) runnerLeaving(w http.ResponseWriter, r *http.Request) error {
+	token := bearer(r)
+	if !strings.HasPrefix(token, hubapi.RunnerTokenPrefix) {
+		return httpError{http.StatusUnauthorized, "send the runner token your claim answered"}
+	}
+	p, err := s.Store.PlacementByRunner(r.Context(), hashToken(token))
+	if errors.Is(err, ErrNotFound) {
+		return httpError{http.StatusUnauthorized, "unknown runner token"}
+	} else if err != nil {
+		return err
+	}
+	var req hubapi.PoolRunnerLeaving
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
+		return httpError{http.StatusBadRequest, "a runner leaves draining or idle"}
+	}
+	if err := s.Store.PlacementLeft(r.Context(), p.ID, req.Reason, req.Pushed, time.Now()); err != nil {
+		return err
+	}
+	s.logf("runner %s is leaving %s: %s (pushed: %t)", p.Runner, p.ID, req.Reason, req.Pushed)
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
@@ -552,6 +598,7 @@ func (s *Server) runnerProxy(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) closePool() {
 	s.poolMu.Lock()
 	defer s.poolMu.Unlock()
+	s.poolClosing = true
 	for id, run := range s.runners {
 		_ = run.session.Close()
 		delete(s.runners, id)

@@ -2974,6 +2974,15 @@ const (
 	// AgentAdversarialReviewed is the adversarial review of a finish
 	// (Adversarial), recorded once it has run.
 	AgentAdversarialReviewed = "adversarial_review"
+	// AgentMachineReplaced is a pool agent placed again by itself on a new
+	// runner, its work in progress restored, after its runner was taken
+	// away: told to stop (spot preemption, eviction, drain or scale-down) or
+	// vanished. Summary says why, like "Its machine was replaced: …".
+	AgentMachineReplaced = "machine_replaced"
+	// AgentMachineLost is a pool agent whose runner was taken away and that
+	// AgentBox couldn't, or wouldn't any more, place again: it stays
+	// stopped. Summary says why.
+	AgentMachineLost = "machine_lost"
 )
 
 // How an agent's last turn left it (Agent.Outcome, AgentEvent.Outcome). A

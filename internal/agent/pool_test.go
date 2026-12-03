@@ -4,6 +4,7 @@ package agent_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -215,6 +216,13 @@ func TestPoolAgent(t *testing.T) {
 
 func startRunner(t *testing.T, hub *hubtest.Hub, ws, secrets string) <-chan error {
 	t.Helper()
+	done, _ := startRunnerSIGTERM(t, hub, ws, secrets)
+	return done
+}
+
+// startRunnerSIGTERM is startRunner, with what sends its pod SIGTERM.
+func startRunnerSIGTERM(t *testing.T, hub *hubtest.Hub, ws, secrets string) (<-chan error, context.CancelFunc) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done, finished := make(chan error, 1), make(chan struct{})
 	go func() {
@@ -232,7 +240,7 @@ func startRunner(t *testing.T, hub *hubtest.Hub, ws, secrets string) <-chan erro
 		case <-time.After(10 * time.Second):
 		}
 	})
-	return done
+	return done, cancel
 }
 
 func waitDone(t *testing.T, done <-chan error) {
@@ -322,5 +330,174 @@ func TestPoolAgentQueued(t *testing.T) {
 	// Nor is its starting point left on the remote.
 	if out := testutil.Git(t, bare, "for-each-ref", "--format=%(refname)", "refs/agentbox/"); strings.TrimSpace(out) != "" {
 		t.Fatalf("cancelling left refs on the remote: %s", out)
+	}
+}
+
+// TestPoolAgentReplaced takes a pool agent's runner away from it — told to
+// stop (SIGTERM, as a spot preemption or a drain does), then vanished — and
+// checks the agent comes back on a new runner each time with its work, with
+// nobody touching it; that a stopped agent, or a runner that left idle,
+// isn't placed again; and that it gives up after ReplaceAttempts.
+func TestPoolAgentReplaced(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root, the runner makes users")
+	}
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("no tmux")
+	}
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(dir, "self"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("TMUX_TMPDIR", filepath.Join(dir, "tmux"))
+	t.Setenv("TMUX", "")
+	for _, d := range []string{"self", "tmux", "home"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		sock := filepath.Join(dir, "tmux", "tmux-"+strconv.Itoa(os.Getuid()), "default")
+		_ = exec.Command("tmux", "-S", sock, "kill-server").Run()
+	})
+
+	f := setup(t, fakeIncus(t, `exit 0`))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	bare := filepath.Join(dir, "origin.git")
+	testutil.Git(t, dir, "init", "-q", "--bare", bare)
+	testutil.Git(t, f.repo.Root, "push", "-q", bare, "HEAD:refs/heads/main")
+	testutil.Git(t, f.repo.Root, "remote", "add", "origin", "https://github.com/acme/hello-stack.git")
+	f.m.PoolRemote = func(github.Repo) string { return "file://" + bare }
+
+	hub := hubtest.New(t)
+	pools := pool.File(f.m.Paths.Config)
+	if err := pool.Save(pools, pool.Config{Name: "team", Hub: hub.URL, Token: hub.PoolToken()}); err != nil {
+		t.Fatal(err)
+	}
+	lost := make(chan pool.Lost, 4)
+	f.m.Pools = &pool.Runtime{PoolsFile: pools, Poll: 20 * time.Millisecond, RunnerGone: 300 * time.Millisecond, StatusFor: -1,
+		OnLost: func(_ string, l pool.Lost) { lost <- l }}
+	f.m.Runtime = agentrt.Placed{Local: f.m.Runtime, Remote: f.m.Pools}
+	// Its socket is kept, as the daemon keeps every pool agent's: that is
+	// what notices its runner going with nobody looking.
+	f.m.AgentSocket = func(string) string { return filepath.Join(dir, "daemon.sock") }
+	rel, err := filepath.Rel("/home", filepath.Join(dir, "home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.m.User = image.User{Name: rel, UID: 4093518, GID: 4093518}
+	if err := f.st.AllowPoolProject(ctx, "team", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	waitLost := func() pool.Lost {
+		t.Helper()
+		select {
+		case l := <-lost:
+			return l
+		case <-time.After(30 * time.Second):
+			t.Fatal("the runner's going was never noticed")
+		}
+		return pool.Lost{}
+	}
+	current := func(a state.Agent) state.Agent {
+		t.Helper()
+		got, err := f.st.Agent(ctx, a.Project, a.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	ws1 := filepath.Join(dir, "ws1")
+	_, sigterm := startRunnerSIGTERM(t, hub, ws1, filepath.Join(dir, "secrets1"))
+	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws1, "hello.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// SIGTERM: the runner pushes, says so, and the agent comes back on the
+	// next runner with its work.
+	ws2 := filepath.Join(dir, "ws2")
+	startRunner(t, hub, ws2, filepath.Join(dir, "secrets2"))
+	sigterm()
+	l := waitLost()
+	if l.Why != hubapi.PoolLeftDraining || !l.Pushed || l.Placement != a.PoolPlacement {
+		t.Fatalf("lost = %+v; want draining, pushed, of %s", l, a.PoolPlacement)
+	}
+	if ok, err := f.m.ReplaceLost(ctx, current(a), l); err != nil || !ok {
+		t.Fatalf("replacing after SIGTERM = %v, %v", ok, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(ws2, "hello.txt")); err != nil || string(b) != "hello\n" {
+		t.Fatalf("hello.txt on the new runner = %q, %v", b, err)
+	}
+	a = current(a)
+	if a.PoolPlacement == "" || a.PoolPlacement == l.Placement {
+		t.Fatalf("replaced agent holds %q", a.PoolPlacement)
+	}
+	if inst, err := f.m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+		t.Fatalf("replaced = %+v, %v", inst, err)
+	}
+	// The same loss heard twice places it only once.
+	if ok, err := f.m.ReplaceLost(ctx, current(a), l); err != nil || ok {
+		t.Fatalf("replacing for an old placement = %v, %v", ok, err)
+	}
+
+	// Vanished: waited for RunnerGone, then placed again.
+	ws3 := filepath.Join(dir, "ws3")
+	startRunner(t, hub, ws3, filepath.Join(dir, "secrets3"))
+	hub.Vanish(a.PoolPlacement)
+	l = waitLost()
+	if l.Why != hubapi.PoolLeftVanished || l.Placement != a.PoolPlacement {
+		t.Fatalf("lost = %+v; want vanished, of %s", l, a.PoolPlacement)
+	}
+	if ok, err := f.m.ReplaceLost(ctx, current(a), l); err != nil || !ok {
+		t.Fatalf("replacing a vanished runner = %v, %v", ok, err)
+	}
+	a = current(a)
+
+	// A runner that left idle isn't replaced.
+	if ok, err := f.m.ReplaceLost(ctx, a, pool.Lost{Placement: a.PoolPlacement, Why: hubapi.PoolLeftIdle}); err != nil || ok {
+		t.Fatalf("replacing an idle runner = %v, %v", ok, err)
+	}
+
+	// Attempts exhausted: the third replacement in ReplaceWithin is the last.
+	if !f.m.Pools.TryReplace(a.Instance, time.Now(), agent.ReplaceAttempts, agent.ReplaceWithin) {
+		t.Fatal("the third attempt was refused")
+	}
+	hub.Vanish(a.PoolPlacement)
+	l = waitLost()
+	ok, err := f.m.ReplaceLost(ctx, current(a), l)
+	if ok || !errors.Is(err, agent.ErrReplaceExhausted) || !strings.Contains(err.Error(), "stays stopped") {
+		t.Fatalf("replacing a fourth time = %v, %v; want it refused", ok, err)
+	}
+	if a = current(a); a.PoolPlacement != "" {
+		t.Fatalf("an agent given up on holds %q", a.PoolPlacement)
+	}
+	if inst, err := f.m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Stopped" {
+		t.Fatalf("given up on = %+v, %v", inst, err)
+	}
+
+	// Started by hand again, then stopped: not lost, and not replaced.
+	ws4 := filepath.Join(dir, "ws4")
+	done4 := startRunner(t, hub, ws4, filepath.Join(dir, "secrets4"))
+	if _, err := f.m.Start(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	a = current(a)
+	held := a.PoolPlacement
+	if err := f.m.Stop(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, done4)
+	select {
+	case l := <-lost:
+		t.Fatalf("a stopped agent was lost: %+v", l)
+	case <-time.After(time.Second):
+	}
+	if ok, err := f.m.ReplaceLost(ctx, current(a), pool.Lost{Placement: held, Why: hubapi.PoolLeftDraining}); err != nil || ok {
+		t.Fatalf("replacing a stopped agent = %v, %v", ok, err)
 	}
 }

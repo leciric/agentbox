@@ -454,9 +454,9 @@ func TestRunnerExitsIdle(t *testing.T) {
 }
 
 // TestMachineStopsWhenItsRunnerLeaves checks a machine whose runner went
-// away without its placement ending (its pod deleted: SIGTERM) stops, once
-// it has been gone for RunnerGone, rather than starting for good, and that
-// its placement ends on the hub.
+// away without its placement ending (its pod deleted: SIGTERM) stops rather
+// than starting for good — at once, since the runner said it was stopping —
+// and that its placement ends on the hub.
 func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	hub := hubtest.New(t)
@@ -488,7 +488,7 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 	if _, err := c.WaitConnected(ctx, p.ID, 20*time.Millisecond, nil); err != nil {
 		t.Fatal(err)
 	}
-	rt := &pool.Runtime{PoolsFile: pools, RunnerGone: 300 * time.Millisecond}
+	rt := &pool.Runtime{PoolsFile: pools, RunnerGone: time.Hour}
 	rt.Add("m", pool.Machine{Pool: "team", Placement: p.ID})
 	// Its runner is connected, but until the agent's manager has set it up
 	// it is starting: nothing may run its AI tool in it before its logins.
@@ -528,8 +528,8 @@ func TestMachineStopsWhenItsRunnerLeaves(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if got := strings.Join(statuses, " "); got != "Starting Stopped" && got != "Running Starting Stopped" {
-		t.Fatalf("statuses after the runner left = %q, want Starting until RunnerGone, then Stopped", got)
+	if got := strings.Join(statuses, " "); got != "Stopped" && got != "Running Stopped" {
+		t.Fatalf("statuses after the runner left = %q, want Stopped without waiting RunnerGone", got)
 	}
 	if ended, err := c.Placement(ctx, p.ID); err != nil || !hubapi.PoolEnded(ended.Status) {
 		t.Fatalf("placement after its runner left = %+v, %v; want it ended", ended, err)

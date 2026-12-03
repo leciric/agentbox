@@ -220,6 +220,16 @@ func (s *Server) agentLost(a state.Agent, why string) {
 		s.logf("%s: its AI tool exited as it was stopped on purpose: %s", a.Ref(), headWords(why, 200))
 		return
 	}
+	if s.poolTurnLost(a, why) {
+		// Its pool machine is going: the machine's replacement carries the
+		// turn on (poolreplace.go).
+		return
+	}
+	s.turnLost(a, why)
+}
+
+// turnLost is agentLost for a turn nobody else will carry on.
+func (s *Server) turnLost(a state.Agent, why string) {
 	s.recordError(errAdapterCrashed, a.AI, s.lostClass(a, why), s.errorReason(why, agentNames(a)...))
 	s.setOutcome(a, api.AgentOutcomeFailed, headWords(why, 200))
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.runCtx), 30*time.Second)
