@@ -3348,7 +3348,7 @@
   {
     "id": "deep-ocean-settings",
     "description": "Settings open at General in Deep Ocean, its Look row offering Deep Ocean beside Dracula",
-    "query": "settings=general&theme=deep-ocean",
+    "query": "app=settings&settings=general&theme=deep-ocean",
     "width": 1280,
     "height": 1500
   }
