@@ -29,8 +29,11 @@ func TestImageCached(t *testing.T) {
 	if got := imageCached(filepath.Join(t.TempDir(), "none")); got != 0 {
 		t.Errorf("imageCached of nothing = %d", got)
 	}
-	if directIO(filepath.Join(t.TempDir(), "none")) {
-		t.Error("direct I/O on a file that isn't there")
+	if n, ok := diskReadBytes(os.Getpid()); !ok || n > 1<<50 {
+		t.Errorf("diskReadBytes of this process = %d, %v", n, ok)
+	}
+	if _, ok := diskReadBytes(-1); ok {
+		t.Error("diskReadBytes of no process")
 	}
 }
 

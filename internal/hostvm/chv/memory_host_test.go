@@ -196,7 +196,7 @@ func TestRecordedVMGivesBackWhatTheHostIsShortOf(t *testing.T) {
 	}{
 		// Both to what the host can spare, less the margin: with trims held
 		// off it was to 4.8 used, 1.2 of cache and 2 of headroom, 8 GiB.
-		{"refaults holding trims off", true, 0},
+		{"trims held off", true, 0},
 		{"trims", false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -207,7 +207,6 @@ func TestRecordedVMGivesBackWhatTheHostIsShortOf(t *testing.T) {
 				tc.shrinkTo = spare - memReserveMargin
 			}
 			if tc.refaulting {
-				v.st.floor = 7 * GiB
 				v.st.noTrimUntil = v.now.Add(time.Hour)
 			}
 			if got := v.hostAvailable(); got >= reserve || got < hostCriticalAt(nov18Host) {

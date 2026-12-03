@@ -11,47 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// directIO reports whether Cloud Hypervisor can open the disk image at path
-// with O_DIRECT (direct=on) without the guest seeing its disk change. With
-// direct=on it asks the kernel for the file's O_DIRECT alignment
-// (statx STATX_DIOALIGN), takes 512 bytes when the kernel doesn't say, and
-// makes that the disk's logical block size. The VM's disks were partitioned
-// and formatted with 512-byte sectors, so a file that wants 4 KiB (a 4Kn
-// drive) would leave the guest looking for its partition table in the wrong
-// place and not boot: only where the kernel says 512, or, where it doesn't
-// say (btrfs on 6.12), where a 512-byte direct read works. And on btrfs only
-// without copy on write (config.go makes the images so): a file with data
-// checksums gets checksum errors when the guest changes a buffer while it's
-// being written, which it may.
-func directIO(path string) bool {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECT|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return false // tmpfs before 6.6 and some FUSE filesystems refuse it
-	}
-	defer func() { _ = unix.Close(fd) }()
-	var fs unix.Statfs_t
-	if unix.Fstatfs(fd, &fs) == nil && fs.Type == unix.BTRFS_SUPER_MAGIC {
-		if flags, err := unix.IoctlGetInt(fd, unix.FS_IOC_GETFLAGS); err != nil || flags&fsNoCOWFlag == 0 {
-			return false
-		}
-	}
-	var st unix.Statx_t
-	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_DIOALIGN, &st); err == nil &&
-		st.Mask&unix.STATX_DIOALIGN != 0 && st.Dio_mem_align > 0 {
-		return max(st.Dio_mem_align, st.Dio_offset_align) == 512
-	}
-	buf, err := unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = unix.Munmap(buf) }()
-	_, err = unix.Pread(fd, buf[:512], 512)
-	return err == nil
-}
-
 // imageCached is how much of the file at path is in the host's page cache:
-// what the host keeps of the VM's disk on top of the guest's own cache of
-// it. It looks only at the file's data, not its holes, a GiB at a time.
+// what the host keeps of the VM's disks, which it caches for the guest
+// (supervisor_procs.go). It looks only at the file's data, not its holes, a GiB at a time.
 func imageCached(path string) int64 {
 	f, err := os.Open(path)
 	if err != nil {
@@ -130,6 +92,22 @@ func hostMemSample() (total, available int64, pressure float64) {
 		pressure = psiSome(string(b))
 	}
 	return total, available, pressure
+}
+
+// diskReadBytes is what process pid has read from storage rather than the
+// page cache (read_bytes in /proc/<pid>/io), and whether it could be read.
+func diskReadBytes(pid int) (uint64, bool) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/io")
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(line, "read_bytes:"); ok {
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
 }
 
 // footprint is what the processes pids hold of the host's memory together:
