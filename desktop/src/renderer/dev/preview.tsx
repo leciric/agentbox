@@ -750,6 +750,13 @@ if (pool) {
   };
 }
 seedQueryClient(queryClient, fixtures);
+// No pool: none connected, as a daemon answers.
+if (!pool) {
+  queryClient.setQueryData(['pools'], []);
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => (method === 'GET' && path === '/v1/pools' ? { status: 200, body: '[]', contentType: 'application/json' } : inner(method, path, body));
+}
 if (pool) {
   queryClient.setQueryData(['pools'], poolFixtures);
   // Signed in to the pool's hub, which serves the pool alone: the environment
