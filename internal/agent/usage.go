@@ -169,7 +169,7 @@ func (m *Manager) sampleUsage(ctx context.Context) (*UsageSample, error) {
 			smp.io[a.Instance] = io
 		}
 	}
-	if smp.Instances, err = m.Runtime.Instances(ctx); err != nil {
+	if smp.Instances, err = m.Runtime.Instances(incus.Fresh(ctx)); err != nil {
 		return nil, err
 	}
 	smp.pods = readPods(ctx, agentrt.ReportedOf(m.Runtime), agents)
