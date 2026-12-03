@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -820,6 +821,56 @@ func TestPoolStatsAndHistory(t *testing.T) {
 			if code := status(h.do("GET", hubapi.PathPoolHistory+q, owner, nil)); code != http.StatusBadRequest {
 				t.Errorf("history%s = %d", q, code)
 			}
+		}
+	})
+}
+
+// TestPoolRunnerStoppingBeforeItConnects: a runner that got SIGTERM after its
+// claim and before its tunnel says it is leaving, and the placement is queued
+// again at once, in its place, rather than after the claim lease.
+func TestPoolRunnerStoppingBeforeItConnects(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+		p, _ := h.place(h.token, "a")
+		_, _ = h.place(h.token, "b")
+		c := h.claim("pod-a", 0)
+		if c.Placement.ID != p.ID {
+			t.Fatalf("claimed %q", c.Placement.ID)
+		}
+		start := time.Now()
+		if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, c.RunnerToken, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftDraining})); code != http.StatusNoContent {
+			t.Fatalf("leaving = %d", code)
+		}
+		got := h.placement(p.ID)
+		if got.Status != hubapi.PoolQueued || got.QueuePosition != 1 || got.Runner != "" || got.Left != "" {
+			t.Fatalf("after leaving = %+v", got)
+		}
+		if time.Since(start) > claimLease/10 {
+			t.Fatalf("took %s", time.Since(start))
+		}
+		// It keeps its place, and the next runner gets it.
+		if next := h.claim("pod-b", 0); next.Placement.ID != p.ID {
+			t.Fatalf("next claim = %q", next.Placement.ID)
+		}
+		// The stopped runner's token is dead.
+		if _, resp, err := h.fakeRunner(c.RunnerToken); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("its runner dialling late: %v %v", resp, err)
+		}
+	})
+}
+
+// A claim whose runner is gone before the answer is written is put back too.
+func TestPoolClaimNobodyReceived(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+		p, _ := h.place(h.token, "a")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // the runner's request is already over
+		req := httptest.NewRequest("POST", hubapi.PathPoolClaim, strings.NewReader(`{"hostname":"pod","wait":0}`)).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+h.secret)
+		h.server.Handler().ServeHTTP(httptest.NewRecorder(), req)
+		if got := h.placement(p.ID); got.Status != hubapi.PoolQueued {
+			t.Fatalf("after an undelivered claim = %+v", got)
 		}
 	})
 }

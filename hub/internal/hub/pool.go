@@ -422,7 +422,24 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return err
 			}
-			return writeJSON(w, http.StatusOK, hubapi.PoolClaim{Placement: view, Request: p.Request(), RunnerToken: token})
+			// A runner that stopped while its claim was in flight never gets
+			// the token, so nothing could hand the placement back: do it here
+			// rather than leave it to the lease.
+			err = ctx.Err()
+			if err == nil {
+				err = writeJSON(w, http.StatusOK, hubapi.PoolClaim{Placement: view, Request: p.Request(), RunnerToken: token})
+			}
+			if err != nil {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				if ok, rerr := s.Store.ReleaseClaim(rctx, p.ID); rerr != nil {
+					s.logf("putting %s back after its claim never reached runner %s: %v", p.ID, runner, rerr)
+				} else if ok {
+					s.logf("runner %s went before its claim of %s reached it: queued again", runner, p.ID)
+				}
+				return nil
+			}
+			return nil
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
@@ -571,6 +588,18 @@ func (s *Server) runnerLeaving(w http.ResponseWriter, r *http.Request) error {
 	}
 	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
 		return httpError{http.StatusBadRequest, "a runner leaves draining or idle"}
+	}
+	// Stopping before its tunnel was ever up, it has nothing to push and
+	// its daemon is waiting on no tunnel: the placement goes back in the
+	// queue now, not after the claim lease.
+	if req.Reason == hubapi.PoolLeftDraining && p.Status == hubapi.PoolClaimed && p.ConnectedAt.IsZero() {
+		if ok, err := s.Store.ReleaseClaim(r.Context(), p.ID); err != nil {
+			return err
+		} else if ok {
+			s.logf("runner %s stopped before connecting for %s: queued again", p.Runner, p.ID)
+			w.WriteHeader(http.StatusNoContent)
+			return nil
+		}
 	}
 	if err := s.Store.PlacementLeft(r.Context(), p.ID, req.Reason, req.Pushed, time.Now()); err != nil {
 		return err

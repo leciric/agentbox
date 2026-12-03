@@ -173,6 +173,13 @@ func Run(ctx context.Context, cfg Config) error {
 		r.logf("warning: %s isn't a tmpfs: mount a memory-backed emptyDir there, or credentials land on the node's disk", cfg.SecretsDir)
 	}
 
+	if ctx.Err() != nil {
+		// SIGTERM while preparing: no tunnel yet, nothing to push.
+		r.logf("stopping (SIGTERM) before connecting: handing %s back", claim.Placement.ID)
+		handBack(cfg, claim)
+		r.stopListens()
+		return nil
+	}
 	tctx, stopTunnel := context.WithCancel(context.Background())
 	defer stopTunnel()
 	gone := make(chan error, 1)
@@ -225,21 +232,35 @@ func (r *runner) leaving(reason string, pushed bool) {
 	if reason == "" {
 		return
 	}
+	if err := sayLeaving(r.cfg, r.claim.RunnerToken, reason, pushed); err != nil {
+		r.logf("telling the hub it is leaving: %v", err)
+	}
+}
+
+// handBack tells the hub a runner that is stopping won't serve the placement
+// it just claimed: before its tunnel is up, the hub queues it again at once.
+func handBack(cfg Config, claim hubapi.PoolClaim) {
+	if err := sayLeaving(cfg, claim.RunnerToken, hubapi.PoolLeftDraining, false); err != nil && cfg.Log != nil {
+		_, _ = fmt.Fprintf(cfg.Log, "handing %s back: %v\n", claim.Placement.ID, err)
+	}
+}
+
+func sayLeaving(cfg Config, token, reason string, pushed bool) error {
 	body, _ := json.Marshal(hubapi.PoolRunnerLeaving{Reason: reason, Pushed: pushed})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.cfg.Hub+hubapi.PathPoolRunnerLeaving, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.Hub+hubapi.PathPoolRunnerLeaving, bytes.NewReader(body))
 	if err != nil {
-		return
+		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+r.claim.RunnerToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := r.cfg.HTTP.Do(req)
+	resp, err := cfg.HTTP.Do(req)
 	if err != nil {
-		r.logf("telling the hub it is leaving: %v", err)
-		return
+		return err
 	}
 	_ = resp.Body.Close()
+	return nil
 }
 
 func (r *runner) logf(format string, args ...any) {
@@ -271,8 +292,16 @@ func claimPlacement(ctx context.Context, cfg Config) (hubapi.PoolClaim, error) {
 		if wait <= 0 {
 			return hubapi.PoolClaim{}, ErrNothingToClaim
 		}
+		if ctx.Err() != nil { // SIGTERM: a stopping runner claims nothing
+			return hubapi.PoolClaim{}, ctx.Err()
+		}
 		claim, ok, err := claimOnce(ctx, cfg, wait)
 		switch {
+		case ok && ctx.Err() != nil:
+			// The claim raced with SIGTERM and won: the hub holds this
+			// placement for us. Hand it back now, not after its lease.
+			handBack(cfg, claim)
+			return hubapi.PoolClaim{}, ctx.Err()
 		case ctx.Err() != nil:
 			return hubapi.PoolClaim{}, ctx.Err()
 		case errors.Is(err, errUnauthorized):

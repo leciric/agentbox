@@ -127,6 +127,11 @@ type PoolStore interface {
 	// fails those that had maxAttempts runners already. It answers how
 	// many it queued again.
 	RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error)
+	// ReleaseClaim puts the placement id back in the queue, keeping its place
+	// and not counting an attempt, when it is claimed and its runner hasn't
+	// connected: a runner that is stopping hands it back. It answers whether
+	// it did; any other placement is left as it is.
+	ReleaseClaim(ctx context.Context, id string) (bool, error)
 	// PoolQueue is every placement that hasn't ended and those that ended
 	// at or after endedSince, oldest first.
 	PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error)
@@ -348,6 +353,16 @@ func (s *SQLStore) RequeueClaims(ctx context.Context, claimedBefore, now time.Ti
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+func (s *SQLStore) ReleaseClaim(ctx context.Context, id string) (bool, error) {
+	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, runner = '', runner_version = '', runner_arch = '', runner_token_hash = '',
+		claimed_at = 0 WHERE id = ? AND status = ? AND connected_at = 0`, hubapi.PoolQueued, id, hubapi.PoolClaimed)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (s *SQLStore) PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error) {
