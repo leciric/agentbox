@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -56,6 +58,9 @@ const (
 type poolRunner struct {
 	session *yamux.Session
 	proxy   *httputil.ReverseProxy
+	// active is when, in Unix milliseconds, its daemon last reached it, or
+	// its tunnel came up: the admin's "last activity".
+	active atomic.Int64
 }
 
 func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
@@ -73,6 +78,8 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodDelete+" "+hubapi.PathPoolTokens+"/{id}", s.deletePoolToken)
 	h(http.MethodGet+" "+hubapi.PathPoolQueue, s.poolQueue)
 	h(http.MethodDelete+" "+hubapi.PathPoolQueue+"/{id}", s.adminEndPlacement)
+	h(http.MethodGet+" "+hubapi.PathPoolStats, s.poolStats)
+	h(http.MethodGet+" "+hubapi.PathPoolHistory, s.poolHistory)
 }
 
 // poolCredential is the pool token (hubapi.PoolTokenUser) or runner secret
@@ -479,6 +486,7 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	run := &poolRunner{session: session}
+	run.active.Store(time.Now().UnixMilli())
 	run.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "runner", "runner"
@@ -589,6 +597,7 @@ func (s *Server) runnerProxy(w http.ResponseWriter, r *http.Request) error {
 		}
 		return httpError{http.StatusServiceUnavailable, "the placement has no runner to reach: " + why}
 	}
+	run.active.Store(time.Now().UnixMilli())
 	run.proxy.ServeHTTP(w, r)
 	return nil
 }
@@ -678,8 +687,69 @@ func (s *Server) queueEntry(ctx context.Context, q QueuedPlacement) (hubapi.Pool
 	view, err := s.placementView(ctx, q.Placement)
 	return hubapi.PoolQueueEntry{
 		PoolPlacement: view, TokenID: q.TokenID, Token: q.TokenLabel, Repo: q.Repo, Branch: q.Branch,
-		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch,
+		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch, LastActiveAt: s.lastActive(q.ID),
 	}, err
+}
+
+// lastActive is when the runner of placement id was last reached, or its
+// tunnel came up; zero when it isn't connected to this process.
+func (s *Server) lastActive(id string) time.Time {
+	if run := s.poolRunner(id); run != nil {
+		return time.UnixMilli(run.active.Load())
+	}
+	return time.Time{}
+}
+
+func (s *Server) poolStats(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolAdmin(r); err != nil {
+		return err
+	}
+	s.poolUpkeep(r.Context())
+	now := time.Now()
+	c, err := s.Store.PoolCounts(r.Context(), now.Add(-hubapi.PoolWaitingAfter), now.Add(-endedShown))
+	if err != nil {
+		return err
+	}
+	// Connected is a claimed placement whose tunnel is up in this process.
+	s.poolMu.Lock()
+	running := min(len(s.runners), c.Claimed)
+	s.poolMu.Unlock()
+	return writeJSON(w, http.StatusOK, hubapi.PoolStats{
+		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
+		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
+	})
+}
+
+func (s *Server) poolHistory(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.poolAdmin(r); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	f := PoolHistoryFilter{Status: q.Get("status"), Query: maxLen(q.Get("q"), 200)}
+	if f.Status != "" && (!hubapi.PoolEnded(f.Status)) {
+		return httpError{http.StatusBadRequest, "status is released, cancelled or failed"}
+	}
+	for name, dst := range map[string]*int{"limit": &f.Limit, "offset": &f.Offset} {
+		if v := q.Get(name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				return httpError{http.StatusBadRequest, name + " is a number, 0 or more"}
+			}
+			*dst = n
+		}
+	}
+	f.Limit = min(f.Limit, hubapi.PoolHistoryMaxLimit)
+	all, total, err := s.Store.PoolHistory(r.Context(), f)
+	if err != nil {
+		return err
+	}
+	out := hubapi.PoolHistory{Placements: make([]hubapi.PoolQueueEntry, len(all)), Total: total}
+	for i, p := range all {
+		if out.Placements[i], err = s.queueEntry(r.Context(), p); err != nil {
+			return err
+		}
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) poolQueue(w http.ResponseWriter, r *http.Request) error {

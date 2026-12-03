@@ -82,6 +82,11 @@ spec:
                   name: {{ include "agentbox-pool.databaseSecretName" . }}
                   key: {{ include "agentbox-pool.databaseSecretKey" . }}
               {{- end }}
+            {{- with .Values.keda.maxReplicaCount }}
+            # The pool's size, which the hub's console shows it against.
+            - name: AGENTBOX_HUB_POOL_MAX
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.hub.url }}
             - name: AGENTBOX_HUB_URL
               value: {{ . | trimSuffix "/" | quote }}
