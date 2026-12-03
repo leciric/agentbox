@@ -3368,6 +3368,9 @@ const (
 	// the daemon reports in Theme as it would a followed one, so the app and
 	// the agents' desktops wear it the same way.
 	AppearanceDracula = "dracula"
+	// AppearanceDeepOcean wears Material Theme's high-contrast Deep Ocean,
+	// carried and reported the same way as Dracula.
+	AppearanceDeepOcean = "deep-ocean"
 )
 
 // DraculaTheme is the palette reported when AppearanceDracula is chosen.
@@ -3375,6 +3378,27 @@ var DraculaTheme = Theme{
 	Appearance: AppearanceDracula, Available: true, Name: "Dracula", Mode: "dark",
 	Background: "#282a36", Surface: "#44475a", Foreground: "#f8f8f2",
 	Muted: "#6272a4", Accent: "#bd93f9",
+}
+
+// DeepOceanTheme is the palette reported when AppearanceDeepOcean is chosen:
+// Material Theme's Ocean High Contrast (its editor, its foreground, its
+// highlight, its comment grey and its teal accent).
+var DeepOceanTheme = Theme{
+	Appearance: AppearanceDeepOcean, Available: true, Name: "Deep Ocean", Mode: "dark",
+	Background: "#0f111a", Surface: "#1f2233", Foreground: "#babed8",
+	Muted: "#464b5d", Accent: "#80cbc4",
+}
+
+// CarriedTheme is the palette of a theme AgentBox carries itself, Dracula or
+// Deep Ocean, and false for any other appearance.
+func CarriedTheme(appearance string) (Theme, bool) {
+	switch appearance {
+	case AppearanceDracula:
+		return DraculaTheme, true
+	case AppearanceDeepOcean:
+		return DeepOceanTheme, true
+	}
+	return Theme{}, false
 }
 
 // Theme is the look AgentBox wears: the desktop theme this machine is running,
@@ -3388,11 +3412,12 @@ var DraculaTheme = Theme{
 // "#rrggbb", or all empty when there is no theme to report.
 type Theme struct {
 	// Appearance is the setting: AppearanceFollow, AppearanceLight,
-	// AppearanceDark or AppearanceDracula.
+	// AppearanceDark, AppearanceDracula or AppearanceDeepOcean.
 	Appearance string `json:"appearance"`
 	// Available says a theme was found on this machine. False on every
 	// machine without Omarchy, which is most of them. Under AppearanceDracula
-	// the palette below is Dracula's, not the machine's, and this is true.
+	// or AppearanceDeepOcean the palette below is that theme's, not the
+	// machine's, and this is true.
 	Available bool `json:"available"`
 	// Name is the theme's, as Omarchy records it ("tokyo-night"), and "" when
 	// there is none.
@@ -3410,11 +3435,13 @@ type Theme struct {
 }
 
 // Applied says whether a client should actually wear this theme: there is one,
-// and the setting says to follow it, or the setting is Dracula. A pinned light
+// and the setting says to follow it, or the setting is a theme AgentBox
+// carries (Dracula, Deep Ocean). A pinned light
 // or dark is AgentBox's own colours, so it is not "applied" even though it
 // changes how the app looks.
 func (t Theme) Applied() bool {
-	return t.Appearance == AppearanceDracula || t.Appearance == AppearanceFollow && t.Available
+	_, carried := CarriedTheme(t.Appearance)
+	return carried || t.Appearance == AppearanceFollow && t.Available
 }
 
 // Describe names the theme for a log line.
@@ -3429,7 +3456,7 @@ func (t Theme) Describe() string {
 }
 
 // UpdateThemeRequest sets the appearance: AppearanceFollow, AppearanceLight,
-// AppearanceDark or AppearanceDracula.
+// AppearanceDark, AppearanceDracula or AppearanceDeepOcean.
 type UpdateThemeRequest struct {
 	Appearance *string `json:"appearance"`
 }

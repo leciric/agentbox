@@ -2339,6 +2339,21 @@ export function seedSettings(queryClient: QueryClient): void {
     queryClient.setQueryData(['host-setup'], {});
     return;
   }
+  if (asked === 'deep-ocean') {
+    queryClient.setQueryData(['theme'], {
+      appearance: 'deep-ocean',
+      available: true,
+      name: 'Deep Ocean',
+      mode: 'dark',
+      background: '#0f111a',
+      surface: '#1f2233',
+      foreground: '#babed8',
+      muted: '#464b5d',
+      accent: '#80cbc4',
+    } satisfies T.Theme);
+    queryClient.setQueryData(['host-setup'], {});
+    return;
+  }
   // AgentBox's own palette, pinned to the mode asked for. ?palette=tokyo
   // follows Tokyo Night instead, in the mode the page asks for: a light page
   // given the dark palette's background would paint the window's ink mid-grey.

@@ -413,6 +413,7 @@ func TestThemeAppliedAndDescribe(t *testing.T) {
 		{"follow with a theme but no name", Theme{Appearance: AppearanceFollow, Available: true}, true, "this machine's theme"},
 		{"follow with a named theme", Theme{Appearance: AppearanceFollow, Available: true, Name: "tokyo-night"}, true, "tokyo-night"},
 		{"dracula", DraculaTheme, true, "Dracula"},
+		{"deep ocean", DeepOceanTheme, true, "Deep Ocean"},
 	}
 	for _, tt := range tests {
 		if got := tt.theme.Applied(); got != tt.wantApplied {

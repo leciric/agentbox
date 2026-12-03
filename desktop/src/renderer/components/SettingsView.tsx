@@ -15,6 +15,7 @@ import {
   Copy,
   Cpu,
   Droplet,
+  Waves,
   ExternalLink,
   FlaskConical,
   KeyRound,
@@ -3024,8 +3025,8 @@ function LanguageSetting() {
 // covers a light desktop; what light and dark are for is the person who wants
 // AgentBox one way round whatever Omarchy is doing. Pinning is AgentBox's own
 // palette by definition, so it is also how you keep its own colours on a
-// machine that has a theme. Dracula is the one theme AgentBox carries itself,
-// worn like a followed one, on agents' desktops too.
+// machine that has a theme. Dracula and Deep Ocean are the themes AgentBox
+// carries itself, worn like a followed one, on agents' desktops too.
 //
 // On a machine with no theme to follow, following is still offered and still
 // says what it would do — and says there is nothing to follow — rather than
@@ -3039,6 +3040,7 @@ const appearances: {
   { value: "light", label: "settings.appearance.light", icon: Sun },
   { value: "dark", label: "settings.appearance.dark", icon: Moon },
   { value: "dracula", label: "settings.appearance.dracula", icon: Droplet },
+  { value: "deep-ocean", label: "settings.appearance.deepOcean", icon: Waves },
 ];
 
 function Appearance() {
@@ -3096,8 +3098,8 @@ function Appearance() {
             />
             <span data-theme-name>
               {t.rich(
-                current === "dracula"
-                  ? "settings.appearance.onDracula"
+                current === "dracula" || current === "deep-ocean"
+                  ? "settings.appearance.onCarried"
                   : current === "follow"
                     ? "settings.appearance.onThemeFollowing"
                     : "settings.appearance.onThemeNot",

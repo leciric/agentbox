@@ -56,6 +56,19 @@ test('Dracula is dark, its own look, and worn whatever the host has', () => {
   assert.equal(palette(dracula)!['--ab-brand-500'], '#bd93f9');
 });
 
+test('Deep Ocean is dark, its own look, and worn whatever the host has', () => {
+  const ocean = theme({ appearance: 'deep-ocean', accent: '#80cbc4', background: '#0f111a' });
+  assert.equal(modeOf(ocean), 'dark');
+  assert.equal(lookOf(ocean), 'deep-ocean');
+  const p = palette(ocean)!;
+  assert.equal(p['--ab-brand-500'], '#80cbc4');
+  // The high-contrast variant: the window (its side panels) darker than the
+  // editor the chat wears, within a step of its #090b10.
+  assert.equal(p['--ab-ink'], '#0a0b11');
+  // White on the pale teal is 1.9:1: the button text is the near-black.
+  assert.equal(p['--ab-on-brand'], '#09090b');
+});
+
 test('a theme\'s text shades read 4.5:1 on its window, and the button text reads on its accent', () => {
   // Tokyo Night's pale blue: white on it is 2.6:1, and its 300 mixed towards
   // white the old way read 1.9:1 under the light variant.

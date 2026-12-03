@@ -36,7 +36,7 @@ type CustomTheme struct {
 	// RadiusDefault (also "") or RadiusRound.
 	Radius string `json:"radius,omitempty"`
 	// Dark and Light are the colours worn when the window is dark (Dracula
-	// included) and light.
+	// and Deep Ocean included) and light.
 	Dark  CustomColors `json:"dark"`
 	Light CustomColors `json:"light"`
 }

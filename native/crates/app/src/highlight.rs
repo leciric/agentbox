@@ -54,29 +54,30 @@ pub fn lang_of_fence(token: &str) -> Option<&'static str> {
 }
 
 /// The palettes Electron's Shiki themes paint with (lib/highlight.ts):
-/// github-dark-default, github-light-default and Dracula, by the semantic
-/// names below, as 0xRRGGBB.
+/// github-dark-default, github-light-default, Dracula and material-theme-ocean
+/// (Deep Ocean), by the semantic names below, as 0xRRGGBB.
 fn palette(name: &str) -> Option<u32> {
     use crate::theme::Look;
     let look = crate::theme::look();
-    let pick = |dark: u32, light: u32, dracula: u32| match look {
+    let pick = |dark: u32, light: u32, dracula: u32, ocean: u32| match look {
         Look::Dark => dark,
         Look::Light => light,
         Look::Dracula => dracula,
+        Look::DeepOcean => ocean,
     };
     Some(match name {
-        "keyword" | "preproc" | "operator" => pick(0xff7b72, 0xcf222e, 0xff79c6),
+        "keyword" | "preproc" | "operator" => pick(0xff7b72, 0xcf222e, 0xff79c6, 0x89ddff),
         "number" | "boolean" | "constant" | "variable.special" | "attribute" | "property"
-        | "string.escape" => pick(0x79c0ff, 0x0550ae, 0xbd93f9),
+        | "string.escape" => pick(0x79c0ff, 0x0550ae, 0xbd93f9, 0xf78c6c),
         "string" | "string.regex" | "text.literal" | "link_uri" => {
-            pick(0xa5d6ff, 0x0a3069, 0xf1fa8c)
+            pick(0xa5d6ff, 0x0a3069, 0xf1fa8c, 0xc3e88d)
         }
-        "comment" | "comment.doc" => pick(0x8b949e, 0x6e7781, 0x6272a4),
-        "function" => pick(0xd2a8ff, 0x8250df, 0x50fa7b),
-        "type" => pick(0xffa657, 0x953800, 0x8be9fd),
-        "variable.parameter" => pick(0xffa657, 0x953800, 0xffb86c),
-        "tag" => pick(0x7ee787, 0x116329, 0xff79c6),
-        "title" => pick(0x1f6feb, 0x0550ae, 0xbd93f9),
+        "comment" | "comment.doc" => pick(0x8b949e, 0x6e7781, 0x6272a4, 0x464b5d),
+        "function" => pick(0xd2a8ff, 0x8250df, 0x50fa7b, 0x82aaff),
+        "type" => pick(0xffa657, 0x953800, 0x8be9fd, 0xffcb6b),
+        "variable.parameter" => pick(0xffa657, 0x953800, 0xffb86c, 0xf78c6c),
+        "tag" => pick(0x7ee787, 0x116329, 0xff79c6, 0xf07178),
+        "title" => pick(0x1f6feb, 0x0550ae, 0xbd93f9, 0x82aaff),
         _ => return None,
     })
 }
@@ -88,6 +89,7 @@ pub fn code_fg() -> gpui::Hsla {
         Look::Dark => 0xe6edf3,
         Look::Light => 0x1f2328,
         Look::Dracula => 0xf8f8f2,
+        Look::DeepOcean => 0xbabed8,
     })
     .into()
 }

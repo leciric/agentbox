@@ -43,7 +43,7 @@ const STARS: [(f32, f32, f32, bool); 10] = [
     (97., 48., 1.5, true),
 ];
 
-/// star_color is --ab-star: pale on dark and Dracula, indigo on light.
+/// star_color is --ab-star: pale on dark, Dracula and Deep Ocean, indigo on light.
 fn star_color() -> Hsla {
     match theme::look() {
         theme::Look::Light => rgba(0x4f46e5bf).into(),

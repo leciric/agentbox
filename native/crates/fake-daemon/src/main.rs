@@ -1170,7 +1170,7 @@ async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body
             let version = std::env::var("FAKE_VERSION").unwrap_or_else(|_| "fake".into());
             json(StatusCode::OK, &serde_json::json!({ "version": version, "api": 1 }))
         }
-        // FAKE_APPEARANCE=light|dark|dracula picks the theme both apps wear.
+        // FAKE_APPEARANCE=light|dark|dracula|deep-ocean picks the theme both apps wear.
         (&Method::GET, ["v1", "theme"]) if fake.opts.upstream.is_none() => {
             let appearance = std::env::var("FAKE_APPEARANCE").unwrap_or_else(|_| "dark".into());
             let mode = if appearance == "light" { "light" } else { "dark" };
