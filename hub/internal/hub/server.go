@@ -51,6 +51,9 @@ type Server struct {
 	// tunnels.go); when it's set, Cloudflare is only used to remove the
 	// tunnels made before.
 	Tailscale *Tailscale
+	// Entra signs users in with their Microsoft account (entra.go); nil
+	// offers no such button.
+	Entra *Entra
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links
@@ -58,6 +61,8 @@ type Server struct {
 	tunnels  map[string]*tunnel // connected environments, by ID
 	failures map[string][]time.Time
 	pairings map[string]*pairing // waiting, approved or denied, by code
+	// Sign-ins with Microsoft waiting for the browser to come back, by state.
+	entraFlows map[string]entraFlow
 	// Remote MCP (mcp.go): pairings' codes waiting to be typed, by code, and
 	// authorization codes waiting to be exchanged, by hash.
 	mcpCodes   map[string]mcpCode

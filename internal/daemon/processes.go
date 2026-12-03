@@ -301,8 +301,17 @@ func (s *Server) listProcesses(w http.ResponseWriter, r *http.Request) error {
 	}
 	var machines []state.Agent
 	var instances []string
+	pods := map[string]*api.PodResources{}
+	read := s.podUsage(podProcessesAge)
 	for _, a := range agents {
 		if a.IsLead() || a.Instance == "" {
+			continue
+		}
+		if s.pools != nil && s.pools.Has(a.Instance) {
+			if u, ok := read(a.Instance); ok {
+				pods[a.Instance] = toAPIPod(&u)
+			}
+			machines = append(machines, a)
 			continue
 		}
 		machines = append(machines, a)
@@ -311,6 +320,12 @@ func (s *Server) listProcesses(w http.ResponseWriter, r *http.Request) error {
 	trees, errs := s.processes.sample(instances)
 	out := api.ProcessList{Agents: []api.AgentProcesses{}, At: s.processes.now().UTC()}
 	for _, a := range machines {
+		if s.pools != nil && s.pools.Has(a.Instance) {
+			if pod := pods[a.Instance]; pod != nil {
+				out.Agents = append(out.Agents, podProcesses(a, pod))
+			}
+			continue
+		}
 		ap := agentProcesses(a, trees[a.Instance], errs[a.Instance])
 		if ap.Running || ap.Error != "" {
 			out.Agents = append(out.Agents, ap)
@@ -318,6 +333,19 @@ func (s *Server) listProcesses(w http.ResponseWriter, r *http.Request) error {
 	}
 	sortAgentProcesses(out.Agents)
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// podProcessesAge is how old a pool agent's report may be for What's running,
+// which asks every few seconds while it is open.
+const podProcessesAge = 4 * time.Second
+
+// podProcesses is a pool agent as What's running shows it: its pod's figures
+// and busiest processes, with no trees, since nothing here reads or kills a
+// pod's processes.
+func podProcesses(a state.Agent, pod *api.PodResources) api.AgentProcesses {
+	out := api.AgentProcesses{Ref: a.Ref(), Project: a.Project, Name: a.Name, Title: a.Title, Running: true, Trees: []api.ProcessTree{}, Pod: pod}
+	out.CPU, out.Memory, out.Processes = pod.CPU, pod.Memory, int(pod.Processes)
+	return out
 }
 
 func sortAgentProcesses(agents []api.AgentProcesses) {
@@ -331,6 +359,13 @@ func (s *Server) getAgentProcesses(w http.ResponseWriter, r *http.Request) error
 	a, err := s.agentFromPath(r)
 	if err != nil {
 		return err
+	}
+	if s.pools != nil && s.pools.Has(a.Instance) {
+		u, ok := s.podUsage(podProcessesAge)(a.Instance)
+		if !ok {
+			return writeJSON(w, http.StatusOK, agentProcesses(a, nil, agent.ErrMachineNotRunning))
+		}
+		return writeJSON(w, http.StatusOK, podProcesses(a, toAPIPod(&u)))
 	}
 	trees, errs := s.processes.sample([]string{a.Instance})
 	return writeJSON(w, http.StatusOK, agentProcesses(a, trees[a.Instance], errs[a.Instance]))

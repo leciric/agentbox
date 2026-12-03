@@ -131,6 +131,27 @@ func TestPoolAgent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "hello.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing pushed yet: no work here, and fetching it is no error.
+	if err := f.m.FetchPoolBranch(ctx, a); err != nil {
+		t.Fatalf("fetching a branch nobody pushed: %v", err)
+	}
+	if diff, err := f.m.Diff(a, nil, false); err != nil || diff != "" {
+		t.Fatalf("the diff of a branch with nothing on it = %q, %v", diff, err)
+	}
+	// What it pushes from the pod comes back to this machine's branch, where
+	// its diff is read: its worktree here would be the pod's.
+	if err := os.WriteFile(filepath.Join(ws, "pushed.txt"), []byte("pushed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, ws, "add", "pushed.txt")
+	testutil.Git(t, ws, "-c", "user.name=Agent", "-c", "user.email=agent@example.com", "commit", "-q", "-m", "Push")
+	testutil.Git(t, ws, "push", "-q", "origin", "HEAD:refs/heads/"+a.Branch)
+	if err := f.m.FetchPoolBranch(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if diff, err := f.m.Diff(a, nil, true); err != nil || !strings.Contains(diff, "pushed.txt") || strings.Contains(diff, "hello.txt") {
+		t.Fatalf("the diff from its pushed branch = %q, %v", diff, err)
+	}
 	// Snapshots and pausing are refused, not crashed into.
 	if err := f.m.Runtime.Pause(ctx, a.Instance); err == nil {
 		t.Fatal("paused a pool machine")

@@ -170,6 +170,30 @@ func changesOf(a state.Agent, onto ...string) api.AgentChanges {
 	return out
 }
 
+// branchChanges is a pool agent's changes, read from its branch in the
+// project's repository at root (agent.FetchPoolBranch brings it back from
+// GitHub): its worktree is in its pod, and gone with the pod once its
+// placement ends. What it hasn't pushed isn't here to count.
+func branchChanges(root string, a state.Agent, onto ...string) api.AgentChanges {
+	stat, err := agent.BranchDiff(root, a, onto, true)
+	if err != nil {
+		return api.AgentChanges{}
+	}
+	return statOf(stat)
+}
+
+// changesNow is changesOf for any agent, a pool agent's from its branch.
+func (s *Server) changesNow(ctx context.Context, a state.Agent, onto ...string) api.AgentChanges {
+	if !onPool(a) {
+		return changesOf(a, onto...)
+	}
+	p, err := s.store.Project(ctx, a.Project)
+	if err != nil {
+		return api.AgentChanges{}
+	}
+	return branchChanges(p.Root, a, onto...)
+}
+
 // polledChanges is changesOf for a list a tab polls. A worktree already being
 // measured, by a poll whose git hasn't returned yet, isn't measured again
 // alongside it but shown as last read: polls stacking up on a slow disk kept
@@ -206,7 +230,7 @@ func polledChangesOf(statuses []agent.Status) func(state.Agent, ...string) api.A
 		}
 		st, ok := idle[a.Name]
 		if !ok {
-			ranSince.Store(a.Worktree, true)
+			markRan(a.Worktree)
 			return polledChanges(a, onto...)
 		}
 		if last, ok := idleCached(a, st.StartedAt, onto); ok {
@@ -229,6 +253,18 @@ func polledChangesOf(statuses []agent.Status) func(state.Agent, ...string) api.A
 	}
 }
 
+// polledChangesIn is polledChangesOf for project's agents as their machines
+// are now: what lists a project's work without its machines' states at hand
+// (liveWork) measured every finished agent on every poll, stopped or not.
+// When the machines can't be listed, every agent is measured, as running.
+func (s *Server) polledChangesIn(ctx context.Context, project string) func(state.Agent, ...string) api.AgentChanges {
+	statuses, err := s.manager(nil).List(ctx, project)
+	if err != nil {
+		return polledChanges
+	}
+	return polledChangesOf(statuses)
+}
+
 // machineIdle reports whether st's machine can't be changing its worktree:
 // stopped, or paused (frozen).
 func machineIdle(st agent.Status) bool { return st.State == "stopped" || st.State == "paused" }
@@ -239,9 +275,7 @@ func machineIdle(st agent.Status) bool { return st.State == "stopped" || st.Stat
 // and it is marked as having run.
 func changesFor(st agent.Status) (api.AgentChanges, error) {
 	if !machineIdle(st) || st.Worktree == "" {
-		if st.Worktree != "" {
-			ranSince.Store(st.Worktree, true)
-		}
+		markRan(st.Worktree)
 		return measureChanges(st.Agent)
 	}
 	return stoppedChanges(st.Agent, st.StartedAt)
@@ -264,9 +298,13 @@ func freshChanges(st agent.Status) (api.AgentChanges, error) {
 // every agent from scratch, every time, the stopped ones included. Now:
 //
 //   - a worktree's measurement is kept with its stamp (gitrepo.WorktreeStamp:
-//     its HEAD, index and branch, with its base, onto and when its machine
-//     last started), and read again only when that moved or it was seen
-//     running since;
+//     its HEAD, index and branch, with its base and when its machine last
+//     started), one per set of branches it was measured onto, and read
+//     again only when that moved or it was seen running since, by whoever
+//     asks: the fleet, a group, the review list and the Work page
+//     (polledChangesIn), the sweeps (changesFor). On 2026-12-03 the review
+//     list and the Work page still measured every finished agent on every
+//     poll, ~9,200 `git add --all` in half an hour over 43 worktrees;
 //   - at most idleMeasureSlots are measured at once, whoever asks, and their
 //     git runs at nice 19 and the lowest best-effort I/O priority
 //     (gitrepo.MeasureWorktree).
@@ -280,30 +318,56 @@ const idleMeasureSlots = 2
 var idleMeasures = make(chan struct{}, idleMeasureSlots)
 
 // idleStamp is what an idle worktree's measurement is kept against; "" when
-// it can't be read.
-func idleStamp(a state.Agent, started time.Time, onto []string) string {
+// it can't be read. Which branches it was measured onto is the key it is
+// kept under (idleReads), not part of it: the fleet measures an agent onto
+// its pull request's base and the cleanup pass onto none, and with one kept
+// read between them each undid the other's.
+func idleStamp(a state.Agent, started time.Time) string {
 	w := gitrepo.WorktreeStamp(a.Worktree)
 	if w == "" {
 		return ""
 	}
-	return w + "|" + a.BaseCommit + "|" + strings.Join(onto, ",") + "|" + strconv.FormatInt(started.UnixNano(), 10)
+	return w + "|" + a.BaseCommit + "|" + strconv.FormatInt(started.UnixNano(), 10)
+}
+
+// idleRead is one measurement of an idle worktree, and its idleStamp.
+type idleRead struct {
+	stamp   string
+	changes api.AgentChanges
+}
+
+// idleReads is the measurements kept of each idle worktree, one per set of
+// branches it was measured onto: worktree -> *sync.Map of ontoKey -> idleRead.
+var idleReads sync.Map
+
+func ontoKey(onto []string) string { return strings.Join(onto, ",") }
+
+// readsOf is the measurements kept of worktree.
+func readsOf(worktree string) *sync.Map {
+	m, _ := idleReads.LoadOrStore(worktree, &sync.Map{})
+	return m.(*sync.Map)
+}
+
+// markRan forgets what was kept of a worktree seen running: it may have
+// changed in ways its stamp doesn't show.
+func markRan(worktree string) {
+	if worktree != "" {
+		idleReads.Delete(worktree)
+	}
 }
 
 // idleCached is the measurement kept for an idle worktree, when nothing
 // moved since it was taken.
 func idleCached(a state.Agent, started time.Time, onto []string) (api.AgentChanges, bool) {
-	last, ok := knownChanges.Load(a.Worktree)
+	reads, ok := idleReads.Load(a.Worktree)
 	if !ok {
 		return api.AgentChanges{}, false
 	}
-	if _, ran := ranSince.Load(a.Worktree); ran {
+	r, ok := reads.(*sync.Map).Load(ontoKey(onto))
+	if !ok || r.(idleRead).stamp != idleStamp(a, started) {
 		return api.AgentChanges{}, false
 	}
-	at, ok := measuredAt.Load(a.Worktree)
-	if !ok || at != idleStamp(a, started, onto) {
-		return api.AgentChanges{}, false
-	}
-	return last.(api.AgentChanges), true
+	return r.(idleRead).changes, true
 }
 
 // stoppedChanges is measureChanges for an agent whose machine isn't
@@ -316,15 +380,19 @@ func stoppedChanges(a state.Agent, started time.Time, onto ...string) (api.Agent
 	if last, ok := idleCached(a, started, onto); ok {
 		return last, nil
 	}
+	// Taken before: what moves while it is measured is measured again next
+	// time. The measurement itself doesn't write the index
+	// (gitrepo.MeasureWorktree); with fsmonitor on, the git status that
+	// did rewrote it every time, and the stamp never matched again. A
+	// worktree seen running meanwhile keeps nothing (markRan drops reads).
+	reads, stamp := readsOf(a.Worktree), idleStamp(a, started)
 	out, err := measureIdleChanges(a, onto...)
 	if err != nil {
 		return out, err
 	}
 	knownChanges.Store(a.Worktree, out)
-	// Taken after: git status refreshes the index it reads.
-	if stamp := idleStamp(a, started, onto); stamp != "" {
-		measuredAt.Store(a.Worktree, stamp)
-		ranSince.Delete(a.Worktree)
+	if stamp != "" {
+		reads.Store(ontoKey(onto), idleRead{stamp: stamp, changes: out})
 	}
 	return out, nil
 }
@@ -339,13 +407,6 @@ func measureIdleChanges(a state.Agent, onto ...string) (api.AgentChanges, error)
 
 // measureIdleWorktree is gitrepo.MeasureWorktree, or a test's.
 var measureIdleWorktree = gitrepo.MeasureWorktree
-
-// measuredAt is the gitrepo.WorktreeStamp (with base and onto) of each
-// worktree's knownChanges, and ranSince the worktrees seen running since.
-var (
-	measuredAt sync.Map // worktree -> string
-	ranSince   sync.Map // worktree -> true
-)
 
 // knownChanges is the last changes measureChanges read for each worktree.
 var knownChanges sync.Map // worktree -> api.AgentChanges

@@ -336,9 +336,63 @@ func (m *Manager) forgetOnPool(ctx context.Context, repo gitrepo.Repo, a state.A
 	}
 }
 
+// FetchPoolBranch brings a pool agent's branch, as the agent last pushed it
+// from its pod to GitHub, back to this machine's repository, where git, the
+// review and a merge read it: it has no worktree here, and its branch here
+// stays where it started otherwise. The branch is the agent's, so what GitHub
+// has wins, a force-push included. A branch nobody pushed is no error.
+func (m *Manager) FetchPoolBranch(ctx context.Context, a state.Agent) error {
+	if _, ok := PoolOf(a); !ok || a.Branch == "" {
+		return nil
+	}
+	_, repo, err := m.project(ctx, a.Project)
+	if err != nil {
+		return err
+	}
+	gh, err := github.RepoOf(repo.Root)
+	if err != nil {
+		return err
+	}
+	token, err := m.Creds.GitHubToken(a.GitHubAccount)
+	if err != nil {
+		return err
+	}
+	remote := "https://github.com/" + gh.Owner + "/" + gh.Name + ".git"
+	if m.PoolRemote != nil {
+		remote = m.PoolRemote(gh)
+	}
+	ref := "refs/heads/" + a.Branch
+	err = gitWithToken(ctx, repo.Root, token, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+ref+":"+ref)
+	if err != nil && strings.Contains(err.Error(), "couldn't find remote ref") {
+		return nil
+	}
+	return err
+}
+
+// BranchDiff is a pool agent's work as its branch in the repository at root
+// has it, measured from where it left its base, as Diff measures a worktree.
+// A branch the repository doesn't have is no work yet.
+func BranchDiff(root string, a state.Agent, onto []string, stat bool, paths ...string) (string, error) {
+	rev := "refs/heads/" + a.Branch
+	if a.Branch == "" || !(gitrepo.Repo{Root: root}).BranchExists(a.Branch) {
+		return "", nil
+	}
+	base := gitrepo.DiffBaseAt(root, rev, a.BaseRef, a.BaseCommit, onto...)
+	if base == "" {
+		return "", nil
+	}
+	return gitrepo.DiffRevs(root, base, rev, stat, paths...)
+}
+
 // pushRef pushes commit from the repository at root to ref on remote, with
 // the GitHub token when there is one; no commit deletes ref.
 func pushRef(ctx context.Context, root, remote, token, commit, ref string) error {
+	return gitWithToken(ctx, root, token, "push", "--quiet", "--no-verify", "--force", remote, commit+":"+ref)
+}
+
+// gitWithToken runs git in the repository at root, signed in to GitHub with
+// token when there is one.
+func gitWithToken(ctx context.Context, root, token string, gitArgs ...string) error {
 	args := []string{"-C", root}
 	if token != "" {
 		// The token reaches git's helper through its environment, never its
@@ -346,13 +400,13 @@ func pushRef(ctx context.Context, root, remote, token, commit, ref string) error
 		args = append(args, "-c", "credential.helper=",
 			"-c", `credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$AGENTBOX_GIT_TOKEN"; }; f`)
 	}
-	args = append(args, "push", "--quiet", "--no-verify", "--force", remote, commit+":"+ref)
+	args = append(args, gitArgs...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "AGENTBOX_GIT_TOKEN="+token)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git push %s: %v: %s", ref, err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("git %s: %v: %s", strings.Join(gitArgs[:1], " "), err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }

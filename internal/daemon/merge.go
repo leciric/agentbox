@@ -37,7 +37,12 @@ func (s *Server) mergeAgent(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(a.Worktree); err == nil {
+	if onPool(a) {
+		// Merged as GitHub has its branch, which is what was reviewed.
+		if err := s.manager(nil).FetchPoolBranch(r.Context(), a); err != nil {
+			return fmt.Errorf("fetching %s's branch from GitHub: %w", a.Ref(), err)
+		}
+	} else if _, err := os.Stat(a.Worktree); err == nil {
 		if dirty, err := gitrepo.Dirty(a.Worktree); err != nil {
 			return err
 		} else if dirty {

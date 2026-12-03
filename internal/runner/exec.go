@@ -80,17 +80,52 @@ func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, "the request isn't JSON")
 		return
 	}
+	r.runExec(ctx, er, wsFrames{conn})
+}
+
+// frames is how runExec reads and writes exec frames: on a WebSocket of its
+// own (PathExec), or on a mux stream (PathMux).
+type frames interface {
+	readFrame(ctx context.Context) (kind byte, payload []byte, err error)
+	writeFrame(ctx context.Context, kind byte, payload []byte) error
+	// finish ends the connection once the exit frame is written.
+	finish()
+}
+
+type wsFrames struct{ conn *websocket.Conn }
+
+func (f wsFrames) readFrame(ctx context.Context) (byte, []byte, error) {
+	for {
+		_, msg, err := f.conn.Read(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if kind, payload, err := runnerapi.ParseFrame(msg); err == nil {
+			return kind, payload, nil
+		}
+	}
+}
+
+func (f wsFrames) writeFrame(ctx context.Context, kind byte, p []byte) error {
+	return f.conn.Write(ctx, websocket.MessageBinary, runnerapi.Frame(kind, p))
+}
+
+func (f wsFrames) finish() { _ = f.conn.Close(websocket.StatusNormalClosure, "") }
+
+// runExec runs er, its input and output going as frames on fr, until it ends.
+func (r *runner) runExec(ctx context.Context, er runnerapi.ExecRequest, fr frames) {
 	send := func(kind byte, p []byte) error {
 		r.touch()
-		return conn.Write(ctx, websocket.MessageBinary, runnerapi.Frame(kind, p))
+		return fr.writeFrame(ctx, kind, p)
 	}
 	exit := func(code int, err error) {
 		e := runnerapi.Exit{Code: code}
 		if err != nil {
 			e.Error = err.Error()
 		}
-		_ = conn.Write(ctx, websocket.MessageBinary, runnerapi.JSONFrame(runnerapi.FrameExit, e))
-		_ = conn.Close(websocket.StatusNormalClosure, "")
+		b, _ := json.Marshal(e)
+		_ = fr.writeFrame(ctx, runnerapi.FrameExit, b)
+		fr.finish()
 	}
 	cmd, err := command(er)
 	if err != nil {
@@ -113,15 +148,11 @@ func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
 			}
 		}()
 		for {
-			_, msg, err := conn.Read(ctx)
+			kind, payload, err := fr.readFrame(ctx)
 			if err != nil {
 				return
 			}
 			r.touch()
-			kind, payload, err := runnerapi.ParseFrame(msg)
-			if err != nil {
-				continue
-			}
 			switch kind {
 			case runnerapi.FrameStdin:
 				if _, err := p.stdin.Write(payload); err != nil {

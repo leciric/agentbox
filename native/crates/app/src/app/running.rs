@@ -857,6 +857,10 @@ impl AppView {
         if !a.running {
             return note(t("running.notRunning"), theme::muted());
         }
+        // A pool agent's pod: its busiest processes, which nothing here kills.
+        if let Some(pod) = &a.pod {
+            return super::pod::top(pod, !matches!(place, Place::Panel));
+        }
         let (shown, small) = split_trees(&a.trees);
         let key = (place, a.r#ref.clone());
         let show_small = self.running.small.contains(&key);

@@ -107,6 +107,10 @@ type AgentProcesses struct {
 	Processes int     `json:"processes"`
 	// Error is why its processes couldn't be read, when they couldn't.
 	Error string `json:"error,omitempty"`
+	// Pod is set for a pool agent, whose machine is a runner pod: it has no
+	// Trees (nothing here can read or kill its processes), and Pod.Top its
+	// busiest processes instead.
+	Pod *PodResources `json:"pod,omitempty"`
 }
 
 // ProcessList is what GET /v1/processes gives: every agent with a running

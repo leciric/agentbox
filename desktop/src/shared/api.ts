@@ -870,6 +870,34 @@ export interface AgentUsage {
   processes: number;
   diskRead: number;
   diskWrite: number;
+  pod?: PodResources;
+}
+
+export interface PodResources {
+  at: string;
+  pod?: string;
+  node?: string;
+  cpuRequest: number;
+  cpuLimit: number;
+  cpuLimited: boolean;
+  memoryRequest: number;
+  memoryLimit: number;
+  memoryLimited: boolean;
+  cpu: number;
+  memory: number;
+  processes: number;
+  memoryPeak: number;
+  workspace: number;
+  docker: number;
+  top: PodProcess[];
+}
+
+export interface PodProcess {
+  pid: number;
+  name: string;
+  command: string;
+  cpu: number;
+  memory: number;
 }
 
 export interface Usage {
@@ -949,6 +977,7 @@ export interface AgentProcesses {
   cpu: number;
   processes: number;
   error?: string;
+  pod?: PodResources;
 }
 
 export interface ProcessList {
@@ -4711,6 +4740,7 @@ export interface AgentResourceSample {
 export interface AgentResources {
   ref: string;
   samples: AgentResourceSample[];
+  pod?: PodResources;
 }
 
 export interface DiagnosticsResources {
@@ -4775,11 +4805,13 @@ export interface AgentResourceHistory {
   windowSeconds: number;
   sampling: boolean;
   points: AgentResourcePoint[];
+  pod?: PodResources;
 }
 
 export interface AgentResourcesEvent {
   ref: string;
   point: AgentResourcePoint;
+  pod?: PodResources;
 }
 
 export interface PackageCachePart {

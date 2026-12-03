@@ -11,6 +11,7 @@ import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { usePresence } from '../../lib/presence';
 import { AgentProcessList } from '../RunningProcesses';
+import { PodCard } from '../PodResources';
 import { runs } from '../../lib/resourceLine';
 import { cn, humanBytes, humanRate } from '../../lib/utils';
 
@@ -24,13 +25,16 @@ export function AgentResources({ agent }: { agent: T.Agent }) {
   const windowMs = (h?.windowSeconds ?? 600) * 1000;
   const end = last ? new Date(last.at).getTime() : Date.now();
   const minutes = Math.round(windowMs / 60_000);
+  // A pool agent's figures are its runner pod's, scaled to what it was given.
+  const pod = h?.pod;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3" data-agent-resources={agent.ref}>
+      {pod && <PodCard pod={pod} />}
       <Metric
         label={t('resources.cpu')}
         value={last ? `${last.cpu.toFixed(0)}%` : '—'}
         series={[{ values: points.map((p) => [p.at, p.cpu]), className: 'text-brand-300' }]}
-        floor={100}
+        floor={pod && pod.cpuRequest > 0 ? pod.cpuRequest * 100 : 100}
         end={end}
         windowMs={windowMs}
         data="cpu"
@@ -40,7 +44,7 @@ export function AgentResources({ agent }: { agent: T.Agent }) {
         value={last ? humanBytes(last.memory) : '—'}
         detail={last && last.swap > 0 ? t('resources.swap', { size: humanBytes(last.swap) }) : undefined}
         series={[{ values: points.map((p) => [p.at, p.memory]), className: 'text-emerald-300' }]}
-        floor={512 * 1024 * 1024}
+        floor={pod && pod.memoryRequest > 0 ? pod.memoryRequest : 512 * 1024 * 1024}
         end={end}
         windowMs={windowMs}
         data="memory"

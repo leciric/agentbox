@@ -12,7 +12,10 @@ Codex and OpenCode with their ACP adapters), installed with mise into
 package list, copy it into the Dockerfile too.
 
 Claude Code, its ACP adapter, Cursor's SDK and Copilot CLI are not in the image
-(we may not redistribute them). `entrypoint.sh` runs `agentbox runner "$@"` at
+(we may not redistribute them). The image's ENTRYPOINT is `tini` (PID 1: it reaps
+orphaned processes, so none pile up as zombies, and forwards SIGTERM), which starts
+`entrypoint.sh`; that execs `agentbox runner`, so SIGTERM reaches the runner and it
+pushes the WIP. `entrypoint.sh` runs `agentbox runner "$@"` at
 once, and the runner installs them, at the versions in `tools.txt` (copied to
 `/usr/local/share/agentbox/tools.txt`), only after it has claimed a placement
 (`--prepare`); the pod turns Ready at the claim (`--ready-file`), so KEDA starts

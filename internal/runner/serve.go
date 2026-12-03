@@ -31,11 +31,15 @@ func (r *runner) handler() http.Handler {
 		writeJSON(w, http.StatusOK, r.info())
 	})
 	mux.HandleFunc(http.MethodPost+" "+runnerapi.PathSetup, r.serveSetup)
+	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathUsage, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, r.usage.usage())
+	})
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathExec, r.serveExec)
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathFiles, r.serveRead)
 	mux.HandleFunc(http.MethodPut+" "+runnerapi.PathFiles, r.serveWrite)
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathDial, r.serveDial)
 	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathListen, r.serveListen)
+	mux.HandleFunc(http.MethodGet+" "+runnerapi.PathMux, r.serveMux)
 	mux.HandleFunc(http.MethodPost+" "+runnerapi.PathPush, func(w http.ResponseWriter, req *http.Request) {
 		p, err := r.pushWIP(req.Context())
 		if err != nil {
@@ -56,7 +60,11 @@ func (r *runner) handler() http.Handler {
 		r.release.Do(func() { close(r.released) })
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		r.touch()
+		// The daemon reads the usage on a timer whether anyone works in the
+		// pod or not: that is no sign of life, or a runner would never idle.
+		if req.URL.Path != runnerapi.PathUsage {
+			r.touch()
+		}
 		w.Header().Set(runnerapi.HeaderRunner, r.cfg.Version)
 		mux.ServeHTTP(w, req)
 	})

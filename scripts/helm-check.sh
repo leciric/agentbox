@@ -70,7 +70,13 @@ has '^ +maxReplicaCount: 40$' 'maxReplicaCount 40'
 has '^ +activeDeadlineSeconds: [0-9]+' 'activeDeadlineSeconds'
 has '^ +kubernetes.io/arch: arm64' 'the arm64 nodeSelector'
 has '^kind: NetworkPolicy' 'a NetworkPolicy'
-if grep -qE '^ +limits:' <<<"$runner"; then fail "the runner pods have resource limits"; fi
+# No CPU, memory or disk limit (an agent bursts, and must have all the disk it
+# needs); the disk has a 5Gi request, so the scheduler counts each runner.
+if grep -qE '^ +(cpu|memory): .*' <<<"$(sed -n '/^ *limits:/,/^ *requests:/p' <<<"$runner")"; then
+  fail "the runner pods have CPU or memory limits"
+fi
+has '^ +ephemeral-storage: 5Gi$' 'an ephemeral-storage request'
+if grep -qE '^ *limits:' <<<"$runner"; then fail "the runner pods have resource limits"; fi
 [ "$(grep -cE '^ *automountServiceAccountToken: false' <<<"$runner")" -ge 2 ] \
   || fail "the runner pods (and their ServiceAccount) must not mount a token"
 if grep -qE 'privileged|AGENTBOX_RUNNER_DOCKER|/var/lib/docker' <<<"$runner"; then
@@ -82,5 +88,21 @@ runner=$(render -f "$chart/ci/runner-docker.yaml" -s templates/runner.yaml)
 has '^ +privileged: true$' 'privileged with runner.docker.enabled'
 has '^ +- name: AGENTBOX_RUNNER_DOCKER$' 'AGENTBOX_RUNNER_DOCKER with runner.docker.enabled'
 has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
-has '^ +sizeLimit: 50Gi$' "Docker's sizeLimit"
+has '^ +ephemeral-storage: 5Gi$' 'the docker ephemeral-storage request'
+if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have resource limits"; fi
+
+# hub.auth.entra: off by default; on, its client secret only by reference to a
+# Secret made by hand, never a value or a Secret of the chart's.
+expect_refusal '/hub/auth/entra/clientSecret/existingSecret' --set hub.auth.entra.enabled=true
+expect_refusal '/hub/auth/entra/tenantId' --set hub.auth.entra.tenantId=common
+if render -s templates/hub.yaml | grep -q AGENTBOX_HUB_ENTRA; then fail "the hub signs in with Microsoft by default"; fi
+hub=$(render -f "$chart/ci/entra.yaml" -s templates/hub.yaml)
+grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_TENANT$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_TENANT"
+grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_ID$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_CLIENT_ID"
+grep -A4 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +name: "agentbox-hub-entra"$' \
+  || fail "the Entra client secret isn't read from the Secret agentbox-hub-entra"
+grep -A5 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +key: "client-secret"$' \
+  || fail "the Entra client secret's key isn't client-secret"
+if render -f "$chart/ci/entra.yaml" | grep -q 'name: agentbox-hub-entra$'; then fail "the chart makes the Entra Secret"; fi
+
 echo "helm-check: ok"

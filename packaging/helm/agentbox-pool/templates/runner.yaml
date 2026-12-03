@@ -128,6 +128,20 @@ spec:
                     fieldPath: spec.nodeName
               - name: AGENTBOX_RUNNER_READY_FILE
                 value: /run/agentbox/ready
+              # What the pod was given, which the runner reports with what it
+              # uses. A limit the pod has none of reads as the node's allocatable.
+              - name: AGENTBOX_POD_NAME
+                valueFrom: {fieldRef: {fieldPath: metadata.name}}
+              - name: AGENTBOX_NODE_NAME
+                valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+              - name: AGENTBOX_POD_CPU_REQUEST
+                valueFrom: {resourceFieldRef: {containerName: runner, resource: requests.cpu, divisor: 1m}}
+              - name: AGENTBOX_POD_CPU_LIMIT
+                valueFrom: {resourceFieldRef: {containerName: runner, resource: limits.cpu, divisor: 1m}}
+              - name: AGENTBOX_POD_MEMORY_REQUEST
+                valueFrom: {resourceFieldRef: {containerName: runner, resource: requests.memory}}
+              - name: AGENTBOX_POD_MEMORY_LIMIT
+                valueFrom: {resourceFieldRef: {containerName: runner, resource: limits.memory}}
               {{- if .Values.runner.docker.enabled }}
               # entrypoint.sh starts dockerd before the runner claims.
               - name: AGENTBOX_RUNNER_DOCKER
@@ -151,7 +165,11 @@ spec:
             {{- end }}
             # Requests only: see values.yaml.
             resources:
-              {{- toYaml .Values.runner.resources | nindent 14 }}
+              {{- $resources := deepCopy .Values.runner.resources }}
+              {{- if .Values.runner.docker.enabled }}
+              {{- $resources = mergeOverwrite $resources (deepCopy (.Values.runner.docker.resources | default dict)) }}
+              {{- end }}
+              {{- toYaml $resources | nindent 14 }}
             volumeMounts:
               # Credentials the daemon sends: in memory, never on the node's disk.
               - name: secrets

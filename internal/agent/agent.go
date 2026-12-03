@@ -2812,6 +2812,14 @@ func displayState(status string) string {
 // in onto when given, its pull request's base (gitrepo.DiffBase): commits,
 // uncommitted edits and untracked files.
 func (m *Manager) Diff(a state.Agent, onto []string, stat bool, paths ...string) (string, error) {
+	if _, ok := PoolOf(a); ok {
+		// Its worktree is in its pod, if it has one at all: its pushed branch.
+		p, err := m.Store.Project(context.Background(), a.Project)
+		if err != nil {
+			return "", err
+		}
+		return BranchDiff(p.Root, a, onto, stat, paths...)
+	}
 	return gitrepo.DiffWorktree(a.Worktree, gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, onto...), stat, paths...)
 }
 

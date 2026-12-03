@@ -322,6 +322,16 @@ func TestProjectsAPI(t *testing.T) {
 	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 {
 		t.Errorf("Projects() = %+v, %v", projects, err)
 	}
+	// An ignored .env is found by the single-project GET, not the list: finding it walks the whole tree.
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("X=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 || len(projects[0].EnvFiles) != 0 || projects[0].Branch != "main" {
+		t.Errorf("Projects() lists env files or lost the branch: %+v, %v", projects, err)
+	}
+	if one, err := d.client.Project(ctx, "hello-stack"); err != nil || len(one.EnvFiles) != 1 {
+		t.Errorf("Project().EnvFiles = %+v, %v; want the ignored .env", one.EnvFiles, err)
+	}
 	if brief, err := d.client.Brief(ctx, "hello-stack", "agent-07"); err != nil || !strings.Contains(brief, "`agentbox/agent-07`") {
 		t.Errorf("Brief() = %q, %v", brief, err)
 	}

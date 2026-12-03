@@ -47,11 +47,44 @@ Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
 
+## Sign in with Microsoft
+
+`hub.auth.entra.enabled` (off by default) adds **Sign in with Microsoft** (Entra
+ID) to the hub's sign-in and connect pages. Nobody is matched by email: a user
+signed in another way chooses **Link Microsoft account** on `/hub/`, and from
+then on that Microsoft account signs them in; an account nobody linked is
+refused, and the setup link still claims the hub.
+
+1. Register a single-tenant app in Entra ID, with a **Web** redirect URI of
+   `<hub.url>/hub/auth/entra/callback` (like
+   `https://pool.example.com/hub/auth/entra/callback`), and give it a client
+   secret. `hub.url` must be set: it's where the redirect URI comes from.
+2. Put the client secret in a Secret yourself; the chart never makes it, nor
+   takes its value:
+
+   ```bash
+   kubectl -n agentbox-pool create secret generic agentbox-hub-entra --from-literal=client-secret=<the client secret>
+   ```
+
+3. Upgrade with the tenant and client IDs:
+
+   ```bash
+   helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version> \
+     -n agentbox-pool --reset-then-reuse-values \
+     --set hub.auth.entra.enabled=true \
+     --set hub.auth.entra.tenantId=<directory (tenant) ID> \
+     --set hub.auth.entra.clientId=<application (client) ID> \
+     --set hub.auth.entra.clientSecret.existingSecret=agentbox-hub-entra
+   ```
+
+The key in the Secret is `client-secret` unless `hub.auth.entra.clientSecret.key`
+says otherwise. See `ci/entra.yaml`.
+
 ## Docker in runner pods
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker
 Compose: the runner pod runs `dockerd` itself, with `/var/lib/docker` on an
-`emptyDir` (`runner.docker.sizeLimit`, none by default).
+`emptyDir` (`runner.docker.sizeLimit`, no limit by default).
 
 **It makes the runner pods privileged**, and a privileged container can reach
 its node: its devices and kernel, every other pod on it, and the node's
@@ -59,6 +92,42 @@ credentials. The agent runs code a model wrote, with sudo. Only turn it on with
 `runner.nodeSelector` and `runner.tolerations` pointing at a dedicated node pool,
 tainted so nothing else is scheduled there, and a namespace whose Pod Security
 level allows privileged pods. See `ci/runner-docker.yaml`.
+
+## Disk
+
+A runner must have all the disk its agent needs, so there is **no disk limit**.
+Runner pods only *request* `ephemeral-storage` (`runner.resources`, 5Gi by
+default): the scheduler keeps about 5Gi per runner and spreads them by disk,
+instead of packing them onto one node. It is a floor, not a cap; no pod is
+evicted for crossing a limit of its own. Under DiskPressure the kubelet evicts
+first whoever is furthest above their request.
+
+| | request | limit | emptyDir `sizeLimit` |
+|---|---|---|---|
+| default | 5Gi (`runner.resources`) | none | none |
+| `runner.docker.enabled` | 5Gi (`runner.docker.resources` is empty) | none | none |
+
+On a **96 GiB OS disk** (about 80 GiB allocatable after the system's share)
+that is 16 runners per node: allocatable / request. Raise the request if
+agents use more (Docker images, say), and with Docker on set
+`runner.docker.resources` to replace the same keys of `runner.resources`
+(Helm can't add quantities).
+
+Whoever wants a cap can set one in values: `runner.resources.limits`
+(`ephemeral-storage`), or `runner.workspace.sizeLimit` and
+`runner.docker.sizeLimit` for the emptyDirs.
+
+## Autoscaler
+
+Runner pods carry `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` and
+`karpenter.sh/do-not-disrupt: "true"` (`runner.podAnnotations`). A runner is an
+agent at work and asks for little CPU, so a node full of them looks
+underutilized, and AKS's autoscaler (which runs with
+`skip-nodes-with-local-storage=false`, so emptyDirs protect nothing) removed a
+node with 6 working agents on it. With the annotations it leaves such a node
+alone until its runners end (`runner.activeDeadlineSeconds`, `--idle`). They do
+not stop a Spot eviction, a node upgrade or `kubectl drain`. To allow scale-down
+over runners, set a key to `"true"` or `null` in `runner.podAnnotations`.
 
 ## AKS
 

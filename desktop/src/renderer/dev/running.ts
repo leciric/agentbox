@@ -7,6 +7,7 @@
 // npm test are heavy commands, with the workers each started with.
 import type * as T from '../../shared/api';
 import { PROJECT } from './fixtures';
+import { asPod } from './pod';
 
 const MiB = 1024 ** 2;
 const GiB = 1024 ** 3;
@@ -139,8 +140,8 @@ let agents: T.AgentProcesses[] = [];
 const json = (status: number, body: unknown) => ({ status, body: JSON.stringify(body), contentType: 'application/json' });
 
 // seedRunning fills the fixtures, afresh each time it's called.
-export function seedRunning(): void {
-  agents = fixtureAgents();
+export function seedRunning(pod = false): void {
+  agents = fixtureAgents().map((a) => (pod ? asPod(a) : a));
 }
 
 // runningRequest answers the Running view's routes from the fixtures.

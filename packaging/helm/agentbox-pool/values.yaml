@@ -65,6 +65,23 @@ hub:
       requestTimeout: 0s
       streamIdleTimeout: 3600s
 
+  # Sign-in options besides the hub's own pairing and setup links.
+  auth:
+    # "Sign in with Microsoft" (Entra ID, OpenID Connect). Off by default. A
+    # signed-in user links their Microsoft account from the hub's page; nobody
+    # is matched by email, and no account is made. Register a single-tenant
+    # app with the Web redirect URI <hub.url>/hub/auth/entra/callback, and put
+    # its client secret in a Secret you make yourself (the chart never makes it
+    # nor takes the value):
+    #   kubectl -n <namespace> create secret generic agentbox-hub-entra --from-literal=client-secret=<the secret>
+    entra:
+      enabled: false
+      tenantId: ""       # the directory (tenant) ID, a GUID
+      clientId: ""       # the application (client) ID
+      clientSecret:
+        existingSecret: ""
+        key: client-secret
+
   # Appended to the hub's command line (it starts with --listen 0.0.0.0:8080),
   # and to its environment.
   extraArgs: []
@@ -204,10 +221,22 @@ runner:
   # The CPU request is small because an agent mostly waits on its model and
   # bursts into idle CPU: a 1-CPU request fit only ~4 agents on a 4-vCPU
   # node (Azure E4) that has memory for many more. Memory is what packs them.
+  #
+  # ephemeral-storage has a request and NO limit: it is the node's OS disk (the
+  # workspace, the container's writable layer, logs, and with runner.docker the
+  # images), and an agent must have all the disk it needs. The 5Gi request only
+  # makes the scheduler keep ~5Gi per runner, so it spreads runners by disk
+  # instead of packing them onto one node; it is a floor, not a cap. Nothing
+  # evicts a runner for crossing a limit of its own. Under DiskPressure the
+  # kubelet evicts first whoever is furthest above their request. On a 96 GiB
+  # OS disk (~80 GiB allocatable) 5Gi each fits 16 runners: allocatable /
+  # request = runners per node. Whoever wants a per-pod cap can add
+  # `limits: {ephemeral-storage: ...}` here.
   resources:
     requests:
       cpu: 100m
       memory: 2Gi
+      ephemeral-storage: 5Gi
 
   # The longest a runner pod lives, whatever the agent is doing: it is sent
   # SIGTERM, pushes its work and goes. A forgotten agent costs a node.
@@ -216,7 +245,7 @@ runner:
   terminationGracePeriodSeconds: 120
 
   # Where the agent clones the repository. An emptyDir on the node's disk;
-  # sizeLimit evicts the pod when it fills ("" for no limit).
+  # sizeLimit evicts the pod when it fills; "" is no limit (the default).
   workspace:
     sizeLimit: ""
   # Chromium's /dev/shm, in memory.
@@ -237,8 +266,13 @@ runner:
   docker:
     enabled: false
     # dockerd's /var/lib/docker (images, containers, volumes): an emptyDir on
-    # the node's disk. sizeLimit evicts the pod when it fills ("" for no limit).
+    # the node's disk. sizeLimit evicts the pod when it fills; "" is no limit.
     sizeLimit: ""
+    # Replaces the same keys of runner.resources when docker is enabled (Helm
+    # can't add quantities). Empty: docker gets the same 5Gi request and no
+    # disk limit as without it. Set `requests.ephemeral-storage` here to keep
+    # more disk per runner for images, e.g. 25Gi.
+    resources: {}
 
   # An AKS arm64 Spot node pool (aks-organic-dev's agentboxsp), labelled and
   # tainted agentbox.io/pool=spaces and kubernetes.azure.com/scalesetpriority=spot.
@@ -252,7 +286,21 @@ runner:
     - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
   affinity: {}
   priorityClassName: ""
-  podAnnotations: {}
+  # A runner pod is an agent at work: the machine, its checkout and whatever it
+  # has not pushed yet. Its emptyDirs die with the pod, and AKS runs the cluster
+  # autoscaler with skip-nodes-with-local-storage=false, so they do not protect
+  # it. A runner asks for 100m CPU, so a node full of working agents looks
+  # underutilized, and the autoscaler scaled one down with 6 of them on it.
+  # These stop that, and the pod still ends by itself (runner.activeDeadlineSeconds,
+  # the runner's --idle), after which the node can go:
+  #   cluster-autoscaler.kubernetes.io/safe-to-evict: Cluster Autoscaler (AKS).
+  #   karpenter.sh/do-not-disrupt: Karpenter, and AKS node auto-provisioning (NAP).
+  # They do not stop a Spot eviction by Azure, a node upgrade's drain, or a
+  # `kubectl drain`: those are for the runner's SIGTERM handling. To let the
+  # autoscaler move runners anyway, set a key to "true" (or null to drop it).
+  podAnnotations:
+    cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    karpenter.sh/do-not-disrupt: "true"
   podLabels: {}
 
   networkPolicy:

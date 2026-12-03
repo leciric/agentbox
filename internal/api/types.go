@@ -1782,6 +1782,51 @@ type AgentUsage struct {
 	// disks over the sample, in bytes a second, from its cgroup's io.stat.
 	DiskRead  int64 `json:"diskRead"`
 	DiskWrite int64 `json:"diskWrite"`
+	// Pod is set for an agent whose machine is a pool's runner pod: its
+	// figures are the pod's, against what the pod was given, not this VM's.
+	Pod *PodResources `json:"pod,omitempty"`
+}
+
+// PodResources is a pool agent's runner pod as its runner reports it: what it
+// was given, and what it holds besides the figures every agent has.
+type PodResources struct {
+	// At is when the runner sampled it.
+	At   time.Time `json:"at"`
+	Pod  string    `json:"pod,omitempty"`
+	Node string    `json:"node,omitempty"`
+	// CPURequest is the cores the pod requested, and CPULimit those it may
+	// use: its limit, or the node's allocatable when it has none
+	// (CPULimited false). 0 is unknown.
+	CPURequest float64 `json:"cpuRequest"`
+	CPULimit   float64 `json:"cpuLimit"`
+	CPULimited bool    `json:"cpuLimited"`
+	// MemoryRequest and MemoryLimit are the same in bytes.
+	MemoryRequest int64 `json:"memoryRequest"`
+	MemoryLimit   int64 `json:"memoryLimit"`
+	MemoryLimited bool  `json:"memoryLimited"`
+	// CPU (percent of one core, over the runner's last interval), Memory
+	// (without reclaimable caches) and Processes are the pod's as sampled.
+	CPU       float64 `json:"cpu"`
+	Memory    int64   `json:"memory"`
+	Processes int64   `json:"processes"`
+	// MemoryPeak is the most the pod has held since it started.
+	MemoryPeak int64 `json:"memoryPeak"`
+	// Workspace and Docker are the bytes in its workspace and in Docker's
+	// directory, measured every minute or so.
+	Workspace int64 `json:"workspace"`
+	Docker    int64 `json:"docker"`
+	// Top are its busiest processes.
+	Top []PodProcess `json:"top"`
+}
+
+// PodProcess is one of a pod's busiest processes: CPU in percent of one core,
+// Memory its resident memory.
+type PodProcess struct {
+	PID     int     `json:"pid"`
+	Name    string  `json:"name"`
+	Command string  `json:"command"`
+	CPU     float64 `json:"cpu"`
+	Memory  int64   `json:"memory"`
 }
 
 type Usage struct {
@@ -4600,6 +4645,37 @@ type Pool struct {
 	// Projects are the projects whose agents may run on it, sorted; none
 	// until some are chosen.
 	Projects []string `json:"projects"`
+}
+
+// PoolBenchRequest is POST /v1/agents/{project}/{agent}/pool-bench: time what
+// a user waits for with a pool agent, from the daemon, reading only.
+type PoolBenchRequest struct {
+	// Samples is how many times each operation runs; 5 when zero.
+	Samples int `json:"samples,omitempty"`
+	// Old also times the old way, a WebSocket through the hub for each
+	// connection and command, for comparing.
+	Old bool `json:"old,omitempty"`
+}
+
+// PoolBench is what POST .../pool-bench measured.
+type PoolBench struct {
+	Pool string `json:"pool"`
+	Hub  string `json:"hub"`
+	// Ops are the times on the runner's mux, as the daemon reaches it now.
+	Ops []PoolBenchOp `json:"ops"`
+	// Old are the same the old way, when asked for.
+	Old []PoolBenchOp `json:"old,omitempty"`
+}
+
+// PoolBenchOp is one operation's times.
+type PoolBenchOp struct {
+	Op string `json:"op"`
+	// SamplesMs are its times in milliseconds, in the order they ran: the
+	// first is a cold one.
+	SamplesMs []int64 `json:"samplesMs"`
+	MedianMs  int64   `json:"medianMs"`
+	Bytes     int64   `json:"bytes,omitempty"`
+	Error     string  `json:"error,omitempty"`
 }
 
 // PoolProjectsRequest is PUT /v1/pools/{name}/projects: the projects the

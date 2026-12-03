@@ -110,6 +110,9 @@ type Server struct {
 	// probe is how the doctor asks whether a URL answers (doctor.go); nil is
 	// probeURL, a test's stub otherwise.
 	probe func(ctx context.Context, url string) error
+	// poolRemote is agent.Manager.PoolRemote: nil for GitHub, a test's
+	// stand-in repository otherwise.
+	poolRemote func(github.Repo) string
 	// doctorFixes is the job fixing each check the doctor was asked to,
 	// under mu.
 	doctorFixes map[string]string
@@ -656,6 +659,7 @@ func New(cfg Config) (*Server, error) {
 	s.credentialTell = s.tellOwner
 	s.lostResumeDelay = 10 * time.Second
 	s.connectors = s.newConnectors()
+	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired
@@ -1022,6 +1026,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		ShareRoom:        s.shareRoom,
 		ShareBusy:        s.shareBusy,
 		WorktreeTrashed:  s.worktreeTrashed,
+		PoolRemote:       s.poolRemote,
 	}
 }
 
@@ -1314,6 +1319,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 		h("POST /v1/agents/{project}/{agent}/"+action, s.agentAction(action))
 	}
 	h("GET /v1/agents/{project}/{agent}/diff", s.diff)
+	h("POST /v1/agents/{project}/{agent}/pool-bench", s.poolBench)
 	h("POST /v1/agents/{project}/{agent}/merge", s.mergeAgent)
 	h("GET /v1/agents/{project}/{agent}/disk", s.agentDisk)
 	h("GET /v1/agents/{project}/{agent}/resources", s.agentResources)

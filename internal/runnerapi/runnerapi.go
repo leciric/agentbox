@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The runner's endpoints.
@@ -49,6 +50,10 @@ const (
 	// PathRelease pushes as PathPush does, answers Push, and then the runner
 	// exits.
 	PathRelease = "/v1/runner/release"
+	// PathUsage answers Usage: what the pod uses, from the runner's own
+	// sampling of its cgroup every few seconds, so one small request a tick
+	// reads it all.
+	PathUsage = "/v1/runner/usage"
 )
 
 // NodeEnv names the node a runner's pod runs on: the chart sets it from
@@ -222,4 +227,71 @@ func ParseFrame(msg []byte) (kind byte, payload []byte, err error) {
 		return 0, nil, errors.New("an empty exec frame")
 	}
 	return msg[0], msg[1:], nil
+}
+
+// Usage answers PathUsage: what the runner's pod uses, as its cgroup (cgroup
+// v2, the pod's own with a cgroup namespace) says, at its latest sample.
+// Counters are cumulative, so a client measures a rate between any two
+// answers however far apart; the rest is as of At.
+type Usage struct {
+	// At is when the runner took the sample, and Every how often it takes one.
+	At           time.Time `json:"at"`
+	EverySeconds int       `json:"everySeconds"`
+	// CPUUsec is cpu.stat's usage_usec, and CPU the pod's use over the last
+	// interval, in percent of one core (100 is a whole core).
+	CPUUsec int64   `json:"cpuUsec"`
+	CPU     float64 `json:"cpu"`
+	// Memory is what the pod holds without the caches the kernel frees when
+	// it needs memory; MemoryCurrent is memory.current, MemoryPeak
+	// memory.peak (the most it has held since it started).
+	Memory        int64 `json:"memory"`
+	MemoryCurrent int64 `json:"memoryCurrent"`
+	MemoryPeak    int64 `json:"memoryPeak"`
+	// Processes is pids.current.
+	Processes int64 `json:"processes"`
+	// DiskRead and DiskWrite are io.stat's bytes, summed over its devices.
+	DiskRead  int64 `json:"diskRead"`
+	DiskWrite int64 `json:"diskWrite"`
+	// Workspace and Docker are the bytes in the workspace and in
+	// /var/lib/docker (0 without Docker), measured less often than the rest.
+	Workspace int64 `json:"workspace"`
+	Docker    int64 `json:"docker"`
+	// Limits are what the pod was given (Limits).
+	Limits Limits `json:"limits"`
+	// Top are the pod's busiest processes, by memory and CPU, at most a few.
+	Top []Process `json:"top,omitempty"`
+}
+
+// Limits is what a pod was given, from the Downward API (resourceFieldRef)
+// and its cgroup. Kubernetes answers a limit the container has none of with
+// the node's allocatable, which is why Limited says which it is.
+type Limits struct {
+	Pod  string `json:"pod,omitempty"`
+	Node string `json:"node,omitempty"`
+	// CPURequest and CPULimit are millicores, MemoryRequest and MemoryLimit
+	// bytes; 0 when the runner wasn't told.
+	CPURequest    int64 `json:"cpuRequest,omitempty"`
+	CPULimit      int64 `json:"cpuLimit,omitempty"`
+	MemoryRequest int64 `json:"memoryRequest,omitempty"`
+	MemoryLimit   int64 `json:"memoryLimit,omitempty"`
+	// CPULimited and MemoryLimited say whether the cgroup enforces a limit
+	// (cpu.max, memory.max): without one, CPULimit and MemoryLimit are the
+	// node's allocatable.
+	CPULimited    bool `json:"cpuLimited,omitempty"`
+	MemoryLimited bool `json:"memoryLimited,omitempty"`
+	// NodeCores and NodeMemory are what the node has, as the pod sees it
+	// (its CPUs, /proc/meminfo's total).
+	NodeCores  int   `json:"nodeCores,omitempty"`
+	NodeMemory int64 `json:"nodeMemory,omitempty"`
+}
+
+// Process is one of a pod's busiest processes.
+type Process struct {
+	PID     int    `json:"pid"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	// CPU is its use over the last interval, in percent of one core, and
+	// Memory its resident memory.
+	CPU    float64 `json:"cpu"`
+	Memory int64   `json:"memory"`
 }

@@ -22,7 +22,7 @@ var pagesHTML string
 var pagesTemplate = template.Must(template.New("page").Parse(pagesHTML))
 
 type pageData struct {
-	Page      string // home, setup, approve or connect
+	Page      string // home, setup, approve, connect, pool or entra
 	SignedIn  bool
 	Claimed   bool
 	Passwords bool
@@ -34,45 +34,78 @@ type pageData struct {
 	// the hub's address, for the commands the pool's section shows.
 	Owner bool
 	URL   string
+	// Entra is set when the hub signs in with Microsoft; EntraLinked when
+	// the signed-in user linked their account, EntraUser its name.
+	Entra       bool
+	EntraLinked bool
+	EntraUser   string
+	Error       string // entra: why the sign-in failed
 }
 
 func (s *Server) pages(mux *http.ServeMux) {
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			d := pageData{Page: name, Version: s.Version}
-			d.Claimed = s.claimed(ctx)
-			if n, err := s.Store.CountPasswords(ctx); err == nil {
-				d.Passwords = n > 0
-			}
-			if u, _, err := s.authenticate(r); err == nil {
-				d.SignedIn, d.User = true, cmpOr(u.Email, u.Name)
-				owner, err := s.Store.Owner(ctx)
-				d.Owner = err == nil && owner.ID == u.ID
-			}
-			d.URL = s.baseURL(r)
-			switch name {
-			case "approve":
-				d.Code = normalizeCode(r.URL.Query().Get("code"))
-			case "connect":
-				d.Next = r.URL.Query().Get("next")
-				if !strings.HasPrefix(d.Next, "/") || strings.HasPrefix(d.Next, "//") {
-					d.Next = "/hub/"
+			d := s.pageData(r, name)
+			if name == "pool" && !d.Owner {
+				// The pool's graph is the owner's alone: anyone else is sent
+				// to the home page, which tells them what they can do.
+				if !d.SignedIn {
+					http.Redirect(w, r, "/hub/", http.StatusSeeOther)
+				} else {
+					http.NotFound(w, r)
 				}
+				return
 			}
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			if err := pagesTemplate.Execute(w, d); err != nil {
-				s.logf("page %s: %v", name, err)
-			}
+			s.renderPage(w, http.StatusOK, d)
 		}
 	}
 	mux.HandleFunc("GET /hub/{$}", page("home"))
 	mux.HandleFunc("GET "+hubapi.PathSetupPage, page("setup"))
 	mux.HandleFunc("GET "+hubapi.PathApprovePage, page("approve"))
 	mux.HandleFunc("GET /hub/connect", page("connect"))
+	mux.HandleFunc("GET /hub/pool", page("pool"))
 	mux.HandleFunc("GET /hub/qr.svg", s.qrImage)
 	mux.HandleFunc("POST /hub/session", s.browserSession)
+	s.entraRoutes(mux)
+}
+
+func (s *Server) pageData(r *http.Request, name string) pageData {
+	ctx := r.Context()
+	d := pageData{Page: name, Version: s.Version, Entra: s.Entra != nil}
+	d.Claimed = s.claimed(ctx)
+	if n, err := s.Store.CountPasswords(ctx); err == nil {
+		d.Passwords = n > 0
+	}
+	if u, _, err := s.authenticate(r); err == nil {
+		d.SignedIn, d.User = true, cmpOr(u.Email, u.Name)
+		owner, err := s.Store.Owner(ctx)
+		d.Owner = err == nil && owner.ID == u.ID
+		if d.Entra {
+			if l, err := s.Store.EntraLinkOf(ctx, u.ID); err == nil {
+				d.EntraLinked, d.EntraUser = true, l.Username
+			}
+		}
+	}
+	d.URL = s.baseURL(r)
+	switch name {
+	case "approve":
+		d.Code = normalizeCode(r.URL.Query().Get("code"))
+	case "connect":
+		d.Next = r.URL.Query().Get("next")
+		if !strings.HasPrefix(d.Next, "/") || strings.HasPrefix(d.Next, "//") {
+			d.Next = "/hub/"
+		}
+	}
+	return d
+}
+
+func (s *Server) renderPage(w http.ResponseWriter, status int, d pageData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := pagesTemplate.Execute(w, d); err != nil {
+		s.logf("page %s: %v", d.Page, err)
+	}
 }
 
 // qrImage draws the QR code of a pending pairing's approval link, for the

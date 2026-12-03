@@ -7,7 +7,6 @@ runnerSecret:
 runner:
   docker:
     enabled: true
-    sizeLimit: 50Gi
   nodeSelector:
     kubernetes.io/arch: arm64
     agentbox.io/pool: docker

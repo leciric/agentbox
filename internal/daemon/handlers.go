@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agent"
@@ -27,6 +28,7 @@ import (
 	"agentbox/internal/iossim"
 	"agentbox/internal/notes"
 	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -45,6 +47,12 @@ func (s *Server) shutdown(w http.ResponseWriter, _ *http.Request) error {
 // Projects
 
 func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
+	return s.projectInfoWith(ctx, p, true)
+}
+
+// projectInfoWith is projectInfo, optionally without the .env scan, which
+// walks the whole tree: the projects list leaves it to the single-project GET.
+func (s *Server) projectInfoWith(ctx context.Context, p state.Project, envFiles bool) api.Project {
 	info := s.projectSettings(ctx, p)
 	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
 	if repo, err := gitrepo.Open(p.Root); err == nil {
@@ -55,11 +63,36 @@ func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
 				info.GitHubRepo = gh.String()
 			}
 		}
-		if files, err := repo.EnvFiles(); err == nil && files != nil {
-			info.EnvFiles = files
+		if envFiles {
+			if files, err := repo.EnvFiles(); err == nil && files != nil {
+				info.EnvFiles = files
+			}
 		}
 	}
 	return info
+}
+
+// projectList is the projects list: each project's repository reads run
+// concurrently (a bounded pool), and none scans for .env files.
+func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Project, len(projects))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, p := range projects {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			out[i] = s.projectInfoWith(ctx, p, false)
+		}()
+	}
+	wg.Wait()
+	return out, nil
 }
 
 // projectSettings is projectInfo without what it reads from the repository,
@@ -95,13 +128,9 @@ func nonNil(list []string) []string {
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
-	projects, err := s.store.Projects(r.Context())
+	out, err := s.projectList(r.Context())
 	if err != nil {
 		return err
-	}
-	out := make([]api.Project, 0, len(projects))
-	for _, p := range projects {
-		out = append(out, s.projectInfo(r.Context(), p))
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
@@ -1886,10 +1915,38 @@ func toAPIUsage(host agent.HostUsage, agents []agent.AgentUsage) api.Usage {
 	for _, a := range agents {
 		u.Agents = append(u.Agents, api.AgentUsage{
 			Ref: a.Ref(), State: a.State, CPU: a.CPU, Memory: a.Memory, Processes: a.Processes,
-			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite,
+			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite, Pod: toAPIPod(a.Pod),
 		})
 	}
 	return u
+}
+
+// toAPIPod is a runner's report as the apps show it; nil for none.
+func toAPIPod(u *runnerapi.Usage) *api.PodResources {
+	if u == nil {
+		return nil
+	}
+	l := u.Limits
+	out := &api.PodResources{
+		At: u.At, Pod: l.Pod, Node: l.Node,
+		CPURequest: float64(l.CPURequest) / 1000, CPULimit: float64(l.CPULimit) / 1000, CPULimited: l.CPULimited,
+		MemoryRequest: l.MemoryRequest, MemoryLimit: l.MemoryLimit, MemoryLimited: l.MemoryLimited,
+		CPU: u.CPU, Memory: u.Memory, Processes: u.Processes,
+		MemoryPeak: u.MemoryPeak, Workspace: u.Workspace, Docker: u.Docker,
+		Top: make([]api.PodProcess, 0, len(u.Top)),
+	}
+	// A runner the chart didn't tell (an older chart, a pod run by hand):
+	// what the node has, as the pod sees it.
+	if out.CPULimit == 0 && !l.CPULimited {
+		out.CPULimit = float64(l.NodeCores)
+	}
+	if out.MemoryLimit == 0 && !l.MemoryLimited {
+		out.MemoryLimit = l.NodeMemory
+	}
+	for _, p := range u.Top {
+		out.Top = append(out.Top, api.PodProcess{PID: p.PID, Name: p.Name, Command: p.Command, CPU: p.CPU, Memory: p.Memory})
+	}
+	return out
 }
 
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) error {

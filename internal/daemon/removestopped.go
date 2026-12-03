@@ -15,6 +15,8 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/state"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // "Remove stopped agents' machines" (off by default) removes the machine and
@@ -289,49 +291,76 @@ func (s *Server) stoppedMachines(ctx context.Context, project string, check bool
 		return nil, false, err
 	}
 	m := s.manager(s.cfg.Log)
+	// Each project's list, disk and judging reads are independent, and slow
+	// on a shared filesystem: read them side by side, merged in project order.
+	type result struct {
+		out     []api.StoppedMachine
+		pending bool
+	}
+	results := make([]result, len(projects))
+	errs := make([]error, len(projects))
+	var g errgroup.Group
+	g.SetLimit(projectsConcurrency)
+	for i, p := range projects {
+		g.Go(func() error {
+			results[i].out, results[i].pending, errs[i] = s.stoppedInProject(ctx, m, p, check, now, days)
+			return nil
+		})
+	}
+	_ = g.Wait()
 	out = []api.StoppedMachine{}
-	for _, p := range projects {
-		statuses, err := m.List(ctx, p.Name)
-		if err != nil {
-			return nil, false, err
+	for i := range projects {
+		if errs[i] != nil {
+			return nil, false, errs[i]
 		}
-		var stopped []agent.Status
-		var branched []state.Agent
-		for _, st := range statuses {
-			if st.IsLead() {
-				continue
-			}
-			if st.Status == state.AgentReady && st.Branch != "" {
-				branched = append(branched, st.Agent)
-			}
-			if st.State == "stopped" {
-				stopped = append(stopped, st)
-			}
-		}
-		if len(stopped) == 0 {
-			continue
-		}
-		var judge *stoppedJudge
-		if check {
-			judge = s.newStoppedJudge(p, branched)
-			pending = pending || errors.Is(judge.prErr, errPullsUnread)
-		}
-		for _, st := range stopped {
-			sm := api.StoppedMachine{Ref: st.Ref(), Project: st.Project, Name: st.Name, Title: st.Title, Branch: st.Branch}
-			since, err := s.stoppedSince(ctx, st)
-			if err == nil {
-				sm.StoppedSince = since.UTC()
-			}
-			if n, err := m.MachineDisk(ctx, st.Agent); err == nil {
-				sm.Machine = &n
-			}
-			if judge != nil {
-				_, sm.Remove, sm.Keep = judge.verdict(ctx, st, now, days)
-			}
-			out = append(out, sm)
-		}
+		out = append(out, results[i].out...)
+		pending = pending || results[i].pending
 	}
 	slices.SortStableFunc(out, func(a, b api.StoppedMachine) int { return a.StoppedSince.Compare(b.StoppedSince) })
+	return out, pending, nil
+}
+
+// stoppedInProject is stoppedMachines for one project.
+func (s *Server) stoppedInProject(ctx context.Context, m *agent.Manager, p state.Project, check bool, now time.Time, days int) (out []api.StoppedMachine, pending bool, err error) {
+	statuses, err := m.List(ctx, p.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	var stopped []agent.Status
+	var branched []state.Agent
+	for _, st := range statuses {
+		if st.IsLead() {
+			continue
+		}
+		if st.Status == state.AgentReady && st.Branch != "" {
+			branched = append(branched, st.Agent)
+		}
+		if st.State == "stopped" {
+			stopped = append(stopped, st)
+		}
+	}
+	if len(stopped) == 0 {
+		return nil, false, nil
+	}
+	var judge *stoppedJudge
+	if check {
+		judge = s.newStoppedJudge(p, branched)
+		pending = errors.Is(judge.prErr, errPullsUnread)
+	}
+	for _, st := range stopped {
+		sm := api.StoppedMachine{Ref: st.Ref(), Project: st.Project, Name: st.Name, Title: st.Title, Branch: st.Branch}
+		since, err := s.stoppedSince(ctx, st)
+		if err == nil {
+			sm.StoppedSince = since.UTC()
+		}
+		if n, err := m.MachineDisk(ctx, st.Agent); err == nil {
+			sm.Machine = &n
+		}
+		if judge != nil {
+			_, sm.Remove, sm.Keep = judge.verdict(ctx, st, now, days)
+		}
+		out = append(out, sm)
+	}
 	return out, pending, nil
 }
 
