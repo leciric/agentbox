@@ -87,6 +87,31 @@ hub:
   extraArgs: []
   extraEnv: []
 
+  # What the pool's machines cost, which the owner's console (Overview, Pool
+  # cost) estimates the pool from: the fixed part (the hub's node, its disk
+  # and the database) plus the runners' nodes, priced per node, not per pod.
+  # The hub works out how many runners fit on a node from runner.resources'
+  # requests against `node` (its Allocatable, less what DaemonSets request:
+  # `kubectl describe node`), and keeps between minNodes and maxNodes of them
+  # (the node pool's autoscaler bounds). Dollars; a month is 730 hours. The
+  # console labels every figure an estimate; it never reads a bill.
+  # Defaults: aks-organic-dev, eastus2 retail Linux prices (December 2026).
+  # Set spotPerHour to "" (or the whole block to null) to show no cost.
+  cost:
+    hubPerHour: 0.062              # agentboxhub: Standard_D2pls_v6, on-demand
+    hubDiskPerMonth: 9.9           # its OS disk
+    databasePerMonth: 10           # Postgres
+    nodeSize: Standard_E4pds_v6    # agentboxsp: 4 vCPU, 32 GB, arm64 Spot
+    spotPerHour: 0.043243          # a runner node at the Spot price
+    payAsYouGoPerHour: 0.234       # the same node pay-as-you-go: the worst case
+    minNodes: 0
+    maxNodes: 7
+    node:                          # a runner node's allocatable resources
+      cpu: 3860m
+      memory: 28Gi
+      ephemeral-storage: 80Gi      # the 96 GiB OS disk
+    budgetPerMonth: 300            # what the estimates are measured against; 0: none
+
   resources:
     requests:
       cpu: 100m

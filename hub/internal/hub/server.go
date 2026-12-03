@@ -57,6 +57,9 @@ type Server struct {
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int
+	// PoolCost is what the pool's machines cost, which the console
+	// estimates the pool's cost from; nil shows no cost.
+	PoolCost *PoolCost
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links

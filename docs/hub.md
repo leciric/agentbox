@@ -142,7 +142,14 @@ Each is shown once.
 
 The hub's owner sees the pool in the hub's console. **Overview** counts what runs, starts and waits,
 against the pool's size when the hub knows it (`--pool-max 40`, or `AGENTBOX_HUB_POOL_MAX`; the Helm
-chart sets it from `keda.maxReplicaCount`). **Agents** lists every agent running or queued, with its
+chart sets it from `keda.maxReplicaCount`). Its **Pool** panel shows the runners active against that
+size and, when the hub was given prices (the chart's `hub.cost`, passed as JSON in
+`AGENTBOX_HUB_POOL_COST` or `--pool-cost`), an estimate of what the pool costs an hour and a month:
+the fixed part (the hub's node, its disk and the database) plus the runners' nodes, priced per node.
+The hub works out how many runners fit on a node from the runners' requests against the node's
+allocatable resources, between the node pool's least and most nodes, and shows the pool now and full
+on Spot, the worst case of every node at the pay-as-you-go price, and each against a monthly budget.
+Without prices it shows no cost. **Agents** lists every agent running or queued, with its
 repository, branch, pool token, runner pod and when its AgentBox last reached it, and ends any of them;
 its **History** tab lists the agents that ended in the last 30 days, with how and why, to search and
 page through. **Graph** draws the same agents under the pool tokens that placed them, and **Secrets**

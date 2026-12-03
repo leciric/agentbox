@@ -714,10 +714,15 @@ func (s *Server) poolStats(w http.ResponseWriter, r *http.Request) error {
 	s.poolMu.Lock()
 	running := min(len(s.runners), c.Claimed)
 	s.poolMu.Unlock()
-	return writeJSON(w, http.StatusOK, hubapi.PoolStats{
+	stats := hubapi.PoolStats{
 		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
 		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
-	})
+	}
+	if s.PoolCost != nil {
+		// A starting pod holds its node's room as a running one does.
+		stats.Cost = s.PoolCost.Estimate(stats.Running+stats.Starting, s.PoolMax)
+	}
+	return writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) poolHistory(w http.ResponseWriter, r *http.Request) error {

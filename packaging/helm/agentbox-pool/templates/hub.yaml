@@ -87,6 +87,30 @@ spec:
             - name: AGENTBOX_HUB_POOL_MAX
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.hub.cost }}
+            {{- if .spotPerHour }}
+            # What the pool's machines cost, and a runner's requests (as
+            # runner.yaml makes them), which the console estimates it from.
+            {{- $runner := deepCopy $.Values.runner.resources }}
+            {{- if $.Values.runner.docker.enabled }}
+            {{- $runner = mergeOverwrite $runner (deepCopy ($.Values.runner.docker.resources | default dict)) }}
+            {{- end }}
+            - name: AGENTBOX_HUB_POOL_COST
+              value: {{ dict
+                  "hubPerHour" (.hubPerHour | default 0 | float64)
+                  "hubDiskPerMonth" (.hubDiskPerMonth | default 0 | float64)
+                  "databasePerMonth" (.databasePerMonth | default 0 | float64)
+                  "nodeSize" (.nodeSize | default "")
+                  "spotPerHour" (.spotPerHour | float64)
+                  "payAsYouGoPerHour" (.payAsYouGoPerHour | default 0 | float64)
+                  "minNodes" (.minNodes | default 0 | int)
+                  "maxNodes" (.maxNodes | default 0 | int)
+                  "node" (.node | default dict)
+                  "runner" ($runner.requests | default dict)
+                  "budgetPerMonth" (.budgetPerMonth | default 0 | float64)
+                | toJson | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.hub.url }}
             - name: AGENTBOX_HUB_URL
               value: {{ . | trimSuffix "/" | quote }}
