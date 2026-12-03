@@ -51,6 +51,13 @@ type Runtime struct {
 	// RunnerGone is how long a machine's runner may be gone after it
 	// connected before r ends its placement; RunnerGoneAfter when zero.
 	RunnerGone time.Duration
+	// StatusFor is how long the hub's answer about a running machine's
+	// placement stands before Instance asks again (placementOf);
+	// StatusForDefault when zero, and never when negative.
+	StatusFor time.Duration
+
+	statusMu sync.Mutex
+	statuses map[string]*placementStatus // the last answer about each placement, by ID
 
 	mu       sync.Mutex
 	machines map[string]Machine
@@ -225,7 +232,7 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 	if err != nil {
 		return incus.Instance{}, err
 	}
-	p, err := c.Placement(ctx, m.Placement)
+	p, err := r.placementOf(ctx, c, m.Placement)
 	if errors.Is(err, ErrNoPlacement) {
 		// The hub forgot it: as far as anyone can reach it, it's stopped.
 		return incus.Instance{Name: name, Status: "Stopped"}, nil
@@ -405,6 +412,7 @@ func (r *Runtime) ForceStop(ctx context.Context, name string) error {
 
 // end ends the placement id of name, which then holds none.
 func (r *Runtime) end(ctx context.Context, name string, c *Client, id string) error {
+	defer r.forgetStatus(id)
 	if _, err := c.End(ctx, id); err != nil && !errors.Is(err, ErrNoPlacement) {
 		return err
 	}
@@ -749,4 +757,83 @@ func (r *Runtime) KeepSocket(name, path string, dial func() (net.Conn, error)) {
 			backoff = min(2*backoff, 30*time.Second)
 		}
 	}()
+}
+
+// StatusForDefault is how long an answer about a running machine stands.
+const StatusForDefault = 2 * time.Second
+
+// statusStale is how old an answer about a running machine may be and still
+// be given, while a fresh one is asked for: a running machine stays running,
+// and every agent list and page asks about every machine.
+const statusStale = 30 * time.Second
+
+// placementStatus is the hub's last answer about a placement.
+type placementStatus struct {
+	p          hubapi.PoolPlacement
+	at         time.Time
+	refreshing bool
+}
+
+// placementOf is the placement id as the hub last said, asking it again when
+// that is older than StatusFor. A connected placement's answer is given for
+// up to statusStale while the hub is asked in the background, so opening an
+// agent doesn't wait a WAN round trip to learn it is still running; any other
+// is asked about each time, since it is about to change (it is starting).
+func (r *Runtime) placementOf(ctx context.Context, c *Client, id string) (hubapi.PoolPlacement, error) {
+	fresh := r.StatusFor
+	if fresh == 0 {
+		fresh = StatusForDefault
+	}
+	if fresh < 0 {
+		return c.Placement(ctx, id)
+	}
+	r.statusMu.Lock()
+	st := r.statuses[id]
+	if st != nil && st.p.Status == hubapi.PoolConnected {
+		age := time.Since(st.at)
+		if age < fresh {
+			p := st.p
+			r.statusMu.Unlock()
+			return p, nil
+		}
+		if age < statusStale {
+			p := st.p
+			if !st.refreshing {
+				st.refreshing = true
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					_, _ = r.askPlacement(ctx, c, id)
+				}()
+			}
+			r.statusMu.Unlock()
+			return p, nil
+		}
+	}
+	r.statusMu.Unlock()
+	return r.askPlacement(ctx, c, id)
+}
+
+// askPlacement asks the hub about the placement id, and keeps the answer.
+func (r *Runtime) askPlacement(ctx context.Context, c *Client, id string) (hubapi.PoolPlacement, error) {
+	p, err := c.Placement(ctx, id)
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	if r.statuses == nil {
+		r.statuses = map[string]*placementStatus{}
+	}
+	if err != nil {
+		delete(r.statuses, id)
+		return p, err
+	}
+	r.statuses[id] = &placementStatus{p: p, at: time.Now()}
+	return p, nil
+}
+
+// forgetStatus drops what the hub said about the placement id, which r has
+// just changed.
+func (r *Runtime) forgetStatus(id string) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	delete(r.statuses, id)
 }

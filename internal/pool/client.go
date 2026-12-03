@@ -36,18 +36,37 @@ type Client struct {
 	Pool Config
 	// HTTP is the client for the hub; http.DefaultClient when nil.
 	HTTP *http.Client
+	// NoMux reaches the runner the old way, a WebSocket or request through
+	// the hub for each, rather than on its mux (mux.go).
+	NoMux bool
 }
+
+// hubHTTP is the hub's client when a Client has none: it keeps more
+// connections to the hub open than http.DefaultClient's two, since every new
+// one costs a TCP and a TLS handshake across a WAN, and an agent list asks
+// about each machine at once.
+var hubHTTP = &http.Client{Transport: func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 32
+	t.IdleConnTimeout = 5 * time.Minute
+	return t
+}()}
 
 func (c *Client) http() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
 	}
-	return http.DefaultClient
+	return hubHTTP
 }
 
 // do sends a JSON request to the hub with the pool token and decodes the
 // answer into out.
 func (c *Client) do(ctx context.Context, method, path string, header http.Header, in, out any) error {
+	return c.doURL(ctx, c.http(), method, c.Pool.Hub+path, header, in, out)
+}
+
+// doURL is do, to any URL with any client.
+func (c *Client) doURL(ctx context.Context, cl *http.Client, method, u string, header http.Header, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -56,7 +75,7 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.Pool.Hub+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, u, body)
 	if err != nil {
 		return err
 	}
@@ -67,7 +86,7 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http().Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
 	}
@@ -119,6 +138,7 @@ func (c *Client) Placement(ctx context.Context, id string) (hubapi.PoolPlacement
 
 // End cancels the placement id, or releases its runner.
 func (c *Client) End(ctx context.Context, id string) (hubapi.PoolPlacement, error) {
+	c.dropMux(id)
 	var out hubapi.PoolPlacement
 	return out, c.do(ctx, http.MethodDelete, hubapi.PathPoolPlacements+"/"+url.PathEscape(id), nil, nil, &out)
 }
@@ -160,16 +180,22 @@ func (c *Client) WaitConnected(ctx context.Context, id string, every time.Durati
 // runnerURL is the address of the runner's path for the placement id, through
 // the hub.
 func (c *Client) runnerURL(id, path string, q url.Values) string {
-	u := c.Pool.Hub + hubapi.PoolRunnerAPI(url.PathEscape(id)) + path
+	return withQuery(c.Pool.Hub+hubapi.PoolRunnerAPI(url.PathEscape(id))+path, q)
+}
+
+func withQuery(u string, q url.Values) string {
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
 	return u
 }
 
+func urlPathEscape(s string) string { return url.PathEscape(s) }
+
 // runner sends a JSON request to the placement's runner.
 func (c *Client) runner(ctx context.Context, method, id, path string, in, out any) error {
-	return c.do(ctx, method, hubapi.PoolRunnerAPI(url.PathEscape(id))+path, nil, in, out)
+	cl, base, _ := c.runnerHTTP(ctx, id)
+	return c.doURL(ctx, cl, method, base+path, nil, in, out)
 }
 
 // Info is the runner's state.
@@ -200,12 +226,13 @@ func (c *Client) Release(ctx context.Context, id string) (runnerapi.Push, error)
 // WriteFile writes content to path in the runner's pod.
 func (c *Client) WriteFile(ctx context.Context, id, path string, content []byte, uid, gid int, mode uint32) error {
 	q := url.Values{"path": {path}, "mode": {strconv.FormatUint(uint64(mode), 8)}, "uid": {strconv.Itoa(uid)}, "gid": {strconv.Itoa(gid)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.runnerURL(id, runnerapi.PathFiles, q), bytes.NewReader(content))
+	cl, base, _ := c.runnerHTTP(ctx, id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, withQuery(base+runnerapi.PathFiles, q), bytes.NewReader(content))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
-	resp, err := c.http().Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return err
 	}
@@ -223,12 +250,13 @@ func (c *Client) ReadFile(ctx context.Context, id, path string, dir bool) (io.Re
 	if dir {
 		q.Set("dir", "1")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.runnerURL(id, runnerapi.PathFiles, q), nil)
+	cl, base, _ := c.runnerHTTP(ctx, id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, withQuery(base+runnerapi.PathFiles, q), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Pool.Token)
-	resp, err := c.http().Do(req)
+	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +284,7 @@ func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*webs
 	})
 	if err != nil {
 		if resp != nil && resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, c.answer(resp)
+			return nil, statusError{resp.StatusCode, c.answer(resp)}
 		}
 		return nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
 	}
@@ -267,6 +295,9 @@ func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*webs
 // Dial is a connection to port on the runner's pod's loopback address: the
 // desktop's VNC server, Chromium's DevTools.
 func (c *Client) Dial(ctx context.Context, id string, port int) (net.Conn, error) {
+	if conn, err := c.dialMux(ctx, id, port); !errors.Is(err, errNoMux) {
+		return conn, err
+	}
 	conn, err := c.dial(ctx, id, runnerapi.PathDial, url.Values{"port": {strconv.Itoa(port)}})
 	if err != nil {
 		return nil, err
@@ -335,6 +366,9 @@ func pipe(a, b net.Conn) {
 // terminal, are passed on. It returns the command's exit code once it ends;
 // ctx ending kills it. err is for a command that couldn't run.
 func (c *Client) Run(ctx context.Context, id string, req runnerapi.ExecRequest, stdin io.Reader, stdout, stderr io.Writer, resize <-chan runnerapi.Resize) (int, error) {
+	if code, err := c.runMux(ctx, id, req, stdin, stdout, stderr, resize); !errors.Is(err, errNoMux) {
+		return code, err
+	}
 	conn, err := c.dial(ctx, id, runnerapi.PathExec, nil)
 	if err != nil {
 		return -1, err

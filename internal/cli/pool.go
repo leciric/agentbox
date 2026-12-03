@@ -163,6 +163,6 @@ is placed there.`,
 			return nil
 		},
 	}
-	cmd.AddCommand(connect, list, disconnect, projects, newPoolExecCmd(a))
+	cmd.AddCommand(connect, list, disconnect, projects, newPoolExecCmd(a), newPoolBenchCmd(a))
 	return cmd
 }

@@ -1571,6 +1571,12 @@ func (c *Client) DisconnectRemote(ctx context.Context) error {
 	return c.do(ctx, http.MethodDelete, "/v1/remote", nil, nil)
 }
 
+// PoolBench times a pool agent's operations from the daemon (PoolBenchRequest).
+func (c *Client) PoolBench(ctx context.Context, ref string, req PoolBenchRequest) (PoolBench, error) {
+	var out PoolBench
+	return out, c.agentDo(ctx, http.MethodPost, ref, "/pool-bench", req, &out)
+}
+
 // Pools lists the pools agents can run on.
 func (c *Client) Pools(ctx context.Context) ([]Pool, error) {
 	var out []Pool
