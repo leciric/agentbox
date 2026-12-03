@@ -133,6 +133,8 @@ pub async fn route(
                     r#ref: r,
                     interval_seconds: EVERY.as_secs() as i64,
                     window_seconds: WINDOW.as_secs() as i64,
+                    // A pool machine's pod (#880): the fake has none.
+                    pod: None,
                 }),
             )
         }
@@ -178,6 +180,7 @@ pub async fn sample(fake: Arc<Fake>) {
                 &AgentResourcesEvent {
                     r#ref: r.clone(),
                     point,
+                    pod: None,
                 },
             );
         }

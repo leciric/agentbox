@@ -324,6 +324,7 @@ fn of(a: &FleetAgent, place: usize) -> AgentProcesses {
     }
     AgentProcesses {
         r#ref: a.r#ref.clone(),
+        pod: None,
         project: a.project.clone(),
         name: a.name.clone(),
         title: a.title.clone(),
