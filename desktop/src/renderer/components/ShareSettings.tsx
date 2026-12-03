@@ -197,7 +197,7 @@ function PairingLink({ pairing, onDone }: { pairing: T.SharePairing; onDone: () 
     <div className="grid min-w-0 gap-2 rounded-xl border border-line bg-surface px-3 py-2.5" data-share-link>
       <div className="flex min-w-0 items-center gap-2">
         <Link2 className="size-4 shrink-0 text-subtle" />
-        <code className="min-w-0 flex-1 break-all font-mono text-caption text-primary [overflow-wrap:anywhere]" data-share-link-text>
+        <code className="min-w-0 flex-1 truncate font-mono text-caption text-primary" title={pairing.link} data-share-link-text>
           {pairing.link}
         </code>
       </div>
@@ -549,7 +549,7 @@ function PeerActivity({ peer }: { peer: T.SharePeer }) {
         <ul className="grid min-w-0 gap-1 border-l border-line-faint pl-3">
           {shown.map((a) => (
             <li key={a.id} className="flex min-w-0 items-baseline gap-2 text-caption" data-share-act={a.kind}>
-              <span className="w-28 shrink-0 tabular-nums text-faint">{formatDateTime(new Date(a.at))}</span>
+              <span className="shrink-0 whitespace-nowrap tabular-nums text-faint">{formatDateTime(new Date(a.at))}</span>
               <span className="min-w-0 break-words text-secondary [overflow-wrap:anywhere]">
                 {activityText(a)}
                 {a.project && <span className="text-subtle"> · {a.project}</span>}
