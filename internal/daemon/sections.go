@@ -83,13 +83,9 @@ func (s *Server) setProjectLayout(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	s.listChanged()
-	projects, err := s.store.Projects(r.Context())
+	out, err := s.projectList(r.Context())
 	if err != nil {
 		return err
-	}
-	out := make([]api.Project, 0, len(projects))
-	for _, p := range projects {
-		out = append(out, s.projectInfo(r.Context(), p))
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

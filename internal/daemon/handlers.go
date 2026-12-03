@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agent"
@@ -46,6 +47,12 @@ func (s *Server) shutdown(w http.ResponseWriter, _ *http.Request) error {
 // Projects
 
 func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
+	return s.projectInfoWith(ctx, p, true)
+}
+
+// projectInfoWith is projectInfo, optionally without the .env scan, which
+// walks the whole tree: the projects list leaves it to the single-project GET.
+func (s *Server) projectInfoWith(ctx context.Context, p state.Project, envFiles bool) api.Project {
 	info := s.projectSettings(ctx, p)
 	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
 	if repo, err := gitrepo.Open(p.Root); err == nil {
@@ -56,11 +63,36 @@ func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
 				info.GitHubRepo = gh.String()
 			}
 		}
-		if files, err := repo.EnvFiles(); err == nil && files != nil {
-			info.EnvFiles = files
+		if envFiles {
+			if files, err := repo.EnvFiles(); err == nil && files != nil {
+				info.EnvFiles = files
+			}
 		}
 	}
 	return info
+}
+
+// projectList is the projects list: each project's repository reads run
+// concurrently (a bounded pool), and none scans for .env files.
+func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Project, len(projects))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, p := range projects {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			out[i] = s.projectInfoWith(ctx, p, false)
+		}()
+	}
+	wg.Wait()
+	return out, nil
 }
 
 // projectSettings is projectInfo without what it reads from the repository,
@@ -96,13 +128,9 @@ func nonNil(list []string) []string {
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
-	projects, err := s.store.Projects(r.Context())
+	out, err := s.projectList(r.Context())
 	if err != nil {
 		return err
-	}
-	out := make([]api.Project, 0, len(projects))
-	for _, p := range projects {
-		out = append(out, s.projectInfo(r.Context(), p))
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
