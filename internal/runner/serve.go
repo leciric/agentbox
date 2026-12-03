@@ -59,6 +59,22 @@ func (r *runner) handler() http.Handler {
 		writeJSON(w, http.StatusOK, p)
 		r.release.Do(func() { close(r.released) })
 	})
+	mux.HandleFunc(http.MethodPost+" "+runnerapi.PathRestore, func(w http.ResponseWriter, req *http.Request) {
+		var in runnerapi.Restore
+		if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+			fail(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p, err := r.restore(req.Context(), in)
+		switch {
+		case errors.Is(err, errNotSetUp):
+			fail(w, http.StatusConflict, err.Error())
+		case err != nil:
+			fail(w, http.StatusInternalServerError, err.Error())
+		default:
+			writeJSON(w, http.StatusOK, p)
+		}
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// The daemon reads the usage on a timer whether anyone works in the
 		// pod or not: that is no sign of life, or a runner would never idle.

@@ -142,3 +142,26 @@ func (r Repo) Refs(prefix string) ([]string, error) {
 	}
 	return strings.Split(out, "\n"), nil
 }
+
+// CommitTreeOf records rev's files as a commit whose parent is parent, with
+// message, and points ref at it when ref isn't empty: a snapshot of a worktree
+// that was rev's files on parent, made without one.
+func (r Repo) CommitTreeOf(rev, parent, ref, message string) (string, error) {
+	commit, err := output(r.Root, snapshotIdentity, "commit-tree", rev+"^{tree}", "-p", parent, "-m", message)
+	if err != nil {
+		return "", err
+	}
+	commit = strings.TrimSpace(commit)
+	if ref != "" {
+		if err := r.SetRef(ref, commit); err != nil {
+			return "", err
+		}
+	}
+	return commit, nil
+}
+
+// SetRef points ref at commit.
+func (r Repo) SetRef(ref, commit string) error {
+	_, err := run(r.Root, "update-ref", ref, commit)
+	return err
+}

@@ -107,6 +107,15 @@ func (m *Manager) buildOnPool(ctx context.Context, pl plan, a state.Agent, undo 
 		}
 		*undo = append(*undo, func() { _ = pl.repo.DeleteBranch(a.Branch) })
 	}
+	if pl.tree != "" {
+		// A fork's files: its runner puts them back as its work in
+		// progress.
+		undoWIP, err := m.poolForkWIP(ctx, pl.repo, a, pl.tree)
+		if err != nil {
+			return a, "files", err
+		}
+		*undo = append(*undo, undoWIP)
+	}
 	a, step, err := m.placeOnPool(ctx, a, pl.repo, pl.task)
 	if err != nil {
 		return a, step, err
@@ -393,17 +402,9 @@ func (m *Manager) FetchPoolBranch(ctx context.Context, a state.Agent) error {
 	if err != nil {
 		return err
 	}
-	gh, err := github.RepoOf(repo.Root)
+	remote, token, err := m.poolGit(repo, a)
 	if err != nil {
 		return err
-	}
-	token, err := m.Creds.GitHubToken(a.GitHubAccount)
-	if err != nil {
-		return err
-	}
-	remote := "https://github.com/" + gh.Owner + "/" + gh.Name + ".git"
-	if m.PoolRemote != nil {
-		remote = m.PoolRemote(gh)
 	}
 	ref := "refs/heads/" + a.Branch
 	err = gitWithToken(ctx, repo.Root, token, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+ref+":"+ref)

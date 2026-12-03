@@ -50,6 +50,12 @@ const (
 	// PathRelease pushes as PathPush does, answers Push, and then the runner
 	// exits.
 	PathRelease = "/v1/runner/release"
+	// PathRestore takes a Restore: the runner fetches its commit and puts
+	// the worktree back to it, as a work-in-progress commit is put back,
+	// then pushes the work in progress again, answering Push. It is how a
+	// pool agent is rolled back to a turn's checkpoint. A runner older than
+	// it answers 404 with HeaderRunner set.
+	PathRestore = "/v1/runner/restore"
 	// PathUsage answers Usage: what the pod uses, from the runner's own
 	// sampling of its cgroup every few seconds, so one small request a tick
 	// reads it all.
@@ -85,6 +91,10 @@ const (
 // pull request and its CI see only what the agent pushed. A runner starting
 // on the branch again picks it up when the branch hasn't moved past it.
 func WIPRef(branch string) string { return "refs/agentbox/wip/" + branch }
+
+// RestoreRef is where a daemon pushes the checkpoint a runner of branch is to
+// put its worktree back to (PathRestore), for as long as that takes.
+func RestoreRef(branch string) string { return "refs/agentbox/restore/" + branch }
 
 // TempRefPrefix is where a daemon pushes an agent's starting commit when the
 // repository doesn't have it (hubapi.PoolPlacementRequest.Ref).
@@ -161,6 +171,16 @@ type Push struct {
 	Commit string `json:"commit,omitempty"`
 	// Head is the branch's HEAD in the pod, the commit's first parent.
 	Head string `json:"head,omitempty"`
+}
+
+// Restore asks a runner to put its worktree back to Commit, which is at Ref on
+// the repository (RestoreRef): a commit of a worktree whose first parent is
+// the branch's HEAD then, as a checkpoint or a work-in-progress commit is.
+// The branch returns to that parent, and the files to the commit's, changes
+// uncommitted and new files untracked; ignored files stay.
+type Restore struct {
+	Ref    string `json:"ref"`
+	Commit string `json:"commit"`
 }
 
 // ExecRequest starts a command (PathExec).

@@ -5,6 +5,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -262,4 +263,63 @@ func (r *runner) wipTree(ctx context.Context, s runnerapi.Setup) (string, error)
 		return "", err
 	}
 	return r.gitWith(ctx, s, env, "write-tree")
+}
+
+// errNotSetUp is a request that needs the clone before Setup made it.
+var errNotSetUp = errors.New("the runner isn't set up: it has no clone yet")
+
+// restore puts the worktree back to a checkpoint (runnerapi.PathRestore): it
+// fetches the commit from req.Ref, moves the branch to its first parent, and
+// makes the files its own — changes uncommitted, new files untracked, as
+// restoreWIP does. Untracked files the commit doesn't have go, ignored ones
+// stay, as a local agent's rollback leaves them (gitrepo.RestoreWorktree).
+// The work in progress is pushed again after, so a runner taken away next
+// brings back the restored files rather than those rolled back.
+func (r *runner) restore(ctx context.Context, req runnerapi.Restore) (runnerapi.Push, error) {
+	r.mu.Lock()
+	s := r.setup
+	r.mu.Unlock()
+	if s == nil {
+		return runnerapi.Push{}, errNotSetUp
+	}
+	if !strings.HasPrefix(req.Ref, "refs/agentbox/") || req.Commit == "" {
+		return runnerapi.Push{}, fmt.Errorf("restore %q at %q: a ref under refs/agentbox/ and a commit, please", req.Commit, req.Ref)
+	}
+	err := func() error {
+		// Not in the middle of a push of the files being replaced.
+		r.pushMu.Lock()
+		defer r.pushMu.Unlock()
+		const local = "refs/agentbox/restoring"
+		if _, err := r.git(ctx, *s, "fetch", "-q", "--no-tags", "origin", "+"+req.Ref+":"+local); err != nil {
+			return err
+		}
+		defer func() { _, _ = r.git(context.WithoutCancel(ctx), *s, "update-ref", "-d", local) }()
+		got, err := r.git(ctx, *s, "rev-parse", local)
+		if err != nil {
+			return err
+		}
+		if got != req.Commit {
+			return fmt.Errorf("%s is at %s, not %s", req.Ref, short(got), short(req.Commit))
+		}
+		parent, err := r.git(ctx, *s, "rev-parse", req.Commit+"^1")
+		if err != nil {
+			return err
+		}
+		for _, args := range [][]string{
+			{"reset", "-q", "--hard", parent},
+			{"clean", "-q", "-f", "-d"},
+			{"read-tree", "-u", "--reset", req.Commit},
+			{"reset", "-q"},
+		} {
+			if _, err := r.git(ctx, *s, args...); err != nil {
+				return err
+			}
+		}
+		r.logf("put the worktree back to %s (on %s)", short(req.Commit), short(parent))
+		return nil
+	}()
+	if err != nil {
+		return runnerapi.Push{}, err
+	}
+	return r.pushWIP(ctx)
 }
