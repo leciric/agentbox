@@ -343,7 +343,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     if (method === 'POST' && route.endsWith('/chat/start')) return answer(session());
     if (method === 'GET' && route.endsWith('/chat/runners')) return answer({ tool: 'claude', runners: [{ tool: 'claude', name: 'Claude Code', ready: true, installed: true }] } satisfies T.LeadRunners);
     // Lists no fixture fills: none waiting, rather than the dev bridge's {}.
-    if (method === 'GET' && /\/(questions|events|pages|connectors|credentials|skills|checkpoints|notes)$/.test(route)) return answer([]);
+    if (method === 'GET' && /\/(questions|events|agent-events|pages|connectors|credentials|skills|checkpoints|notes)$/.test(route)) return answer([]);
     return inner(method, path, body);
   };
   // As the phone's bridge (web/bridge.ts): no render host, so a chat's page
