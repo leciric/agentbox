@@ -84,7 +84,7 @@ says otherwise. See `ci/entra.yaml`.
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker
 Compose: the runner pod runs `dockerd` itself, with `/var/lib/docker` on an
-`emptyDir` (`runner.docker.sizeLimit`, 30Gi by default).
+`emptyDir` (`runner.docker.sizeLimit`, no limit by default).
 
 **It makes the runner pods privileged**, and a privileged container can reach
 its node: its devices and kernel, every other pod on it, and the node's
@@ -95,22 +95,27 @@ level allows privileged pods. See `ci/runner-docker.yaml`.
 
 ## Disk
 
-Runner pods declare their node disk (`ephemeral-storage`), so the scheduler
-spreads them by disk and a runner over budget is evicted alone, instead of the
-node's DiskPressure evicting whichever pods use the most. Without a request the
-kubelet reports "request is 0" and picks victims the scheduler never counted.
+A runner must have all the disk its agent needs, so there is **no disk limit**.
+Runner pods only *request* `ephemeral-storage` (`runner.resources`, 5Gi by
+default): the scheduler keeps about 5Gi per runner and spreads them by disk,
+instead of packing them onto one node. It is a floor, not a cap; no pod is
+evicted for crossing a limit of its own. Under DiskPressure the kubelet evicts
+first whoever is furthest above their request.
 
 | | request | limit | emptyDir `sizeLimit` |
 |---|---|---|---|
-| default | 10Gi (`runner.resources`) | 30Gi | workspace 20Gi |
-| `runner.docker.enabled` | 25Gi (`runner.docker.resources`) | 60Gi | workspace 20Gi, docker 30Gi |
+| default | 5Gi (`runner.resources`) | none | none |
+| `runner.docker.enabled` | 5Gi (`runner.docker.resources` is empty) | none | none |
 
-The numbers assume a **96 GiB OS disk** (about 80 GiB allocatable after the
-system's share): 8 runners per node at 10Gi, 3 with Docker at 25Gi. A bigger
-disk fits more: allocatable / request is the runners per node. The limit counts
-every emptyDir, the writable layer and logs, so keep the `sizeLimit`s below it.
-With Docker on, `runner.docker.resources` replaces the same keys of
-`runner.resources`, because Helm can't add quantities.
+On a **96 GiB OS disk** (about 80 GiB allocatable after the system's share)
+that is 16 runners per node: allocatable / request. Raise the request if
+agents use more (Docker images, say), and with Docker on set
+`runner.docker.resources` to replace the same keys of `runner.resources`
+(Helm can't add quantities).
+
+Whoever wants a cap can set one in values: `runner.resources.limits`
+(`ephemeral-storage`), or `runner.workspace.sizeLimit` and
+`runner.docker.sizeLimit` for the emptyDirs.
 
 ## Autoscaler
 
