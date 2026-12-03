@@ -20,6 +20,11 @@ export type SettingEntry = {
   // modified is whether it's set to something other than its default, when
   // that can be told; the row is marked, and "@changed" finds it.
   modified?: boolean;
+  // fold names a disclosure inside the group that the setting sits under,
+  // closed until asked for: the rows most people never need (the accounts of
+  // tools a project doesn't use). Entries with the same fold that follow each
+  // other share one. A search still finds them, and opens the fold.
+  fold?: string;
   render: () => ReactNode;
 };
 
