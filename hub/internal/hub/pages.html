@@ -76,6 +76,19 @@
         <p>What's signed in to this hub. Revoking one signs it out for good; it can ask to connect again.</p>
         <ul class="list" id="devices"><li class="sub">Loading…</li></ul>
       </section>
+      {{if .Entra}}
+      <section>
+        <h2>Microsoft account</h2>
+        {{if .EntraLinked}}
+          <p>This account signs in with the Microsoft account <b>{{.EntraUser}}</b>. Unlinking it doesn't sign out the devices it signed in; revoke those below.</p>
+          <div class="row"><button class="danger" id="entra-unlink">Unlink Microsoft account</button></div>
+        {{else}}
+          <p>Link your Microsoft work account, and sign in to this hub with it from any browser, instead of approving each one from a device.</p>
+          <form method="post" action="/hub/auth/entra/link"><button class="primary">Link Microsoft account</button></form>
+        {{end}}
+        <p class="error" id="entra-error" hidden></p>
+      </section>
+      {{end}}
       {{if .Owner}}
       <section>
         <h2>Agent pool</h2>
@@ -109,7 +122,10 @@
       <section>
         <h2>Connect this browser</h2>
         <p>This browser isn't signed in. Connect it, then approve it from a device that is.</p>
-        <a class="button primary" href="/hub/connect?next=/hub/">Connect this browser</a>
+        <div class="row">
+          <a class="button primary" href="/hub/connect?next=/hub/">Connect this browser</a>
+          {{if .Entra}}<a class="button" data-entra href="/hub/auth/entra/login?next=/hub/">Sign in with Microsoft</a>{{end}}
+        </div>
       </section>
       {{template "passwords" .}}
     {{end}}
@@ -172,7 +188,18 @@
         </div>
         <p class="error" id="connect-error" hidden></p>
         <button id="connect-again" hidden>Try again</button>
+        {{if .Entra}}
+          <p style="margin-top: 16px">Or, if you linked your Microsoft account to this hub:</p>
+          <a class="button" data-entra href="/hub/auth/entra/login?next={{.Next}}">Sign in with Microsoft</a>
+        {{end}}
       {{end}}
+    </section>
+  {{end}}
+  {{if eq .Page "entra"}}
+    <section>
+      <h2>Sign in with Microsoft</h2>
+      <p class="error">{{.Error}}</p>
+      <a class="button primary" href="/hub/">Back to the hub</a>
     </section>
   {{end}}
 </main>
@@ -230,6 +257,14 @@
   function div(cls, ...children) { const el = document.createElement('div'); el.className = cls; el.append(...children); return el; }
 
   $('signout')?.addEventListener('click', async () => { await api('POST', '/v1/auth/logout').catch(() => {}); location.href = '/hub/'; });
+  {{if .Entra}}
+  // The device list names a browser signed in with Microsoft as it names one approved.
+  document.querySelectorAll('a[data-entra]').forEach((a) => { a.href += '&label=' + encodeURIComponent(browserLabel()); });
+  $('entra-unlink')?.addEventListener('click', async () => {
+    if (!confirm('Unlink your Microsoft account? It stops signing you in to this hub.')) return;
+    try { await api('POST', '/hub/auth/entra/unlink'); location.reload(); } catch (err) { show($('entra-error'), err.message); }
+  });
+  {{end}}
   $('code-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const code = $('code').value.trim();

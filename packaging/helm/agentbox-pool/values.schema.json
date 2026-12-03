@@ -11,6 +11,43 @@
     "hub": {
       "type": "object",
       "properties": {
+        "auth": {
+          "type": "object",
+          "properties": {
+            "entra": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "clientId": { "type": "string" },
+                "clientSecret": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "existingSecret": { "type": "string" },
+                    "key": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+              "then": {
+                "properties": {
+                  "tenantId": { "minLength": 1 },
+                  "clientId": { "minLength": 1 },
+                  "clientSecret": {
+                    "properties": { "existingSecret": { "minLength": 1 } },
+                    "required": ["existingSecret"]
+                  }
+                },
+                "required": ["tenantId", "clientId", "clientSecret"]
+              }
+            }
+          }
+        },
         "httpRoute": {
           "type": "object",
           "properties": {
