@@ -587,8 +587,15 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		return
 	}
 	closing := closingWords(end.LastMessage)
+	if onPool(a) {
+		// What it pushed from its pod is what it shows: its branch here
+		// stays where it started until it is fetched.
+		if err := s.manager(nil).FetchPoolBranch(ctx, a); err != nil {
+			s.logf("%s: fetching its branch from GitHub: %v", a.Ref(), err)
+		}
+	}
 	pr := s.prFor(ctx, a)
-	changes := changesOf(a, prBase(pr)...)
+	changes := s.changesNow(ctx, a, prBase(pr)...)
 	if v == verdictUnsure {
 		v = verdictEnded
 		if !shows(changes, pr) {

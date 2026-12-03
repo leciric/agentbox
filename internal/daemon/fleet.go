@@ -170,6 +170,30 @@ func changesOf(a state.Agent, onto ...string) api.AgentChanges {
 	return out
 }
 
+// branchChanges is a pool agent's changes, read from its branch in the
+// project's repository at root (agent.FetchPoolBranch brings it back from
+// GitHub): its worktree is in its pod, and gone with the pod once its
+// placement ends. What it hasn't pushed isn't here to count.
+func branchChanges(root string, a state.Agent, onto ...string) api.AgentChanges {
+	stat, err := agent.BranchDiff(root, a, onto, true)
+	if err != nil {
+		return api.AgentChanges{}
+	}
+	return statOf(stat)
+}
+
+// changesNow is changesOf for any agent, a pool agent's from its branch.
+func (s *Server) changesNow(ctx context.Context, a state.Agent, onto ...string) api.AgentChanges {
+	if !onPool(a) {
+		return changesOf(a, onto...)
+	}
+	p, err := s.store.Project(ctx, a.Project)
+	if err != nil {
+		return api.AgentChanges{}
+	}
+	return branchChanges(p.Root, a, onto...)
+}
+
 // polledChanges is changesOf for a list a tab polls. A worktree already being
 // measured, by a poll whose git hasn't returned yet, isn't measured again
 // alongside it but shown as last read: polls stacking up on a slow disk kept

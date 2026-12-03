@@ -110,6 +110,9 @@ type Server struct {
 	// probe is how the doctor asks whether a URL answers (doctor.go); nil is
 	// probeURL, a test's stub otherwise.
 	probe func(ctx context.Context, url string) error
+	// poolRemote is agent.Manager.PoolRemote: nil for GitHub, a test's
+	// stand-in repository otherwise.
+	poolRemote func(github.Repo) string
 	// doctorFixes is the job fixing each check the doctor was asked to,
 	// under mu.
 	doctorFixes map[string]string
@@ -1023,6 +1026,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		ShareRoom:        s.shareRoom,
 		ShareBusy:        s.shareBusy,
 		WorktreeTrashed:  s.worktreeTrashed,
+		PoolRemote:       s.poolRemote,
 	}
 }
 
