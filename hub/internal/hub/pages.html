@@ -65,7 +65,8 @@
   .graph svg.edges path.wait { stroke: color-mix(in srgb, var(--wait) 55%, var(--line)); }
   .person-group { display: grid; grid-template-columns: minmax(170px, 240px) 1fr; column-gap: 72px; align-items: center; padding: 8px 0; position: relative; }
   .person-group + .person-group { border-top: 1px dashed var(--line); }
-  .person { justify-self: start; display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 7px 14px 7px 10px; cursor: pointer; user-select: none; position: relative; z-index: 1; max-width: 100%; }
+  .person { justify-self: start; display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 7px 14px 7px 10px; cursor: pointer; user-select: none; position: relative; z-index: 1; max-width: 100%; text-align: left; font-weight: 400; }
+  .person:focus-visible, .pcard .summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
   .person:hover { border-color: var(--brand); }
   .person .caret { color: var(--sub); font-size: 11px; width: 10px; transition: transform .15s; }
   .person.collapsed .caret { transform: rotate(-90deg); }
@@ -75,7 +76,8 @@
   .person.revoked b { color: var(--sub); font-style: italic; }
   .leaves { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .leaves .sub.collapsed-note { padding: 6px 0; }
-  .pcard { background: var(--card); border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; cursor: pointer; position: relative; z-index: 1; }
+  .pcard { background: var(--card); border: 1px solid var(--line); border-radius: 11px; position: relative; z-index: 1; }
+  .pcard .summary { display: block; width: 100%; text-align: left; font-weight: 400; background: none; border: 0; border-radius: 11px; padding: 9px 12px; color: inherit; cursor: pointer; }
   .pcard:hover { border-color: var(--sub); }
   .pcard.queued { border-style: dashed; }
   .pcard.bad { border-color: var(--bad); }
@@ -86,7 +88,7 @@
   .pcard .state { font-size: 11px; color: var(--sub); }
   .pcard .line { color: var(--sub); font-size: 12px; margin: 2px 0 0 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pcard.bad .line { color: var(--bad); white-space: normal; overflow-wrap: anywhere; }
-  .pcard .details { margin: 10px 0 2px 17px; padding-top: 10px; border-top: 1px solid var(--line); cursor: default; }
+  .pcard .details { margin: 0 12px 10px 29px; padding-top: 10px; border-top: 1px solid var(--line); }
   .pcard .details dl { margin-bottom: 10px; font-size: 13px; }
   .dot.start { background: var(--brand); }
   .pcard .dot.queued { background: var(--sub); }
@@ -448,25 +450,29 @@
     const shown = graph.list.filter((p) => graph.ended || !endedStatuses.includes(p.status));
     const people = new Map();
     for (const p of shown) {
-      const key = p.token || '';
-      if (!people.has(key)) people.set(key, []);
-      people.get(key).push(p);
+      const key = p.tokenId || p.token || '';
+      if (!people.has(key)) people.set(key, { label: p.token, ps: [] });
+      people.get(key).ps.push(p);
     }
     if (!people.size) {
       groups.replaceChildren(div('sub', graph.list.length ? 'Nothing running or queued. “Show ended” shows what ended.' : 'Nothing placed yet. A user connects AgentBox to the pool with a pool token, and places agents on it.'));
       drawEdges();
       return;
     }
-    groups.replaceChildren(...[...people.entries()].map(([token, ps]) => {
+    // A poll re-renders everything: keep the keyboard's place.
+    const focused = document.activeElement?.closest?.('#groups [data-focus]')?.dataset.focus;
+    groups.replaceChildren(...[...people.entries()].map(([key, { label, ps }]) => {
       const running = ps.filter((p) => p.status === 'connected').length;
-      const collapsed = graph.collapsed.has(token);
+      const collapsed = graph.collapsed.has(key);
       const name = document.createElement('b');
-      name.textContent = token || 'revoked token';
-      const pill = div('person' + (collapsed ? ' collapsed' : '') + (token ? '' : ' revoked'),
-        span('caret', '▾'),
-        div('who', name, span('sub', `${ps.length} agent${ps.length === 1 ? '' : 's'} · ${running} running`)));
-      pill.dataset.token = token;
-      pill.onclick = () => { collapsed ? graph.collapsed.delete(token) : graph.collapsed.add(token); renderGraph(); };
+      name.textContent = label || 'revoked token';
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'person' + (collapsed ? ' collapsed' : '') + (label ? '' : ' revoked');
+      pill.setAttribute('aria-expanded', String(!collapsed));
+      pill.dataset.focus = 'person:' + key;
+      pill.append(span('caret', '▾'), div('who', name, span('sub', `${ps.length} agent${ps.length === 1 ? '' : 's'} · ${running} running`)));
+      pill.onclick = () => { collapsed ? graph.collapsed.delete(key) : graph.collapsed.add(key); renderGraph(); };
       const leaves = div('leaves');
       if (collapsed) {
         leaves.append(div('sub collapsed-note', 'Folded: click to show its agents.'));
@@ -475,21 +481,23 @@
       }
       return div('person-group', pill, leaves);
     }));
+    if (focused) [...groups.querySelectorAll('[data-focus]')].find((el) => el.dataset.focus === focused)?.focus();
     drawEdges();
   }
   function placementCard(p) {
     const [cls, word, line] = cardState(p);
-    const card = div('pcard ' + cls + (graph.open === p.id ? ' selected' : ''),
-      div('top', span('dot ' + cls, ''), span('name', p.label || p.id), span('state', word)),
-      div('line', line));
+    const open = graph.open === p.id;
+    const summary = document.createElement('button');
+    summary.type = 'button';
+    summary.className = 'summary';
+    summary.title = line;
+    summary.setAttribute('aria-expanded', String(open));
+    summary.dataset.focus = 'card:' + p.id;
+    summary.append(div('top', span('dot ' + cls, ''), span('name', p.label || p.id), span('state', word)), div('line', line));
+    summary.onclick = () => { graph.open = open ? null : p.id; renderGraph(); };
+    const card = div('pcard ' + cls + (open ? ' selected' : ''), summary);
     card.dataset.id = p.id; card.dataset.dot = cls;
-    card.title = line;
-    card.onclick = (e) => {
-      if (e.target.closest('.details')) return;
-      graph.open = graph.open === p.id ? null : p.id;
-      renderGraph();
-    };
-    if (graph.open === p.id) {
+    if (open) {
       const rows = [['Status', p.status + (p.waiting ? ', waiting for a machine' : '')], ['ID', p.id], ['Repository', p.repo], ['Branch', p.branch],
         ['Created', stamp(p.createdAt)], ['Claimed', stamp(p.claimedAt)], ['Connected', stamp(p.connectedAt)]];
       if (p.endedAt) rows.push(['Ended', stamp(p.endedAt)]);
@@ -498,6 +506,8 @@
       const dl = document.createElement('dl');
       dl.append(...rows.flatMap(([k, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = k; dd.textContent = v || '—'; return [dt, dd]; }));
       const details = div('details', dl);
+      details.id = 'details-' + p.id;
+      summary.setAttribute('aria-controls', details.id);
       if (['queued', 'claimed', 'connected'].includes(p.status)) {
         const end = document.createElement('button');
         end.className = 'danger'; end.textContent = p.status === 'queued' ? 'Cancel' : 'Release';
@@ -532,11 +542,20 @@
     }
     svg.replaceChildren(...paths);
   }
+  // Polls and an End's reload can overlap: only the latest request's answer
+  // is drawn, so a slow, older one never puts back what was just ended.
+  let graphRequest = 0;
   async function loadGraph() {
+    const mine = ++graphRequest;
     try {
-      graph.list = await api('GET', '/v1/pool/queue');
+      const list = await api('GET', '/v1/pool/queue');
+      if (mine !== graphRequest) return;
+      graph.list = list;
       $('graph-error').hidden = true;
-    } catch (err) { show($('graph-error'), err.message); }
+    } catch (err) {
+      if (mine !== graphRequest) return;
+      show($('graph-error'), err.message);
+    }
     renderGraph();
   }
   $('show-ended')?.addEventListener('change', (e) => { graph.ended = e.target.checked; renderGraph(); });

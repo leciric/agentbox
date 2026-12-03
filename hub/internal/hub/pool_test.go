@@ -517,7 +517,8 @@ func TestPoolAdmin(t *testing.T) {
 		queue := decode[[]hubapi.PoolQueueEntry](t, h.do("GET", hubapi.PathPoolQueue, owner, nil), 200)
 		if len(queue) != 2 || queue[0].ID != p.ID || queue[0].Token != "cy" || queue[0].Status != hubapi.PoolClaimed || queue[0].Runner != "pod-7" ||
 			queue[0].RunnerVersion != "1.2.3" || queue[0].RunnerArch != "arm64" || queue[0].Repo != "https://github.com/o/r.git" || queue[0].Branch != "agentbox/x" ||
-			queue[1].ID != mine.ID || queue[1].Token != "ana" || queue[1].QueuePosition != 1 {
+			queue[1].ID != mine.ID || queue[1].Token != "ana" || queue[1].QueuePosition != 1 ||
+			queue[0].TokenID != made.ID || queue[1].TokenID == "" || queue[1].TokenID == made.ID {
 			t.Fatalf("queue = %+v", queue)
 		}
 		// The admin ends any placement.

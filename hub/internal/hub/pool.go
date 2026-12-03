@@ -630,7 +630,7 @@ func (s *Server) deletePoolToken(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) queueEntry(ctx context.Context, q QueuedPlacement) (hubapi.PoolQueueEntry, error) {
 	view, err := s.placementView(ctx, q.Placement)
 	return hubapi.PoolQueueEntry{
-		PoolPlacement: view, Token: q.TokenLabel, Repo: q.Repo, Branch: q.Branch,
+		PoolPlacement: view, TokenID: q.TokenID, Token: q.TokenLabel, Repo: q.Repo, Branch: q.Branch,
 		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch,
 	}, err
 }
