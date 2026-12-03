@@ -47,3 +47,35 @@ func TestPlacementIsStored(t *testing.T) {
 		t.Errorf("agent = %q, %q, %v", got.Placement, got.PoolPlacement, err)
 	}
 }
+
+// Choosing a pool as a project's placement lets the project onto it; moving
+// off it leaves that access, since the project's agents there must still
+// start again.
+func TestSetProjectPlacementGrantsThePool(t *testing.T) {
+	ctx := context.Background()
+	st := openRemoveTest(t)
+	if err := st.AddProject(ctx, Project{Name: "pawly", Root: "/src/pawly", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.PoolAllows(ctx, "gke", "pawly"); ok {
+		t.Fatal("a pool allowed a project before it was chosen")
+	}
+	if err := st.SetProjectPlacement(ctx, "pawly", "pool:gke"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.PoolAllows(ctx, "gke", "pawly"); !ok || err != nil {
+		t.Errorf("choosing pool:gke didn't allow it: %v, %v", ok, err)
+	}
+	if err := st.SetProjectPlacement(ctx, "pawly", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := st.PoolAllows(ctx, "gke", "pawly"); !ok {
+		t.Error("moving the project off the pool took its access away")
+	}
+	if err := st.SetProjectPlacement(ctx, "nope", "pool:aks"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("SetProjectPlacement(unknown) = %v", err)
+	}
+	if ok, _ := st.PoolAllows(ctx, "aks", "nope"); ok {
+		t.Error("an unknown project's placement was granted")
+	}
+}

@@ -332,6 +332,9 @@
 //                           for a machine in the cluster, agent-112 running.
 //                           With ?newagent=1, ?settings=agents or
 //                           project:agentbox, or ?app=agent-110
+//   &poolprojects=40        with ?pool=1, that many more projects on the pool
+//                           team, the last few with access but placed on this
+//                           machine, for its card's list of who uses it
 //   &free=progress|done|partial|error
 //                           Free resources' dialog part-way through stopping
 //                           the agents, with what it freed, with one agent
@@ -741,11 +744,19 @@ if (pool) {
   for (const p of fixtures.projects) {
     if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
   }
+  const more = Number(params.get('poolprojects') ?? 0);
+  const base = fixtures.projects.find((p) => p.name === PROJECT)!;
+  const words = ['billing', 'checkout', 'search', 'auth', 'notifications', 'ledger', 'catalog', 'gateway', 'reports', 'inventory'];
+  for (let i = 0; i < more; i++) {
+    const name = `${words[i % words.length]}-${String(Math.floor(i / words.length) + 1).padStart(2, '0')}`;
+    fixtures.projects.push({ ...base, name, displayName: name, root: `/home/user/src/${name}`, githubRepo: `acme/${name}`, placement: i >= more - 3 ? '' : 'pool:team' });
+  }
+  if (more > 0) poolFixtures[0].projects = fixtures.projects.map((p) => p.name);
   const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
-    // Choosing a pool's projects (PoolSettings' PoolProjects).
+    // agentbox pool projects add|remove, which the app no longer sends.
     const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
     const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));
     if (served && target && (method === 'PUT' || method === 'DELETE')) {

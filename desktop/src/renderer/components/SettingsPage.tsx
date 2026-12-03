@@ -43,9 +43,13 @@ export function rememberSection(id: string): void {
 }
 
 // openSettingsSection takes the app to a section of Settings from anywhere in
-// it; App listens for the event.
+// it, and to one of its settings when entry names it (a SettingEntry's id);
+// App listens for the event, and the Settings it mounts brings the setting
+// into view.
 export const openSettingsEvent = 'agentbox:open-settings';
-export function openSettingsSection(id: string): void {
+let linkedEntry: { section: string; entry: string } | undefined;
+export function openSettingsSection(id: string, entry?: string): void {
+  linkedEntry = entry ? { section: id, entry } : undefined;
   window.dispatchEvent(new CustomEvent(openSettingsEvent, { detail: id }));
 }
 
@@ -73,7 +77,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
   const [advancedOpen, setAdvancedOpen] = useState(() => open.id !== essentialsId);
   // A setting to bring into view once its section is open: the first a
   // search found, when Enter opens it.
-  const [reveal, setReveal] = useState<string>();
+  const [reveal, setReveal] = useState<string | undefined>(() => (linkedEntry?.section === open.id ? linkedEntry.entry : undefined));
   const select = (id: string, entry?: string) => {
     localStorage.setItem(sectionKey, id);
     setStored(id);
@@ -94,6 +98,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
     const row = main.current?.querySelector<HTMLElement>(`[data-setting-id="${CSS.escape(reveal)}"]`);
     row?.scrollIntoView({ block: 'center' });
     row?.setAttribute('data-revealed', '');
+    if (row) linkedEntry = undefined;
     const done = setTimeout(() => row?.removeAttribute('data-revealed'), 1600);
     return () => clearTimeout(done);
   }, [reveal, open.id]);
