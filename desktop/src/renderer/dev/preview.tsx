@@ -150,7 +150,7 @@
 //   ?share=many             with ?settings=phone: Share with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
 //                           theirs (dev/share.ts); a pairing link is taken
-//                           eight seconds after it is made
+//                           eight seconds after it is made; =none with nothing paired
 //   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub;
@@ -1704,7 +1704,7 @@ function settingsBridge(): void {
   // The lists Skills, Connectors, Memory and a project's accounts and
   // credentials read, empty.
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
-  const share = params.get('share') === 'many' ? shareFixture(inner) : null;
+  const share = params.get('share') === 'many' || params.get('share') === 'none' ? shareFixture(inner, queryClient, params.get('share') === 'none') : null;
   bridge.request = async (method, path, body) => {
     const shared = share && (await share(method, path, body));
     if (shared) return shared;
