@@ -88,7 +88,7 @@ export interface RunsOn {
   pool?: string;
   // queued (with its place in line), waiting (for a machine in the cluster),
   // running (a runner pod took it), or stopped (no pod).
-  state: 'queued' | 'waiting' | 'running' | 'stopped' | 'local';
+  state: 'queued' | 'waiting' | 'starting' | 'running' | 'stopped' | 'other' | 'local';
   // The state in words.
   label: string;
   pod?: string;
@@ -101,11 +101,24 @@ export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRun
   const q = agent.poolQueue;
   if (q) return { kind: 'pool', pool, state: q.waiting ? 'waiting' : 'queued', label: poolQueueLabel(agent)! };
   const r = agent.poolRunner;
-  if (r && agent.state !== 'stopped') {
-    return { kind: 'pool', pool, state: 'running', label: t(agent.state === 'running' ? 'agent.runsOn.running' : 'agent.runsOn.starting'), pod: r.pod, node: r.node || undefined };
+  const at = (state: RunsOn['state'], label: string, withPod = true): RunsOn => ({ kind: 'pool', pool, state, label, ...(withPod && r ? { pod: r.pod, node: r.node || undefined } : {}) });
+  switch (agent.state) {
+    case 'running':
+      // A daemon that just started knows the pod once it asks the hub.
+      return at('running', t(r ? 'agent.runsOn.running' : 'agent.runsOn.runningNoRunner'));
+    case 'initializing':
+    case 'queued':
+    case 'starting':
+      return r ? at('starting', t('agent.runsOn.starting')) : at('queued', t('agent.runsOn.placing'));
+    case 'stopped':
+    case 'missing':
+      return at('stopped', t('agent.runsOn.stopped'), false);
+    case 'paused':
+      return at('other', t('agent.runsOn.paused'));
+    case 'incomplete':
+      return at('other', t('agent.runsOn.incomplete'), false);
   }
-  if (agent.state === 'stopped' || agent.state === 'missing') return { kind: 'pool', pool, state: 'stopped', label: t('agent.runsOn.stopped') };
-  return { kind: 'pool', pool, state: 'queued', label: t('agent.runsOn.placing') };
+  return at('other', t('agent.runsOn.unknown', { state: agent.state }));
 }
 
 // poolsOnHub is the pools connected through hub, by name: a hub signed in to

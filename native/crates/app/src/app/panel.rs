@@ -3618,7 +3618,8 @@ fn render_runs_on(a: &FleetAgent) -> AnyElement {
     );
     let dot = match w.state {
         "running" => Some(theme::emerald(400)),
-        "queued" | "waiting" => Some(theme::amber(400)),
+        "queued" | "waiting" | "starting" => Some(theme::amber(400)),
+        "other" => Some(theme::rose(400)),
         "stopped" => Some(theme::faint()),
         _ => None,
     };

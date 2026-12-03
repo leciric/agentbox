@@ -146,7 +146,7 @@ pub fn pool_queue_label(a: &impl AgentLike) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunsOn {
     pub pool: Option<String>,
-    /// local, queued, waiting, running or stopped.
+    /// local, queued, waiting, starting, running, stopped or other.
     pub state: &'static str,
     pub label: String,
     pub pod: Option<String>,
@@ -159,6 +159,7 @@ pub fn runs_on(
     queue: Option<&PoolQueue>,
     runner: Option<&PoolRunner>,
 ) -> RunsOn {
+    let state_name = state;
     let Some(pool) = placement.strip_prefix("pool:").filter(|p| !p.is_empty()) else {
         return RunsOn {
             pool: None,
@@ -188,21 +189,31 @@ pub fn runs_on(
             )
         };
     }
-    match runner {
-        Some(r) if state != "stopped" => RunsOn {
-            pod: Some(r.pod.clone()),
-            node: Some(r.node.clone()).filter(|n| !n.is_empty()),
-            ..on(
-                "running",
-                t(if state == "running" {
-                    "agent.runsOn.running"
-                } else {
-                    "agent.runsOn.starting"
-                }),
-            )
-        },
-        _ if state == "stopped" || state == "missing" => on("stopped", t("agent.runsOn.stopped")),
-        _ => on("queued", t("agent.runsOn.placing")),
+    let at = |state: &'static str, key: &str, with_pod: bool| {
+        let label = if key == "agent.runsOn.unknown" {
+            tv(key, &[("state", state_name.into())])
+        } else {
+            t(key)
+        };
+        let r = runner.filter(|_| with_pod);
+        RunsOn {
+            pod: r.map(|r| r.pod.clone()),
+            node: r.map(|r| r.node.clone()).filter(|n| !n.is_empty()),
+            ..on(state, label)
+        }
+    };
+    match state {
+        // A daemon that just started knows the pod once it asks the hub.
+        "running" if runner.is_some() => at("running", "agent.runsOn.running", true),
+        "running" => at("running", "agent.runsOn.runningNoRunner", true),
+        "initializing" | "queued" | "starting" if runner.is_some() => {
+            at("starting", "agent.runsOn.starting", true)
+        }
+        "initializing" | "queued" | "starting" => at("queued", "agent.runsOn.placing", true),
+        "stopped" | "missing" => at("stopped", "agent.runsOn.stopped", false),
+        "paused" => at("other", "agent.runsOn.paused", true),
+        "incomplete" => at("other", "agent.runsOn.incomplete", false),
+        _ => at("other", "agent.runsOn.unknown", true),
     }
 }
 
@@ -570,6 +581,21 @@ mod tests {
             runs_on("pool:team", "stopped", None, Some(&r)).state,
             "stopped"
         );
+        // "Asking the pool" only while it's being made with no runner.
+        let label =
+            |state: &str, r: Option<&PoolRunner>| runs_on("pool:team", state, None, r).label;
+        assert_eq!(label("initializing", None), t("agent.runsOn.placing"));
+        assert_eq!(
+            runs_on("pool:team", "initializing", None, Some(&r)).state,
+            "starting"
+        );
+        assert_eq!(label("running", None), t("agent.runsOn.runningNoRunner"));
+        assert_eq!(label("paused", Some(&r)), t("agent.runsOn.paused"));
+        assert_eq!(
+            runs_on("pool:team", "incomplete", None, None).state,
+            "other"
+        );
+        assert_eq!(runs_on("pool:team", "stopped", None, Some(&r)).pod, None);
     }
 
     #[test]

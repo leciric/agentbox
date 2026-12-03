@@ -93,3 +93,14 @@ test('only a project with a pool marks its agents as local or pool', () => {
   assert.equal(projectUsesPools('solo', [], [], [{ project: 'solo', placement: 'pool:team' }]), true);
   assert.equal(projectUsesPools('solo', [{ name: 'solo' } as T.Project], pools, [{ project: 'solo', placement: '' }]), false);
 });
+
+test('a pool agent in any state gets an accurate label, never "asking" unless it is being made', () => {
+  const r = { pod: 'p', node: 'n' };
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing' }).label, 'Asking the pool for a machine');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'initializing', poolRunner: r }).state, 'starting');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'running' }).label, 'Running: its runner pod isn’t known yet');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'paused', poolRunner: r }).label, 'Paused: a pool’s machine can’t pause, so check it');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'incomplete' }).state, 'other');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'weird' }).label, 'Its pod’s state isn’t known (weird)');
+  assert.equal(runsOn({ placement: 'pool:team', state: 'stopped', poolRunner: r }).pod, undefined);
+});

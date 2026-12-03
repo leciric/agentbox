@@ -13,7 +13,7 @@ export function RunsOn({ agent }: { agent: T.Agent }) {
   const t = useT();
   const where = runsOn(agent);
   const Icon = where.kind === 'pool' ? Cloud : Laptop;
-  const dot = { running: 'bg-emerald-400', queued: 'bg-amber-400 animate-pulse', waiting: 'bg-amber-400 animate-pulse', stopped: 'bg-faint', local: '' }[where.state];
+  const dot = { running: 'bg-emerald-400', queued: 'bg-amber-400 animate-pulse', waiting: 'bg-amber-400 animate-pulse', starting: 'bg-amber-400 animate-pulse', stopped: 'bg-faint', other: 'bg-rose-400', local: '' }[where.state];
   return (
     <div className="flex min-w-0 shrink-0 flex-col gap-0.5 border-b border-line-faint px-3 py-1.5 text-caption" aria-label={t('agent.runsOn.title')} data-panel-runs-on={where.kind} data-runs-on-state={where.state}>
       <div className="flex min-w-0 items-center gap-1.5">
