@@ -104,7 +104,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				return err
 			}
 			if s.Entra != nil && publicURL == "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
 			}
 			if s.Cloudflare != nil || s.Tailscale != nil {
 				go s.CleanTunnelsEvery(ctx, time.Hour)

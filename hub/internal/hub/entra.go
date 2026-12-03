@@ -289,10 +289,10 @@ func (e *Entra) exchange(ctx context.Context, code, verifier, redirectURI string
 		Description string `json:"error_description"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out); err != nil {
-		return "", fmt.Errorf("Microsoft's answer (%s): %w", res.Status, err)
+		return "", fmt.Errorf("reading the token endpoint's answer (%s): %w", res.Status, err)
 	}
 	if res.StatusCode != http.StatusOK || out.IDToken == "" {
-		return "", fmt.Errorf("Microsoft refused the sign-in: %s", cmpOr(firstLine(out.Description), cmpOr(out.Error, res.Status)))
+		return "", fmt.Errorf("the token endpoint refused the sign-in: %s", cmpOr(firstLine(out.Description), cmpOr(out.Error, res.Status)))
 	}
 	return out.IDToken, nil
 }
