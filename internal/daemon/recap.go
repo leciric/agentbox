@@ -267,7 +267,7 @@ func (s *Server) recapAgents(ctx context.Context, start, end time.Time, agents m
 		for _, p := range past {
 			a := agents[p.Ref()]
 			g.Go(func() error {
-				a.changes = s.pastChangesOf(root, p, tips)
+				a.changes = s.pastChangesOf(ctx, root, p, tips)
 				return nil
 			})
 		}

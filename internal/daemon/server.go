@@ -356,9 +356,9 @@ type Server struct {
 	// archivedPRChecked is when each past agent's open pull request was last
 	// read from GitHub, by ref (archive.go).
 	archivedPRChecked map[string]time.Time
-	// pastChanges is what past agents' kept branches changed, by where they
-	// were measured (work.go).
-	pastChanges map[pastChangesKey]*api.AgentChanges
+	// pastMeasured is how many times a past agent's changes were measured
+	// with git (work.go), for tests.
+	pastMeasured int
 	// branchTips is each repository's branches as last read, for the Work
 	// page (work.go's tipsOf).
 	branchTips   map[string]tipsRead
