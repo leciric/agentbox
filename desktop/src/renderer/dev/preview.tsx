@@ -286,10 +286,12 @@ import { PageArrivals } from '../components/pages/PageArrivals';
 import { PagePreviewHost } from '../components/pages/PagePreview';
 import { ScopedMediaPages } from '../components/pages/MediaPages';
 import { MediaBench } from './mediaBench';
+import type { MediaScope } from '../lib/mediaPages';
+import { shownKinds } from '../components/AllMediaView';
 
 // MaybeBench puts a ?media= view behind MediaBench's Open button with &bench=1.
-function MaybeBench({ children }: { children: ReactNode }) {
-  return params.get('bench') ? <MediaBench>{children}</MediaBench> : <>{children}</>;
+function MaybeBench({ scope, children }: { scope: MediaScope; children: ReactNode }) {
+  return params.get('bench') ? <MediaBench scope={scope}>{children}</MediaBench> : <>{children}</>;
 }
 
 import { mockMedia, NotificationsPreview, seedNotifications } from './notifications';
@@ -850,7 +852,7 @@ function Preview() {
   if (media === 'project') {
     return (
       <div style={{ padding: 24, font: '13px var(--font-sans)' }}>
-        <MaybeBench>
+        <MaybeBench scope={{ project: PROJECT }}>
         <ScopedMediaPages project={PROJECT} variant="page">
           <ProjectMediaPanel project={PROJECT} />
         </ScopedMediaPages>
@@ -862,7 +864,7 @@ function Preview() {
   if (media === 'all') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <MaybeBench>
+        <MaybeBench scope={{ kinds: shownKinds }}>
         <AllMediaView onSelect={() => {}} />
         </MaybeBench>
       </div>
@@ -872,7 +874,7 @@ function Preview() {
   if (media === 'agent') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <MaybeBench>
+        <MaybeBench scope={{ project: PROJECT, agent: 'agent-99' }}>
         <ScopedMediaPages project={PROJECT} agent={`${PROJECT}/agent-12`} variant="fill">
           <MediaTab agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} />
         </ScopedMediaPages>

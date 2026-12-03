@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'project,agent,all', settle: 2_000 };
+const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'project,agent,all', settle: 2_000, hover: 150 };
 for (let i = 2; i < process.argv.length; i++) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in args)) throw new Error(`Unknown argument: ${process.argv[i]}`);
@@ -102,21 +102,36 @@ const { chromium } = await import('playwright');
 // or the system's Chromium without it.
 const browser = await chromium.launch().catch(() => chromium.launch({ executablePath: '/usr/bin/chromium' }));
 const rows = [];
+// Three opens of each view: cold, a fresh page clicked with no hover first;
+// hovered, a fresh page whose Open the pointer rests on for --hover ms before
+// the click, as a person's does (the app reads ahead on hover); and warm, the
+// hovered page's view closed and opened again. Clicks are dispatched on the
+// element, so the cold one has no pointer coming first.
+const open = (page) => page.$eval('[data-bench-open]', (el) => el.click());
+const measure = (page) => page.evaluate((settle) => window.mediaBench.measure(settle), args.settle);
 for (const view of args.views.split(',')) {
-  const runs = { cold: [], warm: [] };
+  const runs = { cold: [], hovered: [], warm: [] };
   for (let r = 0; r < args.runs; r++) {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const page = await context.newPage();
-    await page.goto(`${args.url}/dev/preview.html?media=${view}&scale=${args.scale}&files=${encodeURIComponent(files.url)}&bench=1`, { waitUntil: 'networkidle' });
-    for (const when of ['cold', 'warm']) {
-      await page.click('[data-bench-open]');
-      runs[when].push(await page.evaluate((settle) => window.mediaBench.measure(settle), args.settle));
-      await page.click('[data-bench-close]');
-      await page.waitForTimeout(200);
+    for (const hover of [false, true]) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      await page.goto(`${args.url}/dev/preview.html?media=${view}&scale=${args.scale}&files=${encodeURIComponent(files.url)}&bench=1`, { waitUntil: 'networkidle' });
+      if (hover) {
+        await page.hover('[data-bench-open]');
+        await page.waitForTimeout(args.hover);
+      }
+      await open(page);
+      runs[hover ? 'hovered' : 'cold'].push(await measure(page));
+      if (hover) {
+        await page.$eval('[data-bench-close]', (el) => el.click());
+        await page.waitForTimeout(200);
+        await open(page);
+        runs.warm.push(await measure(page));
+      }
+      await context.close();
     }
-    await context.close();
   }
-  for (const when of ['cold', 'warm']) {
+  for (const when of ['cold', 'hovered', 'warm']) {
     const of = (key) => median(runs[when].map((run) => run[key]));
     rows.push({ view, when, content: of('content'), thumb: of('thumb'), thumbs: of('thumbs'), painted: `${of('painted')}/${of('inView')}` });
   }
@@ -125,5 +140,5 @@ await browser.close();
 files.server.close();
 built?.server.close();
 console.log(`${args.scale} items, ${args.size}, median of ${args.runs}, ms from the click`);
-console.log('view     open  first card  first thumb  screenful of thumbs  painted');
-for (const r of rows) console.log(`${r.view.padEnd(8)} ${r.when.padEnd(5)} ${r.content.toFixed(0).padStart(10)} ${r.thumb.toFixed(0).padStart(12)} ${r.thumbs.toFixed(0).padStart(20)}  ${r.painted}`);
+console.log('view     open     first card  first thumb  screenful of thumbs  painted');
+for (const r of rows) console.log(`${r.view.padEnd(8)} ${r.when.padEnd(8)} ${r.content.toFixed(0).padStart(10)} ${r.thumb.toFixed(0).padStart(12)} ${r.thumbs.toFixed(0).padStart(20)}  ${r.painted}`);

@@ -690,7 +690,7 @@ function devMedia(path: string): unknown {
     const sorted = [...pool.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
     devSorted = { media: devState.media, allMedia: devState.allMedia, all: sorted };
   }
-  const all = devSorted.all;
+  const all = devSorted!.all;
   const keep = (m: T.MediaItem, s: MediaScope) => inScope(s, m) && (!q.has('unseen') || m.unseen === true);
   if (url.pathname.endsWith('/counts')) {
     const base = { kinds: scope.kinds };

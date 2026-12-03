@@ -18,6 +18,7 @@ import { leadAgentFrom, ProjectChatPanel } from './ProjectChatPanel';
 import { PastAgents } from './PastAgents';
 import { ProjectBasePanel } from './ProjectBasePanel';
 import { ProjectMediaPanel } from './ProjectMediaPanel';
+import { usePrefetchMedia } from '../lib/mediaPages';
 import { ScopedMediaPages } from './pages/MediaPages';
 import { ProjectMemoryPanel } from './ProjectMemoryPanel';
 import { ProjectSettings } from './ProjectSettings';
@@ -124,6 +125,7 @@ const projectSettingsSections = (t: Translate): SettingsSection<ProjectSection>[
 
 export function ProjectView({ name, tab: opensAt, onSelect, onNewAgent }: { name: string; tab?: ProjectPlaceName; onSelect: (view: View) => void; onNewAgent: () => void }) {
   const t = useT();
+  const prefetchMedia = usePrefetchMedia({ project: name });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   // v2 has no tabs: Media and Past agents are pages the sidebar's foot opens, and Pull
@@ -239,7 +241,7 @@ export function ProjectView({ name, tab: opensAt, onSelect, onNewAgent }: { name
                 <GitPullRequest />
                 {t('project.view.tab.pulls')}
               </TabsTrigger>
-              <TabsTrigger value="media">
+              <TabsTrigger value="media" {...prefetchMedia}>
                 <Image />
                 {t('project.view.tab.media')}
               </TabsTrigger>

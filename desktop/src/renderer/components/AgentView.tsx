@@ -33,7 +33,7 @@ import type { View } from '../App';
 import { lifecycleActions, usesChat, type LifecycleAction } from '../lib/agentActions';
 import { awaiting, chatLabel, prState, statusTip, type StatusTone } from '../lib/agentStatus';
 import { api, type AgentAction } from '../lib/api';
-import { useMediaCounts } from '../lib/mediaPages';
+import { useMediaCounts, usePrefetchMedia } from '../lib/mediaPages';
 import { useChatOpenAt } from '../lib/reveal';
 import { useAgentReview } from './v2/ReviewV2';
 import { useT, type MessageKey } from '../lib/i18n';
@@ -105,6 +105,7 @@ export function AgentView({
   const [refProject, refName] = agentRef.split('/');
   // The tab's count, without reading the items.
   const mediaCounts = useMediaCounts({ project: refProject, agent: refName });
+  const prefetchMedia = usePrefetchMedia({ project: refProject, agent: refName });
   const openAt = useChatOpenAt(refProject, refName);
   const agent = agents.data?.find((a) => a.ref === agentRef);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -337,7 +338,7 @@ export function AgentView({
                 {android.data?.booted && <span className="size-1.5 rounded-full bg-emerald-400" aria-label={t('agent.view.running')} />}
               </TabsTrigger>
             )}
-            <TabsTrigger value="media">
+            <TabsTrigger value="media" {...prefetchMedia}>
               <Images />
               {t('agent.tab.media')}
               {mediaCount > 0 && <span className="rounded-full bg-brand-500/20 px-1.5 text-[10px] tabular-nums text-brand-200">{mediaCount}</span>}

@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
+import { usePrefetchMedia, type MediaScope } from '../lib/mediaPages';
 
 // MediaBench times a Media view from the click that opens it to what it
 // paints first, for ?media=project|agent|all&bench=1 (scripts/media-bench.mjs
 // drives it). Open mounts the view, Close unmounts it and keeps the query
-// cache, so the second open is the app's reopen. What's painted comes from the
+// cache, so the second open is the app's reopen. Like the app's tabs, Open
+// reads the view's first page when the pointer comes to it. What's painted comes from the
 // browser's Element Timing: the cards' names are `elementtiming="media-card"`
 // and their thumbnails `"media-thumb"` (components/MediaTab.tsx).
 
@@ -55,13 +57,17 @@ window.mediaBench = {
   },
 };
 
-export function MediaBench({ children }: { children: ReactNode }) {
+// scope is the view's, which the Open button reads ahead as the app's tabs
+// do when the pointer comes to them (usePrefetchMedia).
+export function MediaBench({ scope, children }: { scope: MediaScope; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const prefetch = usePrefetchMedia(scope);
   return (
     <div>
       <div style={{ display: 'flex', gap: 8, padding: 8 }}>
         <button
           data-bench-open
+          {...prefetch}
           onClick={() => {
             entries = [];
             clickedAt = performance.now();

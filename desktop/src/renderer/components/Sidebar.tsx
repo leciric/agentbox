@@ -7,7 +7,7 @@ import type * as T from '../../shared/api';
 import * as A from '../../shared/api';
 import type { View } from '../App';
 import { api } from '../lib/api';
-import { useMediaCounts } from '../lib/mediaPages';
+import { useMediaCounts, usePrefetchMedia } from '../lib/mediaPages';
 import { shownKinds } from './AllMediaView';
 import { t as tNow, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
@@ -759,8 +759,10 @@ function HomeChatItem({ active, onClick }: { active: boolean; onClick: () => voi
 function MediaNavItem({ active, onClick }: { active: boolean; onClick: () => void }) {
   const t = useT();
   const unseen = useMediaCounts({ kinds: shownKinds }).data?.unseen ?? 0;
+  // The view's first page, read as the pointer comes, so it opens on it.
+  const prefetch = usePrefetchMedia({ kinds: shownKinds });
   return (
-    <NavItem icon={Images} active={active} onClick={onClick}>
+    <NavItem icon={Images} active={active} onClick={onClick} {...prefetch}>
       {t('shell.nav.media')}
       {unseen > 0 && (
         <span className="ml-auto rounded-full bg-brand-500/15 px-1.5 text-[11px] tabular-nums text-brand-300 [:root[data-appearance=light]_&]:text-brand-600" data-media-unseen={unseen}>
@@ -777,6 +779,8 @@ function NavItem({
   title,
   disabled,
   onClick,
+  onPointerEnter,
+  onFocus,
   children,
 }: {
   icon: ComponentType<{ className?: string }>;
@@ -784,11 +788,15 @@ function NavItem({
   title?: string;
   disabled?: boolean;
   onClick: () => void;
+  onPointerEnter?: () => void;
+  onFocus?: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       onClick={onClick}
+      onPointerEnter={onPointerEnter}
+      onFocus={onFocus}
       title={title}
       disabled={disabled}
       className={cn(
