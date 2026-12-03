@@ -235,10 +235,12 @@ type PoolTokenCreated struct {
 // sees, and whose it is and what it asked for.
 type PoolQueueEntry struct {
 	PoolPlacement
-	// Token is the label of the pool token that made it.
-	Token  string `json:"token"`
-	Repo   string `json:"repo"`
-	Branch string `json:"branch"`
+	// TokenID is the pool token that made it, and Token its label: two
+	// tokens may share a label, and a revoked token's is empty.
+	TokenID string `json:"tokenId"`
+	Token   string `json:"token"`
+	Repo    string `json:"repo"`
+	Branch  string `json:"branch"`
 	// RunnerVersion and RunnerArch are what its runner claimed it with.
 	RunnerVersion string `json:"runnerVersion,omitempty"`
 	RunnerArch    string `json:"runnerArch,omitempty"`
