@@ -1,0 +1,51 @@
+AgentBox pool {{ .Chart.AppVersion }}: the hub is {{ include "agentbox-pool.fullname" . }}-hub, in {{ .Release.Namespace }}.
+{{- if .Values.hub.url }}
+Daemons reach it at {{ .Values.hub.url }}{{ if not (or .Values.hub.ingress.enabled .Values.hub.httpRoute.enabled) }} (set hub.ingress.enabled or hub.httpRoute.enabled, or point your own Ingress or load balancer at the Service){{ end }}.
+{{- else }}
+
+hub.url is not set: the hub's links will say http://localhost:8080. Set it to the address daemons reach the hub at, like https://pool.example.com.
+{{- end }}
+
+1. The hub's setup link (whoever opens it first is the hub's owner) is in its log:
+
+     kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "agentbox-pool.fullname" . }}-hub | grep -A2 'no owner'
+
+   Another one: kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub link
+{{- if .Values.hub.auth.entra.enabled }}
+
+   Sign in with Microsoft is on. In the app registration ({{ .Values.hub.auth.entra.clientId }}), add the Web redirect URI:
+
+     {{ .Values.hub.url | default "<hub.url>" | trimSuffix "/" }}/hub/auth/entra/callback
+
+   The client secret comes from the Secret {{ .Values.hub.auth.entra.clientSecret.existingSecret }}, key {{ .Values.hub.auth.entra.clientSecret.key | default "client-secret" }}, which you make:
+
+     kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.hub.auth.entra.clientSecret.existingSecret }} --from-literal={{ .Values.hub.auth.entra.clientSecret.key | default "client-secret" }}=<the client secret>
+
+   Then sign in as the owner and choose "Link Microsoft account" on {{ .Values.hub.url | default "<hub.url>" | trimSuffix "/" }}/hub/.
+{{- end }}
+{{- if not (include "agentbox-pool.runnerEnabled" .) }}
+
+2. Runner pods are NOT installed yet: the chart has no runner secret. Make the pool's
+   runner secret on the hub (it is shown once), store it in a Secret, and upgrade:
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool runner-secret <label>
+     kubectl -n {{ .Release.Namespace }} create secret generic agentbox-runner --from-literal=secret=abx_q_…
+     helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reset-then-reuse-values --set runnerSecret.existingSecret=agentbox-runner
+
+3. A user's pool token, to connect their AgentBox to the pool (it is shown once too):
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool token <their label>
+{{- else if not .Values.keda.enabled }}
+
+Runner pods will not start: keda.enabled is false, so there is no ScaledJob.
+{{- else }}
+
+2. The ScaledJob {{ include "agentbox-pool.fullname" . }}-runner starts a runner pod for each pending placement (at most {{ .Values.keda.maxReplicaCount }} at once):
+
+     kubectl -n {{ .Release.Namespace }} get scaledjob,jobs,pods -l app.kubernetes.io/instance={{ .Release.Name }}
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool queue
+
+3. A user's pool token, to connect their AgentBox to the pool (it is shown once):
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool token <their label>
+{{- end }}

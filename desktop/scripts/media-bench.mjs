@@ -6,7 +6,7 @@
 //
 // or against a preview already running (`npm run preview`), with --url.
 //
-// Each view (a project's, an agent's, every project's) is opened in a fresh
+// Each view (an agent's, every project's) is opened in a fresh
 // browser context, cold, then closed and opened again, warm, as the app's
 // reopen is (the query cache kept). What's painted comes from Element Timing
 // (dev/mediaBench.tsx). Screenshots and recordings are real files, --size
@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'project,agent,all', settle: 2_000, hover: 150 };
+const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'agent,all', settle: 2_000, hover: 150 };
 for (let i = 2; i < process.argv.length; i++) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in args)) throw new Error(`Unknown argument: ${process.argv[i]}`);

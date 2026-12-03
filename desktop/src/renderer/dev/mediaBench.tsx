@@ -7,7 +7,7 @@ import { usePrefetchMedia, type MediaScope } from '../lib/mediaPages';
 // cache, so the second open is the app's reopen. Like the app's tabs, Open
 // reads the view's first page when the pointer comes to it. What's painted comes from the
 // browser's Element Timing: the cards' names are `elementtiming="media-card"`
-// and their thumbnails `"media-thumb"` (components/MediaTab.tsx).
+// and their thumbnails `"media-thumb"` (components/media/MediaParts.tsx).
 
 export interface MediaBenchRun {
   content: number; // ms from the click to the first card painted

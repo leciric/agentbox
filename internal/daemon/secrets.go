@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"agentbox/internal/api"
@@ -19,22 +20,66 @@ import (
 // every running agent that holds the secret, so an agent that is up now has
 // what the list says it has.
 
-// listProjectSecrets is a project's own secrets: the ones every agent of it
-// gets, including agents created later.
+// listGlobalSecrets is the secrets every agent of every project gets, each
+// naming the projects and agents that override it with their own.
+func (s *Server) listGlobalSecrets(w http.ResponseWriter, r *http.Request) error {
+	stored, err := s.secrets().List(r.Context(), state.GlobalProject, "")
+	if err != nil {
+		return err
+	}
+	out, err := s.secretsInfo(r.Context(), state.GlobalProject, stored)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// setGlobalSecret stores a secret for every agent of every project and writes
+// it into every running agent that doesn't override it.
+func (s *Server) setGlobalSecret(w http.ResponseWriter, r *http.Request) error {
+	return s.setSecret(w, r, state.GlobalProject, "")
+}
+
+func (s *Server) removeGlobalSecret(w http.ResponseWriter, r *http.Request) error {
+	return s.removeSecret(w, r, state.GlobalProject, "")
+}
+
+// listProjectSecrets is a project's own secrets, the ones every agent of it
+// gets, including agents created later, and after them the global ones: a
+// global the project has its own of is marked overridden.
 func (s *Server) listProjectSecrets(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.store.Project(r.Context(), r.PathValue("project"))
 	if err != nil {
 		return err
 	}
-	stored, err := s.secrets().List(r.Context(), p.Name, "")
-	if err != nil {
-		return err
-	}
-	out, err := s.secretsInfo(r.Context(), p.Name, stored)
+	out, err := s.projectSecretsList(r.Context(), p.Name)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, out)
+}
+
+// projectSecretsList is a project's own secrets, then the global ones, each
+// global marked overridden when the project has its own of that name.
+func (s *Server) projectSecretsList(ctx context.Context, project string) ([]api.Secret, error) {
+	global, scoped, _, err := s.secrets().Layers(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.secretsInfo(ctx, project, scoped)
+	if err != nil {
+		return nil, err
+	}
+	for _, sec := range global {
+		info, err := s.secretInfo(ctx, "", sec)
+		if err != nil {
+			return nil, err
+		}
+		info = globalIn(info, project)
+		info.Overridden = hasSecret(scoped, sec.Name)
+		out = append(out, info)
+	}
+	return out, nil
 }
 
 // setProjectSecret stores a secret for the whole project and writes it into
@@ -55,25 +100,34 @@ func (s *Server) removeProjectSecret(w http.ResponseWriter, r *http.Request) err
 	return s.removeSecret(w, r, p.Name, "")
 }
 
-// listAgentSecrets is everything one agent holds: its project's secrets and its
-// own, each saying which scope it comes from. The app's agent page shows the
-// project's read-only above the agent's own, from this one answer.
+// listAgentSecrets is everything one agent holds: the global secrets, its
+// project's and its own, each saying which scope it comes from. The app's agent
+// page shows the global and project ones read-only above the agent's own, from
+// this one answer.
 func (s *Server) listAgentSecrets(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.secretsAgent(r)
 	if err != nil {
 		return err
 	}
-	scoped, err := s.secrets().List(r.Context(), a.Project, "")
+	global, scoped, own, err := s.secrets().Layers(r.Context(), a.Project, a.Name)
 	if err != nil {
 		return err
 	}
-	own, err := s.secrets().List(r.Context(), a.Project, a.Name)
-	if err != nil {
-		return err
+	var out []api.Secret
+	// A global the project or the agent has its own of doesn't reach it
+	// (agent > project > global, secrets.ForAgent): it is listed, marked
+	// overridden, so the shadowing is visible.
+	for _, sec := range global {
+		info, err := s.secretInfo(r.Context(), "", sec)
+		if err != nil {
+			return err
+		}
+		info = globalIn(info, a.Project)
+		info.Overridden = hasSecret(scoped, sec.Name) || hasSecret(own, sec.Name)
+		out = append(out, info)
 	}
 	// An agent's own secret of a name its project also has is the one it gets
 	// (secrets.ForAgent), so the project's copy is not listed as reaching it.
-	var out []api.Secret
 	for _, sec := range scoped {
 		if hasSecret(own, sec.Name) {
 			continue
@@ -137,12 +191,27 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, project, agen
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
+	if agent != "" && req.LeadManaged != nil && *req.LeadManaged {
+		return errLeadManagedAgentSecret
+	}
+	if project == state.GlobalProject && req.LeadManaged != nil && *req.LeadManaged {
+		return errLeadManagedGlobalSecret
+	}
 	stored, err := s.secrets().Set(r.Context(), project, agent, name, req.Value)
 	if err != nil {
 		return err
 	}
 	// Nothing is logged about the value, and the event carries only the name.
 	s.logf("secret %s set for %s", stored.Name, secretScope(project, agent))
+	if project != state.GlobalProject && agent == "" && req.LeadManaged != nil {
+		if err := s.setLeadManaged(r.Context(), project, name, *req.LeadManaged); err != nil {
+			return err
+		}
+	}
+	// Setting a value leaves the flag as it was, so the answer reads it back.
+	if row, err := s.store.Secret(r.Context(), project, agent, name); err == nil {
+		stored.LeadManaged = row.LeadManaged
+	}
 	if err := s.deliver(r.Context(), project, agent); err != nil {
 		return err
 	}
@@ -152,6 +221,51 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, project, agen
 	}
 	s.countFeature(api.FeatureSecretSet)
 	return writeJSON(w, http.StatusOK, info)
+}
+
+var (
+	errLeadManagedAgentSecret  = errors.New("only a project's own secrets can be managed by its lead: an agent's own secret is the user's to set")
+	errLeadManagedGlobalSecret = errors.New("only a project's own secrets can be managed by its lead: a global secret belongs to no project's lead")
+)
+
+// patchProjectSecret changes what can change about a project secret without
+// its value: whether the lead keeps it fresh.
+func (s *Server) patchProjectSecret(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.store.Project(r.Context(), r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	name := strings.TrimSpace(r.PathValue("name"))
+	var req api.SecretSettingsRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	if err := s.setLeadManaged(r.Context(), p.Name, name, req.LeadManaged); err != nil {
+		return err
+	}
+	row, err := s.store.Secret(r.Context(), p.Name, "", name)
+	if err != nil {
+		return err
+	}
+	info, err := s.secretInfo(r.Context(), p.Name, secrets.Secret{
+		Project: row.Project, Name: row.Name, UpdatedAt: row.UpdatedAt, LeadManaged: row.LeadManaged,
+	})
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) setLeadManaged(ctx context.Context, project, name string, managed bool) error {
+	if err := s.secrets().SetLeadManaged(ctx, project, name, managed); err != nil {
+		return err
+	}
+	if managed {
+		s.logf("secret %s of %s is managed by its lead now", name, project)
+	} else {
+		s.logf("secret %s of %s is no longer managed by its lead", name, project)
+	}
+	return nil
 }
 
 func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request, project, agent string) error {
@@ -170,9 +284,15 @@ func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request, project, a
 }
 
 // deliver writes the secrets file again inside the agents a change reaches:
-// one agent, or every running agent of the project.
+// one agent, every running agent of the project, or, for a global secret
+// (project state.GlobalProject), every running agent of every project. Each file is rendered
+// whole from all three scopes (secrets.ForAgent), so an agent that overrides a
+// global keeps its own value, and removing an override gives the global back.
 func (s *Server) deliver(ctx context.Context, project, agent string) error {
 	m := s.manager(nil)
+	if project == state.GlobalProject {
+		return m.RewriteSecrets(ctx, "") // every project's
+	}
 	if agent == "" {
 		return m.RewriteSecrets(ctx, project)
 	}
@@ -183,7 +303,7 @@ func (s *Server) deliver(ctx context.Context, project, agent string) error {
 	if a.Status != state.AgentReady {
 		return nil // it is still being built; create writes the file itself
 	}
-	if inst, err := s.cfg.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+	if inst, err := s.runtime().Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 		return nil // it gets the file when it starts
 	}
 	if err := m.WriteSecrets(ctx, a); err != nil {
@@ -206,6 +326,20 @@ func (s *Server) leadSecrets(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// The global secrets reach its agents too, unless overridden.
+	global, err := s.secrets().List(r.Context(), state.GlobalProject, "")
+	if err != nil {
+		return err
+	}
+	for _, sec := range global {
+		info, err := s.secretInfo(r.Context(), "", sec)
+		if err != nil {
+			return err
+		}
+		info = globalIn(info, project)
+		info.Overridden = slices.ContainsFunc(stored, func(o secrets.Secret) bool { return o.Name == sec.Name && o.Agent == "" })
+		out = append(out, info)
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -227,17 +361,22 @@ func (s *Server) secretsInfo(ctx context.Context, project string, stored []secre
 // predict them.
 func (s *Server) secretInfo(ctx context.Context, project string, sec secrets.Secret) (api.Secret, error) {
 	info := api.Secret{
-		Name:      sec.Name,
-		Scope:     sec.Scope(),
-		Project:   sec.Project,
-		Agent:     sec.Agent,
-		UpdatedAt: sec.UpdatedAt,
-		Agents:    []string{},
-		Warning:   toolcreds.Warning(sec.Name),
+		Name:        sec.Name,
+		Scope:       sec.Scope(),
+		Project:     sec.Project,
+		Agent:       sec.Agent,
+		UpdatedAt:   sec.UpdatedAt,
+		Agents:      []string{},
+		Warning:     toolcreds.Warning(sec.Name),
+		LeadManaged: sec.LeadManaged,
 	}
 	if sec.Agent != "" {
 		info.Agents = append(info.Agents, sec.Project+"/"+sec.Agent)
 		return info, nil
+	}
+	if sec.Project == state.GlobalProject {
+		info.Project = "" // the sentinel stays in the database: a global has no project
+		return s.globalSecretInfo(ctx, info)
 	}
 	agents, err := s.store.Agents(ctx, project)
 	if err != nil {
@@ -258,6 +397,62 @@ func (s *Server) secretInfo(ctx context.Context, project string, sec secrets.Sec
 	return info, nil
 }
 
+// globalSecretInfo fills in where a global secret is: every agent of every
+// project, except the projects and agents that have their own of its name,
+// which it names as overriding it.
+func (s *Server) globalSecretInfo(ctx context.Context, info api.Secret) (api.Secret, error) {
+	rows, err := s.store.SecretsNamed(ctx, info.Name)
+	if err != nil {
+		return api.Secret{}, err
+	}
+	overridden := map[string]bool{}
+	for _, row := range rows {
+		switch {
+		case row.Project == state.GlobalProject || row.Project == "":
+			continue // the global itself, or a wide connector's token
+		case row.Agent == "":
+			overridden[row.Project] = true
+			info.OverriddenBy = append(info.OverriddenBy, row.Project)
+		default:
+			overridden[row.Project+"/"+row.Agent] = true
+			info.OverriddenBy = append(info.OverriddenBy, row.Project+"/"+row.Agent)
+		}
+	}
+	agents, err := s.store.Agents(ctx, "")
+	if err != nil {
+		return api.Secret{}, err
+	}
+	for _, a := range agents {
+		if a.IsLead() || overridden[a.Project] || overridden[a.Project+"/"+a.Name] {
+			continue
+		}
+		info.Agents = append(info.Agents, a.Ref())
+	}
+	return info, nil
+}
+
+// globalIn narrows a global secret's description to one project, for that
+// project's lists and its lead: the agents of it the global reaches, and the
+// scopes of it that override it. Other projects' agents and names aren't that
+// project's business.
+func globalIn(info api.Secret, project string) api.Secret {
+	mine := func(ref string) bool { return ref == project || strings.HasPrefix(ref, project+"/") }
+	agents := []string{}
+	for _, a := range info.Agents {
+		if mine(a) {
+			agents = append(agents, a)
+		}
+	}
+	var by []string
+	for _, o := range info.OverriddenBy {
+		if mine(o) {
+			by = append(by, o)
+		}
+	}
+	info.Agents, info.OverriddenBy = agents, by
+	return info
+}
+
 func hasSecret(list []secrets.Secret, name string) bool {
 	for _, sec := range list {
 		if sec.Name == name {
@@ -267,8 +462,12 @@ func hasSecret(list []secrets.Secret, name string) bool {
 	return false
 }
 
-// secretScope names a scope in a log line: a project, or one agent.
+// secretScope names a scope in a log line: every project, a project, or one
+// agent.
 func secretScope(project, agent string) string {
+	if project == state.GlobalProject {
+		return "every project"
+	}
 	if agent == "" {
 		return "project " + project
 	}

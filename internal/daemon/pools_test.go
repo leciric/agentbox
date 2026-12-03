@@ -1,0 +1,206 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"agentbox/hubapi"
+	"agentbox/internal/api"
+	"agentbox/internal/pool"
+	"agentbox/internal/state"
+)
+
+// fakeHub answers what a hub answers without a session: its info.
+func fakeHub(t *testing.T, status int) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != hubapi.PathInfo {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestPoolsConnectListDisconnect(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	hub := fakeHub(t, 200)
+	token := hubapi.PoolTokenPrefix + "secret"
+
+	if _, err := d.client.ConnectPool(ctx, "Bad Name", api.PoolConnectRequest{Hub: hub, Token: token}); err == nil {
+		t.Error("a bad pool name was accepted")
+	}
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: hub, Token: "nope"}); err == nil {
+		t.Error("a token that isn't a pool's was accepted")
+	}
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: fakeHub(t, 500), Token: token}); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Errorf("a hub answering 500: %v", err)
+	}
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: "http://127.0.0.1:1", Token: token}); err == nil || !strings.Contains(err.Error(), "doesn't answer") {
+		t.Errorf("a hub that doesn't answer: %v", err)
+	}
+	p, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: hub + "/", Token: token})
+	if err != nil || p.Name != "gke" || p.Hub != hub {
+		t.Fatalf("ConnectPool = %+v, %v", p, err)
+	}
+	pools, err := d.client.Pools(ctx)
+	if err != nil || len(pools) != 1 || pools[0].Name != "gke" || pools[0].Hub != hub || pools[0].Projects == nil || len(pools[0].Projects) != 0 {
+		t.Fatalf("Pools = %+v, %v", pools, err)
+	}
+	if err := d.client.DisconnectPool(ctx, "nope"); err == nil {
+		t.Error("disconnecting an unknown pool worked")
+	}
+	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
+		t.Fatal(err)
+	}
+	if pools, _ := d.client.Pools(ctx); len(pools) != 0 {
+		t.Errorf("Pools after disconnect = %+v", pools)
+	}
+}
+
+func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	repo := d.fixtureRepo(t, "hello-stack")
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(placement string) (api.Project, error) { return d.client.SetPlacement(ctx, p.Name, placement) }
+
+	if _, err := set("mars"); err == nil {
+		t.Error("a placement that is neither local nor a pool was accepted")
+	}
+	if _, err := set("pool:gke"); err == nil || !strings.Contains(err.Error(), "no pool") {
+		t.Errorf("an unknown pool: %v", err)
+	}
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: fakeHub(t, 200), Token: hubapi.PoolTokenPrefix + "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "remote", "remove", "origin").CombinedOutput(); err != nil {
+		t.Logf("no origin to remove: %s", out)
+	}
+	if _, err := set("pool:gke"); err == nil || !strings.Contains(err.Error(), "origin is on GitHub") {
+		t.Errorf("a project with no GitHub origin: %v", err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "https://github.com/acme/app.git").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	// A pool serves no project until it is chosen.
+	if _, err := set("pool:gke"); err == nil || !strings.Contains(err.Error(), "doesn't serve project "+p.Name) {
+		t.Errorf("a pool that doesn't serve the project: %v", err)
+	}
+	if _, err := d.client.AllowPoolProject(ctx, "gke", "nope"); err == nil {
+		t.Error("allowing a project that doesn't exist worked")
+	}
+	if pl, err := d.client.AllowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 1 || pl.Projects[0] != p.Name {
+		t.Fatalf("AllowPoolProject = %+v, %v", pl, err)
+	}
+	got, err := set("pool:gke")
+	if err != nil || got.Placement != "pool:gke" {
+		t.Fatalf("setting pool:gke: %+v, %v", got, err)
+	}
+	if again, _ := d.client.Project(ctx, p.Name); again.Placement != "pool:gke" {
+		t.Errorf("stored placement = %q", again.Placement)
+	}
+	if err := d.client.DisconnectPool(ctx, "gke"); err == nil || !strings.Contains(err.Error(), p.Name) {
+		t.Errorf("disconnecting a pool a project is on: %v", err)
+	}
+	if got, err := set("local"); err != nil || got.Placement != "" {
+		t.Errorf("setting local: %+v, %v", got, err)
+	}
+	a := state.Agent{Project: p.Name, Name: "agent-01", Instance: "i1", Status: state.AgentCreating, CreatedAt: time.Now(), Placement: "pool:gke"}
+	if err := d.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.client.DisconnectPool(ctx, "gke"); err == nil || !strings.Contains(err.Error(), a.Ref()) {
+		t.Errorf("disconnecting a pool an agent is on: %v", err)
+	}
+	if err := d.srv.store.RemoveAgent(ctx, p.Name, a.Name); err != nil {
+		t.Fatal(err)
+	}
+	if pl, err := d.client.DisallowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 0 {
+		t.Fatalf("DisallowPoolProject = %+v, %v", pl, err)
+	}
+	if _, err := set("pool:gke"); err == nil {
+		t.Error("placing a project on a pool after it was taken off the list worked")
+	}
+	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
+		t.Errorf("disconnecting a pool nothing uses: %v", err)
+	}
+	// Connected again, it starts from no projects.
+	if _, err := d.client.ConnectPool(ctx, "gke", api.PoolConnectRequest{Hub: fakeHub(t, 200), Token: hubapi.PoolTokenPrefix + "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if pools, _ := d.client.Pools(ctx); len(pools) != 1 || len(pools[0].Projects) != 0 {
+		t.Errorf("a reconnected pool kept its projects: %+v", pools)
+	}
+}
+
+// `agentbox shell` and `agentbox exec` on a pool agent run what the daemon's
+// runtime answers, `agentbox pool exec` with the machine's placement, not
+// `incus exec` on a machine this one doesn't have.
+func TestTerminalCommandOfAPoolAgent(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	repo := d.fixtureRepo(t, "hello-stack")
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := state.Agent{Project: p.Name, Name: "agent-01", Instance: "i1", Status: state.AgentReady, CreatedAt: time.Now(), Placement: "pool:gke", Worktree: "/workspace/app"}
+	if err := d.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.pools.Add(a.Instance, pool.Machine{Pool: "gke", Placement: "pl-1"})
+
+	shell, err := d.client.TerminalCommand(ctx, a.Ref(), "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(shell[1:], " "); !strings.HasPrefix(got, "pool exec --pools-file ") ||
+		!strings.Contains(got, " --pool gke --placement pl-1 --user ") || !strings.Contains(got, " --tty -- tmux new-session -A -s ") ||
+		!strings.HasSuffix(got, " -c '/workspace/app'") {
+		t.Errorf("shell = %q", shell)
+	}
+	run, err := d.client.TerminalCommand(ctx, a.Ref(), "git status && ls", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(run[1:], " "); !strings.Contains(got, " --pool gke --placement pl-1 ") || strings.Contains(got, "--tty") ||
+		!strings.HasSuffix(got, " -- cd '/workspace/app' && git status && ls") {
+		t.Errorf("exec = %q", run)
+	}
+	if run, _ := d.client.TerminalCommand(ctx, a.Ref(), "ls", true); !strings.Contains(strings.Join(run, " "), " --tty -- cd ") {
+		t.Errorf("exec on a terminal = %q", run)
+	}
+
+	// `agentbox ssh-proxy` runs its sshd as root, anywhere in the machine, with
+	// plain pipes: no user's login shell, no terminal, no worktree.
+	root, err := d.client.RootCommand(ctx, a.Ref(), "sh -c 'sshd -i' sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(root[1:], " "); !strings.HasPrefix(got, "pool exec --pools-file ") ||
+		!strings.HasSuffix(got, " --pool gke --placement pl-1 -- sh -c 'sshd -i' sh") || strings.Contains(got, "--user") || strings.Contains(got, "--tty") {
+		t.Errorf("root = %q", root)
+	}
+	if _, err := d.client.RootCommand(ctx, a.Ref(), ""); err == nil || !strings.Contains(err.Error(), "needs its ?command") {
+		t.Errorf("a root command with no command: %v", err)
+	}
+}
