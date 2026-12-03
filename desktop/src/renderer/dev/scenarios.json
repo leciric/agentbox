@@ -346,6 +346,13 @@
     "height": 900
   },
   {
+    "id": "overview-machine-replaced-dark",
+    "description": "agent-96's Settings → Machine, its State row saying its pool machine was replaced by itself after a spot preemption — dark",
+    "query": "overview=agent-96&theme=dark",
+    "width": 980,
+    "height": 600
+  },
+  {
     "id": "tokens-agent-dark",
     "description": "agent-99's own \"What it spent\" card on its Settings → AI tool, with average TPS by model and by turn — dark",
     "query": "tokens=agent&theme=dark",

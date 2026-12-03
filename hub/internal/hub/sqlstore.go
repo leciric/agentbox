@@ -192,6 +192,12 @@ var migrations = []string{
 		created_at BIGINT NOT NULL,
 		UNIQUE (tenant_id, object_id)
 	);`,
+	// Why a placement's runner left it (hubapi.PoolPlacement.Left): said by
+	// the runner as it stops, or "vanished" when its tunnel dropped without a
+	// word.
+	`ALTER TABLE pool_placements ADD COLUMN left_reason TEXT NOT NULL DEFAULT '';
+	ALTER TABLE pool_placements ADD COLUMN left_pushed INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE pool_placements ADD COLUMN left_at BIGINT NOT NULL DEFAULT 0;`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

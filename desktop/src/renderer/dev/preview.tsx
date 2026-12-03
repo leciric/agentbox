@@ -223,6 +223,7 @@
 //                           disk and memory the way the user's desktop froze
 //                           (io full 35%, memory full 19%); ?io=agent is
 //                           agent-12's Overview, its disk IO beside its CPU
+//   ?overview=agent-96      that agent's Settings → Machine (OverviewTab) alone
 //   ?media=project|agent|all  a project's Media, 360 items across fourteen agents; all, the all-projects view
 //                           with long names and unbroken notes, or agent-99's
 //                           own Media tab, at the width of a narrow window
@@ -473,6 +474,7 @@ const past = params.get('past'); // 'list' every project's past agents, 'chat' o
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
 const io = params.get('io'); // "1" | "stalling" | "agent" | null
+const overview = params.get('overview'); // an agent's name: its Settings → Machine (OverviewTab) alone
 const imageUpdate = params.get('setup') === 'updating';
 const settingsPage = params.get('settings'); // a section of Settings, or a project's name
 const linuxHost = params.get('linux'); // 'setup' | 'nokvm' | 'kvm-denied' | 'kvm-module' | 'move' | null
@@ -1338,6 +1340,15 @@ function Preview() {
     return (
       <div style={{ maxWidth: 640, padding: 24, font: '13px var(--font-sans)' }}>
         <AgentTokensCard agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} />
+      </div>
+    );
+  }
+
+  if (overview) {
+    const agent = fixtures.agents.find((a) => a.ref === `${PROJECT}/${overview}`)!;
+    return (
+      <div style={{ height: '100vh', background: 'var(--color-ink)' }}>
+        <OverviewTab agent={agent} />
       </div>
     );
   }

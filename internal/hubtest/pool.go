@@ -49,6 +49,7 @@ type poolState struct {
 	byRunner    map[string]*placement // by runner token
 	next        int
 	queuedEvent chan struct{} // closed, and replaced, whenever a placement is queued
+	closing     bool          // the hub is closing: its tunnels didn't vanish
 }
 
 func newPoolState() poolState {
@@ -118,6 +119,7 @@ func (h *Hub) registerPool(mux *http.ServeMux) {
 	mux.HandleFunc(http.MethodDelete+" "+hubapi.PathPoolPlacements+"/{id}", h.endPlacement)
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolClaim, h.claim)
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, h.runnerConnect)
+	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, h.runnerLeaving)
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolPending, h.pending)
 	mux.HandleFunc(hubapi.PoolRunnerAPI("{id}")+"/{path...}", h.runnerProxy)
 }
@@ -224,6 +226,9 @@ func (h *Hub) endPlacement(w http.ResponseWriter, r *http.Request) {
 		p.info.Status, p.info.EndedAt = hubapi.PoolCancelled, time.Now()
 	case hubapi.PoolClaimed, hubapi.PoolConnected:
 		p.info.Status, p.info.EndedAt = hubapi.PoolReleased, time.Now()
+		if p.info.Left == "" && !p.info.ConnectedAt.IsZero() {
+			p.info.Left, p.info.LeftAt = hubapi.PoolLeftReleased, time.Now()
+		}
 		session, p.session, p.proxy = p.session, nil, nil
 	}
 	out := h.viewLocked(p)
@@ -354,6 +359,9 @@ func (h *Hub) runnerConnect(w http.ResponseWriter, r *http.Request) {
 	old := p.session
 	p.session, p.proxy = session, proxy
 	p.info.Status, p.info.ConnectedAt = hubapi.PoolConnected, time.Now()
+	if p.info.Left == hubapi.PoolLeftVanished {
+		p.info.Left, p.info.LeftAt = "", time.Time{}
+	}
 	h.mu.Unlock()
 	if old != nil {
 		_ = old.Close()
@@ -365,9 +373,53 @@ func (h *Hub) runnerConnect(w http.ResponseWriter, r *http.Request) {
 		p.session, p.proxy = nil, nil
 		if !hubapi.PoolEnded(p.info.Status) {
 			p.info.Status = hubapi.PoolClaimed
+			if p.info.Left == "" && !h.pool.closing {
+				p.info.Left, p.info.LeftAt = hubapi.PoolLeftVanished, time.Now()
+			}
 		}
 	}
 	h.mu.Unlock()
+}
+
+// runnerLeaving records a runner saying why it is going away.
+func (h *Hub) runnerLeaving(w http.ResponseWriter, r *http.Request) {
+	var req hubapi.PoolRunnerLeaving
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
+		fail(w, http.StatusBadRequest, "a runner leaves draining or idle")
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.pool.byRunner[bearer(r)]
+	if p == nil {
+		fail(w, http.StatusUnauthorized, "unknown runner token")
+		return
+	}
+	if !hubapi.PoolEnded(p.info.Status) {
+		p.info.Left, p.info.LeftAt = req.Reason, time.Now()
+		p.info.LeftPushed = p.info.LeftPushed || req.Pushed
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Vanish has the runner of the placement id vanish, as one whose node died
+// does: its tunnel drops without a word, and it can't dial again.
+func (h *Hub) Vanish(id string) {
+	h.mu.Lock()
+	p := h.pool.placements[id]
+	var session *yamux.Session
+	if p != nil {
+		delete(h.pool.byRunner, p.runnerToken)
+		session = p.session
+	}
+	h.mu.Unlock()
+	if session != nil {
+		_ = session.Close()
+	}
 }
 
 // runnerProxy passes a daemon's request to the runner of its placement.
@@ -390,6 +442,7 @@ func (h *Hub) runnerProxy(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) closePool() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.pool.closing = true
 	for _, p := range h.pool.placements {
 		if p.session != nil {
 			_ = p.session.Close()

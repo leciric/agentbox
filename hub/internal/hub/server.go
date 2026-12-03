@@ -71,10 +71,13 @@ type Server struct {
 	// The agent pool (pool.go): the runners whose tunnel is up, by
 	// placement; a channel closed when a placement is queued, for the
 	// claims held open; and when upkeep last ran.
-	poolMu     sync.Mutex
-	runners    map[string]*poolRunner
-	queued     chan struct{}
-	poolUpkept time.Time
+	poolMu  sync.Mutex
+	runners map[string]*poolRunner
+	// poolClosing is set once closePool has run: the tunnels it drops
+	// didn't vanish, and their runners dial the next process.
+	poolClosing bool
+	queued      chan struct{}
+	poolUpkept  time.Time
 }
 
 type tunnel struct {

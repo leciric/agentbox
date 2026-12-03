@@ -182,11 +182,11 @@ func Run(ctx context.Context, cfg Config) error {
 	defer push.Stop()
 	idle := time.NewTicker(min(time.Minute, cfg.IdleAfter/4))
 	defer idle.Stop()
-	why := ""
+	why, leaving := "", ""
 	for why == "" {
 		select {
 		case <-ctx.Done():
-			why = "stopping (SIGTERM)"
+			why, leaving = "stopping (SIGTERM)", hubapi.PoolLeftDraining
 		case <-r.released:
 			why = "released"
 		case err := <-gone:
@@ -197,18 +197,49 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		case <-idle.C:
 			if since := time.Since(time.Unix(0, r.lastActive.Load())); since >= cfg.IdleAfter {
-				why = fmt.Sprintf("idle for %s", since.Round(time.Minute))
+				why, leaving = fmt.Sprintf("idle for %s", since.Round(time.Minute)), hubapi.PoolLeftIdle
 			}
 		}
 	}
 	r.logf("%s: pushing the work in progress and exiting", why)
+	// Going on its own, it says so before and after pushing, while its tunnel
+	// is still up: its daemon then places the agent again as soon as the
+	// tunnel drops, rather than waiting to see whether it dials again.
+	r.leaving(leaving, false)
 	pctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if _, err := r.pushWIP(pctx); err != nil {
+	_, err = r.pushWIP(pctx)
+	if err != nil {
 		r.logf("pushing the work in progress: %v", err)
 	}
+	r.leaving(leaving, err == nil)
 	r.stopListens()
 	return nil
+}
+
+// leaving tells the hub the runner is going away for reason
+// (hubapi.PathPoolRunnerLeaving), with whether it pushed its work; nothing
+// for no reason. A hub that doesn't know the call, or doesn't answer within
+// seconds, isn't waited on: the pod has little time left.
+func (r *runner) leaving(reason string, pushed bool) {
+	if reason == "" {
+		return
+	}
+	body, _ := json.Marshal(hubapi.PoolRunnerLeaving{Reason: reason, Pushed: pushed})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.cfg.Hub+hubapi.PathPoolRunnerLeaving, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+r.claim.RunnerToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.cfg.HTTP.Do(req)
+	if err != nil {
+		r.logf("telling the hub it is leaving: %v", err)
+		return
+	}
+	_ = resp.Body.Close()
 }
 
 func (r *runner) logf(format string, args ...any) {

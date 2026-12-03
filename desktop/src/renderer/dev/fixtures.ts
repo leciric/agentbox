@@ -483,6 +483,16 @@ export function buildFixtures(): FixtureData {
       summary: 'Freed 22.6 GiB of Docker images and build cache',
       at: new Date(Date.now() - 8 * 3600_000).toISOString(),
     },
+    // A pool agent whose spot node was preempted, back on a new runner by itself (Overview's State row).
+    {
+      id: 'e0r',
+      project: PROJECT,
+      agent: 'agent-96',
+      ref: `${PROJECT}/agent-96`,
+      kind: 'machine_replaced',
+      summary: 'Its machine was replaced: its runner pod agentbox-runner-7xk2p on aks-agentboxsp-3 was told to stop (spot preemption, eviction, drain or scale-down) and pushed its work first',
+      at: new Date(Date.now() - 20 * 60_000).toISOString(),
+    },
     { id: 'e1', project: PROJECT, agent: 'agent-97', ref: `${PROJECT}/agent-97`, kind: 'created', at: new Date(Date.now() - 90_000).toISOString() },
     {
       id: 'e2',

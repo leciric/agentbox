@@ -2298,6 +2298,9 @@ func (m *Manager) startedMeanwhile(ctx context.Context, a state.Agent) bool {
 
 func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, error) {
 	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		// Started on purpose: a machine lost later may be replaced again
+		// as many times as ReplaceLost allows.
+		m.Pools.ResetReplaced(a.Instance)
 		if err := m.startOnPool(ctx, a); err != nil {
 			return incus.Instance{}, err
 		}

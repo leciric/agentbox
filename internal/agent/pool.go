@@ -302,6 +302,50 @@ func (m *Manager) startOnPool(ctx context.Context, a state.Agent) error {
 	return nil
 }
 
+// A pool agent's runner can be taken away from it — its spot node preempted,
+// the pod evicted, the node drained or scaled down — or vanish with its node.
+// The daemon hears of it from the pool runtime (pool.Runtime.OnLost) and has
+// ReplaceLost place the agent again, on a new runner, which brings back its
+// work in progress from refs/agentbox/wip/<branch>: nobody has to open it to
+// bring it back. Only so often (ReplaceAttempts in ReplaceWithin): a pool
+// that loses every runner it hands out would otherwise keep a node busy for
+// nothing.
+const (
+	ReplaceAttempts = 3
+	ReplaceWithin   = 30 * time.Minute
+)
+
+// ErrReplaceExhausted is ReplaceLost giving up: the agent's machine was
+// replaced ReplaceAttempts times in ReplaceWithin already.
+var ErrReplaceExhausted = errors.New("replaced too often")
+
+// ReplaceLost places a pool agent whose runner was taken away (lost) again on
+// a new runner, and reports whether it did. It doesn't for a runner that left
+// on its own (idle), nor for an agent that isn't ready or no longer holds
+// the lost placement — somebody stopped, released, retired or started it
+// meanwhile — nor while another start sets its machine up. a is the agent as
+// the store has it now. Past ReplaceAttempts in ReplaceWithin it records that
+// the agent holds no machine, and answers an error wrapping
+// ErrReplaceExhausted that says so.
+func (m *Manager) ReplaceLost(ctx context.Context, a state.Agent, lost pool.Lost) (bool, error) {
+	if _, ok := PoolOf(a); !ok || m.Pools == nil || !lost.Involuntary() {
+		return false, nil
+	}
+	if a.Status != state.AgentReady || a.PoolPlacement == "" || a.PoolPlacement != lost.Placement || m.Pools.BeingSetUp(a.Instance) {
+		return false, nil
+	}
+	if !m.Pools.TryReplace(a.Instance, time.Now(), ReplaceAttempts, ReplaceWithin) {
+		m.stoppedOnPool(ctx, a)
+		return false, fmt.Errorf("%s's machine was lost again (%s) after being replaced %d times in %s, so it stays stopped: start it again once the pool is steadier: %w",
+			a.Ref(), lost.Reason(), ReplaceAttempts, ReplaceWithin, ErrReplaceExhausted)
+	}
+	m.logf("%s's machine was lost: %s. Placing it again on a new runner", a.Ref(), lost.Reason())
+	if err := m.startOnPool(ctx, a); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // stoppedOnPool records that a pool agent holds no placement once stopped.
 func (m *Manager) stoppedOnPool(ctx context.Context, a state.Agent) {
 	if err := m.Store.SetAgentPoolPlacement(ctx, a.Project, a.Name, ""); err != nil {

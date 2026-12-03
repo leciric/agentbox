@@ -132,6 +132,22 @@ const (
 // middle of it (Lost), once it can: nothing else runs on the chat, and
 // nobody has written to it since. It reports whether it did.
 func (m *Manager) ResumeLost(a state.Agent) (bool, error) {
+	return m.resumeLostWith(a, lostPrompt, lostNotice)
+}
+
+// ResumeReplaced is ResumeLost for a pool agent whose machine was taken away
+// in the middle of a turn and replaced (agent.Manager.ReplaceLost): the
+// model is told in one line that its machine is a new one, with its work
+// restored from its last push. why says what happened to the old one.
+func (m *Manager) ResumeReplaced(a state.Agent, why string) (bool, error) {
+	prompt := "Your machine was replaced in the middle of this turn (" + why + "): AgentBox moved you to a new one and restored your work from its last push to refs/agentbox/wip/" + a.Branch + ", so anything after that push, and whatever was running, is gone: check, and continue where you left off."
+	notice := "The agent's machine was replaced in the middle of this turn (" + why + "). AgentBox resumed the turn on the new one."
+	return m.resumeLostWith(a, prompt, notice)
+}
+
+// resumeLostWith is ResumeLost telling the model prompt, and the
+// conversation notice.
+func (m *Manager) resumeLostWith(a state.Agent, prompt, notice string) (bool, error) {
 	c, err := m.conversation(a)
 	if err != nil {
 		return false, err
@@ -147,10 +163,10 @@ func (m *Manager) ResumeLost(a state.Agent) (bool, error) {
 			break
 		}
 	}
-	c.add("notice", last).Text = lostNotice
+	c.add("notice", last).Text = notice
 	user := c.add("user", "")
-	user.Turn, user.Text, user.Hidden = user.ID, lostPrompt, true
-	c.beginResumedTurn(user, lostPrompt, attached{}, 1)
+	user.Turn, user.Text, user.Hidden = user.ID, prompt, true
+	c.beginResumedTurn(user, prompt, attached{}, 1)
 	return true, nil
 }
 

@@ -107,6 +107,9 @@ type Server struct {
 	// (stallwatch.go, resumeLost).
 	lostMu      sync.Mutex
 	lostResumed map[string]time.Time
+	// poolTurnsLost is when each pool agent's turn was lost with its
+	// machine, for the machine's replacement to carry on (poolreplace.go).
+	poolTurnsLost map[string]time.Time
 	// probe is how the doctor asks whether a URL answers (doctor.go); nil is
 	// probeURL, a test's stub otherwise.
 	probe func(ctx context.Context, url string) error
@@ -651,6 +654,9 @@ func New(cfg Config) (*Server, error) {
 		connectorsGiven:  map[string]bool{},
 	}
 	store.SetLog(s.logf)
+	// A pool agent whose runner is taken away comes back on a new one by
+	// itself (poolreplace.go).
+	s.pools.OnLost = s.poolMachineLost
 	s.fileWatches = newFileWatches(func(c api.FilesChange) { s.events.publish(api.EventFiles, c) })
 	// Lima on a Mac and WSL2 forward the VM's localhost ports on their own.
 	s.loginCallbackUnreachable = hostos.OS() == hostos.Linux

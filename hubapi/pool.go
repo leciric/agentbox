@@ -70,6 +70,14 @@ const (
 	// runner, for KEDA's metrics-api scaler (valueLocation "pending"), which
 	// sends the pool's runner secret as its bearer token.
 	PathPoolPending = "/v1/pool/pending"
+	// PathPoolRunnerLeaving is where a runner says, with its runner token,
+	// that it is going away on its own: POST a PoolRunnerLeaving as it starts
+	// to stop (SIGTERM, or idle), and again once it has pushed its work. The
+	// placement's Left says so, and its daemon acts on it as soon as the
+	// tunnel is down, rather than waiting to see whether a runner that
+	// vanished dials again. A hub without it answers 404, which the runner
+	// ignores.
+	PathPoolRunnerLeaving = "/v1/pool/runner/leaving"
 )
 
 // PoolRunnerAPI is the prefix under which a hub passes a daemon's requests
@@ -138,6 +146,31 @@ func PoolEnded(status string) bool {
 	return status == PoolReleased || status == PoolCancelled || status == PoolFailed
 }
 
+// Why the runner of a claimed placement left it (PoolPlacement.Left).
+const (
+	// PoolLeftReleased: the placement ended while a runner had it — its
+	// daemon, or the hub's admin, ended it.
+	PoolLeftReleased = "released"
+	// PoolLeftDraining: the runner said it is stopping because its pod was
+	// told to (SIGTERM: a spot preemption, an eviction, a node drain or
+	// scale-down), and pushes its work in progress before its tunnel drops.
+	PoolLeftDraining = "draining"
+	// PoolLeftIdle: the runner said it exits because nothing used it for
+	// its idle time, after pushing its work.
+	PoolLeftIdle = "idle"
+	// PoolLeftVanished: its tunnel dropped without a word, as a pod killed
+	// with its node does. It may also dial again, after a network blip.
+	PoolLeftVanished = "vanished"
+)
+
+// PoolRunnerLeaving is a runner saying it is going away (PathPoolRunnerLeaving).
+type PoolRunnerLeaving struct {
+	// Reason is PoolLeftDraining or PoolLeftIdle.
+	Reason string `json:"reason"`
+	// Pushed is set once its work in progress is pushed.
+	Pushed bool `json:"pushed,omitempty"`
+}
+
 // PoolPlacement is a placement as it stands.
 type PoolPlacement struct {
 	ID     string `json:"id"`
@@ -156,6 +189,14 @@ type PoolPlacement struct {
 	ClaimedAt   time.Time `json:"claimedAt,omitzero"`
 	ConnectedAt time.Time `json:"connectedAt,omitzero"`
 	EndedAt     time.Time `json:"endedAt,omitzero"`
+	// Left is why the runner that connected for it left (PoolLeftDraining,
+	// PoolLeftIdle, PoolLeftVanished, PoolLeftReleased); "" while it is
+	// there, or none ever connected. A runner that is draining is still
+	// connected while it pushes. LeftPushed is set once a leaving runner said
+	// its work in progress is pushed, and LeftAt is when it left.
+	Left       string    `json:"left,omitempty"`
+	LeftPushed bool      `json:"leftPushed,omitempty"`
+	LeftAt     time.Time `json:"leftAt,omitzero"`
 }
 
 // PoolClaimRequest is a runner asking for work.

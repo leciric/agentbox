@@ -49,6 +49,11 @@ type Placement struct {
 	ClaimedAt   time.Time
 	ConnectedAt time.Time // when its runner's tunnel last came up
 	EndedAt     time.Time
+	// Left is why its runner left (hubapi.PoolLeft*), LeftPushed whether it
+	// said its work is pushed, and LeftAt when.
+	Left       string
+	LeftPushed bool
+	LeftAt     time.Time
 }
 
 // Request is what the placement asked for.
@@ -93,6 +98,11 @@ type PoolStore interface {
 	// EndPlacement cancels a queued placement and releases a claimed one,
 	// and answers it as it ended; one that ended already stays as it was.
 	EndPlacement(ctx context.Context, id string, now time.Time) (Placement, error)
+	// PlacementLeft records why the runner of a claimed placement left it
+	// (hubapi.PoolLeft*). A runner's own word stands over PoolLeftVanished,
+	// which is recorded only when nothing was said; pushed, once said,
+	// stays. A placement that isn't claimed is left as it is.
+	PlacementLeft(ctx context.Context, id, reason string, pushed bool, now time.Time) error
 	// EndTokenPlacements ends every placement of a pool token that hasn't
 	// ended, answering their IDs.
 	EndTokenPlacements(ctx context.Context, tokenID string, now time.Time) ([]string, error)
@@ -164,17 +174,21 @@ func (s *SQLStore) DeletePoolToken(ctx context.Context, id string) error {
 }
 
 const placementColumns = `seq, id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
-	runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at`
+	runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at,
+	left_reason, left_pushed, left_at`
 
 func scanPlacement(row scanner, extra ...any) (Placement, error) {
 	var p Placement
-	var created, claimed, connected, ended int64
+	var created, claimed, connected, ended, left int64
+	var pushed int
 	dest := []any{&p.Seq, &p.ID, &p.TokenID, &p.IdempotencyKey, &p.Label, &p.Repo, &p.Branch, &p.Ref, &p.Commit, &p.Status,
-		&p.Runner, &p.RunnerVersion, &p.RunnerArch, &p.RunnerTokenHash, &p.Attempts, &p.Error, &created, &claimed, &connected, &ended}
+		&p.Runner, &p.RunnerVersion, &p.RunnerArch, &p.RunnerTokenHash, &p.Attempts, &p.Error, &created, &claimed, &connected, &ended,
+		&p.Left, &pushed, &left}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return Placement{}, notFound(err)
 	}
 	p.CreatedAt, p.ClaimedAt, p.ConnectedAt, p.EndedAt = fromMillis(created), fromMillis(claimed), fromMillis(connected), fromMillis(ended)
+	p.LeftPushed, p.LeftAt = pushed != 0, fromMillis(left)
 	return p, nil
 }
 
@@ -233,7 +247,12 @@ func (s *SQLStore) ClaimPlacement(ctx context.Context, runner, version, arch, ru
 }
 
 func (s *SQLStore) PlacementConnected(ctx context.Context, id string, now time.Time) error {
-	res, err := s.exec(ctx, `UPDATE pool_placements SET connected_at = ? WHERE id = ? AND status = ?`, millis(now), id, hubapi.PoolClaimed)
+	// A runner that vanished and dials again is back; one that said it is
+	// leaving still is, whatever its tunnel does while it pushes.
+	res, err := s.exec(ctx, `UPDATE pool_placements SET connected_at = ?,
+		left_at = CASE WHEN left_reason = ? THEN 0 ELSE left_at END,
+		left_reason = CASE WHEN left_reason = ? THEN '' ELSE left_reason END
+		WHERE id = ? AND status = ?`, millis(now), hubapi.PoolLeftVanished, hubapi.PoolLeftVanished, id, hubapi.PoolClaimed)
 	if err != nil {
 		return err
 	}
@@ -243,21 +262,41 @@ func (s *SQLStore) PlacementConnected(ctx context.Context, id string, now time.T
 	return nil
 }
 
+func (s *SQLStore) PlacementLeft(ctx context.Context, id, reason string, pushed bool, now time.Time) error {
+	p := 0
+	if pushed {
+		p = 1
+	}
+	q := `UPDATE pool_placements SET left_reason = ?, left_at = ?, left_pushed = CASE WHEN ? = 1 THEN 1 ELSE left_pushed END
+		WHERE id = ? AND status = ?`
+	args := []any{reason, millis(now), p, id, hubapi.PoolClaimed}
+	if reason == hubapi.PoolLeftVanished {
+		q += ` AND left_reason = ''`
+	}
+	_, err := s.exec(ctx, q, args...)
+	return err
+}
+
+// endLeft is why a claimed placement's runner left, as it ends: released,
+// unless it had said or done otherwise already.
+const endLeft = `left_reason = CASE WHEN status = 'claimed' AND left_reason = '' AND connected_at > 0 THEN 'released' ELSE left_reason END,
+	left_at = CASE WHEN status = 'claimed' AND left_reason = '' AND connected_at > 0 THEN ? ELSE left_at END`
+
 // endStatus is what a placement that hasn't ended ends as: cancelled while
 // queued, released once claimed.
 const endStatus = `CASE status WHEN 'queued' THEN 'cancelled' ELSE 'released' END`
 
 func (s *SQLStore) EndPlacement(ctx context.Context, id string, now time.Time) (Placement, error) {
-	if _, err := s.exec(ctx, `UPDATE pool_placements SET status = `+endStatus+`, ended_at = ? WHERE id = ? AND status IN (?, ?)`,
-		millis(now), id, hubapi.PoolQueued, hubapi.PoolClaimed); err != nil {
+	if _, err := s.exec(ctx, `UPDATE pool_placements SET `+endLeft+`, status = `+endStatus+`, ended_at = ? WHERE id = ? AND status IN (?, ?)`,
+		millis(now), millis(now), id, hubapi.PoolQueued, hubapi.PoolClaimed); err != nil {
 		return Placement{}, err
 	}
 	return s.Placement(ctx, id)
 }
 
 func (s *SQLStore) EndTokenPlacements(ctx context.Context, tokenID string, now time.Time) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, s.rebind(`UPDATE pool_placements SET status = `+endStatus+`, ended_at = ?
-		WHERE token_id = ? AND status IN (?, ?) RETURNING id`), millis(now), tokenID, hubapi.PoolQueued, hubapi.PoolClaimed)
+	rows, err := s.db.QueryContext(ctx, s.rebind(`UPDATE pool_placements SET `+endLeft+`, status = `+endStatus+`, ended_at = ?
+		WHERE token_id = ? AND status IN (?, ?) RETURNING id`), millis(now), millis(now), tokenID, hubapi.PoolQueued, hubapi.PoolClaimed)
 	if err != nil {
 		return nil, err
 	}
