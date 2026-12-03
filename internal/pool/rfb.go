@@ -46,7 +46,7 @@ var PoolVNC = VNCEncodings{Quality: 5, Compress: 6}
 func (e VNCEncodings) list() []int32 {
 	return []int32{encCopyRect, encTight, encZRLE, encRaw,
 		encQuality0 + int32(e.Quality), encCompress0 + int32(e.Compress),
-		encDesktop, encLastRect, encExtSize}
+		encLastRect}
 }
 
 // rfb is a VNC connection after its handshake.
@@ -205,10 +205,11 @@ func (c *rfb) rects() (int, error) {
 		return 0, err
 	}
 	n := int(binary.BigEndian.Uint16(h[1:]))
+	pixels := 0
 	for i := 0; i < n || n == 0xffff; i++ {
 		r, err := c.full(12)
 		if err != nil {
-			return i, err
+			return pixels, err
 		}
 		w, hh := int(binary.BigEndian.Uint16(r[4:])), int(binary.BigEndian.Uint16(r[6:]))
 		enc := int32(binary.BigEndian.Uint32(r[8:]))
@@ -233,15 +234,18 @@ func (c *rfb) rects() (int, error) {
 				err = c.skip(16 * int64(l[0]))
 			}
 		case encLastRect:
-			return i, nil
+			return pixels, nil
 		default:
-			return i, fmt.Errorf("the VNC server sent encoding %d", enc)
+			return pixels, fmt.Errorf("the VNC server sent encoding %d", enc)
 		}
 		if err != nil {
-			return i, err
+			return pixels, err
+		}
+		if enc >= 0 {
+			pixels++
 		}
 	}
-	return n, nil
+	return pixels, nil
 }
 
 // tight skips a Tight rectangle of w×h.

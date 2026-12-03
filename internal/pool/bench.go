@@ -233,11 +233,12 @@ func (c *Client) benchDesktop(ctx context.Context, id string, port int, enc VNCE
 			break
 		}
 		v, err := rfbOpen(conn, enc)
-		if err == nil {
-			err = v.request(false)
-		}
-		if err == nil {
-			_, err = v.update(time.Now().Add(time.Minute))
+		// The first update may only say the desktop's size: ask until
+		// the pixels come.
+		for rects := 0; err == nil && rects == 0; {
+			if err = v.request(false); err == nil {
+				rects, err = v.update(time.Now().Add(time.Minute))
+			}
 		}
 		if err != nil {
 			_ = conn.Close()

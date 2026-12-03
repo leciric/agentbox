@@ -207,7 +207,7 @@ func benchVNC() []pool.VNCEncodings {
 // opening it asks, and stopping it.
 func (b *benchRun) extra(t *testing.T, samples int) []pool.BenchResult {
 	ctx := context.Background()
-	st := pool.BenchResult{Op: "open an agent: its status (daemon)"}
+	st := pool.BenchResult{Op: "agent status, as the daemon has it"}
 	for range samples {
 		start := time.Now()
 		if _, err := b.rt.Instance(ctx, b.name); err != nil {
