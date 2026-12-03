@@ -405,7 +405,7 @@ func TestCancelledRequestsAreNotLogged(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer inner.Close()
+			defer func() { _ = inner.Close() }()
 			store := failingStore{Store: inner, wait: tc.wait, started: make(chan struct{}), err: tc.err}
 			var log syncBuffer
 			s := &Server{Store: store, Log: &log}
@@ -420,7 +420,7 @@ func TestCancelledRequestsAreNotLogged(t *testing.T) {
 			go func() {
 				defer close(done)
 				if resp, err := http.DefaultClient.Do(req); err == nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 				}
 			}()
 			<-store.started
