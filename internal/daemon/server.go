@@ -656,6 +656,7 @@ func New(cfg Config) (*Server, error) {
 	s.credentialTell = s.tellOwner
 	s.lostResumeDelay = 10 * time.Second
 	s.connectors = s.newConnectors()
+	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellSession
 	s.processTell = s.tellUnlessRetired

@@ -104,7 +104,7 @@ export function AgentInfoCard({ agent, pr }: { agent: T.Agent; pr?: T.PullReques
         <Row label={t('agent.info.branch')} value={agent.branch} mono />
         <Row label={t('agent.info.uptime')} value={timeAgo(agent.createdAt)} />
         {agent.ip && <Row label={t('agent.info.ip')} value={agent.ip} mono />}
-        {sample && <Row label={t('agent.info.resources')} value={<span title={usageTip(sample, humanBytes, humanRate)}>{`${sample.cpu.toFixed(0)}% · ${humanBytes(sample.memory)} · ${shortRate(sample.diskRead + sample.diskWrite)}`}</span>} mono />}
+        {sample && <Row label={t('agent.info.resources')} value={<span title={sample.pod ? `${t('pod.note')}\n${usageTip(sample, humanBytes, humanRate)}` : usageTip(sample, humanBytes, humanRate)}>{`${sample.cpu.toFixed(0)}% · ${humanBytes(sample.memory)} · ${shortRate(sample.diskRead + sample.diskWrite)}${sample.pod ? ` · ${t('pod.tag')}` : ''}`}</span>} mono />}
         <Row label={t('agent.info.machineDisk')} value={diskSize(disk.data?.machine, disk.isPending)} />
         <Row label={t('agent.info.worktreeDisk')} value={diskSize(disk.data?.worktree, disk.isPending)} />
         <Row label={t('agent.info.tokens')} value={mine ? `${humanTokens(mine.total)} · ${usd(mine.costUSD)}` : '0'} />

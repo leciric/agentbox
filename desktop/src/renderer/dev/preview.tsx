@@ -191,6 +191,9 @@
 //                           (=agent) the agent's own list in its Resources panel;
 //                           =agent with &app=project is the page with no dialog
 //                           open, the sidebar's Running button showing its count
+//   ?pod=1                  agent-99 as a pool agent (dev/pod.ts): its Resources
+//                           panel, its Running entry and its Diagnostics row show
+//                           its runner pod's figures against what the pod was given
 //   ?meters=memory          the top bar's memory popover (click [data-meter=memory] with ?topbar=detailed), where its used memory goes
 //   ?meters=cpu|disk|pool   the top bar's "Host CPU", or its disk meter in VM mode or host mode
 //                           popover, against a CPU-capped agent, a paused
@@ -414,6 +417,7 @@ import { seedIssues } from './issues';
 import { setUiOffice } from '../lib/uiOffice';
 import { openRunning } from '../lib/running';
 import { runningRequest, seedRunning } from './running';
+import { packageCacheRequest, podRequest } from './pod';
 import { seedOffice, stubProjectChats } from './office';
 import { seedCockpit } from './cockpit';
 import { setGroupIdle } from '../lib/groupIdle';
@@ -460,6 +464,7 @@ const media = params.get('media'); // 'all' every project's Media, 'agent' agent
 const tokens = params.get('tokens'); // '1' the project's Tokens tab, 'agent' agent-99's own tokens card
 const meters = params.get('meters'); // "cpu" | "disk" | "disk-unmeasured" | "pool" | null
 const running = params.get('running'); // '1' | 'all' | 'agent' | null (dev/running.ts)
+const podAgent = params.get('pod') === '1'; // agent-99 as a pool agent (dev/pod.ts)
 const power = params.get('power');
 const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
@@ -1039,8 +1044,10 @@ if (linuxHost === 'move') {
 }
 // Always answered (empty unless seeded): the sidebar counts what is running.
 devRequests.push(runningRequest);
+if (podAgent) devRequests.push(podRequest);
+devRequests.push(packageCacheRequest);
+if (running || podAgent) seedRunning(podAgent);
 if (running) {
-  seedRunning();
   if (running !== 'agent') openRunning(running === 'all' ? undefined : PROJECT);
 }
 if (meters) {

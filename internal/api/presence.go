@@ -115,6 +115,8 @@ type AgentResourceHistory struct {
 	// Sampling is whether a lease asks for this agent's samples now.
 	Sampling bool                 `json:"sampling"`
 	Points   []AgentResourcePoint `json:"points"`
+	// Pod is set for a pool agent: its points are its runner pod's.
+	Pod *PodResources `json:"pod,omitempty"`
 }
 
 // AgentResourcesEvent is EventAgentResources' data: one new sample of an
@@ -122,6 +124,8 @@ type AgentResourceHistory struct {
 type AgentResourcesEvent struct {
 	Ref   string             `json:"ref"`
 	Point AgentResourcePoint `json:"point"`
+	// Pod is set for a pool agent, as in AgentResourceHistory.
+	Pod *PodResources `json:"pod,omitempty"`
 }
 
 // EventAgentResources is a new live sample of a watched agent's resources.

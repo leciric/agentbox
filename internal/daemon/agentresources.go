@@ -11,6 +11,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/runnerapi"
 )
 
 // An agent's live resources: its CPU, memory and disk, sampled every
@@ -20,6 +21,9 @@ import (
 // agent nobody has watched for a window is forgotten too.
 
 const (
+	// podReadAge is how old a pool agent's report may be: a round trip
+	// through its hub every other tick at most, while someone watches.
+	podReadAge          = 4 * time.Second
 	agentResourceEvery  = 2 * time.Second
 	agentResourceWindow = 10 * time.Minute
 )
@@ -30,6 +34,9 @@ type agentSampler struct {
 	now    func() time.Time
 	// read takes one reading of an agent's machine (agent.ReadAgentCounters).
 	read func(instance string) (agent.AgentCounters, bool)
+	// pod reads a machine that is a pool's runner pod, whose cgroup isn't on
+	// this host, from its runner's report; ok false for one that isn't.
+	pod func(instance string) (runnerapi.Usage, bool)
 
 	mu     sync.Mutex
 	series map[string]*agentSeries // by ref
@@ -39,6 +46,7 @@ type agentSeries struct {
 	instance string
 	last     agent.AgentCounters // the reading the next point is a delta from
 	points   []api.AgentResourcePoint
+	pod      *runnerapi.Usage // a pool agent's latest report
 }
 
 func newAgentSampler() *agentSampler {
@@ -80,7 +88,7 @@ func (s *Server) sampleWatched(ctx context.Context) {
 		instances[ref] = a.Instance
 	}
 	for ref, point := range s.agentSamples.sample(instances) {
-		s.events.publish(api.EventAgentResources, api.AgentResourcesEvent{Ref: ref, Point: point})
+		s.events.publish(api.EventAgentResources, api.AgentResourcesEvent{Ref: ref, Point: point, Pod: s.agentSamples.podOf(ref)})
 	}
 }
 
@@ -91,7 +99,19 @@ func (s *Server) sampleWatched(ctx context.Context) {
 func (a *agentSampler) sample(instances map[string]string) map[string]api.AgentResourcePoint {
 	now := a.now()
 	readings := make(map[string]agent.AgentCounters, len(instances))
+	pods := map[string]runnerapi.Usage{}
 	for ref, instance := range instances {
+		if a.pod != nil {
+			if u, ok := a.pod(instance); ok {
+				// Measured between the runner's own samples, at its times.
+				pods[ref] = u
+				readings[ref] = agent.AgentCounters{
+					At: u.At, CPU: time.Duration(u.CPUUsec) * time.Microsecond, Memory: u.Memory,
+					DiskRead: uint64(u.DiskRead), DiskWrite: uint64(u.DiskWrite),
+				}
+				continue
+			}
+		}
 		if c, ok := a.read(instance); ok {
 			c.At = now
 			readings[ref] = c
@@ -108,9 +128,18 @@ func (a *agentSampler) sample(instances map[string]string) map[string]api.AgentR
 		}
 		// A reading more than two ticks old (nobody watched in between) would
 		// average over the gap: it only starts the series again.
-		if !sr.last.At.IsZero() && now.Sub(sr.last.At) <= 2*a.every+a.every/2 {
+		gap := 2*a.every + a.every/2
+		if u, ok := pods[ref]; ok {
+			sr.pod = &u
+			if c.At.Equal(sr.last.At) {
+				continue // the runner hasn't sampled since
+			}
+			// Its reports come a round trip late, as often as it samples.
+			gap = max(gap, 3*time.Duration(u.EverySeconds)*time.Second+podReadAge)
+		}
+		if !sr.last.At.IsZero() && c.At.Sub(sr.last.At) <= gap {
 			r := agent.Rates(sr.last, c)
-			p := api.AgentResourcePoint{At: now.UTC(), CPU: r.CPU, Memory: r.Memory, Swap: r.Swap, DiskRead: r.DiskRead, DiskWrite: r.DiskWrite}
+			p := api.AgentResourcePoint{At: c.At.UTC(), CPU: r.CPU, Memory: r.Memory, Swap: r.Swap, DiskRead: r.DiskRead, DiskWrite: r.DiskWrite}
 			sr.points = append(sr.points, p)
 			out[ref] = p
 		}
@@ -128,6 +157,17 @@ func (a *agentSampler) sample(instances map[string]string) map[string]api.AgentR
 		}
 	}
 	return out
+}
+
+// podOf is a pool agent's latest report as the apps show it; nil for an
+// agent that isn't one.
+func (a *agentSampler) podOf(ref string) *api.PodResources {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if sr, ok := a.series[ref]; ok {
+		return toAPIPod(sr.pod)
+	}
+	return nil
 }
 
 // history is an agent's points, oldest first.
@@ -154,5 +194,20 @@ func (s *Server) agentResources(w http.ResponseWriter, r *http.Request) error {
 		WindowSeconds:   int(s.agentSamples.window / time.Second),
 		Sampling:        slices.Contains(s.presence.sampling(), ref),
 		Points:          s.agentSamples.history(ref),
+		Pod:             s.agentSamples.podOf(ref),
 	})
+}
+
+// podUsage reads a pool agent's report, no older than maxAge; ok false for a
+// machine that isn't a pod, or whose runner didn't answer.
+func (s *Server) podUsage(maxAge time.Duration) func(instance string) (runnerapi.Usage, bool) {
+	return func(instance string) (runnerapi.Usage, bool) {
+		if s.pools == nil || !s.pools.Has(instance) {
+			return runnerapi.Usage{}, false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		u, err := s.pools.Usage(ctx, instance, maxAge)
+		return u, err == nil
+	}
 }

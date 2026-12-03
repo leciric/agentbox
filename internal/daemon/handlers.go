@@ -27,6 +27,7 @@ import (
 	"agentbox/internal/iossim"
 	"agentbox/internal/notes"
 	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -1876,10 +1877,38 @@ func toAPIUsage(host agent.HostUsage, agents []agent.AgentUsage) api.Usage {
 	for _, a := range agents {
 		u.Agents = append(u.Agents, api.AgentUsage{
 			Ref: a.Ref(), State: a.State, CPU: a.CPU, Memory: a.Memory, Processes: a.Processes,
-			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite,
+			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite, Pod: toAPIPod(a.Pod),
 		})
 	}
 	return u
+}
+
+// toAPIPod is a runner's report as the apps show it; nil for none.
+func toAPIPod(u *runnerapi.Usage) *api.PodResources {
+	if u == nil {
+		return nil
+	}
+	l := u.Limits
+	out := &api.PodResources{
+		At: u.At, Pod: l.Pod, Node: l.Node,
+		CPURequest: float64(l.CPURequest) / 1000, CPULimit: float64(l.CPULimit) / 1000, CPULimited: l.CPULimited,
+		MemoryRequest: l.MemoryRequest, MemoryLimit: l.MemoryLimit, MemoryLimited: l.MemoryLimited,
+		CPU: u.CPU, Memory: u.Memory, Processes: u.Processes,
+		MemoryPeak: u.MemoryPeak, Workspace: u.Workspace, Docker: u.Docker,
+		Top: make([]api.PodProcess, 0, len(u.Top)),
+	}
+	// A runner the chart didn't tell (an older chart, a pod run by hand):
+	// what the node has, as the pod sees it.
+	if out.CPULimit == 0 && !l.CPULimited {
+		out.CPULimit = float64(l.NodeCores)
+	}
+	if out.MemoryLimit == 0 && !l.MemoryLimited {
+		out.MemoryLimit = l.NodeMemory
+	}
+	for _, p := range u.Top {
+		out.Top = append(out.Top, api.PodProcess{PID: p.PID, Name: p.Name, Command: p.Command, CPU: p.CPU, Memory: p.Memory})
+	}
+	return out
 }
 
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) error {
