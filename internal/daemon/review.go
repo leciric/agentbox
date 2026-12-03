@@ -211,7 +211,13 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 		}
 	}
 	changes := map[string]api.AgentChanges{}
-	for i, c := range agentChanges(done, prs, polledChanges) {
+	measure := polledChanges
+	if len(done) > 0 {
+		// A finished agent is most often stopped: measured once, not on
+		// every poll of the review list and the Work page.
+		measure = s.polledChangesIn(ctx, p.Name)
+	}
+	for i, c := range agentChanges(done, prs, measure) {
 		changes[done[i].Name] = c
 	}
 	marks := s.mergeMarks(ctx, p.Name)
