@@ -15,7 +15,9 @@ func countingIncus(t *testing.T) (Client, func() int, string) {
 	t.Helper()
 	dir := t.TempDir()
 	count, status := filepath.Join(dir, "count"), filepath.Join(dir, "status")
-	os.WriteFile(status, []byte("Stopped"), 0o644)
+	if err := os.WriteFile(status, []byte("Stopped"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	c := fakeIncus(t, `case "$1" in
 list) echo x >> `+count+`; sleep 0.2; echo "[{\"name\":\"a\",\"status\":\"$(cat `+status+`)\"}]";;
 start) echo Running > `+status+`;;
