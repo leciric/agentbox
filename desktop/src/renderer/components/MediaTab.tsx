@@ -29,7 +29,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { formatDateTime, useT } from '../lib/i18n';
 import { useSeeMedia } from '../lib/notifications';
-import { clock, describeAll, kindInfo, mediaKinds, mediaUrl } from '../lib/media';
+import { clock, describeAll, kindInfo, mediaKinds, mediaThumbUrl, mediaUrl } from '../lib/media';
 import { applyMediaEvent, loadedItems, useMediaCounts, useMediaPages, useNextPageNear } from '../lib/mediaPages';
 import { cn, errorMessage, humanBytes, timeAgo, timeUntil } from '../lib/utils';
 import { cachedStill, Unplayable, unplayable, videoStill } from '../lib/videoStills';
@@ -575,7 +575,9 @@ export function MediaCard({
           ) : null}
         </div>
         <div className="px-3 py-2.5">
-          <div className="truncate text-[13px] font-medium text-primary">{item.name}</div>
+          <div className="truncate text-[13px] font-medium text-primary" {...timed('media-card')}>
+            {item.name}
+          </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-subtle">
             {item.source === 'agent' ? <Bot className="size-3" /> : <User className="size-3" />}
             <span>{item.source === 'agent' ? t('agent.mediaTab.sourceAgent') : t('agent.mediaTab.sourceYou')}</span>
@@ -646,6 +648,27 @@ function Tick({ checked }: { checked: boolean }) {
   );
 }
 
+// timed names an element for the browser's Element Timing, which reports when
+// it's painted: what dev/mediaBench.tsx times the gallery by.
+const timed = (name: string) => ({ elementtiming: name }) as object;
+
+// ScreenshotThumb is a screenshot's thumbnail, a small JPEG the daemon makes
+// once, or its file when there is none (an older daemon, the web app's hub).
+function ScreenshotThumb({ item }: { item: T.MediaItem }) {
+  const [full, setFull] = useState(false);
+  return (
+    <img
+      src={full ? mediaUrl(item) : mediaThumbUrl(item)}
+      onError={() => setFull(true)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      {...timed('media-thumb')}
+      className="size-full object-cover object-top transition duration-500 group-hover:scale-[1.03]"
+    />
+  );
+}
+
 function Thumbnail({ item }: { item: T.MediaItem }) {
   const ref = useRef<HTMLPreElement>(null);
   const near = useNear(ref, item.kind === 'log');
@@ -653,7 +676,7 @@ function Thumbnail({ item }: { item: T.MediaItem }) {
   switch (item.kind) {
     case 'screenshot':
       return /\.(png|jpe?g|gif|webp)$/i.test(item.file ?? '') ? (
-        <img src={mediaUrl(item)} alt="" loading="lazy" decoding="async" className="size-full object-cover object-top transition duration-500 group-hover:scale-[1.03]" />
+        <ScreenshotThumb item={item} />
       ) : (
         <IconTile icon={Camera} />
       );
@@ -710,9 +733,12 @@ function VideoStill({ item }: { item: T.MediaItem }) {
   const ref = useRef<HTMLDivElement>(null);
   const [still, setStill] = useState(() => cachedStill(id));
   const [broken, setBroken] = useState(false);
+  // The daemon's poster frame comes first; only without one (no ffmpeg where
+  // the daemon runs) does the tile draw its own from the video.
+  const [poster, setPoster] = useState(true);
   useEffect(() => {
     const el = ref.current;
-    if (still || broken || !el) return;
+    if (poster || still || broken || !el) return;
     let loading: AbortController | undefined;
     const seen = new IntersectionObserver(
       ([entry]) => {
@@ -735,7 +761,7 @@ function VideoStill({ item }: { item: T.MediaItem }) {
       seen.disconnect();
       loading?.abort();
     };
-  }, [id, still, broken]);
+  }, [id, still, broken, poster]);
   if (broken) {
     return (
       <div className="flex size-full flex-col items-center justify-center gap-2 text-faint">
@@ -744,7 +770,10 @@ function VideoStill({ item }: { item: T.MediaItem }) {
       </div>
     );
   }
-  return <div ref={ref} className="size-full">{still && <img src={still} alt="" className="size-full object-cover" />}</div>;
+  if (poster && !still) {
+    return <img src={mediaThumbUrl(item)} onError={() => setPoster(false)} alt="" loading="lazy" decoding="async" {...timed('media-thumb')} className="size-full object-cover" />;
+  }
+  return <div ref={ref} className="size-full">{still && <img src={still} alt="" {...timed('media-thumb')} className="size-full object-cover" />}</div>;
 }
 
 function IconTile({ icon: Icon }: { icon: ComponentType<{ className?: string }> }) {

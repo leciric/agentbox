@@ -252,6 +252,8 @@ const bridge = {
   // mediaUrl is where the renderer loads a media item's file from; main/media.ts serves it.
   mediaUrl: (id: string, path?: string): string =>
     `agentbox-media://media/${encodeURIComponent(id)}${path ? '/' + path.split('/').map(encodeURIComponent).join('/') : ''}`,
+  // mediaThumbUrl is a screenshot's or recording's thumbnail, for a gallery's card.
+  mediaThumbUrl: (id: string): string => `agentbox-media://thumb/${encodeURIComponent(id)}`,
   // Updating the app in place (main/updater.ts): whether this install can,
   // and the update itself, which restarts the app when it succeeds.
   appUpdate: {

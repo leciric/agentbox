@@ -142,7 +142,10 @@
 //                           agent-12's Overview, its disk IO beside its CPU
 //   ?media=project|agent|all  a project's Media, 360 items across fourteen agents; all, the all-projects view
 //                           with long names and unbroken notes, or agent-99's
-//                           own Media tab, at the width of a narrow window
+//                           own Media tab, at the width of a narrow window;
+//                           &scale=10000 that many items, &files=<url> real files
+//                           for them, &bench=1 behind an Open button that times
+//                           the view's first paint (dev/mediaBench.tsx)
 //   ?review=1               "Ready to review" in the top bar's inbox, three
 //                           agents waiting, agent-12's carousel
 //   ?review=media           the same with agent-15 (first in the list) holding 6 recordings and 4 screenshots and long check titles
@@ -234,7 +237,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles.css';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ConnectionState, HostSetupStatus } from '../../preload';
 import type * as T from '../../shared/api';
@@ -282,6 +285,12 @@ import { PastAgents } from '../components/PastAgents';
 import { PageArrivals } from '../components/pages/PageArrivals';
 import { PagePreviewHost } from '../components/pages/PagePreview';
 import { ScopedMediaPages } from '../components/pages/MediaPages';
+import { MediaBench } from './mediaBench';
+
+// MaybeBench puts a ?media= view behind MediaBench's Open button with &bench=1.
+function MaybeBench({ children }: { children: ReactNode }) {
+  return params.get('bench') ? <MediaBench>{children}</MediaBench> : <>{children}</>;
+}
 
 import { mockMedia, NotificationsPreview, seedNotifications } from './notifications';
 import { ReviewPreview, seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
@@ -465,8 +474,8 @@ if (home) {
     memory('g3', 'Answer in Portuguese', 'Reply in Brazilian Portuguese when I write to you in it.', ''),
   ]);
 }
-if (media === 'all') seedAllMedia();
-else if (media) seedMedia(queryClient);
+if (media === 'all') seedAllMedia(Number(params.get('scale')) || undefined, params.get('files') ?? undefined);
+else if (media) seedMedia(queryClient, Number(params.get('scale')) || undefined, params.get('files') ?? undefined);
 if (notify) seedNotifications(queryClient, mockMedia());
 if (review || appView) seedReview(queryClient);
 // The fixture agents' timelines (dev/timeline.ts), for the right panel's
@@ -841,9 +850,11 @@ function Preview() {
   if (media === 'project') {
     return (
       <div style={{ padding: 24, font: '13px var(--font-sans)' }}>
+        <MaybeBench>
         <ScopedMediaPages project={PROJECT} variant="page">
           <ProjectMediaPanel project={PROJECT} />
         </ScopedMediaPages>
+        </MaybeBench>
       </div>
     );
   }
@@ -851,7 +862,9 @@ function Preview() {
   if (media === 'all') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
+        <MaybeBench>
         <AllMediaView onSelect={() => {}} />
+        </MaybeBench>
       </div>
     );
   }
@@ -859,9 +872,11 @@ function Preview() {
   if (media === 'agent') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
+        <MaybeBench>
         <ScopedMediaPages project={PROJECT} agent={`${PROJECT}/agent-12`} variant="fill">
           <MediaTab agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} />
         </ScopedMediaPages>
+        </MaybeBench>
       </div>
     );
   }

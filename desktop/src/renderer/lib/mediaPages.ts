@@ -13,6 +13,9 @@ import { searchMedia } from './media.ts';
 
 export const mediaPageSize = 40;
 
+// mediaCacheTime is how long a closed Media view's items and counts stay cached.
+export const mediaCacheTime = 30 * 60_000;
+
 // MediaScope is one Media list: whose items, and what its filters keep.
 export interface MediaScope {
   project?: string;
@@ -67,6 +70,10 @@ export function useMediaPages(scope: MediaScope) {
     initialPageParam: '',
     getNextPageParam: (last) => last.next || undefined,
     staleTime: Infinity,
+    // Kept while closed, so opening a view again shows its items at once
+    // rather than after the daemon answers again: half an hour, not the
+    // five minutes queries get.
+    gcTime: mediaCacheTime,
     // A new filter or search keeps the last one's items until its own come.
     placeholderData: keepPreviousData,
   });
@@ -83,7 +90,7 @@ export function useNextPageNear(pages: { hasNextPage: boolean; isFetchingNextPag
 
 // useMediaCounts is the counts on a Media list's filters.
 export function useMediaCounts(scope: MediaScope) {
-  return useQuery({ queryKey: ['mediaCounts', scopeKey(scope)], queryFn: () => api.mediaCounts(mediaQuery(scope)), placeholderData: keepPreviousData });
+  return useQuery({ queryKey: ['mediaCounts', scopeKey(scope)], queryFn: () => api.mediaCounts(mediaQuery(scope)), placeholderData: keepPreviousData, gcTime: mediaCacheTime });
 }
 
 // inScope is whether a list's filters keep an item. Unseen isn't asked: an

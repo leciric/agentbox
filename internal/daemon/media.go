@@ -420,7 +420,7 @@ func (s *Server) mediaToDelete(ctx context.Context, project, agent string, req a
 				return failed != nil
 			}
 			// The same search as the list's, so "Delete all" takes what it showed.
-			item, err := labels.label(it)
+			item, err := labels.unplaced(it)
 			failed = err
 			return err != nil || !mediaMatches(item, terms)
 		})

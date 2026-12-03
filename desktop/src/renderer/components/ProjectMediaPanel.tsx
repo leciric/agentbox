@@ -42,7 +42,9 @@ export function ProjectMediaPanel({ project }: { project: string }) {
   const visible = useMemo(() => loadedItems(media.data), [media.data]);
   // The agents that have shown something, newest item first, each with a count.
   const agents = counts.data?.agents ?? [];
-  const items = agents.reduce((n, a) => n + a.count, 0);
+  // The first page draws without waiting for the counts, which read every
+  // item: until they come, what it holds is what there is.
+  const items = counts.data ? agents.reduce((n, a) => n + a.count, 0) : visible.length;
   const bytes = agents.reduce((n, a) => n + a.bytes, 0); // what the project's media takes on disk, since freeing that is why you delete it
   const index = visible.findIndex((item) => item.id === openId);
   useNextPageNear(media, index, visible.length);
@@ -55,7 +57,7 @@ export function ProjectMediaPanel({ project }: { project: string }) {
     return item.agentGone ? t('project.media.agentRemoved', { label: base }) : base;
   };
 
-  if (media.isPending || counts.isPending) return null;
+  if (media.isPending && !media.isPlaceholderData) return null;
   if (items === 0) {
     return (
       <div className="panel rounded-2xl">

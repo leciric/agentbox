@@ -46,7 +46,9 @@ export function AllMediaView({ onSelect }: { onSelect: (view: View) => void }) {
   const counts = useMediaCounts({ kinds: shownKinds, project, agent });
   const loaded = useMemo(() => loadedItems(media.data), [media.data]);
   const projectOf = (m: T.MediaItem) => m.agent.split('/')[0];
-  const total = everything.data?.total ?? 0;
+  // The first page draws without waiting for the counts, which read every
+  // item: until they come, what it holds is what there is.
+  const total = everything.data?.total ?? loaded.length;
   const inProject = counts.data?.agents.reduce((n, a) => n + a.count, 0) ?? 0;
   // The open item stays in an Unseen-only list once opening it marks it seen,
   // and in a Favorites-only one once it's unstarred, so the viewer doesn't

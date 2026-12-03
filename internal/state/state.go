@@ -1309,6 +1309,14 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// An agent's Media list, newest first, read from its own items: with only
+	// media_by_project, it walked the whole project's for them, all of it for
+	// an agent whose items are old.
+	`CREATE INDEX media_by_agent_time ON media (project, agent, created_at, id)`,
+	`DROP INDEX media_by_agent`, // media_by_agent_time's first three columns
+	// The counts on a Media view's filters (MediaTallies) read this rather
+	// than the table; and an agent's list of one kind reads its newest of it.
+	`CREATE INDEX media_tallies ON media (project, agent, kind, created_at, id, size, favorite)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

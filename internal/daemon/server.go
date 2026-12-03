@@ -908,6 +908,7 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/agents/{project}/{agent}/media/delete", s.deleteAgentMedia)
 	h("GET /v1/media/{id}", s.mediaItem)
 	h("GET /v1/media/{id}/file", s.mediaFile)
+	h("GET /v1/media/{id}/thumb", s.mediaThumb)
 	h("DELETE /v1/media/{id}", s.deleteMedia)
 	h("PATCH /v1/media/{id}", s.updateMedia)
 	h("GET /v1/media", s.allMedia)

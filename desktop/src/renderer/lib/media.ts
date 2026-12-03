@@ -9,6 +9,12 @@ export function mediaUrl(item: Pick<T.MediaItem, 'id'>, path?: string): string {
   return window.agentbox.mediaUrl(item.id, path);
 }
 
+// mediaThumbUrl is a screenshot's or recording's thumbnail (the daemon's
+// GET /v1/media/{id}/thumb), what a gallery's card shows instead of the file.
+export function mediaThumbUrl(item: Pick<T.MediaItem, 'id'>): string {
+  return window.agentbox.mediaThumbUrl(item.id);
+}
+
 export const mediaKinds: { kind: string; label: string; one: string; icon: ComponentType<{ className?: string }> }[] = [
   // label and one are read when they're shown, in the language of the moment.
   {

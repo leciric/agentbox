@@ -229,6 +229,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   },
   mediaUrl: (id: string, path?: string) =>
     `${apiBase()}/v1/media/${encodeURIComponent(id)}/file${path ? `?path=${encodeURIComponent(path)}` : ''}`,
+  mediaThumbUrl: (id: string) => `${apiBase()}/v1/media/${encodeURIComponent(id)}/thumb`,
   chatImageUrl: (path: string) => `${apiBase()}${path}`,
   // No offscreen window to draw a page in: its tile is drawn from its title.
   // The phone has no render host: a chat's page is its frame's srcdoc, under
