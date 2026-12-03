@@ -74,6 +74,41 @@ pub async fn fetch(client: Client, item: MediaItem) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// fetch_thumb is a screenshot's or recording's thumbnail on disk: the 480px
+/// JPEG the daemon makes once (GET /v1/media/{id}/thumb), a few tens of KB
+/// where the file is hundreds, or a recording's whole video. A daemon with
+/// none for it (an older one, a kind with no picture, no ffmpeg for a
+/// recording) gets the file itself, as fetch does.
+pub async fn fetch_thumb(client: Client, item: MediaItem) -> Result<PathBuf> {
+    let path = thumb_path(&item);
+    if path.exists() {
+        return Ok(path);
+    }
+    let bytes = match client
+        .raw(
+            agentbox_api::client::Method::GET,
+            &format!("/v1/media/{}/thumb", item.id),
+            None,
+        )
+        .await
+    {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        _ => return fetch(client, item).await,
+    };
+    std::fs::create_dir_all(cache_dir())?;
+    let part = path.with_extension("part");
+    std::fs::write(&part, &bytes)?;
+    std::fs::rename(&part, &path)?;
+    Ok(path)
+}
+
+/// thumb_path is where an item's thumbnail goes, beside its file in the cache.
+fn thumb_path(item: &MediaItem) -> PathBuf {
+    let file = cached(item);
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    file.with_file_name(format!("{stem}.thumb.jpg"))
+}
+
 /// Look is how an item is shown, by its kind and file, as the Electron
 /// app's viewer does (MediaParts.tsx's ViewerBody and Thumbnail).
 #[derive(Clone, Debug, PartialEq)]
@@ -524,6 +559,13 @@ mod tests {
             created_at: format!("2026-11-05T08:00:{at}Z"),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_thumbnail_is_cached_beside_its_file() {
+        let m = item("m 1", "screenshot", "shot", "00");
+        assert_eq!(thumb_path(&m).file_name().unwrap(), "m_1.thumb.jpg");
+        assert_eq!(thumb_path(&m).parent(), cached(&m).parent());
     }
 
     #[test]

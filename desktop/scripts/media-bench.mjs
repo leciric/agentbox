@@ -22,7 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'agent,all', settle: 2_000, hover: 150 };
+const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'agent,all', settle: 2_000, hover: 150, css: '' };
 for (let i = 2; i < process.argv.length; i++) {
   const key = process.argv[i].replace(/^--/, '');
   if (!(key in args)) throw new Error(`Unknown argument: ${process.argv[i]}`);
@@ -79,7 +79,7 @@ async function buildPreview() {
   const { build, loadConfigFromFile, mergeConfig } = await import('vite');
   const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, join(desktop, 'vite.config.mts'));
   copyFileSync(join(desktop, '../CHANGELOG.md'), join(desktop, 'src/renderer/changelog.md'));
-  const preview = mergeConfig(config, { logLevel: 'warn', build: { outDir: out, emptyOutDir: true } });
+  const preview = mergeConfig(config, { logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: !process.env.BENCH_NO_MINIFY } });
   preview.build.rollupOptions.input = { preview: join(desktop, 'src/renderer/dev/preview.html') };
   await build({ ...preview, configFile: false });
   const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.wasm': 'application/wasm' };
@@ -116,6 +116,9 @@ for (const view of args.views.split(',')) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await context.newPage();
       await page.goto(`${args.url}/dev/preview.html?media=${view}&scale=${args.scale}&files=${encodeURIComponent(files.url)}&bench=1`, { waitUntil: 'networkidle' });
+      await page.evaluate(() => window.mediaBench.ready());
+      // --css tries a style change without building again: what it saves.
+      if (args.css) await page.addStyleTag({ content: args.css });
       if (hover) {
         await page.hover('[data-bench-open]');
         await page.waitForTimeout(args.hover);
@@ -133,12 +136,12 @@ for (const view of args.views.split(',')) {
   }
   for (const when of ['cold', 'hovered', 'warm']) {
     const of = (key) => median(runs[when].map((run) => run[key]));
-    rows.push({ view, when, content: of('content'), thumb: of('thumb'), thumbs: of('thumbs'), painted: `${of('painted')}/${of('inView')}` });
+    rows.push({ view, when, floor: of('floor'), frame: of('frame'), content: of('content'), thumb: of('thumb'), thumbs: of('thumbs'), painted: `${of('painted')}/${of('inView')}` });
   }
 }
 await browser.close();
 files.server.close();
 built?.server.close();
 console.log(`${args.scale} items, ${args.size}, median of ${args.runs}, ms from the click`);
-console.log('view     open     first card  first thumb  screenful of thumbs  painted');
-for (const r of rows) console.log(`${r.view.padEnd(8)} ${r.when.padEnd(8)} ${r.content.toFixed(0).padStart(10)} ${r.thumb.toFixed(0).padStart(12)} ${r.thumbs.toFixed(0).padStart(20)}  ${r.painted}`);
+console.log('view     open     floor  card frame  card painted  first thumb  screenful of thumbs  painted');
+for (const r of rows) console.log(`${r.view.padEnd(8)} ${r.when.padEnd(8)} ${r.floor.toFixed(0).padStart(5)} ${r.frame.toFixed(0).padStart(10)} ${r.content.toFixed(0).padStart(13)} ${r.thumb.toFixed(0).padStart(12)} ${r.thumbs.toFixed(0).padStart(20)}  ${r.painted}`);

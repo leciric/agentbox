@@ -104,10 +104,12 @@ export function prefetchMedia(queryClient: QueryClient, scope: MediaScope): void
 }
 
 // usePrefetchMedia is prefetchMedia as a tab's handlers.
-export function usePrefetchMedia(scope: MediaScope): { onPointerEnter: () => void; onFocus: () => void } {
+// Pointer-down too: a touch, or a click with no pointer moving to it first,
+// still starts the read before the click lands.
+export function usePrefetchMedia(scope: MediaScope): { onPointerEnter: () => void; onPointerDown: () => void; onFocus: () => void } {
   const queryClient = useQueryClient();
   const prefetch = () => prefetchMedia(queryClient, scope);
-  return { onPointerEnter: prefetch, onFocus: prefetch };
+  return { onPointerEnter: prefetch, onPointerDown: prefetch, onFocus: prefetch };
 }
 
 // useNextPageNear reads the next page when the viewer, open on item index of
@@ -135,7 +137,7 @@ export function inScope(scope: MediaScope, item: T.MediaItem): boolean {
     (!scope.kinds?.length || scope.kinds.includes(item.kind)) &&
     (!scope.only || scope.only === item.kind) &&
     (!scope.favorite || item.favorite === true) &&
-    searchMedia([item], scope.q ?? '').length > 0
+    (!scope.q?.trim() || searchMedia([item], scope.q).length > 0)
   );
 }
 

@@ -919,12 +919,17 @@ function devMedia(path: string): unknown {
   if (url.pathname.endsWith('/counts')) {
     const base = { kinds: scope.kinds };
     const out: T.MediaCounts = { total: 0, bytes: 0, kinds: {}, favorites: 0, unseen: 0, agents: [], projects: [], matching: 0, matchingBytes: 0 };
-    for (const m of all.filter((m) => inScope(base, m))) {
+    const projects = new Map<string, T.MediaProjectCount>();
+    const agents = new Map<string, T.MediaAgentCount>();
+    for (const m of all) {
+      if (!inScope(base, m)) continue;
       const [project, name] = m.agent.split('/');
-      const p = out.projects.find((x) => x.project === project) ?? out.projects[out.projects.push({ project, count: 0 }) - 1];
+      let p = projects.get(project);
+      if (!p) projects.set(project, (p = out.projects[out.projects.push({ project, count: 0 }) - 1]));
       p.count++;
       if (scope.project && project !== scope.project) continue;
-      const a = out.agents.find((x) => x.agent === m.agent) ?? out.agents[out.agents.push({ agent: m.agent, name, title: m.agentTitle, gone: m.agentGone, count: 0, bytes: 0 }) - 1];
+      let a = agents.get(m.agent);
+      if (!a) agents.set(m.agent, (a = out.agents[out.agents.push({ agent: m.agent, name, title: m.agentTitle, gone: m.agentGone, count: 0, bytes: 0 }) - 1]));
       a.count++;
       a.bytes += m.size;
       if (scope.agent && name !== scope.agent) continue;
@@ -942,11 +947,19 @@ function devMedia(path: string): unknown {
   }
   const from = Number(q.get('cursor') || 0);
   const limit = Number(q.get('limit') || 0);
-  const items = all.filter((m) => keep(m, scope));
-  if (!limit) return items;
-  const page: T.MediaPage = { items: items.slice(from, from + limit) };
-  if (from + limit < items.length) page.next = String(from + limit);
-  return page;
+  if (!limit) return all.filter((m) => keep(m, scope));
+  // A page reads only as far as its end, as the daemon's does.
+  const items: T.MediaItem[] = [];
+  let seen = 0;
+  for (const m of all) {
+    if (!keep(m, scope)) continue;
+    if (seen++ < from) continue;
+    if (items.length === limit) {
+      return { items, next: String(from + limit) } satisfies T.MediaPage;
+    }
+    items.push(m);
+  }
+  return { items } satisfies T.MediaPage;
 }
 
 function stacked(number: number, title: string, headBranch: string, baseBranch: string, agent: string, additions: number, deletions: number): T.PullRequest {
@@ -2863,11 +2876,16 @@ export function installDevBridge(): void {
       // The galleries read a page at a time, and their counts.
       if (method === 'GET' && (devState.media || devState.allMedia) && /^\/v1\/media(\/counts)?(\?|$)/.test(path))
         return { status: 200, body: JSON.stringify(devMedia(path)), contentType: 'application/json' };
-      // The ?media= scenarios' gallery, the project's and agent-99's.
-      if (method === 'GET' && devState.media && path.startsWith(`/v1/projects/${PROJECT}/media`))
-        return { status: 200, body: JSON.stringify(devState.media), contentType: 'application/json' };
-      if (method === 'GET' && devState.media && path === `/v1/agents/${PROJECT}/agent-99/media`)
-        return { status: 200, body: JSON.stringify(devState.media.filter((m) => m.agentName === 'agent-99')), contentType: 'application/json' };
+      // A project's and an agent's lists and counts, paged and filtered as
+      // GET /v1/media is: answering the whole gallery here drew every item
+      // of a ?scale= gallery at once.
+      const scoped = method === 'GET' && devState.media ? path.match(/^\/v1\/(?:projects\/([^/?]+)|agents\/([^/?]+)\/([^/?]+))\/media(\/counts)?(?:\?(.*))?$/) : null;
+      if (scoped) {
+        const q = new URLSearchParams(scoped[5] ?? '');
+        q.set('project', decodeURIComponent(scoped[1] ?? scoped[2]));
+        if (scoped[3]) q.set('agent', decodeURIComponent(scoped[3]));
+        return { status: 200, body: JSON.stringify(devMedia(`/v1/media${scoped[4] ?? ''}?${q}`)), contentType: 'application/json' };
+      }
       // Nothing is ready to review unless a scenario says so (dev/review.tsx).
       if (method === 'GET' && path.startsWith('/v1/review')) return { status: 200, body: JSON.stringify(pageOf([])), contentType: 'application/json' };
       // Outside the ?notify= scenarios the inbox has no questions: what fell
