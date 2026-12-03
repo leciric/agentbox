@@ -22,6 +22,7 @@ import { HostFootprint } from './ResourceControls';
 import { Button } from './ui/button';
 import { Notice, Panel } from './ui/card';
 import { Tip } from './ui/tooltip';
+import { podCPUMax } from './PodResources';
 
 // Settings → Diagnostics, after T3Code's: what the daemon (and the app, its
 // spans named "app …") has been slow at or failed at over a period, when it
@@ -492,12 +493,15 @@ function ResourceHistory() {
             <SeriesRow
               key={a.ref}
               id={a.ref}
-              name={a.ref}
+              name={a.pod ? `${a.ref} · ${t('pod.tag')}${a.pod.node ? ` (${a.pod.node})` : ''}` : a.ref}
               mono
               samples={a.samples}
               cpu={(s) => s.cpu}
               memory={(s) => s.memory}
-              memMax={lastVM?.memTotal}
+              // A pool agent's figures are its pod's, against what the pod
+              // may use, not this computer's VM.
+              cpuMax={a.pod ? podCPUMax(a.pod) : undefined}
+              memMax={a.pod ? a.pod.memoryLimit || undefined : lastVM?.memTotal}
               windowMs={spec.ms}
               bucketMs={bucketMs}
             />

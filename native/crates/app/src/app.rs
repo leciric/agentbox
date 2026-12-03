@@ -34,6 +34,7 @@ mod new_task;
 mod office_entry;
 mod panel;
 mod past;
+mod pod;
 mod presence;
 mod projects_load;
 pub(crate) mod pulls;

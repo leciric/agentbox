@@ -58,6 +58,45 @@ type Runtime struct {
 	queued   map[string]Queue     // where each machine waiting for a runner is in its pool's queue, by name
 	left     map[string]time.Time // when each placement was first seen without the runner that connected for it, by ID
 	settings map[string]int       // how many setups of each machine are under way (SettingUp), by name
+	usage    map[string]reported  // each machine's latest usage report, by name
+}
+
+// reported is a usage report, and when this daemon got it.
+type reported struct {
+	placement string
+	got       time.Time
+	usage     runnerapi.Usage
+}
+
+var _ agentrt.Reported = (*Runtime)(nil)
+
+// Usage is name's runner's latest report of its pod's use. One got from the
+// same placement within maxAge is answered again rather than asked for: the
+// usage loop, the agent's page and What's running all read it, and each read
+// is a round trip through the hub, while the runner samples only every few
+// seconds anyway.
+func (r *Runtime) Usage(ctx context.Context, name string, maxAge time.Duration) (runnerapi.Usage, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return runnerapi.Usage{}, err
+	}
+	r.mu.Lock()
+	last, ok := r.usage[name]
+	r.mu.Unlock()
+	if ok && last.placement == id && time.Since(last.got) < maxAge {
+		return last.usage, nil
+	}
+	u, err := c.Usage(ctx, id)
+	if err != nil {
+		return runnerapi.Usage{}, err
+	}
+	r.mu.Lock()
+	if r.usage == nil {
+		r.usage = map[string]reported{}
+	}
+	r.usage[name] = reported{placement: id, got: time.Now(), usage: u}
+	r.mu.Unlock()
+	return u, nil
 }
 
 // SettingUp records that name's runner is being set up, until done is called:
@@ -157,6 +196,7 @@ func (r *Runtime) Forget(name string) {
 	defer r.mu.Unlock()
 	delete(r.machines, name)
 	delete(r.queued, name)
+	delete(r.usage, name)
 }
 
 // Has reports whether name is one of r's machines: what agentrt.Placed routes

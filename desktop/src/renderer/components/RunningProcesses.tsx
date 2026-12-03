@@ -20,6 +20,7 @@ import { cn, errorMessage, humanBytes } from '../lib/utils';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Tip } from './ui/tooltip';
+import { PodLimits, PodTop } from './PodResources';
 
 // refreshEvery is how often an open list is read again, and countEvery how
 // often the sidebar's count is, with no list open.
@@ -178,6 +179,14 @@ function TreeList({ agent, biggest, queryKey, single }: { agent: T.AgentProcesse
   const [showSmall, setShowSmall] = useState(false);
   if (agent.error) return <span className="text-caption text-rose-300">{t('running.couldntRead', { error: agent.error })}</span>;
   if (!agent.running) return <span className="text-caption text-muted">{t('running.notRunning')}</span>;
+  if (agent.pod) {
+    return (
+      <div className="grid min-w-0 gap-2" data-running-pod={agent.ref}>
+        {!single && <PodLimits pod={agent.pod} />}
+        <PodTop pod={agent.pod} />
+      </div>
+    );
+  }
   const { shown, small } = splitTrees(agent.trees);
   const rows = showSmall ? [...shown.slice(0, -1), ...small, ...shown.slice(-1)] : shown;
   return (

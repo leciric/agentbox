@@ -106,6 +106,9 @@ impl AppView {
         }
         if let Some(Ok(h)) = &mut self.resources.history {
             append(h, ev.point);
+            if ev.pod.is_some() {
+                h.pod = ev.pod;
+            }
             cx.notify();
         }
     }
@@ -136,6 +139,12 @@ impl AppView {
             |l| media::ms(&l.at),
         );
         let minutes = (window_ms as f64 / 60_000.).round() as i64;
+        // A pool agent's figures are its runner pod's, scaled to what it was given.
+        let pod = h.pod.as_ref();
+        let cpu_floor = pod.filter(|p| p.cpu_request > 0.).map_or(100., |p| p.cpu_request * 100.);
+        let mem_floor = pod
+            .filter(|p| p.memory_request > 0)
+            .map_or(512. * 1024. * 1024., |p| p.memory_request as f64);
         let series = |f: fn(&AgentResourcePoint) -> f64| -> Vec<(i64, f64)> {
             points.iter().map(|p| (media::ms(&p.at), f(p))).collect()
         };
@@ -154,6 +163,7 @@ impl AppView {
             .child(
                 v_flex()
                     .gap_3()
+                    .children(pod.map(super::pod::card))
                     .child(metric(Metric {
                         id: "cpu",
                         label: t("resources.cpu"),
@@ -161,7 +171,7 @@ impl AppView {
                         detail: None,
                         series: vec![line(series(|p| p.cpu), theme::brand(300))],
                         legend: Vec::new(),
-                        floor: 100.,
+                        floor: cpu_floor,
                         end,
                         window_ms,
                     }))
@@ -174,7 +184,7 @@ impl AppView {
                             .map(|l| tv("resources.swap", &[("size", human_bytes(l.swap).into())])),
                         series: vec![line(series(|p| p.memory as f64), theme::emerald(300))],
                         legend: Vec::new(),
-                        floor: 512. * 1024. * 1024.,
+                        floor: mem_floor,
                         end,
                         window_ms,
                     }))

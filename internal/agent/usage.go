@@ -10,10 +10,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agentrt"
 	"agentbox/internal/incus"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -27,6 +29,9 @@ type AgentUsage struct {
 	// disks over the sample, in bytes a second, from its cgroup's io.stat.
 	DiskRead  int64
 	DiskWrite int64
+	// Pod is the runner's report for an agent whose machine is a pool's
+	// pod, which no cgroup on this host has: what the rest was read from.
+	Pod *runnerapi.Usage
 }
 
 type HostUsage struct {
@@ -70,6 +75,54 @@ type UsageSample struct {
 	disk      ioBytes
 	diskErr   error
 	io        map[string]ioBytes
+	pods      map[string]runnerapi.Usage // reports of machines that are pods, by instance
+}
+
+// podUsageAge is how old a pod's report may be for the usage loop: a little
+// less than the loop's own interval, so each tick asks for a fresh one.
+const podUsageAge = 10 * time.Second
+
+// readPods asks every pod among agents for its report, all at once: each is
+// a round trip through a hub. A pod that doesn't answer has none.
+func readPods(ctx context.Context, rt agentrt.Reported, agents []state.Agent) map[string]runnerapi.Usage {
+	out := map[string]runnerapi.Usage{}
+	if rt == nil {
+		return out
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, a := range agents {
+		if a.Instance == "" || !rt.Has(a.Instance) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u, err := rt.Usage(ctx, a.Instance, podUsageAge)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			out[a.Instance] = u
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// withPod is inst with what its pod reported in place of the Incus state it
+// has none of.
+func withPod(inst incus.Instance, u runnerapi.Usage) incus.Instance {
+	if inst.Status != "Running" {
+		return inst
+	}
+	st := &incus.InstanceState{}
+	st.CPU.Usage = u.CPUUsec * 1000
+	st.Memory.Usage = u.Memory
+	st.Processes = u.Processes
+	inst.State = st
+	return inst
 }
 
 // UsageSince measures use from since to now, with one more look, which it
@@ -118,6 +171,13 @@ func (m *Manager) sampleUsage(ctx context.Context) (*UsageSample, error) {
 	}
 	if smp.Instances, err = m.Runtime.Instances(ctx); err != nil {
 		return nil, err
+	}
+	smp.pods = readPods(ctx, agentrt.ReportedOf(m.Runtime), agents)
+	for i, inst := range smp.Instances {
+		if u, ok := smp.pods[inst.Name]; ok {
+			smp.Instances[i] = withPod(inst, u)
+			smp.io[inst.Name] = ioBytes{read: uint64(u.DiskRead), write: uint64(u.DiskWrite)}
+		}
 	}
 	smp.at = time.Now()
 	return smp, nil
@@ -171,6 +231,14 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 				if prev, ok := before.io[a.Instance]; ok && elapsed > 0 {
 					if io, ok := after.io[a.Instance]; ok {
 						u.DiskRead, u.DiskWrite = ioRate(prev, io, elapsed.Seconds())
+					}
+				}
+				if pod, ok := after.pods[a.Instance]; ok {
+					u.Pod = &pod
+					// The same report both times (Usage's second apart, within
+					// the runner's interval): its own measure of its last one.
+					if prev, ok := before.pods[a.Instance]; ok && prev.At.Equal(pod.At) {
+						u.CPU = pod.CPU
 					}
 				}
 			}

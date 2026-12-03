@@ -1567,6 +1567,49 @@ pub struct AgentUsage {
     pub disk_read: i64,
     #[serde(rename = "diskWrite")]
     pub disk_write: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodResources>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PodResources {
+    pub at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub pod: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub node: String,
+    #[serde(rename = "cpuRequest")]
+    pub cpu_request: f64,
+    #[serde(rename = "cpuLimit")]
+    pub cpu_limit: f64,
+    #[serde(rename = "cpuLimited")]
+    pub cpu_limited: bool,
+    #[serde(rename = "memoryRequest")]
+    pub memory_request: i64,
+    #[serde(rename = "memoryLimit")]
+    pub memory_limit: i64,
+    #[serde(rename = "memoryLimited")]
+    pub memory_limited: bool,
+    pub cpu: f64,
+    pub memory: i64,
+    pub processes: i64,
+    #[serde(rename = "memoryPeak")]
+    pub memory_peak: i64,
+    pub workspace: i64,
+    pub docker: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub top: Vec<PodProcess>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PodProcess {
+    pub pid: i64,
+    pub name: String,
+    pub command: String,
+    pub cpu: f64,
+    pub memory: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1680,6 +1723,8 @@ pub struct AgentProcesses {
     pub processes: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodResources>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7779,6 +7824,8 @@ pub struct AgentResources {
     pub r#ref: String,
     #[serde(deserialize_with = "nullable")]
     pub samples: Vec<AgentResourceSample>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodResources>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7882,6 +7929,8 @@ pub struct AgentResourceHistory {
     pub sampling: bool,
     #[serde(deserialize_with = "nullable")]
     pub points: Vec<AgentResourcePoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodResources>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7889,6 +7938,8 @@ pub struct AgentResourceHistory {
 pub struct AgentResourcesEvent {
     pub r#ref: String,
     pub point: AgentResourcePoint,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod: Option<PodResources>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

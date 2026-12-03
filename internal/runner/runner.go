@@ -127,6 +127,8 @@ type runner struct {
 	pushMu   sync.Mutex
 	listens  map[string]func() // stops the listener on each socket path
 
+	usage *usageSampler // the pod's latest Usage
+
 	released chan struct{} // closed when the daemon releases it
 	release  sync.Once
 }
@@ -143,8 +145,11 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}}
+	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}, usage: newUsageSampler(cfg.Workspace)}
 	r.touch()
+	uctx, stopUsage := context.WithCancel(context.Background())
+	defer stopUsage()
+	go r.usage.run(uctx)
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
 	if cfg.ReadyFile != "" {
 		if err := os.WriteFile(cfg.ReadyFile, []byte(claim.Placement.ID+"\n"), 0o644); err != nil {

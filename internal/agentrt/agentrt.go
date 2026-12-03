@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"agentbox/internal/incus"
+	"agentbox/internal/runnerapi"
 )
 
 // Runtime runs agents' machines: every runtime has these.
@@ -248,4 +249,25 @@ func (u unsupported) VolumeUsage(context.Context, string, string) (int64, error)
 }
 func (u unsupported) PoolSpace(context.Context, string) (int64, int64, error) {
 	return 0, 0, u.err()
+}
+
+// Reported is a runtime whose machines measure what they use themselves and
+// report it, as a pool's runner does of its pod: nothing on this host can read
+// their cgroups. Has says whether name is one of them.
+type Reported interface {
+	Has(name string) bool
+	// Usage is name's latest report, taken no longer than maxAge ago when it
+	// can be: an older one is asked for again.
+	Usage(ctx context.Context, name string, maxAge time.Duration) (runnerapi.Usage, error)
+}
+
+// ReportedOf is rt's Reported, or nil when no machine of rt reports its own.
+func ReportedOf(rt Runtime) Reported {
+	if p, ok := rt.(Placed); ok {
+		rt = p.Remote
+	}
+	if r, ok := rt.(Reported); ok {
+		return r
+	}
+	return nil
 }

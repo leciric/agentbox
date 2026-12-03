@@ -93,6 +93,8 @@ type AgentResourceSample struct {
 type AgentResources struct {
 	Ref     string                `json:"ref"`
 	Samples []AgentResourceSample `json:"samples"`
+	// Pod is a pool agent's latest report: its samples are its runner pod's.
+	Pod *PodResources `json:"pod,omitempty"`
 }
 
 // DiagnosticsResources is GET /v1/diagnostics/resources: the usage loop's

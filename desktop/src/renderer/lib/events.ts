@@ -239,8 +239,8 @@ export function connectEvents(queryClient: QueryClient): void {
       case T.EventAgentResources: {
         // A live sample of an agent whose Resources view is open
         // (components/v2/AgentResources.tsx), onto the history it fetched.
-        const { ref, point } = event.data as T.AgentResourcesEvent;
-        queryClient.setQueryData<T.AgentResourceHistory>(['agentResources', ref], (h) => (h ? appendResourcePoint(h, point) : h));
+        const { ref, point, pod } = event.data as T.AgentResourcesEvent;
+        queryClient.setQueryData<T.AgentResourceHistory>(['agentResources', ref], (h) => (h ? { ...appendResourcePoint(h, point), ...(pod ? { pod } : {}) } : h));
         break;
       }
       case T.EventDisk:

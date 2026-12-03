@@ -940,13 +940,16 @@ impl AppView {
                       mono: bool,
                       cpu: Vec<(i64, f64)>,
                       mem: Vec<(i64, f64)>,
-                      cpu_max: Option<f64>| {
+                      cpu_max: Option<f64>,
+                      mem_cap: Option<f64>| {
             let last = cpu.last().zip(mem.last()).map(|(c, m)| (c.1, m.1));
             let cpu_b = buckets(&cpu, spec.1, bucket_ms, now);
             let mem_b = buckets(&mem, spec.1, bucket_ms, now);
             let cpu_max =
                 cpu_max.unwrap_or_else(|| cpu_b.iter().map(|b| b.peak).fold(100., f64::max));
-            let mem_max = if mem_total > 0 {
+            let mem_max = if let Some(cap) = mem_cap {
+                cap
+            } else if mem_total > 0 {
                 mem_total as f64
             } else {
                 mem_b.iter().map(|b| b.peak).fold(1., f64::max)
@@ -1010,19 +1013,29 @@ impl AppView {
                     .map(|s| (millis(&s.at), s.mem_used as f64))
                     .collect(),
                 Some(100.),
+                None,
             ));
         }
         for a in &agents {
+            // A pool agent's figures are its pod's, against what the pod may
+            // use, not this computer's VM.
+            let pod = a.pod.as_ref();
+            let name = match pod {
+                Some(p) if !p.node.is_empty() => format!("{} · {} ({})", a.r#ref, t("pod.tag"), p.node),
+                Some(_) => format!("{} · {}", a.r#ref, t("pod.tag")),
+                None => a.r#ref.clone(),
+            };
             rows.push(series(
                 a.r#ref.clone(),
-                a.r#ref.clone(),
+                name,
                 true,
                 a.samples.iter().map(|s| (millis(&s.at), s.cpu)).collect(),
                 a.samples
                     .iter()
                     .map(|s| (millis(&s.at), s.memory as f64))
                     .collect(),
-                None,
+                pod.filter(|p| p.cpu_limit > 0.).map(|p| p.cpu_limit * 100.),
+                pod.filter(|p| p.memory_limit > 0).map(|p| p.memory_limit as f64),
             ));
         }
         v_flex()

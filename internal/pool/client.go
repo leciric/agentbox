@@ -178,6 +178,12 @@ func (c *Client) Info(ctx context.Context, id string) (runnerapi.Info, error) {
 	return out, c.runner(ctx, http.MethodGet, id, runnerapi.PathInfo, nil, &out)
 }
 
+// Usage is what the runner's pod uses, as the runner last sampled it.
+func (c *Client) Usage(ctx context.Context, id string) (runnerapi.Usage, error) {
+	var out runnerapi.Usage
+	return out, c.runner(ctx, http.MethodGet, id, runnerapi.PathUsage, nil, &out)
+}
+
 // Setup gives the runner its credentials and secrets and has it clone the
 // repository, answering once it has.
 func (c *Client) Setup(ctx context.Context, id string, s runnerapi.Setup) (runnerapi.Info, error) {
