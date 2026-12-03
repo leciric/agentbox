@@ -22,7 +22,7 @@ var pagesHTML string
 var pagesTemplate = template.Must(template.New("page").Parse(pagesHTML))
 
 type pageData struct {
-	Page      string // home, setup, approve or connect
+	Page      string // home, setup, approve, connect or pool
 	SignedIn  bool
 	Claimed   bool
 	Passwords bool
@@ -52,6 +52,17 @@ func (s *Server) pages(mux *http.ServeMux) {
 			}
 			d.URL = s.baseURL(r)
 			switch name {
+			case "pool":
+				// The pool's graph is the owner's alone: anyone else is sent
+				// to the home page, which tells them what they can do.
+				if !d.Owner {
+					if !d.SignedIn {
+						http.Redirect(w, r, "/hub/", http.StatusSeeOther)
+					} else {
+						http.NotFound(w, r)
+					}
+					return
+				}
 			case "approve":
 				d.Code = normalizeCode(r.URL.Query().Get("code"))
 			case "connect":
@@ -71,6 +82,7 @@ func (s *Server) pages(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+hubapi.PathSetupPage, page("setup"))
 	mux.HandleFunc("GET "+hubapi.PathApprovePage, page("approve"))
 	mux.HandleFunc("GET /hub/connect", page("connect"))
+	mux.HandleFunc("GET /hub/pool", page("pool"))
 	mux.HandleFunc("GET /hub/qr.svg", s.qrImage)
 	mux.HandleFunc("POST /hub/session", s.browserSession)
 }

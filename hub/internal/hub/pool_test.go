@@ -596,3 +596,32 @@ func TestPoolPage(t *testing.T) {
 		t.Error("someone else's page has the pool")
 	}
 }
+
+// TestPoolGraphPage: /hub/pool, the pool's graph, is the owner's alone, and
+// the home page links to it.
+func TestPoolGraphPage(t *testing.T) {
+	h, owner := adminHub(t, nil)
+	someone := h.signIn("someone@example.com")
+	get := func(path, token string) (int, string) {
+		resp := h.do("GET", path, token, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(body)
+	}
+	if code, body := get("/hub/pool", owner); code != http.StatusOK || !strings.Contains(body, `id="graph"`) || !strings.Contains(body, "Show ended") {
+		t.Errorf("owner: %d, graph shown = %v", code, strings.Contains(body, `id="graph"`))
+	}
+	if _, body := get("/hub/", owner); !strings.Contains(body, `href="/hub/pool"`) {
+		t.Error("the owner's home page has no link to the graph")
+	}
+	if code, body := get("/hub/pool", someone); code != http.StatusNotFound || strings.Contains(body, `id="graph"`) {
+		t.Errorf("someone else: %d", code)
+	}
+	// Signed out, it's sent to the home page, which offers to connect.
+	resp := h.do("GET", "/hub/pool", "", nil)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.Request.URL.Path != "/hub/" || strings.Contains(string(body), `id="graph"`) {
+		t.Errorf("signed out: ended at %s", resp.Request.URL.Path)
+	}
+}
