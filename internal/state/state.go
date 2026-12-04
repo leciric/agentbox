@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/memory"
@@ -1309,6 +1311,675 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// Whether this project's agents may run a whole test suite while the
+	// installation blocks them (SettingBlockFullSuite, Project.FullTestSuite).
+	`ALTER TABLE projects ADD COLUMN full_test_suite INTEGER NOT NULL DEFAULT 0`,
+	// StoppedAt, for "remove stopped agents' machines": when the agent's
+	// machine was last stopped through AgentBox; 0 when never, or not since
+	// this column exists.
+	`ALTER TABLE agents ADD COLUMN stopped_at INTEGER NOT NULL DEFAULT 0`,
+	// A project secret the lead keeps fresh (a token its own script refreshes):
+	// a credential request for it wakes the lead, which may fulfil it from the
+	// stored value by name (questions fulfil). Agents' own secrets stay 0.
+	`ALTER TABLE secrets ADD COLUMN lead_managed INTEGER NOT NULL DEFAULT 0`,
+	// Whether this project hands its GitHub issues labelled agentbox to new
+	// agents by itself (Project.PickUpIssues, issues.go). Off by default.
+	`ALTER TABLE projects ADD COLUMN pick_up_issues INTEGER NOT NULL DEFAULT 0`,
+	// The agent each of a project's GitHub issues was handed to, and the pull
+	// request it opened once one is seen, which stays after the agent is
+	// retired. job is the create job until the agent is named; one row per
+	// issue, the latest hand-off winning.
+	`CREATE TABLE issue_agents (
+		project    TEXT NOT NULL,
+		repo       TEXT NOT NULL,
+		number     INTEGER NOT NULL,
+		title      TEXT NOT NULL DEFAULT '',
+		agent      TEXT NOT NULL DEFAULT '',
+		job        TEXT NOT NULL DEFAULT '',
+		auto       INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		pr_number  INTEGER NOT NULL DEFAULT 0,
+		pr_url     TEXT NOT NULL DEFAULT '',
+		pr_state   TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (project, repo, number)
+	)`,
+	// Detected icons no longer fall back to the GitHub owner's avatar
+	// (projecticon): drop the ones already kept, so those projects show their
+	// first letter instead. detected_at 0 makes the next read look again, which
+	// still finds an icon the repository has; updated_at moves so the app's
+	// cache doesn't keep the old image. A chosen icon is untouched.
+	`UPDATE project_icons SET detected = NULL, detected_mime = '', detected_from = '', detected_at = 0,
+		updated_at = max(updated_at + 1, CAST(strftime('%s','now') AS INTEGER) * 1000)
+		WHERE detected_from LIKE 'github.com/%'`,
+	// Event triggers (schedules.go, kind 'event'): the event a schedule runs
+	// on and, for issue_labeled, the label; on each run, the event it ran
+	// for, in a line (event) and where to see it (event_url). schedule_events
+	// is every event a trigger has seen, by a key naming it (ci:<sha>,
+	// review:<number>, issue:<number>, pr:<number>), so one event fires once:
+	// fired is 0 for what was already there when the trigger first looked.
+	`ALTER TABLE schedules ADD COLUMN event TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE schedules ADD COLUMN event_label TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE schedule_runs ADD COLUMN event TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE schedule_runs ADD COLUMN event_url TEXT NOT NULL DEFAULT ''`,
+	`CREATE TABLE schedule_events (
+		schedule TEXT NOT NULL,
+		key      TEXT NOT NULL,
+		project  TEXT NOT NULL,
+		fired    INTEGER NOT NULL DEFAULT 0,
+		seen_at  INTEGER NOT NULL,
+		PRIMARY KEY (schedule, key)
+	)`,
+	// A paired phone's push notifications (phonepush.go): its Expo push
+	// token, what it wants pushed, and its quiet hours, in minutes after
+	// midnight in its own time zone. Gone with the phone.
+	`CREATE TABLE phone_push (
+		phone_id   TEXT PRIMARY KEY REFERENCES phones(id) ON DELETE CASCADE,
+		token      TEXT NOT NULL,
+		kinds      TEXT NOT NULL,
+		quiet_from INTEGER NOT NULL DEFAULT 0,
+		quiet_to   INTEGER NOT NULL DEFAULT 0,
+		time_zone  TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL
+	)`,
+	// Leads directing agents on another machine through the hub (peers.go).
+	// peer_agents are this machine's agents a lead elsewhere made, and which
+	// machine and project its notices go back to; remote_agents are the
+	// agents this machine's leads made elsewhere, as their notices last
+	// described them, for the app and list_agents.
+	`CREATE TABLE peer_agents (
+		project        TEXT NOT NULL,
+		agent          TEXT NOT NULL,
+		origin_id      TEXT NOT NULL,
+		origin_name    TEXT NOT NULL,
+		origin_project TEXT NOT NULL,
+		created_at     INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	`CREATE TABLE remote_agents (
+		project      TEXT NOT NULL,
+		machine_id   TEXT NOT NULL,
+		machine_name TEXT NOT NULL,
+		agent        TEXT NOT NULL,
+		title        TEXT NOT NULL DEFAULT '',
+		branch       TEXT NOT NULL DEFAULT '',
+		status       TEXT NOT NULL DEFAULT '',
+		summary      TEXT NOT NULL DEFAULT '',
+		pr_url       TEXT NOT NULL DEFAULT '',
+		updated_at   INTEGER NOT NULL,
+		PRIMARY KEY (project, machine_id, agent)
+	)`, // Whether this project's Pull requests tab, and the reads that keep its
+	// counts, are off (Project.PullsOff). On by default.
+	`ALTER TABLE projects ADD COLUMN pulls_off INTEGER NOT NULL DEFAULT 0`,
+	// The other icons a look for a project's found in its repository, best
+	// first, for the icon picker: their repository-relative paths, one per
+	// line, the detected icon's first. Every project looks again once, since
+	// the look now walks the tree and finds an app's icon past the usual
+	// places, such as desktop/build/icon.svg.
+	`ALTER TABLE project_icons ADD COLUMN candidates TEXT NOT NULL DEFAULT ''`,
+	`UPDATE project_icons SET detected_at = 0`,
+	// The AI tool this project's new agents run when they name none, and the
+	// effort, context window and permission mode they start on with it
+	// (Project.AgentTool). Empty is what every project did before: Claude Code
+	// for the app and the command line, the chat's tool for the chat.
+	`ALTER TABLE projects ADD COLUMN agent_tool TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN agent_effort TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN agent_context_window TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN agent_mode TEXT NOT NULL DEFAULT ''`,
+	// A project's chat in sessions (leadsessions.go): each a lead conversation
+	// of its own on one topic, as many as the user opens, none at all once
+	// they have all been deleted. A session's lead is an agents row named
+	// LeadSessionName(id) once it is first written to. Every project already
+	// chatted with gets one session, "main", which is that chat: its lead row
+	// is the one named "lead", so its conversation, HOME and socket stay where
+	// they were. created_by_session is the session whose lead made an agent,
+	// which its notices go back to; '' is no session's, as every agent made
+	// before sessions, or by the user, is.
+	`CREATE TABLE lead_sessions (
+		project    TEXT NOT NULL,
+		id         TEXT NOT NULL,
+		topic      TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (project, id)
+	)`,
+	`INSERT INTO lead_sessions (project, id, topic, created_at)
+		SELECT project, 'main', 'Chat', created_at * 1000 FROM agents WHERE role = 'lead' AND name = 'lead'`,
+	`ALTER TABLE agents ADD COLUMN created_by_session TEXT NOT NULL DEFAULT ''`,
+	// A session opened with no topic (AddUntitledLeadSession) is named from
+	// its conversation after its lead's first turn, unless the user names it
+	// first: untitled is 1 until one of them does.
+	`ALTER TABLE lead_sessions ADD COLUMN untitled INTEGER NOT NULL DEFAULT 0`,
+	// The Home chat has sessions too, kept under HomeProject. It gets "main",
+	// its chat as it was: "Chat" when it has a conversation, and untitled, to
+	// be named by its first turn, when it has none, so a new installation's
+	// Home opens on a session to write in.
+	`INSERT INTO lead_sessions (project, id, topic, created_at, untitled)
+		SELECT '_home', 'main', CASE WHEN used THEN 'Chat' ELSE 'New session' END, CAST(strftime('%s', 'now') AS INTEGER) * 1000, NOT used
+		FROM (SELECT EXISTS (SELECT 1 FROM chat_items WHERE project = '_home' AND agent = 'lead') AS used)`,
+	// A session closed (CloseLeadSession) is kept, with its conversation, in
+	// the chat's history until it is reopened or deleted: closed_at is when, 0
+	// while it is open. lead_session_ids is every id a project's sessions ever
+	// had, so a new session never takes a closed or deleted one's id, and with
+	// it its lead's name, conversation, memory and agents. It is filled from
+	// what the sessions deleted before it left behind: their leads' rows, their
+	// conversations and what their turns spent.
+	`ALTER TABLE lead_sessions ADD COLUMN closed_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE lead_session_ids (
+		project TEXT NOT NULL,
+		id      TEXT NOT NULL,
+		PRIMARY KEY (project, id)
+	)`,
+	`INSERT OR IGNORE INTO lead_session_ids (project, id)
+		SELECT project, id FROM lead_sessions
+		UNION SELECT project, substr(name, 6) FROM agents WHERE role = 'lead' AND name LIKE 'lead.%'
+		UNION SELECT project, substr(agent, 6) FROM chat_items WHERE agent LIKE 'lead.%'
+		UNION SELECT project, substr(agent, 6) FROM token_usage WHERE agent LIKE 'lead.%'`,
+	// Each session has a pastel colour (SessionColors), which the app tints its
+	// tab and its agents with. A new one gets one none of the open sessions
+	// has; those from before get them in the order they were opened, the open
+	// ones first, so they start out different.
+	`ALTER TABLE lead_sessions ADD COLUMN color TEXT NOT NULL DEFAULT ''`,
+	`UPDATE lead_sessions SET color = (
+		SELECT json_extract('["rose","sky","lemon","mint","lilac","peach","teal","lime"]',
+			'$[' || ((count(*) - 1) % 8) || ']')
+		FROM lead_sessions o
+		WHERE o.project = lead_sessions.project
+			AND (o.closed_at != 0, o.created_at, o.id) <= (lead_sessions.closed_at != 0, lead_sessions.created_at, lead_sessions.id))`,
+
+	// A chat that has never run starts on the installation's default tool
+	// now (agent.LeadChoice), not always on Claude Code. Every chat's first
+	// session that ran before is held to the Claude Code it ran, so no
+	// conversation changes tool under anyone; the other sessions follow it.
+	`UPDATE chats SET tool = 'claude' WHERE tool = '' AND agent = 'lead'`,
+
+	// What average TPS is measured on: the output tokens of a turn's main
+	// loop and the time its model spent streaming them, tools and
+	// permissions left out (chat's turn.generated). generation_ms, from the
+	// first to the last streamed text, also spans the turn's tools and
+	// misses what the model said around them, so the average no longer reads
+	// it. 0 for every row before this column: they can't be timed again, and
+	// TokenTotals and TokenBuckets leave them out.
+	`ALTER TABLE token_usage ADD COLUMN timed_output INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE token_usage ADD COLUMN timed_ms INTEGER NOT NULL DEFAULT 0`,
+
+	// Gemini CLI's accounts, as cursor_account is Cursor's: the project's
+	// choice and the one an agent holds.
+	`ALTER TABLE projects ADD COLUMN gemini_account TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN gemini_account TEXT NOT NULL DEFAULT ''`,
+
+	// The pull requests the user marked "Resolved — merge when CI is green"
+	// in the review: the daemon merges each once its checks pass, from the
+	// pull request watch, so it outlives the app being closed and the daemon
+	// restarting. head_sha is the commit the user saw, fingerprint the verdict
+	// it recorded; error is why it was given up, kept until the user dismisses
+	// it or tries again, and a row goes when its pull request is merged or
+	// closed.
+	`CREATE TABLE pr_merge_when_green (
+		project     TEXT NOT NULL,
+		number      INTEGER NOT NULL,
+		agent       TEXT NOT NULL DEFAULT '',
+		method      TEXT NOT NULL,
+		head_sha    TEXT NOT NULL DEFAULT '',
+		fingerprint TEXT NOT NULL DEFAULT '',
+		error       TEXT NOT NULL DEFAULT '',
+		at          INTEGER NOT NULL,
+		failed_at   INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (project, number)
+	)`,
+
+	// Agents' goals (Settings → Experimental, agent goals): one per agent,
+	// either its AI tool's own /goal as its chat reported it (source
+	// "tool"), or the one create_agent gave it, whose checks (a JSON list
+	// of api.GoalCheck) the daemon runs after each turn, sending the agent
+	// back at most budget times. Gone with the agent when it is archived.
+	`CREATE TABLE agent_goals (
+		project       TEXT NOT NULL,
+		agent         TEXT NOT NULL,
+		objective     TEXT NOT NULL,
+		source        TEXT NOT NULL,
+		status        TEXT NOT NULL,
+		checks        TEXT NOT NULL DEFAULT '[]',
+		checked       INTEGER NOT NULL DEFAULT 0,
+		last_unmet    TEXT NOT NULL DEFAULT '',
+		budget        INTEGER NOT NULL DEFAULT 0,
+		continuations INTEGER NOT NULL DEFAULT 0,
+		updated_at    INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+
+	// A session forked from another (POST /v1/projects/{p}/sessions with
+	// forkFrom) or continued from one: the session it came from, and for a
+	// fork the message of that one's it was cut at. Kept as ids, not a key:
+	// the parent can be deleted, and the child says so.
+	`ALTER TABLE lead_sessions ADD COLUMN parent TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE lead_sessions ADD COLUMN parent_item TEXT NOT NULL DEFAULT ''`,
+
+	// When each chat session was last on screen, in any window or on the
+	// phone, for its unread mark (sessionseen.go). Kept apart from
+	// lead_sessions: a Home session has no row there.
+	`CREATE TABLE lead_session_seen (
+		project TEXT NOT NULL,
+		session TEXT NOT NULL,
+		seen_at INTEGER NOT NULL,
+		PRIMARY KEY (project, session)
+	)`,
+
+	// A chat session settles into the history by itself once its agents'
+	// work is in (daemon/sessionsettle.go): settled marks one closed that
+	// way, reopened_at is when it was last reopened or woken, which its idle
+	// time counts from as well as its last message, and snoozed_until hides
+	// an open one from the tabs until then (0 for not snoozed).
+	// archived_agents.created_by_session keeps whose an agent was once its
+	// machine is gone, its pull request still the session's.
+	// projects.settle_hours is how long a session waits idle: 0 for the
+	// default, DefaultSettleHours, and below 0 for never.
+	`ALTER TABLE lead_sessions ADD COLUMN snoozed_until INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE lead_sessions ADD COLUMN reopened_at INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE lead_sessions ADD COLUMN settled INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE archived_agents ADD COLUMN created_by_session TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN settle_hours INTEGER NOT NULL DEFAULT 0`,
+	// A chat's tabs: pinned ones first, then each where it was dragged to
+	// (LeadSession.Pinned, Order). tab_order 0, every session's until its
+	// tabs are first reordered, falls back to when it was opened.
+	`ALTER TABLE lead_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE lead_sessions ADD COLUMN tab_order INTEGER NOT NULL DEFAULT 0`,
+
+	// A mark to merge when green stays armed through red checks, conflicts
+	// and new commits (mergewhengreen.go): waiting is what it waits on now
+	// (checks, failing, conflict, draft, retry) and detail what says more
+	// (the failing checks, GitHub's message); trouble_since is when it was
+	// first seen unmergeable and bad_heads how many heads were, bad_head the
+	// last, which the give-up limits count.
+	`ALTER TABLE pr_merge_when_green ADD COLUMN waiting TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE pr_merge_when_green ADD COLUMN detail TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE pr_merge_when_green ADD COLUMN trouble_since INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE pr_merge_when_green ADD COLUMN bad_heads INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE pr_merge_when_green ADD COLUMN bad_head TEXT NOT NULL DEFAULT ''`,
+	// A question from the Home chat to a project's lead is a thread too
+	// (daemon/homeapi.go): project_session is the Home chat's session that
+	// asked, which the answer wakes, and peer_session the lead's session that
+	// was asked, which answers. Threads between two leads leave both empty.
+	`ALTER TABLE project_threads ADD COLUMN project_session TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE project_threads ADD COLUMN peer_session TEXT NOT NULL DEFAULT ''`,
+
+	// A chat item is rewritten as it changes — an answer while it streams, a
+	// tool call as it runs — and the trigger above took every rewrite's text
+	// out of chat_items_fts and put it back, trigram by trigram, even when it
+	// was the same text, all inside the writer's hold on the lock. Only a
+	// change to what is searched touches the index now.
+	`DROP TRIGGER chat_items_fts_update`,
+	`CREATE TRIGGER chat_items_fts_update AFTER UPDATE ON chat_items
+		WHEN old.search_text IS NOT new.search_text OR old.rowid != new.rowid BEGIN
+		INSERT INTO chat_items_fts (chat_items_fts, rowid, search_text)
+			SELECT 'delete', old.rowid, old.search_text WHERE old.search_text IS NOT NULL;
+		INSERT INTO chat_items_fts (rowid, search_text)
+			SELECT new.rowid, new.search_text WHERE new.search_text IS NOT NULL;
+	END`,
+
+	// An agent On hold (daemon/admission.go): its machine stopped, or not
+	// yet booted, until the VM has the memory for it (HoldMemory), or until
+	// something touches it after it sat idle (HoldIdle); hold_at is since
+	// when. '' is not on hold.
+	`ALTER TABLE agents ADD COLUMN hold TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN hold_at INTEGER NOT NULL DEFAULT 0`,
+
+	// Other apps paired over remote MCP (mcppairings.go, daemon/remotemcp.go):
+	// what each may do, and in which projects ('[]' is all of them). The hub
+	// holds their tokens; this is what the machine itself allows.
+	`CREATE TABLE mcp_pairings (
+		id           TEXT PRIMARY KEY,
+		hub          TEXT NOT NULL,
+		label        TEXT NOT NULL,
+		client       TEXT NOT NULL DEFAULT '',
+		access       TEXT NOT NULL,
+		projects     TEXT NOT NULL DEFAULT '[]',
+		created_at   INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL DEFAULT 0
+	)`,
+	// projects.ios_forward_ports are the ports its agents may forward to the
+	// Mac's localhost for the iOS Simulator, comma-separated: none until the
+	// user names them.
+	`ALTER TABLE projects ADD COLUMN ios_forward_ports TEXT NOT NULL DEFAULT ''`,
+	// questions.ports are the ports an iOS ports request asks the user to
+	// let the project's agents forward to the Mac, comma-separated.
+	`ALTER TABLE questions ADD COLUMN ports TEXT NOT NULL DEFAULT ''`,
+	// GitHub Copilot CLI's accounts, as gemini_account is Gemini CLI's: the
+	// project's choice and the one an agent holds.
+	`ALTER TABLE projects ADD COLUMN copilot_account TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN copilot_account TEXT NOT NULL DEFAULT ''`,
+	// The Work page reads the archive a page at a time (ArchivedPage), and an
+	// install has every agent it ever had in it: the order it pages in, most
+	// recently archived first and then by project and name, of one project
+	// and of every one (which archived_agents_by_time, on the time alone, is
+	// a prefix of); how many each pull request state keeps, from an index
+	// alone; and the few whose pull request is still open, which are read
+	// again from GitHub behind the page.
+	`CREATE INDEX archived_agents_by_project_time ON archived_agents (project, archived_at DESC, name)`,
+	`CREATE INDEX archived_agents_by_time_name ON archived_agents (archived_at DESC, project, name)`,
+	`DROP INDEX archived_agents_by_time`,
+	`CREATE INDEX archived_agents_by_pr ON archived_agents (project, pr_state, pr_number)`,
+	`CREATE INDEX archived_agents_open_prs ON archived_agents (archived_at DESC, project, name) WHERE pr_state = 'open'`,
+	// project_sections.color is a sidebar section's colour, one of
+	// SectionColors, '' for none: what every section made before colours has.
+	`ALTER TABLE project_sections ADD COLUMN color TEXT NOT NULL DEFAULT ''`,
+	// project_sections.description is a line about the section, '' for none:
+	// the sidebar shows it as the section's tooltip.
+	`ALTER TABLE project_sections ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+	// A project's todo list (todos.go): what the user, or the lead, means to
+	// get done, in the order they put it. Not the task graph #250 dropped:
+	// no statuses, subtasks or blocking edges, and nothing writes a todo on
+	// its own. position is its place in the list, 1..n; job and agent are
+	// the agent a todo was handed to, once it was, done_at when it was
+	// checked off, 0 while it is open.
+	`CREATE TABLE todos (
+		id         TEXT PRIMARY KEY,
+		project    TEXT NOT NULL,
+		text       TEXT NOT NULL,
+		done       INTEGER NOT NULL DEFAULT 0,
+		position   INTEGER NOT NULL,
+		agent      TEXT NOT NULL DEFAULT '',
+		job        TEXT NOT NULL DEFAULT '',
+		created_by TEXT NOT NULL DEFAULT 'user',
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		done_at    INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE INDEX todos_by_project ON todos (project, position)`,
+	// memories.source is where a memory came from: '' for AgentBox's own,
+	// 'repository' for one read from the project's checkout, a file under
+	// .agentbox/memories that a co-worker shared (internal/memory/repo.go);
+	// source_path is that file, relative to the checkout. Imported rows are
+	// rewritten from their files, and go when their file does.
+	`ALTER TABLE memories ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE memories ADD COLUMN source_path TEXT NOT NULL DEFAULT ''`,
+	// A chat's tab groups (sessiongroups.go): each a button in the row with
+	// its sessions in a menu, or spread as tabs after it when not collapsed,
+	// in the order position says. lead_sessions.tab_group is the group a
+	// session is in, '' for none; a closed one keeps it for when it is
+	// reopened, and a group goes once no session is in it.
+	`CREATE TABLE lead_session_groups (
+		project   TEXT NOT NULL,
+		id        TEXT NOT NULL,
+		name      TEXT NOT NULL DEFAULT '',
+		color     TEXT NOT NULL DEFAULT '',
+		collapsed INTEGER NOT NULL DEFAULT 1,
+		position  INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (project, id)
+	)`,
+	`ALTER TABLE lead_sessions ADD COLUMN tab_group TEXT NOT NULL DEFAULT ''`,
+	// running_turns.held is a turn AgentBox didn't carry on after it stopped
+	// unexpectedly, or after too many restarts in a row: it waits for the
+	// user's Resume all, and a later daemon leaves it waiting.
+	`ALTER TABLE running_turns ADD COLUMN held INTEGER NOT NULL DEFAULT 0`,
+	// How many times in a row AgentBox carried an agent's (or a chat's) work
+	// on by itself as it started (daemon/restart.go), and when it last did:
+	// a run of them each within the window of the last is a crash loop, and
+	// one past the cap waits for the user. Kept across restarts, which is
+	// what it counts.
+	`CREATE TABLE auto_resumes (
+		project TEXT NOT NULL,
+		agent   TEXT NOT NULL,
+		count   INTEGER NOT NULL DEFAULT 0,
+		last_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (project, agent)
+	)`,
+	// Where an agent's time goes (timing.go): one row per chat turn (kind
+	// turn), per tool call in one (tool) and per heavy command (command),
+	// written in batches off the path of what they time and kept for
+	// KeepTiming. started_at is unix milliseconds and ms the wall time;
+	// the rest is what that kind has, 0 or '' otherwise. A turn's model_ms
+	// is how long its model took from each request to its last token,
+	// first_token_ms the wait for the first call's first token and ttft_ms
+	// those waits over every call, start_ms from the message to the prompt
+	// reaching the tool, and tool_ms the time at least one of its main
+	// loop's tools ran. A tool's sub is the subagent that ran it, '' for
+	// the main loop. A command's exit_code is -1 when it didn't say.
+	`CREATE TABLE timing (
+		id             INTEGER PRIMARY KEY,
+		kind           TEXT NOT NULL,
+		project        TEXT NOT NULL,
+		agent          TEXT NOT NULL,
+		agent_id       TEXT NOT NULL DEFAULT '',
+		ai             TEXT NOT NULL DEFAULT '',
+		turn           TEXT NOT NULL DEFAULT '',
+		name           TEXT NOT NULL DEFAULT '',
+		detail         TEXT NOT NULL DEFAULT '',
+		sub            TEXT NOT NULL DEFAULT '',
+		status         TEXT NOT NULL DEFAULT '',
+		started_at     INTEGER NOT NULL,
+		ms             INTEGER NOT NULL DEFAULT 0,
+		start_ms       INTEGER NOT NULL DEFAULT 0,
+		model_ms       INTEGER NOT NULL DEFAULT 0,
+		first_token_ms INTEGER NOT NULL DEFAULT 0,
+		ttft_ms        INTEGER NOT NULL DEFAULT 0,
+		model_calls    INTEGER NOT NULL DEFAULT 0,
+		tool_ms        INTEGER NOT NULL DEFAULT 0,
+		tool_calls     INTEGER NOT NULL DEFAULT 0,
+		jobs           INTEGER NOT NULL DEFAULT 0,
+		exit_code      INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE INDEX timing_by_time ON timing (kind, started_at)`,
+	`CREATE INDEX timing_by_agent ON timing (project, agent, kind, started_at)`,
+	// Each project's learned run peak (internal/runslots): how much memory
+	// an agent's machine reached while it held a run slot, which is how
+	// many of that project's runs the VM fits at once.
+	`CREATE TABLE run_peaks (
+		project TEXT PRIMARY KEY,
+		bytes   INTEGER NOT NULL DEFAULT 0,
+		runs    INTEGER NOT NULL DEFAULT 0,
+		at      INTEGER NOT NULL DEFAULT 0
+	)`,
+	// An agent's task until its AI tool has it (agenttasks.go): kept from the
+	// moment the agent's row is added, so a create AgentBox's stop cuts short
+	// — the daemon killed, the VM going down — still has it to send.
+	`CREATE TABLE agent_tasks (
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		text       TEXT NOT NULL,
+		goal       TEXT NOT NULL DEFAULT '',
+		by_lead    INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	// An MCP pairing made for an app that reaches this machine without a
+	// hub (internal/daemon/remotemcplocal.go): route is "local" (a loopback
+	// address of the computer) or "tunnel" (the tunnel phones use), and
+	// token_hash its bearer token's hash. A hub's pairing has neither.
+	`ALTER TABLE mcp_pairings ADD COLUMN route TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE mcp_pairings ADD COLUMN token_hash TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX mcp_pairings_by_token ON mcp_pairings (token_hash) WHERE token_hash != ''`,
+	// Other AgentBoxes paired to reach some of this machine's projects
+	// (share.go): only their token's hash is kept. projects is a
+	// comma-separated list of slugs, unless all_projects; slots is how many
+	// agents each may have running here, -1 for SettingShareSlots.
+	`CREATE TABLE share_peers (
+		id           TEXT PRIMARY KEY,
+		name         TEXT NOT NULL,
+		token_hash   TEXT NOT NULL UNIQUE,
+		created_at   INTEGER NOT NULL,
+		last_seen_at INTEGER NOT NULL DEFAULT 0,
+		last_addr    TEXT NOT NULL DEFAULT '',
+		all_projects INTEGER NOT NULL DEFAULT 0,
+		projects     TEXT NOT NULL DEFAULT '',
+		slots        INTEGER NOT NULL DEFAULT -1
+	)`,
+	// The agents a paired AgentBox made here, which its slots count.
+	`CREATE TABLE share_peer_agents (
+		peer_id    TEXT NOT NULL REFERENCES share_peers(id) ON DELETE CASCADE,
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	// The other AgentBoxes this one paired with, whose shared projects it
+	// shows (share.go): their address, and the token they gave it, sealed by
+	// internal/secrets.
+	`CREATE TABLE share_remotes (
+		id         TEXT PRIMARY KEY,
+		name       TEXT NOT NULL,
+		url        TEXT NOT NULL,
+		token      BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	// "Pause whole agents for memory" (Settings → Experimental) is gone: it
+	// could leave agents frozen and boots waiting until a restart. Its switch
+	// and the boots it measured go; the agents it had frozen
+	// (agent_freeze_frozen) are left for the daemon to thaw as it starts.
+	`DELETE FROM settings WHERE key IN ('agent_freeze', 'boot_costs')`,
+	// Run slots are gone (an agent's app, desktop and recordings start when
+	// asked, 24 Nov 2026): the run peaks they learned go with them.
+	`DROP TABLE IF EXISTS run_peaks`,
+	// Whether a paired AgentBox may run the agents its messages ask for on
+	// its own computer (sharemachines.go), on by default.
+	`ALTER TABLE share_peers ADD COLUMN own_machine INTEGER NOT NULL DEFAULT 1`,
+	// Who sent a message through a paired AgentBox (sharepeople.go): the
+	// item's author, kept in its JSON, read out as a column for what a
+	// peer spent (SharePeerUsage). '' is someone on this machine.
+	`ALTER TABLE chat_items ADD COLUMN author TEXT GENERATED ALWAYS AS (
+		CASE WHEN json_valid(data) THEN coalesce(json_extract(data, '$.author.id'), '') ELSE '' END) VIRTUAL`,
+	// Who answered a question, when a paired AgentBox did (answered_by is
+	// then "user"): its id and the name it had.
+	`ALTER TABLE questions ADD COLUMN author_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE questions ADD COLUMN author_name TEXT NOT NULL DEFAULT ''`,
+	// What a paired AgentBox may do in the projects it reaches: view, chat,
+	// or full (chat, make agents, merge and open pull requests). Peers
+	// paired before had everything.
+	`ALTER TABLE share_peers ADD COLUMN access TEXT NOT NULL DEFAULT 'full'`,
+	// The seconds each of a peer's agents has run here, counted a minute at
+	// a time while it runs (shareMeter).
+	`ALTER TABLE share_peer_agents ADD COLUMN run_seconds INTEGER NOT NULL DEFAULT 0`,
+	// What each paired AgentBox did here, newest last, for Settings → Share:
+	// kind is what (api.ShareActivity), agent and detail what it was done to.
+	`CREATE TABLE share_activity (
+		id      INTEGER PRIMARY KEY,
+		peer_id TEXT NOT NULL,
+		at      INTEGER NOT NULL,
+		kind    TEXT NOT NULL,
+		project TEXT NOT NULL DEFAULT '',
+		agent   TEXT NOT NULL DEFAULT '',
+		detail  TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX share_activity_by_peer ON share_activity (peer_id, id)`,
+	// Where each paired AgentBox said it can be reached, space-separated, so
+	// this machine can tell it its new address when that changes
+	// (shareaddress.go). '' for one that paired before, or has no address.
+	`ALTER TABLE share_peers ADD COLUMN urls TEXT NOT NULL DEFAULT ''`,
+	// What was written in a shared project while its owner couldn't be
+	// reached (shareoutbox.go), waiting to be sent to it in order (by id):
+	// the owner's path and the body as it gets them, the key that makes
+	// sending one twice do it once, and what the app shows of it. error is
+	// why the owner refused it once back; the row then stays to be read.
+	`CREATE TABLE share_outbox (
+		id          INTEGER PRIMARY KEY,
+		remote_id   TEXT NOT NULL REFERENCES share_remotes(id) ON DELETE CASCADE,
+		send_key    TEXT NOT NULL,
+		kind        TEXT NOT NULL,
+		local_name  TEXT NOT NULL,
+		chat        TEXT NOT NULL DEFAULT '',
+		question    TEXT NOT NULL DEFAULT '',
+		to_agent    TEXT NOT NULL DEFAULT '',
+		path        TEXT NOT NULL,
+		body        BLOB NOT NULL,
+		text        TEXT NOT NULL DEFAULT '',
+		attachments INTEGER NOT NULL DEFAULT 0,
+		created_at  INTEGER NOT NULL,
+		error       TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX share_outbox_by_remote ON share_outbox (remote_id, id)`,
+	// The session of the other machine's project chat whose lead made a peer
+	// agent, which its notices go back to; '' for one made before, whose
+	// notices go to the session most recently active there.
+	`ALTER TABLE peer_agents ADD COLUMN origin_session TEXT NOT NULL DEFAULT ''`,
+	// What one worker of each tool (go test, vitest, npm test…) takes in
+	// each project, learned from its heavy commands that finished
+	// (agent.LearnPerWorker): bytes, and how many runs taught it.
+	`CREATE TABLE worker_memory (
+		project    TEXT NOT NULL,
+		tool       TEXT NOT NULL,
+		per_worker INTEGER NOT NULL,
+		runs       INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (project, tool)
+	)`,
+	// Whether a paired AgentBox may sync with this one (internal/daemon/sync.go):
+	// copy the data of the projects it reaches, and merge its own into them
+	// and add its projects here. Off until the owner says so.
+	`ALTER TABLE share_peers ADD COLUMN sync INTEGER NOT NULL DEFAULT 0`,
+	// Global secrets: the secrets rows of project "*" (GlobalProject) and no
+	// agent, which every agent of every project gets unless its project or itself has its
+	// own of the name (agent > project > global, package secrets). The rows
+	// need no column of their own; this index serves the one lookup they add,
+	// every scope's row of one name (SecretsNamed), so a global secret can say
+	// who overrides it.
+	`CREATE INDEX secrets_by_name ON secrets (name, project, agent)`,
+	// Whether the project skips the review of an agent's work before its
+	// lead hears it finished (daemon/finishreview.go): 0, so on by default.
+	`ALTER TABLE projects ADD COLUMN finish_review_off INTEGER NOT NULL DEFAULT 0`,
+	// Where a project's new agents run: "" is this machine, "pool:<name>" a
+	// hub's pool (package pool). And where each agent runs, with the hub's
+	// placement ID while it holds one.
+	`ALTER TABLE projects ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN placement TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE agents ADD COLUMN pool_placement TEXT NOT NULL DEFAULT ''`,
+	// The projects each pool serves (pool_projects.go): a pool allows none
+	// until some are chosen, so the projects and agents already placed on one
+	// keep it.
+	`CREATE TABLE pool_projects (
+		pool TEXT NOT NULL,
+		project TEXT NOT NULL,
+		PRIMARY KEY (pool, project)
+	)`,
+	`INSERT OR IGNORE INTO pool_projects (pool, project)
+		SELECT substr(placement, 6), name FROM projects WHERE placement LIKE 'pool:%'
+		UNION SELECT substr(placement, 6), project FROM agents WHERE placement LIKE 'pool:%'`,
+	// The running cost Claude Code last reported for a chat's session, which
+	// it carries into a resume of that session (Chat.SessionCost).
+	`ALTER TABLE chats ADD COLUMN session_cost REAL NOT NULL DEFAULT 0`,
+	// What a past agent's kept branch changed, and the commit it was measured
+	// at (ArchivedChanges): the Work page lists it for every row, and a git
+	// diff for each was most of a cold daemon's first page.
+	`ALTER TABLE archived_agents ADD COLUMN changes_commit TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_files INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_insertions INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_deletions INTEGER NOT NULL DEFAULT 0`,
+	// An agent's Media list, newest first, read from its own items: with only
+	// media_by_project, it walked the whole project's for them, all of it for
+	// an agent whose items are old.
+	`CREATE INDEX media_by_agent_time ON media (project, agent, created_at, id)`,
+	`DROP INDEX media_by_agent`, // media_by_agent_time's first three columns
+	// The counts on a Media view's filters (MediaTallies) read this rather
+	// than the table; and an agent's list of one kind reads its newest of it.
+	`CREATE INDEX media_tallies ON media (project, agent, kind, created_at, id, size, favorite)`,
+	// Leads talking across paired AgentBoxes (daemon/pairedleads.go). On a
+	// peer, the projects of its own whose leads the owner's leads may
+	// message (none until the user picks some); on the owner, the same list
+	// as the peer last said it.
+	`ALTER TABLE share_remotes ADD COLUMN lead_projects TEXT NOT NULL DEFAULT '[]'`,
+	`ALTER TABLE share_peers ADD COLUMN lead_projects TEXT NOT NULL DEFAULT '[]'`,
+	// What the other AgentBox's lead sent this one: by its key, each kept
+	// once, so one sent again is not done twice; held while this machine's
+	// user hasn't yet let the two projects talk, done once delivered or
+	// refused. origin is the remote's id or the peer's.
+	`CREATE TABLE paired_lead_ops (
+		op_key     TEXT PRIMARY KEY,
+		origin     TEXT NOT NULL,
+		project    TEXT NOT NULL,
+		peer       TEXT NOT NULL,
+		status     TEXT NOT NULL,
+		body       BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX paired_lead_ops_held ON paired_lead_ops (status, project, peer, created_at)`,
+	// On an owner, what its leads send a peer's leads, in order (by id),
+	// until the peer says it has it: its event stream carries each, and
+	// every one not yet acknowledged again when it connects.
+	`CREATE TABLE share_downbox (
+		id         INTEGER PRIMARY KEY,
+		peer_id    TEXT NOT NULL REFERENCES share_peers(id) ON DELETE CASCADE,
+		op_key     TEXT NOT NULL UNIQUE,
+		body       BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX share_downbox_by_peer ON share_downbox (peer_id, id)`,
 	// The lead's standing instructions were "Agent preference:" memories,
 	// found by a search before each create_agent, until they had a kind of
 	// their own that its brief renders every time (memory.KindInstruction).
@@ -1321,7 +1992,12 @@ var migrations = []string{
 const DefaultMediaRetentionDays = 30
 
 type Store struct {
-	db *sql.DB
+	db        *sql.DB
+	gate      *writeGate
+	stop      chan struct{}
+	stopped   chan struct{}
+	closeOnce sync.Once
+	timing    timingBuffer
 }
 
 func Open(path string) (*Store, error) {
@@ -1336,20 +2012,80 @@ func Open(path string) (*Store, error) {
 	// handler doesn't apply to that one case, so busy_timeout below wouldn't
 	// save it. Taking the lock up front turns two writers racing into one
 	// waiting for the other.
-	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	db, err := sql.Open("sqlite", dsn)
+	//
+	// synchronous(NORMAL) is WAL's usual setting: a commit is written to the
+	// WAL without an fsync, and the WAL is synced when it is checkpointed. A
+	// power cut can lose the last commits, never the database; a daemon that
+	// crashes loses nothing. FULL, the default, fsynced every commit while it
+	// held the write lock, and on a VM whose disk four or five agents are
+	// building on, one fsync could take seconds.
+	//
+	// wal_autocheckpoint(0) takes checkpoints off the commit, where the writer
+	// that happened to cross 1000 pages copied them into the database, fsync
+	// included, before its write returned: the checkpointer below does it in
+	// the background instead. journal_size_limit keeps the WAL from staying
+	// at its largest after a burst.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)" +
+		fmt.Sprintf("&_pragma=busy_timeout(%d)", busyTimeout.Milliseconds()) +
+		"&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=journal_size_limit(67108864)"
+	registered, err := sql.Open("sqlite", "")
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db}
+	drv := registered.Driver().(*sqlite.Driver)
+	_ = registered.Close()
+	gate := newWriteGate()
+	db := sql.OpenDB(&gatedConnector{dsn: dsn, drv: drv, gate: gate})
+	s := &Store{db: db, gate: gate, stop: make(chan struct{}), stopped: make(chan struct{})}
 	if err := s.migrate(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
+	go s.checkpoints()
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// SetLog sends the store's own log lines — a write that held the lock past
+// SlowWrite, a writer that gave up waiting for it — to logf.
+func (s *Store) SetLog(logf func(format string, args ...any)) { s.gate.logf.Store(&logf) }
+
+// checkpointEvery is how often the WAL is checkpointed.
+var checkpointEvery = 10 * time.Second
+
+// checkpoints copies the WAL into the database every checkpointEvery, in the
+// background, PASSIVE: it never takes the write lock or waits for anybody,
+// and it does what it can of a WAL that readers still need, the rest the next
+// time. On close, a TRUNCATE leaves no WAL behind.
+func (s *Store) checkpoints() {
+	defer close(s.stopped)
+	t := time.NewTicker(checkpointEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			start := time.Now()
+			var busy, logPages, done int
+			if err := s.db.QueryRow(`PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logPages, &done); err != nil {
+				s.gate.log("sqlite: checkpointing the WAL: %v", err)
+			} else if took := time.Since(start); took > 5*time.Second {
+				s.gate.log("sqlite: checkpointing %d pages of the WAL took %s", done, took.Round(time.Millisecond))
+			}
+		}
+	}
+}
+
+func (s *Store) Close() error {
+	s.closeOnce.Do(func() {
+		s.closeTiming()
+		close(s.stop)
+		<-s.stopped
+		var a, b, c int
+		_ = s.db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&a, &b, &c)
+	})
+	return s.db.Close()
+}
 
 // DB is the open database, for the packages that keep their own tables in it
 // rather than their own file: package memory, whose schema is migrated here
@@ -1422,13 +2158,16 @@ type Project struct {
 	// GitHubAccount is the GitHub account this project's new agents use;
 	// empty means the machine's default account.
 	GitHubAccount string
-	// CodexAccount and CursorAccount are the Codex and Cursor accounts this
-	// project's new agents and its lead use; empty means the machine's
-	// default. OpenCodeAccounts is OpenCode's, one per provider (provider →
+	// CodexAccount, CursorAccount, GeminiAccount and CopilotAccount are the
+	// Codex, Cursor, Gemini CLI and GitHub Copilot CLI accounts this project's
+	// new agents and its lead use;
+	// empty means the machine's default. OpenCodeAccounts is OpenCode's, one per provider (provider →
 	// account); a provider it doesn't name gets that provider's default.
 	CodexAccount     string
 	OpenCodeAccounts AccountMap
 	CursorAccount    string
+	GeminiAccount    string
+	CopilotAccount   string
 	// Autonomy is how much this project's chat may do without being asked:
 	// AutonomyAsk (propose, and wait) or AutonomyOn (act, within a budget).
 	Autonomy string
@@ -1437,7 +2176,23 @@ type Project struct {
 	// project starts on unless one is named for it, or AgentModelAuto to let
 	// the project's chat choose per task. See DirectAgentModel and
 	// LeadPicksModel, which say what each of the three means where it is read.
+	// It is a model of the project's tool (ModelTool): a Claude Code name
+	// while AgentTool is empty or "claude", an OpenCode or Cursor id when
+	// AgentTool names that tool.
 	AgentModel string
+	// AgentTool is the AI tool this project's new agents run when they name
+	// none: "" for what agents always got (Claude Code in the app and on the
+	// command line, the chat's own tool for what the chat creates), or
+	// claude, codex, opencode or cursor.
+	AgentTool string
+	// AgentEffort, AgentContextWindow and AgentMode are what an agent on the
+	// project's tool starts on unless it was given its own: an effort (Claude
+	// Code and Cursor), a context window (Claude Code, D91), and a permission
+	// mode as its kind (ModeKinds), which every tool names differently. Empty
+	// follows the installation's settings, then the tool's own default.
+	AgentEffort        string
+	AgentContextWindow string
+	AgentMode          string
 	// BranchPrefix comes before the slug in the branch an agent is created on
 	// (agent.branchFor): agentbox/ makes agentbox/fix-login. It may be empty, or have several
 	// components, like thiago/agentbox/. Agents keep the branch they were
@@ -1504,6 +2259,37 @@ type Project struct {
 	// never a branch with commits of its own, and a checked-out one only when
 	// nothing in its checkout is changed.
 	BaseSyncOff bool
+	// SettleHours is how long one of this project's chat sessions waits idle,
+	// once every pull request of its agents is merged or closed and none of
+	// them works, before it settles into the history by itself: 0 for
+	// DefaultSettleHours, below 0 for never (SettleAfter).
+	SettleHours int
+	// IOSForwardPorts are the ports this project's agents may forward to the
+	// Mac's localhost (agentbox ios forward), which the user names: a port
+	// there is the user's browser's localhost too, its cookies and sign-in
+	// callbacks included.
+	IOSForwardPorts []int
+	// FullTestSuite is whether this project's agents may run a whole test
+	// suite (`go test ./...`, a bare `npm test`) while the installation
+	// blocks them (SettingBlockFullSuite); it means nothing otherwise.
+	FullTestSuite bool
+	// PickUpIssues is whether the project hands its open GitHub issues
+	// labelled agentbox to new agents by itself (daemon/issues.go).
+	PickUpIssues bool
+	// PullsOff is whether the app leaves out this project's Pull requests
+	// tab, and with it the reads of GitHub that keep the tab's counts. Off,
+	// so on by default: a project that doesn't use pull requests, or whose
+	// remote isn't GitHub, turns it off so as not to pay for them.
+	PullsOff bool
+	// FinishReviewOff is whether the project's lead hears of an agent's
+	// finish without its work being reviewed first. Off, so on by default:
+	// a cheaper model reads the agent's task, diff, pull request and
+	// screenshots, and sends what it finds back to the agent once before the
+	// lead is told (daemon/finishreview.go).
+	FinishReviewOff bool
+	// Placement is where the project's new agents run: "" for this machine,
+	// or "pool:<name>" (pool.ParsePlacement).
+	Placement string
 }
 
 // A project's PRWatch.
@@ -1661,7 +2447,92 @@ func (p Project) DirectAgentModel() string {
 // LeadPicksModel reports whether this project's chat chooses each agent's model.
 func (p Project) LeadPicksModel() bool { return p.AgentModel == AgentModelAuto }
 
-const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, claude_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account`
+// ModelTool is the tool AgentModel, AgentEffort, AgentContextWindow and
+// AgentMode are settings of: AgentTool, or Claude Code for a project that
+// names none, which is what AgentModel always meant.
+func (p Project) ModelTool() string {
+	if p.AgentTool == "" {
+		return "claude"
+	}
+	return p.AgentTool
+}
+
+// AgentDefaults is what this project says an agent on ai starts on: its
+// model (DirectAgentModel), effort, context window and permission mode kind,
+// or nothing at all for an agent on another tool, since each is a setting of
+// ModelTool's.
+func (p Project) AgentDefaults(ai string) (model, effort, window, mode string) {
+	if ai != p.ModelTool() {
+		return "", "", "", ""
+	}
+	return p.DirectAgentModel(), p.AgentEffort, p.AgentContextWindow, p.AgentMode
+}
+
+// AgentTools are the tools a project may name as AgentTool.
+var AgentTools = []string{"claude", "codex", "opencode", "cursor", "gemini", "copilot"}
+
+// ModeKinds are the permission modes a project may start its agents on, by
+// kind, the one name every tool's menu shares (acp's modeKinds): its standard
+// mode, which asks, auto review, full access, and plan, which is the chat's
+// Plan toggle rather than a level.
+var ModeKinds = []string{"standard", "auto_review", "full_access", "plan"}
+
+// ProjectAgentDefaults are the settings SetProjectAgentDefaults changes; a nil
+// one is left as it is.
+type ProjectAgentDefaults struct {
+	Tool, Model, Effort, ContextWindow, Mode *string
+}
+
+// SetProjectAgentDefaults sets the tool this project's new agents run when
+// they name none, and what they start on with it. The model, effort, window
+// and mode belong to the tool, so changing the tool clears the ones this call
+// doesn't set at the same time, rather than leave a Claude Code effort on a
+// project that now runs OpenCode.
+func (s *Store) SetProjectAgentDefaults(ctx context.Context, name string, d ProjectAgentDefaults) error {
+	p, err := s.Project(ctx, name)
+	if err != nil {
+		return err
+	}
+	if d.Tool != nil && *d.Tool != p.AgentTool {
+		if *d.Tool != "" && !slices.Contains(AgentTools, *d.Tool) {
+			return fmt.Errorf("%q isn't an AI tool a project's agents can run: choose one of %s, or none", *d.Tool, strings.Join(AgentTools, ", "))
+		}
+		empty := ""
+		for _, v := range []**string{&d.Model, &d.Effort, &d.ContextWindow, &d.Mode} {
+			if *v == nil {
+				*v = &empty
+			}
+		}
+		p.AgentTool = *d.Tool
+	}
+	if d.Mode != nil && *d.Mode != "" && !slices.Contains(ModeKinds, *d.Mode) {
+		return fmt.Errorf("%q isn't a permission mode: choose one of %s, or none", *d.Mode, strings.Join(ModeKinds, ", "))
+	}
+	tool := p.ModelTool()
+	if d.Effort != nil && *d.Effort != "" && tool != "claude" && tool != "cursor" {
+		return fmt.Errorf("the effort is a Claude Code and Cursor setting, and %s has none", tool)
+	}
+	if d.ContextWindow != nil && *d.ContextWindow != "" && tool != "claude" {
+		return fmt.Errorf("the context window is a Claude Code setting, and %s has none", tool)
+	}
+	if d.Model != nil {
+		if err := s.SetProjectAgentModel(ctx, name, *d.Model); err != nil {
+			return err
+		}
+	}
+	for column, v := range map[string]*string{"agent_effort": d.Effort, "agent_context_window": d.ContextWindow, "agent_mode": d.Mode} {
+		if v == nil {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, `UPDATE projects SET `+column+` = ? WHERE name = ?`, *v, p.Name); err != nil {
+			return err
+		}
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE projects SET agent_tool = ? WHERE name = ?`, p.AgentTool, p.Name)
+	return err
+}
+
+const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, claude_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account, full_test_suite, pick_up_issues, pulls_off, agent_tool, agent_effort, agent_context_window, agent_mode, gemini_account, settle_hours, ios_forward_ports, copilot_account, finish_review_off, placement`
 
 // projectPlacement is where the project sits in the sidebar (D79), read
 // beside the columns above rather than with them: it is written by the
@@ -1749,11 +2620,11 @@ func (s *Store) AddProject(ctx context.Context, p Project) error {
 		p.BranchPrefix = DefaultBranchPrefix
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Name, p.DisplayName, p.Root, p.CreatedAt.Unix(), p.ClaudeAccount, p.Autonomy, p.GitHubAccount, p.MediaRetentionDays,
 		p.FinishNotices, p.AgentModel, p.RolloverThreshold, p.ContextBudget, p.Consolidation, p.ConsolidationModel,
 		strings.Join(p.ClaudeAccounts, ","), p.BranchPrefix, p.Nesting, p.AgentPRs, p.PRWatch, p.BaseSyncOff,
-		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount)
+		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff, p.Placement)
 	return err
 }
 
@@ -1870,16 +2741,17 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created int64
-		var allowed, opencode string
+		var allowed, opencode, ports string
 		if err := rows.Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.Section, &p.Position); err != nil {
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
 		p.ClaudeAccounts = splitAccounts(allowed)
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
+		p.IOSForwardPorts = splitPorts(ports)
 		projects = append(projects, p)
 	}
 	return projects, rows.Err()
@@ -1937,18 +2809,39 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 var projectOwned = []string{
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
+	"pool_projects",
 	// Members first: they point at their group.
 	"agent_group_members",
 	"agent_groups",
 	"pr_watches",
+	"pr_merge_when_green",
+	"todos",
+	"agent_goals",
+	"agent_tasks",
+	// Which paired AgentBox made which agent (sharepeers.go).
+	"share_peer_agents",
+	// What a paired AgentBox's lead sent its lead (pairedleads.go).
+	"paired_lead_ops",
+	"peer_agents",
+	"remote_agents",
+	"lead_sessions",
+	"lead_session_groups",
+	"lead_session_ids",
+	"lead_session_seen",
 	"agent_queue",
 	"agent_events",
 	"agent_reviews",
 	"review_notes",
+	"issue_agents",
 	"checkpoints",
 	"questions",
 	"notifications",
 	"running_turns",
+	"auto_resumes",
+	// Timing is for finding out where time goes now, not a record to keep.
+	"timing",
+	// What its tools' workers take: learned again if it comes back.
+	"worker_memory",
 	"chat_items",
 	"chats",
 	"archived_agents",
@@ -1975,6 +2868,7 @@ var projectOwned = []string{
 	// Its scheduled tasks and what they did (schedules.go).
 	"schedules",
 	"schedule_runs",
+	"schedule_events",
 }
 
 // peerOwned is the tables that also name a project as peer: the other side
@@ -1993,6 +2887,9 @@ var projectKept = map[string]string{
 	// The ledger of what was spent, which `agentbox tokens` totals across
 	// projects: a removed project's spending still happened.
 	"token_usage": "spend history",
+	// What a paired AgentBox did here (sharepeers.go) is the peer's history,
+	// trimmed per peer and removed with it.
+	"share_activity": "a paired AgentBox's history, removed with the peer",
 }
 
 // SetProjectClaudeAccount picks the Claude Code account a project's new agents
@@ -2240,6 +3137,50 @@ func (s *Store) SetProjectNesting(ctx context.Context, name string, on bool) err
 	return nil
 }
 
+// SetProjectIOSForwardPorts sets the ports this project's agents may forward
+// to the Mac's localhost.
+func (s *Store) SetProjectIOSForwardPorts(ctx context.Context, name string, ports []int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET ios_forward_ports = ? WHERE name = ?`, joinPorts(ports), name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
+}
+
+func joinPorts(ports []int) string {
+	parts := make([]string, len(ports))
+	for i, p := range ports {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ",")
+}
+
+func splitPorts(s string) []int {
+	var ports []int
+	for _, f := range strings.Split(s, ",") {
+		if p, err := strconv.Atoi(strings.TrimSpace(f)); err == nil {
+			ports = append(ports, p)
+		}
+	}
+	return ports
+}
+
+// SetProjectFullTestSuite sets whether this project's agents may run a whole
+// test suite while the installation blocks them.
+func (s *Store) SetProjectFullTestSuite(ctx context.Context, name string, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET full_test_suite = ? WHERE name = ?`, on, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
+}
+
 // SetProjectAgentPRs sets whether this project's agents push their own branch
 // and open their own pull request.
 func (s *Store) SetProjectAgentPRs(ctx context.Context, name string, on bool) error {
@@ -2253,10 +3194,35 @@ func (s *Store) SetProjectAgentPRs(ctx context.Context, name string, on bool) er
 	return nil
 }
 
+// SetProjectFinishReview sets whether an agent's work is reviewed before
+// this project's lead hears it finished.
+func (s *Store) SetProjectFinishReview(ctx context.Context, name string, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET finish_review_off = ? WHERE name = ?`, !on, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
+}
+
 // SetProjectBaseSync sets whether the daemon keeps this project's base branch
 // up to date with its remote.
 func (s *Store) SetProjectBaseSync(ctx context.Context, name string, on bool) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE projects SET base_sync_off = ? WHERE name = ?`, !on, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectPulls sets whether the app shows this project's Pull requests tab.
+func (s *Store) SetProjectPulls(ctx context.Context, name string, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET pulls_off = ? WHERE name = ?`, !on, name)
 	if err != nil {
 		return err
 	}
@@ -2397,14 +3363,15 @@ func (s *Store) SetProjectConsolidationModel(ctx context.Context, name, model st
 func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Project, error) {
 	var p Project
 	var created int64
-	var allowed, opencode string
+	var allowed, opencode, ports string
 	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+` FROM projects WHERE `+where, arg).
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.Section, &p.Position)
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position)
 	p.ClaudeAccounts = splitAccounts(allowed)
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
+	p.IOSForwardPorts = splitPorts(ports)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
@@ -2448,13 +3415,22 @@ type Agent struct {
 	// GitHubAccount is the GitHub account whose token this agent holds. It is
 	// resolved when the agent is created, and empty when none is stored.
 	GitHubAccount string
-	// CodexAccount, OpenCodeAccounts and CursorAccount are the accounts whose
+	// CodexAccount, OpenCodeAccounts, CursorAccount, GeminiAccount and
+	// CopilotAccount are the accounts whose
 	// login this agent holds for its AI tool, resolved when it is created
 	// (OpenCode's, the one each provider got); empty for the tools it doesn't
 	// run. A lead's follow the tool its chat runs.
 	CodexAccount     string
 	OpenCodeAccounts AccountMap
 	CursorAccount    string
+	GeminiAccount    string
+	CopilotAccount   string
+	// Placement is where the machine runs: "" for this machine, or
+	// "pool:<name>" (pool.ParsePlacement).
+	Placement string
+	// PoolPlacement is the hub's ID of the placement this agent holds on its
+	// pool, while it holds one (SetAgentPoolPlacement).
+	PoolPlacement string
 	// Interface is how you work with the agent's AI tool: in the app's chat
 	// (InterfaceChat), or on its own command line in the terminal (InterfaceCLI).
 	Interface string
@@ -2476,6 +3452,16 @@ type Agent struct {
 	// whatever it was last doing before it was paused. Zero when it has never
 	// been paused, or was resumed or started since.
 	PausedAt time.Time
+	// StoppedAt is when this agent's machine was last stopped through
+	// AgentBox (agent.Manager.Stop), for "remove stopped agents' machines".
+	// It isn't cleared on start: a start after it (the machine's last use)
+	// makes it stale, which the reader checks. Zero when never recorded.
+	StoppedAt time.Time
+	// Hold is why this agent is On hold, HoldMemory or HoldIdle, since
+	// HoldAt; "" when it isn't. It is a mark beside the machine's state, never
+	// a reason to remove the agent.
+	Hold   string
+	HoldAt time.Time
 	// ID is an identity distinct from Name, set once at AddAgent and never
 	// reused: what tells this agent apart from a different one that later
 	// gets its name, for a row that outlives it on purpose (token_usage).
@@ -2484,6 +3470,13 @@ type Agent struct {
 	// given, by name: nil for every one, empty for none. Its own connectors
 	// are always its.
 	Connectors []string
+	// CreatedBySession is the chat session that made this agent, which its
+	// finish and stall notices, questions and pull request watch go back to:
+	// "" for none, as for every agent the user made or whose session was
+	// deleted, whose notices go to the most recently active session
+	// (leadsessions.go). A session's own lead row has none: its session is in
+	// its name.
+	CreatedBySession string
 }
 
 // GetsConnector reports whether a project connector of that name reaches the
@@ -2524,7 +3517,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -2550,9 +3543,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -2560,12 +3553,73 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return err
 	}
 	// A conversation left by an earlier agent of the same name isn't this one's.
+	// A lead's settings are kept: a session's name is never reused, so its
+	// chat row was written for it before its first turn made it — what its
+	// composer chose, or what it inherited from the session it was opened
+	// after (the daemon's inheritSessionSettings) — and is its own.
+	if a.Role == RoleLead {
+		return removeChatItems(ctx, s.db, a.Project, a.Name)
+	}
 	return removeChat(ctx, s.db, a.Project, a.Name)
 }
 
 func (s *Store) SetAgentStatus(ctx context.Context, project, name, status string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE agents SET status = ? WHERE project = ? AND name = ?`, status, project, name)
 	return err
+}
+
+// SetAgentPoolPlacement records the hub's ID of the placement an agent holds
+// on its pool; "" when it holds none.
+func (s *Store) SetAgentPoolPlacement(ctx context.Context, project, name, placementID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET pool_placement = ? WHERE project = ? AND name = ?`, placementID, project, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetAgentWorktree records where an agent's worktree is in its machine: for
+// an agent on a pool, where its runner cloned the repository.
+func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET worktree = ? WHERE project = ? AND name = ?`, worktree, project, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectPlacement sets where a project's new agents run: "" for this
+// machine, or "pool:<name>". The caller has checked it. Choosing a pool is
+// also what lets the project's agents onto it (pool_projects.go), in the same
+// transaction, so the project's settings are the one place a pool is given to
+// a project. Moving the project off a pool leaves that access alone: its
+// agents already there must still start again, and rows granted before this
+// rule keep theirs.
+func (s *Store) SetProjectPlacement(ctx context.Context, name, placement string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	if pool, ok := strings.CutPrefix(placement, "pool:"); ok && pool != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pool_projects (pool, project) VALUES (?, ?)`, pool, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetAgentTitle(ctx context.Context, project, name, title string) error {
@@ -2770,6 +3824,9 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 	if err := s.RemoveAgentConnectors(ctx, project, name); err != nil {
 		return err
 	}
+	if err := s.DeleteAgentTask(ctx, project, name); err != nil {
+		return err
+	}
 	if err := s.removeAgentEvents(ctx, project, name); err != nil {
 		return err
 	}
@@ -2790,7 +3847,7 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 }
 
 func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]Agent, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+agentColumns+`, paused_at FROM agents `+clause, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentColumns+`, paused_at, stopped_at, hold, hold_at FROM agents `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -2798,12 +3855,12 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 	var agents []Agent
 	for rows.Next() {
 		var a Agent
-		var created, pausedAt int64
+		var created, pausedAt, stoppedAt, holdAt int64
 		var connectors sql.NullString
 		var opencode string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &pausedAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -2817,9 +3874,47 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		if pausedAt != 0 {
 			a.PausedAt = time.Unix(pausedAt, 0)
 		}
+		if stoppedAt != 0 {
+			a.StoppedAt = time.Unix(stoppedAt, 0)
+		}
+		if holdAt != 0 {
+			a.HoldAt = time.Unix(holdAt, 0)
+		}
 		agents = append(agents, a)
 	}
 	return agents, rows.Err()
+}
+
+// Why an agent is On hold (Agent.Hold).
+const (
+	// HoldMemory: it waits, machine stopped, for the VM to have the memory
+	// to boot it, and boots by itself in turn.
+	HoldMemory = "memory"
+	// HoldIdle: its machine was stopped after it sat idle; whatever touches
+	// it (a message, opening it, its lead) starts it again.
+	HoldIdle = "idle"
+	// HoldRestart: AgentBox stopped unexpectedly (or restarted too many
+	// times in a row while it worked), so its machine wasn't started again
+	// by itself: it waits for the user's Resume all, a message, or a start.
+	HoldRestart = "restart"
+)
+
+// SetHold puts an agent On hold for why, or takes it off (""). Putting it
+// on hold again for the same reason keeps when it first was.
+func (s *Store) SetHold(ctx context.Context, project, name, why string) error {
+	if why == "" {
+		_, err := s.db.ExecContext(ctx, `UPDATE agents SET hold = '', hold_at = 0 WHERE project = ? AND name = ?`, project, name)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET hold = ?, hold_at = CASE WHEN hold = ? AND hold_at != 0 THEN hold_at ELSE ? END WHERE project = ? AND name = ?`,
+		why, why, time.Now().Unix(), project, name)
+	return err
+}
+
+// SetStoppedAt records when an agent's machine was stopped.
+func (s *Store) SetStoppedAt(ctx context.Context, project, name string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET stopped_at = ? WHERE project = ? AND name = ?`, at.Unix(), project, name)
+	return err
 }
 
 // SetPausedAt records when an agent was paused, or clears it (a zero at) when

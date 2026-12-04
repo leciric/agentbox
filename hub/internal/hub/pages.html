@@ -1,0 +1,1089 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}AgentBox hub</title>
+{{template "style"}}
+{{if eq .Page "pool"}}<style>
+  .graph-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .graph-bar label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .graph { position: relative; }
+  .graph svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .graph svg.edges path { fill: none; stroke: var(--line-vivid); stroke-width: 1.5; }
+  .graph svg.edges path.on { stroke: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+  .graph svg.edges path.bad { stroke: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+  .graph svg.edges path.wait { stroke: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+  .person-group { display: grid; grid-template-columns: minmax(170px, 240px) 1fr; column-gap: 72px; align-items: center; padding: 10px 0; position: relative; }
+  .person-group + .person-group { border-top: 1px dashed var(--line); }
+  .person { justify-self: start; display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 99px; padding: 7px 14px 7px 10px; cursor: pointer; user-select: none; position: relative; z-index: 1; max-width: 100%; text-align: left; font-weight: 400; line-height: 1.5; }
+  .person:focus-visible, .pcard .summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .person:hover { border-color: var(--accent); background: var(--bg); }
+  .person .caret { color: var(--faint); font-size: 11px; width: 10px; transition: transform .15s; }
+  .person.collapsed .caret { transform: rotate(-90deg); }
+  .person .who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+  .person .who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--title); }
+  .person .who .sub { white-space: nowrap; }
+  .person.revoked b { color: var(--muted); font-style: italic; }
+  .leaves { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .leaves .sub.collapsed-note { padding: 6px 0; }
+  .pcard { background: var(--bg); border: 1px solid var(--line-strong); border-radius: 10px; position: relative; z-index: 1; }
+  .pcard .summary { display: block; width: 100%; text-align: left; font-weight: 400; background: none; border: 0; border-radius: 10px; padding: 9px 12px; color: inherit; cursor: pointer; line-height: 1.5; }
+  .pcard .summary:hover { background: var(--hover); }
+  .pcard:hover { border-color: var(--line-vivid); }
+  .pcard.queued { border-style: dashed; }
+  .pcard.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
+  .pcard.ended { opacity: .6; }
+  .pcard.selected { box-shadow: 0 0 0 2px var(--selection); }
+  .pcard .top { display: flex; align-items: center; gap: 9px; }
+  .pcard .name { font-weight: 500; color: var(--title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .pcard .state { font-size: 11px; color: var(--faint); }
+  .pcard .line { color: var(--faint); font-size: 12px; margin: 2px 0 0 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pcard.bad .line { color: var(--bad); white-space: normal; overflow-wrap: anywhere; }
+  .pcard .details { margin: 0 12px 10px 29px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .pcard .details dl { margin-bottom: 10px; }
+  .pcard .dot.queued { background: var(--ghost); }
+  .dot.wait { animation: pulse 1.6s ease-in-out infinite; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--faint); font-size: 12px; }
+  .legend span { display: flex; gap: 6px; align-items: center; }
+  @media (max-width: 640px) { .person-group { grid-template-columns: minmax(0, 1fr); row-gap: 10px; } .graph svg.edges { display: none; } }
+</style>{{end}}
+</head>
+<body data-page="{{.Page}}" data-signed-in="{{.SignedIn}}" data-claimed="{{.Claimed}}">
+{{if .Console}}
+<div class="app">
+  <aside class="side">
+    <a class="brandmark" href="/hub/">{{template "logo"}}<span>AgentBox hub<small>{{.Host}}</small></span></a>
+    <nav class="nav" aria-label="Hub">
+      <a href="/hub/" {{if eq .Nav "home"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>Overview</a>
+      {{if .Owner}}
+      <div class="label">Agent pool</div>
+      <a href="/hub/agents" {{if eq .Nav "agents"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="8" rx="2"/><path d="M8 2v2.5M6 8.5v.5M10 8.5v.5"/></svg>Agents<span class="n live" id="nav-live"></span></a>
+      <a href="/hub/pool" {{if eq .Nav "pool"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><circle cx="12.5" cy="12.5" r="1.8"/><path d="M5.2 7.3 10.8 4.2M5.2 8.7l5.6 3.1"/></svg>Graph</a>
+      <a href="/hub/secrets" {{if eq .Nav "secrets"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="5.5" cy="10.5" r="3"/><path d="m7.6 8.4 5.9-5.9M11 5l2 2M9.5 6.5l1.5 1.5"/></svg>Secrets</a>
+      {{end}}
+      <div class="label">Hub</div>
+      <a href="/hub/environments" {{if eq .Nav "environments"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/></svg>Environments</a>
+      <a href="/hub/devices" {{if eq .Nav "devices"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="3" width="9.5" height="7" rx="1.2"/><path d="M4 13h4.5"/><rect x="11.5" y="6" width="3" height="7.5" rx=".8"/></svg>Devices</a>
+    </nav>
+    <div class="me">
+      <span class="avatar" aria-hidden="true">{{.Initial}}</span>
+      <div class="who"><b title="{{.User}}">{{.User}}</b><span>{{if .Owner}}Owner{{else}}Member{{end}}{{if .Version}} · {{.Version}}{{end}}</span></div>
+      <button id="signout" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6M10.5 11 13.5 8l-3-3M13.5 8H6"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="page">
+  {{if eq .Page "home"}}
+    <div class="page-head">
+      <div><h1>Overview</h1><p>{{if .Owner}}The agent pool, the environments and the devices of this hub, at a glance.{{else}}The environments and devices of your account on this hub.{{end}}</p></div>
+      <a class="btn primary" href="/hub/approve">Approve a device</a>
+    </div>
+    <div class="stats">
+      {{if .Owner}}
+      <a class="stat" href="/hub/agents"><span class="k">Running agents</span><span class="v" id="st-running">–</span><span class="meter" id="st-meter" hidden><i id="m-run"></i><i class="start" id="m-start"></i></span><span class="s" id="st-running-sub">&nbsp;</span></a>
+      <a class="stat" href="/hub/agents"><span class="k">Queued</span><span class="v" id="st-queued">–</span><span class="s" id="st-queued-sub">&nbsp;</span></a>
+      <a class="stat" href="/hub/agents"><span class="k">Runner pods</span><span class="v" id="st-runners">–</span><span class="s" id="st-runners-sub">&nbsp;</span></a>
+      <a class="stat" href="/hub/agents?tab=history"><span class="k">Ended, last 24 h</span><span class="v" id="st-ended">–</span><span class="s" id="st-ended-sub">&nbsp;</span></a>
+      {{end}}
+      <a class="stat" href="/hub/environments"><span class="k">Environments online</span><span class="v" id="st-envs">–</span><span class="s" id="st-envs-sub">&nbsp;</span></a>
+      <a class="stat" href="/hub/devices"><span class="k">Devices</span><span class="v" id="st-devices">–</span><span class="s" id="st-devices-sub">&nbsp;</span></a>
+    </div>
+    <div class="stack" style="margin-top: 16px">
+      {{if .Owner}}
+      <section class="panel" id="pool-panel" aria-labelledby="pool-panel-title">
+        <div class="head"><h2 id="pool-panel-title">Pool <span class="badge plain" id="pc-badge" hidden>Estimate</span></h2><span class="live" id="pc-updated">Live</span></div>
+        <div class="body pool-cost">
+          <div class="pc-runners">
+            <span class="k">Runners active</span>
+            <span class="v" id="pc-running">–</span>
+            <span class="meter" id="pc-meter" hidden><i id="pc-m-run"></i></span>
+            <span class="s" id="pc-running-sub">&nbsp;</span>
+          </div>
+          <div class="pc-cost" id="pc-cost" hidden>
+            <table class="t cards pc-table">
+              <thead><tr><th>Estimated cost</th><th class="num">Nodes</th><th class="num">Per hour</th><th class="num">Per month</th><th class="pc-budget-col">Against the budget</th></tr></thead>
+              <tbody id="pc-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="foot" id="pc-foot" hidden></div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Live agents <span class="count" id="ov-live-count"></span></h2><span class="live" id="ov-updated">Live</span><a class="btn sm" href="/hub/agents">All agents</a></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Agent</th><th>Status</th><th>Repository</th><th>Token</th><th>Runner</th><th>Age</th></tr></thead><tbody id="ov-live"></tbody></table></div>
+        <div class="empty" id="ov-live-empty" hidden>Nothing running or queued. A user connects AgentBox to the pool with a pool token, from <a href="/hub/secrets">Secrets</a>, and places agents on it.</div>
+      </section>
+      {{end}}
+      <div class="cols">
+        {{if .Owner}}
+        <section class="panel">
+          <div class="head"><h2>Recent failures</h2><a class="btn sm" href="/hub/agents?tab=history&amp;status=failed">History</a></div>
+          <div class="table-wrap"><table class="t cards"><tbody id="ov-failed"></tbody></table></div>
+          <div class="empty" id="ov-failed-empty" hidden>No agent failed in the last 30 days.</div>
+        </section>
+        {{end}}
+        <section class="panel">
+          <div class="head"><h2>Environments</h2><a class="btn sm" href="/hub/environments">All</a></div>
+          <div class="table-wrap"><table class="t cards"><tbody id="ov-envs"></tbody></table></div>
+          <div class="empty" id="ov-envs-empty" hidden>No environment yet. Connect one from its AgentBox: <code>agentbox remote connect {{.URL}}</code></div>
+        </section>
+      </div>
+    </div>
+  {{end}}
+
+  {{if eq .Page "agents"}}
+    <div class="page-head">
+      <div><h1>Agents</h1><p>Agents on this hub's Kubernetes pool: what runs now, and what ran in the last 30 days. KEDA starts a runner pod for each one queued; the hub never calls Kubernetes itself.</p></div>
+      <a class="btn" href="/hub/pool">Graph view</a>
+    </div>
+    <nav class="tabs" aria-label="Agents">
+      <a href="?tab=live" id="tab-live-link" data-tab="live">Live <span class="n" id="live-count">–</span></a>
+      <a href="?tab=history" id="tab-history-link" data-tab="history">History <span class="n" id="history-count">–</span></a>
+    </nav>
+    <section id="tab-live" hidden>
+      <div class="toolbar" style="margin-bottom: 12px">
+        <input type="search" id="live-filter" placeholder="Filter by agent, repository, token or runner" aria-label="Filter live agents" autocomplete="off" spellcheck="false">
+        <span class="grow"></span><span class="live" id="live-updated">Live</span>
+      </div>
+      <div class="panel">
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Agent</th><th>Status</th><th>Repository</th><th>Token</th><th>Runner</th><th>Age</th><th>Last activity</th><th></th></tr></thead><tbody id="live"></tbody></table></div>
+        <div class="empty" id="live-empty" hidden></div>
+      </div>
+    </section>
+    <section id="tab-history" hidden>
+      <form class="toolbar" id="history-form" style="margin-bottom: 12px">
+        <input type="search" id="history-q" placeholder="Search agent, repository, branch, token, pod" aria-label="Search the history" autocomplete="off" spellcheck="false">
+        <select id="history-status" aria-label="Outcome"><option value="">Every outcome</option><option value="released">Released</option><option value="cancelled">Cancelled</option><option value="failed">Failed</option></select>
+      </form>
+      <div class="panel">
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Agent</th><th>Outcome</th><th>Repository</th><th>Token</th><th>Runner</th><th>Started</th><th>Ended</th><th>Duration</th></tr></thead><tbody id="history"></tbody></table></div>
+        <div class="empty" id="history-empty" hidden></div>
+        <div class="foot"><span id="history-range" class="grow"></span><button class="sm" id="history-prev">Newer</button><button class="sm" id="history-next">Older</button></div>
+      </div>
+    </section>
+  {{end}}
+
+  {{if eq .Page "pool"}}
+    <div class="page-head">
+      <div><h1>Pool graph</h1><p>Each pool token, on the left, and the agents it placed on this hub's pool. Click a person to fold it, and an agent for its details.</p></div>
+      <div class="graph-bar"><label><input type="checkbox" id="show-ended"> Show ended</label><a class="btn" href="/hub/agents">Table view</a></div>
+    </div>
+    <section class="panel">
+      <div class="body"><div class="graph" id="graph"><svg class="edges" id="edges" aria-hidden="true"></svg><div id="groups"><p class="sub">Loading…</p></div></div></div>
+      <div class="foot legend">
+        <span><i class="dot on"></i>running</span><span><i class="dot start"></i>starting</span><span><i class="dot"></i>queued</span><span><i class="dot wait"></i>waiting for a machine</span><span><i class="dot bad"></i>failed</span>
+      </div>
+    </section>
+    <p class="error" id="graph-error" hidden></p>
+  {{end}}
+
+  {{if eq .Page "secrets"}}
+    <div class="page-head">
+      <div><h1>Secrets</h1><p>A <b>pool token</b> lets one user's AgentBox place agents on the pool, and see and end only its own. A <b>runner secret</b> is what the pool's runner pods and KEDA use, from a Kubernetes Secret. The hub keeps only their hashes: each is shown once.</p></div>
+    </div>
+    <div class="stack">
+      <section class="panel">
+        <div class="head"><h2>Make one</h2></div>
+        <div class="body">
+          <form id="pool-token-form" style="max-width: 760px">
+            <div class="row" style="margin-bottom: 10px">
+              <span class="seg" role="radiogroup" aria-label="Kind"><button type="button" class="on" data-kind="pool" role="radio" aria-checked="true">Pool token</button><button type="button" data-kind="runner" role="radio" aria-checked="false">Runner secret</button></span>
+              <span class="sub" id="kind-help">For one person's AgentBox: it places agents, and sees only its own.</span>
+            </div>
+            <div class="row">
+              <input id="pool-token-label" placeholder="Who it's for: ana-laptop" maxlength="100" autocomplete="off" spellcheck="false" aria-label="Label">
+              <button class="primary" id="pool-token-make">Make a pool token</button>
+            </div>
+          </form>
+          <p class="error" id="pool-error" hidden></p>
+          <div class="secret" id="pool-secret" hidden style="margin-top: 14px">
+            <div class="title"><span class="badge warn plain">Shown once</span><span id="pool-secret-title"></span></div>
+            <code class="value" id="pool-secret-value"></code>
+            <div class="row"><button class="primary sm" id="pool-secret-copy">Copy</button><button class="sm" id="pool-secret-done">Done, hide it</button></div>
+            <pre id="pool-secret-how"></pre>
+          </div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Pool tokens <span class="count" id="tokens-count"></span></h2></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Label</th><th>Made</th><th>Last used</th><th>Live agents</th><th></th></tr></thead><tbody id="pool-tokens"></tbody></table></div>
+        <div class="empty" id="pool-tokens-empty" hidden>No pool token yet. Make one for each person who places agents on the pool.</div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Runner secrets <span class="count" id="runners-count"></span></h2></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Label</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody id="runner-secrets"></tbody></table></div>
+        <div class="empty" id="runner-secrets-empty" hidden>No runner secret yet: the pool's runner pods can't claim anything until there is one.</div>
+      </section>
+    </div>
+  {{end}}
+
+  {{if eq .Page "devices"}}
+    <div class="page-head">
+      <div><h1>Devices</h1><p>What's signed in to your account on this hub: browsers, phones and AgentBox apps. Revoking one signs it out for good; it can ask to connect again.</p></div>
+    </div>
+    <div class="stack">
+      <section class="panel">
+        <div class="head"><h2>Approve a device</h2></div>
+        <div class="body">
+          <p class="lead">A phone, another computer or a machine running AgentBox that asks to connect shows a code like <code>BCDF-GHJK</code>. Type it here.</p>
+          <form class="row" id="code-form"><input class="code-input" id="code" placeholder="BCDF-GHJK" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Code"><button class="primary">Continue</button></form>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="head"><h2>Signed-in devices <span class="count" id="devices-count"></span></h2></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Device</th><th>Connected</th><th>Last used</th><th></th></tr></thead><tbody id="devices"></tbody></table></div>
+      </section>
+      {{if .Entra}}
+      <section class="panel">
+        <div class="head"><h2>Microsoft account</h2>{{if .EntraLinked}}<span class="badge ok">Linked</span>{{end}}</div>
+        <div class="body">
+        {{if .EntraLinked}}
+          <p>This account signs in with the Microsoft account <b>{{.EntraUser}}</b>. Unlinking it doesn't sign out the devices it signed in; revoke those above.</p>
+          <div class="row"><button class="danger" id="entra-unlink">Unlink Microsoft account</button></div>
+        {{else}}
+          <p>Link your Microsoft work account, and sign in to this hub with it from any browser, instead of approving each one from a device.</p>
+          <form method="post" action="/hub/auth/entra/link"><button class="primary">Link Microsoft account</button></form>
+        {{end}}
+          <p class="error" id="entra-error" hidden></p>
+        </div>
+      </section>
+      {{end}}
+    </div>
+  {{end}}
+
+  {{if eq .Page "environments"}}
+    <div class="page-head">
+      <div><h1>Environments</h1><p>Machines running AgentBox that connect to this hub. Connect one from its AgentBox, with “Connect this AgentBox to the hub”, or <code>agentbox remote connect {{.URL}}</code>.</p></div>
+    </div>
+    <section class="panel">
+      <div class="table-wrap"><table class="t cards"><thead><tr><th>Environment</th><th>Status</th><th>Machine</th><th>AgentBox</th><th>Phones reach it at</th><th>Last seen</th></tr></thead><tbody id="environments"></tbody></table></div>
+      <div class="empty" id="environments-empty" hidden>No environment yet.</div>
+    </section>
+  {{end}}
+
+  {{if eq .Page "approve"}}
+    <div class="page-head"><div><h1>Approve a device</h1><p>Approve it only if you started this yourself, just now: it gets to use every environment on this hub.</p></div></div>
+    <div class="stack" style="max-width: 560px">
+      <section class="panel" id="approve-ask" {{if .Code}}hidden{{end}}>
+        <div class="body">
+          <p class="lead">Type the code the device shows.</p>
+          <form class="row" id="code-form"><input class="code-input" id="code" placeholder="BCDF-GHJK" autocomplete="off" autocapitalize="characters" spellcheck="false" value="{{.Code}}" aria-label="Code"><button class="primary">Continue</button></form>
+        </div>
+      </section>
+      <section class="panel" id="approve-card" hidden>
+        <div class="head"><h2 id="approve-title"></h2></div>
+        <div class="body">
+          <dl id="approve-details"></dl>
+          <div class="row" id="approve-buttons"><button class="primary" id="approve">Approve</button><button id="deny">Deny</button></div>
+          <p id="approve-result" hidden></p>
+        </div>
+      </section>
+      <p class="error" id="approve-error" hidden></p>
+    </div>
+  {{end}}
+  </main>
+</div>
+
+{{else}}
+<div class="solo">
+  <a class="brandmark" href="/hub/">{{template "logo"}}<span>AgentBox hub</span></a>
+
+  {{if eq .Page "home"}}
+    {{if not .Claimed}}
+      <section class="panel">
+        <h2>This hub has no owner yet</h2>
+        <p>Open the setup link the hub printed in its terminal when it started: whoever opens it first becomes the owner. Lost it? Run <code>agentbox-hub link</code> on the hub's machine for a new one.</p>
+      </section>
+    {{else}}
+      <section class="panel">
+        <h2>Connect this browser</h2>
+        <p>This browser isn't signed in. Connect it, then approve it from a device that is.</p>
+        <div class="row">
+          <a class="btn primary" href="/hub/connect?next=/hub/">Connect this browser</a>
+          {{if .Entra}}<a class="btn" data-entra href="/hub/auth/entra/login?next=/hub/">Sign in with Microsoft</a>{{end}}
+        </div>
+      </section>
+      {{template "passwords" .}}
+    {{end}}
+  {{end}}
+
+  {{if eq .Page "setup"}}
+    <section class="panel">
+      <div id="setup-intro">
+        {{if .Claimed}}
+          <h2>Sign in as this hub's owner</h2>
+          <p>This link signs you in once. It works for 15 minutes, and only the newest one does.</p>
+        {{else}}
+          <h2>Make this hub yours</h2>
+          <p>Whoever opens this link first becomes the hub's owner, and this browser its first device. From here you approve everything else that connects.</p>
+        {{end}}
+        <button class="primary" id="setup">{{if .Claimed}}Sign in{{else}}Make this hub mine{{end}}</button>
+      </div>
+      <p class="error" id="setup-error" hidden></p>
+    </section>
+  {{end}}
+
+  {{if eq .Page "approve"}}
+    <section class="panel">
+      <h2>Approve {{if .Code}}<code>{{.Code}}</code>{{else}}a device{{end}}</h2>
+      <p>This browser isn't signed in to the hub, so it can't approve anything. Approve the code from a device that is: in the AgentBox app, open the environment menu and choose <b>Approve a device…</b>, or open this page there.</p>
+      {{if .Claimed}}<p>Or connect this browser first, and come back here.</p>
+      <a class="btn primary" href="/hub/connect?next={{if .Code}}/hub/approve%3Fcode%3D{{.Code}}{{else}}/hub/{{end}}">Connect this browser</a>{{else}}<p>This hub has no owner yet: open its setup link first.</p>{{end}}
+    </section>
+    {{template "passwords" .}}
+  {{end}}
+
+  {{if eq .Page "connect"}}
+    <section class="panel">
+      {{if not .Claimed}}
+        <h2>This hub has no owner yet</h2>
+        <p>Open the setup link the hub printed in its terminal instead: whoever opens it first becomes the owner.</p>
+      {{else}}
+        <h2>Connect this browser</h2>
+        <div id="connect-wait" hidden>
+          <p>Approve it from a device already connected: type this code into the AgentBox app (<b>Approve a device…</b>) or this hub's page there, or scan the QR code with a phone that's connected.</p>
+          <div class="code" id="connect-code"></div>
+          <img class="qr" id="connect-qr" alt="QR code of the approval link">
+          <p class="live">Waiting for approval…</p>
+        </div>
+        <p class="error" id="connect-error" hidden></p>
+        <button id="connect-again" hidden>Try again</button>
+        {{if .Entra}}
+          <p style="margin-top: 16px">Or, if you linked your Microsoft account to this hub:</p>
+          <a class="btn" data-entra href="/hub/auth/entra/login?next={{.Next}}">Sign in with Microsoft</a>
+        {{end}}
+      {{end}}
+    </section>
+  {{end}}
+
+  {{if eq .Page "entra"}}
+    <section class="panel">
+      <h2>Sign in with Microsoft</h2>
+      <p class="error">{{.Error}}</p>
+      <a class="btn primary" href="/hub/">Back to the hub</a>
+    </section>
+  {{end}}
+  <div class="foot">AgentBox hub{{if .Version}} {{.Version}}{{end}}</div>
+</div>
+{{end}}
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="row"><button value="no">Keep it</button><button value="yes" class="primary" id="confirm-yes"></button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+
+{{define "passwords"}}{{if .Passwords}}
+  <section class="panel">
+    <h2>Sign in with a password</h2>
+    <p>Accounts made before pairing still sign in with their email and password.</p>
+    <form id="password-form" class="row">
+      <input id="email" type="email" placeholder="Email" autocomplete="username" aria-label="Email">
+      <input id="password" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password">
+      <button class="primary">Sign in</button>
+    </form>
+    <p class="error" id="password-error" hidden></p>
+  </section>
+{{end}}{{end}}
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const page = document.body.dataset.page;
+  const signedIn = document.body.dataset.signedIn === 'true';
+  const next = {{.Next}};
+  const hubURL = {{.URL}};
+  const owner = {{.Owner}};
+
+  async function api(method, path, body) {
+    const res = await fetch(path, {
+      method, credentials: 'same-origin',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+  function show(el, text, cls) { el.textContent = text; el.hidden = false; if (cls !== undefined) el.className = cls; }
+
+  // Building the DOM: el('td', {class: 'x'}, child, 'text', …).
+  function el(tag, attrs, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === undefined || v === null || v === false) continue;
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else e.setAttribute(k, v);
+    }
+    e.append(...children.flat().filter((c) => c !== undefined && c !== null && c !== false && c !== ''));
+    return e;
+  }
+  const span = (cls, text) => el('span', { class: cls }, text);
+  const div = (cls, ...children) => el('div', { class: cls }, ...children);
+
+  // Times: "3 min ago" beside the exact time on hover.
+  function when(t) {
+    if (!t) return 'never';
+    const s = (Date.now() - new Date(t)) / 1000;
+    if (s < 45) return 'just now';
+    if (s < 5400) return Math.max(1, Math.round(s / 60)) + ' min ago';
+    if (s < 129600) return Math.round(s / 3600) + ' h ago';
+    if (s < 30 * 86400) return Math.round(s / 86400) + ' days ago';
+    return new Date(t).toLocaleDateString();
+  }
+  function ago(t) {
+    if (!t) return '';
+    return dur(Date.now() - new Date(t));
+  }
+  function dur(ms) {
+    const s = Math.max(0, ms / 1000);
+    if (s < 60) return Math.round(s) + 's';
+    if (s < 3600) return Math.round(s / 60) + 'm';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.round((s % 3600) / 60) + 'm';
+    return Math.floor(s / 86400) + 'd ' + Math.round((s % 86400) / 3600) + 'h';
+  }
+  const full = (t) => t ? new Date(t).toLocaleString() : '';
+  const short = (t) => t ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+  const time = (t, text) => el('time', { datetime: t || undefined, title: full(t) || undefined }, text);
+  function ordinal(n) {
+    const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+  }
+  // A GitHub URL as owner/name.
+  const repoName = (r) => (r || '').replace(/^https?:\/\/(www\.)?github\.com\//, '').replace(/\.git$/, '') || '—';
+
+  // Confirming, in the page's own dialog.
+  function ask(title, text, yes, danger = true) {
+    const d = $('confirm');
+    $('confirm-title').textContent = title; $('confirm-text').textContent = text;
+    $('confirm-yes').textContent = yes; $('confirm-yes').className = danger ? 'primary destructive' : 'primary';
+    d.returnValue = '';
+    d.showModal();
+    return new Promise((resolve) => d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true }));
+  }
+  let toastTimer;
+  function toast(text, ok) {
+    const t = $('toast');
+    t.textContent = text; t.className = 'toast' + (ok ? ' ok' : ''); t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 6000);
+  }
+  function fill(tbody, empty, rows, emptyText) {
+    tbody.replaceChildren(...rows);
+    if (empty) { empty.hidden = rows.length > 0; if (emptyText !== undefined) empty.textContent = emptyText; }
+  }
+  function errorRow(tbody, err, cols = 1) {
+    tbody.replaceChildren(el('tr', {}, el('td', { colspan: cols, class: 'first' }, span('error', err.message))));
+  }
+  // Polls a loader every ms while the page is visible, and once at once.
+  function every(ms, fn) {
+    fn();
+    setInterval(() => { if (!document.hidden) fn(); }, ms);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) fn(); });
+  }
+  function stamped(id, ok) {
+    const e = $(id);
+    if (!e) return;
+    e.textContent = ok ? 'Live · updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Can\'t reach the hub';
+    e.classList.toggle('stale', !ok);
+  }
+
+  // What a browser calls itself on the device list.
+  function browserLabel() {
+    const ua = navigator.userAgent;
+    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+    const os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
+    return os ? `${browser} on ${os}` : browser;
+  }
+
+  $('signout')?.addEventListener('click', async () => { await api('POST', '/v1/auth/logout').catch(() => {}); location.href = '/hub/'; });
+  {{if .Entra}}
+  // The device list names a browser signed in with Microsoft as it names one approved.
+  document.querySelectorAll('a[data-entra]').forEach((a) => { a.href += '&label=' + encodeURIComponent(browserLabel()); });
+  $('entra-unlink')?.addEventListener('click', async () => {
+    if (!await ask('Unlink your Microsoft account?', 'It stops signing you in to this hub. Devices it signed in stay signed in.', 'Unlink')) return;
+    try { await api('POST', '/hub/auth/entra/unlink'); location.reload(); } catch (err) { show($('entra-error'), err.message); }
+  });
+  {{end}}
+  $('code-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = $('code').value.trim();
+    if (code) location.href = '/hub/approve?code=' + encodeURIComponent(code);
+  });
+  $('password-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('POST', '/v1/auth/login', { email: $('email').value, password: $('password').value, label: browserLabel() });
+      location.reload();
+    } catch (err) { show($('password-error'), err.message); }
+  });
+
+  // ---- The pool's placements ----
+
+  const live = (p) => ['queued', 'claimed', 'connected'].includes(p.status);
+  const leftWords = { draining: 'draining: pushing its work', idle: 'leaving: idle', vanished: 'runner vanished; it may dial again', released: 'released' };
+  // A placement's status as a badge, and a line under it.
+  function statusCell(p) {
+    let badge, line = '';
+    switch (p.status) {
+      case 'connected': badge = span('badge ok', 'Running'); if (p.left && p.left !== 'released') line = leftWords[p.left] + (p.leftPushed ? ', pushed' : ''); break;
+      case 'claimed': badge = span('badge info', 'Starting'); line = p.left === 'vanished' ? leftWords.vanished : 'waiting for its runner to connect'; break;
+      case 'queued': badge = p.waiting ? span('badge warn', 'Waiting for a machine') : span('badge', 'Queued'); line = ordinal(p.queuePosition) + ' in line'; break;
+      case 'failed': badge = span('badge bad', 'Failed'); break;
+      case 'released': badge = span('badge', 'Released'); line = { draining: 'its pod was stopped', idle: 'its runner went idle', vanished: 'its runner vanished' }[p.left] || ''; break;
+      default: badge = span('badge', p.status[0].toUpperCase() + p.status.slice(1));
+    }
+    return [badge, line && span('sub', line), p.error && div('err', p.error)];
+  }
+  function agentCell(p) {
+    return [el('span', { class: 'name' }, p.label || p.branch || p.id), span('sub mono', p.id)];
+  }
+  function repoCell(p) {
+    return [el('span', { class: 'mono', title: p.repo }, repoName(p.repo)), span('sub mono', p.branch)];
+  }
+  function tokenCell(p) { return p.token ? el('span', {}, p.token) : span('faint', 'revoked token'); }
+  function runnerCell(p) {
+    if (!p.runner) return span('faint', '—');
+    return [span('mono', p.runner), span('sub', [p.runnerVersion, p.runnerArch].filter(Boolean).join(' · '))];
+  }
+  function endButton(p, after) {
+    const queued = p.status === 'queued', name = p.label || p.branch;
+    return el('button', { class: 'sm danger', onclick: async (e) => {
+      const ok = queued
+        ? await ask(`Take “${name}” out of the queue?`, 'It is cancelled before any runner has it.', 'Cancel it')
+        : await ask(`End “${name}”?`, 'Its runner pushes its work in progress and exits, and its agent stops.', 'End it');
+      if (!ok) return;
+      e.target.disabled = true;
+      try { await api('DELETE', '/v1/pool/queue/' + encodeURIComponent(p.id)); toast(`“${name}” ended.`, true); } catch (err) { toast(err.message); }
+      after();
+    } }, queued ? 'Cancel' : 'End');
+  }
+  function liveRow(p, opts = {}) {
+    const cells = [
+      el('td', { class: 'first' }, agentCell(p)),
+      el('td', { 'data-label': 'Status' }, el('div', {}, statusCell(p))),
+      el('td', { 'data-label': 'Repository' }, el('div', {}, repoCell(p))),
+      el('td', { 'data-label': 'Token', class: opts.compact ? 'hide-sm' : '' }, tokenCell(p)),
+      el('td', { 'data-label': 'Runner', class: opts.compact ? 'hide-sm' : '' }, el('div', {}, runnerCell(p))),
+      el('td', { 'data-label': 'Age', class: 'num' }, time(p.createdAt, ago(p.createdAt))),
+    ];
+    if (!opts.compact) {
+      const active = p.lastActiveAt || (p.status === 'connected' ? p.connectedAt : '');
+      cells.push(el('td', { 'data-label': 'Last activity', class: 'num' }, active ? time(active, when(active)) : span('faint', '—')));
+      cells.push(el('td', { class: 'act' }, endButton(p, opts.after)));
+    }
+    return el('tr', {}, cells);
+  }
+  function historyRow(p) {
+    const ran = p.connectedAt && p.endedAt ? 'ran ' + dur(new Date(p.endedAt) - new Date(p.connectedAt)) : '';
+    const runner = p.runner ? [el('span', { class: 'mono', title: p.runnerVersion ? 'AgentBox ' + p.runnerVersion : undefined }, p.runner), span('sub', p.runnerArch)] : span('faint', '—');
+    const outcome = statusCell({ ...p, error: '' });
+    const row = el('tr', { class: 'ended' + (p.error ? ' has-err' : '') },
+      el('td', { class: 'first' }, agentCell(p)),
+      el('td', { 'data-label': 'Outcome' }, el('div', {}, outcome)),
+      el('td', { 'data-label': 'Repository' }, el('div', {}, repoCell(p))),
+      el('td', { 'data-label': 'Token' }, tokenCell(p)),
+      el('td', { 'data-label': 'Runner' }, el('div', {}, runner)),
+      el('td', { 'data-label': 'Started', class: 'num' }, time(p.createdAt, short(p.createdAt))),
+      el('td', { 'data-label': 'Ended', class: 'num' }, time(p.endedAt, when(p.endedAt))),
+      el('td', { 'data-label': 'Duration', class: 'num' }, p.endedAt ? dur(new Date(p.endedAt) - new Date(p.createdAt)) : '—', ran && span('sub', ran)));
+    if (!p.error) return [row];
+    return [row, el('tr', { class: 'err-row' }, el('td', { colspan: 8, class: 'first' }, div('err', p.error)))];
+  }
+  function navLive(stats) {
+    const n = stats.running + stats.starting;
+    const e = $('nav-live');
+    if (e) { e.textContent = n ? String(n) : ''; e.title = `${stats.running} running, ${stats.starting} starting`; }
+  }
+
+  // ---- Overview ----
+
+  async function loadOverviewPool() {
+    try {
+      const [stats, queue] = await Promise.all([api('GET', '/v1/pool/stats'), api('GET', '/v1/pool/queue')]);
+      navLive(stats);
+      poolPanel(stats);
+      stamped('pc-updated', true);
+      const cap = stats.max;
+      $('st-running').replaceChildren(String(stats.running), cap ? el('small', {}, ` / ${cap}`) : '');
+      $('st-meter').hidden = !cap;
+      if (cap) {
+        $('m-run').style.width = Math.min(100, stats.running / cap * 100) + '%';
+        $('m-start').style.width = Math.min(100, stats.starting / cap * 100) + '%';
+      }
+      $('st-running-sub').replaceChildren(`${stats.starting} starting` + (cap ? ` · ${Math.max(0, cap - stats.running - stats.starting)} free` : ' · no cap set'));
+      $('st-queued').textContent = stats.queued;
+      $('st-queued-sub').replaceChildren(stats.waiting ? span('warn', `${stats.waiting} waiting for a machine`) : stats.queued ? 'runner pods starting' : 'nothing waiting');
+      $('st-runners').replaceChildren(String(stats.running + stats.starting), cap ? el('small', {}, ` / ${cap}`) : '');
+      $('st-runners-sub').textContent = `${stats.running} connected · ${stats.starting} starting`;
+      $('st-ended').textContent = stats.released + stats.cancelled + stats.failed;
+      $('st-ended-sub').replaceChildren(`${stats.released} released · ${stats.cancelled} cancelled · `, span(stats.failed ? 'bad' : '', `${stats.failed} failed`));
+      const rows = queue.filter(live);
+      $('ov-live-count').textContent = rows.length ? String(rows.length) : '';
+      fill($('ov-live'), $('ov-live-empty'), rows.slice(0, 8).map((p) => liveRow(p, { compact: true })));
+      stamped('ov-updated', true);
+    } catch (err) { stamped('ov-updated', false); stamped('pc-updated', false); }
+  }
+  // The pool panel: runners active, and with the hub's prices (its
+  // --pool-cost), what the pool costs, estimated by the hub.
+  const money = (v, cents) => '$' + v.toLocaleString('en-US', { minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? (v < 1 ? 3 : 2) : 0 });
+  function poolPanel(stats) {
+    const cap = stats.max;
+    $('pc-running').replaceChildren(String(stats.running), cap ? el('small', {}, ` / ${cap}`) : '');
+    $('pc-meter').hidden = !cap;
+    if (cap) $('pc-m-run').style.width = Math.min(100, stats.running / cap * 100) + '%';
+    $('pc-running-sub').replaceChildren(`${stats.starting} starting · ` + (cap ? `the pool runs at most ${cap}` : 'no cap set'));
+    const c = stats.cost;
+    $('pc-cost').hidden = $('pc-foot').hidden = $('pc-badge').hidden = !c;
+    if (!c) return;
+    const budget = c.budgetPerMonth;
+    const row = (name, sub, k, worst) => {
+      const share = budget ? k.perMonth / budget : 0;
+      const tone = share > 1 ? 'bad' : share > 0.8 ? 'warn' : 'ok';
+      return el('tr', { class: worst ? 'pc-worst' : '' },
+        el('td', { class: 'first' }, el('span', { class: 'name' }, name), span('sub', sub)),
+        el('td', { 'data-label': 'Nodes', class: 'num' }, `${k.nodes}`, el('small', {}, ` / ${c.maxNodes}`)),
+        el('td', { 'data-label': 'Per hour', class: 'num' }, '≈ ' + money(k.perHour, true)),
+        el('td', { 'data-label': 'Per month', class: 'num pc-month' }, '≈ ' + money(k.perMonth)),
+        el('td', { 'data-label': 'Against the budget', class: 'pc-budget-col' }, budget
+          ? [el('span', { class: 'meter pc-bar' }, el('i', { class: tone, style: `width: ${Math.min(100, share * 100)}%` })),
+             span('sub ' + tone, share > 1 ? `${money(k.perMonth - budget)} over ${money(budget)}` : `${Math.round(share * 100)}% of ${money(budget)}`)]
+          : span('faint', 'no budget set')));
+    };
+    const pods = (n) => `${n} runner pod${n === 1 ? '' : 's'}`;
+    $('pc-rows').replaceChildren(
+      row('Now, on Spot', `${pods(c.now.runners)} running or starting`, c.now),
+      row('Pool full, on Spot', `${pods(c.full.runners)}, the most at once`, c.full),
+      row('Worst case', `every node at the pay-as-you-go price`, c.worst, true));
+    $('pc-foot').replaceChildren(span('grow', `Estimates from the prices in the hub's configuration (the chart's hub.cost), not a bill. Fixed part ≈ ${money(c.fixedPerHour * 730)}/month: the hub's node, its disk and the database. Runners are priced per node: ${c.runnersPerNode} fit on ${c.nodeSize ? 'a ' + c.nodeSize : 'one node'}, ${c.minNodes}–${c.maxNodes} nodes. A month is 730 hours.`));
+  }
+  async function loadOverviewFailures() {
+    try {
+      const page = await api('GET', '/v1/pool/history?status=failed&limit=5');
+      fill($('ov-failed'), $('ov-failed-empty'), page.placements.map((p) => el('tr', {},
+        el('td', { class: 'first' }, el('span', { class: 'name' }, p.label || p.branch), span('sub', `${repoName(p.repo)} · ${p.token || 'revoked token'}`), div('err', p.error)),
+        el('td', { class: 'act num' }, time(p.endedAt, when(p.endedAt))))));
+    } catch (err) { errorRow($('ov-failed'), err); }
+  }
+  function envRow(e, compact) {
+    const status = e.online ? span('badge ok', 'Online') : span('badge', 'Offline');
+    if (compact) {
+      return el('tr', {}, el('td', { class: 'first' }, el('span', { class: 'name' }, e.name), span('sub', [e.hostname, e.version && 'AgentBox ' + e.version].filter(Boolean).join(' · ') || ' ')),
+        el('td', { class: 'act' }, status, e.online ? '' : span('sub', e.lastSeenAt ? 'seen ' + when(e.lastSeenAt) : 'never connected')));
+    }
+    return el('tr', {},
+      el('td', { class: 'first' }, el('span', { class: 'name' }, e.name), span('sub mono', e.id)),
+      el('td', { 'data-label': 'Status' }, status, e.online && e.connectedAt ? span('sub', 'for ' + ago(e.connectedAt)) : ''),
+      el('td', { 'data-label': 'Machine' }, e.hostname ? span('mono', e.hostname) : span('faint', '—')),
+      el('td', { 'data-label': 'AgentBox' }, e.version || span('faint', '—')),
+      el('td', { 'data-label': 'Phones reach it at' }, e.address ? [span('mono', e.address), span('sub', e.transport)] : span('faint', 'through the hub')),
+      el('td', { 'data-label': 'Last seen', class: 'num' }, e.online ? span('done', 'now') : e.lastSeenAt ? time(e.lastSeenAt, when(e.lastSeenAt)) : span('faint', 'never connected')));
+  }
+  async function loadOverviewHub() {
+    try {
+      const [envs, devices] = await Promise.all([api('GET', '/v1/environments'), api('GET', '/v1/devices')]);
+      const online = envs.filter((e) => e.online).length;
+      $('st-envs').replaceChildren(String(online), el('small', {}, ` / ${envs.length}`));
+      $('st-envs-sub').textContent = envs.length ? `${envs.length - online} offline` : 'none connected yet';
+      $('st-devices').textContent = devices.length;
+      const recent = devices.filter((d) => d.lastSeenAt && Date.now() - new Date(d.lastSeenAt) < 86400000).length;
+      $('st-devices-sub').textContent = `${recent} used in the last day`;
+      const sorted = [...envs].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+      fill($('ov-envs'), $('ov-envs-empty'), sorted.slice(0, 6).map((e) => envRow(e, true)));
+    } catch (err) { errorRow($('ov-envs'), err); }
+  }
+
+  // ---- Agents ----
+
+  const agents = { tab: 'live', live: [], filter: '', status: '', q: '', offset: 0, limit: 50 };
+  function agentsURL() {
+    const q = new URLSearchParams();
+    if (agents.tab !== 'live') q.set('tab', agents.tab);
+    if (agents.tab === 'history') {
+      if (agents.status) q.set('status', agents.status);
+      if (agents.q) q.set('q', agents.q);
+      if (agents.offset) q.set('page', String(agents.offset / agents.limit + 1));
+    }
+    const qs = q.toString();
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+  }
+  function showTab(tab) {
+    agents.tab = tab;
+    for (const t of ['live', 'history']) {
+      $('tab-' + t).hidden = t !== tab;
+      $('tab-' + t + '-link').classList.toggle('active', t === tab);
+      if (t === tab) $('tab-' + t + '-link').setAttribute('aria-current', 'page'); else $('tab-' + t + '-link').removeAttribute('aria-current');
+    }
+    agentsURL();
+    if (tab === 'history') loadHistory();
+  }
+  function renderLive() {
+    const words = agents.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = agents.live.filter((p) => {
+      const hay = [p.label, p.id, p.repo, p.branch, p.token, p.runner, p.status].join(' ').toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    fill($('live'), $('live-empty'), rows.map((p) => liveRow(p, { after: loadLive })),
+      agents.live.length ? 'Nothing matches the filter.' : 'Nothing running or queued. A user connects AgentBox to the pool with a pool token, and places agents on it.');
+  }
+  // Polls and an End's reload can overlap: only the latest answer is drawn.
+  let liveRequest = 0;
+  async function loadLive() {
+    const mine = ++liveRequest;
+    try {
+      const [queue, stats] = await Promise.all([api('GET', '/v1/pool/queue'), api('GET', '/v1/pool/stats')]);
+      if (mine !== liveRequest) return;
+      agents.live = queue.filter(live);
+      $('live-count').textContent = agents.live.length;
+      navLive(stats);
+      renderLive();
+      stamped('live-updated', true);
+    } catch (err) {
+      if (mine !== liveRequest) return;
+      stamped('live-updated', false);
+      if (!agents.live.length) errorRow($('live'), err, 8);
+    }
+  }
+  let historyRequest = 0;
+  async function loadHistory() {
+    const mine = ++historyRequest;
+    const q = new URLSearchParams({ limit: agents.limit, offset: agents.offset });
+    if (agents.status) q.set('status', agents.status);
+    if (agents.q) q.set('q', agents.q);
+    try {
+      const page = await api('GET', '/v1/pool/history?' + q);
+      if (mine !== historyRequest) return;
+      if (!agents.status && !agents.q) $('history-count').textContent = page.total;
+      const filtered = agents.status || agents.q;
+      fill($('history'), $('history-empty'), page.placements.flatMap(historyRow),
+        filtered ? 'No ended agent matches.' : 'No agent has ended yet. The hub keeps what ended for 30 days.');
+      const first = page.total ? agents.offset + 1 : 0, last = agents.offset + page.placements.length;
+      $('history-range').textContent = page.total ? `${first}–${last} of ${page.total} · kept for 30 days` : '';
+      $('history-prev').disabled = agents.offset === 0;
+      $('history-next').disabled = last >= page.total;
+    } catch (err) { if (mine === historyRequest) errorRow($('history'), err, 8); }
+  }
+  async function historyCount() {
+    try { $('history-count').textContent = (await api('GET', '/v1/pool/history?limit=1')).total; } catch {}
+  }
+  function initAgents() {
+    const q = new URLSearchParams(location.search);
+    agents.status = ['released', 'cancelled', 'failed'].includes(q.get('status')) ? q.get('status') : '';
+    agents.q = q.get('q') || '';
+    agents.offset = Math.max(0, (parseInt(q.get('page'), 10) || 1) - 1) * agents.limit;
+    $('history-status').value = agents.status; $('history-q').value = agents.q;
+    for (const a of document.querySelectorAll('.tabs a')) a.addEventListener('click', (e) => { e.preventDefault(); showTab(a.dataset.tab); });
+    $('live-filter').addEventListener('input', (e) => { agents.filter = e.target.value; renderLive(); });
+    let typing;
+    $('history-q').addEventListener('input', (e) => { clearTimeout(typing); typing = setTimeout(() => { agents.q = e.target.value.trim(); agents.offset = 0; agentsURL(); loadHistory(); }, 250); });
+    $('history-status').addEventListener('change', (e) => { agents.status = e.target.value; agents.offset = 0; agentsURL(); loadHistory(); });
+    $('history-form').addEventListener('submit', (e) => e.preventDefault());
+    $('history-prev').addEventListener('click', () => { agents.offset = Math.max(0, agents.offset - agents.limit); agentsURL(); loadHistory(); });
+    $('history-next').addEventListener('click', () => { agents.offset += agents.limit; agentsURL(); loadHistory(); });
+    showTab(q.get('tab') === 'history' ? 'history' : 'live');
+    if (agents.tab !== 'history') historyCount();
+    every(5000, loadLive);
+  }
+
+  // ---- Secrets ----
+
+  let secretKind = 'pool';
+  function setKind(kind) {
+    secretKind = kind;
+    for (const b of document.querySelectorAll('.seg button')) { const on = b.dataset.kind === kind; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+    $('kind-help').textContent = kind === 'runner'
+      ? 'For the pool\'s runner pods and KEDA, from a Kubernetes Secret: it claims placements, and does nothing else.'
+      : 'For one person\'s AgentBox: it places agents, and sees only its own.';
+    $('pool-token-label').placeholder = kind === 'runner' ? 'Which pool: aks-arm64 (optional)' : 'Who it\'s for: ana-laptop';
+    $('pool-token-make').textContent = kind === 'runner' ? 'Make a runner secret' : 'Make a pool token';
+  }
+  async function loadSecrets() {
+    try {
+      const [tokens, queue] = await Promise.all([api('GET', '/v1/pool/tokens'), api('GET', '/v1/pool/queue')]);
+      const running = {};
+      for (const p of queue) if (live(p)) running[p.tokenId] = (running[p.tokenId] || 0) + 1;
+      const row = (t) => {
+        const revoke = el('button', { class: 'sm danger', onclick: async () => {
+          const ok = t.kind === 'runner'
+            ? await ask(`Revoke the runner secret “${t.label}”?`, 'Runner pods that still have it can\'t claim placements any more; those that claimed one keep it.', 'Revoke')
+            : await ask(`Revoke the pool token for “${t.label}”?`, 'Their AgentBox can\'t place agents any more, and every placement it made ends.', 'Revoke');
+          if (!ok) return;
+          revoke.disabled = true;
+          try { await api('DELETE', '/v1/pool/tokens/' + encodeURIComponent(t.id)); toast(`“${t.label}” revoked.`, true); } catch (err) { toast(err.message); }
+          loadSecrets();
+        } }, 'Revoke');
+        const cells = [
+          el('td', { class: 'first' }, el('span', { class: 'name' }, t.label), span('sub mono', t.id)),
+          el('td', { 'data-label': 'Made', class: 'num' }, time(t.createdAt, when(t.createdAt))),
+          el('td', { 'data-label': 'Last used', class: 'num' }, t.lastUsedAt ? time(t.lastUsedAt, when(t.lastUsedAt)) : span('faint', 'never')),
+        ];
+        if (t.kind !== 'runner') cells.push(el('td', { 'data-label': 'Live agents', class: 'num' }, running[t.id] ? span('badge ok', String(running[t.id])) : span('faint', '0')));
+        cells.push(el('td', { class: 'act' }, revoke));
+        return el('tr', {}, cells);
+      };
+      const users = tokens.filter((t) => t.kind !== 'runner'), runners = tokens.filter((t) => t.kind === 'runner');
+      $('tokens-count').textContent = users.length || ''; $('runners-count').textContent = runners.length || '';
+      fill($('pool-tokens'), $('pool-tokens-empty'), users.map(row));
+      fill($('runner-secrets'), $('runner-secrets-empty'), runners.map(row));
+    } catch (err) { errorRow($('pool-tokens'), err, 5); }
+  }
+  async function makePoolToken() {
+    const kind = secretKind;
+    $('pool-error').hidden = true;
+    const label = $('pool-token-label').value.trim();
+    let made;
+    try { made = await api('POST', '/v1/pool/tokens', { kind, label }); }
+    catch (err) { show($('pool-error'), err.message); return; }
+    $('pool-token-label').value = '';
+    $('pool-secret-title').textContent = kind === 'runner'
+      ? `The runner secret “${made.label}”. Put it in the pool's Secret now.`
+      : `The pool token for ${made.label}. Give it to them now.`;
+    $('pool-secret-value').textContent = made.secret;
+    $('pool-secret-how').textContent = kind === 'runner'
+      ? `Put it in the Kubernetes Secret the runner pods and KEDA read:\n  kubectl create secret generic agentbox-runner --from-literal=secret=<the secret>\nThe pods reach this hub at ${hubURL}, and KEDA reads ${hubURL}/v1/pool/pending with it.`
+      : `On their machine, AgentBox connects to the pool with this, pasting the token when it waits for it:\n  agentbox pool connect <name> ${hubURL} --token-stdin`;
+    $('pool-secret-copy').textContent = 'Copy';
+    $('pool-secret').hidden = false;
+    loadSecrets();
+  }
+  function initSecrets() {
+    for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', () => setKind(b.dataset.kind));
+    $('pool-token-form').addEventListener('submit', (e) => { e.preventDefault(); makePoolToken(); });
+    $('pool-secret-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('pool-secret-value').textContent); $('pool-secret-copy').textContent = 'Copied'; } catch { $('pool-secret-copy').textContent = 'Select it and copy'; }
+    });
+    $('pool-secret-done').addEventListener('click', () => {
+      $('pool-secret').hidden = true; $('pool-secret-value').textContent = ''; $('pool-secret-copy').textContent = 'Copy';
+    });
+    loadSecrets();
+  }
+
+  // ---- Devices and environments ----
+
+  async function loadDevices() {
+    try {
+      const list = await api('GET', '/v1/devices');
+      $('devices-count').textContent = list.length || '';
+      fill($('devices'), null, list.map((d) => {
+        const revoke = el('button', { class: 'sm danger', onclick: async () => {
+          if (!await ask(`Revoke “${d.label}”?`, d.current ? 'This is the browser you are using: it is signed out at once.' : 'It\'s signed out, and has to be approved again to connect.', 'Revoke')) return;
+          revoke.disabled = true;
+          try { await api('DELETE', '/v1/devices/' + encodeURIComponent(d.id)); } catch (err) { toast(err.message); }
+          if (d.current) location.href = '/hub/'; else loadDevices();
+        } }, 'Revoke');
+        return el('tr', {},
+          el('td', { class: 'first' }, el('span', { class: 'name' }, d.label, d.current ? span('tag', 'this browser') : '')),
+          el('td', { 'data-label': 'Connected', class: 'num' }, time(d.createdAt, when(d.createdAt))),
+          el('td', { 'data-label': 'Last used', class: 'num' }, d.lastSeenAt ? time(d.lastSeenAt, when(d.lastSeenAt)) : span('faint', 'never')),
+          el('td', { class: 'act' }, revoke));
+      }));
+    } catch (err) { errorRow($('devices'), err, 4); }
+  }
+  async function loadEnvironments() {
+    try {
+      const list = await api('GET', '/v1/environments');
+      list.sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
+      fill($('environments'), $('environments-empty'), list.map((e) => envRow(e, false)));
+    } catch (err) { errorRow($('environments'), err, 6); }
+  }
+
+  // ---- The pool's graph ----
+  // A tree, people (pool tokens) on the left and their placements on the
+  // right, joined by curves drawn after the cards are laid out. What's
+  // folded and what's open is kept across polls.
+  const graph = { list: [], collapsed: new Set(), open: null, ended: false };
+  const endedStatuses = ['released', 'cancelled'];
+  function stamp(t) { return t ? new Date(t).toLocaleString() + ' (' + ago(t) + ' ago)' : '—'; }
+  // The colour class of a placement's dot and card, and its muted line.
+  function cardState(p) {
+    const where = (...xs) => xs.filter(Boolean).join(' · ');
+    switch (p.status) {
+      case 'connected': return ['on', 'running', where(repoName(p.repo), p.branch, p.runner, ago(p.connectedAt || p.claimedAt))];
+      case 'claimed': return ['start', 'starting', where(repoName(p.repo), p.branch, p.runner, ago(p.claimedAt))];
+      case 'queued': return p.waiting
+        ? ['wait', 'waiting', where(ordinal(p.queuePosition) + ' in line', 'waiting for a machine ' + ago(p.createdAt))]
+        : ['queued', 'queued', where(ordinal(p.queuePosition) + ' in line', repoName(p.repo), p.branch, ago(p.createdAt))];
+      case 'failed': return ['bad', 'failed', p.error || 'failed'];
+      default: return ['ended', p.status, where(repoName(p.repo), p.branch, p.status + ' ' + when(p.endedAt))];
+    }
+  }
+  function renderGraph() {
+    const groups = $('groups');
+    const shown = graph.list.filter((p) => graph.ended || !endedStatuses.includes(p.status));
+    const people = new Map();
+    for (const p of shown) {
+      const key = p.tokenId || p.token || '';
+      if (!people.has(key)) people.set(key, { label: p.token, ps: [] });
+      people.get(key).ps.push(p);
+    }
+    if (!people.size) {
+      groups.replaceChildren(div('sub', graph.list.length ? 'Nothing running or queued. “Show ended” shows what ended.' : 'Nothing placed yet. A user connects AgentBox to the pool with a pool token, and places agents on it.'));
+      drawEdges();
+      return;
+    }
+    // A poll re-renders everything: keep the keyboard's place.
+    const focused = document.activeElement?.closest?.('#groups [data-focus]')?.dataset.focus;
+    groups.replaceChildren(...[...people.entries()].map(([key, { label, ps }]) => {
+      const running = ps.filter((p) => p.status === 'connected').length;
+      const collapsed = graph.collapsed.has(key);
+      const pill = el('button', { type: 'button', class: 'person' + (collapsed ? ' collapsed' : '') + (label ? '' : ' revoked'), 'aria-expanded': String(!collapsed), 'data-focus': 'person:' + key },
+        span('caret', '▾'), div('who', el('b', {}, label || 'revoked token'), span('sub', `${ps.length} agent${ps.length === 1 ? '' : 's'} · ${running} running`)));
+      pill.onclick = () => { collapsed ? graph.collapsed.delete(key) : graph.collapsed.add(key); renderGraph(); };
+      const leaves = div('leaves');
+      if (collapsed) leaves.append(div('sub collapsed-note', 'Folded: click to show its agents.'));
+      else leaves.append(...ps.map((p) => placementCard(p)));
+      return div('person-group', pill, leaves);
+    }));
+    if (focused) [...groups.querySelectorAll('[data-focus]')].find((e) => e.dataset.focus === focused)?.focus();
+    drawEdges();
+  }
+  function placementCard(p) {
+    const [cls, word, line] = cardState(p);
+    const open = graph.open === p.id;
+    const summary = el('button', { type: 'button', class: 'summary', title: line, 'aria-expanded': String(open), 'data-focus': 'card:' + p.id },
+      div('top', span('dot ' + cls, ''), span('name', p.label || p.id), span('state', word)), div('line', line));
+    summary.onclick = () => { graph.open = open ? null : p.id; renderGraph(); };
+    const card = div('pcard ' + cls + (open ? ' selected' : ''), summary);
+    card.dataset.id = p.id; card.dataset.dot = cls;
+    if (open) {
+      const rows = [['Status', p.status + (p.waiting ? ', waiting for a machine' : '')], ['ID', p.id], ['Repository', p.repo], ['Branch', p.branch],
+        ['Created', stamp(p.createdAt)], ['Claimed', stamp(p.claimedAt)], ['Connected', stamp(p.connectedAt)]];
+      if (p.endedAt) rows.push(['Ended', stamp(p.endedAt)]);
+      rows.push(['Runner pod', p.runner || '—'], ['Runner', [p.runnerVersion, p.runnerArch].filter(Boolean).join(' · ') || '—']);
+      if (p.error) rows.push(['Error', p.error]);
+      const details = div('details', el('dl', {}, rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v || '—')])));
+      details.id = 'details-' + p.id;
+      summary.setAttribute('aria-controls', details.id);
+      if (live(p)) details.append(endButton(p, loadGraph));
+      card.append(details);
+    }
+    return card;
+  }
+  // The curves, from each person's right edge to each card's left edge.
+  function drawEdges() {
+    const svg = $('edges'), box = $('graph').getBoundingClientRect();
+    const ns = 'http://www.w3.org/2000/svg', paths = [];
+    for (const g of document.querySelectorAll('#groups .person-group')) {
+      const pill = g.querySelector('.person').getBoundingClientRect();
+      const x1 = pill.right - box.left, y1 = pill.top + pill.height / 2 - box.top;
+      for (const c of g.querySelectorAll('.pcard')) {
+        const r = c.getBoundingClientRect();
+        const x2 = r.left - box.left, y2 = r.top + Math.min(r.height / 2, 20) - box.top, mx = (x1 + x2) / 2;
+        const path = document.createElementNS(ns, 'path');
+        path.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+        path.setAttribute('class', c.dataset.dot);
+        paths.push(path);
+      }
+    }
+    svg.replaceChildren(...paths);
+  }
+  let graphRequest = 0;
+  async function loadGraph() {
+    const mine = ++graphRequest;
+    try {
+      const list = await api('GET', '/v1/pool/queue');
+      if (mine !== graphRequest) return;
+      graph.list = list;
+      $('graph-error').hidden = true;
+    } catch (err) {
+      if (mine !== graphRequest) return;
+      show($('graph-error'), err.message);
+    }
+    renderGraph();
+  }
+  $('show-ended')?.addEventListener('change', (e) => { graph.ended = e.target.checked; renderGraph(); });
+
+  // ---- Signing in ----
+
+  async function setup() {
+    const secret = decodeURIComponent(location.hash.slice(1));
+    const button = $('setup');
+    if (!secret) { show($('setup-error'), 'This link is missing its secret, after the #: copy the whole link.'); button.hidden = true; return; }
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        await api('POST', '/v1/setup', { secret, label: browserLabel() });
+        history.replaceState(null, '', location.pathname);
+        location.href = '/hub/';
+      } catch (err) { show($('setup-error'), err.message); button.disabled = false; }
+    };
+  }
+
+  async function approve() {
+    const code = {{.Code}};
+    if (!code) return;
+    let info;
+    try { info = await api('GET', '/v1/pairings/' + encodeURIComponent(code)); }
+    catch (err) { show($('approve-error'), err.message); $('approve-ask').hidden = false; return; }
+    const env = info.kind === 'environment';
+    $('approve-title').textContent = env ? `Connect the environment “${info.name}”?` : `Connect “${info.label}”?`;
+    const rows = [['Code', info.code], ['What', env ? 'an environment: a machine running AgentBox' : 'a device: ' + info.label]];
+    if (info.hostname) rows.push(['Machine', info.hostname]);
+    if (info.version) rows.push(['AgentBox', info.version]);
+    rows.push(['From', info.address]);
+    $('approve-details').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+    $('approve-card').hidden = false;
+    const decide = (verb) => async () => {
+      $('approve').disabled = $('deny').disabled = true;
+      try {
+        await api('POST', `/v1/pairings/${encodeURIComponent(info.code)}/${verb}`);
+        $('approve-buttons').hidden = true;
+        show($('approve-result'), verb === 'approve' ? `Approved. ${env ? info.name : info.label} connects in a moment; you can close this page.` : 'Denied. It wasn\'t connected.', verb === 'approve' ? 'done' : '');
+      } catch (err) { show($('approve-error'), err.message); }
+    };
+    $('approve').onclick = decide('approve');
+    $('deny').onclick = decide('deny');
+  }
+
+  async function connect() {
+    if (signedIn) { location.href = next; return; }
+    if (document.body.dataset.claimed !== 'true') return;
+    $('connect-error').hidden = $('connect-again').hidden = true;
+    let pairing;
+    try { pairing = await api('POST', '/v1/pair', { kind: 'device', label: browserLabel() }); }
+    catch (err) { show($('connect-error'), err.message); $('connect-again').hidden = false; return; }
+    $('connect-code').textContent = pairing.code;
+    $('connect-qr').src = '/hub/qr.svg?code=' + encodeURIComponent(pairing.code);
+    $('connect-wait').hidden = false;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, (pairing.interval || 2) * 1000));
+      let result;
+      try { result = await api('POST', '/v1/pair/token', { secret: pairing.secret }); }
+      catch (err) { result = { status: 'expired' }; }
+      if (result.status === 'pending') continue;
+      $('connect-wait').hidden = true;
+      if (result.status === 'approved') {
+        await api('POST', '/hub/session', { token: result.session.token });
+        location.href = next;
+        return;
+      }
+      show($('connect-error'), result.status === 'denied' ? 'It was denied.' : 'Nobody approved it in time.');
+      $('connect-again').hidden = false;
+      return;
+    }
+  }
+  $('connect-again')?.addEventListener('click', connect);
+
+  if (signedIn) {
+    if (page === 'home') {
+      every(10000, loadOverviewHub);
+      if (owner) { every(5000, loadOverviewPool); every(30000, loadOverviewFailures); }
+    } else if (owner && page !== 'agents') {
+      api('GET', '/v1/pool/stats').then(navLive, () => {});
+    }
+    if (page === 'agents') initAgents();
+    if (page === 'secrets') initSecrets();
+    if (page === 'devices') every(10000, loadDevices);
+    if (page === 'environments') every(10000, loadEnvironments);
+    if (page === 'pool') { every(5000, loadGraph); addEventListener('resize', drawEdges); }
+    if (page === 'approve') approve();
+  }
+  if (page === 'setup') setup();
+  if (page === 'connect') connect();
+})();
+</script>
+</body>
+</html>
