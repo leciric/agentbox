@@ -294,3 +294,75 @@ func TestWorkPagesAreTheWholeList(t *testing.T) {
 		}
 	}
 }
+
+// workBudget is what a page of the Work page may take the daemon, the best of
+// a few reads, at hundreds of past agents in several projects: the app's
+// whole open, click to rows painted, has 100 ms, and the endpoint answers in
+// about 5 ms on a laptop. The margin is for a CI runner running every
+// package's tests at once.
+const workBudget = 40 * time.Millisecond
+
+// The Work page's first page is answered from the store alone, within
+// workBudget: warm, after a daemon start (nothing read from git yet) and with
+// its branches' reading out of date. No git process waits on it once a past
+// agent's changes were measured: one per project per read, and one per row
+// after each start, was what it cost on a busy disk, seconds.
+func TestWorkPageWithinBudget(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	seedWork(t, d, 4, 600)
+	const path = "/v1/work?limit=50&brief=1"
+	read := func() time.Duration {
+		best := time.Hour
+		for range 5 {
+			began := time.Now()
+			if page := work(t, d, path); len(page.Items) != 50 || page.Total != 600 {
+				t.Fatalf("%d items of %d", len(page.Items), page.Total)
+			}
+			best = min(best, time.Since(began))
+		}
+		return best
+	}
+	measured := func() int {
+		d.srv.mu.Lock()
+		defer d.srv.mu.Unlock()
+		return d.srv.pastMeasured
+	}
+	work(t, d, path) // the first read ever measures the page's changes
+	first := measured()
+	if first != 50 {
+		t.Fatalf("the first read measured %d rows' changes, want the page's 50", first)
+	}
+	restart := func() {
+		d.srv.mu.Lock()
+		d.srv.branchTips = nil
+		d.srv.mu.Unlock()
+	}
+	stale := func() {
+		d.srv.mu.Lock()
+		for root, r := range d.srv.branchTips {
+			d.srv.branchTips[root] = tipsRead{tips: r.tips, at: time.Now().Add(-time.Hour)}
+		}
+		d.srv.mu.Unlock()
+	}
+	for _, c := range []struct {
+		name   string
+		before func()
+	}{{"warm", func() {}}, {"after a daemon start", restart}, {"branches read long ago", stale}} {
+		c.before()
+		began := time.Now()
+		page := work(t, d, path)
+		once := time.Since(began)
+		if page.Items[0].Item.Changes == nil || page.Items[0].Item.Changes.Files != 1 {
+			t.Errorf("%s: the first row's changes are %+v, want 1 file", c.name, page.Items[0].Item.Changes)
+		}
+		best := min(once, read())
+		t.Logf("%-24s first %8s  best %8s", c.name, once.Round(10*time.Microsecond), best.Round(10*time.Microsecond))
+		if best > workBudget {
+			t.Errorf("%s: GET %s took %s, over the budget of %s", c.name, path, best, workBudget)
+		}
+		if n := measured(); n != first {
+			t.Errorf("%s: %d more git diffs, want none: what was measured is kept", c.name, n-first)
+		}
+	}
+}

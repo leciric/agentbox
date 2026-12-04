@@ -117,14 +117,14 @@ func (s *Store) ArchivedPage(ctx context.Context, q ArchivedPageQuery) ([]Archiv
 		}
 	}
 	args = append(args, q.Limit)
-	page, err := s.queryArchived(ctx, `SELECT `+archivedColumns+` FROM archived_agents WHERE `+strings.Join(where, " AND ")+
+	page, err := s.queryArchived(ctx, `SELECT `+archivedSelect+` FROM archived_agents WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY archived_at DESC, project, name LIMIT ?`, args...)
 	return page, counts, err
 }
 
 // searchArchived is ArchivedPage under a search, text in lower case.
 func (s *Store) searchArchived(ctx context.Context, q ArchivedPageQuery, text string) ([]ArchivedAgent, ArchivedCounts, error) {
-	query, args := `SELECT `+archivedColumns+` FROM archived_agents`, []any{}
+	query, args := `SELECT `+archivedSelect+` FROM archived_agents`, []any{}
 	if q.Project != "" {
 		query += ` WHERE project = ?`
 		args = append(args, q.Project)
@@ -141,7 +141,8 @@ func (s *Store) searchArchived(ctx context.Context, q ArchivedPageQuery, text st
 		var a ArchivedAgent
 		var created, archived int64
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
-			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State); err != nil {
+			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions); err != nil {
 			return nil, ArchivedCounts{}, err
 		}
 		isNumber := number > 0 && a.PR.Number == number
