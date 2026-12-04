@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"agentbox/internal/api"
+	"agentbox/internal/chat"
 	"agentbox/internal/state"
 )
 
@@ -255,5 +256,89 @@ func TestAToolsOwnGoalIsntClearedByAgentBox(t *testing.T) {
 	}
 	if _, err := d.client.ClearGoal(ctx, a.Ref()); err == nil || !strings.Contains(err.Error(), "/goal clear") {
 		t.Errorf("clearing a tool's goal: %v", err)
+	}
+}
+
+// execIncus runs a goal's command check here, in a shell, as if in the
+// agent's machine.
+const execIncus = `case "$1" in
+  exec) for last; do :; done; exec sh -c "$last" ;;
+esac
+` + statefulIncus
+
+// A turn that ends with background work still running — a CI watch, a dev
+// server, a background subagent — isn't a finish, but its goal is still
+// checked: before, the daemon only checked goals on turns that finished, so
+// an agent that always left something running kept a goal stuck at 0 of its
+// budget, never met, never blocked. It isn't sent back (the work wakes it),
+// a monitor's wakes don't check it again, and met or blocked shows.
+func TestAGoalIsCheckedWhenATurnEndsOnBackgroundWork(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), execIncus, testConfig{instances: `[{"name":"ab-hello-stack-agent-01","status":"Running","config":{},"expanded_config":{},` +
+		`"state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.8.8.2"}]}}}}]`})
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	lead := leadReadyToChat(t, d, "hello-stack")
+	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Open the PR")
+	set := func(checks ...api.GoalCheck) {
+		t.Helper()
+		g := api.AgentGoal{Objective: "a PR is open", Source: api.GoalSourceAgentBox, Status: api.GoalActive, Budget: 15, Checks: checks}
+		if err := d.srv.store.SetAgentGoal(ctx, state.AgentGoal{Project: a.Project, Agent: a.Name, AgentGoal: g}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting := func(said string, woken bool) {
+		t.Helper()
+		d.srv.agentFinished(a, chat.TurnEnd{
+			ChatTurnResult: api.ChatTurnResult{State: "completed", StopReason: "end_turn", Background: []string{"npm run dev"}},
+			LastMessage:    said, Woken: woken,
+		})
+	}
+	goal := func() *api.AgentGoal {
+		t.Helper()
+		info, err := d.client.Agent(ctx, a.Ref())
+		if err != nil || info.Goal == nil {
+			t.Fatalf("the API's agent has goal %v (%v)", info.Goal, err)
+		}
+		return info.Goal
+	}
+
+	set(api.GoalCheck{Kind: api.GoalCheckPROpen})
+	d.srv.leadAsked(a)
+	waiting("Started the dev server; the PR comes next.", false)
+	g := goal()
+	if g.Status != api.GoalActive || g.Checked != 1 || len(g.Checks) != 1 || g.Checks[0].Met == nil || *g.Checks[0].Met || g.Continuations != 0 {
+		t.Fatalf("after a turn that ended waiting, goal = %+v: want checked once, not met, not sent back", g)
+	}
+	// A monitor's line wakes the session; that turn ends waiting too, and
+	// isn't checked again.
+	waiting("Still building.", true)
+	if g := goal(); g.Checked != 1 {
+		t.Errorf("a woken turn checked the goal again: checked %d", g.Checked)
+	}
+	// The user writes to it, and that turn is checked.
+	waiting("Looked again.", false)
+	if g := goal(); g.Checked != 2 {
+		t.Errorf("a turn the agent was sent into wasn't checked: checked %d", g.Checked)
+	}
+
+	// Its checks pass while the dev server still runs: met.
+	set(api.GoalCheck{Kind: api.GoalCheckCommand, Command: "true"})
+	waiting("Done; the dev server is still up.", false)
+	if g := goal(); g.Status != api.GoalMet {
+		t.Errorf("a goal whose checks pass is %q: %+v", g.Status, g.Checks)
+	}
+
+	// It says it is blocked with work still running: blocked, and the user hears.
+	set(api.GoalCheck{Kind: api.GoalCheckPROpen})
+	waiting("I can't push.\n\nGOAL BLOCKED: I need a GitHub token", false)
+	if g := goal(); g.Status != api.GoalBlocked || g.LastUnmet != "The agent says: I need a GitHub token" {
+		t.Errorf("goal = %+v, want blocked on what it said", g)
+	}
+	if notice := noticeTo(t, d, lead); !strings.Contains(notice, "blocked on its goal") {
+		t.Errorf("the lead was told %q", notice)
 	}
 }

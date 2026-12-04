@@ -189,12 +189,7 @@ func (s *Server) goalAfterTurn(ctx context.Context, a state.Agent, end chat.Turn
 		s.blockGoal(ctx, a, g)
 		return true
 	}
-	// Checks have time of their own: a command may take minutes, longer than
-	// the finish it decides is given.
-	checks, cancel := context.WithTimeout(context.WithoutCancel(ctx), goalCheckTimeout+time.Minute)
-	missing := s.runGoalChecks(checks, a, &g)
-	cancel()
-	g.UpdatedAt = time.Now()
+	missing := s.checkGoalNow(ctx, a, &g)
 	if len(missing) == 0 {
 		g.Status, g.LastUnmet = api.GoalMet, ""
 		s.saveGoal(ctx, a, g, api.GoalMet)
@@ -218,6 +213,53 @@ func (s *Server) goalAfterTurn(ctx context.Context, a state.Agent, end chat.Turn
 	}
 	s.logf("%s: goal not met (%s); sent back, %d of %d", a.Ref(), g.LastUnmet, g.Continuations, g.Budget)
 	return true
+}
+
+// goalWhileWaiting is a turn that ended on background work it left running
+// (verdictBackground) as an AgentBox goal sees it: not a finish, so the
+// agent isn't sent back — the work's end wakes it, and that turn is judged
+// as ever — but its goal is still checked, or an agent that always leaves
+// something running (a dev server, a watch, a background subagent) would
+// keep its goal at 0 of its budget, never met and never blocked. A goal
+// with no checks is met by the agent finishing, which this isn't. A woken
+// turn that ends waiting again — a monitor's every line — isn't checked
+// again: the turn that started the wait was. It reports whether the goal is
+// now blocked: the agent asks the user, and nothing more is to be said.
+func (s *Server) goalWhileWaiting(ctx context.Context, a state.Agent, end chat.TurnEnd) bool {
+	stored, ok, err := s.store.AgentGoalOf(ctx, a.Project, a.Name)
+	if err != nil || !ok || stored.Source != api.GoalSourceAgentBox || stored.Status != api.GoalActive {
+		return false
+	}
+	g := stored.AgentGoal
+	if m := goalBlockedLine.FindStringSubmatch(end.LastMessage); m != nil {
+		g.LastUnmet = "The agent says: " + cmp.Or(strings.TrimSpace(m[1]), "it is blocked")
+		s.blockGoal(ctx, a, g)
+		return true
+	}
+	if len(g.Checks) == 0 || (end.Woken && s.isToldWaiting(a)) {
+		return false
+	}
+	missing := s.checkGoalNow(ctx, a, &g)
+	if len(missing) == 0 {
+		g.Status, g.LastUnmet = api.GoalMet, ""
+		s.saveGoal(ctx, a, g, api.GoalMet)
+		return false
+	}
+	g.Checked++
+	g.LastUnmet = strings.Join(missing, "; ")
+	s.saveGoal(ctx, a, g, "checked")
+	return false
+}
+
+// checkGoalNow runs g's checks, recording how each went and when on g, and
+// returns what is missing. Checks have time of their own: a command may
+// take minutes, longer than the finish it decides is given.
+func (s *Server) checkGoalNow(ctx context.Context, a state.Agent, g *api.AgentGoal) []string {
+	checks, cancel := context.WithTimeout(context.WithoutCancel(ctx), goalCheckTimeout+time.Minute)
+	defer cancel()
+	missing := s.runGoalChecks(checks, a, g)
+	g.UpdatedAt = time.Now()
+	return missing
 }
 
 // goalNudge is what an agent is sent back with.
