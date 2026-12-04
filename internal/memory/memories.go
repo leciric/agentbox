@@ -55,6 +55,7 @@ func (s *Store) AddMemory(ctx context.Context, m Memory) (Memory, error) {
 	m.CreatedAt, m.UpdatedAt = stamp(m.CreatedAt), stamp(m.UpdatedAt)
 	// A memory may replace one as it is written, which is the common case:
 	// the thing being corrected is what prompted the new memory.
+	var oldMemory *Memory
 	if m.SupersedesID != "" {
 		old, err := s.Memory(ctx, m.Project, m.SupersedesID)
 		if err != nil {
@@ -63,10 +64,20 @@ func (s *Store) AddMemory(ctx context.Context, m Memory) (Memory, error) {
 		if old.ID == m.ID {
 			return Memory{}, errors.New("a memory can't supersede itself")
 		}
+		oldMemory = &old
 	}
 	m.MentionedAt = stamp(m.MentionedAt)
 	if m.Project != Global {
 		m.Origin = ""
+	}
+	// What the replacement leaves out of the old text is checked once the id
+	// is known; past the threshold the old memory stays live (supersede_loss.go).
+	var loss *SupersedeLoss
+	if oldMemory != nil {
+		loss = lossOf(*oldMemory, m)
+		if loss != nil && loss.Held {
+			m.SupersedesID = ""
+		}
 	}
 	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO memories (id, project, kind, title, content, importance, created_at, updated_at, supersedes_id, source_event_id, mentioned_at, origin)
@@ -75,6 +86,10 @@ func (s *Store) AddMemory(ctx context.Context, m Memory) (Memory, error) {
 		m.CreatedAt.UnixMilli(), m.UpdatedAt.UnixMilli(), nullable(m.SupersedesID), nullable(m.SourceEventID), millis(m.MentionedAt), m.Origin)
 	if err != nil {
 		return Memory{}, err
+	}
+	if loss != nil {
+		m.Loss = loss
+		s.recordLoss(ctx, m, loss)
 	}
 	// What would close it, for an open item: the daemon resolves it once
 	// every pull request, branch and question it names is over. An

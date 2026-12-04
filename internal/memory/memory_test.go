@@ -194,7 +194,7 @@ func TestMemoriesAndSuperseding(t *testing.T) {
 	// The correction replaces the old fact as it is written.
 	fixed, err := s.AddMemory(ctx, memory.Memory{
 		Project: "pawly", Kind: memory.KindProject, Importance: 5,
-		Title: "The API runs on port 8080", Content: "It moved off 7777 in the port change.",
+		Title: "The API runs on port 8080", Content: "internal/daemon/server.go moved off 7777 in the port change.",
 		SupersedesID: old.ID,
 	})
 	if err != nil {

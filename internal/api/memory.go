@@ -41,6 +41,13 @@ type AddMemoryEventRequest struct {
 	At         *time.Time      `json:"at,omitempty"` // when it happened; now by default
 }
 
+// MemoryLoss is what a replacement dropped from the memory it replaces.
+type MemoryLoss struct {
+	Old    string   `json:"old"`
+	Tokens []string `json:"tokens"`
+	Held   bool     `json:"held"`
+}
+
 // Memory is something worth keeping, written on purpose rather than captured.
 type Memory struct {
 	ID      string `json:"id"`
@@ -63,6 +70,10 @@ type Memory struct {
 	SupersedesID string `json:"supersedesId,omitempty"`
 	// SourceEventID is the event it was learned from, when it came from one.
 	SourceEventID string `json:"sourceEventId,omitempty"`
+	// Loss is set only in the reply to adding a memory that named one to
+	// replace: the concrete tokens (paths, URLs, errors, identifiers) the old
+	// text had and this lacks. When Held, the old memory was left live.
+	Loss *MemoryLoss `json:"loss,omitempty"`
 	// Superseded is true when a later memory replaced this one. A superseded
 	// memory is still readable by id, and never comes back from a search.
 	Superseded bool `json:"superseded,omitempty"`
