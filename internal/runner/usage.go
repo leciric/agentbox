@@ -41,6 +41,7 @@ type usageSampler struct {
 	workspace string
 	docker    string // /var/lib/docker
 	limits    runnerapi.Limits
+	guard     *oomGuard // the OOM kills it saw; nil reads none
 	now       func() time.Time
 	ticks     int64 // clock ticks a second, for /proc/<pid>/stat
 
@@ -86,6 +87,10 @@ func (u *usageSampler) usage() runnerapi.Usage {
 	defer u.mu.Unlock()
 	out := u.latest
 	out.Top = slices.Clone(out.Top)
+	if out.OOMVictim != nil {
+		v := *out.OOMVictim
+		out.OOMVictim = &v
+	}
 	return out
 }
 
@@ -105,6 +110,7 @@ func (u *usageSampler) sample() {
 	}
 	next.Memory = max(next.Memory, 0)
 	next.Processes = readInt(filepath.Join(u.cgroup, "pids.current"))
+	next.OOMKills, next.OOMVictim = u.guard.report()
 	next.DiskRead, next.DiskWrite = ioStat(readFile(filepath.Join(u.cgroup, "io.stat")))
 	next.Limits.CPULimited = cgroupLimited(readFile(filepath.Join(u.cgroup, "cpu.max")))
 	next.Limits.MemoryLimited = cgroupLimited(readFile(filepath.Join(u.cgroup, "memory.max")))

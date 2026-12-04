@@ -280,6 +280,26 @@ type Usage struct {
 	Limits Limits `json:"limits"`
 	// Top are the pod's busiest processes, by memory and CPU, at most a few.
 	Top []Process `json:"top,omitempty"`
+	// OOMKills is memory.events' oom_kill: how many of the pod's processes
+	// the kernel's OOM killer has killed, whether the pod's limit or the
+	// node ran out. OOMVictim is the likeliest victim of the latest, as the
+	// runner saw its processes; nil when it saw none go.
+	OOMKills  int64      `json:"oomKills,omitempty"`
+	OOMVictim *OOMVictim `json:"oomVictim,omitempty"`
+}
+
+// OOMVictim is the process the runner takes for the OOM killer's victim: of
+// those that ended as oom_kill rose, the one the kernel weighed heaviest.
+type OOMVictim struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+	// Memory is its resident memory when last seen, and Raised whether it
+	// was the agent's work, which the runner raises to oom_score_adj 1000.
+	Memory int64 `json:"memory"`
+	Raised bool  `json:"raised,omitempty"`
+	// At is when the runner saw the kill, and Kills oom_kill then.
+	At    time.Time `json:"at"`
+	Kills int64     `json:"kills"`
 }
 
 // Limits is what a pod was given, from the Downward API (resourceFieldRef)
