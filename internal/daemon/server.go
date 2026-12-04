@@ -1144,6 +1144,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	// The app's search palette: everything, in every project, in one call.
 	h("GET /v1/search", s.search)
 
+	// The Home Dashboard's Graph: how projects and agents connect.
+	h("GET /v1/graph", s.graph)
+
 	h("GET /v1/projects", s.listProjects)
 	h("POST /v1/projects", s.addProject)
 	h("POST /v1/projects/clone", s.cloneProject)

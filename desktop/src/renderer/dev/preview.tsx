@@ -409,6 +409,7 @@ import { connectEvents, seedConnection } from '../lib/events';
 import { applyLanguage, useLanguage } from '../lib/i18n';
 import { ChatMenu, ChatStatus, ChatTab } from '../components/chat/ChatTab';
 import { Timeline } from '../components/chat/Timeline';
+import { DashboardPanel } from '../components/dashboard/DashboardPanel';
 import { HomeChatPanel } from '../components/HomeChatPanel';
 import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
@@ -1354,7 +1355,7 @@ function Preview() {
   if (home) {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <HomeChatPanel home={{ status: <HomeStatusV2 onSelect={() => {}} onAddProject={() => {}} onNewAgent={() => {}} />, onStatus: false, onTab: () => {} }} />
+        <HomeChatPanel home={{ dashboard: <DashboardPanel onSelect={() => {}} overview={<HomeStatusV2 onSelect={() => {}} onAddProject={() => {}} onNewAgent={() => {}} />} />, onDashboard: false, onTab: () => {} }} />
       </div>
     );
   }

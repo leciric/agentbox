@@ -7771,6 +7771,48 @@ pub struct GroupChange {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Graph {
+    #[serde(deserialize_with = "nullable")]
+    pub nodes: Vec<GraphNode>,
+    #[serde(deserialize_with = "nullable")]
+    pub edges: Vec<GraphEdge>,
+    pub since: String,
+    pub days: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphNode {
+    pub id: String,
+    pub kind: String,
+    pub project: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub placement: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub retired: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GraphEdge {
+    pub id: String,
+    pub kind: String,
+    pub source: String,
+    pub target: String,
+    pub weight: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TraceSpan {
     #[serde(skip_serializing_if = "is_empty")]
     pub id: String,
@@ -8185,6 +8227,17 @@ pub const PR_STATE_OPEN: &str = "open";
 pub const PR_STATE_MERGED: &str = "merged";
 pub const PR_STATE_CLOSED: &str = "closed";
 pub const PR_STATE_NONE: &str = "none";
+pub const GRAPH_PROJECT: &str = "project";
+pub const GRAPH_AGENT: &str = "agent";
+pub const GRAPH_SESSION: &str = "session";
+pub const GRAPH_GROUP: &str = "group";
+pub const GRAPH_STACK: &str = "stack";
+pub const GRAPH_FAN_OUT: &str = "fanOut";
+pub const GRAPH_MADE: &str = "made";
+pub const GRAPH_MESSAGES: &str = "messages";
+pub const GRAPH_LOCAL: &str = "local";
+pub const GRAPH_POOL_PREFIX: &str = "pool:";
+pub const GRAPH_MACHINE_PREFIX: &str = "machine:";
 pub const LEAD_NAME: &str = "lead";
 pub const HOME_PROJECT: &str = "_home";
 pub const AGENT_MODEL_AUTO: &str = "auto";

@@ -221,3 +221,30 @@ func (s *Store) ProjectsLinked(ctx context.Context, a, b string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// ProjectPair is how many messages two projects' leads sent each other: A
+// sorts before B, and Messages counts both ways.
+type ProjectPair struct {
+	A, B     string
+	Messages int
+}
+
+// ProjectMessagePairs counts the messages sent between each pair of
+// projects since a time, each pair once whichever way they went.
+func (s *Store) ProjectMessagePairs(ctx context.Context, since time.Time) ([]ProjectPair, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT MIN(project, peer), MAX(project, peer), COUNT(*) FROM project_messages
+		WHERE created_at >= ? AND project != peer GROUP BY 1, 2 ORDER BY 1, 2`, since.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ProjectPair
+	for rows.Next() {
+		var p ProjectPair
+		if err := rows.Scan(&p.A, &p.B, &p.Messages); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

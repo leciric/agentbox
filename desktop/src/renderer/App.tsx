@@ -14,6 +14,7 @@ import { isSearchShortcut, SearchModal } from "./components/SearchModal";
 import { openSearch, searchState, toggleSearch } from "./lib/searchOpen";
 import { ErrorReports } from "./components/ErrorReports";
 import { SnapComposer } from "./components/SnapComposer";
+import { DashboardPanel } from "./components/dashboard/DashboardPanel";
 import { HomeChatPanel } from "./components/HomeChatPanel";
 import { openHomeChatEvent } from "./lib/doctor";
 import { MediaView } from "./components/media/MediaView";
@@ -788,19 +789,25 @@ export function App({ initial }: { initial?: View } = {}) {
             {!fullPage && connection.state !== "disconnected" && <BuiltWithBadgeOffer />}
             {!fullPage && (
               <div key={viewKey} className="min-h-0 flex-1 animate-fade-in">
-                {/* Home is one page: the chat (homeChat) and its Status
-                    tab (home), which was Overview. */}
+                {/* Home is one page: the chat (homeChat) and its Dashboard
+                    tab (home): Overview, which was Status and before it
+                    the Overview page, and the Graph. */}
                 {(view.kind === "homeChat" || view.kind === "home") && (
                   <HomeChatPanel
                     home={{
-                      onStatus: view.kind === "home",
-                      onTab: (status) => select({ kind: status ? "home" : "homeChat" }),
-                      status: (
-                        <HomeStatusV2
+                      onDashboard: view.kind === "home",
+                      onTab: (dashboard) => select({ kind: dashboard ? "home" : "homeChat" }),
+                      dashboard: (
+                        <DashboardPanel
                           onSelect={select}
-                          onAddProject={() => setAddingProject(true)}
-                          onCloneProject={() => setAddingProject("clone")}
-                          onNewAgent={() => setNewAgentProject("")}
+                          overview={
+                            <HomeStatusV2
+                              onSelect={select}
+                              onAddProject={() => setAddingProject(true)}
+                              onCloneProject={() => setAddingProject("clone")}
+                              onNewAgent={() => setNewAgentProject("")}
+                            />
+                          }
                         />
                       ),
                     }}

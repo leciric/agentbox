@@ -18,7 +18,7 @@ import { pageItems, useReviewPages } from '../lib/inboxPages';
 import { projectLabel } from '../lib/projectName';
 import { type Walk } from '../lib/review';
 import { useNow } from '../lib/useNow';
-import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, type WorkPages, workQuery, workRows } from '../lib/work';
+import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows } from '../lib/work';
 import { workStatus } from '../lib/agentCounts';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { cn, errorMessage } from '../lib/utils';
@@ -404,5 +404,91 @@ function WorkRow({
         {clockTime(w.at)}
       </span>
     </div>
+  );
+}
+
+// recentWorkLimit is how many rows Home's Overview lists.
+const recentWorkLimit = 8;
+
+// RecentWork is Home's Dashboard › Overview's Work section: the latest work,
+// live agents' and past ones', of every project or project's, a few rows of
+// the Work page's list without its filters, with Show all opening the page.
+export function RecentWork({ project, onSelect }: { project?: string; onSelect: (view: View) => void }) {
+  const t = useT();
+  // Under workKey, so what refreshes the Work page refreshes this.
+  const recent = useQuery({
+    queryKey: [...workKey, 'recent', project ?? ''],
+    queryFn: () => api.workPage(workQuery('', '', recentWorkLimit), project),
+    refetchInterval: refreshMs,
+  });
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: !project });
+  const agentCounts = useAgentCounts();
+  // The daemon reads no more than the limit; a bridge that sends more is cut.
+  const items = (recent.data?.items ?? []).slice(0, recentWorkLimit);
+  const statusOf = (w: T.WorkItem) => workStatus(w, agentCounts.st(w.item.ref), agentCounts.loaded);
+  const byBranch = new Map(items.filter((w) => w.item.branch).map((w) => [`${w.item.project}\n${w.item.branch}`, w]));
+  const [session, setSession] = useState<Walk | null>(null);
+  const reviewPages = useReviewPages(false, session !== null);
+  const open = (w: T.WorkItem) => {
+    const waiting = statusOf(w) === 'review' ? items.filter((i) => statusOf(i) === 'review').map((i) => i.item.ref) : null;
+    setSession({ item: w.item, order: waiting, project });
+  };
+  const openChat = (item: T.ReviewItem, past: boolean) => {
+    setSession(null);
+    onSelect(past ? { kind: 'pastAgents', ref: item.ref } : { kind: 'agent', ref: item.ref, tab: 'chat' });
+  };
+  return (
+    <>
+      <Panel className="overflow-hidden" aria-busy={recent.isPending} data-recent-work={project ?? ''}>
+        {recent.isPending ? (
+          <div className="divide-y divide-line-faint">
+            {['w-48', 'w-36', 'w-56'].map((width) => (
+              <div key={width} className="flex items-center gap-3 px-4 py-3">
+                <Skeleton className={cn('h-3.5', width)} />
+                <Skeleton className="ml-auto h-3 w-14" />
+              </div>
+            ))}
+          </div>
+        ) : recent.error ? (
+          <div className="p-4">
+            <Notice>{errorMessage(recent.error)}</Notice>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-ui text-subtle">
+            <Briefcase className="size-5 text-faint" />
+            {t('work.empty')}
+          </div>
+        ) : (
+          <div role="list">
+            {items.map((w, i) => {
+              const parent = w.item.baseRef ? byBranch.get(`${w.item.project}\n${w.item.baseRef}`) : undefined;
+              return (
+                <div key={w.item.ref} role="listitem">
+                  <WorkRow
+                    work={w}
+                    status={statusOf(w)}
+                    first={i === 0}
+                    stackedOn={parent}
+                    projectName={project ? undefined : projectLabel(w.item.project, projects.data)}
+                    onOpen={() => open(w)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {items.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onSelect({ kind: 'work', project })}
+            className="flex h-10 w-full items-center justify-center border-t border-line-faint text-ui font-medium text-secondary hover:bg-surface-faint hover:text-title"
+            data-recent-work-all
+          >
+            {t('work.showAll')}
+          </button>
+        )}
+      </Panel>
+      <ReviewDialog session={session} pages={reviewPages} onSession={setSession} work={(ref) => items.find((w) => w.item.ref === ref)} onOpenChat={openChat} />
+    </>
   );
 }

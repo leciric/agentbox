@@ -1418,6 +1418,7 @@ var lanRefused = []struct {
 	}},
 	{"Search, the work list and the projects' activity", []string{
 		"GET /v1/search",
+		"GET /v1/graph",
 		"GET /v1/project-activity",
 		"GET /v1/work",
 	}},

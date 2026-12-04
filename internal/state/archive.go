@@ -30,6 +30,9 @@ type ArchivedAgent struct {
 	ArchivedAt    time.Time
 	PR            ArchivedPR
 	Changes       ArchivedChanges // what its kept branch changed, when last measured
+	// CreatedBySession is the chat session that made it, while that session
+	// is kept; "" for none.
+	CreatedBySession string
 }
 
 // ArchivedChanges is what a past agent's kept branch changed, measured when
@@ -78,8 +81,9 @@ const (
 const archivedColumns = `project, name, id, title, task, ai, interface, branch, base_ref, base_commit, github_account, created_at, archived_at, pr_number, pr_title, pr_url, pr_state`
 
 // archivedSelect is what a read of the archive takes: archivedColumns, which
-// archiving writes, and the changes measured later (SetArchivedChanges).
-const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions`
+// archiving writes, the changes measured later (SetArchivedChanges) and the
+// session that made the agent.
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session`
 
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
@@ -122,8 +126,9 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		a.CreatedAt.Unix(), at.Unix(), pr.Number, pr.Title, pr.URL, pr.State); err != nil {
 		return err
 	}
-	// Kept apart from archivedColumns, which nothing reading the archive
-	// needs it in: the session's own output (daemon/sessionoutput.go) asks.
+	// Kept apart from archivedColumns, the insert's: reads take it with
+	// archivedSelect, for the session's own output (daemon/sessionoutput.go)
+	// and the Home Dashboard's graph.
 	if a.CreatedBySession != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET created_by_session = ? WHERE project = ? AND name = ?`,
 			a.CreatedBySession, a.Project, a.Name); err != nil {
@@ -339,7 +344,7 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 		var created, archived int64
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession); err != nil {
 			return nil, err
 		}
 		a.CreatedAt, a.ArchivedAt = time.Unix(created, 0), time.Unix(archived, 0)

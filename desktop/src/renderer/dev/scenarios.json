@@ -1492,42 +1492,42 @@
   },
   {
     "id": "window-wide-v2-home-chat-dark",
-    "description": "At 1920×1080 on Home's chat, its Status tab beside Chat and Memory, and Settings, Past agents, Media and Jobs as icons at the sidebar's foot — dark",
+    "description": "At 1920×1080 on Home's chat, its Dashboard tab between Chat and Memory, and Settings, Past agents, Media and Jobs as icons at the sidebar's foot — dark",
     "query": "app=homeChat&theme=dark",
     "width": 1920,
     "height": 1080
   },
   {
     "id": "window-wide-v2-home-status-dark",
-    "description": "At 1920×1080 on Home's Status tab, every project's agents with its project filter, Home highlighted in the sidebar — dark",
+    "description": "At 1920×1080 on Home's Dashboard › Overview, every project's agents with its project filter, Home highlighted in the sidebar — dark",
     "query": "app=home&theme=dark",
     "width": 1920,
     "height": 1080
   },
   {
     "id": "window-v2-home-status-wide-light",
-    "description": "At 1920×1080 on Home's Status tab: the load strip, neutral status chips and the agents' table using the page's full width — light",
+    "description": "At 1920×1080 on Home's Dashboard › Overview: the load strip, neutral status chips and the agents' table using the page's full width — light",
     "query": "app=home&theme=light",
     "width": 1920,
     "height": 1080
   },
   {
     "id": "window-v2-home-status-small-dark",
-    "description": "At 800×600 on Home's Status tab: the load strip, neutral status chips and the agents' table using the page's full width — dark",
+    "description": "At 800×600 on Home's Dashboard › Overview: the load strip, neutral status chips and the agents' table using the page's full width — dark",
     "query": "app=home&theme=dark",
     "width": 800,
     "height": 600
   },
   {
     "id": "window-v2-home-status-small-light",
-    "description": "At 800×600 on Home's Status tab: the load strip, neutral status chips and the agents' table using the page's full width — light",
+    "description": "At 800×600 on Home's Dashboard › Overview: the load strip, neutral status chips and the agents' table using the page's full width — light",
     "query": "app=home&theme=light",
     "width": 800,
     "height": 600
   },
   {
     "id": "window-v2-home-status-more-dark",
-    "description": "At 800×600 on Home's Status tab with the status chips' +N menu open, holding the statuses that didn't fit on their one row — dark",
+    "description": "At 800×600 on Home's Dashboard › Overview with the status chips' +N menu open, holding the statuses that didn't fit on their one row — dark",
     "query": "app=home&theme=dark",
     "width": 800,
     "height": 600,
@@ -2813,14 +2813,14 @@
   },
   {
     "id": "window-small-v2-home-chat-dark",
-    "description": "UI v2 at 800×600 on Home's chat: the title and subtitle with the Chat, Status and Memory tabs beside them, wrapping below when narrow — dark",
+    "description": "UI v2 at 800×600 on Home's chat: the title and subtitle with the Chat, Dashboard and Memory tabs beside them, wrapping below when narrow — dark",
     "query": "app=homeChat&theme=dark",
     "width": 800,
     "height": 600
   },
   {
     "id": "window-narrow-v2-home-chat-dark",
-    "description": "UI v2 at 480×800 on Home's chat: the title and subtitle with the Chat, Status and Memory tabs beside them, wrapping below when narrow — dark",
+    "description": "UI v2 at 480×800 on Home's chat: the title and subtitle with the Chat, Dashboard and Memory tabs beside them, wrapping below when narrow — dark",
     "query": "app=homeChat&theme=dark",
     "width": 480,
     "height": 800
