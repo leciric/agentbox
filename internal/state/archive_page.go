@@ -142,7 +142,7 @@ func (s *Store) searchArchived(ctx context.Context, q ArchivedPageQuery, text st
 		var created, archived int64
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
 			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
-			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions); err != nil {
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession); err != nil {
 			return nil, ArchivedCounts{}, err
 		}
 		isNumber := number > 0 && a.PR.Number == number

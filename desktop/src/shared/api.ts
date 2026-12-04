@@ -4696,6 +4696,34 @@ export interface GroupChange {
   project: string;
 }
 
+export interface Graph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  since: string;
+  days: number;
+}
+
+export interface GraphNode {
+  id: string;
+  kind: string;
+  project: string;
+  name: string;
+  title?: string;
+  ref?: string;
+  status?: string;
+  placement?: string;
+  retired?: boolean;
+  branch?: string;
+}
+
+export interface GraphEdge {
+  id: string;
+  kind: string;
+  source: string;
+  target: string;
+  weight: number;
+}
+
 export interface TraceSpan {
   id?: string;
   parent?: string;
@@ -4992,6 +5020,17 @@ export const PRStateOpen = "open";
 export const PRStateMerged = "merged";
 export const PRStateClosed = "closed";
 export const PRStateNone = "none";
+export const GraphProject = "project";
+export const GraphAgent = "agent";
+export const GraphSession = "session";
+export const GraphGroup = "group";
+export const GraphStack = "stack";
+export const GraphFanOut = "fanOut";
+export const GraphMade = "made";
+export const GraphMessages = "messages";
+export const GraphLocal = "local";
+export const GraphPoolPrefix = "pool:";
+export const GraphMachinePrefix = "machine:";
 export const LeadName = "lead";
 export const HomeProject = "_home";
 export const AgentModelAuto = "auto";
