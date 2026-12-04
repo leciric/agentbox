@@ -5273,6 +5273,7 @@ pub struct SharePeer {
     pub last_seen: String,
     #[serde(rename = "lastAddr", skip_serializing_if = "is_empty")]
     pub last_addr: String,
+    pub online: bool,
     #[serde(rename = "allProjects")]
     pub all_projects: bool,
     #[serde(deserialize_with = "nullable")]

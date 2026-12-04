@@ -147,10 +147,10 @@ func TestArchivedPageUsesItsIndexes(t *testing.T) {
 		return strings.Join(out, "; ")
 	}
 	for _, c := range []struct{ query, index string }{
-		{`SELECT ` + archivedColumns + ` FROM archived_agents WHERE project = 'p' AND archived_at <= 5 AND (archived_at < 5 OR (project, name) > ('p', 'a')) ORDER BY archived_at DESC, project, name LIMIT 51`, "archived_agents_by_project_time"},
-		{`SELECT ` + archivedColumns + ` FROM archived_agents WHERE archived_at <= 5 AND (archived_at < 5 OR (project, name) > ('p', 'a')) ORDER BY archived_at DESC, project, name LIMIT 51`, "archived_agents_by_time_name"},
+		{`SELECT ` + archivedSelect + ` FROM archived_agents WHERE project = 'p' AND archived_at <= 5 AND (archived_at < 5 OR (project, name) > ('p', 'a')) ORDER BY archived_at DESC, project, name LIMIT 51`, "archived_agents_by_project_time"},
+		{`SELECT ` + archivedSelect + ` FROM archived_agents WHERE archived_at <= 5 AND (archived_at < 5 OR (project, name) > ('p', 'a')) ORDER BY archived_at DESC, project, name LIMIT 51`, "archived_agents_by_time_name"},
 		{`SELECT count(*), sum(pr_number > 0 AND pr_state = 'open'), sum(pr_number = 0) FROM archived_agents WHERE project = 'p'`, "COVERING INDEX archived_agents_by_pr"},
-		{`SELECT ` + archivedColumns + ` FROM archived_agents WHERE pr_number > 0 AND pr_state = 'open' ORDER BY archived_at DESC, project, name`, "archived_agents_open_prs"},
+		{`SELECT ` + archivedSelect + ` FROM archived_agents WHERE pr_number > 0 AND pr_state = 'open' ORDER BY archived_at DESC, project, name`, "archived_agents_open_prs"},
 	} {
 		got := plan(c.query)
 		if !strings.Contains(got, c.index) || strings.Contains(got, "TEMP B-TREE") {

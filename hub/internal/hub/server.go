@@ -54,6 +54,9 @@ type Server struct {
 	// Entra signs users in with their Microsoft account (entra.go); nil
 	// offers no such button.
 	Entra *Entra
+	// PoolMax is the most runner pods the agent pool runs at once, which the
+	// admin's console shows the pool against; 0 when it isn't known.
+	PoolMax int
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links

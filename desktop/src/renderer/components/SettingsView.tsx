@@ -894,6 +894,7 @@ function InstalledSettings({
   const update = useQuery({ queryKey: ["update"], queryFn: api.update, staleTime: Infinity });
   const setup = useQuery({ queryKey: ["setup"], queryFn: api.setup });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents });
   const topBarDetailed = useTopBarDetailed();
   const uiOffice = useUiOffice();
   const reviewing = useReviewing();
@@ -2037,7 +2038,7 @@ function InstalledSettings({
         },
       ],
     },
-    ...(projects.data ?? []).map(projectSection),
+    ...(projects.data ?? []).map((p) => projectSection(p, agents.data)),
   ];
 
   return (

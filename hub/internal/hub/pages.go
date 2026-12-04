@@ -11,18 +11,25 @@ import (
 	"agentbox/hubapi"
 )
 
-// The hub's own pages, which a browser reaches from a setup link or a
-// pairing's approval: they work without the web app, so a hub run with no
-// flags has them. Each is the same page with a different part shown; what
-// they do, they do with the JSON API, as any client would.
+// The hub's own pages: a console for the signed-in (an overview, the
+// environments and devices, and for the hub's owner the agent pool and its
+// secrets), and the pages a browser reaches from a setup link or a pairing's
+// approval. They work without the web app, so a hub run with no flags has
+// them. Each is the same template with a different part shown; what they do,
+// they do with the JSON API, as any client would. style.html is the look,
+// shared with mcp.html; there is no build step, and the pages fetch nothing
+// from anywhere else.
 
 //go:embed pages.html
 var pagesHTML string
 
-var pagesTemplate = template.Must(template.New("page").Parse(pagesHTML))
+//go:embed style.html
+var styleHTML string
+
+var pagesTemplate = template.Must(template.Must(template.New("page").Parse(pagesHTML)).Parse(styleHTML))
 
 type pageData struct {
-	Page      string // home, setup, approve, connect, pool or entra
+	Page      string // home, agents, pool, secrets, devices, environments, setup, approve, connect or entra
 	SignedIn  bool
 	Claimed   bool
 	Passwords bool
@@ -31,7 +38,7 @@ type pageData struct {
 	User      string
 	Version   string
 	// Owner is set for the hub's owner, who manages its agent pool; URL is
-	// the hub's address, for the commands the pool's section shows.
+	// the hub's address, for the commands the secrets page shows.
 	Owner bool
 	URL   string
 	// Entra is set when the hub signs in with Microsoft; EntraLinked when
@@ -42,18 +49,72 @@ type pageData struct {
 	Error       string // entra: why the sign-in failed
 }
 
+// Console is whether the page is drawn in the console's frame, with its
+// navigation, rather than alone, centred, as signing in is.
+func (d pageData) Console() bool {
+	switch d.Page {
+	case "setup", "connect", "entra":
+		return false
+	}
+	return d.SignedIn
+}
+
+// Title is the page's name, ahead of the hub's in the browser's tab.
+func (d pageData) Title() string {
+	names := map[string]string{"agents": "Agents", "pool": "Pool graph", "secrets": "Secrets", "devices": "Devices",
+		"environments": "Environments", "approve": "Approve a device", "connect": "Connect", "setup": "Set up"}
+	if d.Console() && d.Page == "home" {
+		return "Overview · "
+	}
+	if n := names[d.Page]; n != "" {
+		return n + " · "
+	}
+	return ""
+}
+
+// Host is the hub's address without its scheme, under its name.
+func (d pageData) Host() string {
+	h := d.URL
+	if i := strings.Index(h, "://"); i >= 0 {
+		h = h[i+3:]
+	}
+	return h
+}
+
+// Initial is the signed-in user's, for their avatar.
+func (d pageData) Initial() string {
+	for _, r := range d.User {
+		return string(r)
+	}
+	return "?"
+}
+
+// Nav is the console's entry the page belongs to.
+func (d pageData) Nav() string {
+	if d.Page == "approve" {
+		return "devices"
+	}
+	return d.Page
+}
+
+// ownerPages are the hub's owner's alone; consolePages need a signed-in
+// browser.
+var (
+	ownerPages   = map[string]bool{"agents": true, "pool": true, "secrets": true}
+	consolePages = map[string]bool{"agents": true, "pool": true, "secrets": true, "devices": true, "environments": true}
+)
+
 func (s *Server) pages(mux *http.ServeMux) {
 	page := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			d := s.pageData(r, name)
-			if name == "pool" && !d.Owner {
-				// The pool's graph is the owner's alone: anyone else is sent
-				// to the home page, which tells them what they can do.
-				if !d.SignedIn {
-					http.Redirect(w, r, "/hub/", http.StatusSeeOther)
-				} else {
-					http.NotFound(w, r)
-				}
+			switch {
+			case consolePages[name] && !d.SignedIn:
+				// The home page tells them how to sign in.
+				http.Redirect(w, r, "/hub/", http.StatusSeeOther)
+				return
+			case ownerPages[name] && !d.Owner:
+				http.NotFound(w, r)
 				return
 			}
 			s.renderPage(w, http.StatusOK, d)
@@ -63,7 +124,9 @@ func (s *Server) pages(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+hubapi.PathSetupPage, page("setup"))
 	mux.HandleFunc("GET "+hubapi.PathApprovePage, page("approve"))
 	mux.HandleFunc("GET /hub/connect", page("connect"))
-	mux.HandleFunc("GET /hub/pool", page("pool"))
+	for name := range consolePages {
+		mux.HandleFunc("GET /hub/"+name, page(name))
+	}
 	mux.HandleFunc("GET /hub/qr.svg", s.qrImage)
 	mux.HandleFunc("POST /hub/session", s.browserSession)
 	s.entraRoutes(mux)

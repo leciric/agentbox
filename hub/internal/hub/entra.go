@@ -350,7 +350,7 @@ func (s *Server) entraLink(w http.ResponseWriter, r *http.Request) {
 		s.entraPage(w, r, http.StatusForbidden, err.Error())
 		return
 	}
-	s.entraStart(w, r, entraFlow{link: true, userID: u.ID, session: sess.TokenHash, next: "/hub/"})
+	s.entraStart(w, r, entraFlow{link: true, userID: u.ID, session: sess.TokenHash, next: "/hub/devices"})
 }
 
 func (s *Server) entraUnlink(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +469,7 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 	u, err := s.Store.UserByEntra(ctx, claims.TenantID, claims.ObjectID)
 	if errors.Is(err, ErrNotFound) {
 		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not linked", username, claims.ObjectID, clientIP(r))
-		s.entraPage(w, r, http.StatusForbidden, fmt.Sprintf("The Microsoft account %s isn't linked to an account on this hub. Sign in another way first, then choose “Link Microsoft account” on the hub's page.", cmpOr(username, "you signed in with")))
+		s.entraPage(w, r, http.StatusForbidden, fmt.Sprintf("The Microsoft account %s isn't linked to an account on this hub. Sign in another way first, then choose “Link Microsoft account” on the hub's Devices page.", cmpOr(username, "you signed in with")))
 		return
 	} else if err != nil {
 		s.entraPage(w, r, http.StatusInternalServerError, err.Error())

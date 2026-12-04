@@ -241,7 +241,50 @@ const (
 	// ended in the last day (GET, []PoolQueueEntry), oldest first; DELETE
 	// PathPoolQueue/<id> ends one, as its daemon would.
 	PathPoolQueue = "/v1/pool/queue"
+	// PathPoolStats is the pool at a glance (GET, PoolStats).
+	PathPoolStats = "/v1/pool/stats"
+	// PathPoolHistory is the placements that ended, newest first (GET,
+	// PoolHistory), as long as the hub keeps them. Its query narrows them:
+	// status (released, cancelled or failed), q (words in the label,
+	// repository, branch, runner pod, ID or pool token's label), and limit
+	// (at most PoolHistoryMaxLimit) and offset to page through them.
+	PathPoolHistory = "/v1/pool/history"
 )
+
+// PoolHistoryMaxLimit is the most placements one page of PathPoolHistory
+// answers, and PoolHistoryDefaultLimit how many it answers when not asked.
+const (
+	PoolHistoryMaxLimit     = 200
+	PoolHistoryDefaultLimit = 50
+)
+
+// PoolStats is the pool at a glance: what is queued, starting and running
+// now, and what ended in the last day.
+type PoolStats struct {
+	// Queued counts the placements no runner has claimed yet, Waiting those
+	// of them queued for longer than PoolWaitingAfter.
+	Queued  int `json:"queued"`
+	Waiting int `json:"waiting"`
+	// Starting counts the claimed placements whose runner hasn't connected,
+	// and Running those whose runner has: its tunnel is up.
+	Starting int `json:"starting"`
+	Running  int `json:"running"`
+	// Max is the most runner pods the pool runs at once, as the hub was
+	// told (KEDA's maxReplicaCount); 0 when it wasn't.
+	Max int `json:"max,omitempty"`
+	// Released, Cancelled and Failed count the placements that ended so in
+	// the last day.
+	Released  int `json:"released"`
+	Cancelled int `json:"cancelled"`
+	Failed    int `json:"failed"`
+}
+
+// PoolHistory is one page of PathPoolHistory.
+type PoolHistory struct {
+	Placements []PoolQueueEntry `json:"placements"`
+	// Total is how many placements match the query, on every page.
+	Total int `json:"total"`
+}
 
 // The kinds of PoolToken.
 const (
@@ -285,4 +328,8 @@ type PoolQueueEntry struct {
 	// RunnerVersion and RunnerArch are what its runner claimed it with.
 	RunnerVersion string `json:"runnerVersion,omitempty"`
 	RunnerArch    string `json:"runnerArch,omitempty"`
+	// LastActiveAt is when its daemon last reached the runner through the
+	// hub, or the runner's tunnel came up: zero when neither happened since
+	// the hub started.
+	LastActiveAt time.Time `json:"lastActiveAt,omitzero"`
 }

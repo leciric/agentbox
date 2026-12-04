@@ -148,6 +148,10 @@
 //   ?enforce=1              with ?settings=project:<name>: "Enforce this model" on, so the
 //                           project's model picker warns that Settings' model wins
 //   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
+//   ?share=many             with ?settings=phone: Share with several paired
+//                           AgentBoxes, thirty-odd projects and two sharing
+//                           theirs (dev/share.ts); a pairing link is taken
+//                           eight seconds after it is made; =none with nothing paired
 //   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub;
@@ -333,6 +337,9 @@
 //                           for a machine in the cluster, agent-112 running.
 //                           With ?newagent=1, ?settings=agents or
 //                           project:agentbox, or ?app=agent-110
+//   &poolprojects=40        with ?pool=1, that many more projects on the pool
+//                           team, the last few with access but placed on this
+//                           machine, for its card's list of who uses it
 //   &free=progress|done|partial|error
 //                           Free resources' dialog part-way through stopping
 //                           the agents, with what it freed, with one agent
@@ -398,6 +405,7 @@ import { api } from '../lib/api';
 import { Markdown } from '../components/chat/Markdown';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
+import { shareFixture } from './share';
 import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
@@ -742,11 +750,19 @@ if (pool) {
   for (const p of fixtures.projects) {
     if (p.name === PROJECT) Object.assign(p, { placement: 'pool:team', githubRepo: 'acme/agentbox' });
   }
+  const more = Number(params.get('poolprojects') ?? 0);
+  const base = fixtures.projects.find((p) => p.name === PROJECT)!;
+  const words = ['billing', 'checkout', 'search', 'auth', 'notifications', 'ledger', 'catalog', 'gateway', 'reports', 'inventory'];
+  for (let i = 0; i < more; i++) {
+    const name = `${words[i % words.length]}-${String(Math.floor(i / words.length) + 1).padStart(2, '0')}`;
+    fixtures.projects.push({ ...base, name, displayName: name, root: `/home/user/src/${name}`, githubRepo: `acme/${name}`, placement: i >= more - 3 ? '' : 'pool:team' });
+  }
+  if (more > 0) poolFixtures[0].projects = fixtures.projects.map((p) => p.name);
   const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
-    // Choosing a pool's projects (PoolSettings' PoolProjects).
+    // agentbox pool projects add|remove, which the app no longer sends.
     const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
     const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));
     if (served && target && (method === 'PUT' || method === 'DELETE')) {
@@ -1700,7 +1716,10 @@ function settingsBridge(): void {
   // The lists Skills, Connectors, Memory and a project's accounts and
   // credentials read, empty.
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
+  const share = params.get('share') === 'many' || params.get('share') === 'none' ? shareFixture(inner, queryClient, params.get('share') === 'none') : null;
   bridge.request = async (method, path, body) => {
+    const shared = share && (await share(method, path, body));
+    if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);

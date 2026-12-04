@@ -1934,6 +1934,13 @@ var migrations = []string{
 	// The running cost Claude Code last reported for a chat's session, which
 	// it carries into a resume of that session (Chat.SessionCost).
 	`ALTER TABLE chats ADD COLUMN session_cost REAL NOT NULL DEFAULT 0`,
+	// What a past agent's kept branch changed, and the commit it was measured
+	// at (ArchivedChanges): the Work page lists it for every row, and a git
+	// diff for each was most of a cold daemon's first page.
+	`ALTER TABLE archived_agents ADD COLUMN changes_commit TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_files INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_insertions INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE archived_agents ADD COLUMN changes_deletions INTEGER NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -3543,16 +3550,31 @@ func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree st
 }
 
 // SetProjectPlacement sets where a project's new agents run: "" for this
-// machine, or "pool:<name>". The caller has checked it.
+// machine, or "pool:<name>". The caller has checked it. Choosing a pool is
+// also what lets the project's agents onto it (pool_projects.go), in the same
+// transaction, so the project's settings are the one place a pool is given to
+// a project. Moving the project off a pool leaves that access alone: its
+// agents already there must still start again, and rows granted before this
+// rule keep theirs.
 func (s *Store) SetProjectPlacement(ctx context.Context, name, placement string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE projects SET placement = ? WHERE name = ?`, placement, name)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
-	return nil
+	if pool, ok := strings.CutPrefix(placement, "pool:"); ok && pool != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pool_projects (pool, project) VALUES (?, ?)`, pool, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetAgentTitle(ctx context.Context, project, name, title string) error {

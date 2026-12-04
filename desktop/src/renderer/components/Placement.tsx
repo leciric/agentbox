@@ -88,19 +88,23 @@ export function PlacementPicker({
 }
 
 // ProjectPlacement chooses where a project's new agents run, its default; a
-// new agent can still be put elsewhere. With no pool connected yet, it says
+// new agent can still be put elsewhere. It is also the one place a project is
+// given a pool: choosing one lets the project's agents onto it, in the same
+// save (state.SetProjectPlacement), so every connected pool is offered and one
+// sentence says what choosing it means. With no pool connected yet, it says
 // where to connect one.
 export function ProjectPlacement({ project }: { project: T.Project }) {
   const t = useT();
   const queryClient = useQueryClient();
   const pools = usePools();
-  const options = places(project, pools.data ?? []);
+  const options = places(project, pools.data ?? [], true);
   const save = useMutation({
     mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
     onSuccess: async (updated) => {
       const pool = poolOf(updated.placement);
       toast(pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      // Choosing a pool gave the project access to it (T.Pool.projects).
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['projects'] }), queryClient.invalidateQueries({ queryKey: ['pools'] })]);
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
@@ -114,16 +118,10 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
           <PlacementPicker id="project-placement" label={t('placement.label')} value={value} options={options} disabled={save.isPending} align="end" onChange={(placement) => save.mutate(placement)} />
-          {hasPools && !project.githubRepo && (
-            <p className="text-caption leading-snug text-amber-300" data-placement-reason>
-              {t('placement.needsGitHub')}
+          {hasPools && (
+            <p className={cn('text-caption leading-snug', project.githubRepo ? 'text-subtle' : 'text-amber-300')} data-placement-pool-means>
+              {t('placement.poolMeans')}
             </p>
-          )}
-          {pools.isSuccess && !hasPools && (pools.data?.length ?? 0) > 0 && (
-            <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-not-served>
-              <Cloud className="size-3" />
-              {t('placement.noPoolServes')}
-            </button>
           )}
           {pools.isSuccess && (pools.data?.length ?? 0) === 0 && (
             <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-connect>

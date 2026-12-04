@@ -86,6 +86,7 @@ const MORE_FIELDS: &[(&str, &str, bool)] = &[
     ("share-name", "peers.namePlaceholder", false),
     ("share-slots", "0", false),
     ("share-link", "peers.linkPlaceholder", false),
+    ("share-search", "share.projects.search", false),
     ("tunnel-token", "eyJhIjoi…", true),
     (apps::NAME, "settings.apps.wizard.namePlaceholder", false),
     ("project-name", "", false),
@@ -1869,6 +1870,7 @@ impl AppView {
             "incus" | "host" | "image" | "storage" | "android" | "preview" => {
                 self.optional_step_card(e, cx)
             }
+            "share-pair" | "share-peers" | "share-join" | "share-self" => self.share_card(e, cx),
             _ => self.account_card(e, cx),
         }
     }
@@ -1929,7 +1931,6 @@ impl AppView {
             .or_else(|| self.setup_entry(e, cx))
             .or_else(|| self.transfer_entry(e, cx))
             .or_else(|| self.phone_entry(e, cx))
-            .or_else(|| self.share_entry(e, cx))
             .or_else(|| self.pools_entry(e, cx))
             .or_else(|| self.apps_entry(e, cx))
             .or_else(|| self.project_entry(e, cx))

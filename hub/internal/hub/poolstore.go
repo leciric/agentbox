@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"agentbox/hubapi"
@@ -68,6 +69,21 @@ type QueuedPlacement struct {
 	TokenLabel string
 }
 
+// PoolCounts is how many placements are in each state (PoolStore.PoolCounts).
+type PoolCounts struct {
+	Queued, Waiting, Claimed    int
+	Released, Cancelled, Failed int
+}
+
+// PoolHistoryFilter narrows PoolStore.PoolHistory: Status is one ended status
+// or "" for all, Query words that must each be in the placement's label,
+// repository, branch, runner pod, ID or pool token's label (any case).
+type PoolHistoryFilter struct {
+	Status        string
+	Query         string
+	Limit, Offset int
+}
+
 // PoolStore keeps the agent pool. SQLStore claims with FOR UPDATE SKIP
 // LOCKED on Postgres and a single UPDATE … RETURNING on SQLite, so that two
 // runners never claim the same placement.
@@ -114,6 +130,13 @@ type PoolStore interface {
 	// PoolQueue is every placement that hasn't ended and those that ended
 	// at or after endedSince, oldest first.
 	PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error)
+	// PoolCounts counts the placements that haven't ended, and those that
+	// ended at or after endedSince; Waiting counts those queued before
+	// waitingBefore.
+	PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error)
+	// PoolHistory is a page of the placements that ended, newest first, and
+	// how many there are in all.
+	PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error)
 	// PrunePlacements deletes the placements that ended before a time.
 	PrunePlacements(ctx context.Context, endedBefore time.Time) error
 }
@@ -351,4 +374,59 @@ func (s *SQLStore) PoolQueue(ctx context.Context, endedSince time.Time) ([]Queue
 func (s *SQLStore) PrunePlacements(ctx context.Context, endedBefore time.Time) error {
 	_, err := s.exec(ctx, `DELETE FROM pool_placements WHERE status NOT IN (?, ?) AND ended_at < ?`, hubapi.PoolQueued, hubapi.PoolClaimed, millis(endedBefore))
 	return err
+}
+
+func (s *SQLStore) PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error) {
+	var c PoolCounts
+	count := func(cond string) string { return `COALESCE(SUM(CASE WHEN ` + cond + ` THEN 1 ELSE 0 END), 0)` }
+	err := s.queryRow(ctx, `SELECT `+count(`status = 'queued'`)+`, `+count(`status = 'queued' AND created_at < ?`)+`, `+count(`status = 'claimed'`)+`,
+		`+count(`status = 'released'`)+`, `+count(`status = 'cancelled'`)+`, `+count(`status = 'failed'`)+`
+		FROM pool_placements WHERE status IN ('queued', 'claimed') OR ended_at >= ?`, millis(waitingBefore), millis(endedSince)).
+		Scan(&c.Queued, &c.Waiting, &c.Claimed, &c.Released, &c.Cancelled, &c.Failed)
+	return c, err
+}
+
+// likeEscaper escapes what LIKE would read as a wildcard.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s *SQLStore) PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error) {
+	where := `status IN ('released', 'cancelled', 'failed')`
+	var args []any
+	if f.Status != "" {
+		where += ` AND status = ?`
+		args = append(args, f.Status)
+	}
+	for _, word := range strings.Fields(strings.ToLower(f.Query)) {
+		like := "%" + likeEscaper.Replace(word) + "%"
+		where += ` AND (LOWER(label) LIKE ? ESCAPE '\' OR LOWER(repo) LIKE ? ESCAPE '\' OR LOWER(branch) LIKE ? ESCAPE '\'
+			OR LOWER(runner) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\'
+			OR token_id IN (SELECT t.id FROM pool_tokens t WHERE LOWER(t.label) LIKE ? ESCAPE '\'))`
+		args = append(args, like, like, like, like, like, like)
+	}
+	var total int
+	if err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = hubapi.PoolHistoryDefaultLimit
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+placementColumns+`,
+		(SELECT t.label FROM pool_tokens t WHERE t.id = pool_placements.token_id)
+		FROM pool_placements WHERE `+where+` ORDER BY ended_at DESC, seq DESC LIMIT ? OFFSET ?`), append(args, limit, max(f.Offset, 0))...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []QueuedPlacement{}
+	for rows.Next() {
+		var q QueuedPlacement
+		var label sql.NullString
+		if q.Placement, err = scanPlacement(rows, &label); err != nil {
+			return nil, 0, err
+		}
+		q.TokenLabel = label.String
+		out = append(out, q)
+	}
+	return out, total, rows.Err()
 }

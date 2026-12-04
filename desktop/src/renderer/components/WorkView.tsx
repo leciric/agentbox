@@ -11,12 +11,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import type * as T from '../../shared/api';
 import type { View } from '../App';
 import { api } from '../lib/api';
+import { opened } from '../lib/appTiming';
+import { workListQuery, workPageSize } from '../lib/workList';
 import { useLanguage, useT, type MessageKey } from '../lib/i18n';
 import { pageItems, useReviewPages } from '../lib/inboxPages';
 import { projectLabel } from '../lib/projectName';
 import { type Walk } from '../lib/review';
 import { useNow } from '../lib/useNow';
-import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows } from '../lib/work';
+import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, type WorkPages, workQuery, workRows } from '../lib/work';
 import { workStatus } from '../lib/agentCounts';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { cn, errorMessage } from '../lib/utils';
@@ -82,12 +84,6 @@ export function WorkView({ project, filter: initial = '', projectFilter, onSelec
   );
 }
 
-// WorkList is the list with its filters and search, pageSize at a time: the
-// next page is read as the list is scrolled towards its end, and only the
-// lines in view are drawn (scroller is what scrolls them), so a list with
-// months of work loaded costs what a screenful does.
-const pageSize = 50;
-
 // How often the list looks for new work, and how many lines from the end of
 // what is loaded the next page is read.
 const refreshMs = 60_000;
@@ -97,6 +93,10 @@ const readAhead = 12;
 const dayHeight = 29;
 const rowHeight = 61;
 
+// WorkList is the list with its filters and search, workPageSize at a time: the
+// next page is read as the list is scrolled towards its end, and only the
+// lines in view are drawn (scroller is what scrolls them), so a list with
+// months of work loaded costs what a screenful does.
 function WorkList({
   project,
   initial = '',
@@ -120,14 +120,9 @@ function WorkList({
   }, [query]);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: !project });
   const queryClient = useQueryClient();
-  const queryKey = useMemo(() => [...workKey, project ?? '', filter, q], [project, filter, q]);
-  const pages = useInfiniteQuery({
-    queryKey,
-    queryFn: ({ pageParam }) => api.workPage(workQuery(filter, q, pageSize, pageParam || undefined), project),
-    initialPageParam: '',
-    getNextPageParam: (last) => last.next || undefined,
-    placeholderData: keepPreviousData,
-  });
+  const listQuery = useMemo(() => workListQuery(project, filter, q), [project, filter, q]);
+  const queryKey = listQuery.queryKey;
+  const pages = useInfiniteQuery({ ...listQuery, placeholderData: keepPreviousData });
   // New work shows within the minute by reading the first page again, not
   // every page that was scrolled through (a query's own refetchInterval
   // reads them all, one after another): lib/work.ts mergeHead. What changes
@@ -138,7 +133,7 @@ function WorkList({
     const timer = setInterval(() => {
       if (queryClient.isFetching({ queryKey }) > 0) return;
       void api
-        .workPage(workQuery(filter, q, pageSize), project)
+        .workPage(workQuery(filter, q, workPageSize), project)
         .then((head) => {
           if (queryClient.isFetching({ queryKey }) === 0) queryClient.setQueryData<WorkPages>(queryKey, (data) => mergeHead(data, head));
         })
@@ -202,6 +197,10 @@ function WorkList({
     getItemKey: (n) => rows[n]?.key ?? n,
     overscan: 8,
     scrollMargin: listTop,
+    // The window's size until the scroller is measured: without it the first
+    // render has no lines, and a page opened on rows already loaded drew them
+    // only when something else rendered it again, a second or more later.
+    initialRect: { width: window.innerWidth, height: window.innerHeight },
   });
   const lines = virtual.getVirtualItems();
   // The next page, as the end of what is loaded comes near.
@@ -210,6 +209,12 @@ function WorkList({
   useEffect(() => {
     if (hasNextPage && !isFetchingNextPage && lastShown >= rows.length - readAhead) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, lastShown, rows.length]);
+
+  // The page is open once it shows its content rather than placeholders.
+  const shown = !pages.isPending && (lines.length > 0 || items.length === 0 || !!pages.error);
+  useEffect(() => {
+    if (shown) opened('work');
+  }, [shown]);
 
   return (
     <div className="grid min-w-0 gap-3" data-work={project ?? ''} data-work-filter={filter} data-work-loaded={items.length}>
