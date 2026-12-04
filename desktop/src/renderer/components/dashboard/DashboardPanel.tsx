@@ -5,6 +5,7 @@ import type { View } from '../../App';
 import { api } from '../../lib/api';
 import { counts, visible } from '../../lib/graph';
 import { useT } from '../../lib/i18n';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { Select, SelectOption } from '../ui/select';
 import { Switch } from '../ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
@@ -82,9 +83,13 @@ function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
         ) : shown.nodes.length === 0 ? (
           <Centered>{t('dashboard.graph.empty')}</Centered>
         ) : (
-          <Suspense fallback={<Centered>{t('dashboard.graph.loading')}</Centered>}>
-            <GraphCanvas graph={shown} onSelect={onSelect} />
-          </Suspense>
+          // A canvas that fails (its chunk didn't load, a layout threw) says
+          // so here rather than taking Home down with it.
+          <ErrorBoundary fallback={(error) => <Centered>{t('dashboard.graph.error', { error: error instanceof Error ? error.message : String(error) })}</Centered>}>
+            <Suspense fallback={<Centered>{t('dashboard.graph.loading')}</Centered>}>
+              <GraphCanvas graph={shown} onSelect={onSelect} />
+            </Suspense>
+          </ErrorBoundary>
         )}
       </div>
     </div>

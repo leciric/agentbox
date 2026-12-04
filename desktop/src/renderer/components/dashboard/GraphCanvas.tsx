@@ -37,7 +37,7 @@ type FlowE = Edge<{ edge: T.GraphEdge }>;
 
 // Where an agent runs, as a colour token.
 const placementColor: Record<Placement['kind'], string> = {
-  local: 'var(--ab-brand-400)',
+  local: 'var(--ab-line-heavy)',
   pool: 'var(--ab-sky-400)',
   machine: 'var(--ab-violet-400)',
 };
@@ -243,6 +243,9 @@ function Canvas({ graph, onSelect }: { graph: T.Graph; onSelect: (view: View) =>
   const t = useT();
   const flow = useReactFlow();
   const [laid, setLaid] = useState<{ nodes: FlowN[]; edges: FlowE[] }>();
+  // A layout that failed is thrown in render, for DashboardPanel's boundary.
+  const [failed, setFailed] = useState<unknown>();
+  if (failed) throw failed;
   // The shape of the graph, so a refetch that changes only a status keeps
   // the layout and fits the view only when something came or went.
   const shape = useMemo(() => graph.nodes.map((n) => n.id).join('|') + '#' + graph.edges.map((e) => e.id).join('|'), [graph]);
@@ -251,7 +254,7 @@ function Canvas({ graph, onSelect }: { graph: T.Graph; onSelect: (view: View) =>
     void layoutOf(graph).then((l) => {
       if (!live) return;
       setLaid({ nodes: l.nodes as FlowN[], edges: l.edges.map(toFlowEdge) });
-    });
+    }, (err: unknown) => live && setFailed(err ?? new Error('layout failed')));
     return () => {
       live = false;
     };
