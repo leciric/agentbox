@@ -55,10 +55,14 @@ owner) does both too.
 ## Sign in with Microsoft
 
 `hub.auth.entra.enabled` (off by default) adds **Sign in with Microsoft** (Entra
-ID) to the hub's sign-in and connect pages. Nobody is matched by email: a user
-signed in another way chooses **Link Microsoft account** on `/hub/`, and from
-then on that Microsoft account signs them in; an account nobody linked is
-refused, and the setup link still claims the hub.
+ID) to the hub's sign-in and connect pages. The setup link still claims the
+hub, and its owner chooses **Link Microsoft account** on the Devices page. The
+owner adds teammates by email on the **Users** page; they sign in with
+Microsoft, and the first time, the hub links the Microsoft account whose email
+matches. Only `tenantId`'s own accounts are matched: another tenant's sign-in
+is refused outright, and a guest of the tenant (B2B), whose email the tenant
+never checked, isn't matched. An email nobody added is refused, and signing in
+never makes an account. See the hub's README for the details.
 
 1. Register a single-tenant app in Entra ID, with a **Web** redirect URI of
    `<hub.url>/hub/auth/entra/callback` (like

@@ -29,7 +29,7 @@ var styleHTML string
 var pagesTemplate = template.Must(template.Must(template.New("page").Parse(pagesHTML)).Parse(styleHTML))
 
 type pageData struct {
-	Page      string // home, agents, pool, secrets, devices, environments, setup, approve, connect or entra
+	Page      string // home, agents, pool, secrets, users, devices, environments, setup, approve, connect or entra
 	SignedIn  bool
 	Claimed   bool
 	Passwords bool
@@ -37,8 +37,9 @@ type pageData struct {
 	Next      string // connect: where to go once this browser is approved
 	User      string
 	Version   string
-	// Owner is set for the hub's owner, who manages its agent pool; URL is
-	// the hub's address, for the commands the secrets page shows.
+	// Owner is set for the hub's owner, who manages its agent pool and its
+	// users; URL is the hub's address, for the commands the secrets page
+	// shows.
 	Owner bool
 	URL   string
 	// Entra is set when the hub signs in with Microsoft; EntraLinked when
@@ -61,7 +62,7 @@ func (d pageData) Console() bool {
 
 // Title is the page's name, ahead of the hub's in the browser's tab.
 func (d pageData) Title() string {
-	names := map[string]string{"agents": "Agents", "pool": "Pool graph", "secrets": "Secrets", "devices": "Devices",
+	names := map[string]string{"agents": "Agents", "pool": "Pool graph", "secrets": "Secrets", "users": "Users", "devices": "Devices",
 		"environments": "Environments", "approve": "Approve a device", "connect": "Connect", "setup": "Set up"}
 	if d.Console() && d.Page == "home" {
 		return "Overview · "
@@ -100,8 +101,8 @@ func (d pageData) Nav() string {
 // ownerPages are the hub's owner's alone; consolePages need a signed-in
 // browser.
 var (
-	ownerPages   = map[string]bool{"agents": true, "pool": true, "secrets": true}
-	consolePages = map[string]bool{"agents": true, "pool": true, "secrets": true, "devices": true, "environments": true}
+	ownerPages   = map[string]bool{"agents": true, "pool": true, "secrets": true, "users": true}
+	consolePages = map[string]bool{"agents": true, "pool": true, "secrets": true, "users": true, "devices": true, "environments": true}
 )
 
 func (s *Server) pages(mux *http.ServeMux) {

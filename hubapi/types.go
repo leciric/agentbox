@@ -13,6 +13,24 @@ type HubUser struct {
 	Name  string `json:"name"`
 }
 
+// HubUserEntry is an account as the hub's owner sees it on PathUsers.
+type HubUserEntry struct {
+	HubUser
+	// Owner is the hub's owner, who can't be removed.
+	Owner bool `json:"owner,omitempty"`
+	// Microsoft is the Microsoft account it signs in with, by its name;
+	// empty until it first signs in with one.
+	Microsoft string    `json:"microsoft,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// HubAddUserRequest adds an account by its email, for a teammate who signs
+// in with Microsoft.
+type HubAddUserRequest struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+}
+
 type HubLoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`

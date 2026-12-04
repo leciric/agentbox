@@ -110,12 +110,31 @@ it still has one, only to remove the tunnels it made before.
 ## Sign in with Microsoft
 
 A hub can also sign people in with their Microsoft work account (Entra ID,
-OpenID Connect with PKCE; `internal/hub/entra.go`). Nobody is matched by
-email: someone signed in another way chooses **Link Microsoft account** on
-`/hub/`, which keeps that account's tenant and object ID, and from then on
-**Sign in with Microsoft** on the hub's sign-in and connect pages signs them
-in. An account nobody linked is refused, and none is ever made; claiming the
-hub with its setup link is unchanged.
+OpenID Connect with PKCE; `internal/hub/entra.go`). A Microsoft account is
+known by its tenant and object ID, which never change, and gets linked to an
+account on the hub one of two ways:
+
+- **The owner** claims the hub with its setup link, as before, then chooses
+  **Link Microsoft account** on the hub's Devices page.
+- **Teammates**: the owner adds each by their work email on the hub's
+  **Users** page (owner only). They choose **Sign in with Microsoft** on the
+  hub's sign-in or connect page; the first time, the hub matches the email in
+  Microsoft's ID token (`email`, or `preferred_username` without one) to the
+  one the owner added, case-insensitively, and links that Microsoft account.
+  From then on that account, not the email, signs them in. They need no
+  password and no other account.
+
+The ID token is checked against the one tenant the hub is configured for
+(`common`, `organizations` and domain names are refused as a tenant), so a
+sign-in from any other tenant, or a personal Microsoft account, is refused
+before its email is read, and an email is only as trusted as that tenant's
+directory. Guests of the tenant (B2B), whose ID token's `idp` names another
+directory, Google, live.com or a one-time code, are never matched by email:
+the tenant never checked it. An email nobody added
+is refused, and so is a second Microsoft account with the email of a user
+already linked to another; no account is ever made by signing in. Removing a
+user on the Users page signs them out of every device and removes their
+environments; the owner can't be removed.
 
 1. In the Entra admin center, register an app (single tenant) with a **Web**
    redirect URI of `<the hub's URL>/hub/auth/entra/callback`, and give it a

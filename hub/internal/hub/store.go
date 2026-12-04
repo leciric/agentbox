@@ -19,7 +19,8 @@ var (
 
 // User is an account. The owner, who claimed the hub with its setup link, has
 // no email and no password; accounts from before pairing have both, and can
-// still sign in with them.
+// still sign in with them. Those the owner adds have an email and no
+// password: they sign in with Microsoft (entra.go).
 type User struct {
 	ID           string
 	Email        string
@@ -122,11 +123,19 @@ type Store interface {
 	CreateUser(ctx context.Context, u User) error
 	UserByEmail(ctx context.Context, email string) (User, error)
 	UserByID(ctx context.Context, id string) (User, error)
+	// Users are every account, the oldest (the owner) first.
+	Users(ctx context.Context) ([]User, error)
+	// DeleteUser removes an account with everything it has: its devices,
+	// environments, Microsoft link and setup links.
+	DeleteUser(ctx context.Context, id string) error
 	SetPassword(ctx context.Context, userID, passwordHash string) error
 
 	// LinkEntra links a Microsoft account to a user, replacing the one it
 	// had; ErrExists when another user already linked it.
 	LinkEntra(ctx context.Context, l EntraLink) error
+	// AddEntraLink links a Microsoft account to a user that has none;
+	// ErrExists when the user has one, or another user has this one.
+	AddEntraLink(ctx context.Context, l EntraLink) error
 	EntraLinkOf(ctx context.Context, userID string) (EntraLink, error)
 	// UserByEntra finds the user who linked a tenant's object ID.
 	UserByEntra(ctx context.Context, tenantID, objectID string) (User, error)

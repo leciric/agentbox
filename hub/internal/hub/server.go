@@ -175,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	h(hubapi.PeerAPI("{id}")+"/{path...}", s.peerProxy)
 	s.mcpRoutes(mux, h)
 	s.poolRoutes(h)
+	s.userRoutes(h)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))
@@ -375,6 +376,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	u, err := s.Store.UserByEmail(r.Context(), strings.TrimSpace(req.Email))
 	hash := u.PasswordHash
+	if err == nil && hash == "" {
+		// Added by the owner, or the owner: no password, so no sign-in
+		// with one, taking as long as an email nobody has.
+		err = ErrNotFound
+	}
 	if err != nil {
 		hash = dummyHash
 	}

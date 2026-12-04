@@ -357,6 +357,60 @@ func (s *SQLStore) UserByID(ctx context.Context, id string) (User, error) {
 	return s.scanUser(s.queryRow(ctx, `SELECT id, email, name, password_hash, created_at FROM users WHERE id = ?`, id))
 }
 
+func (s *SQLStore) Users(ctx context.Context) ([]User, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, email, name, password_hash, created_at FROM users ORDER BY created_at, id`))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []User
+	for rows.Next() {
+		var u User
+		var created int64
+		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &created); err != nil {
+			return nil, err
+		}
+		if u.Email == u.ID {
+			u.Email = ""
+		}
+		u.CreatedAt = fromMillis(created)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// DeleteUser deletes what refers to the user before the user, in one
+// transaction, rather than counting on cascades: SQLite only cascades when
+// foreign keys are on, and setup links have no foreign key. Its environments'
+// tunnels stay, for CleanTunnels to remove from Cloudflare or the tailnet.
+func (s *SQLStore) DeleteUser(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`DELETE FROM mcp_tokens WHERE pairing_id IN (SELECT p.id FROM mcp_pairings p JOIN environments e ON e.id = p.environment_id WHERE e.owner_id = ?)`,
+		`DELETE FROM mcp_pairings WHERE environment_id IN (SELECT id FROM environments WHERE owner_id = ?)`,
+		`DELETE FROM environments WHERE owner_id = ?`,
+		`DELETE FROM sessions WHERE user_id = ?`,
+		`DELETE FROM entra_links WHERE user_id = ?`,
+		`DELETE FROM setup_links WHERE user_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, s.rebind(stmt), id); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM users WHERE id = ?`), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
 func (s *SQLStore) CreateSession(ctx context.Context, x Session) error {
 	_, err := s.exec(ctx, `INSERT INTO sessions (id, token_hash, user_id, label, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		x.ID, x.TokenHash, x.UserID, x.Label, millis(x.CreatedAt), millis(x.ExpiresAt), millis(x.LastSeenAt))
@@ -602,6 +656,12 @@ func (s *SQLStore) LinkEntra(ctx context.Context, l EntraLink) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *SQLStore) AddEntraLink(ctx context.Context, l EntraLink) error {
+	_, err := s.exec(ctx, `INSERT INTO entra_links (user_id, tenant_id, object_id, username, created_at) VALUES (?, ?, ?, ?, ?)`,
+		l.UserID, l.TenantID, l.ObjectID, l.Username, millis(l.CreatedAt))
+	return err
 }
 
 func (s *SQLStore) EntraLinkOf(ctx context.Context, userID string) (EntraLink, error) {
