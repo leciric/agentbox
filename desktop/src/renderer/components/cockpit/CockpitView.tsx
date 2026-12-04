@@ -264,20 +264,23 @@ function AllProjects({ projects, shown, hidden, all, onHidden, office, onFocus }
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+const dataOf = <T,>(results: { data: T | undefined }[]) => results.map((r) => r.data);
+
 // River is every shown project's lead in one feed, oldest at the top, and a
 // composer under it that answers whichever lead is chosen as its target: the
 // chat's own Composer, so a lead waiting on a permission is answered there too.
 function River({ projects, shown, office, onFocus }: { projects: readonly T.Project[]; shown: string[]; office: Office; onFocus: (project: string) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
-  const chats = useQueries({ queries: shown.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })) });
-  const refs = shown.map((name, i) => ({ project: name, info: chats[i]?.data }));
-  const threads = useQueries({
+  // combine keeps only each query's data, which the query cache shares
+  // structurally: the arrays stay the same until a chat's data changes.
+  const chatInfo = useQueries({ queries: shown.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })), combine: dataOf });
+  const refs = useMemo(() => shown.map((name, i) => ({ project: name, info: chatInfo[i] })), [shown, chatInfo]);
+  const threadData = useQueries({
     queries: refs.map(({ info }) => ({ queryKey: chatKey(info?.ref ?? '-'), queryFn: () => fetchThread(queryClient, info!.ref), enabled: !!info?.ref })),
+    combine: dataOf,
   });
-  const threadKey = threads.map((q) => q.dataUpdatedAt).join(',');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const rows = useMemo(() => feedOf(refs.map(({ project, info }, i) => ({ project, ref: info?.ref ?? '', items: threads[i]?.data?.items }))), [threadKey, shown.join('\n')]);
+  const rows = useMemo(() => feedOf(refs.map(({ project, info }, i) => ({ project, ref: info?.ref ?? '', items: threadData[i]?.items }))), [refs, threadData]);
   const tone = (project: string) => office.model.areas.find((a) => a.project === project)?.lead.tone ?? 'idle';
 
   // Whom the composer answers: the one chosen, else a lead waiting on you,
@@ -286,7 +289,7 @@ function River({ projects, shown, office, onFocus }: { projects: readonly T.Proj
   const target = (chosen && shown.includes(chosen) ? chosen : undefined) ?? shown.find((p) => tone(p) === 'needs') ?? rows.at(-1)?.project ?? shown[0];
   const targetProject = projects.find((p) => p.name === target);
   const targetInfo = refs.find((r) => r.project === target)?.info;
-  const targetThread = threads[shown.indexOf(target ?? '')]?.data;
+  const targetThread = threadData[shown.indexOf(target ?? '')];
   // The lead as the chat runs it: its session says which tool, and account,
   // the composer is for (ChatTab does the same).
   const targetAgent = targetProject && targetInfo ? leadOn(leadAgentFrom(targetProject, targetInfo), targetThread?.session) : undefined;
@@ -324,7 +327,7 @@ function River({ projects, shown, office, onFocus }: { projects: readonly T.Proj
         className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-4 py-3"
       >
         <span className="flex-1" />
-        {rows.length === 0 && <span className="py-8 text-center text-ui text-faint">{threads.some((q) => q.isPending && q.fetchStatus !== 'idle') ? t('common.loading') : t('cockpit.river.empty')}</span>}
+        {rows.length === 0 && <span className="py-8 text-center text-ui text-faint">{refs.some(({ info }, i) => info && !threadData[i]) ? t('common.loading') : t('cockpit.river.empty')}</span>}
         {rows.map((r) => (
           <div key={r.item.id} className="flex flex-col gap-1.5">
             <RiverRow row={r} project={projectOf(r.project)} target={r.project === target} onReply={() => setChosen(r.project)} onFocus={() => onFocus(r.project)} />

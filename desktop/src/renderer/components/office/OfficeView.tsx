@@ -222,6 +222,11 @@ export function OfficeView({ onSelect, onBack }: { onSelect: (view: View) => voi
 
   // A row on the board: who needs you opens their chat, what waits for
   // review opens its review or pull request.
+  const chatNext = useRef<string | null>(keptChat);
+  const chatNow = useRef(chat);
+  useEffect(() => {
+    chatNow.current = chat;
+  });
   const boardRow = useRef<(ref: string) => void>(() => {});
   boardRow.current = (ref: string) => {
     // The board's "+n": the full list, in the panel beside it.
@@ -287,7 +292,6 @@ export function OfficeView({ onSelect, onBack }: { onSelect: (view: View) => voi
     const to = list[(roundAt() + 1) % list.length];
     if (to.ref !== near) go(to.ref);
   };
-  const chatNext = useRef<string | null>(keptChat);
   useEffect(() => {
     keptChat = null;
   }, []);
@@ -441,8 +445,6 @@ export function OfficeView({ onSelect, onBack }: { onSelect: (view: View) => voi
     } else if (chat && near && near !== chat && !chatNext.current) setChat(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [near]);
-  const chatNow = useRef(chat);
-  chatNow.current = chat;
   // The composer has the keys as the chat opens: what you type goes to it,
   // not to walking.
   const chatPanel = useRef<HTMLElement>(null);
