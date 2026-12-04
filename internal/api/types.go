@@ -27,6 +27,14 @@ const HomeProject = "_home"
 // on, so the chat leaving it out never fails.
 const AgentModelAuto = "auto"
 
+// AgentPick is a tool and what it was picked to run on: "" for a model or an
+// effort left to the defaults.
+type AgentPick struct {
+	AI     string `json:"ai"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
 // Which model distils a project's events into memories (D78).
 // ConsolidationModelCheap is the cheap model of whichever AI tool the project
 // runs, resolved by the daemon rather than named here, and
@@ -50,6 +58,7 @@ type Project struct {
 	Branch      string   `json:"branch"` // checked out in the main checkout; new agents start here
 	EnvFiles    []string `json:"envFiles"`
 	Android     bool     `json:"android"` // it builds an Android app, so its agents can use emulators
+	IOS         bool     `json:"ios"`     // it builds an iOS app (on a Mac, its agents use the iOS Simulator)
 	// ClaudeAccount is the Claude Code account this project's new agents use;
 	// empty means the machine's default account.
 	ClaudeAccount string `json:"claudeAccount"`
@@ -59,13 +68,15 @@ type Project struct {
 	// GitHubAccount is the GitHub account this project's new agents use;
 	// empty means the machine's default account.
 	GitHubAccount string `json:"githubAccount"`
-	// CodexAccount and CursorAccount are the Codex and Cursor accounts this
-	// project's new agents and its chat use; empty means the machine's
+	// CodexAccount, CursorAccount and GeminiAccount are the Codex, Cursor and
+	// Gemini CLI accounts this project's new agents and its chat use; empty means the machine's
 	// default. OpenCodeAccounts is OpenCode's, one per provider (provider →
 	// account); a provider it leaves out gets that provider's default.
 	CodexAccount     string            `json:"codexAccount"`
 	OpenCodeAccounts map[string]string `json:"openCodeAccounts"`
 	CursorAccount    string            `json:"cursorAccount"`
+	GeminiAccount    string            `json:"geminiAccount"`
+	CopilotAccount   string            `json:"copilotAccount"`
 	// Autonomy is how much this project's chat does on its own: "ask" (propose
 	// and wait for you) or "on" (act, within a budget of turns).
 	Autonomy string `json:"autonomy"`
@@ -74,6 +85,18 @@ type Project struct {
 	// every agent of this project gets unless one is named for it, and "auto"
 	// asks the project's chat to choose per task.
 	AgentModel string `json:"agentModel"`
+	// AgentTool is the AI tool this project's new agents run when they name
+	// none: "" for Claude Code in the app and on the command line and the
+	// chat's own tool for the agents it creates, as before there was a
+	// choice. AgentModel is a model of this tool's.
+	AgentTool string `json:"agentTool"`
+	// AgentEffort, AgentContextWindow and AgentMode are what an agent on
+	// AgentTool (Claude Code when it is "") starts on unless it is given its
+	// own; "" follows the installation. AgentMode is a permission mode's
+	// kind: standard, auto_review, full_access or plan.
+	AgentEffort        string `json:"agentEffort"`
+	AgentContextWindow string `json:"agentContextWindow"`
+	AgentMode          string `json:"agentMode"`
 	// BranchPrefix comes before the slug in the branch an agent is created
 	// on: "agentbox/" (the default) makes agentbox/fix-login. It may be empty,
 	// or nested like "thiago/agentbox/". Existing agents keep their branches.
@@ -117,10 +140,24 @@ type Project struct {
 	// touch agent machines for real. Off by default: it costs isolation, and
 	// needs the base image built with Incus.
 	Nesting bool `json:"nesting"`
+	// IOSForwardPorts are the ports this project's agents may forward to the
+	// Mac's localhost for the iOS Simulator (agentbox ios forward): none
+	// until the user names them, since such a port is their browser's
+	// localhost too.
+	IOSForwardPorts []int `json:"iosForwardPorts"`
 	// AgentPRs is whether this project's agents push their own branch and
 	// open their own pull request when they finish. Off by default: a push
 	// publishes, with the user's GitHub token.
 	AgentPRs bool `json:"agentPRs"`
+	// NoRemote is whether its repository has no remote at all, such as one
+	// AgentBox made from a plain folder: nothing can be pushed, so there are
+	// no pull requests or CI, and an agent's branch lands with
+	// MergeAgentRequest instead. AgentPRs means nothing until it has one.
+	NoRemote bool `json:"noRemote"`
+	// GitHubRepo is the owner/name of its origin on GitHub; absent when its
+	// origin isn't on GitHub. A pool's agents clone it from there, so only a
+	// project that has one can place agents on a pool.
+	GitHubRepo string `json:"githubRepo,omitempty"`
 	// PRWatch is whether the daemon watches this project's agents' pull
 	// requests: "" to follow Settings.PRWatch, "on" or "off" to override it.
 	PRWatch string `json:"prWatch"`
@@ -130,6 +167,29 @@ type Project struct {
 	// behind — never a diverged branch, and a checked-out one only when its
 	// checkout has no changes. On by default.
 	SyncBase bool `json:"syncBase"`
+	// SettleHours is how long one of the project's chat sessions waits idle,
+	// once its agents' pull requests are all merged or closed and none of
+	// them works, before it settles into the history by itself; 0 for never.
+	SettleHours int `json:"settleHours"`
+	// FullTestSuite is whether this project's agents may run a whole test
+	// suite while Settings.BlockFullSuite refuses them; it means nothing
+	// while that is off. Off by default.
+	FullTestSuite bool `json:"fullTestSuite"`
+	// PickUpIssues is whether the project hands its open GitHub issues
+	// labelled IssueLabel to new agents by itself. Off by default.
+	PickUpIssues bool `json:"pickUpIssues"`
+	// PullRequests is whether the app shows this project's Pull requests
+	// tab, and reads the project's pull requests to keep its counts. On by
+	// default; off, the tab and its polling are gone.
+	PullRequests bool `json:"pullRequests"`
+	// ReviewFinishes is whether an agent's work is reviewed before the
+	// project's chat hears it finished: a cheaper model reads its task, diff,
+	// pull request and media, and what it finds goes back to the agent once
+	// (AgentReview). On by default.
+	ReviewFinishes bool `json:"reviewFinishes"`
+	// Placement is where the project's new agents run: "pool:<name>" for a
+	// pool connected with PUT /v1/pools/{name}, absent for this machine.
+	Placement string `json:"placement,omitempty"`
 	// PRWatching is what that comes to: whether they are watched now.
 	PRWatching bool      `json:"prWatching"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -137,6 +197,9 @@ type Project struct {
 	// /v1/projects/{project}/icon): when it was last changed, in unix ms, 0
 	// when it has never been looked for. The app keys its copy by it.
 	IconVersion int64 `json:"iconVersion"`
+	// Remote is set on a project another AgentBox shares with this one
+	// (share.go): whose it is.
+	Remote *ProjectRemote `json:"remote,omitempty"`
 }
 
 // ProjectActivity is when a project last did anything, and when the user
@@ -153,23 +216,37 @@ type ProjectActivity struct {
 
 // ProjectIcon is what a project shows as its icon.
 type ProjectIcon struct {
-	// Source is "chosen" (the user's), "detected" (found in the repository
-	// or its GitHub owner's avatar) or "none".
+	// Source is "chosen" (the user's), "detected" (found in the repository)
+	// or "none".
 	Source string `json:"source"`
 	Emoji  string `json:"emoji,omitempty"`
 	// Image is a data: URL (data:image/png;base64,...).
 	Image string `json:"image,omitempty"`
-	// DetectedFrom is the file or URL a detected icon came from, e.g.
-	// "public/favicon.svg" or "github.com/leciric".
+	// DetectedFrom is the repository file a detected icon came from, e.g.
+	// "public/favicon.svg".
 	DetectedFrom string `json:"detectedFrom,omitempty"`
 	// HasDetected is whether there is a detected icon to go back to.
 	HasDetected bool `json:"hasDetected,omitempty"`
 }
 
-// SetProjectIconRequest chooses a project's icon: exactly one of Emoji and
-// Image.
+// ProjectIconCandidate is one of the icons found in a project's repository
+// (GET /v1/projects/{project}/icon/candidates), to choose from.
+type ProjectIconCandidate struct {
+	// From is its repository-relative path, e.g. "desktop/build/icon.svg":
+	// what SetProjectIconRequest.Candidate names.
+	From string `json:"from"`
+	// Image is a data: URL.
+	Image string `json:"image"`
+	// Chosen is whether it is the icon the user chose.
+	Chosen bool `json:"chosen,omitempty"`
+}
+
+// SetProjectIconRequest chooses a project's icon: exactly one of Emoji,
+// Image and Candidate.
 type SetProjectIconRequest struct {
 	Emoji string `json:"emoji,omitempty"`
+	// Candidate is the From of one of the project's ProjectIconCandidates.
+	Candidate string `json:"candidate,omitempty"`
 	// Image is a data: URL; png, jpeg, gif, webp, svg+xml or x-icon
 	// (vnd.microsoft.icon), at most 512 KiB decoded.
 	Image string `json:"image,omitempty"`
@@ -185,8 +262,15 @@ type Section struct {
 	Position int `json:"position"`
 	// Collapsed is whether the user folded it away. The daemon remembers it,
 	// so the sidebar looks the same from another machine.
-	Collapsed bool      `json:"collapsed"`
-	CreatedAt time.Time `json:"createdAt"`
+	Collapsed bool `json:"collapsed"`
+	// Color is the section's colour, by name: rose, sky, mint, lilac or
+	// peach, the palette of a chat session's colours. "" is none, which is
+	// what a section has until the user picks one.
+	Color string `json:"color"`
+	// Description is a line about the section, "" for none: the sidebar's
+	// tooltip for it, at most 200 characters.
+	Description string    `json:"description"`
+	CreatedAt   time.Time `json:"createdAt"`
 }
 
 // AddSectionRequest makes an empty section at the end of the list.
@@ -194,11 +278,14 @@ type AddSectionRequest struct {
 	Name string `json:"name"`
 }
 
-// UpdateSectionRequest renames a section or folds it away; a nil field stays
-// as it is.
+// UpdateSectionRequest renames a section, folds it away, colours it or
+// describes it; a nil field stays as it is, and an empty Color or Description
+// takes it off.
 type UpdateSectionRequest struct {
-	Name      *string `json:"name,omitempty"`
-	Collapsed *bool   `json:"collapsed,omitempty"`
+	Name        *string `json:"name,omitempty"`
+	Collapsed   *bool   `json:"collapsed,omitempty"`
+	Color       *string `json:"color,omitempty"`
+	Description *string `json:"description,omitempty"`
 }
 
 // ProjectLayout is the whole of how the projects are organised: the sections
@@ -233,6 +320,23 @@ type SidebarLayout struct {
 type SectionProjects struct {
 	ID       string   `json:"id"`
 	Projects []string `json:"projects"`
+}
+
+// Instructions are the user's global instructions: written once, in Settings
+// or with `agentbox instructions set`, and folded into the brief of every
+// agent and every project's chat, in every project, before its notes.
+type Instructions struct {
+	Text string `json:"text"` // markdown; empty when there are none
+	// UpdatedAt is when they were last saved, absent when there are none.
+	UpdatedAt time.Time `json:"updatedAt,omitzero,omitempty"`
+	// Limit is the most characters they may have: they are resent with every
+	// model call, so a longer text is refused.
+	Limit int `json:"limit"`
+}
+
+// InstructionsRequest replaces the global instructions; empty text clears them.
+type InstructionsRequest struct {
+	Text string `json:"text"`
 }
 
 // Notes are a project's notes for its agents: what everyone working on it
@@ -285,13 +389,15 @@ type UpdateProjectRequest struct {
 	// account, as it is after ClaudeAccount is applied.
 	ClaudeAccounts *[]string `json:"claudeAccounts,omitempty"`
 	GitHubAccount  *string   `json:"githubAccount,omitempty"` // "" goes back to the machine's default
-	// CodexAccount and CursorAccount pick the project's Codex and Cursor
-	// accounts, "" for the machine's default; OpenCodeAccounts replaces its
+	// CodexAccount, CursorAccount and GeminiAccount pick the project's
+	// Codex, Cursor and Gemini CLI accounts, "" for the machine's default; OpenCodeAccounts replaces its
 	// OpenCode account per provider. Agents already created keep theirs; the
 	// project's chat moves to them as its tool next starts.
 	CodexAccount     *string            `json:"codexAccount,omitempty"`
 	OpenCodeAccounts *map[string]string `json:"openCodeAccounts,omitempty"`
 	CursorAccount    *string            `json:"cursorAccount,omitempty"`
+	GeminiAccount    *string            `json:"geminiAccount,omitempty"`
+	CopilotAccount   *string            `json:"copilotAccount,omitempty"`
 	// MoveClaudeAgents, alongside ClaudeAccount, also moves the project's
 	// agents still on the account it replaces to the new one; ignored without
 	// ClaudeAccount, and when there's nothing on the old account to move.
@@ -303,6 +409,13 @@ type UpdateProjectRequest struct {
 	// AgentModel is the model the project's new agents are created on: "" to
 	// follow the model new agents start on, a model name, or "auto".
 	AgentModel *string `json:"agentModel,omitempty"`
+	// AgentTool, AgentEffort, AgentContextWindow and AgentMode set the
+	// Project's. The others belong to the tool, so changing the tool clears
+	// whichever of them, the model included, the same request doesn't set.
+	AgentTool          *string `json:"agentTool,omitempty"`
+	AgentEffort        *string `json:"agentEffort,omitempty"`
+	AgentContextWindow *string `json:"agentContextWindow,omitempty"`
+	AgentMode          *string `json:"agentMode,omitempty"`
 	// BranchPrefix is what the project's new agents' branches are named with,
 	// before the agent's name: "" for none. It must make a valid branch name.
 	BranchPrefix *string `json:"branchPrefix,omitempty"`
@@ -325,6 +438,9 @@ type UpdateProjectRequest struct {
 	// daemon of their own, inside their own container. It needs the base
 	// image built with Incus (Setup's image.components.incus).
 	Nesting *bool `json:"nesting,omitempty"`
+	// IOSForwardPorts replaces the ports this project's agents may forward
+	// to the Mac's localhost; an empty list allows none.
+	IOSForwardPorts *[]int `json:"iosForwardPorts,omitempty"`
 	// AgentPRs turns on or off whether this project's agents push their own
 	// branch and open their own pull request, in place of the lead.
 	AgentPRs *bool `json:"agentPRs,omitempty"`
@@ -334,6 +450,24 @@ type UpdateProjectRequest struct {
 	// SyncBase turns on or off keeping this project's base branch up to date
 	// with its remote.
 	SyncBase *bool `json:"syncBase,omitempty"`
+	// SettleHours sets how long the project's sessions wait idle before
+	// settling into the history, in hours; 0 turns settling off.
+	SettleHours *int `json:"settleHours,omitempty"`
+	// FullTestSuite turns on or off whether this project's agents may run a
+	// whole test suite while Settings.BlockFullSuite refuses them.
+	FullTestSuite *bool `json:"fullTestSuite,omitempty"`
+	// PickUpIssues turns on or off handing the project's issues labelled
+	// IssueLabel to new agents by itself.
+	PickUpIssues *bool `json:"pickUpIssues,omitempty"`
+	// PullRequests turns on or off the project's Pull requests tab in the app.
+	PullRequests *bool `json:"pullRequests,omitempty"`
+	// ReviewFinishes turns on or off reviewing an agent's work before the
+	// project's chat hears it finished.
+	ReviewFinishes *bool `json:"reviewFinishes,omitempty"`
+	// Placement sets where the project's new agents run: "local" or "" for
+	// this machine, or "pool:<name>". A pool needs the project's origin to be
+	// on GitHub, and the pool to be connected.
+	Placement *string `json:"placement,omitempty"`
 }
 
 type AddProjectRequest struct {
@@ -348,11 +482,13 @@ type AddProjectRequest struct {
 	// UpdateProjectRequest.
 	ClaudeAccount string `json:"claudeAccount,omitempty"`
 	GitHubAccount string `json:"githubAccount,omitempty"`
-	// CodexAccount, OpenCodeAccounts (provider → account) and CursorAccount
+	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
 	// are its accounts for the other tools, the same way.
 	CodexAccount     string            `json:"codexAccount,omitempty"`
 	OpenCodeAccounts map[string]string `json:"openCodeAccounts,omitempty"`
 	CursorAccount    string            `json:"cursorAccount,omitempty"`
+	GeminiAccount    string            `json:"geminiAccount,omitempty"`
+	CopilotAccount   string            `json:"copilotAccount,omitempty"`
 	// CopyToLinux, in WSL, makes a Path on a Windows drive a clone of it in
 	// ~/src/<name> on the distro's own disk, and adds that clone instead of
 	// refusing the path (D91). Elsewhere it changes nothing.
@@ -365,6 +501,67 @@ type AddProjectRequest struct {
 	// another repository is refused.
 	Create      bool `json:"create,omitempty"`
 	CommitFiles bool `json:"commitFiles,omitempty"`
+	// Init makes a Path that is a folder but not in a git repository one, as
+	// Create with CommitFiles would: git init on main, and its files as the
+	// initial commit, leaving out what its .gitignore does and the
+	// dependencies, caches, build output and large files no .gitignore does
+	// (Error.Skipped lists them, in .git/info/exclude from then on). Without
+	// it such a folder is refused with ErrorNotARepository, which says so.
+	// The filesystem's root and the folders right under it, the home folder
+	// and the folders above it are refused either way, as is a folder too
+	// big to read in one request.
+	Init bool `json:"init,omitempty"`
+}
+
+// SkippedPath is a folder or file a new repository's initial commit leaves
+// out although no .gitignore does: Path is relative to the folder, Bytes its
+// size on disk, and Reason one of "dependencies", "cache", "build-output",
+// "large-file" (50 MB or more) or "repository" (a git repository of its own
+// inside the folder, which git add would store as an empty gitlink).
+type SkippedPath struct {
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
+	Reason string `json:"reason"`
+}
+
+// MergeAgentRequest is POST /v1/agents/{project}/{agent}/merge: the agent's
+// branch merged into the branch it started from (Into: the agent's base when
+// that's a local branch, the main checkout's otherwise), here on this machine,
+// with no remote involved. That's how a project with nowhere to push lands an
+// agent's work, and works for any project. Only what the agent committed is
+// merged, so an agent with uncommitted changes is refused; so is a merge that
+// conflicts (ErrorMergeConflict, nothing changed) and one into a branch checked
+// out with uncommitted changes of the user's.
+type MergeAgentRequest struct {
+	// Message is the merge commit's, when there is one; empty is git's usual.
+	Message string `json:"message,omitempty"`
+}
+
+// MergeAgentResult is what MergeAgentRequest did.
+type MergeAgentResult struct {
+	Branch      string `json:"branch"`      // the agent's
+	Into        string `json:"into"`        // the branch it merged into
+	Commit      string `json:"commit"`      // where Into is now
+	FastForward bool   `json:"fastForward"` // Into had nothing of its own: it moved to Branch
+	UpToDate    bool   `json:"upToDate"`    // Branch was already in Into: nothing changed
+}
+
+// CloneProjectRequest is POST /v1/projects/clone: a repository cloned from a
+// link and added as a project, in one job of kind "clone" whose result is the
+// Project. It is cloned with the project's GitHub account (GitHubAccount, or
+// the machine's default) when it is on github.com, and with this machine's own
+// git credentials otherwise or when that fails. A URL that isn't a
+// repository's link is refused with ErrorBadRepoURL, and a Path that is
+// already there with ErrorFolderExists, before anything is cloned.
+type CloneProjectRequest struct {
+	// URL is the repository: https://, ssh:// or git@host:owner/repo, on
+	// GitHub or any other host.
+	URL string `json:"url"`
+	// AddProjectRequest is the project, its Path the folder to clone into,
+	// which must not exist yet: empty is Settings.CloneFolder/<name>. Name
+	// defaults to the repository's. Create, CommitFiles and CopyToLinux mean
+	// nothing here.
+	AddProjectRequest
 }
 
 // HomeAddProjectRequest is the Home chat adding a project: a folder on this
@@ -375,6 +572,9 @@ type HomeAddProjectRequest struct {
 	Path string `json:"path,omitempty"`
 	URL  string `json:"url,omitempty"`
 	Name string `json:"name,omitempty"`
+	// Init is AddProjectRequest.Init: a Path that isn't a git repository is
+	// made one, once the user has said so.
+	Init bool `json:"init,omitempty"`
 }
 
 // Settings belong to this installation rather than to one project.
@@ -400,6 +600,17 @@ type Settings struct {
 	// DefaultLeadContextWindow is DefaultAgentContextWindow for the lead's
 	// chat, applied the way DefaultLeadModel is.
 	DefaultLeadContextWindow string `json:"defaultLeadContextWindow"`
+	// CloneFolder is where a project added from a link is cloned when its
+	// request names no folder (CloneProjectRequest): ~/src until it is set.
+	CloneFolder string `json:"cloneFolder"`
+	// DefaultLeadEffort is how hard the lead's chat thinks, one of
+	// ClaudeEffortChoices, applied the way DefaultLeadModel is. Empty means
+	// Claude Code's own default.
+	DefaultLeadEffort string `json:"defaultLeadEffort"`
+	// DefaultLeadMode is the permission mode the lead's chat starts in, one of
+	// ClaudeModeChoices, applied the way DefaultLeadModel is. Empty means
+	// Claude Code's own default, which asks before edits.
+	DefaultLeadMode string `json:"defaultLeadMode"`
 	// ClaudeModelChoices is the model menu the Claude Code adapter last
 	// advertised for this account, plus AgentBox's own small pinned list
 	// (D69, marked in each choice's Description). The adapter's part is
@@ -425,6 +636,10 @@ type Settings struct {
 	// have none at all, so this is the levels Claude Code has been seen to
 	// name rather than a promise about any one model.
 	ClaudeEffortChoices []ChatOptionChoice `json:"claudeEffortChoices"`
+	// ClaudeModeChoices is the permission-mode menu the Claude Code adapter
+	// last advertised, remembered the same way, and empty until a Claude Code
+	// chat has started.
+	ClaudeModeChoices []ChatOptionChoice `json:"claudeModeChoices"`
 	// OpenCodeModelChoices is the model menu OpenCode last named, as
 	// "provider/model" ids. Like the Claude Code menus it is remembered rather
 	// than composed: it comes from an OpenCode chat's ACP session, or from
@@ -435,6 +650,10 @@ type Settings struct {
 	// image has it and AgentBox has a login for it. A project's chat reads
 	// this to know whether it may create OpenCode agents at all.
 	OpenCodeReady bool `json:"openCodeReady"`
+	// OpenCodeVersion is which OpenCode the installation runs, "1" or "2".
+	// "1" is the one the base image pins and what every installation ran
+	// before this setting existed.
+	OpenCodeVersion string `json:"openCodeVersion"`
 	// CursorModelChoices is the model menu Cursor named for AgentBox's
 	// sign-in, each with the effort levels it takes: asked of Cursor on this
 	// machine (internal/cursor) in the background, and empty until that has
@@ -447,6 +666,30 @@ type Settings struct {
 	// start on; "" is Cursor's Auto and the model's own default level.
 	DefaultCursorModel  string `json:"defaultCursorModel"`
 	DefaultCursorEffort string `json:"defaultCursorEffort"`
+	// GeminiModelChoices is the model menu Gemini CLI names, from a Gemini
+	// CLI chat's session or asked of Gemini CLI on this machine in the
+	// background; empty until one of those has answered.
+	GeminiModelChoices []ChatOptionChoice `json:"geminiModelChoices"`
+	// GeminiReady is true when agents have a Gemini CLI login, which is all a
+	// Gemini CLI agent needs: every base image has it.
+	GeminiReady bool `json:"geminiReady"`
+	// DefaultGeminiModel is what new Gemini CLI agents start on; "" is its
+	// Auto.
+	DefaultGeminiModel string `json:"defaultGeminiModel"`
+	// CopilotModelChoices, CopilotReady and DefaultCopilotModel are the same
+	// for GitHub Copilot CLI, which each machine installs itself; "" is
+	// Copilot's own default model.
+	CopilotModelChoices []ChatOptionChoice `json:"copilotModelChoices"`
+	CopilotReady        bool               `json:"copilotReady"`
+	DefaultCopilotModel string             `json:"defaultCopilotModel"`
+	// LastAgentPick is the tool, model and effort last picked in the app's
+	// New agent dialog, which it opens on next time in a project that names
+	// no tool of its own; empty before the first pick.
+	LastAgentPick AgentPick `json:"lastAgentPick"`
+	// FirstRun is true while the app's first-run screen is still to be gone
+	// through: on an installation made after it existed, until it is finished
+	// or skipped (FirstRunDone). One that existed before never shows it.
+	FirstRun bool `json:"firstRun"`
 	// ResumeAfterLimit says whether a chat whose turn was cut short by a
 	// Claude usage limit carries on by itself once the limit resets. On
 	// unless it was turned off, and unlike the settings above it applies to
@@ -463,11 +706,30 @@ type Settings struct {
 	// its next message re-send the whole context uncached. On unless it was
 	// turned off; it reaches every chat at once.
 	CompactIdleChats bool `json:"compactIdleChats"`
+	// FewerWorkersForMemory says whether builds and tests start with fewer
+	// workers when the VM's memory is short ("Fewer build workers when memory
+	// is short"): their share of the cores, no more than the memory free as
+	// they start holds at what one worker of their tool takes. Off, their
+	// share of the cores alone. On unless it was turned off; it reaches each
+	// command as it starts.
+	FewerWorkersForMemory bool `json:"fewerWorkersForMemory"`
 	// CreditAITool says whether agents' commits and pull requests credit the
 	// AI tool that wrote them, with its Co-authored-by trailer and "Generated
 	// with …" line. Off unless it was turned on; it reaches an agent as it
 	// starts, and a Claude Code agent's chat as it starts too.
 	CreditAITool bool `json:"creditAITool"`
+	// BuiltWithBadge says whether agents end their pull requests'
+	// descriptions with a "Built with AgentBox" line and badge. Off until
+	// turned on.
+	BuiltWithBadge bool `json:"builtWithBadge"`
+	// BuiltWithBadgeOffer is true while the app should offer BuiltWithBadge:
+	// an agent's pull request has been merged, and the user hasn't answered
+	// yet. It is made once.
+	BuiltWithBadgeOffer bool `json:"builtWithBadgeOffer"`
+	// SeenFeatures is the new features whose dot the app has cleared, by
+	// their id in its registry (desktop/src/renderer/lib/featureDots.ts):
+	// each was used once, wherever the app runs.
+	SeenFeatures []string `json:"seenFeatures"`
 	// ClaudeCompactWindow is how many tokens of context a Claude Code or Codex
 	// chat holds before its tool compacts it (D83); 0 is the model's whole
 	// window. OpenCode has no equivalent to set: its own compaction settings
@@ -489,6 +751,27 @@ type Settings struct {
 	// VMGPU finds one: added to the agents you have, and to each new one, the
 	// moment it changes. Off unless it was turned on.
 	AgentGPU bool `json:"agentGPU"`
+	// BlockFullSuite says whether a Claude Code agent's whole test suite
+	// (`go test ./...`, a bare `npm test`) is refused before it runs, with
+	// the tests of what it changed to run instead, unless its project allows
+	// them (Project.FullTestSuite). Experimental, off unless turned on.
+	BlockFullSuite bool `json:"blockFullSuite"`
+	// CockpitMode says whether the desktop app's top bar offers cockpit
+	// mode: every project's lead in one feed beside a live wall of every
+	// agent, and one project's agent on a big stage. Experimental, off unless
+	// turned on.
+	CockpitMode bool `json:"cockpitMode"`
+	// AdversarialReview says whether an agent's finish with commits on its
+	// branch gets an adversarial review (AdversarialReview). Experimental,
+	// off unless turned on.
+	AdversarialReview bool `json:"adversarialReview"`
+	// AdversarialReviewRoute is where a failing verdict goes: one of
+	// AdversarialRoute*, AdversarialRouteLead unless set.
+	AdversarialReviewRoute string `json:"adversarialReviewRoute"`
+	// AdversarialReviewModel is the model the reviewer runs on; "" is the
+	// model finish reviews use for the agent's AI tool, or the tool's own
+	// choice when there is none.
+	AdversarialReviewModel string `json:"adversarialReviewModel"`
 	// VMGPU is the GPU AgentBox's VM has to give agents.
 	VMGPU VMGPU `json:"vmGPU"`
 	// ErrorReports says whether the app sends a report of each uncaught error
@@ -499,6 +782,10 @@ type Settings struct {
 	// its base, its checks fail or a reviewer asks for changes. On unless it
 	// was turned off; a project can override it (Project.PRWatch).
 	PRWatch bool `json:"prWatch"`
+	// MergeWhenGreen offers "Resolved — merge when CI is green" in the
+	// review: the daemon merges a pull request the user resolved once its
+	// checks pass. Off unless turned on.
+	MergeWhenGreen bool `json:"mergeWhenGreen"`
 	// MediaRetention is how long a removed agent's media is kept before the
 	// daemon purges it: one of the MediaRetention values.
 	MediaRetention string `json:"mediaRetention"`
@@ -520,6 +807,21 @@ type Settings struct {
 	// and DiskFloorPercent of the disk (DiskGuard).
 	DiskFloorMin     int64   `json:"diskFloorMin"`
 	DiskFloorPercent float64 `json:"diskFloorPercent"`
+	// AgentMemoryShare is the share of the VM's memory, in percent, one
+	// agent's machine may have: a process that takes it past that is killed
+	// inside its machine, and the agent told, so one runaway build can't take
+	// the VM's daemon, Incus and other agents down with it. It follows the
+	// VM's memory cap. DefaultAgentMemoryShare (50) until the user chose,
+	// from MinAgentMemoryShare to MaxAgentMemoryShare.
+	AgentMemoryShare        int `json:"agentMemoryShare"`
+	DefaultAgentMemoryShare int `json:"defaultAgentMemoryShare"`
+	MinAgentMemoryShare     int `json:"minAgentMemoryShare"`
+	MaxAgentMemoryShare     int `json:"maxAgentMemoryShare"`
+	// AgentMemoryLimit is what AgentMemoryShare comes to now, in bytes, and
+	// VMMemory what it is a share of: the most the VM may grow to. 0 when
+	// the VM's size isn't known.
+	AgentMemoryLimit int64 `json:"agentMemoryLimit"`
+	VMMemory         int64 `json:"vmMemory"`
 	// AutoStopIdle and IdleTimeSeconds are "auto-stop idle agents": while on,
 	// the daemon stops a running or paused agent once it has gone
 	// IdleTimeSeconds with no chat turn in progress, no running job, no
@@ -527,6 +829,13 @@ type Settings struct {
 	// recording. Off unless it was turned on. Stopping keeps the worktree and
 	// branch, like stopping by hand.
 	AutoStopIdle bool `json:"autoStopIdle"`
+	// RemoveStopped and RemoveStoppedDays are "remove stopped agents'
+	// machines": while on, the daemon removes the machine and worktree of an
+	// agent stopped for RemoveStoppedDays when nothing would be lost
+	// (StoppedMachines says which). The agent stays as a past agent with its
+	// branch, pull request and chat. Off unless it was turned on.
+	RemoveStopped     bool `json:"removeStopped"`
+	RemoveStoppedDays int  `json:"removeStoppedDays"`
 	// DockerPruneOnStop says whether stopping an agent — by hand, retired,
 	// idle or every agent at once — first frees its Docker space: its build
 	// cache and every image no container uses, never its volumes. On unless
@@ -535,6 +844,16 @@ type Settings struct {
 	// IdleTimeSeconds is how long an agent may go idle before AutoStopIdle
 	// stops it; DefaultIdleTimeSeconds when nobody chose.
 	IdleTimeSeconds int `json:"idleTimeSeconds"`
+	// IdleReclaim is "reclaim idle agents' memory": while on, an agent whose
+	// chat has been idle IdleFreezeSeconds has what it left running (dev
+	// servers, the desktop's browser, watchers, Docker) frozen and the file
+	// cache it no longer reads given back, woken as soon as something
+	// touches it, and one that finished and stayed idle IdleStopSeconds has
+	// its machine stopped, started again by the next message. On unless it
+	// was turned off.
+	IdleReclaim       bool `json:"idleReclaim"`
+	IdleFreezeSeconds int  `json:"idleFreezeSeconds"`
+	IdleStopSeconds   int  `json:"idleStopSeconds"`
 	// LeadRecheck is "lead rechecks agents": while on, every
 	// LeadRecheckMinutes the daemon wakes each project's chat with a short
 	// status of its running agents — only when an agent has been idle a
@@ -542,6 +861,12 @@ type Settings struct {
 	// agents.
 	LeadRecheck        bool `json:"leadRecheck"`
 	LeadRecheckMinutes int  `json:"leadRecheckMinutes"`
+	// LeadSleep is "stop idle chats": while on, a chat (a project's or an
+	// agent's) that sat idle LeadSleepMinutes has its AI tool stopped to give its memory back,
+	// and its next message, notice or schedule resumes the same session.
+	// Claude Code only. On unless it was turned off.
+	LeadSleep        bool `json:"leadSleep"`
+	LeadSleepMinutes int  `json:"leadSleepMinutes"`
 	// ImageCache is "shared image cache": while on, every agent's Docker
 	// pulls Docker Hub's images through one cache in AgentBox's VM, so an
 	// image is downloaded and stored once. On unless it was turned off.
@@ -566,6 +891,12 @@ type Settings struct {
 	DefaultPackageCacheMaxBytes int64 `json:"defaultPackageCacheMaxBytes"`
 	// PackageCacheBytes is how much they held when last measured.
 	PackageCacheBytes int64 `json:"packageCacheBytes"`
+	// LocalNodeModules is "Keep agents' node_modules in the VM": while on, a
+	// new agent's node_modules are on a disk of AgentBox's VM rather than in
+	// its worktree, where the worktree is in a folder the VM shares, and
+	// start filled when its lockfile was installed by an agent before. The
+	// computer AgentBox runs on sees them empty. On unless it was turned off.
+	LocalNodeModules bool `json:"localNodeModules"`
 
 	// ClaudeCodeUpdate is "Keep Claude Code up to date": the daemon moving
 	// Claude Code and its ACP adapter past the versions this AgentBox pins,
@@ -610,13 +941,34 @@ type UpdateSettingsRequest struct {
 	// DefaultLeadModel is "" to go back to Claude Code's own default.
 	DefaultLeadModel         *string `json:"defaultLeadModel,omitempty"`
 	DefaultLeadContextWindow *string `json:"defaultLeadContextWindow,omitempty"`
+	// CloneFolder is a full path, or "" to go back to ~/src.
+	CloneFolder *string `json:"cloneFolder,omitempty"`
 	// DefaultClaudeEffort is "" to go back to AgentBox's own default.
 	DefaultClaudeEffort *string `json:"defaultClaudeEffort,omitempty"`
+	// DefaultLeadEffort and DefaultLeadMode are "" to go back to Claude
+	// Code's own default. Each is refused when the remembered menu doesn't
+	// have it.
+	DefaultLeadEffort *string `json:"defaultLeadEffort,omitempty"`
+	DefaultLeadMode   *string `json:"defaultLeadMode,omitempty"`
 	// DefaultCursorModel and DefaultCursorEffort are what new Cursor agents
 	// start on, in Cursor's own names; "" goes back to Cursor's Auto and the
 	// model's own default level.
 	DefaultCursorModel  *string `json:"defaultCursorModel,omitempty"`
 	DefaultCursorEffort *string `json:"defaultCursorEffort,omitempty"`
+	// DefaultGeminiModel is what new Gemini CLI agents start on, in Gemini
+	// CLI's own ids; "" goes back to its Auto.
+	DefaultGeminiModel *string `json:"defaultGeminiModel,omitempty"`
+	// DefaultCopilotModel is the same for GitHub Copilot CLI; "" goes back to
+	// Copilot's own default.
+	DefaultCopilotModel *string `json:"defaultCopilotModel,omitempty"`
+	// LastAgentPick remembers what the New agent dialog just created an agent
+	// with (Settings.LastAgentPick).
+	LastAgentPick *AgentPick `json:"lastAgentPick,omitempty"`
+	// FirstRunDone, true, ends the first run for good (Settings.FirstRun).
+	FirstRunDone *bool `json:"firstRunDone,omitempty"`
+	// OpenCodeVersion switches the installation between OpenCode 1 ("1", the
+	// default) and OpenCode 2 ("2"), when the base image carries both.
+	OpenCodeVersion *string `json:"openCodeVersion,omitempty"`
 	// ResumeAfterLimit turns the automatic resume after a Claude usage limit
 	// on or off, for every agent.
 	ResumeAfterLimit *bool `json:"resumeAfterLimit,omitempty"`
@@ -625,9 +977,20 @@ type UpdateSettingsRequest struct {
 	// CompactIdleChats turns "Compact idle chats when their cache expires" on
 	// or off.
 	CompactIdleChats *bool `json:"compactIdleChats,omitempty"`
+	// FewerWorkersForMemory turns "Fewer build workers when memory is short"
+	// on or off.
+	FewerWorkersForMemory *bool `json:"fewerWorkersForMemory,omitempty"`
 	// CreditAITool turns "Credit the AI tool in commits and pull requests"
 	// on or off.
 	CreditAITool *bool `json:"creditAITool,omitempty"`
+	// BuiltWithBadge turns the "Built with AgentBox" footer on agents' pull
+	// requests on or off. Either way it counts as answering the offer.
+	BuiltWithBadge *bool `json:"builtWithBadge,omitempty"`
+	// DismissBuiltWithBadgeOffer closes the offer without turning the
+	// footer on.
+	DismissBuiltWithBadgeOffer *bool `json:"dismissBuiltWithBadgeOffer,omitempty"`
+	// SeeFeature adds a feature's id to SeenFeatures, clearing its dot.
+	SeeFeature *string `json:"seeFeature,omitempty"`
 	// ClaudeCompactWindow is 0 for the model's whole window, or between
 	// 100000 and 1000000 tokens.
 	ClaudeCompactWindow *int64 `json:"claudeCompactWindow,omitempty"`
@@ -641,10 +1004,24 @@ type UpdateSettingsRequest struct {
 	UsageStats *bool `json:"usageStats,omitempty"`
 	// AgentGPU turns "GPU for agents" on or off.
 	AgentGPU *bool `json:"agentGPU,omitempty"`
+	// BlockFullSuite turns refusing agents' whole test suites on or off.
+	BlockFullSuite *bool `json:"blockFullSuite,omitempty"`
+	// CockpitMode turns offering cockpit mode on or off.
+	CockpitMode *bool `json:"cockpitMode,omitempty"`
+	// AdversarialReview turns the adversarial review on or off.
+	AdversarialReview *bool `json:"adversarialReview,omitempty"`
+	// AdversarialReviewRoute sets where a failing verdict goes
+	// (AdversarialRoute*).
+	AdversarialReviewRoute *string `json:"adversarialReviewRoute,omitempty"`
+	// AdversarialReviewModel sets the reviewer's model; "" goes back to the
+	// default.
+	AdversarialReviewModel *string `json:"adversarialReviewModel,omitempty"`
 	// ErrorReports turns automatic error reports on or off.
 	ErrorReports *bool `json:"errorReports,omitempty"`
 	// PRWatch turns the pull request watch on or off.
 	PRWatch *bool `json:"prWatch,omitempty"`
+	// MergeWhenGreen turns "Resolved — merge when CI is green" on or off.
+	MergeWhenGreen *bool `json:"mergeWhenGreen,omitempty"`
 	// MediaRetention is one of the MediaRetention values.
 	MediaRetention *string `json:"mediaRetention,omitempty"`
 	// Language sets Settings.Language: a language tag, "" going back to
@@ -655,21 +1032,38 @@ type UpdateSettingsRequest struct {
 	Timezone *string `json:"timezone,omitempty"`
 	// AutoStopIdle turns "auto-stop idle agents" on or off.
 	AutoStopIdle *bool `json:"autoStopIdle,omitempty"`
+	// RemoveStopped turns "remove stopped agents' machines" on or off, and
+	// RemoveStoppedDays is after how many days, from 1 to 365.
+	RemoveStopped     *bool `json:"removeStopped,omitempty"`
+	RemoveStoppedDays *int  `json:"removeStoppedDays,omitempty"`
 	// DockerPruneOnStop turns freeing an agent's Docker space on stop on or
 	// off.
 	DockerPruneOnStop *bool `json:"dockerPruneOnStop,omitempty"`
 	// IdleTimeSeconds is how long AutoStopIdle waits before stopping an idle
 	// agent, at least 60.
 	IdleTimeSeconds *int `json:"idleTimeSeconds,omitempty"`
+	// IdleReclaim turns "reclaim idle agents' memory" on or off;
+	// IdleFreezeSeconds and IdleStopSeconds set its waits, from 60 seconds
+	// to a day.
+	IdleReclaim       *bool `json:"idleReclaim,omitempty"`
+	IdleFreezeSeconds *int  `json:"idleFreezeSeconds,omitempty"`
+	IdleStopSeconds   *int  `json:"idleStopSeconds,omitempty"`
 	// LeadRecheck turns "lead rechecks agents" on or off, and
 	// LeadRecheckMinutes is how often, from 5 to 1440.
 	LeadRecheck        *bool `json:"leadRecheck,omitempty"`
 	LeadRecheckMinutes *int  `json:"leadRecheckMinutes,omitempty"`
+	// LeadSleep turns "stop idle chats" on or off, and LeadSleepMinutes is
+	// after how long, from 5 to 1440.
+	LeadSleep        *bool `json:"leadSleep,omitempty"`
+	LeadSleepMinutes *int  `json:"leadSleepMinutes,omitempty"`
 	// DiskFloorMin sets Settings.DiskFloorMin, in bytes, 0 going back to the
 	// default; DiskFloorPercent sets Settings.DiskFloorPercent, a negative
 	// one going back to the default.
 	DiskFloorMin     *int64   `json:"diskFloorMin,omitempty"`
 	DiskFloorPercent *float64 `json:"diskFloorPercent,omitempty"`
+	// AgentMemoryShare sets Settings.AgentMemoryShare, in percent, 0 going
+	// back to the default. Running agents take it at once.
+	AgentMemoryShare *int `json:"agentMemoryShare,omitempty"`
 	// ImageCache turns the shared image cache on or off, for running agents
 	// at once and for the others as they start.
 	ImageCache *bool `json:"imageCache,omitempty"`
@@ -686,6 +1080,9 @@ type UpdateSettingsRequest struct {
 	PackageCacheMaxBytes *int64 `json:"packageCacheMaxBytes,omitempty"`
 	// ClearPackageCache empties them.
 	ClearPackageCache bool `json:"clearPackageCache,omitempty"`
+	// LocalNodeModules turns "Keep agents' node_modules in the VM" on or off,
+	// for agents made from now on.
+	LocalNodeModules *bool `json:"localNodeModules,omitempty"`
 	// ClaudeCodeAutoUpdate turns "Keep Claude Code up to date" on, which
 	// checks at once, or off, which puts agents back on the pinned versions.
 	ClaudeCodeAutoUpdate *bool `json:"claudeCodeAutoUpdate,omitempty"`
@@ -719,14 +1116,19 @@ type Agent struct {
 	BaseCommit string `json:"baseCommit"`
 	Worktree   string `json:"worktree"`
 	Source     string `json:"source"`
+	// Placement is where the agent's machine runs: absent for this machine, or
+	// "pool:<name>".
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount is the Claude Code account whose token the agent holds.
 	ClaudeAccount string `json:"claudeAccount"`
-	// CodexAccount, OpenCodeAccounts (provider → account) and CursorAccount
+	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
 	// are the accounts whose login it was given for its tool, when it runs
 	// that tool.
 	CodexAccount     string            `json:"codexAccount,omitempty"`
 	OpenCodeAccounts map[string]string `json:"openCodeAccounts,omitempty"`
 	CursorAccount    string            `json:"cursorAccount,omitempty"`
+	GeminiAccount    string            `json:"geminiAccount,omitempty"`
+	CopilotAccount   string            `json:"copilotAccount,omitempty"`
 	// GitHubAccount is the GitHub account whose token the agent holds; empty
 	// means it has none.
 	GitHubAccount string `json:"githubAccount"`
@@ -734,6 +1136,11 @@ type Agent struct {
 	// or cli, its own command line in the terminal.
 	Interface string `json:"interface"`
 	Chat      string `json:"chat,omitempty"` // the chat session's state, while this daemon has one
+	// LeadSession is the session of its project's chat that made it, and
+	// that its notices go to (LeadSession.ID): absent for nobody's, as an
+	// agent the user made is, whose notices go to the session most recently
+	// active.
+	LeadSession string `json:"leadSession,omitempty"`
 	// StalledSince is set while its chat's running turn has stalled
 	// (ChatSession.StalledSince): its chat still says running, but nothing
 	// has come of it since then.
@@ -761,12 +1168,44 @@ type Agent struct {
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
 	State            string `json:"state"` // running, stopped, paused, initializing, incomplete or missing; queued only for one an earlier release left queued, as the daemon starts it
-	// Memory is what the daemon holds of the agent's heavy commands for
-	// memory: paused or waiting to start (package pressure). Absent when it
-	// holds nothing.
-	Memory    *MemoryHold `json:"memory,omitempty"`
-	IP        string      `json:"ip"`
-	CreatedAt time.Time   `json:"createdAt"`
+	// WaitingForImage is set while an initializing agent waits for the base
+	// image, which is being downloaded or built (ImageStatus says how far):
+	// its worktree and branch are there, and its machine is made as soon as
+	// the image is ready.
+	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is set while a pool agent's machine waits for a runner in its
+	// pool's queue, being made or started again; absent once a runner took
+	// it, and for an agent on this machine.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// PoolRunner is the runner pod a pool agent's machine runs in, once a
+	// runner took its placement; absent before, and for an agent on this
+	// machine.
+	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// CreateJob is the job making the agent, while one is: cancelling it
+	// (POST /v1/jobs/{id}/cancel) stops making it, and removes it.
+	CreateJob string `json:"createJob,omitempty"`
+	// Memory is what the daemon holds of the agent: its machine waiting to
+	// boot. Absent when it holds nothing.
+	Memory *MemoryHold `json:"memory,omitempty"`
+	// Reclaimed says idle reclaim has its memory (Settings.IdleReclaim):
+	// "frozen" when what it left running is frozen by idle reclaim,
+	// "stopped" when its machine was stopped after it finished. Absent
+	// otherwise.
+	Reclaimed string `json:"reclaimed,omitempty"`
+	// Hold says the agent is On hold, its machine stopped or not yet booted:
+	// HoldMemory while its boot waits its turn, a few seconds, or for the
+	// user's computer to be over its hard floor (Memory says which), and
+	// boots by itself; HoldIdle after it sat
+	// idle, until a message, opening it or its lead starts it again;
+	// HoldRestart after AgentBox stopped unexpectedly, or restarted too many
+	// times in a row while it worked, until the user resumes it
+	// (RestartHold). Absent otherwise. Being on hold never removes an agent.
+	Hold string `json:"hold,omitempty"`
+	// Goal is what it works towards (AgentGoal): absent for an agent with
+	// none.
+	Goal      *AgentGoal `json:"goal,omitempty"`
+	IP        string     `json:"ip"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
 // ArchivedAgent is a past agent: one whose machine was removed, by the user or
@@ -833,7 +1272,13 @@ type WorktreeFiles struct {
 type CreateAgentRequest struct {
 	// Task, when set, is sent to the agent as its first message once it is
 	// ready. A project's chat uses it to hand work over in one step.
-	Task    string `json:"task,omitempty"`
+	Task string `json:"task,omitempty"`
+	// Issue, when set, is the number of one of the project's GitHub issues
+	// the agent is made for: its task is the issue (title, body and comments)
+	// followed by Task, when there is one, its pull request is to say
+	// "Closes #N", and the issue shows the agent in the Issues view. Title
+	// and Branch are made from the issue when left empty.
+	Issue   int    `json:"issue,omitempty"`
 	Project string `json:"project"`
 	Name    string `json:"name,omitempty"`
 	Title   string `json:"title,omitempty"`
@@ -871,13 +1316,18 @@ type CreateAgentRequest struct {
 	// StartAt, when set, is the commit or ref the agent's branch starts at
 	// instead of From's tip; From stays the branch it is based on.
 	StartAt string `json:"startAt,omitempty"`
+	// Placement is where the machine runs: "local", "pool:<name>", or empty
+	// for the project's.
+	Placement string `json:"placement,omitempty"`
 	// ClaudeAccount overrides the project's Claude Code account for this agent.
 	ClaudeAccount string `json:"claudeAccount,omitempty"`
-	// CodexAccount, OpenCodeAccounts (provider → account) and CursorAccount
+	// CodexAccount, OpenCodeAccounts (provider → account), CursorAccount and GeminiAccount
 	// override the project's for an agent on that tool.
 	CodexAccount     string            `json:"codexAccount,omitempty"`
 	OpenCodeAccounts map[string]string `json:"openCodeAccounts,omitempty"`
 	CursorAccount    string            `json:"cursorAccount,omitempty"`
+	GeminiAccount    string            `json:"geminiAccount,omitempty"`
+	CopilotAccount   string            `json:"copilotAccount,omitempty"`
 	// GitHubAccount overrides the project's GitHub account for this agent.
 	GitHubAccount string `json:"githubAccount,omitempty"`
 	NoEnv         bool   `json:"noEnv,omitempty"`
@@ -895,6 +1345,9 @@ type CreateAgentRequest struct {
 	// agent and this is ignored. Empty defers to the project, which for
 	// "lead" means the same as "chat".
 	FinishNotice string `json:"finishNotice,omitempty"`
+	// Goal is what the agent works towards, with checks the daemon verifies
+	// after each of its turns (AgentGoal).
+	Goal *GoalSpec `json:"goal,omitempty"`
 	// Queue and Size are accepted for the callers that still send them,
 	// and do nothing: every agent starts at once, and the VM's memory
 	// pressure, not a size, decides when its heavy commands run.
@@ -904,44 +1357,137 @@ type CreateAgentRequest struct {
 	// given, by name; absent gives it every one, and an empty list none. An
 	// agent's own connectors, added to it later, aren't limited by it.
 	Connectors *[]string `json:"connectors,omitempty"`
+	// ToolNotice is the daemon's own, never sent: why an agent that named no
+	// AI tool runs Claude Code rather than its lead's (Job.Notice).
+	ToolNotice string `json:"-"`
+	// OriginID, OriginName and OriginProject are, for an agent another
+	// machine's lead asked for through the hub, that machine's environment
+	// and the project there, whose lead its notices go to. Only the daemon
+	// sets them, from what the hub says (internal/daemon/peers.go).
+	OriginID      string `json:"-"`
+	OriginName    string `json:"-"`
+	OriginProject string `json:"-"`
+	// OriginSession is the session of that project's chat whose lead asked
+	// for it, which its notices go to there.
+	OriginSession string `json:"-"`
+	// LeadSession is the session of the project's chat that asked for it,
+	// whose notices it goes to: set by the daemon from the lead socket the
+	// request came in on, never sent. "" is Main.
+	LeadSession string `json:"-"`
+	// SharedBy is the paired AgentBox the agent counts against
+	// (internal/daemon/sharepeers.go), set by the daemon.
+	SharedBy string `json:"-"`
+	// ShareHold is the slot of SharedBy's held for the agent from when its
+	// create was accepted until its job ends (holdShareSlot), set by the
+	// daemon.
+	ShareHold string `json:"-"`
 }
 
-// MemoryHold is what the daemon holds of an agent's heavy commands (test
-// runs, builds) for memory.
+// MemoryHold is what the daemon holds of an agent: its machine's boot, in
+// turn or for the user's computer. Nothing else waits or is paused for
+// memory.
+//
+// Only Machine ("waiting"), Since and Why (HoldWhyTurn or HoldWhyHost) are
+// set now. The rest is a daemon before this one's, which the apps still
+// read from one: Waiting, heavy commands waiting for memory (until 19 Nov
+// 2026), and the experimental "Pause whole agents for memory" (gone, 24 Nov
+// 2026): Paused heavy commands, Machine "paused", Ahead, a pressure.Reason
+// for Why with its Stalled and Rate, Available, Total and SwapFull.
 type MemoryHold struct {
-	// Paused is how many of them are paused (frozen) while the VM's memory
-	// is under pressure, and Waiting how many wait to start until it eases.
 	Paused  int `json:"paused,omitempty"`
 	Waiting int `json:"waiting,omitempty"`
-	// Since is when the oldest of them was paused or began to wait.
+	// Machine is "waiting" while the agent's machine waits to boot, "" for
+	// nothing.
+	Machine string `json:"machine,omitempty"`
+	Ahead   int    `json:"ahead,omitempty"`
+	// Since is when it began to wait.
 	Since time.Time `json:"since"`
-	// Why is what holds them now (pressure.Reason): "stalling" (tasks stall
-	// on memory, Stalled percent of the last 10 seconds), "falling" (what is
-	// available falls Rate bytes a second toward running out), "churning"
-	// (memory pushed out to swap comes back Rate bytes a second), "low"
-	// (little available with swap full), "easing" (it eased: paused
-	// commands resume first, one at a time), or "" (their turn comes next).
+	// Why is what it waits for: HoldWhyTurn or HoldWhyHost.
 	Why     string  `json:"why,omitempty"`
 	Stalled float64 `json:"stalled,omitempty"`
 	Rate    int64   `json:"rate,omitempty"`
 	// Available and Total are the VM's memory, MemAvailable and MemTotal.
 	Available int64 `json:"available,omitempty"`
 	Total     int64 `json:"total,omitempty"`
+	SwapFull  bool  `json:"swapFull,omitempty"`
 }
 
-// PressureStatus is the VM's memory pressure and the heavy commands the
-// daemon decides about from it: GET /v1/pressure.
+// PressureStatus is the VM's memory pressure and the heavy commands going:
+// GET /v1/pressure.
 type PressureStatus struct {
 	// Some and Full are the VM's memory PSI, avg10: the share of the last 10
 	// seconds, in percent, some task (Some) or every task (Full) stalled
 	// waiting for memory.
 	Some float64 `json:"some"`
 	Full float64 `json:"full"`
-	// Why is what holds runs back now, as in MemoryHold.Why.
+	// Why is how short the VM's memory is now, a pressure.Reason; nothing
+	// waits for it.
 	Why string `json:"why,omitempty"`
-	// Runs are the heavy commands running, oldest first, then those
-	// waiting, in the order they start.
+	// Runs are the heavy commands going, oldest first.
 	Runs []HeavyRun `json:"runs"`
+	// Host is the last report of the user's computer's own load
+	// (internal/hostload), when one came within HostLoadTTL.
+	Host *HostLoad `json:"host,omitempty"`
+	// Agents is every agent's machine together under their shared limit,
+	// in AgentBox's VM; nil outside it.
+	Agents *AgentsMemory `json:"agents,omitempty"`
+}
+
+// AgentsMemory is every agent's machine together under the shared limit
+// they are placed in (agentbox.agents): what they use, the memory.high they
+// are throttled at and the memory.max past which the kernel kills in them
+// (0 for none), and the share of the last 10 seconds, in percent, some task
+// of theirs stalled on memory. The VM's cap less a small reserve, it is what
+// they may have of the VM; nothing waits for it, they slow and then are
+// killed at it.
+type AgentsMemory struct {
+	Used    int64   `json:"used"`
+	High    int64   `json:"high,omitempty"`
+	Max     int64   `json:"max,omitempty"`
+	Stalled float64 `json:"stalled,omitempty"`
+}
+
+// HostLoadTTL is how long the daemon goes by a HostLoad: a front end reports
+// every couple of seconds, and one that stops (the app closed, on a Mac or
+// Windows) holds nothing back.
+const HostLoadTTL = 15 * time.Second
+
+// HostLoad is how loaded the computer AgentBox's VM runs on is, as its front
+// end reads it, PUT /v1/host/load. Nothing waits or runs fewer jobs for it
+// (24 Nov 2026, the user's decision): what the daemon acts on is HoldBoots,
+// Reclaim and VMCeiling.
+type HostLoad struct {
+	OS string `json:"os"` // "linux", "darwin" or "windows"
+	// Memory, CPU and IO are the host's PSI some avg10, in percent (Linux);
+	// -1 where there's none.
+	Memory float64 `json:"memory"`
+	CPU    float64 `json:"cpu"`
+	IO     float64 `json:"io"`
+	// CPUShare is the share of all cores busy, in percent (Windows); -1
+	// elsewhere.
+	CPUShare float64 `json:"cpuShare"`
+	// Level is a Mac's memory pressure level: normal, warn or critical.
+	Level       string `json:"level,omitempty"`
+	MemoryTotal int64  `json:"memoryTotal,omitempty"`
+	Available   int64  `json:"available,omitempty"`
+	// Why is what is over its threshold now: "memory", "cpu" or "io"; ""
+	// for nothing. Shown, never acted on.
+	Why string `json:"why,omitempty"`
+	// Reclaim asks the daemon to drop the VM's caches so their memory goes
+	// back to the host: set by front ends that don't size the VM's memory
+	// themselves (Lima, WSL), while the host is short of memory.
+	Reclaim bool `json:"reclaim,omitempty"`
+	// VMCeiling is the most the VM may grow to now, which the agents'
+	// shared limit follows rather than the cap: what it holds of the
+	// host's memory and what the host has available beyond its reserve, no
+	// more than the cap. 0 when the front end doesn't size the VM itself.
+	VMCeiling int64 `json:"vmCeiling,omitempty"`
+	// HoldBoots says the host is below its hard floor now (the larger of
+	// 2 GiB and 6% of its memory, Cloud Hypervisor's supervisor): no agent's
+	// machine boots until it is over it again, the supervisor stopping
+	// agents meanwhile.
+	HoldBoots bool      `json:"holdBoots,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // HeavyRun is one heavy command of an agent's.
@@ -949,12 +1495,16 @@ type HeavyRun struct {
 	Agent   string `json:"agent"` // its ref
 	Key     string `json:"key"`
 	Command string `json:"command,omitempty"`
-	// State is "running", "paused" or "waiting".
+	// State is "running". A daemon before this one's also said "waiting"
+	// (until 19 Nov 2026) and "paused" (by "Pause whole agents for
+	// memory", gone 24 Nov 2026).
 	State string    `json:"state"`
 	Since time.Time `json:"since"`
-	// Placed says its processes are in a cgroup of their own, which is what
-	// pausing it freezes; one that isn't is never paused.
+	// Placed says its processes are in a cgroup of their own.
 	Placed bool `json:"placed,omitempty"`
+	// Workers is how many workers it started with, and why; nil when its
+	// start wasn't seen by this daemon.
+	Workers *HeavyWorkers `json:"workers,omitempty"`
 }
 
 type ForkRequest struct {
@@ -1005,6 +1555,29 @@ type UpdateAgentRequest struct {
 	GitHubAccount *string `json:"githubAccount,omitempty"`
 	// Interface switches between the chat and the AI tool's command line.
 	Interface *string `json:"interface,omitempty"`
+}
+
+// AgentAccountRequest moves a running agent to another account of its AI
+// tool (the lead's switch_agent_account): Account for Claude Code, Codex,
+// Cursor or Gemini CLI, "" for the project's; OpenCodeAccounts, provider → account, laid
+// over the ones an OpenCode agent has.
+type AgentAccountRequest struct {
+	Account          string            `json:"account,omitempty"`
+	OpenCodeAccounts map[string]string `json:"openCodeAccounts,omitempty"`
+}
+
+// AgentAccountSwitch is what moving an agent to another account did.
+type AgentAccountSwitch struct {
+	Agent string `json:"agent"`
+	Tool  string `json:"tool"` // how to say it: "Claude Code"
+	// Account is the one it runs on now, OpenCode's as "provider: account, …".
+	Account string `json:"account"`
+	// Note is what its chat said about the move, "" when no chat was running
+	// (the next one starts on the new account).
+	Note string `json:"note,omitempty"`
+	// Resumes says its chat's session carries on on the new account; false
+	// when the tool's adapter can't resume a session.
+	Resumes bool `json:"resumes"`
 }
 
 type Snapshot struct {
@@ -1142,13 +1715,19 @@ type StopAgentFailure struct {
 
 type Job struct {
 	ID         string          `json:"id"`
-	Kind       string          `json:"kind"`   // create, fork, restore, base-save, image-build
+	Kind       string          `json:"kind"`   // create, fork, restore, base-save, image-build, clone
 	Target     string          `json:"target"` // project or agent ref
 	Status     string          `json:"status"`
 	Error      string          `json:"error,omitempty"`
 	Result     json.RawMessage `json:"result,omitempty"`
 	CreatedAt  time.Time       `json:"createdAt"`
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`
+	// AI and Notice are on the reply that starts a create job only: the AI
+	// tool the agent runs, which a request naming none leaves to the
+	// project's lead, and why it runs Claude Code instead when the lead's
+	// tool can't run agents here.
+	AI     string `json:"ai,omitempty"`
+	Notice string `json:"notice,omitempty"`
 }
 
 const (
@@ -1177,6 +1756,17 @@ type HostUsage struct {
 	Pressure *HostPressure `json:"pressure,omitempty"`
 }
 
+// HostMemory is GET /v1/usage/host: the daemon's machine as its kernel sees
+// it, /proc/meminfo's MemTotal and MemAvailable in bytes and its CPUs. It asks
+// Incus nothing, so it answers at once however busy the machine is: the app's
+// top bar reads it on Windows rather than have wsl.exe run a command in the
+// distro, which can take WSL 30 seconds and fail under load.
+type HostMemory struct {
+	Total     int64 `json:"total"`
+	Available int64 `json:"available"`
+	CPUs      int   `json:"cpus"`
+}
+
 // HostPressure is the kernel's pressure stall information (PSI) for the
 // host, each the share of the last ten seconds in percent ("avg10"): "some"
 // while at least one task was stalled waiting on disk or memory, "full"
@@ -1201,6 +1791,51 @@ type AgentUsage struct {
 	// disks over the sample, in bytes a second, from its cgroup's io.stat.
 	DiskRead  int64 `json:"diskRead"`
 	DiskWrite int64 `json:"diskWrite"`
+	// Pod is set for an agent whose machine is a pool's runner pod: its
+	// figures are the pod's, against what the pod was given, not this VM's.
+	Pod *PodResources `json:"pod,omitempty"`
+}
+
+// PodResources is a pool agent's runner pod as its runner reports it: what it
+// was given, and what it holds besides the figures every agent has.
+type PodResources struct {
+	// At is when the runner sampled it.
+	At   time.Time `json:"at"`
+	Pod  string    `json:"pod,omitempty"`
+	Node string    `json:"node,omitempty"`
+	// CPURequest is the cores the pod requested, and CPULimit those it may
+	// use: its limit, or the node's allocatable when it has none
+	// (CPULimited false). 0 is unknown.
+	CPURequest float64 `json:"cpuRequest"`
+	CPULimit   float64 `json:"cpuLimit"`
+	CPULimited bool    `json:"cpuLimited"`
+	// MemoryRequest and MemoryLimit are the same in bytes.
+	MemoryRequest int64 `json:"memoryRequest"`
+	MemoryLimit   int64 `json:"memoryLimit"`
+	MemoryLimited bool  `json:"memoryLimited"`
+	// CPU (percent of one core, over the runner's last interval), Memory
+	// (without reclaimable caches) and Processes are the pod's as sampled.
+	CPU       float64 `json:"cpu"`
+	Memory    int64   `json:"memory"`
+	Processes int64   `json:"processes"`
+	// MemoryPeak is the most the pod has held since it started.
+	MemoryPeak int64 `json:"memoryPeak"`
+	// Workspace and Docker are the bytes in its workspace and in Docker's
+	// directory, measured every minute or so.
+	Workspace int64 `json:"workspace"`
+	Docker    int64 `json:"docker"`
+	// Top are its busiest processes.
+	Top []PodProcess `json:"top"`
+}
+
+// PodProcess is one of a pod's busiest processes: CPU in percent of one core,
+// Memory its resident memory.
+type PodProcess struct {
+	PID     int     `json:"pid"`
+	Name    string  `json:"name"`
+	Command string  `json:"command"`
+	CPU     float64 `json:"cpu"`
+	Memory  int64   `json:"memory"`
 }
 
 type Usage struct {
@@ -1213,12 +1848,17 @@ type Usage struct {
 type DiskUsageItem struct {
 	Label string `json:"label"`
 	Bytes int64  `json:"bytes"`
+	// Kind is what the item is, for an app that names it in its own
+	// language (DiskItemBaseImage and so on); "" for an agent or a project,
+	// whose Label is its name. Name is the project or tool it belongs to.
+	Kind string `json:"kind,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // DiskUsageCategory groups items of one kind, largest first, with its own
 // total.
 type DiskUsageCategory struct {
-	Kind  string          `json:"kind"` // DiskMachines, DiskBases, DiskWorktrees, DiskMedia or DiskState
+	Kind  string          `json:"kind"` // DiskMachines, DiskBases, DiskWorktrees, DiskMedia, DiskCaches or DiskState
 	Label string          `json:"label"`
 	Bytes int64           `json:"bytes"`
 	Items []DiskUsageItem `json:"items,omitempty"`
@@ -1233,7 +1873,30 @@ const (
 	DiskWorktrees = "worktrees"
 	DiskMedia     = "media"
 	DiskState     = "state"
+	// DiskCaches is what agents share to save downloading and writing again:
+	// the package managers' caches and the Docker image cache.
+	DiskCaches = "caches"
 )
+
+// Kinds of DiskUsageItem.
+const (
+	DiskItemBaseImage    = "base-image"
+	DiskItemProjectBase  = "project-base"  // Name is the project
+	DiskItemPreviousBase = "previous-base" // Name is the project
+	DiskItemPackageCache = "package-cache" // Name is the tool's directory, "other" for the rest
+	DiskItemDockerImages = "docker-images"
+	DiskItemStateDB      = "state-db"
+	DiskItemDaemonLog    = "daemon-log"
+)
+
+// DiskTrim is the VM's last trim, which gives the host's disk back the space
+// the VM freed: when, how many bytes the VM's file systems reported trimmed,
+// and what failed. POST /v1/usage/disk/trim trims now and answers with it.
+type DiskTrim struct {
+	At    time.Time `json:"at"`
+	Bytes int64     `json:"bytes"`
+	Error string    `json:"error,omitempty"`
+}
 
 // DiskUsage is what AgentBox uses on disk, broken down by kind, largest
 // first, with a total. The "Storage pool" indicator in the top bar opens it,
@@ -1243,6 +1906,8 @@ const (
 type DiskUsage struct {
 	Total      int64               `json:"total"`
 	Categories []DiskUsageCategory `json:"categories"`
+	// Trim is the VM's last trim; nil outside a VM, and before the first.
+	Trim *DiskTrim `json:"trim,omitempty"`
 }
 
 // AgentDisk is what one agent takes up on disk, for its info card: its
@@ -1257,6 +1922,46 @@ type AgentDisk struct {
 	MeasuredAt time.Time `json:"measuredAt"`
 }
 
+// StoppedMachine is an agent whose machine is stopped but still on disk,
+// and what "remove stopped agents' machines" would do with it now.
+type StoppedMachine struct {
+	Ref     string `json:"ref"`
+	Project string `json:"project"`
+	Name    string `json:"name"`
+	Title   string `json:"title,omitempty"`
+	Branch  string `json:"branch"`
+	// StoppedSince is when its machine stopped, or, when AgentBox didn't
+	// see that happen, when it was last seen doing anything.
+	StoppedSince time.Time `json:"stoppedSince"`
+	// Machine is the bytes its machine holds on disk; left out when Incus
+	// can't say.
+	Machine *int64 `json:"machine,omitempty"`
+	// Remove says why it would be removed now; Keep, when it wouldn't, why
+	// not. Exactly one is set, unless the safety checks weren't asked for.
+	Remove string `json:"remove,omitempty"`
+	Keep   string `json:"keep,omitempty"`
+}
+
+// StoppedMachines is every agent holding a stopped machine, for one project
+// or all of them, with the setting's days the verdicts were made against.
+type StoppedMachines struct {
+	Days     int              `json:"days"`
+	Machines []StoppedMachine `json:"machines"`
+}
+
+// RemoveStoppedRequest removes the machines of the agents listed, by ref,
+// each only if it is still safe to on a fresh look.
+type RemoveStoppedRequest struct {
+	Agents []string `json:"agents"`
+}
+
+// RemoveStoppedResult is what RemoveStoppedRequest did: the agents removed,
+// and the rest kept, each with why.
+type RemoveStoppedResult struct {
+	Removed []string         `json:"removed"`
+	Kept    []StoppedMachine `json:"kept"`
+}
+
 // MemoryUsageAgent is one agent's share of the host's memory: what its own
 // cgroup holds, running or paused — a paused agent still holds every page it
 // had.
@@ -1266,6 +1971,12 @@ type MemoryUsageAgent struct {
 	State  string `json:"state"`
 	Memory int64  `json:"memory"`
 	Swap   int64  `json:"swap"`
+	// Idle says the daemon knows the agent to be doing nothing: its machine
+	// runs or is paused with no turn of its chat going, no background work
+	// it waits on and no heavy command. False for a busy one, and when the
+	// daemon can't say: what stops an agent for memory (the VM's front end,
+	// with the user's computer out of it) takes an idle one first.
+	Idle bool `json:"idle,omitempty"`
 }
 
 // ZramUsage is what a host's zram swap devices report: SwapBytes is the
@@ -1280,14 +1991,22 @@ type ZramUsage struct {
 // popover shows it: every agent, largest first, and what's left once they're
 // accounted for. Computed when the popover opens, not kept warm on a poll.
 type MemoryUsage struct {
-	HostTotal  int64              `json:"hostTotal"`
-	AgentsUsed int64              `json:"agentsUsed"`
-	OtherUsed  int64              `json:"otherUsed"`
-	SwapTotal  int64              `json:"swapTotal"`
-	SwapUsed   int64              `json:"swapUsed"`
-	AgentsSwap int64              `json:"agentsSwap"`
-	Zram       *ZramUsage         `json:"zram,omitempty"`
-	Agents     []MemoryUsageAgent `json:"agents"`
+	HostTotal  int64 `json:"hostTotal"`
+	AgentsUsed int64 `json:"agentsUsed"`
+	OtherUsed  int64 `json:"otherUsed"`
+	SwapTotal  int64 `json:"swapTotal"`
+	SwapUsed   int64 `json:"swapUsed"`
+	AgentsSwap int64 `json:"agentsSwap"`
+	// Used is the VM's used memory, which AgentsUsed, Leads, AgentBox,
+	// Zram.RealBytes and Kernel add up to. FileCache is on top of it: the
+	// agents' file cache, given back when memory runs short.
+	Used      int64              `json:"used"`
+	FileCache int64              `json:"fileCache"`
+	Leads     int64              `json:"leads"`
+	AgentBox  int64              `json:"agentbox"`
+	Kernel    int64              `json:"kernel"`
+	Zram      *ZramUsage         `json:"zram,omitempty"`
+	Agents    []MemoryUsageAgent `json:"agents"`
 }
 
 // CPUUsageAgent is one agent's share of the host's CPU: its current use.
@@ -1329,15 +2048,27 @@ type AuthStatus struct {
 	// Cursor is true when agents are signed in to Cursor, with an API key or
 	// Cursor's browser sign-in; CursorEmail is whose account it is, when
 	// Cursor said.
-	Cursor         bool            `json:"cursor"`
-	CursorEmail    string          `json:"cursorEmail,omitempty"`
+	Cursor      bool   `json:"cursor"`
+	CursorEmail string `json:"cursorEmail,omitempty"`
+	// Gemini is true when agents have a Gemini CLI login, a Google sign-in or
+	// a Gemini API key; GeminiEmail is whose Google account, for a sign-in.
+	Gemini      bool   `json:"gemini"`
+	GeminiEmail string `json:"geminiEmail,omitempty"`
+	// Copilot is true when agents have a GitHub Copilot CLI login, a GitHub
+	// token with Copilot access; CopilotUser is whose GitHub account, when
+	// known.
+	Copilot        bool            `json:"copilot"`
+	CopilotUser    string          `json:"copilotUser,omitempty"`
 	ClaudeAccounts []ClaudeAccount `json:"claudeAccounts"`
-	// CodexAccounts, OpenCodeAccounts and CursorAccounts are the stored logins
-	// for the other tools; Codex, OpenCode and Cursor say there is a default
-	// one agents can use.
+	// CodexAccounts, OpenCodeAccounts, CursorAccounts, GeminiAccounts and
+	// CopilotAccounts are the stored logins for the other tools; Codex,
+	// OpenCode, Cursor, Gemini and Copilot say there is a default one agents
+	// can use.
 	CodexAccounts    []ToolAccount `json:"codexAccounts"`
 	OpenCodeAccounts []ToolAccount `json:"openCodeAccounts"`
 	CursorAccounts   []ToolAccount `json:"cursorAccounts"`
+	GeminiAccounts   []ToolAccount `json:"geminiAccounts"`
+	CopilotAccounts  []ToolAccount `json:"copilotAccounts"`
 	// GitHub is true when at least one GitHub account is stored.
 	GitHub         bool            `json:"github"`
 	GitHubAccounts []GitHubAccount `json:"githubAccounts"`
@@ -1386,10 +2117,10 @@ type GitHubTokenRequest struct {
 	Account string `json:"account,omitempty"`
 }
 
-// ToolAccount is one stored Codex, OpenCode or Cursor login agents can be
-// given.
+// ToolAccount is one stored Codex, OpenCode, Cursor, Gemini CLI or Copilot login
+// agents can be given.
 type ToolAccount struct {
-	Tool string `json:"tool"` // codex, opencode or cursor
+	Tool string `json:"tool"` // codex, opencode, cursor, gemini or copilot
 	// Provider is the OpenCode provider it signs in to ("anthropic"); empty
 	// for Codex and Cursor.
 	Provider string `json:"provider,omitempty"`
@@ -1398,8 +2129,9 @@ type ToolAccount struct {
 	// neither the agent nor its project names one.
 	Default bool      `json:"default"`
 	SavedAt time.Time `json:"savedAt"`
-	// Kind is how it signs in: apikey, chatgpt (Codex), oauth or wellknown
-	// (OpenCode's), empty when its file doesn't say.
+	// Kind is how it signs in: apikey, chatgpt (Codex), google (Gemini CLI),
+	// token (Copilot's GitHub token), oauth or wellknown (OpenCode's), empty
+	// when its file doesn't say. Email is a GitHub login for Copilot.
 	Kind string `json:"kind,omitempty"`
 	// Email is whose account it is, when its file says.
 	Email string `json:"email,omitempty"`
@@ -1477,6 +2209,39 @@ type CursorLogin struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// GitHubLoginRequest starts a GitHub sign-in through gh's login code for an
+// account; empty means the account called "default".
+type GitHubLoginRequest struct {
+	Account string `json:"account,omitempty"`
+}
+
+// How a GitHub sign-in that ended without a token ended (GitHubLogin.Outcome).
+const (
+	GitHubLoginExpired = "expired" // the code timed out before it was entered
+	GitHubLoginDenied  = "denied"  // the user cancelled on GitHub's page
+)
+
+// GitHubLogin is how far a sign-in through `gh auth login --web` has got
+// (POST /v1/auth/github/login starts it as a job, GET
+// /v1/auth/github/login/{job} is polled while it runs). gh's code appears a
+// moment after it starts: the user types it in at VerificationURI, in any
+// browser, and the token is stored under Account like a pasted one.
+type GitHubLogin struct {
+	Job     string `json:"job"`
+	Account string `json:"account"`
+	// Status is the job's: running, succeeded, failed or cancelled.
+	Status          string     `json:"status"`
+	Error           string     `json:"error,omitempty"`
+	UserCode        string     `json:"userCode,omitempty"`
+	VerificationURI string     `json:"verificationUri,omitempty"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	// Outcome is expired or denied for a failed sign-in that ended so, and
+	// empty for any other ending.
+	Outcome string `json:"outcome,omitempty"`
+	// User is the GitHub login the token belongs to, once it is stored.
+	User string `json:"user,omitempty"`
+}
+
 // RenameGitHubAccountRequest gives a stored GitHub account another name.
 type RenameGitHubAccountRequest struct {
 	Name string `json:"name"`
@@ -1510,6 +2275,9 @@ type PullRequest struct {
 	// branch.
 	BaseBranch string `json:"baseBranch,omitempty"`
 	HeadBranch string `json:"headBranch,omitempty"`
+	// Fork is set when its head branch is in another repository, which no
+	// other pull request can be stacked on.
+	Fork bool `json:"fork,omitempty"`
 	// HeadSHA is the commit its branch is at. That, not HeadBranch, is what
 	// ties it to an agent: an agent's work is pushed under any branch name.
 	HeadSHA string `json:"headSha,omitempty"`
@@ -1557,12 +2325,14 @@ type EditLabelsRequest struct {
 // Why a project's pull requests couldn't be read. The app says a different
 // sentence for each, because the fix is different: no account is stored at
 // all, the account used can't see the repository, GitHub refused its token,
-// or something else GitHub said.
+// the account's hourly budget is spent (waiting fixes it), or something else
+// GitHub said.
 const (
-	GitHubNoAccount = "noAccount"
-	GitHubNoAccess  = "noAccess"
-	GitHubBadToken  = "badToken"
-	GitHubOtherErr  = "other"
+	GitHubNoAccount   = "noAccount"
+	GitHubNoAccess    = "noAccess"
+	GitHubBadToken    = "badToken"
+	GitHubRateLimited = "rateLimited"
+	GitHubOtherErr    = "other"
 )
 
 // GitHubError is a failure to read GitHub, named well enough for the app to
@@ -1570,9 +2340,11 @@ const (
 // much as what went wrong: a repository one account can't see is another
 // account's everyday repository.
 type GitHubError struct {
-	// Kind is one of GitHubNoAccount, GitHubNoAccess, GitHubBadToken or
-	// GitHubOtherErr.
+	// Kind is one of GitHubNoAccount, GitHubNoAccess, GitHubBadToken,
+	// GitHubRateLimited or GitHubOtherErr.
 	Kind string `json:"kind"`
+	// ResetAt is, for GitHubRateLimited, when AgentBox reads GitHub again.
+	ResetAt *time.Time `json:"resetAt,omitempty"`
 	// Message is what went wrong in AgentBox's or GitHub's own words, for the
 	// kinds the app has nothing better to say about.
 	Message string `json:"message,omitempty"`
@@ -1626,6 +2398,68 @@ type ProjectPullRequests struct {
 	Refreshing bool `json:"refreshing,omitempty"`
 }
 
+// IssueLabel is the label that has a project picking an issue up by itself,
+// when the project's PickUpIssues is on.
+const IssueLabel = "agentbox"
+
+// Issue is one of a project repository's open GitHub issues, with the agent
+// it was handed to, if any.
+type Issue struct {
+	Number       int        `json:"number"`
+	Title        string     `json:"title"`
+	URL          string     `json:"url"`
+	Author       string     `json:"author,omitempty"`
+	AuthorAvatar string     `json:"authorAvatar,omitempty"`
+	Labels       []Label    `json:"labels,omitempty"`
+	Comments     int        `json:"comments,omitempty"`
+	CreatedAt    *time.Time `json:"createdAt,omitempty"`
+	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
+	// Handed is set once the issue was handed to an agent.
+	Handed *IssueHandoff `json:"handed,omitempty"`
+}
+
+// IssueHandoff is the agent an issue was handed to and what came of it.
+type IssueHandoff struct {
+	// Agent is the agent's name; empty while Job is still making it.
+	Agent string `json:"agent,omitempty"`
+	Job   string `json:"job,omitempty"`
+	// Title is the agent's title, and Status its status, while it is there;
+	// Retired says it has since been retired.
+	AgentTitle string `json:"agentTitle,omitempty"`
+	Status     string `json:"status,omitempty"`
+	Retired    bool   `json:"retired,omitempty"`
+	// Auto says the project picked the issue up by itself (PickUpIssues).
+	Auto bool      `json:"auto,omitempty"`
+	At   time.Time `json:"at"`
+	// PullRequest is the pull request the agent opened, once one is seen.
+	PullRequest *IssuePullRequest `json:"pullRequest,omitempty"`
+}
+
+// IssuePullRequest is the pull request an issue's agent opened.
+type IssuePullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	State  string `json:"state"` // open, closed or merged
+}
+
+// ProjectIssues is a project repository's open issues, as the Issues view and
+// the lead's list_resources issues read them. The repository fields say the same as
+// ProjectPullRequests' do.
+type ProjectIssues struct {
+	Project         string       `json:"project"`
+	GitHub          string       `json:"github,omitempty"`
+	GitHubAccount   string       `json:"githubAccount,omitempty"`
+	GitHubError     *GitHubError `json:"githubError,omitempty"`
+	NoOrigin        bool         `json:"noOrigin,omitempty"`
+	NonGitHubRemote string       `json:"nonGitHubRemote,omitempty"`
+	Issues          []Issue      `json:"issues"`
+	// PickUpIssues is the project's setting, so the view can say whether
+	// issues labelled Label are picked up by themselves.
+	PickUpIssues bool       `json:"pickUpIssues"`
+	Label        string     `json:"label"`
+	FetchedAt    *time.Time `json:"fetchedAt,omitempty"`
+}
+
 // MergePullRequestRequest merges a pull request with the given method:
 // "merge", "squash" or "rebase".
 type MergePullRequestRequest struct {
@@ -1634,6 +2468,47 @@ type MergePullRequestRequest struct {
 	// from: a phone's merge without it is refused. The app needn't set it.
 	Confirmed bool `json:"confirmed,omitempty"`
 }
+
+// MergeWhenGreenRequest is POST /v1/projects/{project}/pulls/{number}/merge-when-green:
+// the user resolved an agent's work in the review (Agent, the work they saw
+// by its Fingerprint), and the daemon is to merge its pull request with
+// Method once its checks pass, at once when they already do. DELETE on the
+// same path cancels it, or dismisses one that was given up.
+type MergeWhenGreenRequest struct {
+	Method      string `json:"method"`
+	Agent       string `json:"agent"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// MergeWhenGreen is a pull request waiting to be merged on its first green,
+// mergeable head, while its agent fixes what is red or conflicting, or, with
+// Error, one the daemon gave up on: closed, refused by GitHub for a reason no
+// fix changes, its agent gone, or unmergeable past the limits.
+type MergeWhenGreen struct {
+	Number   int        `json:"number"`
+	Method   string     `json:"method"`
+	At       time.Time  `json:"at"`
+	Error    string     `json:"error,omitempty"`
+	FailedAt *time.Time `json:"failedAt,omitempty"`
+	// Waiting is what a pending one waits on now: MergeWaitChecks,
+	// MergeWaitFailing, MergeWaitConflict, MergeWaitDraft or MergeWaitRetry;
+	// empty before the watch first looked. Detail says more: the failing
+	// checks, or GitHub's message.
+	Waiting string `json:"waiting,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	// FixRounds is how many fixes were pushed and came out red or
+	// conflicting again.
+	FixRounds int `json:"fixRounds,omitempty"`
+}
+
+// What a pending merge when green waits on (MergeWhenGreen.Waiting).
+const (
+	MergeWaitChecks   = "checks"   // its checks are running
+	MergeWaitFailing  = "failing"  // its checks failed: its agent is fixing them
+	MergeWaitConflict = "conflict" // it conflicts with its base: its agent is rebasing
+	MergeWaitDraft    = "draft"    // it was turned back into a draft
+	MergeWaitRetry    = "retry"    // GitHub refused the merge for now
+)
 
 // PullRequestDetail is one pull request as the app's pull request view shows
 // it: the list's fields, read fresh, and its description and check
@@ -1689,9 +2564,12 @@ type PullFileDiff struct {
 // has shown, and where its branch stands on GitHub.
 type FleetAgent struct {
 	Agent
-	Changes AgentChanges `json:"changes"`
-	Media   int          `json:"media"` // items it has kept
-	PR      *PullRequest `json:"pr,omitempty"`
+	// SessionTopic is the topic of the chat session it is (LeadSession),
+	// while that session exists.
+	SessionTopic string       `json:"sessionTopic,omitempty"`
+	Changes      AgentChanges `json:"changes"`
+	Media        int          `json:"media"` // items it has kept
+	PR           *PullRequest `json:"pr,omitempty"`
 	// Busy is true while its AI tool is working or waiting for an answer.
 	Busy bool `json:"busy,omitempty"`
 	// Idle is true when it has finished what it was doing and is holding a
@@ -1700,6 +2578,47 @@ type FleetAgent struct {
 	LastActive *time.Time `json:"lastActive,omitempty"`
 	// Retire says whether it can be retired now, and what keeps its work.
 	Retire RetireAdvice `json:"retire"`
+}
+
+// RemoteAgent is an agent a project's lead made on another machine of its hub
+// account: it runs there, and its notices come back here.
+type RemoteAgent struct {
+	Machine   string `json:"machine"`   // the machine's name on the hub
+	MachineID string `json:"machineId"` // its environment's ID
+	Name      string `json:"name"`      // the agent's name there, like agent-03
+	Title     string `json:"title,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	// Status is creating, working, asking, done, failed or retired, as its
+	// last notice said.
+	Status    string    `json:"status"`
+	Summary   string    `json:"summary,omitempty"`
+	PRURL     string    `json:"prUrl,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// Shared says the machine is a paired AgentBox's computer, which the
+	// project is shared with, rather than the hub account's (sharemachines.go);
+	// Here, in what a paired AgentBox is sent, that it is its own.
+	Shared bool `json:"shared,omitempty"`
+	Here   bool `json:"here,omitempty"`
+}
+
+// Machine is another machine connected to the same hub account, which a
+// project's lead can create and direct agents on (list_resources machines).
+type Machine struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Online   bool   `json:"online"`
+	Hostname string `json:"hostname,omitempty"`
+	// HasProject is whether it has this project, found by its repository's
+	// URL, and Project what the project is called there. A machine without
+	// it clones it when the lead first creates an agent on it.
+	HasProject bool   `json:"hasProject"`
+	Project    string `json:"project,omitempty"`
+	// Error is why the machine couldn't be asked, when it couldn't.
+	Error string `json:"error,omitempty"`
+	// Shared says it is the computer of a paired AgentBox the project is
+	// shared with, not one of the hub account's: its agents run on that
+	// person's AI accounts and GitHub access.
+	Shared bool `json:"shared,omitempty"`
 }
 
 // RetireAdvice is whether an agent can be retired, and what would keep its
@@ -1743,14 +2662,20 @@ type Question struct {
 	// project's connector's, or the one the agent gave for a new one.
 	Connector    string `json:"connector,omitempty"`
 	ConnectorURL string `json:"url,omitempty"`
+	// Ports are the ports a CredentialIOSPorts request asks the user to let
+	// the project's agents forward to the Mac.
+	Ports []int `json:"ports,omitempty"`
 	// Question is what is asked; on a credential request, the agent's reason.
 	Question string `json:"question"`
 	Context  string `json:"context,omitempty"` // what the agent was doing
 	// Status is pending (waiting for the chat), escalated (waiting for you),
 	// answered or cancelled.
-	Status     string     `json:"status"`
-	Answer     string     `json:"answer,omitempty"`
-	AnsweredBy string     `json:"answeredBy,omitempty"` // lead or user
+	Status     string `json:"status"`
+	Answer     string `json:"answer,omitempty"`
+	AnsweredBy string `json:"answeredBy,omitempty"` // lead or user
+	// Author is who answered, when AnsweredBy is user and it wasn't this
+	// app's own user (Person).
+	Author     *Person    `json:"author,omitempty"`
 	Escalation string     `json:"escalation,omitempty"` // why the chat couldn't answer
 	CreatedAt  time.Time  `json:"createdAt"`
 	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
@@ -1770,6 +2695,10 @@ type AnswerQuestionRequest struct {
 const (
 	CredentialGitHub = "github"
 	CredentialSecret = "secret"
+	// CredentialIOSPorts is agentbox ios forward asking the user to let the
+	// project's agents forward Ports to the Mac's localhost, answered with
+	// Allow or a refusal.
+	CredentialIOSPorts = "ios_ports"
 )
 
 // CredentialRequest is an agent asking the user for a credential it lacks.
@@ -1800,6 +2729,8 @@ type AnswerCredentialRequest struct {
 	Connector     string `json:"connector,omitempty"`
 	Refuse        bool   `json:"refuse,omitempty"`
 	Reason        string `json:"reason,omitempty"` // why it was refused, for the agent
+	// Allow answers an iOS ports request: the ports join the project's.
+	Allow bool `json:"allow,omitempty"`
 }
 
 // EscalateQuestionRequest passes a question to the user.
@@ -1838,9 +2769,20 @@ type RetiredAgent struct {
 	Title  string `json:"title,omitempty"`
 	Branch string `json:"branch,omitempty"` // where its work stays
 	Reason string `json:"reason,omitempty"` // why it was skipped, or what failed
+	// Unpushed is set, when agents are named, on one whose branch has
+	// commits that are nowhere else: not on a remote and not merged. A
+	// commit only in its pull request's head still counts, as retiring
+	// doesn't read the pull request. Retiring keeps the branch, so they stay
+	// on it; it's said so the phone can warn before retiring it.
+	Unpushed bool `json:"unpushed,omitempty"`
+	// UnpushedUnknown is set instead when its branch couldn't be read, so
+	// whether it has such commits isn't known: not the same as none.
+	UnpushedUnknown bool `json:"unpushedUnknown,omitempty"`
 }
 
-// AgentChanges is the size of an agent's diff against the commit it started from.
+// AgentChanges is the size of an agent's diff against its base: where it left
+// its pull request's base branch, or without one the branch it was made from
+// and the project's base branch, as they are now (gitrepo.DiffBase).
 type AgentChanges struct {
 	Files      int  `json:"files"`
 	Insertions int  `json:"insertions"`
@@ -1882,9 +2824,120 @@ type AgentEvent struct {
 	ResumeAt *time.Time `json:"resumeAt,omitempty"`
 	// Question is the ID of the question this event is about, on asked and
 	// answered.
-	Question string    `json:"question,omitempty"`
-	At       time.Time `json:"at"`
+	Question string `json:"question,omitempty"`
+	// Review is what the review of a finish found, on reviewed.
+	Review *AgentReview `json:"review,omitempty"`
+	// Adversarial is what the adversarial review of a finish found, on
+	// adversarial_review.
+	Adversarial *AdversarialReview `json:"adversarial,omitempty"`
+	At          time.Time          `json:"at"`
 }
+
+// AdversarialReview is the experimental review that runs when an agent
+// finishes a turn with commits on its branch (Settings.AdversarialReview),
+// looking for work that only looks verified. Two halves: a deterministic check
+// of the branch's diff for tests deleted or skipped, assertions removed,
+// golden files rewritten, lint warnings silenced and thresholds loosened
+// (Checks), then a model in a session of its own on the agent's machine,
+// given the task, the diff, those findings and what the agent says it ran,
+// which may run the tests of the packages touched and judges whether the
+// evidence is enough for the task (Verdict, Findings).
+type AdversarialReview struct {
+	// Verdict is AdversarialOK, AdversarialConcerns, AdversarialFail, or
+	// AdversarialError when the model half couldn't run (Note says why;
+	// Checks still hold what the diff showed).
+	Verdict  string               `json:"verdict"`
+	Findings []AdversarialFinding `json:"findings,omitempty"`
+	// Checks are the deterministic check's findings, as the model was given
+	// them.
+	Checks []AdversarialFinding `json:"checks,omitempty"`
+	// Ran is the commands the reviewer ran to check, such as the tests of a
+	// touched package, with how each ended.
+	Ran []string `json:"ran,omitempty"`
+	// Round is 1 for the review of a finish, 2 for the finish that followed
+	// a failing verdict sent back to the agent. There is no third.
+	Round int `json:"round"`
+	// Route is where a failing verdict went: AdversarialRouteLead or
+	// AdversarialRouteAgent, as the setting was when it ran.
+	Route string `json:"route"`
+	// SentBack is set when the findings went to the agent to fix.
+	SentBack bool `json:"sentBack,omitempty"`
+	// Earlier is, on a second round, what the first sent back.
+	Earlier []AdversarialFinding `json:"earlier,omitempty"`
+	// Finish is the ID of the finished event this review is of.
+	Finish string `json:"finish"`
+	// Commits is how many commits the branch had over its base.
+	Commits int    `json:"commits,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+// AdversarialFinding is one thing an AdversarialReview found.
+type AdversarialFinding struct {
+	// Severity is high, medium or low.
+	Severity string `json:"severity"`
+	// Kind is the deterministic check's kind (diffcheck's, like
+	// deleted-test), or "" for the model's own.
+	Kind    string `json:"kind,omitempty"`
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Summary string `json:"summary"`
+	// Fix is what would settle it, when the model said.
+	Fix string `json:"fix,omitempty"`
+}
+
+// The verdicts of an AdversarialReview.
+const (
+	AdversarialOK       = "ok"
+	AdversarialConcerns = "concerns"
+	AdversarialFail     = "fail"
+	AdversarialError    = "error"
+)
+
+// Where a failing AdversarialReview goes (Settings.AdversarialReviewRoute).
+const (
+	// AdversarialRouteLead attaches it to the finish notice the project's
+	// chat gets.
+	AdversarialRouteLead = "lead"
+	// AdversarialRouteAgent sends the agent back with the findings, once;
+	// the chat is told the outcome when it finishes again.
+	AdversarialRouteAgent = "agent"
+)
+
+// AgentReview is the review of an agent's work that runs as it finishes,
+// before the project's chat is told (Project.ReviewFinishes): a cheaper model
+// reads the agent's task, its diff, its pull request's description and its
+// media, screenshots and recordings' frames as images, and passes the work
+// or names what is wrong with it. Problems go back to the agent once; the
+// chat hears the finish after a pass, or after the second review either way.
+type AgentReview struct {
+	// Verdict is AgentReviewPass, AgentReviewProblems, or AgentReviewError
+	// when the review couldn't be made (Note says why).
+	Verdict  string   `json:"verdict"`
+	Problems []string `json:"problems,omitempty"`
+	// Round is 1 for the review of a finish, 2 for the review of the finish
+	// that followed problems sent back.
+	Round int `json:"round"`
+	// SentBack is set when these problems went to the agent to fix; unset on
+	// problems the chat was told of instead.
+	SentBack bool `json:"sentBack,omitempty"`
+	// Earlier is, on a second round, what the first sent back.
+	Earlier []string `json:"earlier,omitempty"`
+	// Finish is the ID of the finished event this review is of.
+	Finish string `json:"finish"`
+	// Model is the model the review ran on, as the AI tool reported it.
+	Model string `json:"model,omitempty"`
+	// Images is how many screenshots and recording frames it looked at.
+	Images int    `json:"images,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+// The verdicts of an AgentReview.
+const (
+	AgentReviewPass     = "pass"
+	AgentReviewProblems = "problems"
+	AgentReviewError    = "error"
+)
 
 // The kinds of AgentEvent.
 const (
@@ -1923,6 +2976,22 @@ const (
 	// it is paused, not finished, and AgentBox carries it on when the limit
 	// resets (ResumeAt). Summary says what the tool said.
 	AgentLimited = "limited"
+	// AgentReviewed is the review of a finish (Review), recorded once it has
+	// run: before the project's chat hears of the finish, or the agent is
+	// sent back to fix what it found.
+	AgentReviewed = "reviewed"
+	// AgentAdversarialReviewed is the adversarial review of a finish
+	// (Adversarial), recorded once it has run.
+	AgentAdversarialReviewed = "adversarial_review"
+	// AgentMachineReplaced is a pool agent placed again by itself on a new
+	// runner, its work in progress restored, after its runner was taken
+	// away: told to stop (spot preemption, eviction, drain or scale-down) or
+	// vanished. Summary says why, like "Its machine was replaced: …".
+	AgentMachineReplaced = "machine_replaced"
+	// AgentMachineLost is a pool agent whose runner was taken away and that
+	// AgentBox couldn't, or wouldn't any more, place again: it stays
+	// stopped. Summary says why.
+	AgentMachineLost = "machine_lost"
 )
 
 // How an agent's last turn left it (Agent.Outcome, AgentEvent.Outcome). A
@@ -1959,6 +3028,9 @@ type ReviewItem struct {
 	Ref     string `json:"ref"`
 	Title   string `json:"title,omitempty"`
 	Branch  string `json:"branch,omitempty"`
+	// BaseRef is the branch it stands on: another agent's, when it is
+	// stacked on that one's work.
+	BaseRef string `json:"baseRef,omitempty"`
 	AI      string `json:"ai,omitempty"`
 	// Summary is what the agent said when it finished, cut down the way its
 	// finish event cuts it.
@@ -1979,6 +3051,9 @@ type ReviewItem struct {
 	// MachineKept is set on a reviewed agent whose machine the daemon did
 	// not free, because it holds uncommitted or unpushed work.
 	MachineKept bool `json:"machineKept,omitempty"`
+	// MergeWhenGreen is set while its pull request waits to be merged when
+	// its checks pass, or when that was given up, with why.
+	MergeWhenGreen *MergeWhenGreen `json:"mergeWhenGreen,omitempty"`
 }
 
 // ReviewPage is GET /v1/review with ?limit= (and the same under a project),
@@ -1997,6 +3072,59 @@ type ReviewPage struct {
 type ReviewRequest struct {
 	Verdict     string `json:"verdict"`
 	Fingerprint string `json:"fingerprint"`
+}
+
+// WorkItem is one agent's work on the Work page, a live agent's or a past
+// one's (its machine removed, kept in archived_agents): its review item, as
+// "Ready to review" would show it, with what the page lists beside it.
+type WorkItem struct {
+	// Item is the agent as the review shows it. Its Fingerprint is set only
+	// on a live agent that finished, the only work a verdict is recorded on;
+	// a past agent's FinishedAt is when its machine was removed.
+	Item ReviewItem `json:"item"`
+	Task string     `json:"task,omitempty"`
+	Past bool       `json:"past,omitempty"`
+	// Status is WorkWorking, WorkReview, WorkReviewed or WorkDone.
+	Status string `json:"status"`
+	// Report is the newest report the agent filed when it finished.
+	Report      *AgentReport `json:"report,omitempty"`
+	Screenshots int          `json:"screenshots,omitempty"`
+	Recordings  int          `json:"recordings,omitempty"`
+	// At is what the list sorts by, newest first: when it finished, or for
+	// one still at work, when it was created.
+	At time.Time `json:"at"`
+}
+
+// What a WorkItem's Status can be: at work (or stopped short of finishing),
+// finished and waiting for review, reviewed, or finished with nothing to
+// review (its pull request merged or closed, or a past agent's).
+const (
+	WorkWorking  = "working"
+	WorkReview   = "review"
+	WorkReviewed = "reviewed"
+	WorkDone     = "done"
+)
+
+// The filters GET /v1/work takes (?filter=): waiting for review, or by its
+// pull request's state, or with none.
+const (
+	WorkFilterReview = "review"
+	WorkFilterOpen   = "open"
+	WorkFilterMerged = "merged"
+	WorkFilterClosed = "closed"
+	WorkFilterNone   = "none"
+)
+
+// WorkPage is a page of GET /v1/work, newest first, after ?cursor=. Total is
+// how many the filter and the search keep; Counts is how many each filter
+// keeps under the search, by filter, "" being all.
+// With ?brief=1 an item is what a list's row shows: no Task, and of its
+// Report only the Status, whoever opens one reading the rest.
+type WorkPage struct {
+	Items  []WorkItem     `json:"items"`
+	Next   string         `json:"next,omitempty"`
+	Total  int            `json:"total"`
+	Counts map[string]int `json:"counts"`
 }
 
 // The verdicts of a ReviewRequest, and ReviewChanges, which only
@@ -2103,8 +3231,16 @@ type Fleet struct {
 	// pull requests, and PullsRefreshing whether a re-read is running. The
 	// rest of the fleet is read fresh; only the pull requests are served
 	// from cache.
-	PullsFetchedAt  *time.Time `json:"pullsFetchedAt,omitempty"`
-	PullsRefreshing bool       `json:"pullsRefreshing,omitempty"`
+	PullsFetchedAt *time.Time `json:"pullsFetchedAt,omitempty"`
+	// Remote are the agents this project's lead runs on other machines of
+	// its hub account, as their notices last described them.
+	Remote          []RemoteAgent `json:"remote,omitempty"`
+	PullsRefreshing bool          `json:"pullsRefreshing,omitempty"`
+}
+
+// RemoteAgentsChange is EventRemoteAgents' data.
+type RemoteAgentsChange struct {
+	Project string `json:"project"`
 }
 
 // Event is one message on the /v1/events stream.
@@ -2124,6 +3260,9 @@ const (
 	// something moved, so a client can refresh instead of waiting for its
 	// next poll.
 	EventPulls = "pulls"
+	// EventRemoteAgents carries a RemoteAgentsChange: one of a project's
+	// agents on another machine moved (Fleet.Remote).
+	EventRemoteAgents = "remote-agents"
 	// EventTheme says the look AgentBox should wear has changed: the host's
 	// Omarchy theme, or the setting that decides whether to follow it.
 	EventTheme = "theme"
@@ -2137,7 +3276,37 @@ const (
 	// its floor of free space, reached it, or has room again, or the guard
 	// paused or resumed an agent.
 	EventDisk = "disk"
+	// EventRestartHold carries a new RestartHold: what waits for the user
+	// after AgentBox stopped unexpectedly changed.
+	EventRestartHold = "restart-hold"
 )
+
+// RestartHold is what AgentBox didn't carry on by itself as it started
+// (GET /v1/restart-hold, and EventRestartHold): the agents On hold
+// (HoldRestart) and the chats whose turn waits, until the user resumes them
+// all (POST /v1/restart-hold/resume), one at a time as the VM's memory
+// allows, or each by hand. Nothing waits when Agents and Chats are 0.
+type RestartHold struct {
+	// Unexpected says AgentBox stopped unexpectedly (a crash, the VM or the
+	// computer going down with it running): nothing resumed by itself. False
+	// when all that waits restarted too many times in a row while it worked.
+	Unexpected bool `json:"unexpected,omitempty"`
+	// Why is the VM's own account of it (a crash loop), when it gave one.
+	Why string `json:"why,omitempty"`
+	// Since is when AgentBox started holding them.
+	Since time.Time `json:"since,omitzero,omitempty"`
+	// Agents are the agents waiting, Chats the projects' chats and the Home
+	// chat.
+	Agents []string `json:"agents"`
+	Chats  []string `json:"chats"`
+}
+
+// ResumeAllResult is what POST /v1/restart-hold/resume set going: the
+// agents and chats it resumes, one after another.
+type ResumeAllResult struct {
+	Agents int `json:"agents"`
+	Chats  int `json:"chats"`
+}
 
 // DiskGuard is what the daemon's disk guard last found (GET /v1/disk, and
 // EventDisk). It keeps a floor of free space on every disk AgentBox writes
@@ -2203,7 +3372,19 @@ const (
 	// way round or the other, whatever the desktop around it is doing.
 	AppearanceDark  = "dark"
 	AppearanceLight = "light"
+	// AppearanceDracula wears Dracula (VS Code's Dracula Official palette)
+	// whatever the desktop is running: a theme AgentBox carries itself, which
+	// the daemon reports in Theme as it would a followed one, so the app and
+	// the agents' desktops wear it the same way.
+	AppearanceDracula = "dracula"
 )
+
+// DraculaTheme is the palette reported when AppearanceDracula is chosen.
+var DraculaTheme = Theme{
+	Appearance: AppearanceDracula, Available: true, Name: "Dracula", Mode: "dark",
+	Background: "#282a36", Surface: "#44475a", Foreground: "#f8f8f2",
+	Muted: "#6272a4", Accent: "#bd93f9",
+}
 
 // Theme is the look AgentBox wears: the desktop theme this machine is running,
 // and the appearance setting, which says whether to follow it and — when it
@@ -2215,11 +3396,12 @@ const (
 // agent's tint2 dock and openbox window decorations. They are always plain
 // "#rrggbb", or all empty when there is no theme to report.
 type Theme struct {
-	// Appearance is the setting: AppearanceFollow, AppearanceLight or
-	// AppearanceDark.
+	// Appearance is the setting: AppearanceFollow, AppearanceLight,
+	// AppearanceDark or AppearanceDracula.
 	Appearance string `json:"appearance"`
 	// Available says a theme was found on this machine. False on every
-	// machine without Omarchy, which is most of them.
+	// machine without Omarchy, which is most of them. Under AppearanceDracula
+	// the palette below is Dracula's, not the machine's, and this is true.
 	Available bool `json:"available"`
 	// Name is the theme's, as Omarchy records it ("tokyo-night"), and "" when
 	// there is none.
@@ -2237,9 +3419,12 @@ type Theme struct {
 }
 
 // Applied says whether a client should actually wear this theme: there is one,
-// and the setting says to follow it. A pinned light or dark is AgentBox's own
-// colours, so it is not "applied" even though it changes how the app looks.
-func (t Theme) Applied() bool { return t.Appearance == AppearanceFollow && t.Available }
+// and the setting says to follow it, or the setting is Dracula. A pinned light
+// or dark is AgentBox's own colours, so it is not "applied" even though it
+// changes how the app looks.
+func (t Theme) Applied() bool {
+	return t.Appearance == AppearanceDracula || t.Appearance == AppearanceFollow && t.Available
+}
 
 // Describe names the theme for a log line.
 func (t Theme) Describe() string {
@@ -2252,8 +3437,8 @@ func (t Theme) Describe() string {
 	return t.Name
 }
 
-// UpdateThemeRequest sets the appearance: AppearanceFollow, AppearanceLight or
-// AppearanceDark.
+// UpdateThemeRequest sets the appearance: AppearanceFollow, AppearanceLight,
+// AppearanceDark or AppearanceDracula.
 type UpdateThemeRequest struct {
 	Appearance *string `json:"appearance"`
 }
@@ -2292,31 +3477,119 @@ type AgentChange struct {
 	// Memory is what the daemon holds of the agent's heavy commands
 	// (Agent.Memory).
 	Memory *MemoryHold `json:"memory,omitempty"`
+	// WaitingForImage is Agent.WaitingForImage.
+	WaitingForImage bool `json:"waitingForImage,omitempty"`
+	// PoolQueue is Agent.PoolQueue.
+	PoolQueue *PoolQueue `json:"poolQueue,omitempty"`
+	// PoolRunner is Agent.PoolRunner.
+	PoolRunner *PoolRunner `json:"poolRunner,omitempty"`
+	// Reclaimed is Agent.Reclaimed.
+	Reclaimed string `json:"reclaimed,omitempty"`
+	// Hold is Agent.Hold.
+	Hold string `json:"hold,omitempty"`
 }
 
-// HeavyRequest asks, from inside an agent, to start a heavy command (a test
-// run, a build): at once while the VM's memory is calm, else once it eases,
-// in the order asked (package pressure). Asking again with the same key
-// renews a started one, or keeps a waiting one's place.
+// Why an agent is On hold (Agent.Hold).
+const (
+	HoldMemory  = "memory"
+	HoldIdle    = "idle"
+	HoldRestart = "restart"
+)
+
+// Why machines waiting to boot wait (MemoryHold.Why, with Machine
+// "waiting"): another machine boots just
+// before it, a few seconds (pressure.DefaultBootStep), or the user's
+// computer, outside the VM, is below its hard floor (HostLoad.HoldBoots).
+// Never for the VM's memory: a daemon before 19 Nov 2026 also said
+// "memory" and "builds".
+const (
+	HoldWhyTurn = "turn"
+	HoldWhyHost = "host"
+)
+
+// The ways idle reclaim holds an agent's memory (Agent.Reclaimed).
+const (
+	ReclaimedFrozen  = "frozen"
+	ReclaimedStopped = "stopped"
+)
+
+// HeavyRequest says, from inside an agent, that a heavy command (a test
+// run, a build) starts: it does at once, whatever the VM's memory. Asking
+// again with the same key renews it.
 type HeavyRequest struct {
 	Key string `json:"key"`
-	// Command is what it runs, for saying what waits or was paused.
+	// Command is what it runs, for saying what was paused.
 	Command string `json:"command,omitempty"`
 	// TTLSeconds is how long a command not in a cgroup of its own (one that
 	// didn't join its run, HeavyJoin) counts as running without being asked
 	// for again or ended: 15 minutes when 0.
 	TTLSeconds int `json:"ttlSeconds,omitempty"`
-	// WaitSeconds is how long to wait to start, at most 600; 0 waits that
-	// long.
+	// WaitSeconds is how long a daemon before 19 Nov 2026 waited to start
+	// it; nothing waits now.
 	WaitSeconds int `json:"waitSeconds,omitempty"`
+	// Workers is set when asking again while it runs: the count it started
+	// with, for a daemon that restarted since and didn't see it start.
+	Workers int `json:"workers,omitempty"`
 }
 
-// HeavyStart is the answer to a HeavyRequest.
+// HeavyStart is the answer to a HeavyRequest: Started, always, from a
+// daemon since 19 Nov 2026. Why was an earlier daemon's reason it waited.
 type HeavyStart struct {
-	Started bool `json:"started"`
-	// Why is why it hasn't, a clause like "the VM's memory is under
-	// pressure (some 34%) and 2 commands are ahead of it".
-	Why string `json:"why,omitempty"`
+	Started bool   `json:"started"`
+	Why     string `json:"why,omitempty"`
+	// Workers is how many workers the command starts with (GOMAXPROCS,
+	// CARGO_BUILD_JOBS, make -j…): the VM's cores split between the heavy
+	// commands running as it started, in every agent, and fewer when memory
+	// is short (Count.Memory). 0 from a daemon before 20 Nov 2026, which
+	// leaves the counts as they are.
+	Workers int `json:"workers,omitempty"`
+	// Count is how Workers was made; nil from a daemon before 26 Nov 2026.
+	// With Count.Memory the command also gets the worker settings only that
+	// sets (agent.MemoryWorkerEnv, agent.WorkerArgs).
+	Count *HeavyWorkers `json:"count,omitempty"`
+}
+
+// HeavyWorkers is how a heavy command's worker count was made, as it
+// started: what the app shows beside it ("4 workers: 2.1 GiB free").
+type HeavyWorkers struct {
+	Workers int `json:"workers"`
+	// CPU is its share of the VM's cores (Cores) between the heavy commands
+	// running as it started (Running), this one counted: its count when
+	// memory doesn't count.
+	CPU     int `json:"cpu"`
+	Cores   int `json:"cores"`
+	Running int `json:"running"`
+	// Memory says memory counted too: Settings.FewerWorkersForMemory was on
+	// and the VM's memory was read. The fields below are set only then.
+	Memory bool `json:"memory,omitempty"`
+	// Limit is what made Workers: "cpu" (its share of the cores), "memory"
+	// (what Free holds at PerWorker each), "agent" (the same, with Free what
+	// its agent's own memory limit leaves) or "least" (Free holds none, and
+	// it starts with one).
+	Limit string `json:"limit"`
+	// Tool is what its memory per worker is known by: "go test", "vitest",
+	// "npm test" (a package script, whatever it runs)…
+	Tool string `json:"tool,omitempty"`
+	// PerWorker is what one worker was taken to need: learned from the
+	// project's runs of Tool that finished (Learned), or AgentBox's default
+	// for it until one has.
+	PerWorker int64 `json:"perWorker,omitempty"`
+	Learned   bool  `json:"learned,omitempty"`
+	// Free is the memory it could start in: what the VM had available
+	// (counting what the kernel can take back from its caches) and could
+	// still grow to, less what the other heavy commands running would likely
+	// still take (Claimed); no more than its agent's limit left, with Limit
+	// "agent" when that was less.
+	Free    int64 `json:"free,omitempty"`
+	Claimed int64 `json:"claimed,omitempty"`
+}
+
+// TestPolicy is what the in-agent API says about the agent's test runs
+// (GET /v1/self/tests): whether a whole suite is refused, and the commit its
+// branch started from, which what it changed is counted against.
+type TestPolicy struct {
+	BlockFullSuite bool   `json:"blockFullSuite"`
+	Base           string `json:"base,omitempty"`
 }
 
 // HeavyJoin puts a process of the agent's, by its PID inside the agent, in
@@ -2341,11 +3614,31 @@ type Error struct {
 	// Code, when there is one, says which refusal this is, for a client that
 	// offers a way past it rather than only showing the message.
 	Code string `json:"code,omitempty"`
+	// Skipped, with ErrorNotARepository and ErrorFolderNotEmpty, is what the
+	// initial commit the same request with Init (or CommitFiles) makes would
+	// leave out on top of the folder's .gitignore, biggest first.
+	Skipped []SkippedPath `json:"skipped,omitempty"`
 }
+
+// ErrorNotARepository is the Code of AddProjectRequest refusing a folder that
+// isn't a git repository: the same request with Init makes it one.
+const ErrorNotARepository = "not-a-repository"
+
+// ErrorMergeConflict is the Code of MergeAgentRequest refusing a merge whose
+// branches change the same lines; the message names the files.
+const ErrorMergeConflict = "merge-conflict"
 
 // ErrorFolderNotEmpty is the Code of AddProjectRequest.Create refusing a
 // folder that has files in it: the same request with CommitFiles gets past it.
 const ErrorFolderNotEmpty = "folder-not-empty"
+
+// ErrorFolderExists is the Code of CloneProjectRequest refusing a folder that
+// is already there: AddProjectRequest with the same Path adds it as it is.
+const ErrorFolderExists = "folder-exists"
+
+// ErrorBadRepoURL is the Code of CloneProjectRequest refusing a URL that isn't
+// a repository's link, such as a path or a host with no repository.
+const ErrorBadRepoURL = "bad-repo-url"
 
 // VersionInfo is what GET /v1/version reports about the daemon.
 type VersionInfo struct {
@@ -2376,7 +3669,8 @@ type UpdateStatus struct {
 	Nightly bool `json:"nightly,omitempty"`
 	// Blocked says why the check is off whatever the setting says — a
 	// development build, AGENTBOX_NO_UPDATE_CHECK=1 or DO_NOT_TRACK=1 in the
-	// daemon's environment — and is empty when nothing is in its way.
+	// daemon's environment, or running inside an agent's machine — and is
+	// empty when nothing is in its way.
 	Blocked string `json:"blocked,omitempty"`
 	// Available is the newer release the last check found; absent when there
 	// is none, or none is known.
@@ -2565,6 +3859,14 @@ type MediaMeta struct {
 	// placed in the video by taking out what was cut before it.
 	Recorded float64    `json:"recorded,omitempty"`
 	Cuts     []MediaCut `json:"cuts,omitempty"`
+	// Pair and Side make the item one half of a before/after pair: Pair
+	// names what both halves show, Side is "before" or "after". The review
+	// shows a pair together, to compare.
+	Pair string `json:"pair,omitempty"`
+	Side string `json:"side,omitempty"`
+	// Raw is an edited recording's original, unedited: the name of its file,
+	// served with ?raw=1. Both have the same timeline.
+	Raw string `json:"raw,omitempty"`
 }
 
 type MediaCut struct {
@@ -2582,6 +3884,11 @@ type ScreenshotRequest struct {
 	Target   string `json:"target,omitempty"` // browser (default), display or android
 	FullPage bool   `json:"fullPage,omitempty"`
 	Name     string `json:"name,omitempty"`
+	// Pair and Side make it one half of a before/after pair (MediaMeta).
+	// A side alone takes its pair from Name; a pair without Name is named
+	// <pair>-<side>.
+	Pair string `json:"pair,omitempty"`
+	Side string `json:"side,omitempty"`
 }
 
 type RecordRequest struct {
@@ -2595,6 +3902,14 @@ type RecordRequest struct {
 	// WholeDisplay films the desktop as it is, where a display recording
 	// otherwise makes the browser in front fullscreen first.
 	WholeDisplay bool `json:"wholeDisplay,omitempty"`
+	// Pair and Side make it one half of a before/after pair, as
+	// ScreenshotRequest's do.
+	Pair string `json:"pair,omitempty"`
+	Side string `json:"side,omitempty"`
+	// NoEdit keeps the recording as it was recorded, where it is otherwise
+	// edited as it stops: zoomed in on the clicks, with its notes as
+	// captions. An edited recording keeps its original beside it (MediaMeta.Raw).
+	NoEdit bool `json:"noEdit,omitempty"`
 }
 
 type RecordingStatus struct {
@@ -2611,6 +3926,10 @@ type AddMediaRequest struct {
 	Path string `json:"path"`
 	Kind string `json:"kind,omitempty"`
 	Name string `json:"name,omitempty"`
+	// Pair and Side make it one half of a before/after pair, as
+	// ScreenshotRequest's do.
+	Pair string `json:"pair,omitempty"`
+	Side string `json:"side,omitempty"`
 }
 
 type NoteRequest struct {
@@ -2732,15 +4051,27 @@ type Notification struct {
 	Text  string     `json:"text,omitempty"`
 	Media *MediaItem `json:"media,omitempty"` // on NotifyMedia
 	// Question is the question's ID, on NotifyQuestion.
-	Question string    `json:"question,omitempty"`
-	At       time.Time `json:"at"`
-	Seen     bool      `json:"seen,omitempty"`
+	Question string `json:"question,omitempty"`
+	// Session is the session of the project's chat whose lead made the
+	// agent and was told the same: opening the notification goes there. Set
+	// on a shared project's notices to the paired AgentBox that asked for
+	// the agent.
+	Session string `json:"session,omitempty"`
+	// PRURL is the pull request a NotifyFinished agent opened, if any.
+	PRURL string    `json:"prUrl,omitempty"`
+	At    time.Time `json:"at"`
+	Seen  bool      `json:"seen,omitempty"`
 }
 
-// The kinds of Notification.
+// The kinds of Notification. NotifyFinished and NotifyFailed reach only the
+// paired AgentBox that asked for an agent in a shared project, which hears
+// what its lead hears (internal/daemon/sharenotices.go); the inbox lists
+// questions alone.
 const (
 	NotifyQuestion = "question"
 	NotifyMedia    = "media"
+	NotifyFinished = "finished"
+	NotifyFailed   = "failed"
 )
 
 // NotificationPage is GET /v1/notifications with ?limit=, and ?cursor= for
@@ -2801,7 +4132,7 @@ type SetupStatus struct {
 	Image ImageBuild `json:"image"`
 }
 
-// ImageComponents are the optional parts of the base image. Both are off by
+// ImageComponents are the optional parts of the base image. Each is off by
 // default: each is a download most agents never need.
 type ImageComponents struct {
 	// Android adds scrcpy, which mirrors an agent's Android emulator.
@@ -2892,6 +4223,9 @@ type ImageStatus struct {
 	Job string `json:"job,omitempty"`
 	// Step is the build's latest step, while it runs.
 	Step string `json:"step,omitempty"`
+	// Progress is how far that step has got, when it says ("40% of 1800 MB"
+	// while downloading).
+	Progress string `json:"progress,omitempty"`
 	// Error is why it failed.
 	Error string `json:"error,omitempty"`
 	// Waiting counts the jobs, agents being made among them, that start once
@@ -2969,6 +4303,11 @@ type AndroidStatus struct {
 	Booted    bool     `json:"booted"`            // and Android has finished starting
 	Image     string   `json:"image,omitempty"`   // the running device's system image
 	Device    string   `json:"device,omitempty"`  // like "Pixel 7, Android 15 (API 35)"
+	// GPU: the emulator renders on the agent's GPU, and on SwiftShader, its
+	// software renderer, otherwise: with no GPU, or when it didn't start on
+	// the GPU, which GPUProblem then says.
+	GPU        bool   `json:"gpu"`
+	GPUProblem string `json:"gpuProblem,omitempty"`
 }
 
 type AndroidStartRequest struct {
@@ -2983,6 +4322,143 @@ type AndroidInstallRequest struct {
 
 type AndroidInstallResult struct {
 	Output string `json:"output"`
+}
+
+// IOSStatus describes the iOS Simulator, which runs on the Mac that
+// AgentBox's VM runs on (internal/iossim): every agent shares the Mac's
+// simulators, and each has the one it opened last.
+type IOSStatus struct {
+	Available bool        `json:"available"`         // a Mac with Xcode, whose simulator helper the daemon reaches
+	Problem   string      `json:"problem,omitempty"` // why not
+	Xcode     string      `json:"xcode,omitempty"`   // like "Xcode 26.1"
+	Devices   []IOSDevice `json:"devices"`
+	Device    string      `json:"device,omitempty"` // the agent's simulator, by UDID
+}
+
+// IOSDevice is one simulator, as xcrun simctl lists it.
+type IOSDevice struct {
+	UDID    string `json:"udid"`
+	Name    string `json:"name"`    // like "iPhone 17 Pro"
+	Runtime string `json:"runtime"` // like "iOS 26.0"
+	State   string `json:"state"`   // "Booted", "Shutdown", "Booting" or "Shutting Down"
+}
+
+// IOSDeviceRequest names a simulator; empty is the agent's own, or else the
+// only one booted.
+type IOSDeviceRequest struct {
+	Device string `json:"device,omitempty"`
+}
+
+// IOSInput is a touch, a key or a button on a simulator. X and Y are a
+// fraction of the screen's width and height from its top left, unless Pixels
+// says they are pixels of its screenshots.
+type IOSInput struct {
+	Device string `json:"device,omitempty"`
+	// "touch" (Phase "down", "move" or "up": the app's viewer), "tap",
+	// "swipe" (from X,Y to X2,Y2), "key" (Key, held with Modifiers), "text"
+	// or "button" (Button, pressed and let go unless Phase says which).
+	Type       string   `json:"type"`
+	Phase      string   `json:"phase,omitempty"`
+	X          float64  `json:"x,omitempty"`
+	Y          float64  `json:"y,omitempty"`
+	X2         float64  `json:"x2,omitempty"`
+	Y2         float64  `json:"y2,omitempty"`
+	Pixels     bool     `json:"pixels,omitempty"`
+	DurationMS int      `json:"durationMs,omitempty"` // a swipe's or a long press's; default 300 and 80
+	Key        string   `json:"key,omitempty"`        // "return", "escape", "backspace", "tab", "space", "up", "a", "1"…
+	Modifiers  []string `json:"modifiers,omitempty"`  // "shift", "command", "option", "control"
+	Text       string   `json:"text,omitempty"`
+	Button     string   `json:"button,omitempty"` // "home", "lock", "siri", "volumeUp" or "volumeDown"
+}
+
+// IOSInstallRequest installs an app built for the simulator: a .app
+// directory in the agent's worktree, which the Mac sees at the same path.
+type IOSInstallRequest struct {
+	Device string `json:"device,omitempty"`
+	Path   string `json:"path"`
+}
+
+// IOSLaunchRequest starts (or, with Terminate, stops) an installed app.
+type IOSLaunchRequest struct {
+	Device    string   `json:"device,omitempty"`
+	BundleID  string   `json:"bundleId"`
+	Args      []string `json:"args,omitempty"`
+	Terminate bool     `json:"terminate,omitempty"`
+}
+
+// IOSOpenURLRequest opens a URL on a simulator: a web page in Safari, or a
+// link into an app.
+type IOSOpenURLRequest struct {
+	Device string `json:"device,omitempty"`
+	URL    string `json:"url"`
+}
+
+// IOSForwardRequest makes ports of an agent's machine reach the Mac's
+// 127.0.0.1 at the same numbers, so an app in the iOS Simulator reaches
+// the agent's servers at http://localhost:<port>: a plain http:// host that
+// App Transport Security lets through, where the preview proxy's
+// *.localhost names aren't. No ports lists them; Stop gives them back (all
+// of the agent's, with no ports).
+type IOSForwardRequest struct {
+	Ports []int `json:"ports,omitempty"`
+	Stop  bool  `json:"stop,omitempty"`
+}
+
+// IOSForward is a port of the Mac's 127.0.0.1 that goes to an agent's.
+type IOSForward struct {
+	Port  int    `json:"port"`
+	Agent string `json:"agent"` // project/agent
+}
+
+// PreviewHeader routes a request through the preview proxy to
+// <port>.<agent>.<project> when its Host can't say so: the iOS Simulator's
+// forwards (internal/iossim) keep Host as localhost:<port>, which the
+// agent's servers then build their URLs from.
+const PreviewHeader = "X-AgentBox-Preview"
+
+// IOSUIRequest reads a simulator's screen through its accessibility tree,
+// or acts on an element of it. Action is empty to read it, "tap", "type"
+// (Text, into the text field Target names, if any), "scroll-to" (scroll
+// Target into view) or "wait" (until Target, an id:<id> or a label's text,
+// is on the screen, or with Gone isn't). Target is id:<identifier> or a
+// label; Near picks, among elements with the same label, the one nearest
+// an element whose label has that text.
+type IOSUIRequest struct {
+	Device    string `json:"device,omitempty"`
+	Action    string `json:"action,omitempty"`
+	Target    string `json:"target,omitempty"`
+	Near      string `json:"near,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Gone      bool   `json:"gone,omitempty"`
+	TimeoutMS int    `json:"timeoutMs,omitempty"`
+	// Force taps an element the hit-test couldn't confirm a tap lands on.
+	Force bool `json:"force,omitempty"`
+	// All lists every element, off the screen too.
+	All bool `json:"all,omitempty"`
+}
+
+// IOSUIResult is the screen, or what an action did to it, as text to print.
+type IOSUIResult struct {
+	Screen string `json:"screen"`
+	Text   string `json:"text"`
+	// Unchanged: an action changed nothing in the accessibility tree, so
+	// Look is a screenshot (PNG) for the agent to see whether it did.
+	Unchanged bool   `json:"unchanged,omitempty"`
+	Look      []byte `json:"look,omitempty"`
+}
+
+// IOSApp is an app installed on a simulator. A development build (Expo's
+// dev client) opens the agent's Metro with OpenURL.
+type IOSApp struct {
+	BundleID  string `json:"bundleId"`
+	Name      string `json:"name"`
+	DevClient bool   `json:"devClient,omitempty"`
+	OpenURL   string `json:"openUrl,omitempty"` // with <port> for Metro's
+}
+
+// IOSResult is what a simulator command printed, when it printed anything.
+type IOSResult struct {
+	Output string `json:"output,omitempty"`
 }
 
 // InAgentSocket is where the in-agent API socket appears inside every agent.
@@ -3000,9 +4476,18 @@ const InAgentMarker = "/etc/agentbox-image"
 
 type (
 	HubUser                     = hubapi.HubUser
-	HubSignupRequest            = hubapi.HubSignupRequest
+	HubInfo                     = hubapi.HubInfo
 	HubLoginRequest             = hubapi.HubLoginRequest
+	HubSetupRequest             = hubapi.HubSetupRequest
 	HubSession                  = hubapi.HubSession
+	HubMCPPairing               = hubapi.HubMCPPairing
+	HubMCPPairingRequest        = hubapi.HubMCPPairingRequest
+	HubPairRequest              = hubapi.HubPairRequest
+	HubPairing                  = hubapi.HubPairing
+	HubPairTokenRequest         = hubapi.HubPairTokenRequest
+	HubPairResult               = hubapi.HubPairResult
+	HubPairingInfo              = hubapi.HubPairingInfo
+	HubDevice                   = hubapi.HubDevice
 	HubEnvironment              = hubapi.HubEnvironment
 	HubCreateEnvironmentRequest = hubapi.HubCreateEnvironmentRequest
 	HubEnvironmentToken         = hubapi.HubEnvironmentToken
@@ -3015,11 +4500,261 @@ type RemoteStatus struct {
 	Connected  bool      `json:"connected"`
 	Since      time.Time `json:"since,omitzero,omitempty"`
 	Error      string    `json:"error,omitempty"`
+	// Pairing is a connection waiting for approval on a hub (POST
+	// /v1/remote/pair), until it's approved and the machine connects, or it
+	// fails.
+	Pairing *RemotePairing `json:"pairing,omitempty"`
 }
 
+// What an app paired over remote MCP may do. Each level includes the ones
+// before it. They are hubapi's MCPAccess* values.
+const (
+	MCPAccessRead = "read" // see projects, agents, pull requests and the lead's chat
+	MCPAccessChat = "chat" // and send messages to a project's lead
+	MCPAccessFull = "full" // and call the lead's own tools
+)
+
+// The apps the wizard knows how to set up; anything else is MCPClientOther.
+// Claude, ChatGPT and Poke sign in through a hub; Claude Code, Claude Desktop
+// and Cursor are given a bearer token.
+const (
+	MCPClientClaude        = "claude"
+	MCPClientChatGPT       = "chatgpt"
+	MCPClientPoke          = "poke"
+	MCPClientClaudeCode    = "claude-code"
+	MCPClientClaudeDesktop = "claude-desktop"
+	MCPClientCursor        = "cursor"
+	MCPClientOther         = "other"
+)
+
+// The ways an app paired over remote MCP reaches this machine.
+const (
+	// MCPRouteLocal is an app on this computer, at a loopback address of
+	// it (MCPLocal), with a bearer token. No hub, nothing on the network.
+	MCPRouteLocal = "local"
+	// MCPRouteTunnel is an app anywhere, through the tunnel phones use
+	// (MCPTunnel), with a bearer token.
+	MCPRouteTunnel = "tunnel"
+	// MCPRouteHub is an app that signs in through the hub this machine is
+	// connected to, with OAuth or the hub's token.
+	MCPRouteHub = "hub"
+)
+
+// MCPLocalPath is where, on the daemon's socket, the computer AgentBox's VM
+// runs on passes on what apps on it send to the local MCP port
+// (internal/lan.Forward). Only a local pairing's bearer token gets through.
+const MCPLocalPath = "/v1/remote/mcp/local/serve"
+
+// MCPPairing lets another app — Claude, ChatGPT, Claude Code, Cursor — use
+// this machine's AgentBox over remote MCP, by one of the MCPRoute* ways. The
+// machine keeps and enforces Access and Projects; revoking it is deleting it.
+type MCPPairing struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Route  string `json:"route"`  // an MCPRoute* value
+	Client string `json:"client"` // an MCPClient* value: which instructions to show
+	Access string `json:"access"` // an MCPAccess* value
+	// Projects are the projects it covers, by name; none is all of them,
+	// including those added later.
+	Projects   []string  `json:"projects"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastUsedAt time.Time `json:"lastUsedAt,omitzero,omitempty"`
+	// Apps are the OAuth clients signed in with it, by the name each gave
+	// the hub, when the hub could be asked.
+	Apps []string `json:"apps,omitempty"`
+}
+
+// MCPPairings is GET /v1/remote/mcp: the ways other apps can reach this
+// machine, and those paired.
+type MCPPairings struct {
+	// Available is false when this machine has no hub to be reached
+	// through, or its hub is too old; Reason is "no-hub", "offline" (the
+	// hub can't be reached now) or "old-hub", and Error what the hub said.
+	// They're the hub's route only: Local and Tunnel need no hub.
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Hub       string `json:"hub,omitempty"`
+	// URL is the MCP endpoint apps are given through the hub.
+	URL    string    `json:"url,omitempty"`
+	Local  MCPLocal  `json:"local"`
+	Tunnel MCPTunnel `json:"tunnel"`
+	// Pairings are the apps paired by every route, the oldest first.
+	Pairings []MCPPairing `json:"pairings"`
+}
+
+// MCPLocal is the route for apps on this computer: a port on its loopback
+// address, open while any app is paired for it.
+type MCPLocal struct {
+	Port int `json:"port"`
+	// URL is what such an app is given: http://127.0.0.1:<port>/mcp.
+	URL       string `json:"url"`
+	Listening bool   `json:"listening"`
+	// Error says why the port can't be opened, or what it waits for.
+	Error string `json:"error,omitempty"`
+}
+
+// MCPTunnel is the route through the tunnel phones use (LANTunnel), which
+// runs while either wants it. A quick tunnel's URL changes every time it
+// starts; a named tunnel's, or the hub's, doesn't.
+type MCPTunnel struct {
+	// Enabled is whether apps may reach this machine through it
+	// (PATCH /v1/remote/mcp).
+	Enabled   bool   `json:"enabled"`
+	Mode      string `json:"mode"`                // a LANTunnel* mode: quick, named or hub
+	State     string `json:"state"`               // as LANTunnel's
+	URL       string `json:"url,omitempty"`       // the MCP endpoint, while it runs
+	Error     string `json:"error,omitempty"`     // why it doesn't
+	Transport string `json:"transport,omitempty"` // as LANTunnel's: "tailscale" is reached only from the tailnet
+}
+
+// UpdateMCPRequest is PATCH /v1/remote/mcp: what's set is changed.
+type UpdateMCPRequest struct {
+	Tunnel *bool `json:"tunnel,omitempty"`
+	Port   *int  `json:"port,omitempty"` // the local route's; 0 is the default
+}
+
+// MCPLocalHost is GET /v1/remote/mcp/local/host, which the computer AgentBox's
+// VM runs on asks every lan.ReportEvery: whether to open the local MCP port,
+// and which.
+type MCPLocalHost struct {
+	Port int  `json:"port"`
+	Open bool `json:"open"`
+}
+
+// MCPLocalHostReport is PUT /v1/remote/mcp/local/host: how that port is.
+type MCPLocalHostReport struct {
+	Port      int    `json:"port"`
+	Listening bool   `json:"listening"`
+	Error     string `json:"error,omitempty"`
+}
+
+// MCPPairRequest is POST /v1/remote/mcp/pairings.
+type MCPPairRequest struct {
+	Label string `json:"label"`
+	// Route is an MCPRoute* value; "" is the hub's when this machine is
+	// connected to one, and the local one otherwise.
+	Route    string   `json:"route,omitempty"`
+	Client   string   `json:"client,omitempty"`
+	Access   string   `json:"access"`
+	Projects []string `json:"projects,omitempty"`
+	// Token asks the hub for a bearer token as well as a code, for an app
+	// that takes an API key instead of signing in with OAuth. Local and
+	// tunnel pairings always have one, and no code.
+	Token bool `json:"token,omitempty"`
+}
+
+// MCPPairingSecret is a pairing with what its app is given, shown once: the
+// URL, the code to type when the app signs in through the hub (which works
+// once, until CodeExpiresAt), and the bearer token when there is one.
+type MCPPairingSecret struct {
+	Pairing       MCPPairing `json:"pairing"`
+	URL           string     `json:"url"`
+	Code          string     `json:"code,omitempty"`
+	CodeExpiresAt time.Time  `json:"codeExpiresAt,omitzero,omitempty"`
+	Token         string     `json:"token,omitempty"`
+}
+
+// Pool is a pool of machines, on a Kubernetes cluster reached through a hub,
+// that agents can run on (GET /v1/pools). It never carries the pool's token.
+type Pool struct {
+	Name string `json:"name"`
+	Hub  string `json:"hub"`
+	// Projects are the projects whose agents may run on it, sorted; none
+	// until some are chosen.
+	Projects []string `json:"projects"`
+}
+
+// PoolBenchRequest is POST /v1/agents/{project}/{agent}/pool-bench: time what
+// a user waits for with a pool agent, from the daemon, reading only.
+type PoolBenchRequest struct {
+	// Samples is how many times each operation runs; 5 when zero.
+	Samples int `json:"samples,omitempty"`
+	// Old also times the old way, a WebSocket through the hub for each
+	// connection and command, for comparing.
+	Old bool `json:"old,omitempty"`
+}
+
+// PoolBench is what POST .../pool-bench measured.
+type PoolBench struct {
+	Pool string `json:"pool"`
+	Hub  string `json:"hub"`
+	// Ops are the times on the runner's mux, as the daemon reaches it now.
+	Ops []PoolBenchOp `json:"ops"`
+	// Old are the same the old way, when asked for.
+	Old []PoolBenchOp `json:"old,omitempty"`
+}
+
+// PoolBenchOp is one operation's times.
+type PoolBenchOp struct {
+	Op string `json:"op"`
+	// SamplesMs are its times in milliseconds, in the order they ran: the
+	// first is a cold one.
+	SamplesMs []int64 `json:"samplesMs"`
+	MedianMs  int64   `json:"medianMs"`
+	Bytes     int64   `json:"bytes,omitempty"`
+	Error     string  `json:"error,omitempty"`
+}
+
+// PoolProjectsRequest is PUT /v1/pools/{name}/projects: the projects the
+// pool serves, replacing those it did.
+type PoolProjectsRequest struct {
+	Projects []string `json:"projects"`
+}
+
+// PoolQueue is where a pool agent's machine is in its pool's queue
+// (Agent.PoolQueue).
+type PoolQueue struct {
+	// Position is its place in line, 1 being next; 0 when the hub didn't say.
+	Position int `json:"position,omitempty"`
+	// Waiting is set once it has been queued long enough that the pool is
+	// waiting for a machine, such as a node the cluster adds.
+	Waiting bool `json:"waiting,omitempty"`
+}
+
+// PoolRunner is the runner pod a pool agent's machine runs in
+// (Agent.PoolRunner).
+type PoolRunner struct {
+	// Pod is the runner pod's name.
+	Pod string `json:"pod"`
+	// Node is the Kubernetes node the pod runs on; absent when the runner
+	// didn't say (a chart from before it did).
+	Node string `json:"node,omitempty"`
+}
+
+// PoolConnectRequest is PUT /v1/pools/{name}: connects (or reconnects) a pool
+// with the pool token its admin gave out (abx_k_…).
+type PoolConnectRequest struct {
+	Hub   string `json:"hub"`
+	Token string `json:"token"`
+}
+
+// RemoteConnectRequest connects to a hub with an environment's token.
 type RemoteConnectRequest struct {
 	Hub   string `json:"hub"`
 	Token string `json:"token"`
+}
+
+// RemotePairRequest connects this machine to a hub by asking it for approval,
+// with no token: the hub shows Code to whoever approves it.
+type RemotePairRequest struct {
+	Hub string `json:"hub"`
+	// Name is the environment's, by default this machine's hostname.
+	Name string `json:"name,omitempty"`
+}
+
+// RemotePairing is a request to connect to a hub that waits for a device
+// signed in to it to approve Code, at ApproveURL or by typing it.
+type RemotePairing struct {
+	Hub        string    `json:"hub"`
+	Code       string    `json:"code"`
+	ApproveURL string    `json:"approveURL"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+	// QR is ApproveURL as a QR code, as in HubPairing.
+	QR []string `json:"qr,omitempty"`
+	// Error is why it stopped: denied, expired, or the hub failing. It
+	// stays until the next pairing or connection.
+	Error string `json:"error,omitempty"`
 }
 
 // The features anonymous usage stats count (Settings.UsageStats). A key names
@@ -3039,6 +4774,8 @@ const (
 	FeatureAgentCreateCodex    = "agent.create.codex"
 	FeatureAgentCreateOpenCode = "agent.create.opencode"
 	FeatureAgentCreateCursor   = "agent.create.cursor"
+	FeatureAgentCreateGemini   = "agent.create.gemini"
+	FeatureAgentCreateCopilot  = "agent.create.copilot"
 	FeatureAgentCreateByLead   = "agent.create.by_lead"
 	FeatureAgentDestroy        = "agent.destroy"
 	FeatureAgentRetire         = "agent.retire"
@@ -3054,6 +4791,8 @@ const (
 	FeatureLeadTurnCodex       = "lead.turn.codex"
 	FeatureLeadTurnOpenCode    = "lead.turn.opencode"
 	FeatureLeadTurnCursor      = "lead.turn.cursor"
+	FeatureLeadTurnGemini      = "lead.turn.gemini"
+	FeatureLeadTurnCopilot     = "lead.turn.copilot"
 	FeatureAgentCreateModel    = "agent.create.model"
 	FeatureAgentCreateEffort   = "agent.create.effort"
 	FeatureAgentCreateContext  = "agent.create.context"
@@ -3116,6 +4855,35 @@ type UsageStatsPending struct {
 	// EventsWaiting is every event not sent yet, of which Events holds the
 	// first report's worth.
 	EventsWaiting int `json:"eventsWaiting"`
+	// Health is the health events waiting, posted to EventsURL in a body
+	// of their own; "" when none waits.
+	Health string `json:"health"`
+	// Setup is the same for the setup funnel's events.
+	Setup string `json:"setup"`
+}
+
+// SetupFunnelReport is POST /v1/usage-events/setup: the steps of Setup the
+// front end took on the user's machine before the daemon was up to keep
+// them, the KVM check and the VM's making, handed over once it is. The
+// daemon keeps them as setup events like its own, when the usage stats are
+// on, and only their class of error leaves it.
+type SetupFunnelReport struct {
+	// Began is when the first of them began, in Unix seconds.
+	Began int64             `json:"began"`
+	Steps []SetupFunnelStep `json:"steps"`
+}
+
+// SetupFunnelStep is one of a SetupFunnelReport's steps.
+type SetupFunnelStep struct {
+	// Step is kvm_check or vm_ready.
+	Step string `json:"step"`
+	// Outcome is ok or failed, and for kvm_check missing or no_permission.
+	Outcome string `json:"outcome"`
+	// At is when it ended, in Unix seconds, and DurationS how long it took.
+	At        int64 `json:"at"`
+	DurationS int64 `json:"durationS"`
+	// Error is a failed step's error, which the daemon only classifies.
+	Error string `json:"error,omitempty"`
 }
 
 // AppFeatures are the keys the app may count through the API.
@@ -3228,7 +4996,9 @@ type VMGPU struct {
 	// Setup is how far readying the GPU has got when the VM's can be readied
 	// but isn't ready, as on a Mac's krunkit VM: one of the VMGPUSetup values.
 	// "" when there's nothing to ready, Kind's GPU being there or there being
-	// none to have.
+	// none to have. With Kind's GPU there and "GPU for agents" on, a krunkit
+	// VM building a newer driver says VMGPUSetupRunning, then
+	// VMGPUSetupFailed if it failed, agents keeping the one they have.
 	Setup string `json:"setup"`
 }
 
@@ -3270,4 +5040,50 @@ type GPUReport struct {
 type VulkanDevice struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+}
+
+// GitHubRepo is one of the repositories the default GitHub account can push
+// to, as the first run lists them to clone one as the first project.
+type GitHubRepo struct {
+	// FullName is owner/name.
+	FullName    string `json:"fullName"`
+	Description string `json:"description,omitempty"`
+	Private     bool   `json:"private"`
+	// PushedAt is when it was last pushed to, RFC 3339; the list is newest
+	// first.
+	PushedAt string `json:"pushedAt,omitempty"`
+	// CloneURL is its https:// URL, what CloneProjectRequest.URL takes.
+	CloneURL string `json:"cloneUrl"`
+}
+
+// DebugStats is what `agentbox debug stats` prints: the daemon's process and
+// Go runtime figures, and the size of what it keeps in memory, to tell what
+// grows over a long uptime. Served on the socket only, at /debug/stats.
+type DebugStats struct {
+	UptimeSeconds float64 `json:"uptimeSeconds"`
+	CPUSeconds    float64 `json:"cpuSeconds"` // user and system, since it started
+	Goroutines    int     `json:"goroutines"`
+	Threads       int     `json:"threads"`
+	FDs           int     `json:"fds"`
+	RSS           int64   `json:"rss"`    // bytes resident
+	Locked        int64   `json:"locked"` // bytes mlocked (VmLck)
+	HeapAlloc     uint64  `json:"heapAlloc"`
+	HeapInuse     uint64  `json:"heapInuse"`
+	HeapIdle      uint64  `json:"heapIdle"`
+	HeapReleased  uint64  `json:"heapReleased"`
+	StackInuse    uint64  `json:"stackInuse"`
+	Sys           uint64  `json:"sys"` // all the Go runtime has from the OS
+	MemoryLimit   int64   `json:"memoryLimit"`
+	NumGC         uint32  `json:"numGC"`
+	GCCPUFraction float64 `json:"gcCPUFraction"`
+	// DBOpen and DBInUse are state.db's pooled connections.
+	DBOpen  int `json:"dbOpen"`
+	DBInUse int `json:"dbInUse"`
+	// Chats are the conversations in memory, ChatsLoaded those with their
+	// transcript loaded, and ChatItems the items those hold.
+	Chats            int `json:"chats"`
+	ChatsLoaded      int `json:"chatsLoaded"`
+	ChatItems        int `json:"chatItems"`
+	Jobs             int `json:"jobs"` // jobs kept in memory
+	EventSubscribers int `json:"eventSubscribers"`
 }

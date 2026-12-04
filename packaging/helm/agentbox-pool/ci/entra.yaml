@@ -1,0 +1,13 @@
+# Sign in with Microsoft: the hub's Entra ID app registration, its client
+# secret in a Secret made by hand (hub.auth.entra in values.yaml).
+database:
+  mode: sqlite
+hub:
+  url: https://pool.example.com
+  auth:
+    entra:
+      enabled: true
+      tenantId: 11111111-2222-3333-4444-555555555555
+      clientId: 66666666-7777-8888-9999-000000000000
+      clientSecret:
+        existingSecret: agentbox-hub-entra

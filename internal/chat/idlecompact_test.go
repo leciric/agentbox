@@ -14,10 +14,10 @@ import (
 	"agentbox/internal/state"
 )
 
-// idleManager is a chat whose prompt cache lasts ttl, on a clock the test
+// cacheManager is a chat whose prompt cache lasts ttl, on a clock the test
 // moves, with turns that leave used tokens of context and record each prompt
 // as "session: text".
-func idleManager(t *testing.T, ttl time.Duration, used int64) (*Manager, *fakeTool, *fakeClock, func() []string) {
+func cacheManager(t *testing.T, ttl time.Duration, used int64) (*Manager, *fakeTool, *fakeClock, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var prompts []string
@@ -81,7 +81,7 @@ func TestAnIdleChatIsCompactedWhenItsCacheExpires(t *testing.T) {
 	for _, ttl := range []time.Duration{5 * time.Minute, time.Hour} {
 		t.Run(ttl.String(), func(t *testing.T) {
 			t.Parallel()
-			m, f, clock, _ := idleManager(t, ttl, 150_000)
+			m, f, clock, _ := cacheManager(t, ttl, 150_000)
 			say(t, m, "hi", 1)
 			if got := armed(t, clock); got != ttl {
 				t.Fatalf("the expiry is %s away, want %s", got, ttl)
@@ -123,7 +123,7 @@ func TestAnIdleChatIsCompactedWhenItsCacheExpires(t *testing.T) {
 // the conversation ahead of it.
 func TestATurnRestartsTheClockAndTheNextMessageReadsTheSummary(t *testing.T) {
 	t.Parallel()
-	m, f, clock, prompts := idleManager(t, time.Hour, 150_000)
+	m, f, clock, prompts := cacheManager(t, time.Hour, 150_000)
 	say(t, m, "hi", 1)
 	armed(t, clock)
 	clock.advance(59 * time.Minute)
@@ -176,7 +176,7 @@ func TestSmallChatsAndTheSettingKeepTheSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m, _, clock, prompts := idleManager(t, time.Hour, tc.used)
+			m, _, clock, prompts := cacheManager(t, time.Hour, tc.used)
 			say(t, m, "hi", 1)
 			armed(t, clock)
 			if tc.off {
@@ -204,7 +204,7 @@ func TestSmallChatsAndTheSettingKeepTheSession(t *testing.T) {
 // goes there with the transfer ahead of it: never to the session let go.
 func TestAMessageSentMidCompactionWaitsForTheFreshSession(t *testing.T) {
 	t.Parallel()
-	m, f, clock, prompts := idleManager(t, time.Hour, 150_000)
+	m, f, clock, prompts := cacheManager(t, time.Hour, 150_000)
 	say(t, m, "hi", 1)
 	armed(t, clock)
 
@@ -250,7 +250,7 @@ func TestAMessageSentMidCompactionWaitsForTheFreshSession(t *testing.T) {
 // brief, so the transfer starts where its session did.
 func TestTheSummaryStartsAfterTheLastRollover(t *testing.T) {
 	t.Parallel()
-	m, _, clock, _ := idleManager(t, time.Hour, 150_000)
+	m, _, clock, _ := cacheManager(t, time.Hour, 150_000)
 	say(t, m, "before the rollover", 1)
 	if err := m.Rollover(testAgent); err != nil {
 		t.Fatal(err)
@@ -265,5 +265,53 @@ func TestTheSummaryStartsAfterTheLastRollover(t *testing.T) {
 	}
 	if strings.Contains(it.Handoff, "before the rollover") || !strings.Contains(it.Handoff, "User: after it") {
 		t.Errorf("handoff %q, want only the turns since the rollover", it.Handoff)
+	}
+}
+
+// A chat whose tool was put to sleep (idle.go) before its cache expired stays
+// asleep, reading as ready, and the turn that wakes it starts the fresh
+// session with the transfer instead of resuming the old one.
+func TestAnAsleepChatWakesOnTheFreshSession(t *testing.T) {
+	t.Parallel()
+	m, f, clock, prompts := cacheManager(t, time.Hour, 150_000)
+	f.resume = true
+	m.IdleStop = func(state.Agent) (time.Duration, bool) { return 15 * time.Minute, true }
+	say(t, m, "hi", 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c := m.existing(testAgent.Ref())
+		c.mu.Lock()
+		armed := c.cacheTimer != nil
+		c.mu.Unlock()
+		if armed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the cache's expiry was never scheduled")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	clock.advance(time.Second)
+	for range 12 {
+		clock.advance(5 * time.Minute)
+	}
+	th, _ := m.Thread(testAgent)
+	if continued(th) == nil {
+		t.Fatalf("not compacted once the cache expired: %s", summary(th))
+	}
+	if !m.Asleep(testAgent.Ref()) || th.Session.State != api.ChatReady {
+		t.Errorf("asleep = %v, state %s; want it still asleep and ready", m.Asleep(testAgent.Ref()), th.Session.State)
+	}
+	if n := len(f.called(acp.MethodSessionNew)); n != 1 {
+		t.Errorf("%d sessions started while it slept, want only the first", n)
+	}
+
+	say(t, m, "next", 2)
+	got := prompts()
+	if len(got) != 2 || !strings.HasPrefix(got[1], "session-2: [AgentBox: context transfer]") {
+		t.Errorf("prompts %q, want the next on a fresh session after the transfer", got)
+	}
+	if n := len(f.called(acp.MethodSessionResume)); n != 0 {
+		t.Errorf("%d sessions resumed, want none: the old one is gone", n)
 	}
 }

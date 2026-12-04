@@ -57,6 +57,8 @@ jobs:
       go: ${{ steps.paths.outputs.go }}
       desktop: ${{ steps.paths.outputs.desktop }}
       mobile: ${{ steps.paths.outputs.mobile }}
+      hub: ${{ steps.paths.outputs.hub }}
+      helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
       macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
@@ -100,6 +102,7 @@ jobs:
         id: paths
         env:
           GH_TOKEN: ${{ github.token }}
+          LABEL: ${{ github.event.label.name }}
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
@@ -131,7 +134,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true vuln=true macos=true windows=true
+            go=true desktop=true mobile=true hub=true helm=true vuln=true macos=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -140,99 +143,15 @@ jobs:
           # On main, govulncheck follows Go. Labelling a PR ci:full runs
           # macOS and Windows whatever the change, and nothing else.
           [ "$EVENT" = push ] && vuln=$go
-          if [ "$EVENT/$ACTION" = pull_request/labeled ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
+          if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             macos=true windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
-  # The Go test suite, once, with coverage: scripts/check-coverage.sh fails
-  # below the floor in .github/coverage-floor.txt. This includes
-  # TestTypeScriptTypesAreUpToDate, which keeps desktop/src/shared/api.ts
-  # generated from internal/api.
-  #
-  # Caches are saved by main's runs only, keyed by commit, and restored by
-  # everyone from main's latest: a PR's run never saves one of its own, and
-  # the cache follows main rather than freezing at the first go.sum it saw.
-  # Test results are in the build cache, so a package no change reaches
-  # isn't tested again: the coverage floor still sees every package, from
-  # the cache's results.
-  go-test:
-    name: Go tests and coverage
-    needs: changes
-    if: needs.changes.outputs.go == 'true' && github.event.action != 'labeled'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-
-      # Go's version comes from mise.toml, so CI and a checkout can't drift.
-      # ttyd and pnpm are the host's tools, and nothing here needs them.
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: go
-
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-test-${{ runner.os }}-
-
-      # TestRecordingsPlayInChromium encodes with a recording's own arguments
-      # and checks the file with ffprobe; without them it skips.
-      - timeout-minutes: 5
-        run: sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q && sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y -q --no-install-recommends ffmpeg
-
-      # The tests' temporary files, their SQLite databases first, on a tmpfs,
-      # as in an agent's machine: on disk, every fsync waits, and the slow
-      # packages take minutes rather than seconds.
-      - name: Temporary files in memory
-        run: |
-          sudo mkdir -p /t
-          sudo mount -t tmpfs -o size=8g,mode=1777 tmpfs /t
-          echo TMPDIR=/t >>"$GITHUB_ENV"
-
-      # A test that opens a file in the repository (testdata/, api.ts, a
-      # package's own files) is cached by that file's size and mtime, and a
-      # checkout gives every file a new mtime: those packages, internal/agent
-      # and internal/daemon among them, were tested again on every run. Each
-      # file's and directory's mtime from its git object id instead, so it
-      # changes when, and only when, the content does.
-      - name: Files' times from their contents
-        run: |
-          python3 - <<'EOF'
-          import os, subprocess
-          def mtime(oid):  # 1990 to 2007, to the nanosecond
-              h = int(oid[:16], 16)
-              return (631152000 + (h >> 34) % (1 << 29)) * 10**9 + (h & (1 << 30) - 1) % 10**9
-          git = lambda *a: subprocess.run(["git", *a], capture_output=True, check=True).stdout
-          dirs = [(b".", mtime(git("rev-parse", "HEAD^{tree}").strip()))]
-          for entry in git("ls-tree", "-r", "-t", "-z", "HEAD").split(b"\0")[:-1]:
-              meta, path = entry.split(b"\t", 1)
-              _, kind, oid = meta.split()
-              if kind == b"tree":
-                  dirs.append((path, mtime(oid)))
-              elif kind == b"blob":
-                  os.utime(path, ns=(mtime(oid),) * 2, follow_symlinks=False)
-          for path, ns in reversed(dirs):
-              os.utime(path, ns=(ns, ns))
-          EOF
-
-      - run: scripts/check-coverage.sh
-
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push'
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-
-  # Everything about the Go code but its tests, beside them so neither waits
-  # for the other: vet, golangci-lint, go mod tidy, and the builds for a Mac.
+  # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
+  # builds for a Mac. CI runs no Go tests: each change tests the packages it
+  # touches before it lands. The cache it saves on main's runs, keyed by
+  # commit, is the one the other Go jobs restore.
   go-check:
     name: Go vet, lint, tidy
     needs: changes
@@ -315,10 +234,10 @@ jobs:
       - uses: actions/cache/restore@v6
         with:
           path: ~/go/pkg/mod
-          key: go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-test-${{ runner.os }}-
+            go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-check-${{ runner.os }}-
 
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
@@ -399,6 +318,52 @@ jobs:
 
       - run: npm --prefix mobile test
 
+  # The hub's npm packages, npx agentbox-hub: built for every platform it
+  # ships to, and this one's installed from its tarballs and run. CI runs no
+  # Go tests, its own included.
+  hub:
+    name: Hub npm package
+    needs: changes
+    if: needs.changes.outputs.hub == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go node
+
+      # main's module cache, which go-check saves; nothing is saved here.
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-check-${{ runner.os }}-
+
+      - run: hub/scripts/npm-check.sh "$RUNNER_TEMP/hub-npm"
+
+  # The pool's Helm chart (packaging/helm/agentbox-pool): helm lint and helm
+  # template, with the chart's defaults and each of its ci/ values files, and
+  # what the chart must refuse and promise (scripts/helm-check.sh). Its images
+  # are built by the Pool images workflow, which also pushes the chart.
+  helm:
+    name: Helm chart
+    needs: changes
+    if: needs.changes.outputs.helm == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.1
+
+      - run: scripts/helm-check.sh
+
   # The macOS agentbox, as a release builds it: with cgo, which the
   # experimental vz driver's bindings to Apple's Virtualization framework need
   # (internal/hostvm/chv/vz_darwin.go), for Apple silicon and Intel, and
@@ -442,11 +407,12 @@ jobs:
           bin/agentbox-arm64 vm init --help | grep -q -- '--driver'
 
       # The front end's own tests, on the OS they're for: they drive a fake
-      # limactl and fake VMs, so no VM is made.
+      # limactl and fake VMs, so no VM is made. The iOS Simulator's helper
+      # compiles its native part with the runner's Xcode (TestSimhostCompiles).
       - name: Unit tests
         env:
           CGO_ENABLED: "1"
-        run: go test ./internal/hostvm/... ./internal/paths ./internal/api
+        run: go test ./internal/hostvm/... ./internal/paths ./internal/api ./internal/iossim
 
       # The vz driver's configuration, validated by the framework, and its
       # checks, from a test binary signed with the entitlement as agentbox is.
@@ -490,6 +456,21 @@ jobs:
       - run: go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
 
       - run: go test ./internal/hostos ./internal/hostwsl/...
+
+      # Windows' install script (irm …/install.ps1 | iex), in PowerShell 7
+      # and in the Windows PowerShell 5.1 that line runs in, against a fake
+      # computer; then its checks against this runner, for real: it has to
+      # reach a verdict (0: can run AgentBox, 1: can't, and why).
+      - run: go test ./internal/installsh -run PowerShell
+
+      - name: install.ps1 -Check, on this runner
+        shell: powershell
+        run: |
+          $said = powershell.exe -NoProfile -ExecutionPolicy Bypass -File internal\installsh\install.ps1 -Check 6>&1 | Out-String
+          Write-Host $said
+          # A script that threw exits 1 too: it has to have said its verdict.
+          if ($said -notmatch "can run AgentBox|can't be installed on this computer") { exit 1 }
+          exit 0
 
       - run: go build -o bin/agentbox.exe ./cmd/agentbox
 

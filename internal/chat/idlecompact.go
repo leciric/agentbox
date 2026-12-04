@@ -29,11 +29,17 @@ import (
 //
 // It happens when the cache expires rather than when the next message
 // arrives, so that message doesn't wait on it: if the session was running, a
-// fresh one is started straight away, as idle as the one it replaces. A
+// fresh one is started straight away, as idle as the one it replaces; if its
+// tool was put to sleep (idle.go), it stays asleep, and the turn that wakes it
+// starts the fresh session instead of resuming the old one. A
 // message sent while that fresh session is still starting waits for it, as
 // any first message of a chat does (prompt waits on the adapter's start), and
 // goes to the fresh session with the transfer ahead of it — never to the old
 // one.
+//
+// claude-agent-acp also compacts an idle session by itself shortly before an
+// hour's cache runs out, while it is running (compact.go): that reads the
+// cache and writes a smaller one, and the clock starts again from it.
 //
 // What it leaves alone: a chat below idleCompactFloor, where a cold re-read
 // costs about what the summary would; one that is busy, waiting on a usage
@@ -64,18 +70,18 @@ func (m *Manager) compactIdleChats() bool {
 	return on
 }
 
-// cacheIdle starts the clock on the session's prompt cache: the chat has just
+// startCacheClock starts the clock on the session's prompt cache: the chat has just
 // gone idle, its cache was last written moments ago, and it expires after the
 // tool's TTL unless something uses the session first. Anything that does —
-// a turn, a hidden prompt — calls it off (stopIdle) and, when it ends idle,
+// a turn, a hidden prompt — calls it off (stopCacheClock) and, when it ends idle,
 // starts it again. The TTL is the daemon's to work out (CacheTTL), off the
 // lock; the timer counts from now regardless. The conversation is locked.
-func (c *conversation) cacheIdle() {
-	c.stopIdle()
+func (c *conversation) startCacheClock() {
+	c.stopCacheClock()
 	if c.m.CacheTTL == nil || c.agent.AI != "claude" || c.gone {
 		return
 	}
-	gen, agent, since := c.idleGen, c.agent, c.m.now()
+	gen, agent, since := c.cacheGen, c.agent, c.m.now()
 	c.m.background.Go(func() {
 		if !c.m.compactIdleChats() {
 			return
@@ -86,37 +92,37 @@ func (c *conversation) cacheIdle() {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.idleGen != gen || c.gone {
+		if c.cacheGen != gen || c.gone {
 			return
 		}
-		c.idleTimer = c.m.after(ttl-c.m.now().Sub(since), func() { c.cacheExpired(gen, ttl) })
+		c.cacheTimer = c.m.after(ttl-c.m.now().Sub(since), func() { c.cacheExpired(gen, ttl) })
 	})
 }
 
-// stopIdle calls off the clock cacheIdle started: the session is in use
+// stopCacheClock calls off the clock startCacheClock started: the session is in use
 // again, or has gone. The conversation is locked.
-func (c *conversation) stopIdle() {
-	c.idleGen++
-	if c.idleTimer != nil {
-		c.idleTimer.Stop()
-		c.idleTimer = nil
+func (c *conversation) stopCacheClock() {
+	c.cacheGen++
+	if c.cacheTimer != nil {
+		c.cacheTimer.Stop()
+		c.cacheTimer = nil
 	}
 }
 
 // cacheExpired is the cache running out on a chat that has been idle since
-// cacheIdle numbered gen.
+// startCacheClock numbered gen.
 func (c *conversation) cacheExpired(gen uint64, ttl time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.idleGen != gen || c.gone || c.m.closing.Load() {
+	if c.cacheGen != gen || c.gone || c.m.closing.Load() {
 		return
 	}
-	c.idleTimer = nil
+	c.cacheTimer = nil
 	if len(c.session.Background) > 0 {
 		// Work the last turn left running still belongs to this session, and
 		// the turn it wakes when it ends starts the clock again. Look again
 		// later in case it ends without one.
-		c.idleTimer = c.m.after(ttl, func() { c.cacheExpired(gen, ttl) })
+		c.cacheTimer = c.m.after(ttl, func() { c.cacheExpired(gen, ttl) })
 		return
 	}
 	if c.keepsSession() {
@@ -131,7 +137,7 @@ func (c *conversation) cacheExpired(gen uint64, ttl time.Duration) {
 		return
 	}
 	c.m.logf("chat %s: idle past its %s prompt cache with %d tokens of context; continuing from a summary", c.agent.Ref(), ttl, used)
-	running := c.adapter != nil
+	running, asleep := c.adapter != nil, c.asleep
 	it, err := c.handOff(Handoff(c.sinceRollover(), idleIntro(ttl)), idleNotice(ttl, used), c.lastTurn())
 	if err != nil {
 		c.m.logf("chat %s: continuing from a summary: %v", c.agent.Ref(), err)
@@ -139,9 +145,16 @@ func (c *conversation) cacheExpired(gen uint64, ttl time.Duration) {
 		return
 	}
 	it.CacheExpired = &api.ChatCacheExpired{TTLSeconds: int64(ttl / time.Second), ContextUsed: used}
-	if running {
+	switch {
+	case running:
 		// Ready for the next message, as the old one was.
 		c.startAdapter()
+	case asleep:
+		// Its tool was put to sleep (idle.go) and stays so: the turn that
+		// wakes it now starts the fresh session rather than resuming this one.
+		c.asleep = true
+		c.session.State = c.stateNow()
+		c.markSession()
 	}
 	c.flush(true)
 	if c.m.Continued != nil {

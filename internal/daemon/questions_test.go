@@ -250,3 +250,72 @@ func TestBranchPrefixIsSetPerProject(t *testing.T) {
 		t.Errorf("the brief preview doesn't name mine/agent-01:\n%s", brief)
 	}
 }
+
+// A question stays waiting only while its agent does. One the agent stopped
+// waiting on (its ask stopped with its turn or machine, or timed out in its
+// shell) is closed, and one the user says was settled in the chat is closed
+// by hand, waking the agent if it still waits: neither marks its session as
+// needing the user any more.
+func TestQuestionsNobodyWaitsOnAreClosed(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Reminders page")
+
+	// The agent stops waiting on an escalated question.
+	askCtx, stop := context.WithCancel(ctx)
+	errs := make(chan error, 1)
+	go func() {
+		_, err := d.srv.askForTest(askCtx, a, "Which payment provider?", "")
+		errs <- err
+	}()
+	id := waitForQuestion(t, d, "hello-stack")
+	if _, err := d.srv.store.EscalateQuestion(ctx, id, "a product decision"); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	if err := <-errs; err == nil {
+		t.Error("the stopped ask returned no error")
+	}
+	if q, _ := d.srv.store.Question(ctx, id); q.Status != state.QuestionCancelled || q.Answer != questionAbandoned {
+		t.Errorf("the question nobody waits on is %s (%q), want cancelled", q.Status, q.Answer)
+	}
+
+	// The user dismisses one the agent still waits on: it is told.
+	go func() {
+		_, err := d.srv.askForTest(ctx, a, "Paginate?", "")
+		errs <- err
+	}()
+	id = waitForQuestion(t, d, "hello-stack")
+	if _, err := d.srv.store.EscalateQuestion(ctx, id, "the user's call"); err != nil {
+		t.Fatal(err)
+	}
+	q, err := d.client.DismissQuestion(ctx, "hello-stack", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Status != state.QuestionCancelled || q.Answer != questionResolvedInChat {
+		t.Errorf("the dismissed question is %+v", q)
+	}
+	select {
+	case err := <-errs:
+		if err == nil || !strings.Contains(err.Error(), questionResolvedInChat) {
+			t.Errorf("the waiting agent got %v, want told it was resolved in chat", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting agent was never woken")
+	}
+	if left, _ := d.client.Questions(ctx, "hello-stack", false); len(left) != 0 {
+		t.Errorf("still waiting: %+v", left)
+	}
+	if _, err := d.client.DismissQuestion(ctx, "hello-stack", id); err == nil {
+		t.Error("dismissed a question already closed")
+	}
+	if _, err := d.client.DismissQuestion(ctx, "other", id); err == nil {
+		t.Error("dismissed a question through another project")
+	}
+}
