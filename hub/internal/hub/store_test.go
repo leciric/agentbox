@@ -193,3 +193,81 @@ func TestPasswords(t *testing.T) {
 		t.Error("CheckPassword gave the wrong answer")
 	}
 }
+
+func TestStoreUsersListAndDelete(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		owner := User{ID: "usr_owner", Name: "Owner", CreatedAt: now}
+		ana := User{ID: "usr_ana", Email: "Ana@Contoso.example", Name: "Ana", CreatedAt: now.Add(time.Second)}
+		for _, u := range []User{ana, owner} {
+			if err := s.CreateUser(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+		}
+		users, err := s.Users(ctx)
+		if err != nil || len(users) != 2 || users[0].ID != owner.ID || users[0].Email != "" || users[1].Email != "ana@contoso.example" || users[1].PasswordHash != "" {
+			t.Fatalf("Users = %+v, %v", users, err)
+		}
+
+		// A user added by email gets a Microsoft account once, never a second.
+		link := EntraLink{UserID: ana.ID, TenantID: "t", ObjectID: "oid-1", Username: "ana", CreatedAt: now}
+		if err := s.AddEntraLink(ctx, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AddEntraLink(ctx, EntraLink{UserID: ana.ID, TenantID: "t", ObjectID: "oid-2", CreatedAt: now}); !errors.Is(err, ErrExists) {
+			t.Errorf("a second link for the user: err = %v, want ErrExists", err)
+		}
+		if err := s.AddEntraLink(ctx, EntraLink{UserID: owner.ID, TenantID: "t", ObjectID: "oid-1", CreatedAt: now}); !errors.Is(err, ErrExists) {
+			t.Errorf("another user's object ID: err = %v, want ErrExists", err)
+		}
+		if l, err := s.EntraLinkOf(ctx, ana.ID); err != nil || l.ObjectID != "oid-1" {
+			t.Errorf("EntraLinkOf = %+v, %v", l, err)
+		}
+
+		// Deleting her takes what she has with her, and nobody else's.
+		if err := s.CreateSession(ctx, Session{ID: "dev_ana", TokenHash: "h-ana", UserID: ana.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateSession(ctx, Session{ID: "dev_owner", TokenHash: "h-owner", UserID: owner.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateEnvironment(ctx, Environment{ID: "env_ana", OwnerID: ana.ID, Name: "laptop", TokenHash: "e-ana", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateMCPPairing(ctx, MCPPairing{ID: "mcp_ana", EnvironmentID: "env_ana", Label: "Claude", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateMCPToken(ctx, MCPToken{TokenHash: "m-ana", PairingID: "mcp_ana", Kind: mcpTokenStatic, CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteUser(ctx, ana.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UserByEmail(ctx, "ana@contoso.example"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted user: err = %v", err)
+		}
+		if _, err := s.Session(ctx, "h-ana", now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted user's session: err = %v", err)
+		}
+		if _, err := s.Environment(ctx, "env_ana"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted user's environment: err = %v", err)
+		}
+		if _, err := s.MCPToken(ctx, "m-ana", now); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted user's MCP token: err = %v", err)
+		}
+		if _, err := s.UserByEntra(ctx, "t", "oid-1"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a deleted user's Microsoft account: err = %v", err)
+		}
+		if _, err := s.Session(ctx, "h-owner", now); err != nil {
+			t.Errorf("the owner's session went too: %v", err)
+		}
+		if err := s.DeleteUser(ctx, ana.ID); !errors.Is(err, ErrNotFound) {
+			t.Errorf("deleting her again: err = %v, want ErrNotFound", err)
+		}
+		// Her email is free for the owner to add again.
+		if err := s.CreateUser(ctx, User{ID: "usr_ana2", Email: "ana@contoso.example", CreatedAt: now}); err != nil {
+			t.Errorf("adding her again: %v", err)
+		}
+	})
+}

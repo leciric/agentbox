@@ -20,10 +20,15 @@ import (
 )
 
 // Sign in with Microsoft: OpenID Connect against one Entra ID tenant, with
-// the authorization code flow and PKCE. Nobody is matched by email: a user
-// signed in another way links their Microsoft account from /hub/, which
-// keeps its tenant and object ID (EntraLink), and from then on that account
-// signs them in. An account nobody linked is refused; none is ever made.
+// the authorization code flow and PKCE. A user's Microsoft account is known
+// by its tenant and object ID (EntraLink), which never change, and from then
+// on that account signs them in. It gets linked one of two ways: the owner,
+// who has no email, signs in another way and links theirs from the Devices
+// page; a user the owner added by email (users.go) is linked the first time
+// they sign in with Microsoft with that email. The ID token is verified as
+// the configured tenant's, so its email is as good as the tenant's directory:
+// that tenant is the trust boundary. An account nobody added is refused; none
+// is ever made.
 
 const (
 	entraPath         = "/hub/auth/entra"
@@ -38,6 +43,9 @@ const (
 	entraCacheFor   = 24 * time.Hour
 	entraRefetchMin = time.Minute
 )
+
+// entraScope asks for the ID token, with the user's name and email.
+const entraScope = "openid profile email"
 
 // DefaultEntraAuthority is Microsoft's global cloud.
 const DefaultEntraAuthority = "https://login.microsoftonline.com"
@@ -169,6 +177,7 @@ type entraClaims struct {
 	IssuedAt          int64    `json:"iat"`
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
+	Email             string   `json:"email"`
 }
 
 // audience is aud, a string or a list of them.
@@ -271,7 +280,7 @@ func (e *Entra) exchange(ctx context.Context, code, verifier, redirectURI string
 		"client_id":     {e.ClientID},
 		"client_secret": {e.ClientSecret},
 		"code_verifier": {verifier},
-		"scope":         {"openid profile"},
+		"scope":         {entraScope},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, meta.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -407,7 +416,7 @@ func (s *Server) entraStart(w http.ResponseWriter, r *http.Request, f entraFlow)
 		"response_type":         {"code"},
 		"response_mode":         {"query"},
 		"redirect_uri":          {s.baseURL(r) + entraCallbackPath},
-		"scope":                 {"openid profile"},
+		"scope":                 {entraScope},
 		"state":                 {state},
 		"nonce":                 {f.nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
@@ -468,9 +477,12 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.Store.UserByEntra(ctx, claims.TenantID, claims.ObjectID)
 	if errors.Is(err, ErrNotFound) {
-		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not linked", username, claims.ObjectID, clientIP(r))
-		s.entraPage(w, r, http.StatusForbidden, fmt.Sprintf("The Microsoft account %s isn't linked to an account on this hub. Sign in another way first, then choose “Link Microsoft account” on the hub's Devices page.", cmpOr(username, "you signed in with")))
-		return
+		var status int
+		var msg string
+		if u, status, msg = s.entraLinkByEmail(r, claims, username); msg != "" {
+			s.entraPage(w, r, status, msg)
+			return
+		}
 	} else if err != nil {
 		s.entraPage(w, r, http.StatusInternalServerError, err.Error())
 		return
@@ -483,6 +495,33 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 	setCookie(w, r, tok, sess.ExpiresAt)
 	s.logf("%s signed in with Microsoft (%s) from %s (%s)", cmpOr(u.Email, u.ID), username, clientIP(r), f.label)
 	http.Redirect(w, r, f.next, http.StatusSeeOther)
+}
+
+// entraLinkByEmail links a Microsoft account nobody linked yet to the user
+// the owner added with its email, the first time it signs in. It answers why
+// not otherwise: a status and what to tell the browser.
+func (s *Server) entraLinkByEmail(r *http.Request, claims entraClaims, username string) (User, int, string) {
+	ctx := r.Context()
+	email := strings.TrimSpace(cmpOr(claims.Email, claims.PreferredUsername))
+	who := cmpOr(email, cmpOr(username, "The Microsoft account you signed in with"))
+	u, err := s.Store.UserByEmail(ctx, email)
+	if errors.Is(err, ErrNotFound) {
+		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not added", email, claims.ObjectID, clientIP(r))
+		return User{}, http.StatusForbidden, fmt.Sprintf("%s hasn't been added to this hub: ask its owner to add your email. If you are its owner, sign in another way, then choose “Link Microsoft account” on the Devices page.", who)
+	} else if err != nil {
+		return User{}, http.StatusInternalServerError, err.Error()
+	}
+	// AddEntraLink never replaces a link: a user linked to another Microsoft
+	// account keeps it, and no other takes it over by having the email.
+	err = s.Store.AddEntraLink(ctx, EntraLink{UserID: u.ID, TenantID: claims.TenantID, ObjectID: claims.ObjectID, Username: cmpOr(username, email), CreatedAt: time.Now()})
+	if errors.Is(err, ErrExists) {
+		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: its user is linked to another object ID", email, claims.ObjectID, clientIP(r))
+		return User{}, http.StatusForbidden, fmt.Sprintf("The account for %s on this hub is already linked to another Microsoft account: sign in with that one, or ask the hub's owner.", who)
+	} else if err != nil {
+		return User{}, http.StatusInternalServerError, err.Error()
+	}
+	s.logf("%s signed in with Microsoft for the first time: linked to oid %s", email, claims.ObjectID)
+	return u, 0, ""
 }
 
 func (s *Server) entraFinishLink(w http.ResponseWriter, r *http.Request, f entraFlow, claims entraClaims, username string) {

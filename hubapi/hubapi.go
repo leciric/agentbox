@@ -71,7 +71,12 @@ const (
 	PathPairings = "/v1/pairings"
 	// PathDevices lists the signed-in user's devices (GET, []HubDevice); a
 	// DELETE of PathDevices/<id> revokes one.
-	PathDevices      = "/v1/devices"
+	PathDevices = "/v1/devices"
+	// PathUsers is the hub's owner's list of its accounts (GET,
+	// []HubUserEntry). The owner adds one by email (POST a HubAddUserRequest,
+	// answered with its HubUserEntry), who then signs in with Microsoft, and
+	// removes one (DELETE PathUsers/<id>), signing it out everywhere.
+	PathUsers        = "/v1/users"
 	PathEnvironments = "/v1/environments"
 	// PathConnect is the WebSocket an environment dials to open its tunnel,
 	// authenticating with its environment token.

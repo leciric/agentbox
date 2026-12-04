@@ -271,7 +271,7 @@ func TestEntraLinkSignInAndUnlink(t *testing.T) {
 	if resp, body := send(t, h.browser(owner), "POST", h.http.URL+"/hub/auth/entra/unlink", "Origin", h.http.URL); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("unlink: %d %s", resp.StatusCode, body)
 	}
-	if resp, body := h.signInWithMicrosoft(f, h.browser(""), oid); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "linked") {
+	if resp, body := h.signInWithMicrosoft(f, h.browser(""), oid); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "hasn&#39;t been added to this hub") {
 		t.Fatalf("after unlinking: %d %s", resp.StatusCode, body)
 	}
 }
@@ -282,7 +282,7 @@ func TestEntraRefusesUnlinkedAccount(t *testing.T) {
 	h.linkMicrosoft(f, owner, "aaaaaaaa-0000-0000-0000-000000000001")
 	c := h.browser("")
 	resp, body := h.signInWithMicrosoft(f, c, "bbbbbbbb-0000-0000-0000-000000000002")
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "isn&#39;t linked to an account on this hub") {
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "ana@contoso.example hasn&#39;t been added to this hub: ask its owner to add your email") {
 		t.Fatalf("unlinked account: %d %s", resp.StatusCode, body)
 	}
 	if sessionCookie(c, h.http.URL) != "" {
@@ -437,4 +437,89 @@ func mustURL(s string) *url.URL {
 		panic(err)
 	}
 	return u
+}
+
+// addUser is the owner adding a teammate by email.
+func (h *testHub) addUser(owner, email string) hubapi.HubUserEntry {
+	h.t.Helper()
+	return decode[hubapi.HubUserEntry](h.t, h.do("POST", hubapi.PathUsers, owner, hubapi.HubAddUserRequest{Email: email}), http.StatusCreated)
+}
+
+func TestEntraSignsInAUserTheOwnerAdded(t *testing.T) {
+	h, f := newEntraHub(t)
+	owner := h.claim()
+	const oid = "aaaaaaaa-0000-0000-0000-000000000001"
+	// In another case than Microsoft's preferred_username, ana@contoso.example.
+	added := h.addUser(owner, "Ana@Contoso.Example")
+	if added.Email != "ana@contoso.example" || added.Microsoft != "" {
+		t.Fatalf("added %+v", added)
+	}
+
+	c := h.browser("")
+	resp, body := h.signInWithMicrosoft(f, c, oid)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/hub/connect" {
+		t.Fatalf("first sign-in: %d %s", resp.StatusCode, body)
+	}
+	token := sessionCookie(c, h.http.URL)
+	if me := decode[hubapi.HubUser](t, h.do("GET", hubapi.PathMe, token, nil), 200); me.ID != added.ID {
+		t.Fatalf("signed in as %+v, not %s", me, added.ID)
+	}
+	users := decode[[]hubapi.HubUserEntry](t, h.do("GET", hubapi.PathUsers, owner, nil), 200)
+	if len(users) != 2 || !users[0].Owner || users[1].ID != added.ID || users[1].Microsoft != "ana@contoso.example" {
+		t.Fatalf("users after her sign-in: %+v", users)
+	}
+	// From then on her Microsoft account is what signs her in, whatever
+	// email it shows.
+	f.edit = func(c map[string]any) { c["preferred_username"] = "ana.lima@contoso.example" }
+	c2 := h.browser("")
+	if resp, body := h.signInWithMicrosoft(f, c2, oid); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("second sign-in: %d %s", resp.StatusCode, body)
+	}
+	if me := decode[hubapi.HubUser](t, h.do("GET", hubapi.PathMe, sessionCookie(c2, h.http.URL), nil), 200); me.ID != added.ID {
+		t.Fatalf("second sign-in as %+v", me)
+	}
+
+	// The email claim comes before preferred_username, a UPN that needn't
+	// be an address.
+	bo := h.addUser(owner, "bo@contoso.example")
+	f.edit = func(c map[string]any) { c["email"] = "Bo@contoso.example"; c["preferred_username"] = "bo_upn@contoso.onmicrosoft.com" }
+	c3 := h.browser("")
+	if resp, body := h.signInWithMicrosoft(f, c3, "bbbbbbbb-0000-0000-0000-000000000002"); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("sign-in by the email claim: %d %s", resp.StatusCode, body)
+	}
+	if me := decode[hubapi.HubUser](t, h.do("GET", hubapi.PathMe, sessionCookie(c3, h.http.URL), nil), 200); me.ID != bo.ID {
+		t.Fatalf("signed in by the email claim as %+v", me)
+	}
+}
+
+func TestEntraRefusesAnEmailLinkedToAnotherAccount(t *testing.T) {
+	h, f := newEntraHub(t)
+	owner := h.claim()
+	added := h.addUser(owner, "ana@contoso.example")
+	if resp, body := h.signInWithMicrosoft(f, h.browser(""), "aaaaaaaa-0000-0000-0000-000000000001"); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("first sign-in: %d %s", resp.StatusCode, body)
+	}
+	// Another Microsoft account of the tenant, with the same email.
+	c := h.browser("")
+	resp, body := h.signInWithMicrosoft(f, c, "cccccccc-0000-0000-0000-000000000003")
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "already linked to another Microsoft account") {
+		t.Fatalf("another account with her email: %d %s", resp.StatusCode, body)
+	}
+	if sessionCookie(c, h.http.URL) != "" {
+		t.Fatal("the other account got a session")
+	}
+	if l, err := h.store.EntraLinkOf(context.Background(), added.ID); err != nil || l.ObjectID != "aaaaaaaa-0000-0000-0000-000000000001" {
+		t.Fatalf("her link became %+v, %v", l, err)
+	}
+}
+
+func TestEntraNeverLinksTheOwnerByEmail(t *testing.T) {
+	// The owner has no email: an account named like its ID matches nothing.
+	h, f := newEntraHub(t)
+	owner := h.claim()
+	me := decode[hubapi.HubUser](t, h.do("GET", hubapi.PathMe, owner, nil), 200)
+	f.edit = func(c map[string]any) { c["email"] = me.ID; c["preferred_username"] = me.ID }
+	if resp, body := h.signInWithMicrosoft(f, h.browser(""), "aaaaaaaa-0000-0000-0000-000000000001"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("an account named like the owner's ID: %d %s", resp.StatusCode, body)
+	}
 }
