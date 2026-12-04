@@ -482,7 +482,10 @@ func TestEntraSignsInAUserTheOwnerAdded(t *testing.T) {
 	// The email claim comes before preferred_username, a UPN that needn't
 	// be an address.
 	bo := h.addUser(owner, "bo@contoso.example")
-	f.edit = func(c map[string]any) { c["email"] = "Bo@contoso.example"; c["preferred_username"] = "bo_upn@contoso.onmicrosoft.com" }
+	f.edit = func(c map[string]any) {
+		c["email"] = "Bo@contoso.example"
+		c["preferred_username"] = "bo_upn@contoso.onmicrosoft.com"
+	}
 	c3 := h.browser("")
 	if resp, body := h.signInWithMicrosoft(f, c3, "bbbbbbbb-0000-0000-0000-000000000002"); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("sign-in by the email claim: %d %s", resp.StatusCode, body)
