@@ -26,7 +26,9 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/credentials"
+	"agentbox/internal/github"
 	"agentbox/internal/image"
+	"agentbox/internal/inagent"
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
 	"agentbox/internal/pressure"
@@ -89,6 +91,8 @@ type testConfig struct {
 	dockerPruneTimeout time.Duration
 	// releasesURL is Config.ReleasesURL; empty is a port nothing listens on.
 	releasesURL string
+	// updateInterval is Config.UpdateInterval; zero is update.Interval.
+	updateInterval time.Duration
 	// npmRegistry is Config.NPMRegistry; empty is a port nothing listens on.
 	npmRegistry string
 	// loginCallbackUnreachable is the daemon's: a browser that can't reach
@@ -114,6 +118,13 @@ func TestMain(m *testing.M) {
 	// Nor do image builds: they build here, rather than download the
 	// published image.
 	_ = os.Setenv("AGENTBOX_IMAGES_URL", "off")
+	// The tests may run on an agent, where a daemon sends nothing, ever
+	// (update.InAgent): they look at no marker, socket or hostname that is
+	// there, and the tests of that rule set what they want to see.
+	noAgent := filepath.Join(os.TempDir(), fmt.Sprintf("agentbox-no-agent-%d", os.Getpid()))
+	_ = os.Setenv(inagent.MarkerEnv, noAgent+".marker")
+	_ = os.Setenv(inagent.SocketEnv, noAgent+".sock")
+	_ = os.Setenv(inagent.HostnameEnv, "front-end-host")
 	// The daemon runs git itself, so git's isolation from the developer's
 	// configuration has to be the whole process's too.
 	// Nor on what an earlier release's shared budget left on this host,
@@ -173,6 +184,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		ReleasesURL:      cmp.Or(tc.releasesURL, "http://127.0.0.1:1"),
 		NPMRegistry:      cmp.Or(tc.npmRegistry, "http://127.0.0.1:1"),
 		UpdateStartDelay: -1,
+		UpdateInterval:   tc.updateInterval,
 		PreviewAddr:      cmp.Or(tc.previewAddr, "off"),
 		GitHubAPI:        gh.URL,
 		// Every fake connector server listens on loopback.
@@ -191,15 +203,24 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	srv.askAside = func(context.Context, state.Agent, string, string) (string, string, error) {
 		return "", "", errors.New("this test starts no AI tool")
 	}
+	// And a finish's review would too: off unless the test is about it.
+	srv.askReview = nil
 	// Memory (pressure.go) reads this machine's pressure and writes cgroups:
 	// a test does neither, and steps the pressure loop itself.
 	srv.pressureEvery = 0
 	srv.readPressure = func() (pressure.Sample, error) { return pressure.Sample{}, nil }
 	srv.readCPUPressure = func() (pressure.PSI, error) { return pressure.PSI{}, nil }
 	srv.runCgroups = &fakeRunCgroups{}
+	srv.machineCgroups = &fakeMachineCgroups{}
 	srv.setMemoryLimit = func(string, int64) error { return nil }
+	srv.setIOWeight = func(string, int) error { return nil }
+	srv.vmSwap = func() int64 { return 0 }
+	srv.setCaps = func(string, agent.Caps) error { return nil }
+	srv.thrash = func(string) (agent.ThrashSample, bool) { return agent.ThrashSample{}, false }
+	srv.killLargest = func(string, int64) (agent.ThrashKill, error) { return agent.ThrashKill{}, nil }
 	srv.memoryEvents = func(string) (agent.MemoryCounts, bool) { return agent.MemoryCounts{}, false }
 	srv.oomVictim = func(string) (agent.OOMVictim, bool) { return agent.OOMVictim{}, false }
+	srv.shared.on = func() bool { return false }
 	if tc.setup != nil {
 		tc.setup(srv)
 	}
@@ -254,6 +275,11 @@ func (d testDaemon) setGitHub(t *testing.T, stubURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stub's address is a closed one's reused: it starts on a budget of
+	// its own, not on a rate limit an earlier test's stub ran out, and
+	// leaves none behind.
+	github.ForgetUsage(stubURL)
+	t.Cleanup(func() { github.ForgetUsage(stubURL) })
 	d.gitHub.Store(u)
 }
 
@@ -296,6 +322,16 @@ func TestProjectsAPI(t *testing.T) {
 	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 {
 		t.Errorf("Projects() = %+v, %v", projects, err)
 	}
+	// An ignored .env is found by the single-project GET, not the list: finding it walks the whole tree.
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("X=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 || len(projects[0].EnvFiles) != 0 || projects[0].Branch != "main" {
+		t.Errorf("Projects() lists env files or lost the branch: %+v, %v", projects, err)
+	}
+	if one, err := d.client.Project(ctx, "hello-stack"); err != nil || len(one.EnvFiles) != 1 {
+		t.Errorf("Project().EnvFiles = %+v, %v; want the ignored .env", one.EnvFiles, err)
+	}
 	if brief, err := d.client.Brief(ctx, "hello-stack", "agent-07"); err != nil || !strings.Contains(brief, "`agentbox/agent-07`") {
 		t.Errorf("Brief() = %q, %v", brief, err)
 	}
@@ -316,13 +352,19 @@ func TestUpdateProjectAgentPRs(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	ctx := context.Background()
-	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")})
+	root := d.fixtureRepo(t, "hello-stack")
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.AgentPRs {
 		t.Error("a new project's agents push their own pull requests")
 	}
+	// With no remote there's nowhere to push at all, which the brief says.
+	if brief, _ := d.client.Brief(ctx, "hello-stack", "agent-07"); !strings.Contains(brief, "**This project has no remote**") {
+		t.Errorf("no remote: the brief doesn't say so:\n%s", brief)
+	}
+	testutil.Git(t, root, "remote", "add", "origin", "https://github.com/acme/hello-stack.git")
 	if brief, _ := d.client.Brief(ctx, "hello-stack", "agent-07"); !strings.Contains(brief, "Don't push.") {
 		t.Errorf("off: the brief doesn't tell the agent not to push:\n%s", brief)
 	}
@@ -590,7 +632,7 @@ func TestFailedCreateJobRollsBack(t *testing.T) {
 	if j.Status != api.JobFailed || !strings.Contains(j.Error, "simulated copy failure") {
 		t.Errorf("job after following it = %+v", j)
 	}
-	if !strings.Contains(log.String(), "instance failed; rolling back") {
+	if !strings.Contains(log.String(), "copying the base failed; rolling back") {
 		t.Errorf("job log:\n%s", log.String())
 	}
 	if agents, err := d.client.Agents(ctx, ""); err != nil || len(agents) != 0 {
