@@ -602,6 +602,13 @@
     "height": 1300
   },
   {
+    "id": "settings-memory-authors-dark",
+    "description": "Settings open at Memory with AgentBox-wide memories, each saying quietly who wrote it (you, or a project's chat) — dark",
+    "query": "settings=memory&home=1&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
     "id": "settings-setup-whole-dark",
     "description": "Settings open at Setup, tall enough to show every row of the section, to read its labels and descriptions — dark",
     "query": "settings=setup&theme=dark",

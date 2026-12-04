@@ -626,3 +626,12 @@ func TestLeadPlacementParam(t *testing.T) {
 		t.Errorf("fan_out sent placement %q", got.Placement)
 	}
 }
+
+// A memory written beside a person's rather than over it says so, so the
+// writer doesn't believe it replaced anything.
+func TestDescribeRememberedSaysWhenASupersedeWasHeld(t *testing.T) {
+	got := describeRemembered(api.Memory{ID: "mem_new", HeldSupersede: "mem_old"}, "mem_old")
+	if !strings.Contains(got, "beside mem_old rather than replacing it") || strings.Contains(got, "no longer comes back") {
+		t.Errorf("describeRemembered = %q", got)
+	}
+}

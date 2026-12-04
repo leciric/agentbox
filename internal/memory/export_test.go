@@ -21,3 +21,6 @@ func (s *Store) AgeOffer(ctx context.Context, project, id string, d time.Duratio
 		d.Milliseconds(), project, id)
 	return err
 }
+
+// Rerank is search.go's rerank, for a test that hands it bm25's order itself.
+func Rerank(r Results, limit int) Results { return rerank(r, limit) }

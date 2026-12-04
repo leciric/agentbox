@@ -1984,6 +1984,19 @@ var migrations = []string{
 	// found by a search before each create_agent, until they had a kind of
 	// their own that its brief renders every time (memory.KindInstruction).
 	`UPDATE memories SET kind = 'instruction' WHERE title LIKE 'Agent preference:%'`,
+	// Who wrote each memory (internal/memory/author.go): 'user', 'lead',
+	// 'agent' or 'distilled', which search and the context builder weigh and
+	// which decides whether a later memory may replace it. Rows from before
+	// are guessed: what a distillation or a compaction wrote names its event,
+	// a shared file is anybody's, an AgentBox-wide memory with no origin came
+	// from the user's own socket, and the rest are the lead's, which wrote
+	// nearly all of them through remember.
+	`ALTER TABLE memories ADD COLUMN author TEXT NOT NULL DEFAULT 'agent'`,
+	`UPDATE memories SET author = CASE
+		WHEN source_event_id IN (SELECT id FROM events WHERE type IN ('memory_consolidated', 'conversation_compacted')) THEN 'distilled'
+		WHEN source = 'repository' THEN 'agent'
+		WHEN project = '*' AND origin = '' THEN 'user'
+		ELSE 'lead' END`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

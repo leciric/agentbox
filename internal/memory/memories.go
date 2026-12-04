@@ -53,6 +53,16 @@ func (s *Store) AddMemory(ctx context.Context, m Memory) (Memory, error) {
 		m.UpdatedAt = m.CreatedAt
 	}
 	m.CreatedAt, m.UpdatedAt = stamp(m.CreatedAt), stamp(m.UpdatedAt)
+	if m.Author == "" {
+		// A writer that didn't say is trusted as an agent is: never as a
+		// person, whose word is what an unnamed writer can't claim.
+		m.Author = AuthorAgent
+	}
+	if err := oneOf("a memory's author", m.Author, Authors); err != nil {
+		return Memory{}, err
+	}
+	m.HeldSupersede = ""
+	var held Memory
 	// A memory may replace one as it is written, which is the common case:
 	// the thing being corrected is what prompted the new memory.
 	if m.SupersedesID != "" {
@@ -63,18 +73,30 @@ func (s *Store) AddMemory(ctx context.Context, m Memory) (Memory, error) {
 		if old.ID == m.ID {
 			return Memory{}, errors.New("a memory can't supersede itself")
 		}
+		// An agent or a distillation saying it knows better than the user
+		// or a lead isn't applied on its say-so: both stay live, and the
+		// event below is the flag for a person to settle it.
+		if !mayReplace(m.Author, old.Author) {
+			held, m.SupersedesID = old, ""
+		}
 	}
 	m.MentionedAt = stamp(m.MentionedAt)
 	if m.Project != Global {
 		m.Origin = ""
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO memories (id, project, kind, title, content, importance, created_at, updated_at, supersedes_id, source_event_id, mentioned_at, origin)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO memories (id, project, kind, title, content, importance, created_at, updated_at, supersedes_id, source_event_id, mentioned_at, origin, author)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.ID, m.Project, m.Kind, m.Title, m.Content, m.Importance,
-		m.CreatedAt.UnixMilli(), m.UpdatedAt.UnixMilli(), nullable(m.SupersedesID), nullable(m.SourceEventID), millis(m.MentionedAt), m.Origin)
+		m.CreatedAt.UnixMilli(), m.UpdatedAt.UnixMilli(), nullable(m.SupersedesID), nullable(m.SourceEventID), millis(m.MentionedAt), m.Origin, m.Author)
 	if err != nil {
 		return Memory{}, err
+	}
+	if held.ID != "" {
+		m.HeldSupersede = held.ID
+		if err := s.holdSupersede(ctx, m, held); err != nil {
+			return Memory{}, err
+		}
 	}
 	// What would close it, for an open item: the daemon resolves it once
 	// every pull request, branch and question it names is over. An
@@ -101,12 +123,17 @@ func (s *Store) SupersedeMemory(ctx context.Context, project, old, replacement s
 	if old == replacement {
 		return errors.New("a memory can't supersede itself")
 	}
-	if _, err := s.Memory(ctx, project, old); err != nil {
+	was, err := s.Memory(ctx, project, old)
+	if err != nil {
 		return err
 	}
 	current, err := s.Memory(ctx, project, replacement)
 	if err != nil {
 		return err
+	}
+	if !mayReplace(current.Author, was.Author) {
+		return fmt.Errorf("%s was written by the %s and %s by %s %s: a person's memory isn't replaced by a less trusted writer",
+			old, was.Author, replacement, article(current.Author), current.Author)
 	}
 	if current.SupersedesID != "" && current.SupersedesID != old {
 		return fmt.Errorf("%s already supersedes %s: write a new memory rather than moving this one", replacement, current.SupersedesID)
@@ -144,7 +171,7 @@ func (s *Store) Memories(ctx context.Context, project string, kinds []string) ([
 	// Standing first, then recency: what a project can't be worked on
 	// without comes before what merely happened most recently.
 	return s.queryMemories(ctx, `WHERE `+strings.Join(where, " AND ")+
-		` ORDER BY `+standingSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`, append(args, MaxLimit)...)
+		` ORDER BY `+standingSQL+` DESC, `+authorTrustSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`, append(args, MaxLimit)...)
 }
 
 // Memory is one memory by id, whether or not something supersedes it and
@@ -224,7 +251,7 @@ const live = notSuperseded + ` AND m.resolved_at = 0`
 const memoryColumns = `m.id, m.project, m.kind, m.title, m.content, m.importance, m.created_at, m.updated_at,
 	m.supersedes_id, m.source_event_id, EXISTS (SELECT 1 FROM memories r WHERE r.supersedes_id = m.id),
 	m.resolved_at, m.resolved_by, m.referenced_at, m.decayed_at, m.mentioned_at, m.promotion, m.promotion_at,
-	m.confirmations, m.origin, m.source, m.source_path`
+	m.confirmations, m.origin, m.author, m.source, m.source_path`
 
 func (s *Store) queryMemories(ctx context.Context, clause string, args ...any) ([]Memory, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+memoryColumns+` FROM memories m `+clause, args...)
@@ -250,7 +277,7 @@ func scanMemory(rows scanner) (Memory, error) {
 	var resolved, referenced, decayed, mentioned, promoted int64
 	if err := rows.Scan(&m.ID, &m.Project, &m.Kind, &m.Title, &m.Content, &m.Importance,
 		&created, &updated, &supersedes, &source, &m.Superseded,
-		&resolved, &m.ResolvedBy, &referenced, &decayed, &mentioned, &m.Promotion, &promoted, &m.Confirmations, &m.Origin, &m.Source, &m.SourcePath); err != nil {
+		&resolved, &m.ResolvedBy, &referenced, &decayed, &mentioned, &m.Promotion, &promoted, &m.Confirmations, &m.Origin, &m.Author, &m.Source, &m.SourcePath); err != nil {
 		return Memory{}, err
 	}
 	m.CreatedAt, m.UpdatedAt = attime(created), attime(updated)

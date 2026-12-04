@@ -4057,6 +4057,8 @@ export interface Memory {
   promotionAt?: string;
   source?: string;
   sourcePath?: string;
+  author?: string;
+  heldSupersede?: string;
 }
 
 export interface AddMemoryRequest {
@@ -5115,6 +5117,10 @@ export const MemoryKindDiscovery = "discovery";
 export const MemoryKindIssue = "issue";
 export const MemoryKindInstruction = "instruction";
 export const MemorySourceRepository = "repository";
+export const MemoryAuthorUser = "user";
+export const MemoryAuthorLead = "lead";
+export const MemoryAuthorAgent = "agent";
+export const MemoryAuthorDistilled = "distilled";
 export const ReportKindProblem = "problem";
 export const ReportKindError = "error";
 export const ReportSectionSystem = "system";

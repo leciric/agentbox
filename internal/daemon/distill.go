@@ -268,9 +268,9 @@ func (s *Server) applyDistillation(ctx context.Context, a state.Agent, pass *mem
 		m := memory.Memory{
 			Project: a.Project, Kind: item.kind(), Title: title, Content: content,
 			Importance: item.importance(), SupersedesID: replacing, SourceEventID: event.ID,
-			Anchors: item.anchors(),
+			Anchors: item.anchors(), Author: memory.AuthorDistilled,
 		}
-		_, err := store.AddMemory(ctx, m)
+		out, err := store.AddMemory(ctx, m)
 		if err != nil && replacing != "" {
 			// An id that names no memory of this project. A model inventing
 			// one is the failure mode a cheaper model has more of (D78), and
@@ -282,13 +282,15 @@ func (s *Server) applyDistillation(ctx context.Context, a state.Agent, pass *mem
 			s.logf("consolidating %s: %q says it replaces %s, which isn't a memory of this project: keeping it as a new one",
 				a.Project, title, replacing)
 			m.SupersedesID, replacing = "", ""
-			_, err = store.AddMemory(ctx, m)
+			out, err = store.AddMemory(ctx, m)
 		}
 		if err != nil {
 			s.logf("consolidating %s: keeping %q: %v", a.Project, title, err)
 			return
 		}
-		if replacing != "" {
+		// A user's or a lead's memory it said it replaces is kept beside
+		// it, flagged (memory.EventSupersedeHeld): written, not superseded.
+		if replacing != "" && out.HeldSupersede == "" {
 			pass.MemoriesSuperseded++
 			return
 		}

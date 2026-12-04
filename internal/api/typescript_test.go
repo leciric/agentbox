@@ -105,6 +105,8 @@ var tsConstants = [][2]string{
 	{"MemoryKindDiscovery", MemoryKindDiscovery}, {"MemoryKindIssue", MemoryKindIssue},
 	{"MemoryKindInstruction", MemoryKindInstruction},
 	{"MemorySourceRepository", MemorySourceRepository},
+	{"MemoryAuthorUser", MemoryAuthorUser}, {"MemoryAuthorLead", MemoryAuthorLead},
+	{"MemoryAuthorAgent", MemoryAuthorAgent}, {"MemoryAuthorDistilled", MemoryAuthorDistilled},
 	{"ReportKindProblem", ReportKindProblem}, {"ReportKindError", ReportKindError},
 	{"ReportSectionSystem", ReportSectionSystem}, {"ReportSectionDaemonLog", ReportSectionDaemonLog}, {"ReportSectionVMLog", ReportSectionVMLog},
 	{"ReportSectionAppLog", ReportSectionAppLog}, {"ReportSectionAppErrors", ReportSectionAppErrors}, {"ReportSectionError", ReportSectionError},

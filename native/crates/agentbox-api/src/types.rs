@@ -6729,6 +6729,10 @@ pub struct Memory {
     pub source: String,
     #[serde(rename = "sourcePath", skip_serializing_if = "is_empty")]
     pub source_path: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub author: String,
+    #[serde(rename = "heldSupersede", skip_serializing_if = "is_empty")]
+    pub held_supersede: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -8323,6 +8327,10 @@ pub const MEMORY_KIND_DISCOVERY: &str = "discovery";
 pub const MEMORY_KIND_ISSUE: &str = "issue";
 pub const MEMORY_KIND_INSTRUCTION: &str = "instruction";
 pub const MEMORY_SOURCE_REPOSITORY: &str = "repository";
+pub const MEMORY_AUTHOR_USER: &str = "user";
+pub const MEMORY_AUTHOR_LEAD: &str = "lead";
+pub const MEMORY_AUTHOR_AGENT: &str = "agent";
+pub const MEMORY_AUTHOR_DISTILLED: &str = "distilled";
 pub const REPORT_KIND_PROBLEM: &str = "problem";
 pub const REPORT_KIND_ERROR: &str = "error";
 pub const REPORT_SECTION_SYSTEM: &str = "system";
