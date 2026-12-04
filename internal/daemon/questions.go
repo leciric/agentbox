@@ -573,7 +573,12 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		// finish. The lead hears now that it is waiting, and still waits:
 		// leadWaits stays set, so the finish that follows is news it acts on.
 		// Once: a monitor wakes the session at every line it prints, and
-		// each of those turns ends waiting too.
+		// each of those turns ends waiting too. Its goal is checked, though
+		// not sent back (goalWhileWaiting); one it says is blocked is the
+		// agent asking instead.
+		if s.goalWhileWaiting(ctx, a, end) {
+			return
+		}
 		s.setOutcome(a, "", "")
 		if s.markToldWaiting(a, true) {
 			s.tellLeadAbout(ctx, a, backgroundNotice(a, end.Background), chat.NoticeOptions{}, peerEvent{Status: state.RemoteWorking})
@@ -698,6 +703,14 @@ func (s *Server) leadAsked(a state.Agent) {
 	s.leadWaits[a.Ref()] = true
 	delete(s.nudged, a.Ref())
 	delete(s.adversarialSent, a.Ref())
+}
+
+// isToldWaiting reports whether a's chat was told it waits on background
+// work, and hasn't ended a turn otherwise since (markToldWaiting).
+func (s *Server) isToldWaiting(a state.Agent) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.toldWaiting[a.Ref()]
 }
 
 // leadWasWaiting reports whether the chat was waiting on the agent, and stops
