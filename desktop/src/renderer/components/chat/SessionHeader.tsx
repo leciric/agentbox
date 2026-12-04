@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlarmClock, Archive, Bot, FileDiff, GitBranch, LoaderCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
 import { language } from '../../../shared/i18n/index.ts';
 import { api } from '../../lib/api';
 import { useT } from '../../lib/i18n';
 import { snoozeChoices } from '../../lib/sessions';
+import { keepWheelVertical } from '../../lib/wheel';
 import { cn } from '../../lib/utils';
 import { PrChip } from '../PrChip';
 import { AgentDiff } from '../ReadyToReview';
@@ -42,12 +43,14 @@ export function SessionHeader({ project, session, onSnooze }: { project: string;
   const output = useSessionOutput(project, session.id);
   const agents = output.data?.agents ?? [];
   const [changes, setChanges] = useState(false);
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (strip.current ? keepWheelVertical(strip.current) : undefined), []);
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-line-faint px-4 py-1.5" data-session-header={session.id}>
       <Bot className="size-3.5 shrink-0 text-faint" aria-hidden />
       {/* It scrolls sideways with no scrollbar: its end fades, so a chip cut
           off reads as "more this way" rather than a broken word. */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]" data-session-agents>
+      <div ref={strip} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] [scrollbar-width:none]" data-session-agents>
         {agents.length === 0 ? (
           <span className="truncate text-caption text-faint">{output.data ? t('sessions.header.none') : t('common.loading')}</span>
         ) : (
