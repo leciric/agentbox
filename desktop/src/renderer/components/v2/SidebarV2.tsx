@@ -28,6 +28,7 @@ import * as A from '../../../shared/api';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
+import { usePrefetchMedia } from '../../lib/mediaPages';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { activeProjects, filterCount, foldLeads, leadLine, leadBusy, liveOrder, projectRows, toggle, type AgentSt, type Filters, type ProjectRows, type Row } from '../../lib/leadFirst';
 import type { Tally } from '../../lib/agentCounts';
@@ -597,6 +598,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
 
   // The places along the foot, each named by its tooltip; arranged, with
   // Running and the update check, in the user's order (lib/customization.ts).
+  const prefetchMedia = usePrefetchMedia({});
   const footPlaces = [
     { kind: 'settings', icon: Settings, label: t('common.settings'), alert: setup.data && !setup.data.ready },
     { kind: 'work', icon: Briefcase, label: t('work.title'), alert: false },
@@ -616,10 +618,14 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
             dot?.clear();
             onSelect({ kind });
           }}
-          // Work's first page is read as the pointer comes to its button, so
-          // the click finds it loaded (lib/workList.ts).
-          onPointerEnter={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
-          onFocus={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
+          // Work's and Media's first pages are read as the pointer comes to
+          // their buttons, so the click finds them loaded (lib/workList.ts,
+          // lib/mediaPages.ts). One set of handlers, so neither overrides the other.
+          {...(kind === 'media'
+            ? prefetchMedia
+            : kind === 'work'
+              ? { onPointerEnter: () => prefetchWork(queryClient), onFocus: () => prefetchWork(queryClient) }
+              : {})}
           className={cn(
             'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
             active && 'bg-surface-raised text-title',

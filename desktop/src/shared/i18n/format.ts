@@ -158,7 +158,23 @@ function placeholder(body: string, values: Values | undefined, lang: string): un
 }
 
 export function formatNumberIn(lang: string, n: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(lang, options).format(n);
+  return cachedFormat(Intl.NumberFormat, lang, options).format(n);
+}
+
+// formats are the Intl formatters made so far, by kind, language and options.
+// Making one costs far more than using it (a tenth of a ms or so), and a
+// gallery formats hundreds of numbers and dates as it opens; they don't
+// change, so each is made once.
+const formats = new Map<string, unknown>();
+
+export function cachedFormat<O, F>(make: new (lang: string, options?: O) => F, lang: string, options?: O): F {
+  const key = `${make.name}\u0000${lang}\u0000${options === undefined ? '' : JSON.stringify(options)}`;
+  let format = formats.get(key) as F | undefined;
+  if (format === undefined) {
+    format = new make(lang, options);
+    formats.set(key, format);
+  }
+  return format;
 }
 
 // placeholders lists a message's placeholder and tag names, for the test that
