@@ -423,7 +423,8 @@ export function RecentWork({ project, onSelect }: { project?: string; onSelect: 
   });
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: !project });
   const agentCounts = useAgentCounts();
-  const items = recent.data?.items ?? [];
+  // The daemon reads no more than the limit; a bridge that sends more is cut.
+  const items = (recent.data?.items ?? []).slice(0, recentWorkLimit);
   const statusOf = (w: T.WorkItem) => workStatus(w, agentCounts.st(w.item.ref), agentCounts.loaded);
   const byBranch = new Map(items.filter((w) => w.item.branch).map((w) => [`${w.item.project}\n${w.item.branch}`, w]));
   const [session, setSession] = useState<Walk | null>(null);

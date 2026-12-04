@@ -59,11 +59,17 @@ export function DashboardPanel({ overview, onSelect }: { overview: ReactNode; on
   );
 }
 
+// The Graph's filters, kept for the session as its tab comes and goes.
+const lastFilters = { retired: false, days: 7, emptyProjects: true };
+
 function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
   const t = useT();
-  const [retired, setRetired] = useState(false);
-  const [days, setDays] = useState(7);
-  const [emptyProjects, setEmptyProjects] = useState(true);
+  const [retired, setRetiredState] = useState(lastFilters.retired);
+  const [days, setDaysState] = useState(lastFilters.days);
+  const [emptyProjects, setEmptyState] = useState(lastFilters.emptyProjects);
+  const setRetired = (v: boolean) => setRetiredState((lastFilters.retired = v));
+  const setDays = (v: number) => setDaysState((lastFilters.days = v));
+  const setEmptyProjects = (v: boolean) => setEmptyState((lastFilters.emptyProjects = v));
   // Live: events.ts invalidates ['graph'] as agents, sessions, groups and
   // projects change; messages between projects have no event, so a minute.
   const graph = useQuery({
