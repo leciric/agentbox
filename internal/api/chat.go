@@ -205,6 +205,12 @@ type ChatItem struct {
 	// session is told of the conversation before it: a context transfer the
 	// app lets you read, not a prompt hidden from you.
 	Handoff string `json:"handoff,omitempty"`
+	// CacheExpired, on the notice that also carries a Handoff, marks where a
+	// chat left idle past its prompt cache's lifetime was carried on from a
+	// summary: the session it had was let go, and the next message starts a
+	// fresh one that reads the Handoff instead of the whole context re-sent
+	// uncached. The app shows it as a small marker rather than a notice.
+	CacheExpired *ChatCacheExpired `json:"cacheExpired,omitempty"`
 	// ProjectMessage, on a notice, makes it a message between this project's
 	// lead and another project's: the notice's Text is what was said.
 	ProjectMessage *ChatProjectMessage `json:"projectMessage,omitempty"`
@@ -231,6 +237,15 @@ type ChatItem struct {
 	Parent    string    `json:"parent,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ChatCacheExpired is what a chat carried on from a summary had idled past.
+type ChatCacheExpired struct {
+	// TTLSeconds is how long its prompt cache lasted: 300 or 3600.
+	TTLSeconds int64 `json:"ttlSeconds"`
+	// ContextUsed is the context, in tokens, the next message would otherwise
+	// have re-sent uncached.
+	ContextUsed int64 `json:"contextUsed"`
 }
 
 // ChatProjectMessage is a message one project's lead sent another's

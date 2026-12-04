@@ -683,6 +683,8 @@ func New(cfg Config) (*Server, error) {
 		},
 		Finished:          s.agentFinished,
 		LeadIdle:          s.leadCacheIdle,
+		CacheTTL:          s.chatCacheTTL,
+		Continued:         s.chatContinued,
 		Idle:              s.leadIdle,
 		TurnEnded:         s.checkpointTurn,
 		TurnStarted:       func(a state.Agent) { s.wakeIdle(a.Ref()) },

@@ -342,6 +342,58 @@ export function compactionThread(): T.ChatThread {
   };
 }
 
+// continuedThread is an agent's chat that sat idle past its hour of prompt
+// cache and was carried on from a summary (internal/chat/idlecompact.go): the
+// marker between its turns, and the next message answered by the fresh
+// session.
+export function continuedThread(): T.ChatThread {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  let n = 0;
+  const item = (minutesAgo: number, it: Partial<T.ChatItem> & { kind: string; turn: string }): T.ChatItem => ({ id: `k${++n}`, createdAt: at(minutesAgo), updatedAt: at(minutesAgo), ...it });
+  const done = (minutesAgo: number) => ({ state: 'completed', endedAt: at(minutesAgo) });
+  const handoff = [
+    '[AgentBox: context transfer] This conversation sat idle for longer than its prompt cache lasts (1-hour), so rather than re-read all of it uncached it carries on in this new session.',
+    '',
+    "This is the conversation so far, written out because this session didn't take part in it. Carry on from its end: the message after this one is the user's next.",
+    '',
+    '### Turn 1',
+    '',
+    'User: Add a "New project" button to the sidebar, under the project list.',
+    '',
+    'You ran 14 commands, edited 3 files and read 22 files.',
+    '',
+    'You answered: The button is in Sidebar.tsx under the project list; it opens the same dialog as File → New project. Typecheck and the sidebar tests pass.',
+    '',
+    '### Turn 2',
+    '',
+    'User: Make it fit the folded rail too.',
+    '',
+    'You ran 6 commands and edited 1 file.',
+    '',
+    'You answered: Folded, it shows only the plus icon with a tooltip.',
+  ].join('\n');
+  return {
+    agent: `${PROJECT}/agent-12`,
+    seq: 1,
+    session: { state: 'ready', tool: 'claude', options: [], commands: [] },
+    items: [
+      item(190, { kind: 'user', turn: 'k1', text: 'Add a "New project" button to the sidebar, under the project list.', result: done(170) }),
+      item(170, { kind: 'assistant', turn: 'k1', text: 'The button is in `Sidebar.tsx` under the project list; it opens the same dialog as File → New project. Typecheck and the sidebar tests pass.' }),
+      item(160, { kind: 'user', turn: 'k3', text: 'Make it fit the folded rail too.', result: done(150) }),
+      item(150, { kind: 'assistant', turn: 'k3', text: 'Folded, it shows only the plus icon with a tooltip.' }),
+      item(90, {
+        kind: 'notice',
+        turn: 'k3',
+        text: 'Continued from a summary: the chat was idle longer than its 1-hour prompt cache lasts, so the next message starts a fresh session instead of re-sending 152k tokens of context uncached.',
+        handoff,
+        cacheExpired: { ttlSeconds: 3600, contextUsed: 152_000 },
+      }),
+      item(2, { kind: 'user', turn: 'k6', text: 'Now add a keyboard shortcut for it.', result: done(1) }),
+      item(1, { kind: 'assistant', turn: 'k6', text: 'Added ⌘⇧N (Ctrl+Shift+N elsewhere) for the New project dialog, next to the button.' }),
+    ],
+  };
+}
+
 export interface FixtureData {
   agents: T.Agent[];
   events: T.AgentEvent[];
@@ -1992,6 +2044,7 @@ let defaultsSettings = {
   firstRun: false,
   resumeAfterLimit: true,
   continueAfterRestart: true,
+  compactIdleChats: true,
   fewerWorkersForMemory: true,
   creditAITool: false,
   builtWithBadge: false,
@@ -2130,6 +2183,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'defaultClaudeEffort',
     'resumeAfterLimit',
     'continueAfterRestart',
+    'compactIdleChats',
     'fewerWorkersForMemory',
     'creditAITool',
     'builtWithBadge',

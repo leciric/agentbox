@@ -90,6 +90,7 @@ import {
   OpenCodeInImage,
   ResumeAfterLimit,
   ContinueAfterRestart,
+  CompactIdleChats,
   LeadSleep,
   leadSleepFallback,
 } from "./NewAgentDefaults";
@@ -1506,6 +1507,13 @@ function InstalledSettings({
               keywords: t("settings.entry.compact.keywords"),
               modified: changed((s) => s.claudeCompactWindow !== s.defaultClaudeCompactWindow),
               render: () => <CompactWindow />,
+            },
+            {
+              id: "compact-idle",
+              label: t("settings.entry.compactIdle.label"),
+              keywords: t("settings.entry.compactIdle.keywords"),
+              modified: changed((s) => !s.compactIdleChats),
+              render: () => <CompactIdleChats />,
             },
             {
               id: "resume",

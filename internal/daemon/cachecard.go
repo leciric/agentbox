@@ -126,7 +126,7 @@ func (s *Server) leadCacheIdle(a state.Agent) {
 // and arms nothing if anything has happened since: a turn that ended in the
 // meantime has armed it already, and counts from nought.
 func (s *Server) armLeadCache(a state.Agent, keepalives int, after uint64) {
-	ttl, why := s.leadCacheTTL(a)
+	ttl, why := s.cacheTTL(a)
 	delay := cacheCardDelay(ttl)
 	schedule := s.idleAfter
 	if schedule == nil {
@@ -390,15 +390,47 @@ func (s *Server) chatCacheChoice(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusAccepted, item)
 }
 
-// leadCacheTTL is how long the lead's prompt cache lasts, and what said so:
-// what its settings.json sets, and otherwise what Claude Code would choose.
-func (s *Server) leadCacheTTL(a state.Agent) (time.Duration, string) {
+// chatCacheTTL is how long a Claude Code chat's prompt cache lasts, for the
+// chat to carry it on from a summary once it has sat idle that long
+// (chat.Manager.CacheTTL, idlecompact.go there); 0 leaves it alone. That is
+// every other tool, and a project chat whose project turned compaction off,
+// which doesn't want its session replaced behind its back either (the card
+// isn't offered to it, see cacheDue).
+func (s *Server) chatCacheTTL(a state.Agent) time.Duration {
+	if a.AI != "claude" {
+		return 0
+	}
+	if a.IsLead() && !a.IsHome() {
+		p, err := s.store.Project(context.Background(), a.Project)
+		if err != nil || p.RolloverThreshold == state.RolloverOff {
+			return 0
+		}
+	}
+	ttl, _ := s.cacheTTL(a)
+	return ttl
+}
+
+// chatContinued is a chat carried on from a summary once its cache expired:
+// a lead's card, if it was up, offers to compact a session that has gone.
+func (s *Server) chatContinued(a state.Agent) {
+	if a.Role == state.RoleLead {
+		s.settleLeadCache(a.Ref(), true)
+	}
+}
+
+// cacheTTL is how long a Claude Code chat's prompt cache lasts, a lead's or
+// an agent's, and what said so: what its settings.json sets, and otherwise
+// what Claude Code would choose.
+func (s *Server) cacheTTL(a state.Agent) (time.Duration, string) {
 	m := s.manager(nil)
-	if ttl := m.LeadPromptCacheTTL(a); ttl > 0 {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ttl := m.PromptCacheTTL(ctx, a)
+	cancel()
+	if ttl > 0 {
 		return ttl, "set in its settings"
 	}
-	// The lead runs on an account's OAuth token, a subscription. With none it
-	// is on nothing Claude Code gives the hour to.
+	// Both run on an account's OAuth token, a subscription. With none they
+	// are on nothing Claude Code gives the hour to.
 	if token, err := m.Creds.ClaudeToken(a.ClaudeAccount); err != nil || token == "" {
 		return 5 * time.Minute, "no subscription"
 	}

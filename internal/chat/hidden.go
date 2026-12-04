@@ -79,6 +79,7 @@ func (m *Manager) hidden(ctx context.Context, a state.Agent, ask, kind string, h
 	}
 	ad := c.adapter
 	c.rolling, c.holding, c.capture = true, hold, &strings.Builder{}
+	c.stopCacheClock()
 	c.mu.Unlock()
 
 	answer, askErr := c.consolidate(ctx, ad, ask, kind)
@@ -89,5 +90,9 @@ func (m *Manager) hidden(ctx context.Context, a state.Agent, ask, kind string, h
 	// Whatever happened, the chat stops holding things back, and what waited
 	// is delivered into the session it was always going to land in.
 	c.settleRolling()
+	if c.turn == nil && !c.gone {
+		// The prompt used the session's cache, which runs from now.
+		c.startCacheClock()
+	}
 	return answer, askErr
 }
