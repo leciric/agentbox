@@ -4,6 +4,7 @@
 // name, a stack trace, a code block, an unbroken error string, a compressed
 // JSON payload. Kept separate from preview.tsx so a future scenario (a new
 // component, a new kind of wide content) can reuse it without copying it.
+import { fixtureGraph } from './graph.ts';
 import type { QueryClient } from '@tanstack/react-query';
 import type { HostSetupStatus, VMMigration, VMPower, VMPowerAction, VMPowerState } from '../../preload';
 import type * as T from '../../shared/api';
@@ -2864,6 +2865,7 @@ export function installDevBridge(): void {
         const status: T.CustomizationStatus = { customization: { version: 1, theme: { dark: {}, light: {} }, fonts: {}, sidebar: {} }, path: '/home/dev/.config/agentbox/customization.json' };
         return { status: 200, body: JSON.stringify(status), contentType: 'application/json' };
       }
+      if (method === 'GET' && path.startsWith('/v1/graph')) return { status: 200, body: JSON.stringify(fixtureGraph(path)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/usage-stats/pending') return { status: 200, body: JSON.stringify(usageStatsPending), contentType: 'application/json' };
       if (method === 'GET' && path.startsWith('/v1/stopped-machines')) return { status: 200, body: JSON.stringify(fixtureStoppedMachines(path)), contentType: 'application/json' };
       if (method === 'POST' && path === '/v1/stopped-machines/remove') return { status: 200, body: JSON.stringify(removeFixtureStopped((body as T.RemoveStoppedRequest).agents)), contentType: 'application/json' };

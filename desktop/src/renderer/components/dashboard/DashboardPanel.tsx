@@ -1,0 +1,96 @@
+import { useQuery } from '@tanstack/react-query';
+import { Network } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
+import type { View } from '../../App';
+import { api } from '../../lib/api';
+import { counts, visible } from '../../lib/graph';
+import { useT } from '../../lib/i18n';
+import { Select, SelectOption } from '../ui/select';
+import { Switch } from '../ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
+
+// React Flow and ELK load with the Graph, not with the app.
+const GraphCanvas = lazy(() => import('./GraphCanvas').then((m) => ({ default: m.GraphCanvas })));
+
+// windows are the time windows the Graph offers, in days.
+const windows = [1, 7, 30, 90];
+
+// DashboardPanel is Home's Dashboard tab: views across every project, each a
+// sub-tab. The Graph is the first.
+export function DashboardPanel({ onSelect }: { onSelect: (view: View) => void }) {
+  const t = useT();
+  return (
+    <Tabs defaultValue="graph" className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 px-4 pb-2 md:px-8">
+        <TabsList>
+          <TabsTrigger value="graph" data-dashboard-tab="graph">
+            <Network />
+            {t('dashboard.tab.graph')}
+          </TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="graph" className="flex flex-col overflow-hidden">
+        <GraphPanel onSelect={onSelect} />
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
+  const t = useT();
+  const [retired, setRetired] = useState(false);
+  const [days, setDays] = useState(7);
+  const [emptyProjects, setEmptyProjects] = useState(true);
+  // Live: events.ts invalidates ['graph'] as agents, sessions, groups and
+  // projects change; messages between projects have no event, so a minute.
+  const graph = useQuery({
+    queryKey: ['graph', retired, days],
+    queryFn: () => api.graph(retired, days),
+    refetchInterval: 60_000,
+    placeholderData: (previous) => previous,
+  });
+  const shown = graph.data ? visible(graph.data, { emptyProjects }) : undefined;
+  const c = shown ? counts(shown) : undefined;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 md:px-8 md:pb-6">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <p className="min-w-0 flex-1 basis-80 text-ui text-muted">{t('dashboard.graph.intro')}</p>
+        <label className="flex items-center gap-2 text-ui text-secondary">
+          <Switch checked={retired} onCheckedChange={setRetired} data-graph-filter="retired" />
+          {t('dashboard.graph.retired')}
+        </label>
+        <label className="flex items-center gap-2 text-ui text-secondary">
+          <Switch checked={emptyProjects} onCheckedChange={setEmptyProjects} data-graph-filter="empty" />
+          {t('dashboard.graph.emptyProjects')}
+        </label>
+        <div className="w-40" title={t('dashboard.graph.windowHint')}>
+          <Select value={String(days)} onChange={(v) => setDays(Number(v))} aria-label={t('dashboard.graph.window')} data-graph-filter="days">
+            {windows.map((d) => (
+              <SelectOption key={d} value={String(d)}>
+                {t('dashboard.graph.days', { count: d })}
+              </SelectOption>
+            ))}
+          </Select>
+        </div>
+      </div>
+      {c && <p className="text-caption text-subtle">{t('dashboard.graph.summary', c)}</p>}
+      <div className="relative min-h-[360px] flex-1 overflow-hidden rounded-xl border border-line-faint bg-sunken">
+        {graph.error ? (
+          <Centered>{t('dashboard.graph.error', { error: String((graph.error as Error).message ?? graph.error) })}</Centered>
+        ) : !shown ? (
+          <Centered>{t('dashboard.graph.loading')}</Centered>
+        ) : shown.nodes.length === 0 ? (
+          <Centered>{t('dashboard.graph.empty')}</Centered>
+        ) : (
+          <Suspense fallback={<Centered>{t('dashboard.graph.loading')}</Centered>}>
+            <GraphCanvas graph={shown} onSelect={onSelect} />
+          </Suspense>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
+  return <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-ui text-muted">{children}</div>;
+}

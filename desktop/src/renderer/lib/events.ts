@@ -108,9 +108,15 @@ export function appendResourcePoint(h: T.AgentResourceHistory, point: T.AgentRes
   return { ...h, points: [...h.points.filter((p) => new Date(p.at).getTime() > cut), point] };
 }
 
+// graphEvents are the events that can change GET /v1/graph.
+const graphEvents = new Set<string>([T.EventAgent, T.EventProject, T.EventGroup, T.EventLeadSessions, T.EventRemoteAgents]);
+
 export function connectEvents(queryClient: QueryClient): void {
   window.agentbox.onEvent((raw) => {
     const event = raw as T.Event;
+    // The Home Dashboard's Graph is read again as agents, sessions, groups
+    // and projects come and go.
+    if (graphEvents.has(event.type)) void queryClient.invalidateQueries({ queryKey: ['graph'] });
     switch (event.type) {
       case T.EventFiles: {
         // Files moved in a worktree whose tree is open: read again the folders

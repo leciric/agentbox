@@ -14,6 +14,7 @@ import { isSearchShortcut, SearchModal } from "./components/SearchModal";
 import { openSearch, searchState, toggleSearch } from "./lib/searchOpen";
 import { ErrorReports } from "./components/ErrorReports";
 import { SnapComposer } from "./components/SnapComposer";
+import { DashboardPanel } from "./components/dashboard/DashboardPanel";
 import { HomeChatPanel } from "./components/HomeChatPanel";
 import { openHomeChatEvent } from "./lib/doctor";
 import { MediaView } from "./components/media/MediaView";
@@ -793,6 +794,7 @@ export function App({ initial }: { initial?: View } = {}) {
                     home={{
                       onStatus: view.kind === "home",
                       onTab: (status) => select({ kind: status ? "home" : "homeChat" }),
+                      dashboard: <DashboardPanel onSelect={select} />,
                       status: (
                         <HomeStatusV2
                           onSelect={select}

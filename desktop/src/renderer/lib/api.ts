@@ -366,6 +366,8 @@ export const api = {
     return call<T.FanOutResult>('POST', '/v1/groups', req);
   },
   groups: () => call<T.Group[]>('GET', '/v1/groups'),
+  // How projects and agents connect, for the Home Dashboard's Graph.
+  graph: (retired: boolean, days: number) => call<T.Graph>('GET', `/v1/graph?retired=${retired ? 1 : 0}&days=${days}`),
   group: (id: string) => call<T.Group>('GET', `/v1/groups/${encodeURIComponent(id)}`),
   keepInGroup: (id: string, agent: string) => call<T.Group>('POST', `/v1/groups/${encodeURIComponent(id)}/keep`, { agent } satisfies T.KeepRequest),
   closeGroup: (id: string) => call<T.Group>('POST', `/v1/groups/${encodeURIComponent(id)}/close`),
