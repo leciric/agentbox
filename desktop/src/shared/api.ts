@@ -2450,6 +2450,7 @@ export interface Memory {
   updatedAt: string;
   supersedesId?: string;
   sourceEventId?: string;
+  similar?: SimilarMemory[];
   superseded?: boolean;
   resolvedAt?: string;
   resolvedBy?: string;
