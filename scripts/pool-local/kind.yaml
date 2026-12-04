@@ -1,0 +1,20 @@
+# A local stand-in for aks-organic-dev: one hub node (agentboxhub) and two
+# spot-like runner nodes (agentboxsp), labelled as on AKS; up.sh adds the
+# taints (kind can't set them at create).
+#
+# KubeletInUserNamespace: on an AgentBox machine Docker itself runs in a user
+# namespace (no /dev/kmsg, oom_score_adj can't be lowered), where kubelet
+# won't start without it. Harmless on a plain host.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: agentbox-pool
+featureGates:
+  KubeletInUserNamespace: true
+nodes:
+  - role: control-plane
+  - role: worker
+    labels: {agentbox.io/pool: hub}
+  - role: worker
+    labels: {agentbox.io/pool: spaces, kubernetes.azure.com/scalesetpriority: spot}
+  - role: worker
+    labels: {agentbox.io/pool: spaces, kubernetes.azure.com/scalesetpriority: spot}
