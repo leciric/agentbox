@@ -71,7 +71,7 @@ func (m *Manager) knowledge(ctx context.Context, a state.Agent, task, servedTo s
 	if task == "" {
 		task = m.recordedTask(ctx, a)
 	}
-	built, err := m.buildContext(ctx, a.Project, joinWords(a.Title, task), memory.ForAgent, servedTo)
+	built, err := m.buildContext(ctx, a.Project, joinWords(a.Title, task), memory.ForAgent, servedTo, a.Session())
 	if err != nil {
 		return "", err
 	}
@@ -94,7 +94,7 @@ func (m *Manager) recordedTask(ctx context.Context, a state.Agent) string {
 // buildContext is one build against the project's own budget, or a worker's
 // share of it. The share is applied here rather than by the caller so that
 // every brief AgentBox writes spends the same way.
-func (m *Manager) buildContext(ctx context.Context, project, query string, who memory.Audience, agent string) (memory.Context, error) {
+func (m *Manager) buildContext(ctx context.Context, project, query string, who memory.Audience, agent, session string) (memory.Context, error) {
 	budget, err := m.contextBudget(ctx, project)
 	if err != nil {
 		return memory.Context{}, err
@@ -103,7 +103,7 @@ func (m *Manager) buildContext(ctx context.Context, project, query string, who m
 		budget = memory.AgentBudget(budget)
 	}
 	return m.memory().BuildContext(ctx, memory.ContextRequest{
-		Project: project, Query: query, Budget: budget, For: who, Agent: agent,
+		Project: project, Query: query, Budget: budget, For: who, Agent: agent, Session: session,
 	})
 }
 

@@ -99,6 +99,7 @@ const (
 	SectionWorking   = "working"   // what the project is doing right now
 	SectionStory     = "story"     // the newest narrative of the project's chat
 	SectionOpen      = "open"      // the open issues
+	SectionElsewhere = "elsewhere" // another chat session's newer narrative
 	SectionGlobal    = "global"    // what the user asked to hold in every project
 	SectionKnowledge = "knowledge" // what the project knows about the query
 	SectionEvents    = "events"    // what happened, matching the query
@@ -110,7 +111,7 @@ const (
 // priority: when the budget won't hold everything, a build gives up the tail —
 // artifacts first, then reports, then past events, then the knowledge that
 // matched the query, then what holds in every project. What survives is always
-// a prefix of this.
+// a prefix of this, the last section of which may keep only its first rows.
 //
 // The first keptSections of it are never given up for something below them:
 // they are what the project is doing and where it stands, and a context
@@ -119,7 +120,7 @@ const (
 // is cut, and Stats.Truncated says so.
 var sectionOrder = []string{
 	SectionWorking, SectionStory, SectionOpen,
-	SectionGlobal, SectionKnowledge, SectionEvents, SectionReports, SectionArtifacts,
+	SectionElsewhere, SectionGlobal, SectionKnowledge, SectionEvents, SectionReports, SectionArtifacts,
 }
 
 // keptSections is how many of that order are never given up: what the project
@@ -149,8 +150,9 @@ type ContextRequest struct {
 	// which reaches nobody.
 	Agent string
 	// Session is the chat session whose lead reads it, for a build ForLead:
-	// its own narrative and what it is working on, rather than Main's. ""
-	// is Main.
+	// its own narrative and what it is working on, rather than Main's; for a
+	// build ForAgent, the session that made the agent, whose current task is
+	// the one it reads. "" is Main.
 	Session string
 }
 
@@ -166,6 +168,10 @@ type ContextSection struct {
 	// report or artifact, and one per line of working memory.
 	Rows   int `json:"rows"`
 	Tokens int `json:"tokens"`
+	// lines are its rows as rendered, one each, when a section is a list:
+	// what fit keeps the first of when the whole section doesn't fit. Nil
+	// for a section that is one piece of prose, like the story.
+	lines []string
 	// Memories are the ids of the memory rows this section is made of, when
 	// it is made of memories. They are neither rendered nor serialised: they
 	// are what BuildContext marks as referenced once the budget has decided
@@ -303,6 +309,12 @@ func (s *Store) BuildContext(ctx context.Context, req ContextRequest) (Context, 
 		return Context{}, err
 	}
 	working = working.ForSession(req.Session)
+	if req.For == ForAgent {
+		// A worker works for the session that made it: what that session is
+		// doing is its "Working on", and what the others are doing is
+		// nothing it acts on, in the smallest budget of all.
+		working.Sessions = nil
+	}
 	query := strings.TrimSpace(req.Query)
 	if query == "" {
 		query = strings.TrimSpace(working.Goal + " " + working.CurrentTask)
@@ -355,6 +367,17 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 		section.Tokens = EstimateTokens(section.render())
 		out = append(out, section)
 	}
+	// list is add for a section that is one row a line, which fit can cut
+	// to its first rows rather than give up whole.
+	list := func(kind, title, aside string, lines []string, memories ...string) {
+		if len(lines) == 0 {
+			return
+		}
+		add(kind, title, aside, strings.Join(lines, "\n"), len(lines), memories...)
+		if n := len(out); n > 0 && out[n-1].Kind == kind {
+			out[n-1].lines = lines
+		}
+	}
 
 	// What it is doing now, which everything else is read against.
 	lines, rows := workingLines(working)
@@ -362,14 +385,19 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 
 	// The newest narrative of the project's chat: the one memory that is a
 	// story rather than a fact, superseded by each compaction so there is
-	// only ever one (D73).
-	story, err := s.LatestFrom(ctx, req.Project, sessionLead(req.Session), KindEpisodic, EventConversationCompacted)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	// only ever one per session (D73). A session's lead reads its own, and
+	// the project's newest when that is another session's (sessionStories).
+	story, elsewhere, err := s.sessionStories(ctx, req)
+	if err != nil {
 		return nil, err
 	}
-	seen := map[string]bool{story.ID: true}
+	seen := map[string]bool{story.ID: true, elsewhere.ID: true}
 	if text := strings.TrimSpace(story.Content); text != "" {
-		add(SectionStory, storyTitle(req.For), story.CreatedAt.Format("2 January 2006"), text, 1, story.ID)
+		title := storyTitle(req.For)
+		if story.session != "" {
+			title = storyTitle(ForAgent) // not this session's own conversation
+		}
+		add(SectionStory, title, storyAside(story), text, 1, story.ID)
 	}
 
 	// What is in the way. Memories orders by importance, so a cut list keeps
@@ -385,7 +413,15 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 	for _, it := range issues {
 		seen[it.ID] = true
 	}
-	add(SectionOpen, "Still open", "", memoryLines(issues), len(issues), MemoryIDs(issues)...)
+	list(SectionOpen, "Still open", "", memoryLines(issues), MemoryIDs(issues)...)
+
+	// Where another session got to since this one last compacted: an
+	// excerpt, so a long narrative of somebody else's work can't crowd out
+	// what the project knows.
+	if text := strings.TrimSpace(elsewhere.Content); text != "" {
+		add(SectionElsewhere, "Where the chat's other sessions had got to", storyAside(elsewhere),
+			excerpt(text, BudgetTokens(req.Budget)*bytesPerToken/elsewhereShare), 1, elsewhere.ID)
+	}
 
 	// The search is the only part of a build that depends on what the
 	// consumer is about to do. A search that fails costs the context its
@@ -412,7 +448,7 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 			global, seen[m.ID] = append(global, m), true
 		}
 	}
-	add(SectionGlobal, "What holds in every project", "the user's, AgentBox-wide", memoryLines(global), len(global), MemoryIDs(global)...)
+	list(SectionGlobal, "What holds in every project", "the user's, AgentBox-wide", memoryLines(global), MemoryIDs(global)...)
 
 	// What the project knows: the facts and decisions it can't be worked on
 	// without, then whatever the query found, minus anything already said
@@ -437,10 +473,10 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 			knowledge, seen[m.ID] = append(knowledge, m), true
 		}
 	}
-	add(SectionKnowledge, "What the project knows about it", "", memoryLines(knowledge), len(knowledge), MemoryIDs(knowledge)...)
+	list(SectionKnowledge, "What the project knows about it", "", memoryLines(knowledge), MemoryIDs(knowledge)...)
 
 	events := firstN(found.Events, contextSearchHits)
-	add(SectionEvents, "What happened", "", eventLines(events), len(events))
+	list(SectionEvents, "What happened", "", eventLines(events))
 
 	// What agents said as they finished: the newest, then anything the query
 	// turned up that wasn't in them.
@@ -457,7 +493,7 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 			reports, seen[r.ID] = append(reports, r), true
 		}
 	}
-	add(SectionReports, "What agents reported", "", reportLines(reports), len(reports))
+	list(SectionReports, "What agents reported", "", reportLines(reports))
 
 	// What agents produced is for an agent that may need to find it; the
 	// lead never acts on a list of screenshots, and its recap is re-sent on
@@ -468,10 +504,79 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 			return nil, err
 		}
 		artifacts = firstN(artifacts, contextArtifacts)
-		add(SectionArtifacts, "What was produced", "", artifactLines(artifacts), len(artifacts))
+		list(SectionArtifacts, "What was produced", "", artifactLines(artifacts))
 	}
 
 	return out, nil
+}
+
+// sessionStory is a narrative, and the session whose it is when it isn't the
+// reader's own.
+type sessionStory struct {
+	Memory
+	session string
+}
+
+// elsewhereShare is the most of the budget another session's narrative may
+// take: one part in this many.
+const elsewhereShare = 8
+
+// sessionStories is the narrative a build tells as its story, and another
+// session's newer one beside it.
+//
+// Each session of a project's chat compacts on its own (#580), and most never
+// do: they settle into the history once their pull requests are in. Reading
+// only its own narrative left a new session's lead with none at all, and the
+// main session's with whatever it compacted months ago, while the project's
+// workers were told where its chat really had got to. So a lead with no
+// narrative of its own reads the project's newest, saying whose it is; and one
+// whose own is older than another session's reads that one too.
+//
+// Anybody but a session's lead reads the project's newest, as before.
+func (s *Store) sessionStories(ctx context.Context, req ContextRequest) (story, elsewhere sessionStory, err error) {
+	latest := func(lead string) (sessionStory, error) {
+		m, err := s.LatestFrom(ctx, req.Project, lead, KindEpisodic, EventConversationCompacted)
+		if errors.Is(err, ErrNotFound) {
+			return sessionStory{}, nil
+		}
+		return sessionStory{Memory: m}, err
+	}
+	own := sessionLead(req.Session)
+	if req.For != ForLead {
+		own = ""
+	}
+	if story, err = latest(own); err != nil || own == "" {
+		return story, sessionStory{}, err
+	}
+	newest, err := latest("")
+	if err != nil || newest.ID == "" || newest.ID == story.ID {
+		return story, sessionStory{}, err
+	}
+	if e, err := s.Event(ctx, req.Project, newest.SourceEventID); err == nil {
+		newest.session = leadSession(e.Agent)
+	}
+	if newest.session == req.Session {
+		// LatestFrom said it isn't ours; an event we can't read says nothing.
+		return story, sessionStory{}, nil
+	}
+	if newest.session == "" {
+		newest.session = "another"
+	}
+	if story.ID == "" {
+		return newest, sessionStory{}, nil
+	}
+	// LatestFrom's order puts it after ours, so it is the newer.
+	return story, newest, nil
+}
+
+// storyAside dates a narrative, and names its session when it isn't the
+// reader's.
+func storyAside(st sessionStory) string {
+	aside := st.CreatedAt.Format("2 January 2006")
+	if st.session != "" {
+		aside += ", the " + st.session + " session"
+	}
+	return aside
 }
 
 // storyTitle is the one piece of wording that depends on who is reading. To a
@@ -519,9 +624,21 @@ func fit(sections []ContextSection, budget int) Context {
 		// the order is the priority, so keeping a later section would mean
 		// keeping the cheaper thing over the dearer one.
 		if !neverDropped(s.Kind) && (dropping || spent+s.Tokens+separatorTokens > budget) {
+			// The first section that doesn't fit keeps the rows of it that
+			// do: they come most important first, so its head is worth more
+			// than anything below it. Giving it up whole left a large
+			// project's chat with none of what the project knows, and most
+			// of its budget unspent.
+			if dropping {
+				out.Stats.DroppedSections = append(out.Stats.DroppedSections, s.Kind)
+				continue
+			}
 			dropping = true
-			out.Stats.DroppedSections = append(out.Stats.DroppedSections, s.Kind)
-			continue
+			var ok bool
+			if s, ok = s.head(budget - spent - separatorTokens); !ok {
+				out.Stats.DroppedSections = append(out.Stats.DroppedSections, s.Kind)
+				continue
+			}
 		}
 		out.Sections = append(out.Sections, s)
 		out.Referenced = append(out.Referenced, s.Memories...)
@@ -540,6 +657,27 @@ func fit(sections []ContextSection, budget int) Context {
 	}
 	out.Stats.Tokens = EstimateTokens(out.Text)
 	return out
+}
+
+// head is the section cut to the first rows that fit in budget tokens, and
+// whether any did. A section that isn't a list has no rows to keep part of.
+func (s ContextSection) head(budget int) (ContextSection, bool) {
+	if len(s.lines) < 2 {
+		return s, false
+	}
+	for n := len(s.lines) - 1; n > 0; n-- {
+		cut := s
+		cut.lines = s.lines[:n]
+		cut.Body, cut.Rows = strings.Join(cut.lines, "\n"), n
+		cut.Aside = strings.TrimPrefix(s.Aside+"; ", "; ") + fmt.Sprintf("the first %d of %d; search_memory finds the rest", n, len(s.lines))
+		if len(s.Memories) == len(s.lines) {
+			cut.Memories = s.Memories[:n]
+		}
+		if cut.Tokens = EstimateTokens(cut.render()); cut.Tokens <= budget {
+			return cut, true
+		}
+	}
+	return s, false
 }
 
 // separatorTokens is the blank line between two sections, counted so a
@@ -615,8 +753,18 @@ func workingLines(w WorkingMemory) (string, int) {
 	}
 	add("Goal", w.Goal)
 	add("Working on", w.CurrentTask)
-	for _, id := range slices.Sorted(maps.Keys(w.Sessions)) {
-		add("Working on in the "+id+" session", w.Sessions[id])
+	// The chat's other sessions, a line each. Working memory is a section
+	// that is never given up, so these are excerpts, and only the first few:
+	// at full length a project with a handful of sessions open spent the
+	// whole budget here, and its chat's brief lost what the project knows
+	// (#580). project_state shows them in full.
+	ids := slices.Sorted(maps.Keys(w.Sessions))
+	for i, id := range ids {
+		if i == maxSessionLines {
+			add("Other sessions", fmt.Sprintf("%d more; project_state shows them", len(ids)-i))
+			break
+		}
+		add("Working on in the "+id+" session", excerpt(w.Sessions[id], maxSessionExcerpt))
 	}
 	add("Agents on it", strings.Join(w.ActiveAgents, ", "))
 	add("In the way", strings.Join(w.Blockers, "; "))
@@ -624,7 +772,14 @@ func workingLines(w WorkingMemory) (string, int) {
 	return strings.Join(lines, "\n"), len(lines)
 }
 
-func memoryLines(items []Memory) string {
+// maxSessionLines and maxSessionExcerpt bound what working memory says about
+// the chat's other sessions.
+const (
+	maxSessionLines   = 5
+	maxSessionExcerpt = 160
+)
+
+func memoryLines(items []Memory) []string {
 	var lines []string
 	for _, it := range items {
 		line := "- **" + it.Title + "**"
@@ -633,14 +788,14 @@ func memoryLines(items []Memory) string {
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 // eventLines renders raw history for a reader rather than for a parser. The
 // payload is whatever shape that kind of event has, so what goes in is a short
 // excerpt of its text with the JSON punctuation taken out: enough to recognise
 // which event it was, not enough for one noisy payload to spend the budget.
-func eventLines(events []Event) string {
+func eventLines(events []Event) []string {
 	var lines []string
 	for _, e := range events {
 		line := "- **" + e.Type + "**"
@@ -655,10 +810,10 @@ func eventLines(events []Event) string {
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
-func reportLines(reports []Report) string {
+func reportLines(reports []Report) []string {
 	var lines []string
 	for _, r := range reports {
 		line := "- **" + r.Agent + "** (" + r.Status
@@ -679,10 +834,10 @@ func reportLines(reports []Report) string {
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
-func artifactLines(artifacts []Artifact) string {
+func artifactLines(artifacts []Artifact) []string {
 	var lines []string
 	for _, a := range artifacts {
 		line := "- **" + a.Type + "** " + a.Path
@@ -691,7 +846,7 @@ func artifactLines(artifacts []Artifact) string {
 		}
 		lines = append(lines, line)
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 // A report's summary and an event's payload are bounded fields, not one-liners:

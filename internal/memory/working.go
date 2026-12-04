@@ -205,3 +205,15 @@ func cleanList(items []string) []string {
 	}
 	return out
 }
+
+// leadSession is the session a lead's name says it runs (state.SessionOfLead),
+// or "" for a name that isn't a lead's.
+func leadSession(name string) string {
+	if name == "lead" {
+		return mainSession
+	}
+	if id, ok := strings.CutPrefix(name, "lead."); ok {
+		return id
+	}
+	return ""
+}
