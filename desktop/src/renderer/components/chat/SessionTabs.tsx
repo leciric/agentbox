@@ -223,6 +223,16 @@ export function SessionTabs({
               {...drag(what)}
               onClick={clicked(() => onChoose(s.id))}
               onDoubleClick={() => setRenaming(s.id)}
+              // Middle click closes the tab, as in a browser; its mousedown
+              // is stopped so it doesn't start the autoscroll.
+              onMouseDown={(e) => {
+                if (e.button === 1) e.preventDefault();
+              }}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return;
+                e.preventDefault();
+                onClose(s.id);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') onChoose(s.id);
                 if (e.key === 'F2') setRenaming(s.id);
