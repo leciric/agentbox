@@ -6709,6 +6709,8 @@ pub struct Memory {
     pub supersedes_id: String,
     #[serde(rename = "sourceEventId", skip_serializing_if = "is_empty")]
     pub source_event_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loss: Option<MemoryLoss>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub similar: Vec<SimilarMemory>,
     #[serde(skip_serializing_if = "is_empty")]
@@ -6735,6 +6737,15 @@ pub struct Memory {
     pub author: String,
     #[serde(rename = "heldSupersede", skip_serializing_if = "is_empty")]
     pub held_supersede: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryLoss {
+    pub old: String,
+    #[serde(deserialize_with = "nullable")]
+    pub tokens: Vec<String>,
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

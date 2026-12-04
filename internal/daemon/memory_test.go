@@ -145,7 +145,7 @@ func TestProjectMemoryOnAllThreeSurfaces(t *testing.T) {
 	// A correction replaces the fact, and the replaced one stops coming back.
 	if _, err := lead.AddMemory(ctx, api.AddMemoryRequest{
 		Kind: api.MemoryKindProject, Title: "The API listens on port 8080",
-		Content: "It moved off 7777.", SupersedesID: mem.ID,
+		Content: "internal/daemon/server.go moved off 7777.", SupersedesID: mem.ID,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +155,22 @@ func TestProjectMemoryOnAllThreeSurfaces(t *testing.T) {
 	}
 	if len(memories) != 1 || memories[0].ID == mem.ID {
 		t.Errorf("after superseding, the project remembers %d memories including the old one", len(memories))
+	}
+
+	// A replacement that drops the path is written, the old one stays live,
+	// and the reply says what would have been lost.
+	cur := memories[0]
+	held, err := lead.AddMemory(ctx, api.AddMemoryRequest{
+		Kind: api.MemoryKindProject, Title: "The API listens on port 9090", Content: "Moved again.", SupersedesID: cur.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Loss == nil || !held.Loss.Held || held.Loss.Old != cur.ID || len(held.Loss.Tokens) == 0 {
+		t.Errorf("the reply's loss = %+v, want a held one naming %s", held.Loss, cur.ID)
+	}
+	if memories, err = user.Memories(ctx); err != nil || len(memories) != 2 {
+		t.Errorf("%d memories after a held replacement, want the old and the new, %v", len(memories), err)
 	}
 
 	// A project that doesn't exist is a 404, not an empty answer: memory is

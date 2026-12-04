@@ -288,6 +288,14 @@ func (s *Server) applyDistillation(ctx context.Context, a state.Agent, pass *mem
 			s.logf("consolidating %s: keeping %q: %v", a.Project, title, err)
 			return
 		}
+		if out.Loss != nil && out.Loss.Held {
+			// It left out concrete things the old memory said, so the old one
+			// stays live and this counts as a new memory (see AddMemory).
+			s.logf("consolidating %s: %q would have dropped %s from %s: keeping both",
+				a.Project, title, strings.Join(out.Loss.Tokens, ", "), replacing)
+			pass.MemoriesWritten++
+			return
+		}
 		// A user's or a lead's memory it said it replaces is kept beside
 		// it, flagged (memory.EventSupersedeHeld): written, not superseded.
 		if replacing != "" && out.HeldSupersede == "" {
