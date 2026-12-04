@@ -407,6 +407,10 @@ export function App({ initial }: { initial?: View } = {}) {
   const openNoticeRef = useRef(openNotice);
   openNoticeRef.current = openNotice;
 
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  });
   // The search modal: Ctrl+K or Ctrl+Shift+F (⌘ on a Mac) anywhere but a
   // terminal, the top bar's button, or openSearch from any component. What it
   // opens is brought forward on the page it opens. On a project's page it
@@ -436,8 +440,6 @@ export function App({ initial }: { initial?: View } = {}) {
   // The other keys (lib/shortcuts.ts): Ctrl+/ for the shortcut sheet, Ctrl+,
   // for Settings, F6 (Shift+F6 back) to move between the sidebar, the
   // chat and the panel, and Alt+← from an agent's chat to its lead's.
-  const viewRef = useRef(view);
-  viewRef.current = view;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (isSheetShortcut(event)) {

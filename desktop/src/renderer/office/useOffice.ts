@@ -10,30 +10,26 @@ import { useReviewing } from '../lib/reviewAlert';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { officeModel, type OfficeModel } from './model';
 
+const dataOf = <T,>(results: { data: T | undefined }[]) => results.map((r) => r.data);
+
 // useOffice reads what the Office shows: the same queries the sidebar and the
 // panels read, so it says what they say and moves when they do.
 export function useOffice(): { model: OfficeModel; loaded: boolean; agents: ReadonlyMap<string, T.Agent>; review: readonly T.ReviewItem[]; fleets: ReadonlyMap<string, T.Fleet | undefined> } {
   const counts = useAgentCounts();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const names = (projects.data ?? []).map((p) => p.name);
-  const fleets = useQueries({ queries: names.map((name) => ({ queryKey: ['fleet', name], queryFn: () => api.fleet(name), refetchInterval: 30_000 })) });
-  const questions = useQueries({ queries: names.map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })) });
-  const chats = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })) });
+  const names = useMemo(() => (projects.data ?? []).map((p) => p.name), [projects.data]);
+  // combine keeps only each query's data, which the query cache shares
+  // structurally: the arrays are the same until a query's data changes, so
+  // the maps below are made again only then, not on every render.
+  const fleetData = useQueries({ queries: names.map((name) => ({ queryKey: ['fleet', name], queryFn: () => api.fleet(name), refetchInterval: 30_000 })), combine: dataOf });
+  const questionData = useQueries({ queries: names.map((name) => ({ queryKey: ['questions', name], queryFn: () => api.questions(name) })), combine: dataOf });
+  const leadData = useQueries({ queries: names.map((name) => ({ queryKey: ['projectChat', name], queryFn: () => api.projectChat(name), refetchInterval: 60_000 })), combine: dataOf });
   const reviewing = useReviewing();
   const head = useReviewHead(reviewing);
   const review = useMemo(() => (reviewing ? (head.data?.items ?? []) : []), [reviewing, head.data]);
-  // Keys of what changed, so the maps are made again only when a query's
-  // data does, not on every render.
-  const namesKey = names.join('\n');
-  const fleetKey = fleets.map((f) => f.dataUpdatedAt).join(',');
-  const qKey = questions.map((q) => q.dataUpdatedAt).join(',');
-  const chatKeyAll = chats.map((c) => `${c.dataUpdatedAt}:${c.data?.chat ?? ''}:${c.data?.last?.at ?? ''}`).join(',');
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const fleetMap = useMemo(() => new Map(names.map((n, i) => [n, fleets[i]?.data])), [namesKey, fleetKey]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const qMap = useMemo(() => new Map(names.map((n, i) => [n, Array.isArray(questions[i]?.data) ? questions[i].data : undefined])), [namesKey, qKey]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const leadMap = useMemo(() => new Map(names.map((n, i) => [n, chats[i]?.data])), [namesKey, chatKeyAll]);
+  const fleetMap = useMemo(() => new Map(names.map((n, i) => [n, fleetData[i]])), [names, fleetData]);
+  const qMap = useMemo(() => new Map(names.map((n, i) => [n, Array.isArray(questionData[i]) ? questionData[i] : undefined])), [names, questionData]);
+  const leadMap = useMemo(() => new Map(names.map((n, i) => [n, leadData[i]])), [names, leadData]);
   const model = useMemo(
     () => officeModel({ projects: projects.data ?? [], rows: counts.rows, fleets: fleetMap, questions: qMap, leads: leadMap, review }),
     [projects.data, counts.rows, fleetMap, qMap, leadMap, review],

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChatPeople } from '../People';
 import { ArrowDown, Archive, CloudOff, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
@@ -138,7 +138,7 @@ export function ChatTab({
   // the owner at its end and a note saying why (OwnerAway).
   const away = ownerAway(agent.ref, thread.error);
   const shown = thread.data ?? (away ? emptyThread(agent) : undefined);
-  const live = useMemo(() => shown && withSending(withQueued(shown, queued, agent.ref), sending), [shown, queued, sending, agent.ref]);
+  const live = shown && withSending(withQueued(shown, queued, agent.ref), sending);
   const view = win && live ? { ...win, session: live.session } : live;
   useEffect(() => () => dropWindow(queryClient, agent.ref), [queryClient, agent.ref]);
   const start = useMutation({

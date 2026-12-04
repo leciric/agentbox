@@ -23,7 +23,7 @@ import {
   Wand2,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as T from '../../shared/api';
 import { api, isLeadName, sessionRef } from '../lib/api';
 import { matchesIn } from '../lib/chatFind';
@@ -106,7 +106,7 @@ export function SearchModal({ onOpen, palette }: { onOpen: (target: SearchTarget
               key={opening}
               scope={scope}
               palette={palette}
-              back={back}
+              setBack={(fn) => { back.current = fn; }}
               onOpen={(target) => {
                 closeSearch();
                 onOpen(target);
@@ -131,7 +131,7 @@ type Row = PaletteRow<PaletteCommand, SearchItem>;
 const rowKey = (row: Row) => (row.kind === 'command' ? `command:${row.command.id}` : `${row.item.kind}:${row.item.hit.project ?? ''}:${row.item.hit.agent ?? ''}:${row.item.hit.id}`);
 const keyName = (k: string) => (k === 'Mod' ? (onMac ? '⌘' : 'Ctrl') : k);
 
-function Searching({ scope, palette, back, onOpen }: { scope: SearchScope; palette: PaletteContext; back: MutableRefObject<(() => boolean) | null>; onOpen: (target: SearchTarget) => void }) {
+function Searching({ scope, palette, setBack, onOpen }: { scope: SearchScope; palette: PaletteContext; setBack: (fn: (() => boolean) | null) => void; onOpen: (target: SearchTarget) => void }) {
   const t = useT();
   // The Home chat is called Home, as the sidebar does.
   const homeName = t('shell.nav.home');
@@ -161,12 +161,17 @@ function Searching({ scope, palette, back, onOpen }: { scope: SearchScope; palet
     const timer = setTimeout(() => setAsked(commandsOnly(query).only ? '' : query.trim()), debounceMs);
     return () => clearTimeout(timer);
   }, [query]);
-  back.current = () => {
+  const stepBack = () => {
     if (!picking) return false;
     setPicking(null);
     input.current?.focus();
     return true;
   };
+  // The dialog's Escape asks for it (Escape steps back out of a pick first).
+  useEffect(() => {
+    setBack(stepBack);
+    return () => setBack(null);
+  });
 
   // Every kind at once, for the chips' counts and the list when no chip is
   // picked; the picked kind on its own, for more of it.
@@ -310,7 +315,7 @@ function Searching({ scope, palette, back, onOpen }: { scope: SearchScope; palet
           <button
             type="button"
             className="flex max-w-[45%] shrink-0 items-center gap-1 rounded-full bg-brand-400/15 px-2.5 py-1 text-caption text-brand-200"
-            onClick={() => back.current?.()}
+            onClick={() => stepBack()}
             data-palette-picking={picking.id}
           >
             <picking.icon className="size-3.5 shrink-0" />
@@ -337,7 +342,7 @@ function Searching({ scope, palette, back, onOpen }: { scope: SearchScope; palet
               setKind(chips[moveActive(Math.max(0, chips.indexOf(kind)), event.shiftKey ? -1 : 1, chips.length)]);
             } else if (event.key === 'Backspace' && picking && pickQuery === '') {
               event.preventDefault();
-              back.current?.();
+              stepBack();
             } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               event.preventDefault();
               if (picking) return pick(choices[active]?.id);
