@@ -43,6 +43,10 @@ type SharePeer struct {
 	Paired   time.Time `json:"paired"`
 	LastSeen time.Time `json:"lastSeen,omitzero"`
 	LastAddr string    `json:"lastAddr,omitempty"`
+	// Online says it holds its event stream here now: its AgentBox is running
+	// and connected. LastSeen alone can't say so, since it is recorded when a
+	// request starts and a stream stays open for hours.
+	Online bool `json:"online"`
 	// AllProjects shares every project, those added later included;
 	// otherwise Projects, by name.
 	AllProjects bool     `json:"allProjects"`
