@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -109,6 +110,28 @@ func (c *Client) doURL(ctx context.Context, cl *http.Client, method, u string, h
 
 // answer is the error an answer that isn't a success means.
 func (c *Client) answer(resp *http.Response) error {
+	err := c.answerErr(resp)
+	return statusError{resp.StatusCode, err}
+}
+
+// transient is whether err is worth trying again: the hub is unreachable
+// (restarting, a connection refused or reset, a timeout) or answered 5xx. A
+// refusal (4xx) is not, nor is a cancelled context.
+func transient(err error) bool {
+	var se statusError
+	if errors.As(err, &se) {
+		return se.code >= 500
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &ne)
+}
+
+func (c *Client) answerErr(resp *http.Response) error {
 	text, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var e hubapi.Error
 	msg := strings.TrimSpace(string(text))
@@ -149,21 +172,33 @@ func (c *Client) End(ctx context.Context, id string) (hubapi.PoolPlacement, erro
 
 // WaitConnected polls the placement id until its runner is connected, telling
 // progress each time it changes (its status, place in the queue, or whether
-// it is waiting for a machine). It fails when the placement ends.
+// it is waiting for a machine). It fails when the placement ends or the hub
+// refuses (4xx). A hub that can't be reached or answers 5xx (restarting, say)
+// is tried again, with a growing wait, until ctx ends.
 func (c *Client) WaitConnected(ctx context.Context, id string, every time.Duration, progress func(hubapi.PoolPlacement)) (hubapi.PoolPlacement, error) {
 	var last hubapi.PoolPlacement
+	wait, failed := every, error(nil)
 	for first := true; ; first = false {
 		if !first {
 			select {
 			case <-ctx.Done():
+				if failed != nil {
+					return last, fmt.Errorf("%w (last error: %v)", ctx.Err(), failed)
+				}
 				return last, ctx.Err()
-			case <-time.After(every):
+			case <-time.After(wait):
 			}
 		}
 		p, err := c.Placement(ctx, id)
 		if err != nil {
+			if ctx.Err() == nil && transient(err) {
+				failed = err
+				wait = min(max(wait*2, every), 5*time.Second)
+				continue
+			}
 			return last, err
 		}
+		failed, wait = nil, every
 		if progress != nil && (first || p.Status != last.Status || p.QueuePosition != last.QueuePosition || p.Waiting != last.Waiting) {
 			progress(p)
 		}
@@ -324,7 +359,7 @@ func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*webs
 	})
 	if err != nil {
 		if resp != nil && resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, statusError{resp.StatusCode, c.answer(resp)}
+			return nil, c.answer(resp)
 		}
 		return nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
 	}

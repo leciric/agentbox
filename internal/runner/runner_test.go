@@ -188,3 +188,46 @@ func TestRunnerClaimsNothingAfterSIGTERM(t *testing.T) {
 		t.Errorf("claims = %d, want 0", h.claims)
 	}
 }
+
+// A runner that goes before it was ever set up (no clone) has nothing to push,
+// and says so: its leaving message reports pushed false.
+func TestRunnerLeavingWithoutAClonePushesNothing(t *testing.T) {
+	var mu sync.Mutex
+	var left []hubapi.PoolRunnerLeaving
+	mux := http.NewServeMux()
+	mux.HandleFunc(hubapi.PathPoolClaim, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(hubapi.PoolClaim{
+			RunnerToken: hubapi.RunnerTokenPrefix + "t", Placement: hubapi.PoolPlacement{ID: "p1"},
+		})
+	})
+	mux.HandleFunc(hubapi.PathPoolRunnerConnect, func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done() // the tunnel never comes up
+	})
+	mux.HandleFunc(hubapi.PathPoolRunnerLeaving, func(w http.ResponseWriter, r *http.Request) {
+		var req hubapi.PoolRunnerLeaving
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		left = append(left, req)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	cfg.IdleAfter = 40 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := Run(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(left) != 2 || left[0].Reason != hubapi.PoolLeftIdle {
+		t.Fatalf("leaving = %+v, want the idle call twice (before and after pushing)", left)
+	}
+	for _, l := range left {
+		if l.Pushed {
+			t.Errorf("leaving = %+v: it reports a push, but it had no clone", l)
+		}
+	}
+}

@@ -98,7 +98,8 @@ func (s *lostSetup) assertEnded(t *testing.T) {
 	}
 }
 
-// TestLostDraining: a runner told to stop (SIGTERM) says so and pushes; the
+// TestLostDraining: a runner told to stop (SIGTERM) says so (it was never set
+// up, so it has no clone and reports no push); the
 // placement ends as soon as its tunnel is down, without waiting RunnerGone,
 // and OnLost hears why, with nobody looking at the machine.
 func TestLostDraining(t *testing.T) {
@@ -106,7 +107,7 @@ func TestLostDraining(t *testing.T) {
 	start := time.Now()
 	s.sigterm()
 	l := s.waitLost(t, 15*time.Second)
-	if l.Why != hubapi.PoolLeftDraining || !l.Pushed || l.Placement != s.p.ID || l.Pod != "runner-0" || !l.Involuntary() {
+	if l.Why != hubapi.PoolLeftDraining || l.Pushed || l.Placement != s.p.ID || l.Pod != "runner-0" || !l.Involuntary() {
 		t.Fatalf("lost = %+v", l)
 	}
 	t.Logf("noticed %s after SIGTERM: %s", time.Since(start).Round(time.Millisecond), l.Reason())
