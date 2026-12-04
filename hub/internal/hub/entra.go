@@ -27,8 +27,11 @@ import (
 // page; a user the owner added by email (users.go) is linked the first time
 // they sign in with Microsoft with that email. The ID token is verified as
 // the configured tenant's, so its email is as good as the tenant's directory:
-// that tenant is the trust boundary. An account nobody added is refused; none
-// is ever made.
+// that tenant is the trust boundary. A guest of the tenant is the exception:
+// their email comes from their own directory, or Google, or a one-time code,
+// which the tenant never checked, so it never matches; a guest can only be
+// linked by hand. Any other tenant's token is refused before any of this
+// (verifyIDToken). An account nobody added is refused; none is ever made.
 
 const (
 	entraPath         = "/hub/auth/entra"
@@ -178,6 +181,16 @@ type entraClaims struct {
 	Name              string   `json:"name"`
 	PreferredUsername string   `json:"preferred_username"`
 	Email             string   `json:"email"`
+	// IdentityProvider is who authenticated the user: absent, or the tenant
+	// itself, for the tenant's own accounts; another tenant, live.com,
+	// google.com or mail (a one-time code) for a guest.
+	IdentityProvider string `json:"idp"`
+}
+
+// guest is whether the user is a guest of the tenant (B2B), authenticated
+// by another directory or identity provider rather than by the tenant.
+func (c entraClaims) guest() bool {
+	return c.IdentityProvider != "" && c.IdentityProvider != c.Issuer && !strings.Contains(strings.ToLower(c.IdentityProvider), c.TenantID)
 }
 
 // audience is aud, a string or a list of them.
@@ -504,6 +517,10 @@ func (s *Server) entraLinkByEmail(r *http.Request, claims entraClaims, username 
 	ctx := r.Context()
 	email := strings.TrimSpace(cmpOr(claims.Email, claims.PreferredUsername))
 	who := cmpOr(email, cmpOr(username, "The Microsoft account you signed in with"))
+	if claims.guest() {
+		s.logf("sign in with Microsoft refused for %q (oid %s, idp %s) from %s: a guest of the tenant isn't matched by email", email, claims.ObjectID, claims.IdentityProvider, clientIP(r))
+		return User{}, http.StatusForbidden, fmt.Sprintf("%s is a guest in this hub's Microsoft directory, and a guest's email isn't checked by it, so the hub doesn't sign guests in by email: ask the hub's owner to add an account of the directory's own.", who)
+	}
 	u, err := s.Store.UserByEmail(ctx, email)
 	if errors.Is(err, ErrNotFound) {
 		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not added", email, claims.ObjectID, clientIP(r))

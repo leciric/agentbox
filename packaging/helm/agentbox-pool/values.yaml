@@ -67,9 +67,11 @@ hub:
 
   # Sign-in options besides the hub's own pairing and setup links.
   auth:
-    # "Sign in with Microsoft" (Entra ID, OpenID Connect). Off by default. A
-    # signed-in user links their Microsoft account from the hub's page; nobody
-    # is matched by email, and no account is made. Register a single-tenant
+    # "Sign in with Microsoft" (Entra ID, OpenID Connect). Off by default. The
+    # owner links their Microsoft account from the hub's Devices page, and adds
+    # teammates by email on its Users page: the first time one signs in, their
+    # email is matched, but only for an account of this tenant (never another
+    # tenant's, nor a guest's), and no account is made. Register a single-tenant
     # app with the Web redirect URI <hub.url>/hub/auth/entra/callback, and put
     # its client secret in a Secret you make yourself (the chart never makes it
     # nor takes the value):

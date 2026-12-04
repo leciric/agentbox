@@ -124,8 +124,13 @@ account on the hub one of two ways:
   From then on that account, not the email, signs them in. They need no
   password and no other account.
 
-The ID token is checked against the one tenant the hub is configured for, so
-an email is only as trusted as that tenant's directory. An email nobody added
+The ID token is checked against the one tenant the hub is configured for
+(`common`, `organizations` and domain names are refused as a tenant), so a
+sign-in from any other tenant, or a personal Microsoft account, is refused
+before its email is read, and an email is only as trusted as that tenant's
+directory. Guests of the tenant (B2B), whose ID token's `idp` names another
+directory, Google, live.com or a one-time code, are never matched by email:
+the tenant never checked it. An email nobody added
 is refused, and so is a second Microsoft account with the email of a user
 already linked to another; no account is ever made by signing in. Removing a
 user on the Users page signs them out of every device and removes their

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -524,5 +525,43 @@ func TestEntraNeverLinksTheOwnerByEmail(t *testing.T) {
 	f.edit = func(c map[string]any) { c["email"] = me.ID; c["preferred_username"] = me.ID }
 	if resp, body := h.signInWithMicrosoft(f, h.browser(""), "aaaaaaaa-0000-0000-0000-000000000001"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("an account named like the owner's ID: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Only the configured tenant's own accounts are matched by email: another
+// tenant's token is refused outright, and a guest of the tenant, whose email
+// another identity provider vouches for, isn't matched.
+func TestEntraMatchesOnlyTheTenantsOwnAccountsByEmail(t *testing.T) {
+	h, f := newEntraHub(t)
+	owner := h.claim()
+	added := h.addUser(owner, "ana@contoso.example")
+	refused := func(name, wantText string, edit func(map[string]any)) {
+		t.Helper()
+		f.edit = edit
+		c := h.browser("")
+		resp, body := h.signInWithMicrosoft(f, c, "dddddddd-0000-0000-0000-00000000000"+fmt.Sprint(len(name)%10))
+		if resp.StatusCode == http.StatusSeeOther || sessionCookie(c, h.http.URL) != "" || !strings.Contains(body, wantText) {
+			t.Errorf("%s: %d, want refused with %q: %s", name, resp.StatusCode, wantText, body)
+		}
+	}
+	refused("another tenant", "couldn&#39;t verify", func(c map[string]any) {
+		c["tid"] = "99999999-2222-3333-4444-555555555555"
+		c["email"] = "ana@contoso.example"
+	})
+	refused("another tenant's issuer", "couldn&#39;t verify", func(c map[string]any) {
+		c["iss"] = "https://login.microsoftonline.com/99999999-2222-3333-4444-555555555555/v2.0"
+		c["email"] = "ana@contoso.example"
+	})
+	for _, idp := range []string{"live.com", "google.com", "mail", "https://sts.windows.net/99999999-2222-3333-4444-555555555555/"} {
+		refused("guest from "+idp, "is a guest", func(c map[string]any) { c["idp"] = idp; c["email"] = "ana@contoso.example" })
+	}
+	if l, err := h.store.EntraLinkOf(context.Background(), added.ID); err == nil {
+		t.Fatalf("a refused sign-in linked her: %+v", l)
+	}
+
+	// The tenant's own account, with idp naming the tenant, is matched.
+	f.edit = func(c map[string]any) { c["idp"] = "https://sts.windows.net/" + testTenant + "/" }
+	if resp, body := h.signInWithMicrosoft(f, h.browser(""), "aaaaaaaa-0000-0000-0000-000000000001"); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the tenant's own account: %d %s", resp.StatusCode, body)
 	}
 }
