@@ -22,6 +22,7 @@ import { Button } from '../ui/button';
 import { Tip } from '../ui/tooltip';
 import { mergedFinishes, visibleFinishes } from '../../lib/finished';
 import { agentReviewQuery, useAgentReview, useOpenReview } from '../v2/ReviewV2';
+import { usePhoneReview } from '../../lib/phoneReview';
 
 // What an agent finished with, in its lead's chat, where the lead tells of it
 // (api.ChatItem.Finished on the notice the daemon writes the lead): its latest
@@ -103,6 +104,9 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   const t = useT();
   const queryClient = useQueryClient();
   const open = useOpenReview();
+  // On the phone: no finish review (its project's agent events) or pages,
+  // which the daemon keeps from it, and Merge only where it may merge.
+  const phone = usePhoneReview();
   const [project, name] = agentRef.split('/');
   const review = useAgentReview(agentRef);
   const media = useQuery({ queryKey: ['media', agentRef], queryFn: () => api.media(agentRef) });
@@ -111,7 +115,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   const pulls = useQuery({ queryKey: ['pulls', project], queryFn: () => api.projectPullRequests(project), enabled: !!item?.pr });
   // What the review of its finish found, before the lead was told
   // (internal/daemon/finishreview.go): the same list the rail reads.
-  const events = useQuery({ queryKey: ['agentEvents', project], queryFn: () => api.agentEvents(project) });
+  const events = useQuery({ queryKey: ['agentEvents', project], queryFn: () => api.agentEvents(project), enabled: !phone });
   const checked = latestReview(events.data, agentRef);
   const adversarial = latestAdversarial(events.data, agentRef);
   const pr = (item?.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item?.pr;
@@ -122,10 +126,10 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
       if (item && !item.verdict) void markItemReviewed(queryClient, item, t, true);
       refreshInbox(queryClient);
     },
-    { quiet: true },
+    { quiet: true, confirmed: !!phone },
   );
   const [time, setTime] = useState(0);
-  const proof = proofOf(media.data ?? [], pagesFor(pages.data, agentRef));
+  const proof = proofOf(media.data ?? [], phone ? [] : pagesFor(pages.data, agentRef));
   const rec = proof.recordings[0];
   if (!open || (!item && !rec && proof.screenshots.length === 0)) return null;
 
@@ -231,8 +235,11 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-line-faint p-2.5">
-        <div className="flex min-w-0 flex-1 gap-1.5">
+      {/* The thumbnails keep their width (flex-basis auto): where the card is
+          too narrow for them and the actions, a phone's, the actions wrap to a
+          row of their own, at its right, rather than lie over them. */}
+      <div className="flex flex-wrap items-center gap-2 border-t border-line-faint p-2.5" data-evidence-actions>
+        <div className="flex min-w-0 flex-[1_1_auto] gap-1.5 overflow-hidden">
           {shots.map((s) => (
             <button
               key={s.id}
@@ -252,7 +259,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
           )}
         </div>
         {item && (
-          <Button size="sm" onClick={review_} data-evidence-review>
+          <Button size="sm" className="ml-auto" onClick={review_} data-evidence-review>
             {t('evidence.review')}
           </Button>
         )}
@@ -263,7 +270,8 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
           </span>
         ) : (
           pr &&
-          pr.state === 'open' && (
+          pr.state === 'open' &&
+          (!phone || phone.merge) && (
             <Button size="sm" variant="primary" disabled={!canMerge} onClick={() => merge.request(pr)} data-evidence-merge>
               <GitMerge />
               {t('evidence.merge')}

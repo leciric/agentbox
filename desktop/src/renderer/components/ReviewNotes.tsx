@@ -41,12 +41,13 @@ export const useReviewNotesContext = () => useContext(ReviewNotesContext);
 export const reviewNotesKey = (agent: string) => ['reviewNotes', agent];
 
 // useReviewNotes is an agent's notes as the daemon has them, and what the
-// review does with them.
-export function useReviewNotes(agent: string): ReviewNotes {
+// review does with them. enabled false reads none: the phone, which the
+// daemon doesn't let read them (lib/phoneReview.ts).
+export function useReviewNotes(agent: string, enabled = true): ReviewNotes {
   const t = useT();
   const queryClient = useQueryClient();
   const key = reviewNotesKey(agent);
-  const list = useQuery({ queryKey: key, queryFn: () => api.reviewNotes(agent) });
+  const list = useQuery({ queryKey: key, queryFn: () => api.reviewNotes(agent), enabled });
   const [composing, compose] = useState<NoteRange | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const put = (note: T.ReviewNote) => queryClient.setQueryData<T.ReviewNote[]>(key, (notes = []) => (notes.some((n) => n.id === note.id) ? notes.map((n) => (n.id === note.id ? note : n)) : [...notes, note]));

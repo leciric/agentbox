@@ -7,6 +7,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import { pagesFor } from '../lib/pages';
+import { hasChangesPane, usePhoneReview } from '../lib/phoneReview';
 import { projectLabel } from '../lib/projectName';
 import { pageItems, refreshInbox, type useReviewPages, withoutAgent } from '../lib/inboxPages';
 import { type Walk, firstLine, goBack, goForward, isTyping, mergeBlock, mergeBlockReason, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, reviewPane, seeking, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type Pane, type ReviewAction } from '../lib/review';
@@ -259,6 +260,8 @@ function ReviewCarousel({
 }) {
   const t = useT();
   const queryClient = useQueryClient();
+  // On the phone, what the daemon lets it reach (lib/phoneReview.ts).
+  const phone = usePhoneReview();
   const past = !!work?.past;
   // A past agent's media is the project's under its name: its own routes
   // went with its machine.
@@ -273,7 +276,7 @@ function ReviewCarousel({
   const reports = useQuery({
     queryKey: ['memory', item.project, 'reports', item.agent],
     queryFn: () => api.memoryReports(item.project, item.agent),
-    enabled: !listed && (!work || !!work.report),
+    enabled: !phone && !listed && (!work || !!work.report),
   });
   const report = listed ?? reports.data?.[0];
   // Merge, Mark reviewed and Request changes are verdicts on work that
@@ -289,12 +292,13 @@ function ReviewCarousel({
     enabled: !!item.pr,
   });
   const pr = (item.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item.pr;
-  const proof = proofOf(Array.isArray(media.data) ? media.data : [], pagesFor(pages.data, item.ref));
+  const proof = proofOf(Array.isArray(media.data) ? media.data : [], phone ? [] : pagesFor(pages.data, item.ref));
   const proofCount = proof.recordings.length + proof.screenshots.length + proof.pages.length;
   // A pane picked by hand for this item stays; otherwise the review follows
   // what's there: the proof, or the details when the agent showed no media.
   const [chosenPane, setChosenPane] = useState<Pane>();
-  const pane = reviewPane(proof, chosenPane, !media.isPending && !pages.isPending);
+  const changesPane = hasChangesPane(phone, pr);
+  const pane = reviewPane(proof, chosenPane === 'diff' && !changesPane ? undefined : chosenPane, !media.isPending && !pages.isPending);
   const toggle = (p: Pane) => setChosenPane((now) => {
     if ((now ?? pane) !== p) return p;
     return reviewPane(proof, undefined, true);
@@ -309,7 +313,7 @@ function ReviewCarousel({
       toast.success(t('review.merged', { number: merged.number, agent: item.agent, base: merged.baseBranch || item.pr?.baseBranch || '' }), { description: merged.title });
       refreshInbox(queryClient);
     },
-    { quiet: true },
+    { quiet: true, confirmed: !!phone },
   );
   const blocked = pr ? mergeBlock(pr, pulls.data) : null;
   const canMerge = !!pr && blocked !== 'merged' && blocked !== 'closed';
@@ -365,7 +369,7 @@ function ReviewCarousel({
   // A project with no remote has no pull requests: its agent's branch is
   // merged here, into the branch it started from (MergeAgentRequest).
   const noRemote = !!projects.data?.find((p) => p.name === item.project)?.noRemote;
-  const localMerge = !pr && noRemote && !past;
+  const localMerge = !pr && noRemote && !past && !phone;
   const mergeHere = useMutation({
     mutationFn: () => api.mergeAgent(item.ref),
     onSuccess: (m) => {
@@ -377,6 +381,8 @@ function ReviewCarousel({
   });
   const mergeAndGo = () => {
     if (localMerge) return !mergeHere.isPending && settled() && mergeHere.mutate();
+    // A phone's merge is confirmed there first, as its Pull requests' is.
+    if (phone) return pr && !mergeDisabled && settled() && merge.request(pr, { method, done: markReviewed });
     return pr && !mergeDisabled && settled() && merge.mergeWith(pr, method, markReviewed);
   };
   // A merge can't be undone and M is one key, so from the keyboard it takes
@@ -401,7 +407,7 @@ function ReviewCarousel({
   const [changing, setChanging] = useState(false);
   const [note, setNote] = useState('');
   const changesBox = useRef<HTMLTextAreaElement>(null);
-  const notes = useReviewNotes(item.ref);
+  const notes = useReviewNotes(item.ref, !phone);
   const pendingNotes = drafts(notes.notes);
   // The review moves on as soon as they're sent: the daemon may have to start
   // the agent's machine before it answers. If they don't go, the agent is
@@ -445,6 +451,7 @@ function ReviewCarousel({
   const proofView = useRef<ProofHandle>(null);
   const fileAt = useRef(-1);
   const stepFile = (by: number) => {
+    if (!changesPane) return;
     if (pane !== 'diff') return setChosenPane('diff');
     const root = body.current;
     if (!root) return;
@@ -483,7 +490,7 @@ function ReviewCarousel({
         if (canBack) onBack();
         return;
       case 'toggleDiff':
-        return toggle('diff');
+        return changesPane && toggle('diff');
       case 'toggleDetails':
         return toggle('details');
       case 'nextFile':
@@ -642,6 +649,7 @@ function ReviewCarousel({
                 {t('review.media')}
                 {proofCount > 0 && <span className="font-mono tabular-nums text-subtle">{proofCount}</span>}
               </PaneTab>
+              {changesPane && (
               <PaneTab on={pane === 'diff'} onClick={() => setChosenPane('diff')} pane="diff">
                 <FileDiff />
                 {t('review.diff')}
@@ -653,6 +661,7 @@ function ReviewCarousel({
                 {pendingNotes.length > 0 && <NotesCount n={pendingNotes.length} />}
                 <Hint k="D" />
               </PaneTab>
+              )}
               <PaneTab on={pane === 'details'} onClick={() => setChosenPane('details')} pane="details">
                 <Info />
                 {t('review.details')}
@@ -661,8 +670,8 @@ function ReviewCarousel({
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1 py-1">
               {/* Narrow, both are icons, so the tabs keep their words. */}
-              <ShareButton agentRef={item.ref} className="max-sm:hidden" />
-              <ShareButton agentRef={item.ref} compact className="sm:hidden" />
+              {!phone && <ShareButton agentRef={item.ref} className="max-sm:hidden" />}
+              {!phone && <ShareButton agentRef={item.ref} compact className="sm:hidden" />}
               {pr && (
                 <Button size="sm" variant="ghost" className="h-7 max-sm:px-2" onClick={() => void window.agentbox.openExternal(pr.url)} title={t('pulls.detail.openOnGitHub')} aria-label={t('review.github')} data-review-github>
                   <ExternalLink />
@@ -678,7 +687,11 @@ function ReviewCarousel({
               {pane === 'proof' &&
                 (media.isPending ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={proof} />)}
               {pane === 'diff' &&
-                (pr ? (
+                (phone && pr ? (
+                  <div className="flex min-h-0 flex-1 flex-col" data-review-slide="changes">
+                    {phone.files(item.project, pr)}
+                  </div>
+                ) : pr ? (
                   <div className="flex min-h-0 flex-1 flex-col bg-modal" data-review-slide="changes">
                     <PullRequestView
                       inline
@@ -705,7 +718,7 @@ function ReviewCarousel({
                     <h3 className="mb-2 text-caption font-medium text-muted">{t('review.summary')}</h3>
                     {said ? <Markdown text={said} className="text-ui" /> : <p className="text-ui text-subtle">{t('review.noSummary')}</p>}
                   </section>
-                  {pr && (
+                  {pr && !phone && (
                     <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line" data-review-slide="pr">
                       <h3 className="flex min-w-0 items-center gap-2 border-b border-line-faint px-4 py-2 text-ui font-medium text-primary">
                         <GitPullRequest className="size-3.5 shrink-0 text-subtle" />
@@ -773,7 +786,7 @@ function ReviewCarousel({
               </div>
             </div>
           )}
-          <MergeWhenGreenNote item={item} />
+          {!phone && <MergeWhenGreenNote item={item} />}
           {/* The verdicts, Merge last and loudest. Narrow, they wrap rather
               than drop their labels: icons alone left Request changes and
               Merge to guess (UX test, finding 8). */}
@@ -782,8 +795,14 @@ function ReviewCarousel({
               <Keyboard />
               <Hint k="?" />
             </Button>
-            {awaiting ? (
+            {awaiting && phone && !phone.verdicts && !phone.merge ? (
+              <span className="min-w-0 flex-1 text-caption text-subtle" data-review-phone-look>
+                {t('review.phoneLookOnly')}
+              </span>
+            ) : awaiting ? (
               <>
+                {(!phone || phone.verdicts) && (
+                <>
                 <Button size="sm" variant="secondary" aria-expanded={changing} onClick={requestChanges} data-review-changes>
                   <MessageSquareText />
                   <span>{t('review.requestChanges')}</span>
@@ -795,7 +814,9 @@ function ReviewCarousel({
                   <span>{t('review.markReviewed')}</span>
                   <Hint k="R" />
                 </Button>
-                {settings.data?.mergeWhenGreen && prOpen && (
+                </>
+                )}
+                {!phone && settings.data?.mergeWhenGreen && prOpen && (
                   <Button size="sm" variant="secondary" disabled={mergeDisabled || resolve.isPending} onClick={resolveAndGo} title={footerReason ?? t('review.mergeWhenGreen')} data-review-merge-when-green>
                     <Clock />
                     <span className="max-lg:hidden">{t('review.mergeWhenGreen')}</span>
@@ -807,7 +828,7 @@ function ReviewCarousel({
                 <span className={cn('ml-auto min-w-0 flex-1 truncate text-right text-caption text-muted', footerNote && 'max-sm:order-last max-sm:basis-full max-sm:text-left')} data-merge-blocked title={footerReason}>
                   {localMerge ? t('review.mergeHere.note') : armed && pr && !mergeDisabled ? <span className="text-primary" data-review-merge-armed>{t('review.mergeArmed', { number: pr.number })}</span> : footerNote}
                 </span>
-                {localMerge ? (
+                {phone && !phone.merge ? null : localMerge ? (
                   <Button size="sm" variant="primary" disabled={mergeHere.isPending} title={t('review.mergeHere.title', { base: item.baseRef || 'main' })} onClick={mergeAndGo} data-review-merge-here>
                     {mergeHere.isPending ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
                     <span>{t('review.mergeHere', { base: item.baseRef && item.baseRef !== 'HEAD' ? item.baseRef : 'main' })}</span>
