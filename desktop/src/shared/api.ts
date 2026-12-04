@@ -4047,6 +4047,7 @@ export interface Memory {
   updatedAt: string;
   supersedesId?: string;
   sourceEventId?: string;
+  loss?: MemoryLoss;
   similar?: SimilarMemory[];
   superseded?: boolean;
   resolvedAt?: string;
@@ -4058,6 +4059,12 @@ export interface Memory {
   promotionAt?: string;
   source?: string;
   sourcePath?: string;
+}
+
+export interface MemoryLoss {
+  old: string;
+  tokens: string[];
+  held: boolean;
 }
 
 export interface AddMemoryRequest {

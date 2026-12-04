@@ -1613,6 +1613,22 @@ func describeResolved(m api.Memory) string {
 // describeRemembered is remember's answer: where the memory went, and who
 // reads it now.
 func describeRemembered(m api.Memory, supersedes string) string {
+	if l := m.Loss; l != nil {
+		list := l.Tokens
+		if len(list) > 8 {
+			list = append(list[:8:8], fmt.Sprintf("and %d more", len(l.Tokens)-8))
+		}
+		lost := strings.Join(list, ", ")
+		if l.Held {
+			return fmt.Sprintf("Remembered as %s, but %s was NOT superseded: the new memory leaves out %s, which it said, so both are live. "+
+				"Put those back in the new memory and supersede again, or resolve %s yourself if they no longer matter.", m.ID, l.Old, lost, l.Old)
+		}
+		return describeRememberedPlain(m, supersedes) + fmt.Sprintf(" Note: it leaves out %s, which %s said.", lost, l.Old)
+	}
+	return describeRememberedPlain(m, supersedes)
+}
+
+func describeRememberedPlain(m api.Memory, supersedes string) string {
 	who := "for you and for every agent of this project"
 	if m.Global {
 		who = "for every project's chat and agents, and in Settings → Memory"

@@ -629,7 +629,11 @@ func apiEvents(events []memory.Event) []api.MemoryEvent {
 }
 
 func apiMemory(m memory.Memory) api.Memory {
-	return api.Memory{
+	var loss *api.MemoryLoss
+	if m.Loss != nil {
+		loss = &api.MemoryLoss{Old: m.Loss.Old, Tokens: m.Loss.Tokens, Held: m.Loss.Held}
+	}
+	return api.Memory{Loss: loss,
 		ID: m.ID, Project: m.Project, Global: m.Project == memory.Global, Origin: m.Origin,
 		Kind: m.Kind, Title: m.Title, Content: m.Content,
 		Importance: m.Importance, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt,

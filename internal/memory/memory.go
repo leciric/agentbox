@@ -172,6 +172,9 @@ type Memory struct {
 	SupersedesID string `json:"supersedesId,omitempty"`
 	// SourceEventID is the event this was learned from, when it came from one.
 	SourceEventID string `json:"sourceEventId,omitempty"`
+	// Loss is set by AddMemory, never stored: what replacing SupersedesID
+	// leaves out of the old text. When it is Held, SupersedesID is empty.
+	Loss *SupersedeLoss `json:"loss,omitempty"`
 	// Origin is where an AgentBox-wide memory was written: the project whose
 	// chat or user wrote it, or the Home chat's key. Empty for a project's own.
 	Origin string `json:"origin,omitempty"`
