@@ -61,7 +61,10 @@ set_tag=(--set hub.image.tag=$TAG --set runner.image.tag=$TAG)
 if ! kubectl -n "$NS" get secret agentbox-runner >/dev/null 2>&1; then
   # The README's order: the hub first, then a runner secret it mints.
   log "installing the chart without a runner secret (hub and Postgres only)"
-  helm upgrade --install "$REL" "$chart" -n "$NS" -f "$here/values-local.yaml" "${set_tag[@]}" --wait --timeout 5m >/dev/null
+  # keda.enabled=false: the hub alone (a chart that requires the runner
+  # secret refuses KEDA without it: fix-chart-require-runner-secret).
+  helm upgrade --install "$REL" "$chart" -n "$NS" -f "$here/values-local.yaml" "${set_tag[@]}" \
+    --set keda.enabled=false --wait --timeout 5m >/dev/null
   kubectl -n "$NS" rollout status "$hub" --timeout=180s >/dev/null
   secret=$(kubectl -n "$NS" exec "$hub" -- /agentbox-hub pool runner-secret local | grep -oE 'abx_[kq]_[A-Za-z0-9_-]+' | tail -1)
   kubectl -n "$NS" create secret generic agentbox-runner --from-literal=secret="$secret" >/dev/null
@@ -71,7 +74,7 @@ if ! kubectl -n "$NS" get secret agentbox-runner >/dev/null 2>&1; then
 fi
 log "installing the chart with the runner secret"
 helm upgrade --install "$REL" "$chart" -n "$NS" -f "$here/values-local.yaml" "${set_tag[@]}" \
-  --set runnerSecret.existingSecret=agentbox-runner --wait --timeout 5m >/dev/null
+  --set keda.enabled=true --set runnerSecret.existingSecret=agentbox-runner --wait --timeout 5m >/dev/null
 [[ -n ${SKIP_BUILD:-} ]] || kubectl -n "$NS" rollout restart "$hub" >/dev/null   # a new image under the same tag
 kubectl -n "$NS" rollout status "$hub" --timeout=180s >/dev/null
 kubectl -n "$NS" rollout status deploy/pool-local-git --timeout=180s >/dev/null
