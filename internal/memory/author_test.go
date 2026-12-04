@@ -136,14 +136,11 @@ func TestConsolidationKeepsAPersonsMemory(t *testing.T) {
 func TestAuthorRanksMemories(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
-	var ids []string
 	for _, author := range []string{memory.AuthorDistilled, memory.AuthorAgent, memory.AuthorLead, memory.AuthorUser} {
-		m, err := s.AddMemory(ctx, memory.Memory{Project: "pawly", Kind: memory.KindDecision, Importance: 4,
-			Title: "Bundler choice is esbuild", Content: "esbuild bundles the renderer", Author: author})
-		if err != nil {
+		if _, err := s.AddMemory(ctx, memory.Memory{Project: "pawly", Kind: memory.KindDecision, Importance: 4,
+			Title: "Bundler choice is esbuild", Content: "esbuild bundles the renderer", Author: author}); err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, m.ID)
 	}
 	listed, err := s.Memories(ctx, "pawly", nil)
 	if err != nil {
