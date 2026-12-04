@@ -32,23 +32,34 @@ check() { # check <name> [helm flags]
   if command -v kubeconform >/dev/null; then render "$@" | kubeconform "${kubeconform_args[@]}"; fi
 }
 
-check defaults
-for f in "$chart"/ci/*.yaml; do check "$(basename "$f")" -f "$f"; done
+# KEDA is on by default, and then the chart needs a runner secret: every check
+# gives one (hub-only.yaml turns KEDA off instead).
+check defaults --set runnerSecret.existingSecret=agentbox-runner
+for f in "$chart"/ci/*.yaml; do check "$(basename "$f")" -f "$f" --set runnerSecret.existingSecret=agentbox-runner; done
 
 # What the chart must refuse.
 expect_refusal() { # expect_refusal <text the error must have> [helm flags]
   local want=$1 out
   shift
+  # Unless it is the one under test, a runner secret keeps its error from being the first.
+  [ "$want" = 'no runner secret' ] || set -- --set runnerSecret.existingSecret=x "$@"
   if out=$(render "$@" 2>&1); then fail "rendered, but should have been refused: $*"; fi
   grep -qF -- "$want" <<<"$out" || fail "refused $*, but not with \"$want\": $out"
 }
 expect_refusal 'database.external.dsn' --set database.mode=external
 expect_refusal '/database/mode' --set database.mode=mysql
 expect_refusal '/keda/scalingStrategy' --set keda.scalingStrategy=default
+expect_refusal 'no runner secret' # KEDA on (the default), no runnerSecret
+expect_refusal 'no runner secret' --set keda.enabled=true --set runnerSecret.existingSecret=
 expect_refusal 'hub.httpRoute.parentRefs' --set hub.httpRoute.enabled=true
 
+# The deliberate hub with no runners, and a runner secret by either route.
+render --set keda.enabled=false >/dev/null || fail 'keda.enabled=false must render with no runner secret'
+if render --set keda.enabled=false | grep -q '^kind: ScaledJob'; then fail 'a ScaledJob without KEDA'; fi
+render --set runnerSecret.existingSecret=x | grep -q '^kind: ScaledJob' || fail 'no ScaledJob with an existing runner secret'
+
 # The Gateway API route and its Envoy policy, as applied by hand on AKS.
-route=$(render -f "$chart/ci/aks-gateway.yaml" -s templates/httproute.yaml)
+route=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/aks-gateway.yaml" -s templates/httproute.yaml)
 for want in '^kind: HTTPRoute' '^kind: BackendTrafficPolicy' '^ +sectionName: http$' \
   '^ +requestTimeout: "0s"' '^ +streamIdleTimeout: "3600s"' '^ +value: /$' '^ +port: 8080$'; do
   grep -qE -- "$want" <<<"$route" || fail "the HTTPRoute lacks: $want"
@@ -84,7 +95,7 @@ if grep -qE 'privileged|AGENTBOX_RUNNER_DOCKER|/var/lib/docker' <<<"$runner"; th
 fi
 
 # runner.docker.enabled: privileged, Docker's storage on an emptyDir, the env var.
-runner=$(render -f "$chart/ci/runner-docker.yaml" -s templates/runner.yaml)
+runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-docker.yaml" -s templates/runner.yaml)
 has '^ +privileged: true$' 'privileged with runner.docker.enabled'
 has '^ +- name: AGENTBOX_RUNNER_DOCKER$' 'AGENTBOX_RUNNER_DOCKER with runner.docker.enabled'
 has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
@@ -95,14 +106,14 @@ if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have re
 # Secret made by hand, never a value or a Secret of the chart's.
 expect_refusal '/hub/auth/entra/clientSecret/existingSecret' --set hub.auth.entra.enabled=true
 expect_refusal '/hub/auth/entra/tenantId' --set hub.auth.entra.tenantId=common
-if render -s templates/hub.yaml | grep -q AGENTBOX_HUB_ENTRA; then fail "the hub signs in with Microsoft by default"; fi
-hub=$(render -f "$chart/ci/entra.yaml" -s templates/hub.yaml)
+if render --set runnerSecret.existingSecret=x -s templates/hub.yaml | grep -q AGENTBOX_HUB_ENTRA; then fail "the hub signs in with Microsoft by default"; fi
+hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/entra.yaml" -s templates/hub.yaml)
 grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_TENANT$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_TENANT"
 grep -qE '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_ID$' <<<"$hub" || fail "the hub lacks AGENTBOX_HUB_ENTRA_CLIENT_ID"
 grep -A4 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +name: "agentbox-hub-entra"$' \
   || fail "the Entra client secret isn't read from the Secret agentbox-hub-entra"
 grep -A5 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE '^ +key: "client-secret"$' \
   || fail "the Entra client secret's key isn't client-secret"
-if render -f "$chart/ci/entra.yaml" | grep -q 'name: agentbox-hub-entra$'; then fail "the chart makes the Entra Secret"; fi
+if render --set runnerSecret.existingSecret=x -f "$chart/ci/entra.yaml" | grep -q 'name: agentbox-hub-entra$'; then fail "the chart makes the Entra Secret"; fi
 
 echo "helm-check: ok"
