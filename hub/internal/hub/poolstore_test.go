@@ -99,12 +99,16 @@ func TestPoolStoreQueue(t *testing.T) {
 
 		// Claims take the oldest first.
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		got, err := s.ClaimPlacement(ctx, "pod-1", "1.0", "arm64", "hash-1", now)
-		if err != nil || got.ID != a.ID || got.Status != hubapi.PoolClaimed || got.Runner != "pod-1" || got.RunnerArch != "arm64" || !got.ClaimedAt.Equal(now) {
+		got, err := s.ClaimPlacement(ctx, "pod-1", "1.0", "arm64", "node-x", "hash-1", now)
+		if err != nil || got.RunnerNode != "node-x" || got.ID != a.ID || got.Status != hubapi.PoolClaimed || got.Runner != "pod-1" || got.RunnerArch != "arm64" || !got.ClaimedAt.Equal(now) {
 			t.Fatalf("claim = %+v, %v", got, err)
 		}
-		if p, err := s.PlacementByRunner(ctx, "hash-1"); err != nil || p.ID != a.ID {
+		if p, err := s.PlacementByRunner(ctx, "hash-1"); err != nil || p.ID != a.ID || p.RunnerNode != "node-x" {
 			t.Fatalf("by runner = %+v, %v", p, err)
+		}
+		// Only claimed placements whose runner said its node are listed.
+		if nodes, err := s.ClaimedNodes(ctx); err != nil || len(nodes) != 1 || nodes[a.ID] != "node-x" {
+			t.Fatalf("claimed nodes = %v, %v", nodes, err)
 		}
 		if _, err := s.PlacementByRunner(ctx, ""); !errors.Is(err, ErrNotFound) {
 			t.Errorf("by no runner token: %v", err)
@@ -133,10 +137,10 @@ func TestPoolStoreQueue(t *testing.T) {
 		if _, err := s.EndPlacement(ctx, "plc_nope", now); !errors.Is(err, ErrNotFound) {
 			t.Errorf("ending none: %v", err)
 		}
-		if got, err := s.ClaimPlacement(ctx, "pod-2", "", "", "hash-2", now); err != nil || got.ID != c.ID {
+		if got, err := s.ClaimPlacement(ctx, "pod-2", "", "", "", "hash-2", now); err != nil || got.ID != c.ID {
 			t.Fatalf("second claim = %+v, %v", got, err)
 		}
-		if _, err := s.ClaimPlacement(ctx, "pod-3", "", "", "hash-3", now); !errors.Is(err, ErrNotFound) {
+		if _, err := s.ClaimPlacement(ctx, "pod-3", "", "", "", "hash-3", now); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("a claim with nothing queued: %v", err)
 		}
 
@@ -183,10 +187,10 @@ func TestPoolStoreRequeuesClaimsThatNeverConnected(t *testing.T) {
 		a := queue(t, s, "tok", "a")
 		b := queue(t, s, "tok", "b")
 		now := time.Now()
-		if _, err := s.ClaimPlacement(ctx, "pod-1", "", "", "hash-1", now); err != nil {
+		if _, err := s.ClaimPlacement(ctx, "pod-1", "", "", "", "hash-1", now); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ClaimPlacement(ctx, "pod-2", "", "", "hash-2", now); err != nil {
+		if _, err := s.ClaimPlacement(ctx, "pod-2", "", "", "", "hash-2", now); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.PlacementConnected(ctx, b.ID, now); err != nil {
@@ -210,7 +214,7 @@ func TestPoolStoreRequeuesClaimsThatNeverConnected(t *testing.T) {
 			}
 			c := queue(t, s, "tok", fmt.Sprintf("later-%d", attempt))
 			// It keeps its place, ahead of what was queued since.
-			got, err := s.ClaimPlacement(ctx, "pod", "", "", fmt.Sprintf("hash-%d", 2*attempt+1), now)
+			got, err := s.ClaimPlacement(ctx, "pod", "", "", "", fmt.Sprintf("hash-%d", 2*attempt+1), now)
 			if err != nil || got.ID != a.ID {
 				t.Fatalf("attempt %d: claimed %+v, %v", attempt, got, err)
 			}
@@ -255,7 +259,7 @@ func TestPoolStoreClaimsAtOnce(t *testing.T) {
 					defer wg.Done()
 					runner := fmt.Sprintf("pod-%d-%d", round, r)
 					<-start
-					p, err := s.ClaimPlacement(ctx, runner, "", "", "hash-"+runner, time.Now())
+					p, err := s.ClaimPlacement(ctx, runner, "", "", "", "hash-"+runner, time.Now())
 					if err != nil {
 						errs <- fmt.Errorf("%s: %w", runner, err)
 						return
@@ -296,7 +300,7 @@ func TestPoolStoreCountsAndHistory(t *testing.T) {
 		}
 		// released (a), cancelled (b), failed (c), claimed (d), queued (e, f).
 		a, b, c := queue(t, s, "tok_a", "alpha"), queue(t, s, "tok_b", "beta"), queue(t, s, "tok_b", "gamma_1")
-		if _, err := s.ClaimPlacement(ctx, "pod-a", "1.0", "amd64", "ha1", now); err != nil {
+		if _, err := s.ClaimPlacement(ctx, "pod-a", "1.0", "amd64", "", "ha1", now); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.EndPlacement(ctx, a.ID, now.Add(-2*time.Hour)); err != nil {
@@ -305,14 +309,14 @@ func TestPoolStoreCountsAndHistory(t *testing.T) {
 		if _, err := s.EndPlacement(ctx, b.ID, now.Add(-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ClaimPlacement(ctx, "pod-c", "", "", "hc1", now.Add(-time.Hour)); err != nil {
+		if _, err := s.ClaimPlacement(ctx, "pod-c", "", "", "", "hc1", now.Add(-time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.RequeueClaims(ctx, now, now.Add(-30*time.Minute), 1, "no runner connected"); err != nil {
 			t.Fatal(err)
 		}
 		d := queue(t, s, "tok_a", "delta")
-		if _, err := s.ClaimPlacement(ctx, "pod-d", "", "", "hd1", now); err != nil {
+		if _, err := s.ClaimPlacement(ctx, "pod-d", "", "", "", "hd1", now); err != nil {
 			t.Fatal(err)
 		}
 		queue(t, s, "tok_a", "epsilon")

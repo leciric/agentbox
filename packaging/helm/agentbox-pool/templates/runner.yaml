@@ -125,7 +125,8 @@ spec:
                   secretKeyRef:
                     name: {{ $secretName }}
                     key: {{ .Values.runnerSecret.key }}
-              # Shown beside the agent in the apps (runnerapi.NodeEnv).
+              # Shown beside the agent in the apps (runnerapi.NodeEnv), and sent to the
+              # hub with the claim: its Pool panel counts the nodes in use.
               - name: AGENTBOX_RUNNER_NODE
                 valueFrom:
                   fieldRef:

@@ -147,6 +147,20 @@ func (c *PoolCost) nodes(runners int) int {
 	return min(max(n, c.MinNodes), c.MaxNodes)
 }
 
+// UseReportedNodes puts the nodes the runners reported (hubapi.PoolStats.Nodes)
+// in the estimate's Now case, when any did, and prices that. It is a count
+// of nodes with a connected runner: a node the autoscaler keeps with none
+// isn't seen, so the estimate's own floor of MinNodes still holds.
+func (c *PoolCost) UseReportedNodes(e *hubapi.PoolCostEstimate, reported int) {
+	if reported <= 0 {
+		return
+	}
+	nodes := max(reported, c.MinNodes)
+	h := e.FixedPerHour + float64(nodes)*c.SpotPerHour
+	e.Now.Nodes, e.Now.Reported = nodes, true
+	e.Now.PerHour, e.Now.PerMonth = h, h*HoursPerMonth
+}
+
 // Estimate is the pool's cost with so many runner pods now, and in a pool
 // of at most max of them (0: as many as the nodes hold).
 func (c *PoolCost) Estimate(runners, maxRunners int) *hubapi.PoolCostEstimate {

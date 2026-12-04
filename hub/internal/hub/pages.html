@@ -100,6 +100,12 @@
             <span class="v" id="pc-running">–</span>
             <span class="meter" id="pc-meter" hidden><i id="pc-m-run"></i></span>
             <span class="s" id="pc-running-sub">&nbsp;</span>
+            <div class="pc-nodes" id="pc-nodes" hidden>
+              <span class="k">Nodes in use</span>
+              <span class="v2" id="pc-nodes-n">–</span>
+              <ul class="pc-node-list" id="pc-node-list"></ul>
+              <span class="s">As the runners report it: a node with no runner isn't seen.</span>
+            </div>
           </div>
           <div class="pc-cost" id="pc-cost" hidden>
             <table class="t cards pc-table">
@@ -662,6 +668,20 @@
     $('pc-meter').hidden = !cap;
     if (cap) $('pc-m-run').style.width = Math.min(100, stats.running / cap * 100) + '%';
     $('pc-running-sub').replaceChildren(`${stats.starting} starting · ` + (cap ? `the pool runs at most ${cap}` : 'no cap set'));
+    const nodes = stats.nodes || 0;
+    $('pc-nodes').hidden = !nodes;
+    if (nodes) {
+      const list = stats.nodeRunners || [];
+      // AKS node names share a long prefix: show what tells them apart.
+      let pre = list.length > 1 ? list[0].node : '';
+      for (const r of list) while (pre && !r.node.startsWith(pre)) pre = pre.slice(0, -1);
+      pre = pre.slice(0, pre.lastIndexOf('-') + 1);
+      const short = (n) => pre && n.length > pre.length ? '…' + n.slice(pre.length) : n;
+      $('pc-nodes-n').textContent = String(nodes);
+      $('pc-nodes').title = list.map((r) => `${r.node}: ${r.runners} runner${r.runners === 1 ? '' : 's'}`).join('\n');
+      $('pc-node-list').replaceChildren(...list.slice(0, 6).map((r) => el('li', { title: r.node }, el('span', { class: 'mono' }, short(r.node)), el('b', {}, ` ${r.runners}`))),
+        ...(list.length > 6 ? [el('li', {}, `+${list.length - 6} more`)] : []));
+    }
     const c = stats.cost;
     $('pc-cost').hidden = $('pc-foot').hidden = $('pc-badge').hidden = !c;
     if (!c) return;
@@ -681,7 +701,7 @@
     };
     const pods = (n) => `${n} runner pod${n === 1 ? '' : 's'}`;
     $('pc-rows').replaceChildren(
-      row('Now, on Spot', `${pods(c.now.runners)} running or starting`, c.now),
+      row('Now, on Spot', `${pods(c.now.runners)} running or starting` + (c.now.reported ? ' · nodes as the runners report' : ''), c.now),
       row('Pool full, on Spot', `${pods(c.full.runners)}, the most at once`, c.full),
       row('Worst case', `every node at the pay-as-you-go price`, c.worst, true));
     $('pc-foot').replaceChildren(span('grow', `Estimates from the prices in the hub's configuration (the chart's hub.cost), not a bill. Fixed part ≈ ${money(c.fixedPerHour * 730)}/month: the hub's node, its disk and the database. Runners are priced per node: ${c.runnersPerNode} fit on ${c.nodeSize ? 'a ' + c.nodeSize : 'one node'}, ${c.minNodes}–${c.maxNodes} nodes. A month is 730 hours.`));

@@ -200,6 +200,9 @@ var migrations = []string{
 	ALTER TABLE pool_placements ADD COLUMN left_at BIGINT NOT NULL DEFAULT 0;`,
 	// The admin's history of placements, newest first.
 	`CREATE INDEX pool_placements_ended ON pool_placements(ended_at);`,
+	// The Kubernetes node a placement's runner said it is on, "" when it
+	// said none (an older runner).
+	`ALTER TABLE pool_placements ADD COLUMN runner_node TEXT NOT NULL DEFAULT '';`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -83,6 +84,12 @@ func (h *poolHub) claim(host string, wait int) hubapi.PoolClaim {
 		return hubapi.PoolClaim{}
 	}
 	return decode[hubapi.PoolClaim](h.t, resp, 200)
+}
+
+// claimOn is claim from a pod on the Kubernetes node (""; an older runner).
+func (h *poolHub) claimOn(host, node string) hubapi.PoolClaim {
+	h.t.Helper()
+	return decode[hubapi.PoolClaim](h.t, h.do("POST", hubapi.PathPoolClaim, h.secret, hubapi.PoolClaimRequest{Hostname: host, Node: node}), 200)
 }
 
 func (h *poolHub) waitStatus(id, want string) hubapi.PoolPlacement {
@@ -789,7 +796,7 @@ func TestPoolStatsAndHistory(t *testing.T) {
 		}
 
 		stats := decode[hubapi.PoolStats](t, h.do("GET", hubapi.PathPoolStats, owner, nil), 200)
-		if want := (hubapi.PoolStats{Queued: 1, Starting: 1, Running: 1, Max: 40, Cancelled: 1}); stats != want {
+		if want := (hubapi.PoolStats{Queued: 1, Starting: 1, Running: 1, Max: 40, Cancelled: 1}); !reflect.DeepEqual(stats, want) {
 			t.Errorf("stats = %+v, want %+v", stats, want)
 		}
 

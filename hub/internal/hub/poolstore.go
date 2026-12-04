@@ -41,6 +41,7 @@ type Placement struct {
 	Runner         string // the runner pod's hostname, once claimed
 	RunnerVersion  string
 	RunnerArch     string
+	RunnerNode     string // the Kubernetes node its pod is on, if it said
 	// RunnerTokenHash opens the runner's tunnel; "" while queued.
 	RunnerTokenHash string
 	// Attempts counts the runners that claimed it and never connected.
@@ -107,7 +108,10 @@ type PoolStore interface {
 	CountQueued(ctx context.Context) (int, error)
 	// ClaimPlacement gives the oldest queued placement to a runner, or
 	// answers ErrNotFound when none is queued.
-	ClaimPlacement(ctx context.Context, runner, version, arch, runnerTokenHash string, now time.Time) (Placement, error)
+	ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error)
+	// ClaimedNodes is the node each claimed placement's runner reported,
+	// by placement id; placements whose runner reported none are left out.
+	ClaimedNodes(ctx context.Context) (map[string]string, error)
 	// PlacementConnected records that the runner of a claimed placement
 	// connected, answering ErrNotFound when it isn't claimed any more.
 	PlacementConnected(ctx context.Context, id string, now time.Time) error
@@ -203,7 +207,7 @@ func (s *SQLStore) DeletePoolToken(ctx context.Context, id string) error {
 
 const placementColumns = `seq, id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
 	runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at,
-	left_reason, left_pushed, left_at`
+	left_reason, left_pushed, left_at, runner_node`
 
 func scanPlacement(row scanner, extra ...any) (Placement, error) {
 	var p Placement
@@ -211,7 +215,7 @@ func scanPlacement(row scanner, extra ...any) (Placement, error) {
 	var pushed int
 	dest := []any{&p.Seq, &p.ID, &p.TokenID, &p.IdempotencyKey, &p.Label, &p.Repo, &p.Branch, &p.Ref, &p.Commit, &p.Status,
 		&p.Runner, &p.RunnerVersion, &p.RunnerArch, &p.RunnerTokenHash, &p.Attempts, &p.Error, &created, &claimed, &connected, &ended,
-		&p.Left, &pushed, &left}
+		&p.Left, &pushed, &left, &p.RunnerNode}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return Placement{}, notFound(err)
 	}
@@ -262,16 +266,16 @@ func (s *SQLStore) CountQueued(ctx context.Context) (int, error) {
 // (FOR UPDATE SKIP LOCKED), so none waits on another and none gets the same
 // one. SQLite has one writer at a time, and the UPDATE picks and takes the
 // row in the same statement.
-func (s *SQLStore) ClaimPlacement(ctx context.Context, runner, version, arch, runnerTokenHash string, now time.Time) (Placement, error) {
+func (s *SQLStore) ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error) {
 	lock := ""
 	if s.postgres {
 		lock = ` FOR UPDATE SKIP LOCKED`
 	}
 	return scanPlacement(s.queryRow(ctx, `UPDATE pool_placements
-		SET status = ?, runner = ?, runner_version = ?, runner_arch = ?, runner_token_hash = ?, claimed_at = ?, connected_at = 0
+		SET status = ?, runner = ?, runner_version = ?, runner_arch = ?, runner_node = ?, runner_token_hash = ?, claimed_at = ?, connected_at = 0
 		WHERE seq = (SELECT seq FROM pool_placements WHERE status = ? ORDER BY seq LIMIT 1`+lock+`) AND status = ?
 		RETURNING `+placementColumns,
-		hubapi.PoolClaimed, runner, version, arch, runnerTokenHash, millis(now), hubapi.PoolQueued, hubapi.PoolQueued))
+		hubapi.PoolClaimed, runner, version, arch, node, runnerTokenHash, millis(now), hubapi.PoolQueued, hubapi.PoolQueued))
 }
 
 func (s *SQLStore) PlacementConnected(ctx context.Context, id string, now time.Time) error {
@@ -389,6 +393,23 @@ func (s *SQLStore) PoolQueue(ctx context.Context, endedSince time.Time) ([]Queue
 func (s *SQLStore) PrunePlacements(ctx context.Context, endedBefore time.Time) error {
 	_, err := s.exec(ctx, `DELETE FROM pool_placements WHERE status NOT IN (?, ?) AND ended_at < ?`, hubapi.PoolQueued, hubapi.PoolClaimed, millis(endedBefore))
 	return err
+}
+
+func (s *SQLStore) ClaimedNodes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, runner_node FROM pool_placements WHERE status = ? AND runner_node <> ''`), hubapi.PoolClaimed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, node string
+		if err := rows.Scan(&id, &node); err != nil {
+			return nil, err
+		}
+		out[id] = node
+	}
+	return out, rows.Err()
 }
 
 func (s *SQLStore) PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error) {

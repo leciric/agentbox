@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -406,7 +408,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	runner := cmpOr(maxLen(req.Hostname, 253), "runner")
-	version, arch := maxLen(req.Version, 64), maxLen(req.Arch, 32)
+	version, arch, node := maxLen(req.Version, 64), maxLen(req.Arch, 32), maxLen(req.Node, 253)
 	ctx := r.Context()
 	deadline := time.Now().Add(min(time.Duration(max(req.Wait, 0))*time.Second, maxClaimWait))
 	for {
@@ -415,7 +417,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 		// still wakes this claim.
 		queued := s.queuedSignal()
 		token := newToken(hubapi.RunnerTokenPrefix)
-		p, err := s.Store.ClaimPlacement(ctx, runner, version, arch, hashToken(token), time.Now())
+		p, err := s.Store.ClaimPlacement(ctx, runner, version, arch, node, hashToken(token), time.Now())
 		if err == nil {
 			s.logf("runner %s (AgentBox %s, %s) claimed %s", runner, cmpOr(version, "?"), cmpOr(arch, "?"), p.ID)
 			view, err := s.placementView(ctx, p)
@@ -742,14 +744,36 @@ func (s *Server) poolStats(w http.ResponseWriter, r *http.Request) error {
 	// Connected is a claimed placement whose tunnel is up in this process.
 	s.poolMu.Lock()
 	running := min(len(s.runners), c.Claimed)
+	connected := make([]string, 0, len(s.runners))
+	for id := range s.runners {
+		connected = append(connected, id)
+	}
 	s.poolMu.Unlock()
+	claimedNodes, err := s.Store.ClaimedNodes(r.Context())
+	if err != nil {
+		return err
+	}
 	stats := hubapi.PoolStats{
 		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
 		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
 	}
+	perNode := map[string]int{}
+	for _, id := range connected {
+		if node := claimedNodes[id]; node != "" {
+			perNode[node]++
+		}
+	}
+	stats.Nodes = len(perNode)
+	for node, n := range perNode {
+		stats.NodeRunners = append(stats.NodeRunners, hubapi.PoolNodeRunners{Node: node, Runners: n})
+	}
+	slices.SortFunc(stats.NodeRunners, func(a, b hubapi.PoolNodeRunners) int {
+		return cmp.Or(cmp.Compare(b.Runners, a.Runners), strings.Compare(a.Node, b.Node))
+	})
 	if s.PoolCost != nil {
 		// A starting pod holds its node's room as a running one does.
 		stats.Cost = s.PoolCost.Estimate(stats.Running+stats.Starting, s.PoolMax)
+		s.PoolCost.UseReportedNodes(stats.Cost, stats.Nodes)
 	}
 	return writeJSON(w, http.StatusOK, stats)
 }
