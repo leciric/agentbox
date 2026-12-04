@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/state"
@@ -58,8 +59,21 @@ type diskWatch struct {
 
 	measure func(ctx context.Context) []agent.DiskSpace
 	writers func(ctx context.Context) ([]agent.DiskWriter, error)
-	pause   func(ctx context.Context, ref string) error
-	resume  func(ctx context.Context, ref string) error
+	// checkTimeout is how long one check may take (diskCheckTimeout for 0).
+	checkTimeout time.Duration
+	pause        func(ctx context.Context, ref string) error
+	resume       func(ctx context.Context, ref string) error
+}
+
+// diskCheckTimeout is how long one check may take, its Incus calls
+// included.
+const diskCheckTimeout = time.Minute
+
+func (w *diskWatch) timeout() time.Duration {
+	if w.checkTimeout > 0 {
+		return w.checkTimeout
+	}
+	return diskCheckTimeout
 }
 
 func (s *Server) newDiskWatch() *diskWatch {
@@ -82,9 +96,13 @@ func (s *Server) diskAgentAction(ctx context.Context, ref string, pause bool) er
 		return err
 	}
 	if pause {
-		return s.manager(nil).Pause(ctx, a)
+		return s.stopOnPurpose(a.Ref(), func() error { return s.manager(nil).Pause(ctx, a) })
 	}
-	return s.manager(nil).Resume(ctx, a)
+	if err := s.manager(nil).Resume(ctx, a); err != nil {
+		return err
+	}
+	s.agentBack(a.Ref())
+	return nil
 }
 
 // watchDisk checks the disks every diskWatch.every, and more often while one
@@ -114,6 +132,11 @@ func (s *Server) checkDisk(ctx context.Context) {
 	w := s.disk
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// A deadline of its own: a call in flight as Incus hung had none, and
+	// held the guard — and every check a floor change starts, piling up
+	// behind it — until Incus came back, if it did.
+	ctx, cancel := context.WithTimeout(ctx, w.timeout())
+	defer cancel()
 	if !w.loaded {
 		w.guard = agent.NewDiskGuard(s.diskGuardPaused(ctx))
 		w.loaded = true
@@ -184,7 +207,7 @@ func (s *Server) diskTellLead(ctx context.Context, project, notice string) {
 	if s.prLead != nil {
 		// A notice in the chat, not a turn: the lead reads it with whatever it
 		// does next, and nothing is spent on it now.
-		s.prLead(ctx, project, notice, false)
+		s.prLead(ctx, project, "", notice, false)
 	}
 }
 
@@ -308,7 +331,7 @@ func (s *Server) measureDisks(ctx context.Context) []agent.DiskSpace {
 	var spaces []agent.DiskSpace
 	byID := map[string]int{}
 	inVM := hostos.InVM()
-	if used, total, err := s.manager(nil).Incus.PoolSpace(ctx, "default"); err == nil && total > 0 {
+	if used, total, err := agentrt.StorageOf(s.manager(nil).Runtime).PoolSpace(ctx, "default"); err == nil && total > 0 {
 		label, advice := "storage pool", adviceAgents
 		if inVM {
 			label = "the agents' disk"
@@ -338,11 +361,17 @@ func (s *Server) measureDisks(ctx context.Context) []agent.DiskSpace {
 			data.advice = adviceSystemDiskMove
 		}
 	}
+	// New agents' worktrees: in a VM, on the agents' disk with the data moved
+	// there. Earlier agents' stay on the share, the computer's own disk.
+	dirs = append(dirs, dir{"worktrees", s.cfg.Paths.Worktrees(), adviceAgents})
+	if shared := s.cfg.Paths.SharedWorktrees(); shared != "" {
+		dirs = append(dirs, dir{"worktrees", shared, adviceAgents})
+	}
 	dirs = append(dirs,
-		dir{"worktrees", s.cfg.Paths.Worktrees(), adviceAgents},
 		dir{"media", s.cfg.Paths.Media(), adviceMedia},
 		data,
 		// Wherever they are: with the data, or on the agents' disk.
+		dir{"agents' node_modules", s.cfg.Paths.NodeModules(), adviceAgents},
 		dir{"the shared caches", s.cfg.Paths.PackageCache(), adviceCaches},
 		dir{"the shared caches", s.cfg.Paths.ImageCache(), adviceCaches},
 	)

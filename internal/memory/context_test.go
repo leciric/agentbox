@@ -162,9 +162,17 @@ func TestBuildContextBudgetAndDropOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := kinds(tightest); !equal(got, []string{
+	// What is never dropped, and at most the head of the next section: the
+	// rows of it that fit in what is left, rather than nothing.
+	got := kinds(tightest)
+	if len(got) < 3 || len(got) > 4 || !equal(got[:3], []string{
 		memory.SectionWorking, memory.SectionStory, memory.SectionOpen}) {
-		t.Errorf("the tightest budget kept %v, want only what is never dropped", got)
+		t.Errorf("the tightest budget kept %v, want what is never dropped and at most the head of one more", got)
+	}
+	if len(got) == 4 {
+		if last := tightest.Sections[3]; !strings.Contains(last.Aside, "search_memory finds the rest") {
+			t.Errorf("a section cut to fit doesn't say so: %+v", last)
+		}
 	}
 	if !strings.Contains(tightest.Text, "Ship the reminders page") {
 		t.Error("the tightest budget dropped what the project is doing")
