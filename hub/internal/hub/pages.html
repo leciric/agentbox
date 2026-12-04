@@ -646,9 +646,14 @@
     $('pc-nodes').hidden = !nodes;
     if (nodes) {
       const list = stats.nodeRunners || [];
+      // AKS node names share a long prefix: show what tells them apart.
+      let pre = list.length > 1 ? list[0].node : '';
+      for (const r of list) while (pre && !r.node.startsWith(pre)) pre = pre.slice(0, -1);
+      pre = pre.slice(0, pre.lastIndexOf('-') + 1);
+      const short = (n) => pre && n.length > pre.length ? '…' + n.slice(pre.length) : n;
       $('pc-nodes-n').textContent = String(nodes);
       $('pc-nodes').title = list.map((r) => `${r.node}: ${r.runners} runner${r.runners === 1 ? '' : 's'}`).join('\n');
-      $('pc-node-list').replaceChildren(...list.slice(0, 6).map((r) => el('li', { title: r.node }, el('span', { class: 'mono' }, r.node), el('b', {}, ` ${r.runners}`))),
+      $('pc-node-list').replaceChildren(...list.slice(0, 6).map((r) => el('li', { title: r.node }, el('span', { class: 'mono' }, short(r.node)), el('b', {}, ` ${r.runners}`))),
         ...(list.length > 6 ? [el('li', {}, `+${list.length - 6} more`)] : []));
     }
     const c = stats.cost;
