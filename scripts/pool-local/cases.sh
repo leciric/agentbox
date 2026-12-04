@@ -58,8 +58,11 @@ wait_log() { # wait_log FILE REGEX TIMEOUT_S
   return 1
 }
 
-# The runner serving the agent: a Running pod that is Ready (it claimed).
-serving_pod() { k get pods -l app.kubernetes.io/component=runner -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name} {.status.containerStatuses[0].ready}{"\n"}{end}' | awk '$2=="true"{print $1; exit}'; }
+# The runner the driver's agent was last set up on, and its placement.
+serving_pod() { grep -oE 'SET UP plc_[0-9a-f]+ on [^ ]+' "$1" | tail -1 | awk '{print $5}'; }
+serving_placement() { grep -oE 'SET UP plc_[0-9a-f]+' "$1" | tail -1 | awk '{print $3}'; }
+# give_up ends the agent's placement: a case that fails leaves no runner busy.
+give_up() { kill "$DRIVER" 2>/dev/null || true; local p; p=$(serving_placement "$1"); [[ -z $p ]] || "$driver" end -placement "$p" >/dev/null 2>&1 || true; }
 
 case_a() { # a-delete | a-drain | a-kill
   local mode=$1 log=$LOGS/$1.log name pod node
@@ -68,15 +71,16 @@ case_a() { # a-delete | a-drain | a-kill
   exec > >(tee -a "$log") 2>&1
   use_images
   agent "$name" -work -replace 1 -for 12m
-  wait_log "$log" "WIP pushed" 300 || { note "FAIL: no WIP push"; kill $DRIVER; return 1; }
+  wait_log "$log" "WIP pushed|FAIL" 600
+  grep -q "WIP pushed" "$log" || { note "FAIL: no WIP push"; give_up "$log"; return 1; }
   sleep 3
-  pod=$(serving_pod)
+  pod=$(serving_pod "$log")
   node=$(k get pod "$pod" -o jsonpath='{.spec.nodeName}')
   case $mode in
     a-delete) note "deleting $pod (graceful, SIGTERM)"; k delete pod "$pod" --wait=false ;;
-    a-kill)   note "force-deleting $pod and killing its processes (no SIGTERM handling)"
-              docker exec "$node" sh -c "pkill -KILL -f 'agentbox runner' || true"
-              k delete pod "$pod" --grace-period=0 --force --wait=false 2>/dev/null ;;
+    a-kill)   note "SIGKILL to $pod's runner (no leaving message, no final push), then the pod force-deleted"
+              "$driver" exec -placement "$(serving_placement "$log")" -- sh -c 'kill -KILL $(pgrep -x agentbox)' >/dev/null 2>&1 || true
+              k delete pod "$pod" --grace-period=0 --force --wait=false >/dev/null 2>&1 || true ;;
     a-drain)  note "draining $node (runs $pod)"
               kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=300s >/dev/null 2>&1 &
               ;;
@@ -94,7 +98,7 @@ case_b() { # SIGTERM while the runner prepares (claimed, not connected)
   exec > >(tee -a "$log") 2>&1
   use_images
   agent "$name" -for 30s -wait 12m
-  wait_log "$log" ": claimed runner=" 300 || { note "FAIL: never claimed"; kill $DRIVER; return 1; }
+  wait_log "$log" ": claimed runner=" 600 || { note "FAIL: never claimed"; give_up "$log"; return 1; }
   pod=$(grep -oE 'claimed runner="[^"]+"' "$log" | head -1 | cut -d'"' -f2)
   note "deleting $pod while it prepares (claimed, not connected)"
   k delete pod "$pod" --wait=false
@@ -132,8 +136,8 @@ case_d() { # a helm upgrade that loses the runner secret, with an agent at work
   : >"$log"
   exec > >(tee -a "$log") 2>&1
   agent "$name" -for 4m
-  wait_log "$log" "SET UP" 300 || { note "FAIL: no runner"; kill $DRIVER; return 1; }
-  pod=$(serving_pod)
+  wait_log "$log" "SET UP" 600 || { note "FAIL: no runner"; give_up "$log"; return 1; }
+  pod=$(serving_pod "$log")
   note "helm upgrade with the values file only (no runnerSecret), $CHART"
   set +e
   helm upgrade "$REL" "$CHART" -n "$NS" -f "$here/values-local.yaml" \
@@ -163,18 +167,18 @@ case_e() { # node memory pressure: the hog dies, the runner and the tool live
   docker update --memory "$mem" --memory-swap "$mem" "$node" >/dev/null
   note "$node capped at $mem (memory.max $(docker exec "$node" cat /sys/fs/cgroup/memory.max)); $other cordoned"
   agent "$name" -for 6m
-  wait_log "$log" "SET UP" 300 || { note "FAIL: no runner"; kill $DRIVER; return 1; }
-  pod=$(serving_pod)
-  pl=$(grep -oE 'SET UP plc_[0-9a-f]+' "$log" | head -1 | awk '{print $3}')
+  wait_log "$log" "SET UP" 600 || { note "FAIL: no runner"; give_up "$log"; return 1; }
+  pod=$(serving_pod "$log")
+  pl=$(serving_placement "$log")
   # The "AI tool": a process named claude (what oomGuard looks for), whose
   # child is a hog that grows by 100 MiB a second until something dies.
-  "$driver" exec -placement "$pl" -- sh -c 'cp /bin/bash /usr/local/bin/claude && cat >/tmp/hog.py <<EOF
+  "$driver" exec -placement "$pl" -- sh -c 'mkdir -p /opt/fake && cp /bin/bash /opt/fake/claude && cat >/tmp/hog.py <<EOF
 import time
 b=[]
 while True:
     b.append(bytearray(100<<20)); time.sleep(0.2)
 EOF'
-  "$driver" exec -placement "$pl" -user -- 'nohup claude -c "python3 /tmp/hog.py & while sleep 1; do :; done" >/tmp/tool.log 2>&1 &'
+  "$driver" exec -placement "$pl" -user -- 'setsid nohup /opt/fake/claude -c "python3 /tmp/hog.py & while sleep 1; do :; done" >/tmp/tool.log 2>&1 < /dev/null &'
   sleep 4
   note "before: $("$driver" exec -placement "$pl" -- sh -c 'for p in $(pgrep -f "agentbox runner|claude -c|hog.py"); do printf "%s:%s:%s " $p $(cat /proc/$p/oom_score_adj) "$(cat /proc/$p/comm)"; done')"
   cg=$("$driver" exec -placement "$pl" -- cat /sys/fs/cgroup/memory.events | tr '\n' ' ')
@@ -186,7 +190,6 @@ EOF'
   note "after: $("$driver" exec -placement "$pl" -- sh -c 'for p in $(pgrep -f "agentbox runner|claude -c|hog.py"); do printf "%s:%s:%s " $p $(cat /proc/$p/oom_score_adj) "$(cat /proc/$p/comm)"; done' 2>&1)"
   note "pod memory.events after: $("$driver" exec -placement "$pl" -- cat /sys/fs/cgroup/memory.events 2>&1 | tr '\n' ' ')"
   note "pod: $(k get pod "$pod" --no-headers 2>&1)"
-  note "node kernel: $(docker exec "$node" sh -c 'dmesg 2>/dev/null | grep -iE "killed process|oom-kill" | tail -3' | tr '\n' '|')"
   note "node memory.events: $(docker exec "$node" cat /sys/fs/cgroup/memory.events | tr '\n' ' ')"
   note "runner log: $(k logs "$pod" --tail=200 | grep -iE 'oom|kill' | tail -5 | tr '\n' '|' | cut -c1-600)"
   kill $DRIVER 2>/dev/null || true; wait $DRIVER 2>/dev/null || true

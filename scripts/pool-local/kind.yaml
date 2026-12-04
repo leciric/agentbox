@@ -10,6 +10,25 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: agentbox-pool
 featureGates:
   KubeletInUserNamespace: true
+# A busy machine (image builds, runners installing tools) slows etcd's fsync
+# enough that the controller manager, the scheduler and KEDA lose their
+# leader leases and restart, which shows up as minutes-long, made-up delays
+# before a runner pod starts. A throwaway cluster needs neither.
+kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    etcd:
+      local:
+        extraArgs:
+          unsafe-no-fsync: "true"
+    controllerManager:
+      extraArgs:
+        leader-elect-lease-duration: "60s"
+        leader-elect-renew-deadline: "45s"
+    scheduler:
+      extraArgs:
+        leader-elect-lease-duration: "60s"
+        leader-elect-renew-deadline: "45s"
 nodes:
   - role: control-plane
   - role: worker

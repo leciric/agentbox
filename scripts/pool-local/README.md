@@ -64,6 +64,7 @@ CHART=~/src/f15/packaging/helm/agentbox-pool scripts/pool-local/cases.sh d
 ## What it can't show
 
 - Real spot evictions and node loss: a deleted pod or a drained node stands in.
+- Kernel logs: dmesg is unreadable in a nested container, so case e reads memory.events and which processes are left.
 - A node-wide OOM: case e caps the kind node's container, so the OOM is in an
   ancestor cgroup of the pod, not the kernel's global one (that would take this
   machine down with it). Kubelet still sees the host's memory, so the pod's
