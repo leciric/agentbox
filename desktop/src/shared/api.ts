@@ -4106,6 +4106,11 @@ export interface WorkingMemory {
   updatedAt?: string;
 }
 
+export interface SimilarMemory {
+  id: string;
+  title: string;
+}
+
 export interface WorkingMemoryPatch {
   goal?: string;
   currentTask?: string;

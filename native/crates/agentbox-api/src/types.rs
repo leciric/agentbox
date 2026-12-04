@@ -6819,6 +6819,13 @@ pub struct WorkingMemory {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SimilarMemory {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WorkingMemoryPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
