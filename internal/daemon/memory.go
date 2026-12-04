@@ -42,8 +42,10 @@ type memoryScope struct {
 	project string
 	agent   string
 	origin  string
-	// lead is set on a project chat's own socket.
-	lead bool
+	// lead is set on a project chat's own socket, and session is which of
+	// the chat's sessions it is: what it is working on is its own.
+	lead    bool
+	session string
 }
 
 // who names whoever is asking, for a record of it: the agent, the lead, or
@@ -56,6 +58,37 @@ func (w memoryScope) who() string {
 		return "lead"
 	}
 	return "user"
+}
+
+// isInstruction is whether id names one of the lead's standing instructions
+// (memory.KindInstruction), in project or AgentBox-wide. An empty id, or one
+// that names nothing, isn't: the write that follows says why.
+func (s *Server) isInstruction(ctx context.Context, m *memory.Store, project, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, p := range []string{project, memory.Global} {
+		if old, err := m.Memory(ctx, p, id); err == nil {
+			return old.Kind == memory.KindInstruction
+		}
+	}
+	return false
+}
+
+// rebriefLeads rewrites the brief of the chat an instruction belongs to —
+// every project's, for one held AgentBox-wide — so that one given, replaced or
+// dropped is in, or out of, its "What the user told you to always do" section
+// from the chat's next session rather than whenever the brief is next
+// rendered for some other reason. Best-effort: the memory is written either
+// way, and the next rewrite catches up.
+func (s *Server) rebriefLeads(ctx context.Context, project string) {
+	if project != memory.Global {
+		if err := s.manager(nil).ReconfigureLead(ctx, project); err != nil {
+			s.logf("rewriting the %s chat's brief for its instructions: %v", project, err)
+		}
+		return
+	}
+	s.reconfigureLeads(ctx)
 }
 
 // projectMemoryScope reads the project from the route, and checks it exists so
@@ -71,7 +104,7 @@ func (s *Server) projectMemoryScope(r *http.Request) (memoryScope, error) {
 // leadMemoryScope is projectMemoryScope on a project chat's socket.
 func (s *Server) leadMemoryScope(r *http.Request) (memoryScope, error) {
 	who, err := s.projectMemoryScope(r)
-	who.lead = true
+	who.lead, who.session = true, sessionFrom(r)
 	return who, err
 }
 
@@ -157,6 +190,9 @@ var memoryRoutes = []struct {
 	// Tidying resolves a whole store's worth of open items at once, which is
 	// the user's to decide (agentbox memory tidy).
 	{http.MethodPost, "/tidy", "tidy", false, true},
+	// Sharing commits to the project's repository (memoryshare.go): the
+	// user's, from the app, or the lead's when the user asks it to.
+	{http.MethodPost, "/share", "share", false, false},
 }
 
 // memoryHandler is one route of the memory surface, for whichever scope the
@@ -199,6 +235,17 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			}
 			return writeJSON(w, http.StatusCreated, apiEvent(out))
 
+		case "share":
+			var req api.ShareMemoriesRequest
+			if err := readJSON(r, &req); err != nil {
+				return err
+			}
+			out, err := s.shareMemories(ctx, m, who.project, req)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusOK, out)
+
 		case "memories":
 			memories, err := m.Memories(ctx, who.project, kindsOf(r))
 			if err != nil {
@@ -218,6 +265,11 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			switch req.Scope {
 			case "", api.MemoryScopeProject:
 			case api.MemoryScopeAll:
+				// Every project of this machine reads it: not a paired
+				// AgentBox's to write, which reaches only some of them.
+				if err := refuseSharePeer(ctx, "write a memory for every project"); err != nil {
+					return err
+				}
 				// For every project, from this one: it is where the
 				// user asked for it, which the app shows beside it.
 				if who.project != memory.Global {
@@ -230,19 +282,28 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			// Asked before the write, so the memory isn't its own match. A
 			// failure here only costs the hint.
 			similar, _ := m.SimilarMemories(ctx, add)
+			replaced := s.isInstruction(ctx, m, add.Project, add.SupersedesID)
 			out, err := m.AddMemory(ctx, add)
 			if err != nil {
 				return err
 			}
+			if replaced || out.Kind == memory.KindInstruction {
+				s.rebriefLeads(ctx, out.Project)
+			}
 			res := apiMemory(out)
-			for _, s := range similar {
-				res.Similar = append(res.Similar, api.SimilarMemory{ID: s.ID, Title: s.Title})
+			for _, sm := range similar {
+				res.Similar = append(res.Similar, api.SimilarMemory{ID: sm.ID, Title: sm.Title})
 			}
 			return writeJSON(w, http.StatusCreated, res)
 
 		case "delete-memory":
-			if err := m.DeleteMemory(ctx, who.project, r.PathValue("id")); err != nil {
+			id := r.PathValue("id")
+			was := s.isInstruction(ctx, m, who.project, id)
+			if err := m.DeleteMemory(ctx, who.project, id); err != nil {
 				return err
+			}
+			if was {
+				s.rebriefLeads(ctx, who.project)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -267,7 +328,7 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			if err != nil {
 				return err
 			}
-			return writeJSON(w, http.StatusOK, apiWorking(working))
+			return writeJSON(w, http.StatusOK, apiWorking(working.ForSession(who.session)))
 
 		case "set-working":
 			var req api.WorkingMemoryPatch
@@ -276,12 +337,12 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			}
 			working, err := m.SetWorkingMemory(ctx, who.project, memory.WorkingMemoryPatch{
 				Goal: req.Goal, CurrentTask: req.CurrentTask, ActiveAgents: req.ActiveAgents,
-				Blockers: req.Blockers, Notes: req.Notes,
+				Blockers: req.Blockers, Notes: req.Notes, Session: who.session,
 			})
 			if err != nil {
 				return err
 			}
-			return writeJSON(w, http.StatusOK, apiWorking(working))
+			return writeJSON(w, http.StatusOK, apiWorking(working.ForSession(who.session)))
 
 		case "artifacts":
 			artifacts, err := m.Artifacts(ctx, who.project)
@@ -351,9 +412,22 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			if err := readJSON(r, &req); err != nil {
 				return err
 			}
+			// ResolveMemory finds a memory for every project by its id
+			// too: a paired AgentBox closes only its project's.
+			if who.project != memory.Global {
+				// Not knowing is no: only "no such memory" lets it by.
+				if _, err := m.Memory(ctx, memory.Global, req.ID); !errors.Is(err, memory.ErrNotFound) {
+					if err := refuseSharePeer(ctx, "close a memory for every project"); err != nil {
+						return err
+					}
+				}
+			}
 			out, err := m.ResolveMemory(ctx, who.project, req.ID, req.Why)
 			if err != nil {
 				return err
+			}
+			if out.Kind == memory.KindInstruction {
+				s.rebriefLeads(ctx, out.Project)
 			}
 			return writeJSON(w, http.StatusOK, apiMemory(out))
 
@@ -485,7 +559,7 @@ func (s *Server) buildContext(ctx context.Context, m *memory.Store, who memorySc
 		}
 	}
 	built, err := m.BuildContext(ctx, memory.ContextRequest{
-		Project: who.project, Query: req.Query, Budget: budget, For: audience,
+		Project: who.project, Query: req.Query, Budget: budget, For: audience, Session: who.session,
 	})
 	if err != nil {
 		return api.ContextResult{}, err
@@ -563,6 +637,7 @@ func apiMemory(m memory.Memory) api.Memory {
 		ResolvedAt: m.ResolvedAt, ResolvedBy: m.ResolvedBy,
 		ReferencedAt: m.ReferencedAt, DecayedAt: m.DecayedAt, Confirmations: m.Confirmations,
 		Promotion: m.Promotion, PromotionAt: m.PromotionAt,
+		Source: m.Source, SourcePath: m.SourcePath,
 	}
 }
 
@@ -609,7 +684,7 @@ func apiMemories(memories []memory.Memory) []api.Memory {
 func apiWorking(w memory.WorkingMemory) api.WorkingMemory {
 	return api.WorkingMemory{
 		Goal: w.Goal, CurrentTask: w.CurrentTask, ActiveAgents: w.ActiveAgents,
-		Blockers: w.Blockers, Notes: w.Notes, UpdatedAt: w.UpdatedAt,
+		Blockers: w.Blockers, Notes: w.Notes, Sessions: w.Sessions, UpdatedAt: w.UpdatedAt,
 	}
 }
 

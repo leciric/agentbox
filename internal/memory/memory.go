@@ -75,10 +75,17 @@ const (
 	KindDiscovery = "discovery"
 	// KindIssue is a known problem nobody has fixed yet.
 	KindIssue = "issue"
+	// KindInstruction is something the user told the lead to always (or
+	// never) do about how it works: "always merge my PRs", "one agent at a
+	// time". Every live one is rendered into the lead's own brief
+	// (Instructions), not searched for, so it is followed on every turn; it
+	// is the lead's, so an agent's context leaves it out. Only the lead and
+	// the Home chat write one, on the user's word: distillation never does.
+	KindInstruction = "instruction"
 )
 
 // Kinds are the memory kinds, in the order they are worth reading.
-var Kinds = []string{KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
+var Kinds = []string{KindInstruction, KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
 
 // Report statuses: how an agent's task ended.
 const (
@@ -168,6 +175,11 @@ type Memory struct {
 	// Origin is where an AgentBox-wide memory was written: the project whose
 	// chat or user wrote it, or the Home chat's key. Empty for a project's own.
 	Origin string `json:"origin,omitempty"`
+	// Source is where it came from: "" for AgentBox's own, SourceRepository
+	// for one read from the project's checkout (repo.go), and SourcePath is
+	// that file, relative to the checkout.
+	Source     string `json:"source,omitempty"`
+	SourcePath string `json:"sourcePath,omitempty"`
 	// Superseded is true when a later memory names this one. It is derived,
 	// not stored: supersedes_id is the only record, so the two can't disagree.
 	Superseded bool `json:"superseded,omitempty"`

@@ -1,0 +1,468 @@
+package hub
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"agentbox/hubapi"
+)
+
+// PoolToken is a pool token (hubapi.PoolTokenUser), which a user's daemon
+// places agents with, or a runner secret (hubapi.PoolTokenRunner), which
+// runner pods claim them with. Only the token's hash is stored.
+type PoolToken struct {
+	ID         string
+	Kind       string
+	Label      string
+	TokenHash  string
+	CreatedBy  string // the user who made it; "" from the hub's command line
+	CreatedAt  time.Time
+	LastUsedAt time.Time
+}
+
+// Placement is a machine a daemon asked the pool for (hubapi.PoolPlacement).
+// Status is stored as queued, claimed or one of the ended ones: connected is
+// a claimed placement whose runner's tunnel is up in the hub's memory, which
+// a database can't tell.
+type Placement struct {
+	Seq            int64 // its place in the queue: lower is claimed first
+	ID             string
+	TokenID        string // the pool token that made it, whose placement it is
+	IdempotencyKey string
+	Label          string
+	Repo           string
+	Branch         string
+	Ref            string
+	Commit         string
+	Status         string
+	Runner         string // the runner pod's hostname, once claimed
+	RunnerVersion  string
+	RunnerArch     string
+	RunnerNode     string // the Kubernetes node its pod is on, if it said
+	// RunnerTokenHash opens the runner's tunnel; "" while queued.
+	RunnerTokenHash string
+	// Attempts counts the runners that claimed it and never connected.
+	Attempts    int
+	Error       string
+	CreatedAt   time.Time
+	ClaimedAt   time.Time
+	ConnectedAt time.Time // when its runner's tunnel last came up
+	EndedAt     time.Time
+	// Left is why its runner left (hubapi.PoolLeft*), LeftPushed whether it
+	// said its work is pushed, and LeftAt when.
+	Left       string
+	LeftPushed bool
+	LeftAt     time.Time
+}
+
+// Request is what the placement asked for.
+func (p Placement) Request() hubapi.PoolPlacementRequest {
+	return hubapi.PoolPlacementRequest{IdempotencyKey: p.IdempotencyKey, Label: p.Label, Repo: p.Repo, Branch: p.Branch, Ref: p.Ref, Commit: p.Commit}
+}
+
+// QueuedPlacement is a placement with the label of the pool token that made
+// it, for the hub's admin.
+type QueuedPlacement struct {
+	Placement
+	TokenLabel string
+}
+
+// PoolCounts is how many placements are in each state (PoolStore.PoolCounts).
+type PoolCounts struct {
+	Queued, Waiting, Claimed    int
+	Released, Cancelled, Failed int
+}
+
+// PoolHistoryFilter narrows PoolStore.PoolHistory: Status is one ended status
+// or "" for all, Query words that must each be in the placement's label,
+// repository, branch, runner pod, ID or pool token's label (any case).
+type PoolHistoryFilter struct {
+	Status        string
+	Query         string
+	Limit, Offset int
+}
+
+// PoolStore keeps the agent pool. SQLStore claims with FOR UPDATE SKIP
+// LOCKED on Postgres and a single UPDATE … RETURNING on SQLite, so that two
+// runners never claim the same placement.
+type PoolStore interface {
+	CreatePoolToken(ctx context.Context, t PoolToken) error
+	// PoolTokens are every pool token and runner secret, oldest first.
+	PoolTokens(ctx context.Context) ([]PoolToken, error)
+	PoolTokenByHash(ctx context.Context, tokenHash string) (PoolToken, error)
+	TouchPoolToken(ctx context.Context, id string, used time.Time) error
+	DeletePoolToken(ctx context.Context, id string) error
+
+	// CreatePlacement queues p, or answers the placement its token made
+	// before with the same idempotency key, with created false.
+	CreatePlacement(ctx context.Context, p Placement) (out Placement, created bool, err error)
+	Placement(ctx context.Context, id string) (Placement, error)
+	// PlacementByRunner is the placement a runner token was answered for.
+	PlacementByRunner(ctx context.Context, runnerTokenHash string) (Placement, error)
+	// QueuePosition is where the queued placement seq is in the queue, 1
+	// being the next claimed.
+	QueuePosition(ctx context.Context, seq int64) (int, error)
+	CountQueued(ctx context.Context) (int, error)
+	// ClaimPlacement gives the oldest queued placement to a runner, or
+	// answers ErrNotFound when none is queued.
+	ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error)
+	// ClaimedNodes is the node each claimed placement's runner reported,
+	// by placement id; placements whose runner reported none are left out.
+	ClaimedNodes(ctx context.Context) (map[string]string, error)
+	// PlacementConnected records that the runner of a claimed placement
+	// connected, answering ErrNotFound when it isn't claimed any more.
+	PlacementConnected(ctx context.Context, id string, now time.Time) error
+	// EndPlacement cancels a queued placement and releases a claimed one,
+	// and answers it as it ended; one that ended already stays as it was.
+	EndPlacement(ctx context.Context, id string, now time.Time) (Placement, error)
+	// PlacementLeft records why the runner of a claimed placement left it
+	// (hubapi.PoolLeft*). A runner's own word stands over PoolLeftVanished,
+	// which is recorded only when nothing was said; pushed, once said,
+	// stays. A placement that isn't claimed is left as it is.
+	PlacementLeft(ctx context.Context, id, reason string, pushed bool, now time.Time) error
+	// EndTokenPlacements ends every placement of a pool token that hasn't
+	// ended, answering their IDs.
+	EndTokenPlacements(ctx context.Context, tokenID string, now time.Time) ([]string, error)
+	// RequeueClaims puts back in the queue the placements claimed before
+	// claimedBefore whose runner never connected, keeping their place, and
+	// fails those that had maxAttempts runners already. It answers how
+	// many it queued again.
+	RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error)
+	// ReleaseClaim puts the placement id back in the queue, keeping its place
+	// and not counting an attempt, when it is claimed and its runner hasn't
+	// connected: a runner that is stopping hands it back. It answers whether
+	// it did; any other placement is left as it is.
+	ReleaseClaim(ctx context.Context, id string) (bool, error)
+	// PoolQueue is every placement that hasn't ended and those that ended
+	// at or after endedSince, oldest first.
+	PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error)
+	// PoolCounts counts the placements that haven't ended, and those that
+	// ended at or after endedSince; Waiting counts those queued before
+	// waitingBefore.
+	PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error)
+	// PoolHistory is a page of the placements that ended, newest first, and
+	// how many there are in all.
+	PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error)
+	// PrunePlacements deletes the placements that ended before a time.
+	PrunePlacements(ctx context.Context, endedBefore time.Time) error
+}
+
+const poolTokenColumns = `id, kind, label, token_hash, created_by, created_at, last_used_at`
+
+func scanPoolToken(row scanner) (PoolToken, error) {
+	var t PoolToken
+	var created, used int64
+	if err := row.Scan(&t.ID, &t.Kind, &t.Label, &t.TokenHash, &t.CreatedBy, &created, &used); err != nil {
+		return PoolToken{}, notFound(err)
+	}
+	t.CreatedAt, t.LastUsedAt = fromMillis(created), fromMillis(used)
+	return t, nil
+}
+
+func (s *SQLStore) CreatePoolToken(ctx context.Context, t PoolToken) error {
+	_, err := s.exec(ctx, `INSERT INTO pool_tokens (`+poolTokenColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		t.ID, t.Kind, t.Label, t.TokenHash, t.CreatedBy, millis(t.CreatedAt), millis(t.LastUsedAt))
+	return err
+}
+
+func (s *SQLStore) PoolTokens(ctx context.Context) ([]PoolToken, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+poolTokenColumns+` FROM pool_tokens ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []PoolToken{}
+	for rows.Next() {
+		t, err := scanPoolToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) PoolTokenByHash(ctx context.Context, tokenHash string) (PoolToken, error) {
+	return scanPoolToken(s.queryRow(ctx, `SELECT `+poolTokenColumns+` FROM pool_tokens WHERE token_hash = ?`, tokenHash))
+}
+
+func (s *SQLStore) TouchPoolToken(ctx context.Context, id string, used time.Time) error {
+	_, err := s.exec(ctx, `UPDATE pool_tokens SET last_used_at = ? WHERE id = ?`, millis(used), id)
+	return err
+}
+
+func (s *SQLStore) DeletePoolToken(ctx context.Context, id string) error {
+	res, err := s.exec(ctx, `DELETE FROM pool_tokens WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+const placementColumns = `seq, id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
+	runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at,
+	left_reason, left_pushed, left_at, runner_node`
+
+func scanPlacement(row scanner, extra ...any) (Placement, error) {
+	var p Placement
+	var created, claimed, connected, ended, left int64
+	var pushed int
+	dest := []any{&p.Seq, &p.ID, &p.TokenID, &p.IdempotencyKey, &p.Label, &p.Repo, &p.Branch, &p.Ref, &p.Commit, &p.Status,
+		&p.Runner, &p.RunnerVersion, &p.RunnerArch, &p.RunnerTokenHash, &p.Attempts, &p.Error, &created, &claimed, &connected, &ended,
+		&p.Left, &pushed, &left, &p.RunnerNode}
+	if err := row.Scan(append(dest, extra...)...); err != nil {
+		return Placement{}, notFound(err)
+	}
+	p.CreatedAt, p.ClaimedAt, p.ConnectedAt, p.EndedAt = fromMillis(created), fromMillis(claimed), fromMillis(connected), fromMillis(ended)
+	p.LeftPushed, p.LeftAt = pushed != 0, fromMillis(left)
+	return p, nil
+}
+
+func (s *SQLStore) CreatePlacement(ctx context.Context, p Placement) (Placement, bool, error) {
+	_, err := s.exec(ctx, `INSERT INTO pool_placements (id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
+		runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', 0, '', ?, 0, 0, 0)`,
+		p.ID, p.TokenID, p.IdempotencyKey, p.Label, p.Repo, p.Branch, p.Ref, p.Commit, hubapi.PoolQueued, millis(p.CreatedAt))
+	created := err == nil
+	if err != nil && !errors.Is(err, ErrExists) {
+		return Placement{}, false, err
+	}
+	// The same key again, now or in a race with another request: the first.
+	out, err := scanPlacement(s.queryRow(ctx, `SELECT `+placementColumns+` FROM pool_placements WHERE token_id = ? AND idempotency_key = ?`, p.TokenID, p.IdempotencyKey))
+	return out, created, err
+}
+
+func (s *SQLStore) Placement(ctx context.Context, id string) (Placement, error) {
+	return scanPlacement(s.queryRow(ctx, `SELECT `+placementColumns+` FROM pool_placements WHERE id = ?`, id))
+}
+
+func (s *SQLStore) PlacementByRunner(ctx context.Context, runnerTokenHash string) (Placement, error) {
+	if runnerTokenHash == "" {
+		return Placement{}, ErrNotFound
+	}
+	return scanPlacement(s.queryRow(ctx, `SELECT `+placementColumns+` FROM pool_placements WHERE runner_token_hash = ?`, runnerTokenHash))
+}
+
+func (s *SQLStore) QueuePosition(ctx context.Context, seq int64) (int, error) {
+	var n int
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE status = ? AND seq <= ?`, hubapi.PoolQueued, seq).Scan(&n)
+	return n, err
+}
+
+func (s *SQLStore) CountQueued(ctx context.Context) (int, error) {
+	var n int
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE status = ?`, hubapi.PoolQueued).Scan(&n)
+	return n, err
+}
+
+// ClaimPlacement is one statement on either database. On Postgres, runners
+// claiming at once each lock the oldest queued row nobody else has locked
+// (FOR UPDATE SKIP LOCKED), so none waits on another and none gets the same
+// one. SQLite has one writer at a time, and the UPDATE picks and takes the
+// row in the same statement.
+func (s *SQLStore) ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error) {
+	lock := ""
+	if s.postgres {
+		lock = ` FOR UPDATE SKIP LOCKED`
+	}
+	return scanPlacement(s.queryRow(ctx, `UPDATE pool_placements
+		SET status = ?, runner = ?, runner_version = ?, runner_arch = ?, runner_node = ?, runner_token_hash = ?, claimed_at = ?, connected_at = 0
+		WHERE seq = (SELECT seq FROM pool_placements WHERE status = ? ORDER BY seq LIMIT 1`+lock+`) AND status = ?
+		RETURNING `+placementColumns,
+		hubapi.PoolClaimed, runner, version, arch, node, runnerTokenHash, millis(now), hubapi.PoolQueued, hubapi.PoolQueued))
+}
+
+func (s *SQLStore) PlacementConnected(ctx context.Context, id string, now time.Time) error {
+	// A runner that vanished and dials again is back; one that said it is
+	// leaving still is, whatever its tunnel does while it pushes.
+	res, err := s.exec(ctx, `UPDATE pool_placements SET connected_at = ?,
+		left_at = CASE WHEN left_reason = ? THEN 0 ELSE left_at END,
+		left_reason = CASE WHEN left_reason = ? THEN '' ELSE left_reason END
+		WHERE id = ? AND status = ?`, millis(now), hubapi.PoolLeftVanished, hubapi.PoolLeftVanished, id, hubapi.PoolClaimed)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) PlacementLeft(ctx context.Context, id, reason string, pushed bool, now time.Time) error {
+	p := 0
+	if pushed {
+		p = 1
+	}
+	q := `UPDATE pool_placements SET left_reason = ?, left_at = ?, left_pushed = CASE WHEN ? = 1 THEN 1 ELSE left_pushed END
+		WHERE id = ? AND status = ?`
+	args := []any{reason, millis(now), p, id, hubapi.PoolClaimed}
+	if reason == hubapi.PoolLeftVanished {
+		q += ` AND left_reason = ''`
+	}
+	_, err := s.exec(ctx, q, args...)
+	return err
+}
+
+// endLeft is why a claimed placement's runner left, as it ends: released,
+// unless it had said or done otherwise already.
+const endLeft = `left_reason = CASE WHEN status = 'claimed' AND left_reason = '' AND connected_at > 0 THEN 'released' ELSE left_reason END,
+	left_at = CASE WHEN status = 'claimed' AND left_reason = '' AND connected_at > 0 THEN ? ELSE left_at END`
+
+// endStatus is what a placement that hasn't ended ends as: cancelled while
+// queued, released once claimed.
+const endStatus = `CASE status WHEN 'queued' THEN 'cancelled' ELSE 'released' END`
+
+func (s *SQLStore) EndPlacement(ctx context.Context, id string, now time.Time) (Placement, error) {
+	if _, err := s.exec(ctx, `UPDATE pool_placements SET `+endLeft+`, status = `+endStatus+`, ended_at = ? WHERE id = ? AND status IN (?, ?)`,
+		millis(now), millis(now), id, hubapi.PoolQueued, hubapi.PoolClaimed); err != nil {
+		return Placement{}, err
+	}
+	return s.Placement(ctx, id)
+}
+
+func (s *SQLStore) EndTokenPlacements(ctx context.Context, tokenID string, now time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`UPDATE pool_placements SET `+endLeft+`, status = `+endStatus+`, ended_at = ?
+		WHERE token_id = ? AND status IN (?, ?) RETURNING id`), millis(now), millis(now), tokenID, hubapi.PoolQueued, hubapi.PoolClaimed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *SQLStore) RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error) {
+	stale := `status = 'claimed' AND connected_at = 0 AND claimed_at < ?`
+	if _, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, error = ?, ended_at = ?, attempts = attempts + 1
+		WHERE `+stale+` AND attempts + 1 >= ?`, hubapi.PoolFailed, why, millis(now), millis(claimedBefore), maxAttempts); err != nil {
+		return 0, err
+	}
+	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, runner = '', runner_version = '', runner_arch = '', runner_token_hash = '',
+		claimed_at = 0, attempts = attempts + 1 WHERE `+stale, hubapi.PoolQueued, millis(claimedBefore))
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+func (s *SQLStore) ReleaseClaim(ctx context.Context, id string) (bool, error) {
+	res, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, runner = '', runner_version = '', runner_arch = '', runner_token_hash = '',
+		claimed_at = 0 WHERE id = ? AND status = ? AND connected_at = 0`, hubapi.PoolQueued, id, hubapi.PoolClaimed)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *SQLStore) PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+placementColumns+`,
+		(SELECT t.label FROM pool_tokens t WHERE t.id = pool_placements.token_id)
+		FROM pool_placements WHERE status IN (?, ?) OR ended_at >= ? ORDER BY seq`), hubapi.PoolQueued, hubapi.PoolClaimed, millis(endedSince))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []QueuedPlacement{}
+	for rows.Next() {
+		var q QueuedPlacement
+		var label sql.NullString
+		if q.Placement, err = scanPlacement(rows, &label); err != nil {
+			return nil, err
+		}
+		q.TokenLabel = label.String
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) PrunePlacements(ctx context.Context, endedBefore time.Time) error {
+	_, err := s.exec(ctx, `DELETE FROM pool_placements WHERE status NOT IN (?, ?) AND ended_at < ?`, hubapi.PoolQueued, hubapi.PoolClaimed, millis(endedBefore))
+	return err
+}
+
+func (s *SQLStore) ClaimedNodes(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, runner_node FROM pool_placements WHERE status = ? AND runner_node <> ''`), hubapi.PoolClaimed)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, node string
+		if err := rows.Scan(&id, &node); err != nil {
+			return nil, err
+		}
+		out[id] = node
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error) {
+	var c PoolCounts
+	count := func(cond string) string { return `COALESCE(SUM(CASE WHEN ` + cond + ` THEN 1 ELSE 0 END), 0)` }
+	err := s.queryRow(ctx, `SELECT `+count(`status = 'queued'`)+`, `+count(`status = 'queued' AND created_at < ?`)+`, `+count(`status = 'claimed'`)+`,
+		`+count(`status = 'released'`)+`, `+count(`status = 'cancelled'`)+`, `+count(`status = 'failed'`)+`
+		FROM pool_placements WHERE status IN ('queued', 'claimed') OR ended_at >= ?`, millis(waitingBefore), millis(endedSince)).
+		Scan(&c.Queued, &c.Waiting, &c.Claimed, &c.Released, &c.Cancelled, &c.Failed)
+	return c, err
+}
+
+// likeEscaper escapes what LIKE would read as a wildcard.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func (s *SQLStore) PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error) {
+	where := `status IN ('released', 'cancelled', 'failed')`
+	var args []any
+	if f.Status != "" {
+		where += ` AND status = ?`
+		args = append(args, f.Status)
+	}
+	for _, word := range strings.Fields(strings.ToLower(f.Query)) {
+		like := "%" + likeEscaper.Replace(word) + "%"
+		where += ` AND (LOWER(label) LIKE ? ESCAPE '\' OR LOWER(repo) LIKE ? ESCAPE '\' OR LOWER(branch) LIKE ? ESCAPE '\'
+			OR LOWER(runner) LIKE ? ESCAPE '\' OR LOWER(id) LIKE ? ESCAPE '\'
+			OR token_id IN (SELECT t.id FROM pool_tokens t WHERE LOWER(t.label) LIKE ? ESCAPE '\'))`
+		args = append(args, like, like, like, like, like, like)
+	}
+	var total int
+	if err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = hubapi.PoolHistoryDefaultLimit
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+placementColumns+`,
+		(SELECT t.label FROM pool_tokens t WHERE t.id = pool_placements.token_id)
+		FROM pool_placements WHERE `+where+` ORDER BY ended_at DESC, seq DESC LIMIT ? OFFSET ?`), append(args, limit, max(f.Offset, 0))...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []QueuedPlacement{}
+	for rows.Next() {
+		var q QueuedPlacement
+		var label sql.NullString
+		if q.Placement, err = scanPlacement(rows, &label); err != nil {
+			return nil, 0, err
+		}
+		q.TokenLabel = label.String
+		out = append(out, q)
+	}
+	return out, total, rows.Err()
+}
