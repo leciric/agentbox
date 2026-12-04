@@ -108,6 +108,22 @@ func (s *Server) logf(format string, args ...any) {
 	}
 }
 
+// logRequestErr logs err from serving r, unless the client went away: a
+// cancelled request surfaces as "context canceled", a pgx "failed to
+// deallocate cached statement(s)", or a DNS lookup that "was canceled", and
+// none of them is the hub's fault. Real errors are logged as they were.
+func (s *Server) logRequestErr(r *http.Request, format string, args ...any) {
+	if r.Context().Err() != nil {
+		return
+	}
+	for _, a := range args {
+		if err, ok := a.(error); ok && errors.Is(err, context.Canceled) {
+			return
+		}
+	}
+	s.logf(format, args...)
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
@@ -124,7 +140,7 @@ func (s *Server) Handler() http.Handler {
 					status = http.StatusConflict
 				}
 				if status >= 500 || status == http.StatusBadRequest {
-					s.logf("%s %s: %v", r.Method, r.URL.Path, err)
+					s.logRequestErr(r, "%s %s: %v", r.Method, r.URL.Path, err)
 				}
 				_ = writeJSON(w, status, hubapi.Error{Error: err.Error()})
 			}
@@ -258,7 +274,7 @@ func (s *Server) authenticate(r *http.Request) (User, Session, error) {
 	}
 	if now := time.Now(); now.Sub(sess.LastSeenAt) > touchEvery {
 		if err := s.Store.TouchSession(r.Context(), sess.TokenHash, now, now.Add(sessionLifetime)); err != nil {
-			s.logf("recording that a device was seen: %v", err)
+			s.logRequestErr(r, "recording that a device was seen: %v", err)
 		}
 	}
 	return u, sess, nil

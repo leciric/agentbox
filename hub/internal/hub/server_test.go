@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -367,4 +368,91 @@ func TestEnvironmentTokens(t *testing.T) {
 		}
 	}
 	t.Errorf("after deleting the environment: %+v", c.Status())
+}
+
+// failingStore fails CountUsers with err(ctx error), after waiting for the
+// request's context when wait is set, as a query does when the client hangs
+// up mid-way.
+type failingStore struct {
+	Store
+	wait    bool
+	started chan struct{}
+	err     func(error) error
+}
+
+func (c failingStore) CountUsers(ctx context.Context) (int, error) {
+	close(c.started)
+	if c.wait {
+		<-ctx.Done()
+	}
+	return 0, c.err(ctx.Err())
+}
+
+func TestCancelledRequestsAreNotLogged(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait    bool
+		err     func(error) error
+		wantLog bool
+	}{
+		"client cancelled": {wait: true, err: func(e error) error { return fmt.Errorf("query: %w", e) }},
+		"cancelled, error unwrapped": {wait: true, err: func(error) error {
+			return fmt.Errorf("failed to deallocate cached statement(s): operation was canceled")
+		}},
+		"real error": {err: func(error) error { return fmt.Errorf("connection refused") }, wantLog: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inner, err := OpenStore(context.Background(), "sqlite:"+filepath.Join(t.TempDir(), "hub.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = inner.Close() }()
+			store := failingStore{Store: inner, wait: tc.wait, started: make(chan struct{}), err: tc.err}
+			var log syncBuffer
+			s := &Server{Store: store, Log: &log}
+			ts := httptest.NewServer(s.Handler())
+			defer ts.Close()
+			defer s.Close()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+hubapi.PathInfo, nil)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if resp, err := http.DefaultClient.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}()
+			<-store.started
+			if tc.wait {
+				cancel()
+			}
+			<-done
+			time.Sleep(200 * time.Millisecond) // the handler logs after the client is gone
+			got := log.String()
+			if tc.wantLog && !strings.Contains(got, "connection refused") {
+				t.Fatalf("a real error wasn't logged: %q", got)
+			}
+			if !tc.wantLog && got != "" {
+				t.Fatalf("a cancelled request was logged: %q", got)
+			}
+		})
+	}
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
 }

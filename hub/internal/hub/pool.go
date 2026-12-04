@@ -101,7 +101,7 @@ func (s *Server) poolCredential(r *http.Request, kind string) (PoolToken, error)
 	}
 	if now := time.Now(); now.Sub(t.LastUsedAt) > touchPoolTokenEvery {
 		if err := s.Store.TouchPoolToken(r.Context(), t.ID, now); err != nil {
-			s.logf("recording that a pool token was used: %v", err)
+			s.logRequestErr(r, "recording that a pool token was used: %v", err)
 		}
 	}
 	return t, nil
