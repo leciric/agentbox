@@ -279,6 +279,9 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 				return fmt.Errorf("a memory's scope is %q: it is %q (this project, the default) or %q (every project)",
 					req.Scope, api.MemoryScopeProject, api.MemoryScopeAll)
 			}
+			// Asked before the write, so the memory isn't its own match. A
+			// failure here only costs the hint.
+			similar, _ := m.SimilarMemories(ctx, add)
 			replaced := s.isInstruction(ctx, m, add.Project, add.SupersedesID)
 			out, err := m.AddMemory(ctx, add)
 			if err != nil {
@@ -287,7 +290,11 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			if replaced || out.Kind == memory.KindInstruction {
 				s.rebriefLeads(ctx, out.Project)
 			}
-			return writeJSON(w, http.StatusCreated, apiMemory(out))
+			res := apiMemory(out)
+			for _, sm := range similar {
+				res.Similar = append(res.Similar, api.SimilarMemory{ID: sm.ID, Title: sm.Title})
+			}
+			return writeJSON(w, http.StatusCreated, res)
 
 		case "delete-memory":
 			id := r.PathValue("id")

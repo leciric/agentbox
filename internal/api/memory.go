@@ -42,6 +42,12 @@ type AddMemoryEventRequest struct {
 }
 
 // Memory is something worth keeping, written on purpose rather than captured.
+// SimilarMemory is a live memory that resembles one just saved.
+type SimilarMemory struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
 type Memory struct {
 	ID      string `json:"id"`
 	Project string `json:"project"`
@@ -63,6 +69,10 @@ type Memory struct {
 	SupersedesID string `json:"supersedesId,omitempty"`
 	// SourceEventID is the event it was learned from, when it came from one.
 	SourceEventID string `json:"sourceEventId,omitempty"`
+	// Similar is set only on the reply to saving a memory: up to three live
+	// memories that read as the same topic, so the writer can supersede one
+	// instead of leaving a near-duplicate. Advisory: the memory was saved.
+	Similar []SimilarMemory `json:"similar,omitempty"`
 	// Superseded is true when a later memory replaced this one. A superseded
 	// memory is still readable by id, and never comes back from a search.
 	Superseded bool `json:"superseded,omitempty"`
