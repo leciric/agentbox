@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -85,7 +86,28 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			store, err := openStore(ctx, db)
+			out := cmd.ErrOrStderr()
+			// Listen before the database is up, so the probes get an answer (503
+			// until it is) instead of a refused connection, and a Postgres that
+			// starts a little later than the hub doesn't crash-loop it.
+			ln, err := net.Listen("tcp", listen)
+			if err != nil {
+				return err
+			}
+			var ready atomic.Pointer[http.Handler]
+			srv := &http.Server{Addr: listen, ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if h := ready.Load(); h != nil {
+					(*h).ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"status":"starting","error":"the hub is waiting for its database"}`)
+			})}
+			served := make(chan error, 1)
+			go func() { served <- srv.Serve(ln) }()
+			defer func() { _ = srv.Close() }()
+			store, err := openStoreRetry(ctx, db, out, dbWait, dbBackoff)
 			if err != nil {
 				return err
 			}
@@ -119,7 +141,6 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.Cloudflare != nil || s.Tailscale != nil {
 				go s.CleanTunnelsEvery(ctx, time.Hour)
 			}
-			srv := &http.Server{Addr: listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 			go func() {
 				<-ctx.Done()
 				s.Close()
@@ -127,7 +148,6 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				defer cancel()
 				_ = srv.Shutdown(shutdown)
 			}()
-			out := cmd.ErrOrStderr()
 			_, _ = fmt.Fprintf(out, "AgentBox hub %s listening on http://%s, with its data in %s\n", version, listen, databaseKind(hubDatabase(db)))
 			switch {
 			case s.Tailscale != nil:
@@ -141,10 +161,6 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			default:
 				_, _ = fmt.Fprintln(out, "Environments' phones get no addresses from this hub: see --cloudflare-zone")
 			}
-			ln, err := net.Listen("tcp", listen)
-			if err != nil {
-				return err
-			}
 			base := cmp.Or(publicURL, addressOf(listen))
 			_, _ = fmt.Fprintf(out, "Open %s/hub/ to see its environments and devices\n", base)
 			if n, err := store.CountUsers(ctx); err == nil && n == 0 {
@@ -154,7 +170,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 				printSetupLink(out, link, true)
 			}
-			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			h := s.Handler()
+			ready.Store(&h)
+			if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
 			return nil
@@ -175,6 +193,35 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&ts.clientID, "tailscale-oauth-client", "", "with --transport tailscale, the ID of an OAuth client that makes each environment a key, with its secret in $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET or the file $AGENTBOX_HUB_TAILSCALE_OAUTH_SECRET_FILE (default: $AGENTBOX_HUB_TAILSCALE_OAUTH_CLIENT; none: the auth key in $AGENTBOX_HUB_TAILSCALE_AUTHKEY or the file $AGENTBOX_HUB_TAILSCALE_AUTHKEY_FILE)")
 	cmd.AddCommand(newServerUserCmd(&db), newLinkCmd(&db, &publicURL), newPoolCmd(&db, &publicURL))
 	return cmd
+}
+
+// Waiting for the database: Postgres in the same Helm release often starts a
+// little after the hub.
+var (
+	dbWait    = 5 * time.Minute
+	dbBackoff = time.Second
+)
+
+// openStoreRetry is openStore, but a Postgres that isn't answering yet is retried
+// with a growing pause (up to 15 s), one log line per attempt, for up to wait.
+func openStoreRetry(ctx context.Context, db string, out io.Writer, wait, backoff time.Duration) (*hub.SQLStore, error) {
+	deadline := time.Now().Add(wait)
+	for attempt := 1; ; attempt++ {
+		store, err := openStore(ctx, db)
+		if err == nil || !strings.HasPrefix(hubDatabase(db), "postg") {
+			return store, err
+		}
+		if ctx.Err() != nil || time.Now().Add(backoff).After(deadline) {
+			return nil, fmt.Errorf("the database didn't come up in %s: %w", wait, err)
+		}
+		_, _ = fmt.Fprintf(out, "database not ready (attempt %d): %s; retrying in %s\n", attempt, strings.Join(strings.Fields(err.Error()), " "), backoff)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, 15*time.Second)
+	}
 }
 
 func openStore(ctx context.Context, db string) (*hub.SQLStore, error) {

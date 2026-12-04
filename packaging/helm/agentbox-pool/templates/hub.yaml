@@ -113,7 +113,7 @@ spec:
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 2
-            failureThreshold: 60
+            failureThreshold: 150
           readinessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
