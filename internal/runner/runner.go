@@ -333,7 +333,7 @@ var errUnauthorized = errors.New("the hub doesn't know this pool's runner secret
 
 func claimOnce(ctx context.Context, cfg Config, wait time.Duration) (hubapi.PoolClaim, bool, error) {
 	body, _ := json.Marshal(hubapi.PoolClaimRequest{
-		Hostname: cfg.Hostname, Version: cfg.Version, Arch: runtime.GOARCH, Wait: int(wait / time.Second),
+		Hostname: cfg.Hostname, Version: cfg.Version, Arch: runtime.GOARCH, Node: cfg.Node, Wait: int(wait / time.Second),
 	})
 	rctx, cancel := context.WithTimeout(ctx, wait+30*time.Second)
 	defer cancel()

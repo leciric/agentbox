@@ -81,6 +81,11 @@ has '^ +maxReplicaCount: 40$' 'maxReplicaCount 40'
 has '^ +activeDeadlineSeconds: [0-9]+' 'activeDeadlineSeconds'
 has '^ +kubernetes.io/arch: arm64' 'the arm64 nodeSelector'
 has '^kind: NetworkPolicy' 'a NetworkPolicy'
+# The runner reports its node to the hub (the Pool panel's nodes in use) from
+# the downward API, with no Kubernetes API and no RBAC.
+grep -A2 -E '^ +- name: AGENTBOX_RUNNER_NODE$' <<<"$runner" | grep -qE '^ +fieldRef:|^ +valueFrom:' \
+  && grep -A4 -E '^ +- name: AGENTBOX_RUNNER_NODE$' <<<"$runner" | grep -qE '^ +fieldPath: spec.nodeName$' \
+  || fail "the runner pods don't get their node name from spec.nodeName"
 # No CPU, memory or disk limit (an agent bursts, and must have all the disk it
 # needs); the disk has a 5Gi request, so the scheduler counts each runner.
 if grep -qE '^ +(cpu|memory): .*' <<<"$(sed -n '/^ *limits:/,/^ *requests:/p' <<<"$runner")"; then

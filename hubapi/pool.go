@@ -207,6 +207,10 @@ type PoolClaimRequest struct {
 	// (amd64, arm64).
 	Version string `json:"version,omitempty"`
 	Arch    string `json:"arch,omitempty"`
+	// Node is the Kubernetes node the runner's pod is on (the downward API's
+	// spec.nodeName). Optional: an older runner sends none, and an older hub
+	// ignores it.
+	Node string `json:"node,omitempty"`
 	// Wait is how long, in seconds, the hub may hold the request open for a
 	// placement to be queued before answering 204; 0 answers at once. A hub
 	// may wait less than asked.
@@ -280,6 +284,18 @@ type PoolStats struct {
 	// Cost is what the pool costs, estimated from the prices the hub was
 	// given; nil when it was given none.
 	Cost *PoolCostEstimate `json:"cost,omitempty"`
+	// Nodes is how many distinct Kubernetes nodes the connected runners
+	// report being on, and NodeRunners lists them with their runner counts.
+	// Only what runners said: a node with no runner, or whose runner is
+	// older than the field, isn't counted. 0 when no runner reported one.
+	Nodes       int               `json:"nodes,omitempty"`
+	NodeRunners []PoolNodeRunners `json:"nodeRunners,omitempty"`
+}
+
+// PoolNodeRunners is a node and how many connected runners report being on it.
+type PoolNodeRunners struct {
+	Node    string `json:"node"`
+	Runners int    `json:"runners"`
 }
 
 // PoolCostEstimate is the pool's cost, in dollars, as estimated from prices
@@ -309,8 +325,11 @@ type PoolCostEstimate struct {
 // PoolCostCase is one case of PoolCostEstimate: so many runner pods on so
 // many nodes, and what that costs with the fixed part.
 type PoolCostCase struct {
-	Runners  int     `json:"runners"`
-	Nodes    int     `json:"nodes"`
+	Runners int `json:"runners"`
+	Nodes   int `json:"nodes"`
+	// Reported says Nodes is the count the runners reported (PoolStats.Nodes),
+	// not estimated from the pod count.
+	Reported bool    `json:"reported,omitempty"`
 	PerHour  float64 `json:"perHour"`
 	PerMonth float64 `json:"perMonth"`
 }

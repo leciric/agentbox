@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"agentbox/hubapi"
@@ -80,6 +82,50 @@ func TestParsePoolCost(t *testing.T) {
 			t.Errorf("parseQuantity(%q) = %v, %v; want %v", q, got, err, want)
 		}
 	}
+}
+
+// TestPoolStatsNodes: the nodes in use are the distinct ones that connected
+// runners reported, with their runner counts; a runner that is still
+// starting, or reported none, isn't counted, and the cost's Now case uses the
+// reported count.
+func TestPoolStatsNodes(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h, owner := adminHub(t, s)
+		stats := func() hubapi.PoolStats {
+			return decode[hubapi.PoolStats](t, h.do("GET", hubapi.PathPoolStats, owner, nil), 200)
+		}
+		if got := stats(); got.Nodes != 0 || got.NodeRunners != nil {
+			t.Fatalf("with no runner, nodes = %+v", got)
+		}
+		c, err := ParsePoolCost(aksOrganicDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.server.PoolCost = c
+		for i, node := range []string{"node-b", "node-a", "node-a", "", "node-c"} {
+			p, _ := h.place(h.token, fmt.Sprintf("p%d", i))
+			session, _, err := h.fakeRunner(h.claimOn(fmt.Sprintf("pod-%d", i), node).RunnerToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			h.waitStatus(p.ID, hubapi.PoolConnected)
+		}
+		// Claimed on node-d, but the tunnel never comes up.
+		h.place(h.token, "starting")
+		h.claimOn("pod-5", "node-d")
+		got := stats()
+		want := []hubapi.PoolNodeRunners{{Node: "node-a", Runners: 2}, {Node: "node-b", Runners: 1}, {Node: "node-c", Runners: 1}}
+		if got.Nodes != 3 || !reflect.DeepEqual(got.NodeRunners, want) {
+			t.Errorf("nodes = %d %+v, want 3 %+v", got.Nodes, got.NodeRunners, want)
+		}
+		if got.Running != 5 || got.Starting != 1 {
+			t.Errorf("running %d, starting %d", got.Running, got.Starting)
+		}
+		if n := got.Cost.Now; n.Nodes != 3 || !n.Reported {
+			t.Errorf("cost now = %+v", n)
+		}
+	})
 }
 
 // TestPoolStatsCost: the stats carry the estimate only when the hub has
