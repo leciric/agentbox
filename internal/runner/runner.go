@@ -220,11 +220,17 @@ func Run(ctx context.Context, cfg Config) error {
 	r.leaving(leaving, false)
 	pctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	_, err = r.pushWIP(pctx)
+	res, err := r.pushWIP(pctx)
 	if err != nil {
 		r.logf("pushing the work in progress: %v", err)
 	}
-	r.leaving(leaving, err == nil)
+	// Pushed only when work is on the hub's ref: by this push, or by an
+	// earlier one that nothing has changed since. A runner that never cloned
+	// has nothing to push.
+	r.mu.Lock()
+	everPushed := r.pushed != (wipState{})
+	r.mu.Unlock()
+	r.leaving(leaving, err == nil && (res.Pushed || everPushed))
 	r.stopListens()
 	return nil
 }
