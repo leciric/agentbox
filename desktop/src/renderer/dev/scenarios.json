@@ -3353,6 +3353,20 @@
     "height": 900
   },
   {
+    "id": "deep-ocean-chat",
+    "description": "The whole app at 1440×900 on agent-41's chat in Deep Ocean: the high-contrast panels darker than the chat, the teal accent and each menu's hue",
+    "query": "app=agent-41&theme=deep-ocean",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "deep-ocean-settings",
+    "description": "Settings open at General in Deep Ocean, its Look row offering Deep Ocean beside Dracula",
+    "query": "app=settings&settings=general&theme=deep-ocean",
+    "width": 1280,
+    "height": 1500
+  },
+  {
     "id": "share-many-dark",
     "description": "Settings → Share with four paired AgentBoxes, 36 projects and two sharing theirs — dark",
     "query": "settings=phone&share=many&theme=dark",

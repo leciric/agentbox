@@ -14,7 +14,7 @@ export function TabsList({ className, ...props }: ComponentProps<typeof TabsPrim
 }
 
 // data-tab names the tab for styles.css, which gives each its own hue under
-// Dracula.
+// Dracula and Deep Ocean.
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger

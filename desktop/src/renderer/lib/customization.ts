@@ -82,7 +82,8 @@ const block = (selector: string, props: Record<string, string>) => {
   return lines.length ? `${selector} {\n${lines.join('\n')}\n}\n` : '';
 };
 
-// The window wears the dark colours unless it is light, Dracula included; a
+// The window wears the dark colours unless it is light, Dracula and Deep
+// Ocean included; a
 // part of a dark window drawn light (data-appearance-scope) wears the light
 // ones too.
 const darkSelector = ':root:not([data-appearance="light"])';

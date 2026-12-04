@@ -1,12 +1,13 @@
 //! The app's design system, as desktop/src/renderer/styles.css writes it down
 //! for the Electron app: every colour the app paints is a role here (text from
 //! title to ghost, surfaces, lines, wells, the brand's ramp and the status
-//! hues), each with its value in AgentBox's dark, light and Dracula looks, and
+//! hues), each with its value in AgentBox's dark, light, Dracula and Deep Ocean
+//! looks, and
 //! the type scale, radii, shadows and fonts beside them. Nothing outside this
 //! module writes a colour down.
 //!
 //! Which look is worn is the daemon's appearance setting (GET /v1/theme),
-//! applied by `apply`; a followed host theme or Dracula also brings an accent
+//! applied by `apply`; a followed host theme, Dracula or Deep Ocean also brings an accent
 //! (and a window colour), from which the brand's ramp is derived exactly as
 //! lib/theme.ts's `palette` derives it. Every role function reads the palette
 //! worn now, so a window refresh repaints in it.
@@ -24,6 +25,7 @@ pub enum Look {
     Dark,
     Light,
     Dracula,
+    DeepOcean,
 }
 
 /// Palette is one look's colours, each 0xRRGGBBAA. The names are styles.css's
@@ -142,6 +144,61 @@ pub const DRACULA: Palette = Palette {
     ..DARK
 };
 
+/// DEEP_OCEAN is AgentBox's dark with Material Theme's Ocean High Contrast
+/// (Deep Ocean) backgrounds, text and hues — styles.css's
+/// data-appearance="deep-ocean" block; its teal accent and window come
+/// through `apply` like Dracula's. The side columns are the window with no
+/// tint, and code sits in its #090b10: the high-contrast variant's panels.
+pub const DEEP_OCEAN: Palette = Palette {
+    look: Look::DeepOcean,
+    chat: op(0x0f111a),
+    composer: op(0x1a1c25),
+    stage: op(0x090b10),
+    attached_neutral: op(0x090b10),
+    overlay: a(0x090b10, 0.97),
+    modal: a(0x090b10, 0.97),
+    rail: 0x00000000,
+    well: op(0x090b10),
+
+    title: op(0xeeffff),
+    primary: op(0xbabed8),
+    secondary: op(0xb0b4cc),
+    tertiary: op(0xa0a5bc),
+    muted: op(0x8f93a2),
+    // Lifted from Material's comment grey (#464b5d, 2.2:1) to 4.5:1.
+    subtle: op(0x878da9),
+    faint: op(0x7f87a5),
+    ghost: op(0x3b3f51),
+
+    inverted: op(0xeeffff),
+    on_inverted: op(0x0f111a),
+
+    emerald: [op(0xddf4bd), op(0xc3e88d), op(0xc3e88d)],
+    amber: [
+        op(0xfffbeb),
+        op(0xfef3c7),
+        op(0xffdfa3),
+        op(0xffcb6b),
+        op(0xf78c6c),
+    ],
+    rose: [op(0xffe4e6), op(0xff9cac), op(0xf07178), op(0xff5370)],
+    sky: [op(0xf0f9ff), op(0xb2ccd6), op(0x89ddff), op(0x82aaff)],
+    violet: [op(0xddb8f2), op(0xc792ea)],
+    ..DARK
+};
+
+/// Deep Ocean's hues, in the same roles as Dracula's below (styles.css's
+/// --ab-d-* under data-appearance="deep-ocean").
+pub mod deep_ocean {
+    pub const PURPLE: u32 = 0xc792ea;
+    pub const PINK: u32 = 0xf07178;
+    pub const GREEN: u32 = 0xc3e88d;
+    pub const CYAN: u32 = 0x82aaff;
+    pub const ORANGE: u32 = 0xf78c6c;
+    pub const YELLOW: u32 = 0xffcb6b;
+    pub const RED: u32 = 0xff5370;
+}
+
 /// Dracula's other hues, which its menus wear a hue per place.
 pub mod dracula {
     pub const PURPLE: u32 = 0xbd93f9;
@@ -168,11 +225,12 @@ pub fn look() -> Look {
 }
 
 /// look_of is the look a theme status asks for, as lib/theme.ts's lookOf:
-/// Dracula when picked, light when picked or when following a light theme,
+/// Dracula or Deep Ocean when picked, light when picked or when following a light theme,
 /// dark otherwise — following with nothing to follow included.
 pub fn look_of(theme: &agentbox_api::Theme) -> Look {
     match theme.appearance.as_str() {
         "dracula" => Look::Dracula,
+        "deep-ocean" => Look::DeepOcean,
         "light" => Look::Light,
         "follow" if theme.available && theme.mode == "light" => Look::Light,
         _ => Look::Dark,
@@ -187,8 +245,10 @@ pub fn palette_of(theme: &agentbox_api::Theme) -> Palette {
         Look::Dark => DARK,
         Look::Light => LIGHT,
         Look::Dracula => DRACULA,
+        Look::DeepOcean => DEEP_OCEAN,
     };
-    let worn = theme.appearance == "dracula" || (theme.appearance == "follow" && theme.available);
+    let worn = matches!(theme.appearance.as_str(), "dracula" | "deep-ocean")
+        || (theme.appearance == "follow" && theme.available);
     let Some(accent) = worn.then(|| parse_hex(&theme.accent)).flatten() else {
         return base;
     };
@@ -410,6 +470,7 @@ pub fn term_background() -> Hsla {
         Look::Dark => 0x0a0a0fff,
         Look::Light => 0xfbfbfdff,
         Look::Dracula => 0x282a36ff,
+        Look::DeepOcean => 0x090b10ff,
     })
 }
 pub fn term_foreground() -> Hsla {
@@ -417,6 +478,7 @@ pub fn term_foreground() -> Hsla {
         Look::Dark => 0xe4e4e7ff,
         Look::Light => 0x27272aff,
         Look::Dracula => 0xf8f8f2ff,
+        Look::DeepOcean => 0xbabed8ff,
     })
 }
 pub fn stage() -> Hsla {
@@ -1214,6 +1276,8 @@ mod tests {
         assert_eq!(look_of(&th), Look::Dark);
         th.appearance = "dracula".into();
         assert_eq!(look_of(&th), Look::Dracula);
+        th.appearance = "deep-ocean".into();
+        assert_eq!(look_of(&th), Look::DeepOcean);
         assert_eq!(parse_hex("#7aa2f7"), Some(0x7aa2f7));
         assert_eq!(parse_hex("nope"), None);
     }
@@ -1231,6 +1295,8 @@ mod tests {
             DRACULA.ink, DARK.ink,
             "Dracula's window comes from its theme"
         );
+        assert_eq!(DEEP_OCEAN.chat, 0x0f111aff);
+        assert_eq!(DEEP_OCEAN.ink, DARK.ink, "Deep Ocean's window comes from its theme");
     }
 
     /// tokens.rs is generated from the JSON the Electron app's tokens.css is

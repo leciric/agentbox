@@ -41,7 +41,7 @@ func appearanceTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"resets a field) and/or appearance. reset: part, or all",
 		map[string]any{
 			"changes":    map[string]any{"type": "object", "description": `set: like {"theme":{"accent":"#22c55e"},"density":"compact"}`},
-			"appearance": choiceOf("set: the window's mode", api.AppearanceFollow, api.AppearanceLight, api.AppearanceDark, api.AppearanceDracula),
+			"appearance": choiceOf("set: the window's mode", api.AppearanceFollow, api.AppearanceLight, api.AppearanceDark, api.AppearanceDracula, api.AppearanceDeepOcean),
 			"part":       choiceOf("reset: only this part", customizationParts...),
 		},
 		action{"show", func(json.RawMessage) (string, error) {
@@ -134,8 +134,8 @@ func changesObject(raw json.RawMessage) (json.RawMessage, error) {
 
 func describeAppearance(t api.Theme) string {
 	switch {
-	case t.Appearance == api.AppearanceDracula:
-		return "dracula"
+	case t.Appearance == api.AppearanceDracula, t.Appearance == api.AppearanceDeepOcean:
+		return t.Appearance
 	case t.Appearance == api.AppearanceFollow && t.Available:
 		return fmt.Sprintf("follow, wearing the desktop's %s theme %s", t.Mode, t.Name)
 	case t.Appearance == api.AppearanceFollow:

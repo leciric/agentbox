@@ -1950,12 +1950,15 @@ impl AppView {
                     ("light", "sun"),
                     ("dark", "moon"),
                     ("dracula", "droplet"),
+                    ("deep-ocean", "waves"),
                 ]
                 .into_iter()
                 .map(|(v, icon)| {
+                    // deep-ocean's label is the camel-cased key, as in Electron.
+                    let key = if v == "deep-ocean" { "deepOcean" } else { v };
                     (
                         SharedString::from(v),
-                        t(&format!("settings.appearance.{v}")),
+                        t(&format!("settings.appearance.{key}")),
                         Some(icon),
                     )
                 })
@@ -1979,7 +1982,7 @@ impl AppView {
                         t("settings.appearance.noTheme")
                     } else {
                         let key = match th.appearance.as_str() {
-                            "dracula" => "settings.appearance.onDracula",
+                            "dracula" | "deep-ocean" => "settings.appearance.onCarried",
                             "follow" => "settings.appearance.onThemeFollowing",
                             _ => "settings.appearance.onThemeNot",
                         };

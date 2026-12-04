@@ -84,20 +84,25 @@ export function modeOf(theme: T.Theme | undefined): Mode {
 }
 
 // Look is the mode, or a theme AgentBox carries itself and colours more of the
-// window for than an accent: Dracula, whose other hues styles.css keys on
-// data-appearance="dracula". The parts built in JavaScript (code blocks, the
-// terminal) pick their colours by look, since Dracula is dark but not
-// AgentBox's dark.
-export type Look = Mode | 'dracula';
+// window for than an accent: Dracula and Deep Ocean (Material Theme's high
+// contrast one), whose other hues styles.css keys on data-appearance="dracula"
+// and "deep-ocean". The parts built in JavaScript (code blocks, the terminal)
+// pick their colours by look, since each is dark but not AgentBox's dark.
+type Carried = 'dracula' | 'deep-ocean';
+export type Look = Mode | Carried;
+
+const carried = (appearance: string | undefined): appearance is Carried => appearance === 'dracula' || appearance === 'deep-ocean';
 
 export function lookOf(theme: T.Theme | undefined): Look {
-  return theme?.appearance === 'dracula' ? 'dracula' : modeOf(theme);
+  const appearance = theme?.appearance;
+  return carried(appearance) ? appearance : modeOf(theme);
 }
 
 // worn says the palette the daemon reported is what the app should wear: the
-// host's, when the setting is "follow" and there is a theme to follow, or
-// Dracula's, which the daemon reports in its place when that is chosen.
-const worn = (theme: T.Theme | undefined): boolean => theme?.appearance === 'dracula' || (theme?.appearance === 'follow' && theme.available === true);
+// host's, when the setting is "follow" and there is a theme to follow, or a
+// carried theme's (Dracula, Deep Ocean), which the daemon reports in its place
+// when that is chosen.
+const worn = (theme: T.Theme | undefined): boolean => carried(theme?.appearance) || (theme?.appearance === 'follow' && theme.available === true);
 
 // palette is the properties a theme resolves to, or null when it resolves to
 // nothing usable — an accent that isn't a colour, or a theme that isn't being
@@ -158,16 +163,16 @@ const remembered = 'agentbox.appearance';
 // renders. Call it once, from the entry point, above createRoot.
 export function restoreMode(): void {
   try {
-    const last = localStorage.getItem(remembered);
-    if (last === 'light' || last === 'dracula') setLook(last);
+    const last = localStorage.getItem(remembered) ?? undefined;
+    if (last === 'light' || carried(last)) setLook(last);
   } catch {
     // A browser that refuses storage: the window opens dark, as it always did.
   }
 }
 
 // setLook is the one place the window turns over: the attribute styles.css
-// keys its light and Dracula blocks on, the colour the phone paints its chrome
-// in, and the listeners below for the parts built in JavaScript rather than in
+// keys its light, Dracula and Deep Ocean blocks on, the colour the phone paints
+// its chrome in, and the listeners below for the parts built in JavaScript rather than in
 // CSS.
 function setLook(next: Look): void {
   const root = document.documentElement;
@@ -187,7 +192,7 @@ function setLook(next: Look): void {
 // syntax highlighting is a set of inline colours, and both are built in
 // JavaScript from a palette rather than from a utility. They subscribe here
 // and rebuild themselves when the window turns over, which includes going from
-// dark to Dracula.
+// dark to Dracula or Deep Ocean.
 const listeners = new Set<() => void>();
 let mode: Mode = 'dark';
 let look: Look = 'dark';

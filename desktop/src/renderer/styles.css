@@ -131,11 +131,74 @@
   --ab-term-red: #ff5555;
 }
 
+/* Deep Ocean, after Material Theme's Ocean High Contrast (the VS Code
+   theme's "Material Theme Ocean High Contrast", which its JetBrains port calls
+   Deep Ocean), which AgentBox carries itself as it does Dracula. Its accent
+   (teal), ink and washes come through lib/theme.ts; this block is the rest:
+   the high-contrast variant's panels (#090b10) darker than its editor
+   (#0f111a), its text, and its hues standing in for the status colours and
+   the terminal's. */
+:root[data-appearance="deep-ocean"] {
+  --ab-chat: #0f111a;
+  --ab-composer: #1a1c25;
+  --ab-stage: #090b10;
+  --ab-attached-neutral: #090b10;
+  --ab-overlay: rgb(9 11 16 / 0.97);
+  --ab-modal: rgb(9 11 16 / 0.97);
+  /* The side columns are the ink itself, with no tint over it, and code sits
+     in the same black: the high-contrast variant's panels. */
+  --ab-rail: transparent;
+  --ab-well: #090b10;
+
+  --ab-title: #eeffff;
+  --ab-primary: #babed8;
+  --ab-secondary: #b0b4cc;
+  --ab-tertiary: #a0a5bc;
+  --ab-muted: #8f93a2;
+  /* Lifted from Material's comment grey (#464b5d, 2.2:1 on its editor) to the
+     4.5:1 every text role keeps: 5.8:1 and 5.3:1 on the chat, 5.2:1 and
+     4.8:1 on the composer. */
+  --ab-subtle: #878da9;
+  --ab-faint: #7f87a5;
+  --ab-ghost: #3b3f51;
+
+  --ab-inverted: #eeffff;
+  --ab-on-inverted: #0f111a;
+
+  --ab-emerald-200: #ddf4bd;
+  --ab-emerald-300: #c3e88d;
+  --ab-emerald-400: #c3e88d;
+  --ab-amber-200: #ffdfa3;
+  --ab-amber-300: #ffcb6b;
+  --ab-amber-400: #f78c6c;
+  --ab-rose-200: #ff9cac;
+  --ab-rose-300: #f07178;
+  --ab-rose-400: #ff5370;
+  --ab-sky-200: #b2ccd6;
+  --ab-sky-300: #89ddff;
+  --ab-sky-400: #82aaff;
+  --ab-violet-300: #ddb8f2;
+  --ab-violet-400: #c792ea;
+
+  --ab-term-background: #090b10;
+  --ab-term-foreground: #babed8;
+  --ab-term-black: #000000;
+  --ab-term-bright-black: #464b5d;
+  --ab-term-blue: #82aaff;
+  --ab-term-bright-blue: #a8c3ff;
+  --ab-term-magenta: #c792ea;
+  --ab-term-bright-magenta: #ddb8f2;
+  --ab-term-cyan: #89ddff;
+  --ab-term-green: #c3e88d;
+  --ab-term-yellow: #ffcb6b;
+  --ab-term-red: #f07178;
+}
+
 /* Dracula colours its menus too, a hue per place, so the sidebar, the tabs and
    Settings' sections can be told apart at a glance — the way the palette
    colours a keyword, a string and a function differently. Each item names
    itself (data-nav, data-tab, data-settings-nav, data-v2-foot-item) and only
-   this look gives the names a colour: the icon wears it, and the open item a
+   this look and Deep Ocean give the names a colour: the icon wears it, and the open item a
    wash of it. */
 :root[data-appearance="dracula"] {
   --ab-d-purple: #bd93f9;
@@ -146,37 +209,61 @@
   --ab-d-yellow: #f1fa8c;
   --ab-d-red: #ff5555;
 }
+/* Deep Ocean's menus, a hue per place as under Dracula, from Material's
+   syntax colours: the same places get the same roles (Dracula's purple is
+   Material's, its pink Material's pink-red #f07178, its cyan Material's
+   blue). */
+:root[data-appearance="deep-ocean"] {
+  --ab-d-purple: #c792ea;
+  --ab-d-pink: #f07178;
+  --ab-d-green: #c3e88d;
+  --ab-d-cyan: #82aaff;
+  --ab-d-orange: #f78c6c;
+  --ab-d-yellow: #ffcb6b;
+  --ab-d-red: #ff5370;
+}
 /* Purple first, as the fallback for anything named and not listed below (a
    project's own Settings section). */
-:root[data-appearance="dracula"] :is([data-nav="settings"], [data-v2-foot-item="settings"], [data-tab="pulls"], [data-tab="settings"], [data-tab="context"], [data-settings-nav]) {
+:root[data-appearance="dracula"] :is([data-nav="settings"], [data-v2-foot-item="settings"], [data-tab="pulls"], [data-tab="settings"], [data-tab="context"], [data-settings-nav]),
+:root[data-appearance="deep-ocean"] :is([data-nav="settings"], [data-v2-foot-item="settings"], [data-tab="pulls"], [data-tab="settings"], [data-tab="context"], [data-settings-nav]) {
   --ab-hue: var(--ab-d-purple);
 }
-:root[data-appearance="dracula"] :is([data-nav="home"], [data-v2-home], [data-tab="browser"], [data-tab="status"], [data-tab="memories"], [data-settings-nav="phone"], [data-settings-nav="agents"], [data-settings-nav="resources"]) {
+:root[data-appearance="dracula"] :is([data-nav="home"], [data-v2-home], [data-tab="browser"], [data-tab="status"], [data-tab="memories"], [data-settings-nav="phone"], [data-settings-nav="agents"], [data-settings-nav="resources"]),
+:root[data-appearance="deep-ocean"] :is([data-nav="home"], [data-v2-home], [data-tab="browser"], [data-tab="status"], [data-tab="memories"], [data-settings-nav="phone"], [data-settings-nav="agents"], [data-settings-nav="resources"]) {
   --ab-hue: var(--ab-d-cyan);
 }
-:root[data-appearance="dracula"] :is([data-nav="chat"], [data-nav="add"], [data-tab="chat"], [data-tab="android"], [data-tab="search"], [data-settings-nav="connectors"], [data-settings-nav="experimental"]) {
+:root[data-appearance="dracula"] :is([data-nav="chat"], [data-nav="add"], [data-tab="chat"], [data-tab="android"], [data-tab="search"], [data-settings-nav="connectors"], [data-settings-nav="experimental"]),
+:root[data-appearance="deep-ocean"] :is([data-nav="chat"], [data-nav="add"], [data-tab="chat"], [data-tab="android"], [data-tab="search"], [data-settings-nav="connectors"], [data-settings-nav="experimental"]) {
   --ab-hue: var(--ab-d-green);
 }
-:root[data-appearance="dracula"] :is([data-nav="media"], [data-v2-foot-item="media"], [data-tab="media"], [data-tab="memory"], [data-tab="events"], [data-settings-nav="models"], [data-settings-nav="memory"]) {
+:root[data-appearance="dracula"] :is([data-nav="media"], [data-v2-foot-item="media"], [data-tab="media"], [data-tab="memory"], [data-tab="events"], [data-settings-nav="models"], [data-settings-nav="memory"]),
+:root[data-appearance="deep-ocean"] :is([data-nav="media"], [data-v2-foot-item="media"], [data-tab="media"], [data-tab="memory"], [data-tab="events"], [data-settings-nav="models"], [data-settings-nav="memory"]) {
   --ab-hue: var(--ab-d-pink);
 }
-:root[data-appearance="dracula"] :is([data-nav="work"], [data-v2-foot-item="work"], [data-tab="past"], [data-tab="snapshots"], [data-tab="files"], [data-settings-nav="accounts"], [data-settings-nav="setup"]) {
+:root[data-appearance="dracula"] :is([data-nav="work"], [data-v2-foot-item="work"], [data-tab="past"], [data-tab="snapshots"], [data-tab="files"], [data-settings-nav="accounts"], [data-settings-nav="setup"]),
+:root[data-appearance="deep-ocean"] :is([data-nav="work"], [data-v2-foot-item="work"], [data-tab="past"], [data-tab="snapshots"], [data-tab="files"], [data-settings-nav="accounts"], [data-settings-nav="setup"]) {
   --ab-hue: var(--ab-d-orange);
 }
-:root[data-appearance="dracula"] :is([data-nav="jobs"], [data-v2-foot-item="jobs"], [data-tab="terminal"], [data-tab="reports"], [data-settings-nav="notifications"]) {
+:root[data-appearance="dracula"] :is([data-nav="jobs"], [data-v2-foot-item="jobs"], [data-tab="terminal"], [data-tab="reports"], [data-settings-nav="notifications"]),
+:root[data-appearance="deep-ocean"] :is([data-nav="jobs"], [data-v2-foot-item="jobs"], [data-tab="terminal"], [data-tab="reports"], [data-settings-nav="notifications"]) {
   --ab-hue: var(--ab-d-yellow);
 }
-:root[data-appearance="dracula"] :is([data-tab="issues"], [data-settings-nav="diagnostics"]) {
+:root[data-appearance="dracula"] :is([data-tab="issues"], [data-settings-nav="diagnostics"]),
+:root[data-appearance="deep-ocean"] :is([data-tab="issues"], [data-settings-nav="diagnostics"]) {
   --ab-hue: var(--ab-d-red);
 }
 :root[data-appearance="dracula"] :is([data-nav], [data-tab], [data-settings-nav], [data-v2-foot-item]) > svg,
-:root[data-appearance="dracula"] [data-v2-home] svg {
+:root[data-appearance="deep-ocean"] :is([data-nav], [data-tab], [data-settings-nav], [data-v2-foot-item]) > svg,
+:root[data-appearance="dracula"] [data-v2-home] svg,
+:root[data-appearance="deep-ocean"] [data-v2-home] svg {
   color: var(--ab-hue);
 }
-:root[data-appearance="dracula"] [data-heading] {
+:root[data-appearance="dracula"] [data-heading],
+:root[data-appearance="deep-ocean"] [data-heading] {
   color: var(--ab-d-pink);
 }
-:root[data-appearance="dracula"] :is([data-nav][data-active], [data-tab][data-state="active"], [data-settings-nav][aria-current="page"], [data-v2-foot-item][aria-current="page"]) {
+:root[data-appearance="dracula"] :is([data-nav][data-active], [data-tab][data-state="active"], [data-settings-nav][aria-current="page"], [data-v2-foot-item][aria-current="page"]),
+:root[data-appearance="deep-ocean"] :is([data-nav][data-active], [data-tab][data-state="active"], [data-settings-nav][aria-current="page"], [data-v2-foot-item][aria-current="page"]) {
   background-color: color-mix(in srgb, var(--ab-hue) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ab-hue) 30%, transparent);
 }

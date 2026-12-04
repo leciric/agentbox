@@ -17,7 +17,7 @@ func Guide() string {
 	fmt.Fprintf(&b, `Fields (a change is a JSON merge patch: name only what changes, null puts a field back to AgentBox's own, a list replaces the whole list):
 - theme.accent: the highlight colour (buttons, links, focus, the logo's gradient), #rrggbb, in every mode.
 - theme.radius: corners, %s, %s, %s or %s.
-- theme.dark and theme.light: colours worn when the window is dark (Dracula included) or light, each #rrggbb:
+- theme.dark and theme.light: colours worn when the window is dark (Dracula and Deep Ocean included) or light, each #rrggbb:
   background (the window and the conversation), sidebar (the side columns), composer (where messages are typed),
   popover (menus and dialogs), text, mutedText (secondary text), surface (hover and selection tints), line (borders),
   success, warning, danger, info (status colours). Text and mutedText must read at 4.5:1 on background, sidebar,
@@ -32,7 +32,7 @@ func Guide() string {
 - css: a stylesheet put after the app's (up to %d KiB, nothing loaded by url() or @import). Colours are custom
   properties on :root, like --ab-ink, --ab-chat, --ab-title, --ab-brand-500; the light window is
   :root[data-appearance="light"]. Prefer the fields above: css is for what they can't do.
-Changes show in the app at once. The window's mode (follow the desktop's theme, light, dark or dracula) is appearance, set beside changes.`,
+Changes show in the app at once. The window's mode (follow the desktop's theme, light, dark, dracula or deep-ocean) is appearance, set beside changes.`,
 		api.RadiusSharp, api.RadiusSubtle, api.RadiusDefault, api.RadiusRound,
 		api.FontSizeMin, api.FontSizeMax, api.FontSizeDefault,
 		api.DensityCompact, api.DensityComfortable, api.DensitySpacious,

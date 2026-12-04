@@ -8,7 +8,8 @@
 //
 // State comes from the URL, not clicks, so a scenario is a link both a
 // person and scripts/preview.mjs can go straight to:
-//   ?theme=light            the light appearance (default: dark); dracula, Dracula
+//   ?theme=light            the light appearance (default: dark); dracula, Dracula;
+//                           deep-ocean, Material Theme's Deep Ocean
 //   ?palette=tokyo          a Tokyo Night host theme followed (default: AgentBox's own)
 //   ?concept=timeline       a mock idea, on its own (dev/concepts): timeline is
 //                           agents' work as a timeline over their recording
@@ -450,7 +451,7 @@ installDevBridge();
 const params = new URLSearchParams(location.search);
 // Through lib/theme, as the app turns over, so what draws in JavaScript (a
 // chat's diagrams and framed pages, the terminal) is light too, not only CSS.
-localStorage.setItem('agentbox.appearance', params.get('theme') === 'light' || params.get('theme') === 'dracula' ? params.get('theme')! : 'dark');
+localStorage.setItem('agentbox.appearance', ['light', 'dracula', 'deep-ocean'].includes(params.get('theme') ?? '') ? params.get('theme')! : 'dark');
 restoreMode();
 applyLanguage(params.get('lang'));
 // ?firstrun=<step> is a new installation's first run at that step

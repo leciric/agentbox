@@ -3,7 +3,7 @@
 //
 // A Shiki theme is a set of inline colours, not classes, so it can't follow the
 // window through CSS the way everything else does: there is a theme per look
-// (lib/theme.ts Look: dark, light, or Dracula's own), and the look picks
+// (lib/theme.ts Look: dark, light, or Dracula's or Material Theme Ocean's own), and the look picks
 // between them at the moment a block is highlighted. They all load with the
 // highlighter — they are small next to a language grammar, and
 // loading another one only when the window turns over would leave every
@@ -11,7 +11,7 @@
 import type { HighlighterCore, ThemedToken } from 'shiki/core';
 import { currentLook } from './theme.ts';
 
-const themes = { dark: 'github-dark-default', light: 'github-light-default', dracula: 'dracula' } as const;
+const themes = { dark: 'github-dark-default', light: 'github-light-default', dracula: 'dracula', 'deep-ocean': 'material-theme-ocean' } as const;
 
 const languages: Record<string, () => Promise<unknown>> = {
   bash: () => import('@shikijs/langs/bash'),
@@ -84,7 +84,7 @@ let core: Promise<HighlighterCore> | undefined;
 function highlighter(): Promise<HighlighterCore> {
   core ??= Promise.all([import('shiki/core'), import('shiki/engine/javascript')]).then(([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
     createHighlighterCore({
-      themes: [import('@shikijs/themes/github-dark-default'), import('@shikijs/themes/github-light-default'), import('@shikijs/themes/dracula')],
+      themes: [import('@shikijs/themes/github-dark-default'), import('@shikijs/themes/github-light-default'), import('@shikijs/themes/dracula'), import('@shikijs/themes/material-theme-ocean')],
       langs: [],
       engine: createJavaScriptRegexEngine(),
     }),

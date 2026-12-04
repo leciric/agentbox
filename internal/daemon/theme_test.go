@@ -200,6 +200,29 @@ func TestDraculaIsWornLikeAFollowedTheme(t *testing.T) {
 	}
 }
 
+// Deep Ocean is carried the same way as Dracula: reported in place of the
+// host's theme, and worn on the agents' desktops too.
+func TestDeepOceanIsWornLikeAFollowedTheme(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	installTheme(t, d, t.TempDir(), "tokyo-night", tokyoNight)
+
+	ocean := patchTheme(t, d, `{"appearance":"deep-ocean"}`)
+	if ocean != api.DeepOceanTheme || !ocean.Applied() || ocean.Describe() != "Deep Ocean" {
+		t.Errorf("after choosing Deep Ocean: %+v", ocean)
+	}
+	if got := getTheme(t, d); got != api.DeepOceanTheme {
+		t.Errorf("the setting didn't stick: %+v", got)
+	}
+	want := agent.DesktopTheme{
+		Name: "Deep Ocean", Mode: "dark",
+		Background: "#0f111a", Surface: "#1f2233", Foreground: "#babed8", Muted: "#464b5d", Accent: "#80cbc4",
+	}
+	if got := d.srv.desktopTheme(); got != want {
+		t.Errorf("agents would be painted %+v, want Deep Ocean", got)
+	}
+}
+
 // An appearance nobody offers is refused, rather than stored and puzzled over
 // by every later reader.
 func TestAnUnknownAppearanceIsRefused(t *testing.T) {

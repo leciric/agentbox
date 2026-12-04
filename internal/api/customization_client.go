@@ -34,7 +34,7 @@ func (c *Client) Theme(ctx context.Context) (Theme, error) {
 }
 
 // SetAppearance sets the window's mode: AppearanceFollow, AppearanceLight,
-// AppearanceDark or AppearanceDracula.
+// AppearanceDark, AppearanceDracula or AppearanceDeepOcean.
 func (c *Client) SetAppearance(ctx context.Context, appearance string) (Theme, error) {
 	var out Theme
 	return out, c.do(ctx, http.MethodPatch, "/v1/theme", UpdateThemeRequest{Appearance: &appearance}, &out)
