@@ -256,6 +256,16 @@ function WorkingMemoryCard({ project }: { project: string }) {
 // --- Memories ---------------------------------------------------------------
 
 const allKinds = [A.MemoryKindInstruction, A.MemoryKindProject, A.MemoryKindDecision, A.MemoryKindDiscovery, A.MemoryKindIssue, A.MemoryKindEpisodic];
+// authorLabel is who wrote a memory (Memory.author), shown quietly under it:
+// search and briefs rank an agent's and a distillation's a little below a
+// person's, so it says why a row sits where it does.
+const authorLabel: Record<string, MessageKey> = {
+  [A.MemoryAuthorUser]: 'memory.author.user',
+  [A.MemoryAuthorLead]: 'memory.author.lead',
+  [A.MemoryAuthorAgent]: 'memory.author.agent',
+  [A.MemoryAuthorDistilled]: 'memory.author.distilled',
+};
+
 const kindLabel: Record<string, MessageKey> = {
   [A.MemoryKindInstruction]: 'memory.kind.instruction',
   [A.MemoryKindProject]: 'memory.kind.project',
@@ -481,6 +491,11 @@ export function MemoryRow({
       {memory.content && <Markdown text={memory.content} className="mt-1.5 text-ui leading-relaxed text-muted" />}
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-subtle">
         <span>{timeAgo(memory.createdAt)}</span>
+        {memory.author && authorLabel[memory.author] && (
+          <span data-memory-author={memory.author} title={t('memory.author.hint')}>
+            {t(authorLabel[memory.author])}
+          </span>
+        )}
         {memory.global && memory.origin && (
           <span>{memory.origin === A.HomeProject ? t('memory.global.fromHome') : t('memory.global.from', { project: memory.origin })}</span>
         )}

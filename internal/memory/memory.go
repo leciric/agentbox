@@ -178,6 +178,14 @@ type Memory struct {
 	// Origin is where an AgentBox-wide memory was written: the project whose
 	// chat or user wrote it, or the Home chat's key. Empty for a project's own.
 	Origin string `json:"origin,omitempty"`
+	// Author is who wrote it, one of Authors (author.go): what search and the
+	// context builder weigh it by, and what decides whether a later memory
+	// may replace it.
+	Author string `json:"author,omitempty"`
+	// HeldSupersede is set on what AddMemory answers, never stored: the
+	// memory this one said it replaces, which its author may not replace
+	// (author.go), so both stay live and an EventSupersedeHeld says so.
+	HeldSupersede string `json:"heldSupersede,omitempty"`
 	// Source is where it came from: "" for AgentBox's own, SourceRepository
 	// for one read from the project's checkout (repo.go), and SourcePath is
 	// that file, relative to the checkout.

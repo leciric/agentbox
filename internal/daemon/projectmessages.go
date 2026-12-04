@@ -383,7 +383,7 @@ func (s *Server) settleThread(ctx context.Context, t state.ProjectThread, from, 
 			continue // its own machine saves it
 		}
 		if _, err := s.memory().AddMemory(ctx, memory.Memory{
-			Project: side.project, Kind: memory.KindDecision, Importance: 4,
+			Project: side.project, Kind: memory.KindDecision, Importance: 4, Author: memory.AuthorLead,
 			Title:   fmt.Sprintf("Aligned with %s on %s", side.other, t.Topic),
 			Content: fmt.Sprintf("%s\n\n(Agreed by %s's and %s's leads, thread %s; settled by %s's lead.)", text, fromName, toName, t.ID, fromName),
 		}); err != nil {

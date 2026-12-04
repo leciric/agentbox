@@ -112,7 +112,24 @@ type Memory struct {
 	// repository, read from SourcePath in its checkout.
 	Source     string `json:"source,omitempty"`
 	SourcePath string `json:"sourcePath,omitempty"`
+	// Author is who wrote it: MemoryAuthorUser, MemoryAuthorLead,
+	// MemoryAuthorAgent or MemoryAuthorDistilled, most trusted first. Search
+	// and briefs rank an agent's and a distillation's a little below a
+	// person's, and neither may replace a person's.
+	Author string `json:"author,omitempty"`
+	// HeldSupersede is set only on the answer to a write: the memory this
+	// one said it replaces, which its author may not replace, so both stay
+	// live and the disagreement is recorded for a person to settle.
+	HeldSupersede string `json:"heldSupersede,omitempty"`
 }
+
+// Memory authors, most trusted first (Memory.Author).
+const (
+	MemoryAuthorUser      = "user"      // the user, from the app or the CLI
+	MemoryAuthorLead      = "lead"      // a project's chat, or the Home chat
+	MemoryAuthorAgent     = "agent"     // an agent, or a file shared through the repository
+	MemoryAuthorDistilled = "distilled" // a cheap model's reading of a conversation
+)
 
 // MemorySourceRepository is Memory.Source for a memory read from the
 // project's repository (.agentbox/memories).

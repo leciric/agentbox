@@ -885,7 +885,9 @@ if (pulls || appView === 'pulls') queryClient.setQueryData(['pulls', PROJECT], p
 if (past || appView === 'work') seedPastAgents(queryClient);
 if (home) {
   const at = new Date().toISOString();
-  const memory = (id: string, title: string, content: string, origin: string): T.Memory => ({ id, project: '', global: true, origin, kind: 'preference', title, content, importance: 4, createdAt: at, updatedAt: at });
+  // author is who wrote it (T.Memory.author): the user from the app, or a
+  // project's chat, which the row says quietly under its text.
+  const memory = (id: string, title: string, content: string, origin: string): T.Memory => ({ id, project: '', global: true, origin, author: origin ? 'lead' : 'user', kind: 'preference', title, content, importance: 4, createdAt: at, updatedAt: at });
   queryClient.setQueryData(['projectChat', '_home'], { project: '_home', ref: '_home/lead', started: true, chat: 'running' } satisfies T.ProjectChat);
   queryClient.setQueryData(['skills', ''], []);
   queryClient.setQueryData(['chat', '_home/lead'], { ...leadChat(), agent: '_home/lead' });

@@ -1634,9 +1634,14 @@ func describeRememberedPlain(m api.Memory, supersedes string) string {
 		who = "for every project's chat and agents, and in Settings → Memory"
 	}
 	var out string
-	if supersedes != "" {
+	switch {
+	case m.HeldSupersede != "":
+		out = fmt.Sprintf("Remembered as %s, beside %s rather than replacing it: %s was written by a person (the user or a lead), "+
+			"which a less trusted writer can't replace, so both stay and the disagreement is recorded for the user to settle. "+
+			"search_memory finds it, %s.", m.ID, m.HeldSupersede, m.HeldSupersede, who)
+	case supersedes != "":
 		out = fmt.Sprintf("Remembered as %s, replacing %s, which no longer comes back from a search. search_memory finds it, %s.", m.ID, supersedes, who)
-	} else {
+	default:
 		out = fmt.Sprintf("Remembered as %s. search_memory finds it, %s.", m.ID, who)
 	}
 	if len(m.Similar) > 0 {

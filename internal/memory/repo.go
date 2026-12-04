@@ -481,10 +481,12 @@ func (s *Store) ImportRepo(ctx context.Context, project, root string) (RepoImpor
 			return RepoImport{}, err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO memories (id, project, kind, title, content, importance, created_at, updated_at, supersedes_id, source, source_path)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO memories (id, project, kind, title, content, importance, created_at, updated_at, supersedes_id, source, source_path, author)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			m.ID, project, m.Kind, m.Title, m.Content, m.Importance, m.CreatedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
-			nullable(supersedes), SourceRepository, m.SourcePath); err != nil {
+			// Whoever pushed the file wrote it, and that is anyone with
+			// access to the repository: trusted as an agent is (author.go).
+			nullable(supersedes), SourceRepository, m.SourcePath, AuthorAgent); err != nil {
 			return RepoImport{}, err
 		}
 		out.Added = append(out.Added, m.ID)

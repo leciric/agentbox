@@ -316,7 +316,11 @@ func (s *Store) mergeDuplicates(ctx context.Context, project string, items, corp
 	if err != nil {
 		return nil, err
 	}
-	merges := sameTopic(items, corpus, anchors)
+	// Nothing a person wrote is folded into what an agent or a distillation
+	// wrote (author.go): that would be the less trusted one replacing it.
+	merges := slices.DeleteFunc(sameTopic(items, corpus, anchors), func(m Merge) bool {
+		return !mayReplace(m.Into.Author, m.Memory.Author)
+	})
 	if !apply {
 		return merges, nil
 	}
@@ -439,7 +443,7 @@ func (s *Store) OpenIssues(ctx context.Context, project string, since time.Time,
 	}
 	return s.queryMemories(ctx, `WHERE m.project = ? AND m.kind = ? AND `+live+`
 		AND max(m.created_at, m.mentioned_at) >= ?
-		ORDER BY `+standingSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`,
+		ORDER BY `+standingSQL+` DESC, `+authorTrustSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`,
 		project, KindIssue, millis(since), limitOf(limit))
 }
 

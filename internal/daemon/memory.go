@@ -60,6 +60,19 @@ func (w memoryScope) who() string {
 	return "user"
 }
 
+// author is the class of whoever is asking (memory.Authors), from the socket
+// alone: nothing a request says can make it more trusted than that. The Home
+// chat writes AgentBox-wide memory as a project's chat writes its own.
+func (w memoryScope) author() string {
+	switch {
+	case w.agent != "":
+		return memory.AuthorAgent
+	case w.lead, w.origin != "":
+		return memory.AuthorLead
+	}
+	return memory.AuthorUser
+}
+
 // isInstruction is whether id names one of the lead's standing instructions
 // (memory.KindInstruction), in project or AgentBox-wide. An empty id, or one
 // that names nothing, isn't: the write that follows says why.
@@ -261,6 +274,7 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			add := memory.Memory{
 				Project: who.project, Origin: who.origin, Kind: req.Kind, Title: req.Title, Content: req.Content,
 				Importance: req.Importance, SupersedesID: req.SupersedesID, SourceEventID: req.SourceEventID,
+				Author: who.author(),
 			}
 			switch req.Scope {
 			case "", api.MemoryScopeProject:
@@ -642,6 +656,7 @@ func apiMemory(m memory.Memory) api.Memory {
 		ReferencedAt: m.ReferencedAt, DecayedAt: m.DecayedAt, Confirmations: m.Confirmations,
 		Promotion: m.Promotion, PromotionAt: m.PromotionAt,
 		Source: m.Source, SourcePath: m.SourcePath,
+		Author: m.Author, HeldSupersede: m.HeldSupersede,
 	}
 }
 

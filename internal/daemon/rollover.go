@@ -215,6 +215,7 @@ func (s *Server) storeConsolidation(ctx context.Context, a state.Agent, c consol
 			Importance:    4,
 			SupersedesID:  previous,
 			SourceEventID: event.ID,
+			Author:        memory.AuthorDistilled,
 		}); err != nil {
 			return err
 		}
@@ -239,6 +240,7 @@ func (s *Server) storeConsolidation(ctx context.Context, a state.Agent, c consol
 				Title:         title,
 				Content:       content,
 				SourceEventID: event.ID,
+				Author:        memory.AuthorDistilled,
 			}); err != nil {
 				s.logf("compacting the %s chat: keeping %q: %v", a.Project, title, err)
 			}
