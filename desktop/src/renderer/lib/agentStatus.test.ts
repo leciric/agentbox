@@ -272,3 +272,20 @@ test('frozen: a machine paused for memory says its place in line, idle reclaim s
   assert.equal(frozenTip({ ...agent('running', 'ready'), memory: { machine: 'waiting', ahead: 1 } } as T.Agent), undefined);
   assert.equal(frozenTip(agent('running', 'ready')), undefined);
 });
+
+test('rank puts an agent with a pending question first, stably', () => {
+  const idle = agent('running', 'ready');
+  assert.equal(rank(idle), 1);
+  assert.equal(rank(idle, true), 0);
+  assert.equal(rank(agent('paused'), true), 2);
+  assert.equal(rank(agent('initializing'), true), 1);
+  const list = [
+    { ...agent('running', 'running'), ref: 'a' },
+    { ...agent('running', 'ready'), ref: 'b' },
+    { ...agent('running', 'waiting'), ref: 'c' },
+    { ...agent('running', 'ready'), ref: 'd' },
+  ] as T.Agent[];
+  const asks = (a: T.Agent) => a.ref === 'd';
+  const order = list.toSorted((x, y) => rank(x, asks(x)) - rank(y, asks(y))).map((a) => a.ref);
+  assert.deepEqual(order, ['c', 'd', 'a', 'b']);
+});

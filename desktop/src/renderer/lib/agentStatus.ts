@@ -231,8 +231,13 @@ export function usageTip(sample: T.AgentUsage, humanBytes: (n: number) => string
 // the ones you can safely ignore for now at the bottom. An agent still being
 // made isn't waiting on you, so it doesn't jump the queue the way incomplete
 // (an unfinished create with nothing left running) does.
-export function rank(agent: T.Agent): number {
+//
+// asking is a question or credential request waiting on the user (isAsking),
+// which lives in the project's questions, not on the agent: it needs you as
+// much as a chat waiting does, so the sidebar passes it in.
+export function rank(agent: T.Agent, asking = false): number {
   if (agent.state === 'initializing' || agent.state === 'queued') return 1;
+  if (asking && agent.state === 'running') return 0;
   if (agent.chat === 'waiting' || agent.state === 'incomplete' || agent.state === 'missing') return 0;
   if (agent.state === 'running' && agent.chat !== 'running' && agent.outcome === 'asking') return 0;
   if (agent.state === 'running' || agent.state === 'initializing' || agent.state === 'queued') return 1;
