@@ -11,6 +11,7 @@ import type { AgentSt } from '../lib/leadFirst';
 import { fitCount, meterPercent } from '../lib/meter';
 import { cn, humanBytes, humanRate, shortRate, stallPressure, timeAgo } from '../lib/utils';
 import { AllAgentsPanel } from './AllAgentsPanel';
+import { RecentWork } from './WorkView';
 import { JobStatusBadge } from './state';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -19,9 +20,11 @@ import { Menu, MenuContent, MenuTrigger } from './ui/menu';
 import { Skeleton } from './ui/skeleton';
 import { openSettingsSection } from './SettingsPage';
 
-// HomeView is Home's Status tab: no title of its own (Home's is above it), a
-// project filter (filter, drawn beside the summary) narrowing its lists to
-// project, and no Past agents, which the sidebar's foot opens.
+// HomeView is Home's Dashboard › Overview (once Home's Status tab, and
+// before that the Overview page): no title of its own (Home's is above it),
+// a project filter (filter, drawn beside the summary) narrowing its lists to
+// project, every project's agents, their recent work (RecentWork, which Show
+// all takes to the Work page), the latest jobs and the machine's load.
 export function HomeView({
   onSelect,
   onAddProject,
@@ -148,6 +151,10 @@ export function HomeView({
           {all.length > 0 && <span className="ml-1.5 rounded-full bg-surface-raised px-1.5 text-xs font-medium text-subtle">{all.length}</span>}
         </SectionTitle>
         <AllAgentsPanel project={project || undefined} onSelect={onSelect} onNewAgent={onNewAgent} />
+
+        {/* The latest work, live agents' and past ones' (WorkView). */}
+        <SectionTitle>{t('work.title')}</SectionTitle>
+        <RecentWork key={project ?? ''} project={project || undefined} onSelect={onSelect} />
 
         <SectionTitle>{t('shell.home.recentJobs')}</SectionTitle>
         <Panel className="divide-y divide-line-faint overflow-hidden" aria-busy={!jobs.data}>

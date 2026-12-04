@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Network } from 'lucide-react';
-import { lazy, Suspense, useState } from 'react';
+import { Activity, Network } from 'lucide-react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
 import { counts, visible } from '../../lib/graph';
@@ -17,19 +17,41 @@ const GraphCanvas = lazy(() => import('./GraphCanvas').then((m) => ({ default: m
 const windows = [1, 7, 30, 90];
 
 // DashboardPanel is Home's Dashboard tab: views across every project, each a
-// sub-tab. The Graph is the first.
-export function DashboardPanel({ onSelect }: { onSelect: (view: View) => void }) {
+// sub-tab. Overview (overview: every project's agents, their recent work and
+// the machine's load, which was Home's Status tab and before it the Overview
+// page) comes first, as the app opens on it; the Graph second.
+// The sub-tab last open is kept for the session, as Home's tabs unmount it.
+let lastTab = 'overview';
+
+export function DashboardPanel({ overview, onSelect }: { overview: ReactNode; onSelect: (view: View) => void }) {
   const t = useT();
+  const [tab, setTab] = useState(lastTab);
   return (
-    <Tabs defaultValue="graph" className="flex h-full min-h-0 flex-col">
+    <Tabs
+      value={tab}
+      onValueChange={(v) => {
+        lastTab = v;
+        setTab(v);
+      }}
+      className="flex h-full min-h-0 flex-col"
+    >
       <div className="flex shrink-0 px-4 pb-2 md:px-8">
         <TabsList>
+          {/* data-home-tab="status": what pointed at Home's Status tab finds
+              its content here. */}
+          <TabsTrigger value="overview" data-dashboard-tab="overview" data-home-tab="status">
+            <Activity />
+            {t('dashboard.tab.overview')}
+          </TabsTrigger>
           <TabsTrigger value="graph" data-dashboard-tab="graph">
             <Network />
             {t('dashboard.tab.graph')}
           </TabsTrigger>
         </TabsList>
       </div>
+      <TabsContent value="overview" className="overflow-hidden">
+        {overview}
+      </TabsContent>
       <TabsContent value="graph" className="flex flex-col overflow-hidden">
         <GraphPanel onSelect={onSelect} />
       </TabsContent>

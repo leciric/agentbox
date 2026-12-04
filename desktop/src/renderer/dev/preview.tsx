@@ -1355,7 +1355,7 @@ function Preview() {
   if (home) {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <HomeChatPanel home={{ status: <HomeStatusV2 onSelect={() => {}} onAddProject={() => {}} onNewAgent={() => {}} />, dashboard: <DashboardPanel onSelect={() => {}} />, onStatus: false, onTab: () => {} }} />
+        <HomeChatPanel home={{ dashboard: <DashboardPanel onSelect={() => {}} overview={<HomeStatusV2 onSelect={() => {}} onAddProject={() => {}} onNewAgent={() => {}} />} />, onDashboard: false, onTab: () => {} }} />
       </div>
     );
   }

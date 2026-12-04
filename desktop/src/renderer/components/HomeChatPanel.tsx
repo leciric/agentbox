@@ -1,4 +1,4 @@
-import { Activity, Brain, LayoutDashboard, MessagesSquare } from 'lucide-react';
+import { Brain, LayoutDashboard, MessagesSquare } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import * as T from '../../shared/api';
@@ -43,13 +43,13 @@ export function homeAgentFrom(info: T.ProjectChat, topic?: string): T.Agent {
 // project's own chat something, search any project's memory and add projects,
 // so it's there even before the first project is. It has sessions as a
 // project's chat does, with the same tabs above it (SessionChatPanel).
-// home makes it Home, the one place across every project: the
-// chat, and beside it a Status tab (status) with every project's agents and
-// the machine's load, which was its own Overview page. Status is a view of
-// its own, { kind: 'home' }, which the app opens on; the chat is homeChat.
-// dashboard is the Dashboard tab (components/dashboard): views across every
-// project, the Graph first.
-export type HomeTabs = { status: ReactNode; dashboard: ReactNode; onStatus: boolean; onTab: (status: boolean) => void };
+// home makes it Home, the one place across every project: the chat, and
+// beside it the Dashboard tab (dashboard, components/dashboard), whose
+// Overview has every project's agents, their recent work and the machine's
+// load (once its own Overview page, then Home's Status tab) and whose Graph
+// shows how they connect. The Dashboard is a view of its own,
+// { kind: 'home' }, which the app opens on; the chat is homeChat.
+export type HomeTabs = { dashboard: ReactNode; onDashboard: boolean; onTab: (dashboard: boolean) => void };
 
 export function HomeChatPanel({ home }: { home?: HomeTabs }) {
   const t = useT();
@@ -64,14 +64,14 @@ export function HomeChatPanel({ home }: { home?: HomeTabs }) {
   });
   const info = current && chat.data?.ref === current.ref ? chat.data : undefined;
   const openAt = useChatOpenAt(T.HomeProject);
-  // Chat, Memory or Dashboard, whichever was last open beside Status.
+  // Chat or Memory, whichever was last open beside the Dashboard.
   const [inner, setInner] = useState('chat');
   const tabs = home
     ? {
-        value: home.onStatus ? 'status' : inner,
+        value: home.onDashboard ? 'dashboard' : inner,
         onValueChange: (v: string) => {
-          if (v !== 'status') setInner(v);
-          home.onTab(v === 'status');
+          if (v !== 'dashboard') setInner(v);
+          home.onTab(v === 'dashboard');
         },
       }
     : { defaultValue: 'chat' };
@@ -89,21 +89,15 @@ export function HomeChatPanel({ home }: { home?: HomeTabs }) {
               {t('project.view.tab.chat')}
             </TabsTrigger>
             {home && (
-              <TabsTrigger value="status" data-home-tab="status">
-                <Activity />
-                {t('chat.home.tab.status')}
+              <TabsTrigger value="dashboard" data-home-tab="dashboard">
+                <LayoutDashboard />
+                {t('chat.home.tab.dashboard')}
               </TabsTrigger>
             )}
             <TabsTrigger value="memory" data-home-tab="memory">
               <Brain />
               {t('chat.home.tab.memory')}
             </TabsTrigger>
-            {home && (
-              <TabsTrigger value="dashboard" data-home-tab="dashboard">
-                <LayoutDashboard />
-                {t('chat.home.tab.dashboard')}
-              </TabsTrigger>
-            )}
           </TabsList>
           {info && (
             <div className="flex shrink-0 items-center gap-2">
@@ -121,8 +115,8 @@ export function HomeChatPanel({ home }: { home?: HomeTabs }) {
         </div>
       </TabsContent>
       {home && (
-        <TabsContent value="status" className="overflow-hidden">
-          {home.status}
+        <TabsContent value="dashboard" className="flex flex-col overflow-hidden">
+          {home.dashboard}
         </TabsContent>
       )}
       <TabsContent value="memory" className="overflow-y-auto">
@@ -131,11 +125,6 @@ export function HomeChatPanel({ home }: { home?: HomeTabs }) {
           <GlobalMemoryPanel />
         </div>
       </TabsContent>
-      {home && (
-        <TabsContent value="dashboard" className="flex flex-col overflow-hidden">
-          {home.dashboard}
-        </TabsContent>
-      )}
     </Tabs>
   );
 }
