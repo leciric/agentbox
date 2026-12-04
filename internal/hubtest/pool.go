@@ -399,6 +399,16 @@ func (h *Hub) runnerLeaving(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "unknown runner token")
 		return
 	}
+	if p.info.Status == hubapi.PoolClaimed && req.Reason == hubapi.PoolLeftDraining {
+		// Stopping before its tunnel was up: back in the queue, as the hub does.
+		delete(h.pool.byRunner, bearer(r))
+		p.runnerToken = ""
+		p.info.Status, p.info.Runner, p.info.ClaimedAt = hubapi.PoolQueued, "", time.Time{}
+		close(h.pool.queuedEvent)
+		h.pool.queuedEvent = make(chan struct{})
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if !hubapi.PoolEnded(p.info.Status) {
 		p.info.Left, p.info.LeftAt = req.Reason, time.Now()
 		p.info.LeftPushed = p.info.LeftPushed || req.Pushed

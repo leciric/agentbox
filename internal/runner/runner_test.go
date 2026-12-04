@@ -123,3 +123,68 @@ func TestRunnerWithNothingToClaimExitsUnready(t *testing.T) {
 		t.Errorf("default ClaimFor = %s: a runner started for a placement another took should exit promptly", d.ClaimFor)
 	}
 }
+
+// SIGTERM that lands right after a claim, before the tunnel is up (the claim
+// raced with it): the runner hands the placement back at once (leaving,
+// draining) instead of leaving it to the hub's claim lease, and doesn't dial.
+func TestRunnerSIGTERMAfterClaimHandsPlacementBack(t *testing.T) {
+	ctx, sigterm := context.WithCancel(context.Background())
+	defer sigterm()
+	var mu sync.Mutex
+	var claims int
+	var left []hubapi.PoolRunnerLeaving
+	var leftAuth string
+	mux := http.NewServeMux()
+	mux.HandleFunc(hubapi.PathPoolClaim, func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		claims++
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(hubapi.PoolClaim{
+			RunnerToken: hubapi.RunnerTokenPrefix + "t", Placement: hubapi.PoolPlacement{ID: "p1"},
+		})
+	})
+	mux.HandleFunc(hubapi.PathPoolRunnerLeaving, func(w http.ResponseWriter, r *http.Request) {
+		var req hubapi.PoolRunnerLeaving
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		left, leftAuth = append(left, req), r.Header.Get("Authorization")
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc(hubapi.PathPoolRunnerConnect, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("a stopping runner dialled its tunnel")
+		w.WriteHeader(http.StatusGone)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cfg := testConfig(t, srv.URL)
+	cfg.Prepare = func(context.Context) error { sigterm(); return nil } // SIGTERM lands here
+	if err := Run(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if claims != 1 {
+		t.Errorf("claims = %d, want 1", claims)
+	}
+	if len(left) != 1 || left[0].Reason != hubapi.PoolLeftDraining || left[0].Pushed || leftAuth != "Bearer "+hubapi.RunnerTokenPrefix+"t" {
+		t.Errorf("leaving = %+v with %q, want one draining call with the runner token", left, leftAuth)
+	}
+}
+
+// A runner whose SIGTERM came before it claimed claims nothing.
+func TestRunnerClaimsNothingAfterSIGTERM(t *testing.T) {
+	h := &fakeHub{empty: 0}
+	cfg := testConfig(t, "")
+	srv := h.serve(cfg.ReadyFile)
+	defer srv.Close()
+	cfg.Hub = srv.URL
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Run(ctx, cfg); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
+	}
+	if h.claims != 0 {
+		t.Errorf("claims = %d, want 0", h.claims)
+	}
+}
