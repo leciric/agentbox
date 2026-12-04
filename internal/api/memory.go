@@ -48,6 +48,12 @@ type MemoryLoss struct {
 	Held   bool     `json:"held"`
 }
 
+// SimilarMemory is a live memory that resembles one just saved.
+type SimilarMemory struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
 // Memory is something worth keeping, written on purpose rather than captured.
 type Memory struct {
 	ID      string `json:"id"`
@@ -74,6 +80,10 @@ type Memory struct {
 	// replace: the concrete tokens (paths, URLs, errors, identifiers) the old
 	// text had and this lacks. When Held, the old memory was left live.
 	Loss *MemoryLoss `json:"loss,omitempty"`
+	// Similar is set only on the reply to saving a memory: up to three live
+	// memories that read as the same topic, so the writer can supersede one
+	// instead of leaving a near-duplicate. Advisory: the memory was saved.
+	Similar []SimilarMemory `json:"similar,omitempty"`
 	// Superseded is true when a later memory replaced this one. A superseded
 	// memory is still readable by id, and never comes back from a search.
 	Superseded bool `json:"superseded,omitempty"`

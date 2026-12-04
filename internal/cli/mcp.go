@@ -1633,10 +1633,20 @@ func describeRememberedPlain(m api.Memory, supersedes string) string {
 	if m.Global {
 		who = "for every project's chat and agents, and in Settings → Memory"
 	}
+	var out string
 	if supersedes != "" {
-		return fmt.Sprintf("Remembered as %s, replacing %s, which no longer comes back from a search. search_memory finds it, %s.", m.ID, supersedes, who)
+		out = fmt.Sprintf("Remembered as %s, replacing %s, which no longer comes back from a search. search_memory finds it, %s.", m.ID, supersedes, who)
+	} else {
+		out = fmt.Sprintf("Remembered as %s. search_memory finds it, %s.", m.ID, who)
 	}
-	return fmt.Sprintf("Remembered as %s. search_memory finds it, %s.", m.ID, who)
+	if len(m.Similar) > 0 {
+		var parts []string
+		for _, s := range m.Similar {
+			parts = append(parts, fmt.Sprintf("%s (%s)", s.ID, s.Title))
+		}
+		out += " Similar memories already exist: " + strings.Join(parts, "; ") + " — pass supersedes if this replaces one."
+	}
+	return out
 }
 
 // confirmed says how many times a memory was written down again, when it was.

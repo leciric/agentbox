@@ -4048,6 +4048,7 @@ export interface Memory {
   supersedesId?: string;
   sourceEventId?: string;
   loss?: MemoryLoss;
+  similar?: SimilarMemory[];
   superseded?: boolean;
   resolvedAt?: string;
   resolvedBy?: string;
@@ -4110,6 +4111,11 @@ export interface WorkingMemory {
   notes?: string;
   sessions?: Record<string, string>;
   updatedAt?: string;
+}
+
+export interface SimilarMemory {
+  id: string;
+  title: string;
 }
 
 export interface WorkingMemoryPatch {

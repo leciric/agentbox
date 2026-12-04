@@ -6711,6 +6711,8 @@ pub struct Memory {
     pub source_event_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loss: Option<MemoryLoss>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub similar: Vec<SimilarMemory>,
     #[serde(skip_serializing_if = "is_empty")]
     pub superseded: bool,
     #[serde(rename = "resolvedAt", skip_serializing_if = "is_empty")]
@@ -6824,6 +6826,13 @@ pub struct WorkingMemory {
     pub sessions: BTreeMap<String, String>,
     #[serde(rename = "updatedAt", skip_serializing_if = "is_empty")]
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimilarMemory {
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
