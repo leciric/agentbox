@@ -52,12 +52,16 @@ export function hubHost(hub: string): string {
 // reason where the project can't use it. A placement saved for a pool since
 // disconnected, or that stopped serving the project, is kept, so the picker
 // still says where the project's agents go.
-export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[]): Place[] {
+//
+// The project's own setting passes everyPool: choosing a pool there is what
+// lets the project onto it (the daemon grants it in the same save), so every
+// connected pool is offered, and only a missing GitHub origin greys one out.
+export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false): Place[] {
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
   const saved = poolOf(project?.placement);
   for (const pool of pools) {
-    if (project && !(pool.projects ?? []).includes(project.name)) {
+    if (project && !everyPool && !(pool.projects ?? []).includes(project.name)) {
       if (pool.name === saved) {
         out.push({ kind: 'pool', value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: t('placement.poolDetail', { hub: hubHost(pool.hub) }), unavailable: t('placement.notServed') });
       }
@@ -127,6 +131,17 @@ export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRun
 export function poolsOnHub(hub: string, pools: T.Pool[] | undefined): string[] {
   const host = hubHost(hub);
   return (pools ?? []).filter((p) => hubHost(p.hub) === host).map((p) => p.name);
+}
+
+// poolUsers is who uses a pool, as its card in Settings lists them: the
+// projects with access to it (T.Pool.projects, which choosing it as a
+// placement grants), and any whose placement names it without, sorted by
+// name. inUse says the project's new agents go there; one with access only
+// was given it before, or has since moved its default elsewhere.
+export function poolUsers(pool: T.Pool, projects: Pick<T.Project, 'name' | 'placement'>[]): { name: string; inUse: boolean }[] {
+  const names = new Set(pool.projects ?? []);
+  for (const p of projects) if (poolOf(p.placement) === pool.name) names.add(p.name);
+  return [...names].sort((a, b) => a.localeCompare(b)).map((name) => ({ name, inUse: poolOf(projects.find((p) => p.name === name)?.placement) === pool.name }));
 }
 
 // projectUsesPools says whether a project's agent lists mark each agent as

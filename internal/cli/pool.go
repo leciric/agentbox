@@ -21,10 +21,11 @@ func newPoolCmd(a *app) *cobra.Command {
 		Use:   "pool",
 		Short: "Pools of machines on a hub that agents can run on",
 		Long: `A pool is a Kubernetes cluster behind a hub, whose admin gives out a pool
-token (abx_k_…). Connect it, choose the projects it serves with agentbox
-pool projects <name> add <project>, then place a project's agents on it with
-agentbox project placement <project> pool:<name>, or one agent with
-agentbox create --placement pool:<name>.`,
+token (abx_k_…). Connect it, then choose it as a project's placement with
+agentbox project placement <project> pool:<name> (or in the project's
+settings): that is what lets the project's agents onto it. A project that
+chose a pool can also put one agent there with agentbox create --placement
+pool:<name>.`,
 	}
 	var token string
 	var tokenStdin bool
@@ -51,7 +52,7 @@ agentbox create --placement pool:<name>.`,
 			if err != nil {
 				return err
 			}
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. It serves no project yet: agentbox pool projects %s add <project>, then place agents on it with --placement %s%s.\n", p.Name, p.Hub, p.Name, pool.PoolPrefix, p.Name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected pool %s on %s. Place a project's agents on it with agentbox project placement <project> %s%s.\n", p.Name, p.Hub, pool.PoolPrefix, p.Name)
 			return nil
 		},
 	}
@@ -113,11 +114,15 @@ agentbox create --placement pool:<name>.`,
 	}
 	projects := &cobra.Command{
 		Use:   "projects <pool> [add|remove <project>]",
-		Short: "List, add or remove the projects a pool serves",
-		Long: `A pool serves only the projects chosen for it: placing any other project's
-agents on it is refused. With no action, lists the projects it serves.
-Removing a project leaves its agents already on the pool running; nothing new
-is placed there.`,
+		Short: "List the projects a pool serves",
+		Long: `A pool serves the projects that chose it as their placement: set that with
+agentbox project placement <project> pool:<name>, or in the project's settings,
+which is the way to give a project a pool. Placing any other project's agents
+on it is refused. With no action, lists the projects it serves.
+
+add and remove still work, for scripts written before: add gives a project
+access without making the pool its placement, and remove takes access away,
+leaving its agents already on the pool running; nothing new is placed there.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 || (len(args) == 3 && (args[1] == "add" || args[1] == "remove")) {
 				return nil
@@ -156,7 +161,7 @@ is placed there.`,
 				}
 			}
 			if len(p.Projects) == 0 {
-				_, _ = fmt.Fprintf(out, "Pool %s serves no project: agentbox pool projects %s add <project>\n", p.Name, p.Name)
+				_, _ = fmt.Fprintf(out, "Pool %s serves no project: agentbox project placement <project> %s%s\n", p.Name, pool.PoolPrefix, p.Name)
 				return nil
 			}
 			_, _ = fmt.Fprintf(out, "Pool %s serves %s.\n", p.Name, strings.Join(p.Projects, ", "))

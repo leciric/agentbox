@@ -45,6 +45,7 @@ import { edge, useSectionDrag, useSections } from '../../lib/useSections';
 import { useSidebarLayout } from '../../lib/useSidebarLayout';
 import { useUiOffice } from '../../lib/uiOffice';
 import { arrangeItems, sidebarFoot, sidebarTop, useCustomizationQuery } from '../../lib/customization';
+import { prefetchWork } from '../../lib/workList';
 import { useGrace } from '../../lib/grace';
 import { askOf, attentionOf, byAttention, markProjectSeen, unseenFinished, useKeepOnScreen, useProjectSeen, useWindowFocused, type Attention } from '../../lib/attention';
 import { useReviewHead } from '../../lib/inboxPages';
@@ -98,6 +99,7 @@ const countKeys: { st: AgentSt; key: MessageKey }[] = [
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
   const office = useUiOffice();
+  const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const activity = useQuery({ queryKey: ['projectActivity'], queryFn: api.projectActivity, refetchInterval: 60_000 });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: 15_000 });
@@ -618,6 +620,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           }}
           // The Media view's first page, read as the pointer comes, so it opens on it.
           {...(kind === 'media' ? prefetchMedia : {})}
+          // Work's first page is read as the pointer comes to its button, so
+          // the click finds it loaded (lib/workList.ts).
+          onPointerEnter={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
+          onFocus={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
           className={cn(
             'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
             active && 'bg-surface-raised text-title',

@@ -188,7 +188,9 @@ pub(super) fn top(pod: &PodResources, with_limits: bool) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not `super::*`: that brings in gpui's `test` macro, which then expands
+    // `#[test]` into itself until the recursion limit.
+    use super::cores;
 
     #[test]
     fn cores_read_like_a_request() {

@@ -3337,5 +3337,33 @@
     "query": "app=project&pool=1&theme=dark",
     "width": 1440,
     "height": 900
+  },
+  {
+    "id": "share-many-dark",
+    "description": "Settings → Share with four paired AgentBoxes, 36 projects and two sharing theirs — dark",
+    "query": "settings=phone&share=many&theme=dark",
+    "width": 1280,
+    "height": 2000
+  },
+  {
+    "id": "share-many-light",
+    "description": "Settings → Share with four paired AgentBoxes, 36 projects and two sharing theirs — light",
+    "query": "settings=phone&share=many&theme=light",
+    "width": 1280,
+    "height": 2000
+  },
+  {
+    "id": "share-none-dark",
+    "description": "Settings → Share with nothing paired either way: the empty states — dark",
+    "query": "settings=phone&share=none&theme=dark",
+    "width": 1280,
+    "height": 1600
+  },
+  {
+    "id": "share-many-480-dark",
+    "description": "Settings → Share with four paired AgentBoxes at 480 wide — dark",
+    "query": "settings=phone&share=many&theme=dark",
+    "width": 480,
+    "height": 2000
   }
 ]

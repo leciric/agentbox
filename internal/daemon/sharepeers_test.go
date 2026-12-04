@@ -899,3 +899,40 @@ func TestLANOffEndsSharedEvents(t *testing.T) {
 		}
 	}
 }
+
+// A peer is online while it holds its event stream here, and only then.
+func TestSharePeerOnlineWhileItsStreamIsOpen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	peer, _, err := d.srv.store.AddSharePeer(ctx, "Bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	online := func() bool {
+		st, err := d.client.Share(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Peers[0].Online
+	}
+	if online() {
+		t.Error("online before it connected")
+	}
+	cancel := context.CancelFunc(func() {})
+	_, untrackProject := d.srv.peering.track(peer.ID, shareOpen{project: "p"}, &cancel)
+	defer untrackProject()
+	if online() {
+		t.Error("online with only a project request open")
+	}
+	events := context.CancelFunc(func() {})
+	_, untrack := d.srv.peering.track(peer.ID, shareOpen{events: true}, &events)
+	if !online() {
+		t.Error("not online with its event stream open")
+	}
+	untrack()
+	untrack()
+	if online() {
+		t.Error("online after its stream closed")
+	}
+}

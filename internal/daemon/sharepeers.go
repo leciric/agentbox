@@ -130,6 +130,21 @@ func (sh *peeringState) track(peer string, o shareOpen, cancel *context.CancelFu
 	}
 }
 
+// online says whether a peer holds its event stream open now.
+func (sh *peeringState) online(peer string) bool {
+	if sh == nil {
+		return false
+	}
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	for _, o := range sh.open[peer] {
+		if o.events {
+			return true
+		}
+	}
+	return false
+}
+
 // end cancels those of a peer's open requests that ends picks.
 func (sh *peeringState) end(peer string, ends func(shareOpen) bool) {
 	sh.mu.Lock()
@@ -213,7 +228,7 @@ func (s *Server) sharePeerInfo(ctx context.Context, p state.SharePeer) api.Share
 		s.logf("share: what %s spent: %v", p.Name, err)
 	}
 	return api.SharePeer{
-		ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr,
+		ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr, Online: s.peering.online(p.ID),
 		AllProjects: p.AllProjects, Projects: p.Projects, Slots: p.Slots, Running: s.shareRunningCount(ctx, refs),
 		Access: p.Access, OwnMachine: p.OwnMachine, Machine: s.shareMachine(p.ID) != nil, Sync: p.Sync,
 		Usage: api.SharePeerUsage{Tokens: usage.Tokens, CostUSD: usage.CostUSD, AgentMinutes: usage.RunSeconds / 60},
@@ -529,7 +544,13 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 	}
 	if route.global == "events" {
+		// Settings → Share shows it connected while its stream is open.
+		// Settings → Share shows it connected while its stream is open
+		// (untrack again is harmless).
+		s.publishShare(ctx)
 		s.shareEvents(w, r.WithContext(ctx), p)
+		untrack()
+		s.publishShare(ctx)
 		return
 	}
 	s.lan.mu.Lock()

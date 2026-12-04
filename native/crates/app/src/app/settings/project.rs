@@ -334,15 +334,8 @@ impl AppView {
                 "defaults.project.toolKeywords",
                 n,
             )
+            .essential()
             .modified(!p.agent_tool.is_empty()),
-            pentry(
-                "p-placement",
-                "placement.label",
-                t("placement.description"),
-                "settings.entry.pools.keywords",
-                n,
-            )
-            .modified(!p.placement.is_empty()),
         ];
         if rows.model {
             agents.push(
@@ -409,6 +402,128 @@ impl AppView {
             )
             .modified(p.branch_prefix != "agentbox/"),
         );
+        // Only the tools this project uses get an essential account row: its
+        // own and its agents'. The rest follow, searchable but not essential.
+        let own = if p.agent_tool.is_empty() {
+            "claude"
+        } else {
+            p.agent_tool.as_str()
+        };
+        let used = |tool: &str| {
+            tool == own
+                || self.side.agents.iter().any(|a| {
+                    // An agent with no AI tool is shell-only: it uses no account.
+                    a.project == p.name && a.ai == tool
+                })
+        };
+        let mut accounts: Vec<Entry> = Vec::new();
+        let mut other: Vec<Entry> = Vec::new();
+        for (tool, rows) in [
+            (
+                "claude",
+                vec![
+                    pentry(
+                        "p-claude-account",
+                        "defaults.project.claudeAccountLabel",
+                        t("project.accounts.claudeDescription"),
+                        "defaults.project.claudeAccountKeywords",
+                        n,
+                    )
+                    .modified(!p.claude_account.is_empty()),
+                    pentry(
+                        "p-claude-accounts",
+                        "defaults.project.allowedLabel",
+                        String::new(),
+                        "defaults.project.allowedKeywords",
+                        n,
+                    )
+                    .modified(!p.claude_accounts.is_empty()),
+                ],
+            ),
+            (
+                "codex",
+                vec![
+                    pentry(
+                        "p-codex-account",
+                        "project.accounts.codexLabel",
+                        t("project.accounts.codexDescription"),
+                        "project.accounts.codexKeywords",
+                        n,
+                    )
+                    .modified(!p.codex_account.is_empty()),
+                ],
+            ),
+            (
+                "opencode",
+                vec![
+                    pentry(
+                        "p-opencode-accounts",
+                        "project.accounts.openCodeLabel",
+                        t("project.accounts.openCodeDescription"),
+                        "project.accounts.openCodeKeywords",
+                        n,
+                    )
+                    .modified(!p.open_code_accounts.is_empty()),
+                ],
+            ),
+            (
+                "cursor",
+                vec![
+                    pentry(
+                        "p-cursor-account",
+                        "project.accounts.cursorLabel",
+                        t("project.accounts.cursorDescription"),
+                        "project.accounts.cursorKeywords",
+                        n,
+                    )
+                    .modified(!p.cursor_account.is_empty()),
+                ],
+            ),
+            (
+                "gemini",
+                vec![
+                    pentry(
+                        "p-gemini-account",
+                        "project.accounts.geminiLabel",
+                        t("project.accounts.geminiDescription"),
+                        "project.accounts.geminiKeywords",
+                        n,
+                    )
+                    .modified(!p.gemini_account.is_empty()),
+                ],
+            ),
+            (
+                "copilot",
+                vec![
+                    pentry(
+                        "p-copilot-account",
+                        "project.accounts.copilotLabel",
+                        t("project.accounts.copilotDescription"),
+                        "project.accounts.copilotKeywords",
+                        n,
+                    )
+                    .modified(!p.copilot_account.is_empty()),
+                ],
+            ),
+        ] {
+            if used(tool) {
+                let mut rows = rows;
+                if tool == own {
+                    rows[0].essential = true;
+                }
+                accounts.extend(rows);
+            } else {
+                other.extend(rows);
+            }
+        }
+        accounts.extend(other);
+        accounts.push(pentry(
+            "p-credentials",
+            "project.accounts.runningOnLabel",
+            t("project.accounts.runningOnDescription"),
+            "project.accounts.runningOnKeywords",
+            n,
+        ));
         let secrets = match self.settings_page.project.secrets.get(n) {
             Some(Ok(l)) => l.len(),
             _ => 0,
@@ -426,7 +541,7 @@ impl AppView {
             pgroup(
                 "p-name",
                 t("defaults.project.groupProject"),
-                String::new(),
+                t("defaults.project.groupProjectDescription"),
                 vec![
                     pentry(
                         "p-name",
@@ -448,74 +563,33 @@ impl AppView {
                 agents,
             ),
             pgroup(
-                "p-accounts",
-                t("defaults.project.groupAccounts"),
-                t("defaults.project.groupAccountsDescription"),
+                "p-placement",
+                t("defaults.project.groupPlacement"),
+                t("defaults.project.groupPlacementDescription"),
                 vec![
                     pentry(
-                        "p-claude-account",
-                        "defaults.project.claudeAccountLabel",
-                        t("project.accounts.claudeDescription"),
-                        "defaults.project.claudeAccountKeywords",
+                        "p-placement",
+                        "placement.label",
+                        t("placement.description"),
+                        "settings.entry.pools.keywords",
                         n,
                     )
-                    .essential()
-                    .modified(!p.claude_account.is_empty()),
+                    .modified(!p.placement.is_empty()),
                     pentry(
-                        "p-claude-accounts",
-                        "defaults.project.allowedLabel",
-                        String::new(),
-                        "defaults.project.allowedKeywords",
+                        "p-nesting",
+                        "defaults.project.nestingLabel",
+                        t("defaults.project.nestingDescription"),
+                        "defaults.project.nestingKeywords",
                         n,
                     )
-                    .modified(!p.claude_accounts.is_empty()),
-                    pentry(
-                        "p-codex-account",
-                        "project.accounts.codexLabel",
-                        t("project.accounts.codexDescription"),
-                        "project.accounts.codexKeywords",
-                        n,
-                    )
-                    .modified(!p.codex_account.is_empty()),
-                    pentry(
-                        "p-opencode-accounts",
-                        "project.accounts.openCodeLabel",
-                        t("project.accounts.openCodeDescription"),
-                        "project.accounts.openCodeKeywords",
-                        n,
-                    )
-                    .modified(!p.open_code_accounts.is_empty()),
-                    pentry(
-                        "p-cursor-account",
-                        "project.accounts.cursorLabel",
-                        t("project.accounts.cursorDescription"),
-                        "project.accounts.cursorKeywords",
-                        n,
-                    )
-                    .modified(!p.cursor_account.is_empty()),
-                    pentry(
-                        "p-gemini-account",
-                        "project.accounts.geminiLabel",
-                        t("project.accounts.geminiDescription"),
-                        "project.accounts.geminiKeywords",
-                        n,
-                    )
-                    .modified(!p.gemini_account.is_empty()),
-                    pentry(
-                        "p-copilot-account",
-                        "project.accounts.copilotLabel",
-                        t("project.accounts.copilotDescription"),
-                        "project.accounts.copilotKeywords",
-                        n,
-                    )
-                    .modified(!p.copilot_account.is_empty()),
-                    pentry(
-                        "p-credentials",
-                        "project.accounts.runningOnLabel",
-                        t("project.accounts.runningOnDescription"),
-                        "project.accounts.runningOnKeywords",
-                        n,
-                    ),
+                    .modified(p.nesting),
+                ],
+            ),
+            pgroup(
+                "p-github",
+                t("defaults.project.groupGitHub"),
+                t("defaults.project.groupGitHubDescription"),
+                vec![
                     pentry(
                         "p-github-account",
                         "defaults.project.githubAccountLabel",
@@ -525,40 +599,18 @@ impl AppView {
                     )
                     .essential()
                     .modified(!p.github_account.is_empty()),
-                ],
-            ),
-            pgroup(
-                "p-repository",
-                t("defaults.project.groupRepo"),
-                t("defaults.project.groupRepoDescription"),
-                vec![
                     pentry(
                         "p-sync-base",
                         "defaults.project.syncLabel",
-                        t("defaults.project.syncOnDescription"),
+                        t("defaults.project.syncDescription"),
                         "defaults.project.syncKeywords",
                         n,
                     )
                     .modified(!p.sync_base),
-                ],
-            ),
-            pgroup(
-                "p-pulls",
-                t("defaults.project.groupPulls"),
-                t("defaults.project.groupPullsDescription"),
-                vec![
-                    pentry(
-                        "p-pulls-tab",
-                        "defaults.project.pullsTabLabel",
-                        t("defaults.project.pullsTabOnDescription"),
-                        "defaults.project.pullsTabKeywords",
-                        n,
-                    )
-                    .modified(!p.pull_requests),
                     pentry(
                         "p-agent-prs",
                         "defaults.project.agentPRsLabel",
-                        t("defaults.project.agentPRsOnDescription"),
+                        t("defaults.project.agentPRsDescription"),
                         "defaults.project.agentPRsKeywords",
                         n,
                     )
@@ -566,7 +618,7 @@ impl AppView {
                     pentry(
                         "p-pick-up",
                         "defaults.project.pickUpLabel",
-                        t("defaults.project.pickUpOnDescription"),
+                        t("defaults.project.pickUpDescription"),
                         "defaults.project.pickUpKeywords",
                         n,
                     )
@@ -579,7 +631,21 @@ impl AppView {
                         n,
                     )
                     .modified(!p.pr_watch.is_empty()),
+                    pentry(
+                        "p-pulls-tab",
+                        "defaults.project.pullsTabLabel",
+                        t("defaults.project.pullsTabDescription"),
+                        "defaults.project.pullsTabKeywords",
+                        n,
+                    )
+                    .modified(!p.pull_requests),
                 ],
+            ),
+            pgroup(
+                "p-accounts",
+                t("defaults.project.groupAccounts"),
+                t("defaults.project.groupAccountsDescription"),
+                accounts,
             ),
             pgroup(
                 "p-chat",
@@ -592,7 +658,7 @@ impl AppView {
                     pentry(
                         "p-autonomy",
                         "defaults.project.autonomyLabel",
-                        t("defaults.project.autonomyOnDescription"),
+                        t("defaults.project.autonomyDescription"),
                         "defaults.project.autonomyKeywords",
                         n,
                     )
@@ -618,31 +684,16 @@ impl AppView {
             pgroup(
                 "p-tests",
                 t("defaults.project.groupTests"),
-                String::new(),
+                t("defaults.project.groupTestsDescription"),
                 vec![
                     pentry(
                         "p-full-suite",
                         "defaults.project.fullSuiteLabel",
-                        t("defaults.project.fullSuiteOnDescription"),
+                        t("defaults.project.fullSuiteDescription"),
                         "defaults.project.fullSuiteKeywords",
                         n,
                     )
                     .modified(p.full_test_suite),
-                ],
-            ),
-            pgroup(
-                "p-testing",
-                t("defaults.project.groupTesting"),
-                String::new(),
-                vec![
-                    pentry(
-                        "p-nesting",
-                        "defaults.project.nestingLabel",
-                        t("defaults.project.nestingDescription"),
-                        "defaults.project.nestingKeywords",
-                        n,
-                    )
-                    .modified(p.nesting),
                 ],
             ),
             Group {
@@ -1187,7 +1238,7 @@ impl AppView {
                 let pools = self.pools();
                 row.control = Some(select(
                     &format!("p-placement-{n}"),
-                    super::pools::placement_choices(Some(&p), pools),
+                    super::pools::placement_choices(Some(&p), pools, true),
                     super::pools::placement_value(&p.placement),
                     busy,
                     self.psave(
@@ -1210,14 +1261,15 @@ impl AppView {
                         cx,
                     ),
                 ));
-                if !pools.is_empty() && p.github_repo.is_empty() {
-                    row.body
-                        .push(note_in(t("placement.needsGitHub"), theme::amber(300)));
-                } else if !pools.is_empty()
-                    && !pools.iter().any(|x| super::pools::serves(x, &p.name))
-                {
-                    row.body
-                        .push(note_in(t("placement.noPoolServes"), theme::amber(300)));
+                // Choosing a pool here is what lets the project onto it: one
+                // sentence says what that means.
+                if !pools.is_empty() {
+                    let tone = if p.github_repo.is_empty() {
+                        theme::amber(300)
+                    } else {
+                        theme::subtle()
+                    };
+                    row.body.push(note_in(t("placement.poolMeans"), tone));
                 }
                 if pools.is_empty() && self.settings_page.pools.list.is_some() {
                     row.body.push(
@@ -1996,11 +2048,7 @@ impl AppView {
                 let mut row = self.pswitch(
                     e,
                     p.sync_base,
-                    Some(if p.sync_base {
-                        t("defaults.project.syncOnDetails")
-                    } else {
-                        t("defaults.project.syncOffDetails")
-                    }),
+                    Some(t("defaults.project.syncDetails")),
                     |v| UpdateProjectRequest {
                         sync_base: Some(v),
                         ..Default::default()
@@ -2015,11 +2063,7 @@ impl AppView {
                     },
                     cx,
                 );
-                row.description = if p.sync_base {
-                    t("defaults.project.syncOnDescription")
-                } else {
-                    t("defaults.project.syncOffDescription")
-                };
+                row.description = t("defaults.project.syncDescription");
                 row
             }
             "p-pulls-tab" => {
@@ -2041,22 +2085,14 @@ impl AppView {
                     },
                     cx,
                 );
-                row.description = if p.pull_requests {
-                    t("defaults.project.pullsTabOnDescription")
-                } else {
-                    t("defaults.project.pullsTabOffDescription")
-                };
+                row.description = t("defaults.project.pullsTabDescription");
                 row
             }
             "p-agent-prs" => {
                 let mut row = self.pswitch(
                     e,
                     p.agent_p_rs,
-                    Some(if p.agent_p_rs {
-                        t("defaults.project.agentPRsOnDetails")
-                    } else {
-                        t("defaults.project.agentPRsOffDetails")
-                    }),
+                    Some(t("defaults.project.agentPRsDetails")),
                     |v| UpdateProjectRequest {
                         agent_p_rs: Some(v),
                         ..Default::default()
@@ -2075,10 +2111,8 @@ impl AppView {
                 // ignores this until there is one: the row says so.
                 row.description = if p.no_remote {
                     t("defaults.project.agentPRsNoRemote")
-                } else if p.agent_p_rs {
-                    t("defaults.project.agentPRsOnDescription")
                 } else {
-                    t("defaults.project.agentPRsOffDescription")
+                    t("defaults.project.agentPRsDescription")
                 };
                 row
             }
@@ -2101,11 +2135,7 @@ impl AppView {
                     },
                     cx,
                 );
-                row.description = if p.pick_up_issues {
-                    t("defaults.project.pickUpOnDescription")
-                } else {
-                    t("defaults.project.pickUpOffDescription")
-                };
+                row.description = t("defaults.project.pickUpDescription");
                 row
             }
             "p-pr-watch" => {
@@ -2148,11 +2178,7 @@ impl AppView {
             "p-autonomy" => {
                 let on = p.autonomy == "on";
                 let mut row = self.more_row(e, Some(t("defaults.project.autonomyDetails")), cx);
-                row.description = if on {
-                    t("defaults.project.autonomyOnDescription")
-                } else {
-                    t("defaults.project.autonomyOffDescription")
-                };
+                row.description = t("defaults.project.autonomyDescription");
                 let name = n.clone();
                 row.control = Some(toggle(
                     SharedString::from(format!("switch-autonomy-{n}")),
@@ -2263,11 +2289,7 @@ impl AppView {
                     },
                     cx,
                 );
-                row.description = if p.full_test_suite {
-                    t("defaults.project.fullSuiteOnDescription")
-                } else {
-                    t("defaults.project.fullSuiteOffDescription")
-                };
+                row.description = t("defaults.project.fullSuiteDescription");
                 if s.is_some_and(|s| !s.block_full_suite) {
                     row.body.push(
                         h_flex()

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { onPool, placementValue, places, poolOf, poolQueueLabel, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { onPool, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 
 const pools: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
@@ -48,6 +48,36 @@ test('only the pools that serve the project are offered, and a saved one that st
   );
   const got = places({ name: 'web', githubRepo: 'acme/web', placement: 'pool:team' }, pools);
   assert.equal(got.find((p) => p.value === 'pool:team')?.unavailable, 'Doesn’t serve this project');
+});
+
+test("the project's own setting offers every pool, since choosing one grants it", () => {
+  assert.deepEqual(
+    places({ name: 'web', githubRepo: 'acme/web' }, pools, true).map((p) => [p.value, p.unavailable]),
+    [
+      ['local', undefined],
+      ['pool:team', undefined],
+      ['pool:gpu-lab', undefined],
+      ['pool:other', undefined],
+    ],
+  );
+  assert.ok(places({ name: 'web', githubRepo: undefined }, pools, true).slice(1).every((p) => p.unavailable === 'Needs an origin on GitHub'));
+});
+
+test('a pool lists the projects with access to it and those placed on it, sorted', () => {
+  const pool = { name: 'team', hub: 'https://hub.acme.dev', projects: ['web', 'api'] };
+  assert.deepEqual(
+    poolUsers(pool, [
+      { name: 'api', placement: 'pool:team' },
+      { name: 'web', placement: '' },
+      { name: 'cli', placement: 'pool:team' },
+      { name: 'docs', placement: 'pool:other' },
+    ]),
+    [
+      { name: 'api', inUse: true },
+      { name: 'cli', inUse: true },
+      { name: 'web', inUse: false },
+    ],
+  );
 });
 
 test('a saved pool since disconnected is still listed', () => {

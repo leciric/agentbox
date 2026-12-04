@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,15 +98,13 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "https://github.com/acme/app.git").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	// A pool serves no project until it is chosen.
-	if _, err := set("pool:gke"); err == nil || !strings.Contains(err.Error(), "doesn't serve project "+p.Name) {
-		t.Errorf("a pool that doesn't serve the project: %v", err)
+	// A pool serves no project until one chooses it as its placement, which
+	// gives that project access in the same save.
+	if pools, _ := d.client.Pools(ctx); len(pools) != 1 || len(pools[0].Projects) != 0 {
+		t.Fatalf("a new pool serves %+v", pools)
 	}
 	if _, err := d.client.AllowPoolProject(ctx, "gke", "nope"); err == nil {
 		t.Error("allowing a project that doesn't exist worked")
-	}
-	if pl, err := d.client.AllowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 1 || pl.Projects[0] != p.Name {
-		t.Fatalf("AllowPoolProject = %+v, %v", pl, err)
 	}
 	got, err := set("pool:gke")
 	if err != nil || got.Placement != "pool:gke" {
@@ -113,6 +112,9 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	}
 	if again, _ := d.client.Project(ctx, p.Name); again.Placement != "pool:gke" {
 		t.Errorf("stored placement = %q", again.Placement)
+	}
+	if pools, _ := d.client.Pools(ctx); len(pools) != 1 || !slices.Equal(pools[0].Projects, []string{p.Name}) {
+		t.Errorf("choosing the pool didn't let the project onto it: %+v", pools)
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err == nil || !strings.Contains(err.Error(), p.Name) {
 		t.Errorf("disconnecting a pool a project is on: %v", err)
@@ -133,11 +135,16 @@ func TestProjectPlacementAndDisconnectRefusal(t *testing.T) {
 	if pl, err := d.client.DisallowPoolProject(ctx, "gke", p.Name); err != nil || len(pl.Projects) != 0 {
 		t.Fatalf("DisallowPoolProject = %+v, %v", pl, err)
 	}
-	if _, err := set("pool:gke"); err == nil {
-		t.Error("placing a project on a pool after it was taken off the list worked")
+	// An agent goes only to a pool its project chose: the lead can't send
+	// one to a pool the project doesn't use.
+	if _, err := d.srv.checkAgentPlacement(ctx, mustProject(t, d, p.Name), "pool:gke"); err == nil || !strings.Contains(err.Error(), "doesn't serve project "+p.Name) {
+		t.Errorf("an agent on a pool its project didn't choose: %v", err)
 	}
 	if _, err := d.client.SetPoolProjects(ctx, "gke", []string{p.Name}); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := d.srv.checkAgentPlacement(ctx, mustProject(t, d, p.Name), "pool:gke"); err != nil || got != "pool:gke" {
+		t.Errorf("an agent on a pool its project may use: %q, %v", got, err)
 	}
 	if err := d.client.DisconnectPool(ctx, "gke"); err != nil {
 		t.Errorf("disconnecting a pool nothing uses: %v", err)
@@ -203,4 +210,13 @@ func TestTerminalCommandOfAPoolAgent(t *testing.T) {
 	if _, err := d.client.RootCommand(ctx, a.Ref(), ""); err == nil || !strings.Contains(err.Error(), "needs its ?command") {
 		t.Errorf("a root command with no command: %v", err)
 	}
+}
+
+func mustProject(t *testing.T, d testDaemon, name string) state.Project {
+	t.Helper()
+	p, err := d.srv.store.Project(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

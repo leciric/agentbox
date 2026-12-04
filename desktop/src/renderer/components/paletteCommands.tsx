@@ -305,7 +305,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
       ...(local ? [...phoneGroups(), ...shareGroups()].map((g) => ({ g, section: 'phone', where: `${t('settings.section.phone.title')} · ${g.title}`, icon: Smartphone })) : []),
       // A project another AgentBox shares keeps its settings there.
       ...(projects.data ?? []).filter((p) => !p.remote).flatMap((p) =>
-        projectSettingGroups(p).map((g) => ({ g, section: `project:${p.name}`, where: `${projectLabel(p.name, projects.data)} · ${g.title}`, icon: FolderGit2 })),
+        projectSettingGroups(p, agents.data).map((g) => ({ g, section: `project:${p.name}`, where: `${projectLabel(p.name, projects.data)} · ${g.title}`, icon: FolderGit2 })),
       ),
     ].flatMap(({ g, section, where, icon }) =>
       g.entries.map(
