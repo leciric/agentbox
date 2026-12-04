@@ -618,12 +618,14 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
             dot?.clear();
             onSelect({ kind });
           }}
-          // The Media view's first page, read as the pointer comes, so it opens on it.
-          {...(kind === 'media' ? prefetchMedia : {})}
-          // Work's first page is read as the pointer comes to its button, so
-          // the click finds it loaded (lib/workList.ts).
-          onPointerEnter={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
-          onFocus={kind === 'work' ? () => prefetchWork(queryClient) : undefined}
+          // Work's and Media's first pages are read as the pointer comes to
+          // their buttons, so the click finds them loaded (lib/workList.ts,
+          // lib/mediaPages.ts). One set of handlers, so neither overrides the other.
+          {...(kind === 'media'
+            ? prefetchMedia
+            : kind === 'work'
+              ? { onPointerEnter: () => prefetchWork(queryClient), onFocus: () => prefetchWork(queryClient) }
+              : {})}
           className={cn(
             'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
             active && 'bg-surface-raised text-title',
