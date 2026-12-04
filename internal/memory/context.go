@@ -392,14 +392,18 @@ func (s *Store) contextSections(ctx context.Context, req ContextRequest, working
 	// query found beside them. Search returns them with the project's own, so
 	// they are kept out of the knowledge below: each is said once, here,
 	// where it is labelled as everybody's.
+	//
+	// Instructions are left out of every section: they are the lead's, and its
+	// brief carries all of them (instructions.go).
 	global, err := s.Memories(ctx, Global, nil)
 	if err != nil {
 		return nil, err
 	}
-	global = firstN(global, contextGlobal)
+	global = firstN(withoutInstructions(global), contextGlobal)
 	for _, m := range global {
 		seen[m.ID] = true
 	}
+	found.Memories = withoutInstructions(found.Memories)
 	for _, m := range found.Memories {
 		if m.Project == Global && !seen[m.ID] {
 			global, seen[m.ID] = append(global, m), true
@@ -738,6 +742,16 @@ func excerpt(s string, max int) string {
 		return s
 	}
 	return strings.TrimSpace(s[:cut]) + "…"
+}
+
+func withoutInstructions(ms []Memory) []Memory {
+	out := ms[:0:0]
+	for _, m := range ms {
+		if m.Kind != KindInstruction {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func firstN[T any](items []T, n int) []T {

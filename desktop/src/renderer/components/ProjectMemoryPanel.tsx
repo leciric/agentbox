@@ -255,8 +255,9 @@ function WorkingMemoryCard({ project }: { project: string }) {
 
 // --- Memories ---------------------------------------------------------------
 
-const allKinds = [A.MemoryKindProject, A.MemoryKindDecision, A.MemoryKindDiscovery, A.MemoryKindIssue, A.MemoryKindEpisodic];
+const allKinds = [A.MemoryKindInstruction, A.MemoryKindProject, A.MemoryKindDecision, A.MemoryKindDiscovery, A.MemoryKindIssue, A.MemoryKindEpisodic];
 const kindLabel: Record<string, MessageKey> = {
+  [A.MemoryKindInstruction]: 'memory.kind.instruction',
   [A.MemoryKindProject]: 'memory.kind.project',
   [A.MemoryKindDecision]: 'memory.kind.decision',
   [A.MemoryKindDiscovery]: 'memory.kind.discovery',
@@ -264,6 +265,7 @@ const kindLabel: Record<string, MessageKey> = {
   [A.MemoryKindEpisodic]: 'memory.kind.episodic',
 };
 const kindVariant: Record<string, BadgeVariant> = {
+  [A.MemoryKindInstruction]: 'brand',
   [A.MemoryKindProject]: 'info',
   [A.MemoryKindDecision]: 'brand',
   [A.MemoryKindDiscovery]: 'success',

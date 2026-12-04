@@ -426,7 +426,7 @@ func importanceScore(importance int) float64 {
 // happened — the least likely of the five to be the answer to a fresh query.
 func kindScore(kind string) float64 {
 	switch kind {
-	case KindProject, KindDecision:
+	case KindInstruction, KindProject, KindDecision:
 		return 1
 	case KindDiscovery, KindIssue:
 		return 0.6

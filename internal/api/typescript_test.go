@@ -86,6 +86,7 @@ var tsConstants = [][2]string{
 	{"ChatOff", ChatOff}, {"ChatStarting", ChatStarting}, {"ChatReady", ChatReady}, {"ChatRunning", ChatRunning}, {"ChatWaiting", ChatWaiting}, {"ChatError", ChatError},
 	{"MemoryKindProject", MemoryKindProject}, {"MemoryKindEpisodic", MemoryKindEpisodic}, {"MemoryKindDecision", MemoryKindDecision},
 	{"MemoryKindDiscovery", MemoryKindDiscovery}, {"MemoryKindIssue", MemoryKindIssue},
+	{"MemoryKindInstruction", MemoryKindInstruction},
 	{"ReportKindProblem", ReportKindProblem}, {"ReportKindError", ReportKindError},
 	{"ReportSectionSystem", ReportSectionSystem}, {"ReportSectionDaemonLog", ReportSectionDaemonLog}, {"ReportSectionVMLog", ReportSectionVMLog},
 	{"ReportSectionAppLog", ReportSectionAppLog}, {"ReportSectionAppErrors", ReportSectionAppErrors}, {"ReportSectionError", ReportSectionError},

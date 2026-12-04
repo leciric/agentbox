@@ -52,7 +52,7 @@ type Memory struct {
 	// chat or user wrote it, "_home" for the Home chat, empty for the user's
 	// own from the app.
 	Origin string `json:"origin,omitempty"`
-	// Kind is project, episodic, decision, discovery or issue.
+	// Kind is project, episodic, decision, discovery, issue or instruction.
 	Kind       string    `json:"kind"`
 	Title      string    `json:"title"`
 	Content    string    `json:"content"`
@@ -397,6 +397,9 @@ const (
 	MemoryKindDecision  = "decision"
 	MemoryKindDiscovery = "discovery"
 	MemoryKindIssue     = "issue"
+	// A standing instruction the user gave the lead about how it works,
+	// which its brief carries in full.
+	MemoryKindInstruction = "instruction"
 )
 
 // The report statuses.

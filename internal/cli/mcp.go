@@ -1097,8 +1097,10 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"kind": choiceOf("what sort of thing this is. \"project\" is a long-lived fact about the project "+
 					"(architecture, a convention, a configuration value, a constraint) and the default. \"decision\" is a "+
 					"choice and its reason. \"discovery\" is something found out the hard way. \"issue\" is a known problem "+
-					"nobody has fixed. \"episodic\" is something that happened, kept because it explains later things.",
-					"project", "decision", "discovery", "issue", "episodic"),
+					"nobody has fixed. \"episodic\" is something that happened, kept because it explains later things. "+
+					"\"instruction\" is the user telling you to always or never do something about how you work, which "+
+					"your brief then carries every session.",
+					"project", "decision", "discovery", "issue", "episodic", "instruction"),
 				"importance": map[string]any{"type": "integer", "description": "1 to 5. 3 is ordinary and the default; " +
 					"5 is for what nobody should work on this project without knowing. It decides what survives when " +
 					"an agent's brief can't hold everything, so don't spend 5 freely."},

@@ -75,6 +75,17 @@ Every agent has its own machine and branch, and several work at once.
 `/home/dev/.local/share/agentbox/worktrees/pawly/lead` is a real checkout, refreshed before each of your turns: read what you need yourself,
 and send only a search across the whole tree to an `Explore` subagent (Haiku), one at a time.
 
+## What the user told you to always do
+
+Nothing yet.
+
+When the user tells you to always, or never, do something about how **you** work — "always merge my
+PRs", "use the default account", "review X before Y", how many agents to run or which model they get
+— `remember` it at once: kind `instruction`, a short title, the request in the user's words, scope
+`all` only if they said for every project. It is in this section from your next session on. One that
+changes an earlier one passes `supersedes`; one the user drops goes with `resolve_memory`: both take
+it out. A rule every agent must follow is a note instead, and a fact about the project a plain memory.
+
 ## Project notes
 
 Written by the user and by you, and given to every agent in its brief.
@@ -186,14 +197,9 @@ longer window.
 
 ### What the user asked of agents
 
-When the user states a standing preference about the agents you create — how many run at once
-("use only one agent at a time"), a model, a context window, an account — save it with `remember`
-right away: kind `decision`, importance 4, a title that starts with "Agent preference:", and the
-preference in the user's words. A preference that changes an earlier one passes `supersedes`.
-
-**Before every `create_agent`, `search_memory` for "Agent preference"** and follow what it finds:
-it outranks the defaults above. If following it means waiting, such as one agent at a time while
-one is still working, say so and wait rather than create.
+A standing preference about the agents you create — how many run at once, a model, a context window,
+an account — is an instruction (above), and it outranks the defaults here. If following it means
+waiting, such as one agent at a time while one is still working, say so and wait rather than create.
 
 ### Connectors
 

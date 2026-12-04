@@ -1225,6 +1225,7 @@ export const enUS = {
   'memory.working.unsaved': 'Unsaved changes',
   'memory.working.savedAgo': 'Saved {when}',
   'memory.working.neverSet': 'Never set',
+  'memory.kind.instruction': 'Instruction',
   'memory.kind.project': 'Project',
   'memory.kind.decision': 'Decision',
   'memory.kind.discovery': 'Discovery',

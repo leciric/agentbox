@@ -1226,6 +1226,7 @@ export const ptBR: Messages = {
   'memory.working.unsaved': 'Alterações não salvas',
   'memory.working.savedAgo': 'Salvo {when}',
   'memory.working.neverSet': 'Nunca definida',
+  'memory.kind.instruction': 'Instrução',
   'memory.kind.project': 'Projeto',
   'memory.kind.decision': 'Decisão',
   'memory.kind.discovery': 'Descoberta',

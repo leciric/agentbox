@@ -368,6 +368,18 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 			})
 		}
 	}
+	// What the user told the chat to always do (memory/instructions.go), in
+	// full every time; best-effort like the offers above.
+	var instructions []brief.Instruction
+	given, moreInstructions, err := m.memory().Instructions(ctx, a.Project)
+	if err != nil {
+		m.logf("reading %s's instructions: %v", a.Project, err)
+	}
+	for _, in := range given {
+		instructions = append(instructions, brief.Instruction{
+			ID: in.ID, Title: in.Title, Text: memory.Excerpt(in.Content, instructionExcerpt), Global: in.Project == memory.Global,
+		})
+	}
 	// Whether the pull request watch is on here: the project's own say, or
 	// the installation's (the daemon's prWatchOn reads it the same way).
 	prWatch := p.PRWatch == state.PRWatchOn
@@ -404,6 +416,8 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		Notes:                projectNotes,
 		Recap:                recap,
 		NoteSuggestions:      suggestions,
+		Instructions:         instructions,
+		MoreInstructions:     moreInstructions,
 	})
 	if err != nil {
 		return err
@@ -561,3 +575,8 @@ func leadSettings() map[string]any {
 // brief carries: enough to judge it by, since the brief is resent with every
 // call the lead makes. search_memory has the rest.
 const noteSuggestionExcerpt = 200
+
+// instructionExcerpt is how much of a standing instruction the lead's brief
+// carries: the user's words, which a title alone may not hold, but not a page
+// of them on every call.
+const instructionExcerpt = 240

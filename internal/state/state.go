@@ -1309,6 +1309,10 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// The lead's standing instructions were "Agent preference:" memories,
+	// found by a search before each create_agent, until they had a kind of
+	// their own that its brief renders every time (memory.KindInstruction).
+	`UPDATE memories SET kind = 'instruction' WHERE title LIKE 'Agent preference:%'`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

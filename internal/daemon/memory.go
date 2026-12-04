@@ -58,6 +58,37 @@ func (w memoryScope) who() string {
 	return "user"
 }
 
+// isInstruction is whether id names one of the lead's standing instructions
+// (memory.KindInstruction), in project or AgentBox-wide. An empty id, or one
+// that names nothing, isn't: the write that follows says why.
+func (s *Server) isInstruction(ctx context.Context, m *memory.Store, project, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, p := range []string{project, memory.Global} {
+		if old, err := m.Memory(ctx, p, id); err == nil {
+			return old.Kind == memory.KindInstruction
+		}
+	}
+	return false
+}
+
+// rebriefLeads rewrites the brief of the chat an instruction belongs to —
+// every project's, for one held AgentBox-wide — so that one given, replaced or
+// dropped is in, or out of, its "What the user told you to always do" section
+// from the chat's next session rather than whenever the brief is next
+// rendered for some other reason. Best-effort: the memory is written either
+// way, and the next rewrite catches up.
+func (s *Server) rebriefLeads(ctx context.Context, project string) {
+	if project != memory.Global {
+		if err := s.manager(nil).ReconfigureLead(ctx, project); err != nil {
+			s.logf("rewriting the %s chat's brief for its instructions: %v", project, err)
+		}
+		return
+	}
+	s.reconfigureLeads(ctx)
+}
+
 // projectMemoryScope reads the project from the route, and checks it exists so
 // a typo answers 404 rather than an empty list.
 func (s *Server) projectMemoryScope(r *http.Request) (memoryScope, error) {
@@ -227,15 +258,24 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 				return fmt.Errorf("a memory's scope is %q: it is %q (this project, the default) or %q (every project)",
 					req.Scope, api.MemoryScopeProject, api.MemoryScopeAll)
 			}
+			replaced := s.isInstruction(ctx, m, add.Project, add.SupersedesID)
 			out, err := m.AddMemory(ctx, add)
 			if err != nil {
 				return err
 			}
+			if replaced || out.Kind == memory.KindInstruction {
+				s.rebriefLeads(ctx, out.Project)
+			}
 			return writeJSON(w, http.StatusCreated, apiMemory(out))
 
 		case "delete-memory":
-			if err := m.DeleteMemory(ctx, who.project, r.PathValue("id")); err != nil {
+			id := r.PathValue("id")
+			was := s.isInstruction(ctx, m, who.project, id)
+			if err := m.DeleteMemory(ctx, who.project, id); err != nil {
 				return err
+			}
+			if was {
+				s.rebriefLeads(ctx, who.project)
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return nil
@@ -347,6 +387,9 @@ func (s *Server) memoryHandler(action string, scope func(*http.Request) (memoryS
 			out, err := m.ResolveMemory(ctx, who.project, req.ID, req.Why)
 			if err != nil {
 				return err
+			}
+			if out.Kind == memory.KindInstruction {
+				s.rebriefLeads(ctx, out.Project)
 			}
 			return writeJSON(w, http.StatusOK, apiMemory(out))
 

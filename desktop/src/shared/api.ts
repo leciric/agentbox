@@ -3188,6 +3188,7 @@ export const MemoryKindEpisodic = "episodic";
 export const MemoryKindDecision = "decision";
 export const MemoryKindDiscovery = "discovery";
 export const MemoryKindIssue = "issue";
+export const MemoryKindInstruction = "instruction";
 export const ReportKindProblem = "problem";
 export const ReportKindError = "error";
 export const ReportSectionSystem = "system";

@@ -183,10 +183,12 @@ func TestRenderLeadGolden(t *testing.T) {
 				PRWatch:    tc.name == "ask", // one golden file with the watch on, the others with it off
 				AgentModel: tc.agentModel, ModelMenu: []string{"default", "opus", "sonnet", "haiku"},
 				AgentDefaultModel: "opus", AgentDefaultWindow: "1m", EnforceAgentDefaults: tc.enforced,
-				ClaudeAccounts:  []string{"personal", "work"},
-				Notes:           "## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432.\n",
-				Recap:           "**What this project is doing**\n\n- Adding reminders to the pet profile.",
-				NoteSuggestions: suggestionsFor(tc.name == "on"), // offers in one golden file only
+				ClaudeAccounts:   []string{"personal", "work"},
+				Notes:            "## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432.\n",
+				Recap:            "**What this project is doing**\n\n- Adding reminders to the pet profile.",
+				NoteSuggestions:  suggestionsFor(tc.name == "on"), // offers in one golden file only
+				Instructions:     instructionsFor(tc.name == "on"),
+				MoreInstructions: map[bool]int{true: 2}[tc.name == "on"],
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -217,6 +219,19 @@ func suggestionsFor(on bool) []brief.NoteSuggestion {
 	return []brief.NoteSuggestion{
 		{ID: "mem_1a2b3c", Title: "Migrations are appended, never edited", Text: "Tracked with PRAGMA user_version.", Agents: 7},
 		{ID: "mem_4d5e6f", Title: "The e2e tests run against the staging API", Agents: 5},
+	}
+}
+
+// instructionsFor is the lead's standing instructions in the golden file that
+// has them, and none in the others. The second one's content would start a
+// heading of its own if the brief didn't keep it to its line.
+func instructionsFor(on bool) []brief.Instruction {
+	if !on {
+		return nil
+	}
+	return []brief.Instruction{
+		{ID: "mem_7a8b9c", Title: "One agent at a time", Global: true},
+		{ID: "mem_0d1e2f", Title: "Always merge my PRs", Text: "Squash, once CI is green.\n\n## Not a heading"},
 	}
 }
 
