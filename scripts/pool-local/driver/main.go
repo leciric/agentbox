@@ -53,7 +53,7 @@ func main() {
 		os.Exit(2)
 	}
 	pools := filepath.Join(os.TempDir(), fmt.Sprintf("pool-local-%d.json", os.Getpid()))
-	defer os.Remove(pools)
+	defer func() { _ = os.Remove(pools) }()
 	if err := pool.Save(pools, pool.Config{Name: "local", Hub: env("AGENTBOX_TEST_POOL_HUB"), Token: env("AGENTBOX_TEST_POOL_TOKEN")}); err != nil {
 		fail(err)
 	}
@@ -223,7 +223,7 @@ func (a *agentRun) pushStart(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	push := env("POOL_LOCAL_GIT_PUSH")
 	if out, err := exec.CommandContext(ctx, "git", "clone", "-q", "--bare", push, dir).CombinedOutput(); err != nil {
 		return fmt.Errorf("%v: %s", err, out)
@@ -284,7 +284,7 @@ func (a *agentRun) checkWork(ctx context.Context, id string, info runnerapi.Info
 		logf("WIP CHECK: WORK.md is not back on the new runner: %v", err)
 		return
 	}
-	defer r.Close()
+	defer func() { _ = r.Close() }()
 	b, _ := io.ReadAll(r)
 	logf("WIP CHECK: WORK.md is back (restored=%v): %q", info.Restored, strings.TrimSpace(string(b)))
 }
