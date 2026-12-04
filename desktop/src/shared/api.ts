@@ -2461,6 +2461,12 @@ export interface Memory {
   promotionAt?: string;
 }
 
+export interface MemoryLoss {
+  old: string;
+  tokens: string[];
+  held: boolean;
+}
+
 export interface AddMemoryRequest {
   kind?: string;
   title: string;
