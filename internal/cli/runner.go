@@ -54,7 +54,7 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 			cfg.Log = cmd.ErrOrStderr()
 			if prepare != "" {
 				cfg.Prepare = func(ctx context.Context) error {
-					c := exec.CommandContext(ctx, "/bin/sh", "-c", prepare)
+					c := prepareCommand(ctx, prepare)
 					c.Stdout, c.Stderr = cmd.ErrOrStderr(), cmd.ErrOrStderr()
 					return c.Run()
 				}
@@ -79,4 +79,14 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 	f.DurationVar(&cfg.IdleAfter, "idle", 2*time.Hour, "exit after this long with nothing to do")
 	f.DurationVar(&cfg.PushEvery, "push-every", 10*time.Minute, "how often to push the work in progress")
 	return cmd
+}
+
+// prepareCommand is the pod's tool setup as a command that can't litter the
+// workspace: it runs from a directory of its own, not the one the repository
+// is cloned into, and with core dumps off (a crashed install once left a
+// 600 MB root-owned core.N where the clone then went).
+func prepareCommand(ctx context.Context, prepare string) *exec.Cmd {
+	c := exec.CommandContext(ctx, "/bin/sh", "-c", "ulimit -c 0 2>/dev/null; exec /bin/sh -c \"$1\"", "prepare", prepare)
+	c.Dir = os.TempDir()
+	return c
 }

@@ -40,6 +40,11 @@ install_tools() {
   done
   [[ ${#specs[@]} -gt 0 ]] || return 0
   log "installing ${specs[*]}"
+  # Not in /workspace, where the repository is cloned, and with no core dump:
+  # a crashed install once left a 600 MB root-owned core.N there, and every
+  # WIP push then failed on it.
+  cd "${TMPDIR:-/tmp}" || cd / || return 1
+  ulimit -c 0 2>/dev/null || true
   timeout "${AGENTBOX_TOOLS_TIMEOUT:-600}" mise use -g "${specs[@]}" || return 1
   # Writable by the agent's user too, as the Dockerfile leaves it.
   chmod -R a+rwX "${MISE_DATA_DIR:-/opt/mise}" 2>/dev/null || true

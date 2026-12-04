@@ -259,7 +259,10 @@ func (r *runner) wipTree(ctx context.Context, s runnerapi.Setup) (string, error)
 		chown(index, s.User.UID, s.User.GID)
 	}
 	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := r.gitWith(ctx, s, env, "add", "-A"); err != nil {
+	// --ignore-errors: a file git can't read (a stray root-owned 0600 core
+	// dump) is left out rather than failing the whole push. git still exits
+	// non-zero then, so an error is only fatal when it isn't about a file.
+	if _, err := r.gitWith(ctx, s, env, "add", "-A", "--ignore-errors"); err != nil && !unreadableOnly(err) {
 		return "", err
 	}
 	return r.gitWith(ctx, s, env, "write-tree")
@@ -322,4 +325,27 @@ func (r *runner) restore(ctx context.Context, req runnerapi.Restore) (runnerapi.
 		return runnerapi.Push{}, err
 	}
 	return r.pushWIP(ctx)
+}
+
+// unreadableOnly is whether a failed `git add --ignore-errors` only couldn't
+// read some files ("error: open("core.1"): Permission denied", "error: unable
+// to index file 'core.1'"), which it has skipped.
+func unreadableOnly(err error) bool {
+	_, out, ok := strings.Cut(err.Error(), ": ")
+	if !ok {
+		return false
+	}
+	_, out, _ = strings.Cut(out, ": ") // past "exit status 1: "
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "error: open(") && !strings.HasPrefix(line, "error: unable to index file") {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
