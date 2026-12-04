@@ -142,3 +142,30 @@ export function stopAppTiming(): void {
 
 // pending is what's waiting to be sent, for tests.
 export const pending = (): readonly T.TraceSpan[] => buffer;
+
+// A page's open, from the click that chose it (App's select, markOpen) to its
+// content first painted (opened): what "the Work page opens in 100 ms" is
+// measured by. Each is a span here and a performance measure, `open <page>`,
+// which DevTools' Performance panel shows.
+let opening: { page: string; at: number } | null = null;
+
+export function markOpen(page: string): void {
+  opening = { page, at: performance.now() };
+}
+
+// opened is called once the page's content is in the DOM: the paint that
+// shows it is the next frame's, so the time is taken after it.
+export function opened(page: string): void {
+  const from = opening;
+  if (from?.page !== page) return;
+  opening = null;
+  const done = () => {
+    const durationMs = performance.now() - from.at;
+    // The last one only: a measure is kept until cleared.
+    performance.clearMeasures?.(`open ${page}`);
+    performance.measure?.(`open ${page}`, { start: from.at, duration: durationMs });
+    push({ name: `app open ${page}`, start: new Date(performance.timeOrigin + from.at).toISOString(), durationMs: Math.round(durationMs * 10) / 10 });
+  };
+  if (typeof requestAnimationFrame === 'undefined') return done();
+  requestAnimationFrame(() => setTimeout(done, 0));
+}

@@ -86,6 +86,7 @@ import { useHostTheme } from "./lib/theme";
 import { useCustomization } from "./lib/customization";
 import { markSeen, shouldShowAutomatically } from "./lib/whatsnew";
 import { WorkPage } from "./components/WorkView";
+import { markOpen } from "./lib/appTiming";
 import { RecapView } from "./components/RecapView";
 import type { WorkFilter } from "./lib/work";
 import { OfficeView } from "./components/office/OfficeView";
@@ -251,6 +252,7 @@ export function App({ initial }: { initial?: View } = {}) {
   // than into it, which keeps where the Office's and the cockpit's own ways
   // back go.
   const select = (next: View, { back = false }: { back?: boolean } = {}) => {
+    markOpen(next.kind);
     setSettingsLink(undefined);
     // The Office covers the window; its Back returns to where you were.
     // (Coming back to it from a page it opened keeps where you were before.)

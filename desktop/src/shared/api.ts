@@ -3174,6 +3174,7 @@ export interface SharePeer {
   paired: string;
   lastSeen: string;
   lastAddr?: string;
+  online: boolean;
   allProjects: boolean;
   projects: string[];
   slots: number;

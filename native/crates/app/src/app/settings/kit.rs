@@ -173,32 +173,34 @@ pub(super) fn check(
         .text_color(theme::secondary())
         .when(disabled, |el| el.opacity(0.5))
         .when(!disabled, |el| el.cursor_pointer().on_click(on_click))
-        .child(
-            div()
-                .flex_none()
-                .mt(px(2.))
-                .size(px(14.))
-                .rounded(theme::radius::SM)
-                .border_1()
-                .border_color(if on {
-                    theme::brand(500)
-                } else {
-                    theme::line_vivid()
-                })
-                .bg(if on {
-                    theme::brand(500)
-                } else {
-                    theme::sunken()
-                })
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::on_brand())
-                .text_size(theme::text::MICRO)
-                .when(on, |el| el.child(crate::icons::of("✓"))),
-        )
+        .child(tick(on).mt(px(2.)))
         .child(div().flex_1().min_w_0().child(label))
         .into_any_element()
+}
+
+/// tick is a checkbox's box: brand and ticked when on.
+pub(super) fn tick(on: bool) -> Div {
+    div()
+        .flex_none()
+        .size(px(14.))
+        .rounded(theme::radius::SM)
+        .border_1()
+        .border_color(if on {
+            theme::brand(500)
+        } else {
+            theme::line_vivid()
+        })
+        .bg(if on {
+            theme::brand(500)
+        } else {
+            theme::sunken()
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme::on_brand())
+        .text_size(theme::text::MICRO)
+        .when(on, |el| el.child(crate::icons::of("✓")))
 }
 
 /// link is a word that does something, in the accent.

@@ -322,8 +322,10 @@ func (s *Server) filledWork(ctx context.Context, entries []workEntry, brief bool
 			continue
 		}
 		pastKeys = append(pastKeys, keys[i])
-		if _, ok := tips[e.root]; !ok {
-			tips[e.root] = s.tipsOf(e.root)
+		// A repository's branches are waited for only when a row has never
+		// been measured, which needs them anyway.
+		if _, ok := tips[e.root]; !ok || (tips[e.root] == nil && e.past.Changes.Commit == "") {
+			tips[e.root] = s.tipsOf(e.root, e.past.Changes.Commit == "")
 		}
 		if _, ok := marks[keys[i].Project]; !ok && e.past.PR.Number > 0 {
 			marks[keys[i].Project] = s.mergeMarks(ctx, keys[i].Project)
@@ -362,7 +364,7 @@ func (s *Server) filledWork(ctx context.Context, entries []workEntry, brief bool
 		items[i] = item
 		if e.past != nil && item.Item.Changes == nil {
 			g.Go(func() error {
-				items[i].Item.Changes = s.pastChangesOf(e.root, *e.past, tips[e.root])
+				items[i].Item.Changes = s.pastChangesOf(ctx, e.root, *e.past, tips[e.root])
 				return nil
 			})
 		}
@@ -371,65 +373,90 @@ func (s *Server) filledWork(ctx context.Context, entries []workEntry, brief bool
 	return items
 }
 
-// tipsRead is a repository's branches (worktreefs.BranchTips) and when they
-// were read.
+// tipsRead is a repository's branches (worktreefs.BranchTips), when they
+// were read, and whether a read of them is under way.
 type tipsRead struct {
-	tips map[string]string
-	at   time.Time
+	tips       map[string]string
+	at         time.Time
+	refreshing bool
 }
 
-// tipsTTL is how long a repository's branches are taken as read. Reading
-// them is a git process for each project on a page, which was most of what a
-// page of every project's work still waited for; a past agent's kept branch
-// moves about never, and its changes are only this much behind when it does.
+// tipsTTL is how long a repository's branches are taken as read. Past it the
+// page still answers from them and they are read again behind it: a past
+// agent's kept branch moves about never, and its changes are only one read
+// behind when it does. Reading them on the page's way was a git process for
+// each project on it, 3 ms on an idle machine and seconds on a busy disk.
 const tipsTTL = 5 * time.Second
 
 // tipsOf is the branches of the repository at root, nil when they can't be
-// read, which isn't kept.
-func (s *Server) tipsOf(root string) map[string]string {
+// read, which isn't kept. Branches read before are answered at once, and read
+// again in the background when older than tipsTTL; ones never read are read
+// now when wait says so, and otherwise in the background, answering nil.
+func (s *Server) tipsOf(root string, wait bool) map[string]string {
 	s.mu.Lock()
 	read, ok := s.branchTips[root]
+	stale := !ok || time.Since(read.at) >= tipsTTL
+	start := stale && !read.refreshing && (ok || !wait)
+	if start {
+		if s.branchTips == nil {
+			s.branchTips = map[string]tipsRead{}
+		}
+		read.refreshing = true
+		s.branchTips[root] = read
+	}
 	s.mu.Unlock()
-	if ok && time.Since(read.at) < tipsTTL {
+	if start {
+		go s.readTips(root)
+	}
+	if ok || !wait {
 		return read.tips
 	}
+	return s.readTips(root)
+}
+
+// readTips reads the branches of the repository at root and keeps them.
+func (s *Server) readTips(root string) map[string]string {
 	tips, err := worktreefs.BranchTips(root)
-	if err != nil {
-		return nil
-	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.branchTips == nil {
 		s.branchTips = map[string]tipsRead{}
 	}
-	s.branchTips[root] = tipsRead{tips, time.Now()}
-	s.mu.Unlock()
+	if err != nil {
+		read := s.branchTips[root]
+		read.refreshing = false
+		if read.tips == nil {
+			delete(s.branchTips, root)
+		} else {
+			s.branchTips[root] = read
+		}
+		return nil
+	}
+	s.branchTips[root] = tipsRead{tips: tips, at: time.Now()}
 	return tips
 }
 
-// pastChangesKey is what a past agent's changes are measured from: its kept
-// branch's commit and where it started. While the branch stays put, so does
-// what it changed.
-type pastChangesKey struct{ root, commit, baseCommit, baseRef string }
-
 // pastChangesOf is what a past agent's kept branch changed, nil when that
 // can't be told, from tips (or git, when tips is nil). It is measured once
-// per commit the branch is at: a git diff for every past agent on a page, on
-// every read of it, was most of what the Work page waited for, from 3 ms to
-// a second each.
-func (s *Server) pastChangesOf(root string, a state.ArchivedAgent, tips map[string]string) *api.AgentChanges {
+// per commit the branch is at, and kept with the agent
+// (state.ArchivedChanges): a git diff for every past agent on a page, on
+// every read of it, was most of what the Work page waited for, from 3 ms to a
+// second each, and after a daemon start still one for each row. While tips
+// aren't read yet, what was kept is taken as it is.
+func (s *Server) pastChangesOf(ctx context.Context, root string, a state.ArchivedAgent, tips map[string]string) *api.AgentChanges {
+	kept := &api.AgentChanges{Files: a.Changes.Files, Insertions: a.Changes.Insertions, Deletions: a.Changes.Deletions}
 	commit := tips[a.Branch]
 	if tips == nil {
+		if a.Changes.Commit != "" {
+			return kept
+		}
 		commit, _ = worktreefs.BranchCommit(root, a.Branch)
 	}
 	if commit == "" || a.Branch == "" || strings.HasPrefix(a.Branch, "-") {
 		return nil
 	}
-	key := pastChangesKey{root, commit, a.BaseCommit, a.BaseRef}
-	s.mu.Lock()
-	c, ok := s.pastChanges[key]
-	s.mu.Unlock()
-	if ok {
-		return c
+	if commit == a.Changes.Commit {
+		return kept
 	}
 	base := worktreefs.BaseAt(root, a.BaseCommit, a.BaseRef, commit)
 	if base == "" {
@@ -441,11 +468,10 @@ func (s *Server) pastChangesOf(root string, a state.ArchivedAgent, tips map[stri
 	}
 	measured := statOf(stat)
 	s.mu.Lock()
-	if s.pastChanges == nil {
-		s.pastChanges = map[pastChangesKey]*api.AgentChanges{}
-	}
-	s.pastChanges[key] = &measured
+	s.pastMeasured++
 	s.mu.Unlock()
+	// A page that can't keep it measures it again next time.
+	_ = s.store.SetArchivedChanges(ctx, a.Project, a.Name, state.ArchivedChanges{Commit: commit, Files: measured.Files, Insertions: measured.Insertions, Deletions: measured.Deletions})
 	return &measured
 }
 

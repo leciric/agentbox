@@ -176,7 +176,7 @@ func TestWorkMeasuresPastChangesOncePerCommit(t *testing.T) {
 	measured := func() int {
 		d.srv.mu.Lock()
 		defer d.srv.mu.Unlock()
-		return len(d.srv.pastChanges)
+		return d.srv.pastMeasured
 	}
 	if got := files(); got != 1 || files() != 1 || measured() != 1 {
 		t.Fatalf("files = %d, measured %d times; want 1 file, measured once", got, measured())
@@ -190,10 +190,27 @@ func TestWorkMeasuresPastChangesOncePerCommit(t *testing.T) {
 	if got := files(); got != 1 || measured() != 1 {
 		t.Errorf("within tipsTTL: files = %d, measured %d; want what was read", got, measured())
 	}
+	// Past it, the page still answers from them, and reads them again behind
+	// itself: the next page has what moved, measured once.
 	d.srv.mu.Lock()
-	d.srv.branchTips[repo] = tipsRead{d.srv.branchTips[repo].tips, time.Now().Add(-tipsTTL)}
+	d.srv.branchTips[repo] = tipsRead{tips: d.srv.branchTips[repo].tips, at: time.Now().Add(-tipsTTL)}
 	d.srv.mu.Unlock()
+	if got := files(); got != 1 {
+		t.Errorf("past tipsTTL: files = %d; want what was read, while they are read again", got)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for files() != 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if got := files(); got != 2 || measured() != 2 {
 		t.Errorf("after the branch moved: files = %d, measured %d; want 2 and 2", got, measured())
+	}
+	// What was measured is kept with the agent: a daemon that just started
+	// (no branches read yet) answers it without git.
+	d.srv.mu.Lock()
+	d.srv.branchTips = nil
+	d.srv.mu.Unlock()
+	if got := files(); got != 2 || measured() != 2 {
+		t.Errorf("after a restart: files = %d, measured %d; want 2, measured no more", got, measured())
 	}
 }

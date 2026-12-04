@@ -607,7 +607,7 @@ func TestLeadPlacementParam(t *testing.T) {
 	}
 	for _, name := range []string{"create_agent", "fan_out"} {
 		raw, _ := json.Marshal(byName[name].Schema)
-		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks (serves pawly, web); pool:gke (serves no project)", "this one is pawly"} {
+		for _, want := range []string{`"placement"`, "this project's default placement (pool:aks)", "Connected: pool:aks, pool:gke", "chose as its placement", "pawly may use pool:aks."} {
 			if !strings.Contains(string(raw), want) {
 				t.Errorf("%s's schema doesn't say %q", name, want)
 			}

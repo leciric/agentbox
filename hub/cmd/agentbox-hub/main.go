@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -64,6 +65,7 @@ func dataDir() string {
 
 func newServerCmd() *cobra.Command {
 	var listen, db, web, cfZone, publicURL string
+	var poolMax int
 	var ts tailscaleFlags
 	var openSignup bool
 	cmd := &cobra.Command{
@@ -97,6 +99,14 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				files = os.DirFS(web)
 			}
 			s := &hub.Server{Store: store, Log: cmd.ErrOrStderr(), Web: files, Version: version, URL: publicURL}
+			if poolMax == 0 {
+				if v := os.Getenv("AGENTBOX_HUB_POOL_MAX"); v != "" {
+					if poolMax, err = strconv.Atoi(v); err != nil || poolMax < 0 {
+						return fmt.Errorf("$AGENTBOX_HUB_POOL_MAX is %q: the most runner pods at once, a number", v)
+					}
+				}
+			}
+			s.PoolMax = poolMax
 			if s.Cloudflare, s.Tailscale, err = transportConfig(ts, cfZone); err != nil {
 				return err
 			}
@@ -153,6 +163,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	f := cmd.PersistentFlags()
 	f.StringVar(&db, "db", "", "the hub's database: postgres://… or sqlite:<path> (default: $AGENTBOX_HUB_DB, or SQLite in AgentBox's data directory)")
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "the address to serve on")
+	cmd.Flags().IntVar(&poolMax, "pool-max", 0, "the most runner pods the agent pool runs at once (KEDA's maxReplicaCount), which the console shows the pool against (default: $AGENTBOX_HUB_POOL_MAX; none: not shown)")
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")

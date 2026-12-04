@@ -207,9 +207,10 @@ func (s *Server) poolUsers(ctx context.Context, name string) (projects, agents [
 
 // checkPlacement checks a placement for a project's agents and returns it as
 // stored: "" for this machine. A pool must be connected, and the project's
-// origin must be on GitHub, which is where a pool's agents clone it from, and
-// the pool must serve the project.
-func (s *Server) checkPlacement(ctx context.Context, p state.Project, placement string) (string, error) {
+// origin must be on GitHub, which is where a pool's agents clone it from. It
+// is what the project's own setting checks: choosing a pool there is what
+// gives the project access to it (state.SetProjectPlacement).
+func (s *Server) checkPlacement(p state.Project, placement string) (string, error) {
 	name, err := pool.ParsePlacement(placement)
 	if err != nil {
 		return "", err
@@ -223,10 +224,21 @@ func (s *Server) checkPlacement(ctx context.Context, p state.Project, placement 
 	if _, err := github.RepoOf(p.Root); err != nil {
 		return "", fmt.Errorf("pool placement needs a project whose origin is on GitHub: %w", err)
 	}
+	return pool.PoolPrefix + name, nil
+}
+
+// checkAgentPlacement is checkPlacement for one agent, which may go only to a
+// pool its project chose (#862): the lead can't send agents anywhere else.
+func (s *Server) checkAgentPlacement(ctx context.Context, p state.Project, placement string) (string, error) {
+	out, err := s.checkPlacement(p, placement)
+	if err != nil || out == "" {
+		return out, err
+	}
+	name := strings.TrimPrefix(out, pool.PoolPrefix)
 	if ok, err := s.store.PoolAllows(ctx, name, p.Name); err != nil {
 		return "", err
 	} else if !ok {
 		return "", pool.NotAllowed(name, p.Name)
 	}
-	return pool.PoolPrefix + name, nil
+	return out, nil
 }

@@ -198,6 +198,8 @@ var migrations = []string{
 	`ALTER TABLE pool_placements ADD COLUMN left_reason TEXT NOT NULL DEFAULT '';
 	ALTER TABLE pool_placements ADD COLUMN left_pushed INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE pool_placements ADD COLUMN left_at BIGINT NOT NULL DEFAULT 0;`,
+	// The admin's history of placements, newest first.
+	`CREATE INDEX pool_placements_ended ON pool_placements(ended_at);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

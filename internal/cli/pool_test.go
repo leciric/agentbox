@@ -27,7 +27,7 @@ func TestPoolCmds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, out, "Connected pool gke", "agentbox pool projects gke add", "--placement pool:gke")
+	mustContain(t, out, "Connected pool gke", "agentbox project placement <project> pool:gke")
 	if out, err = run(t, "", "pool", "list"); err != nil || !strings.Contains(out, "gke") || !strings.Contains(out, hub.URL) || strings.Contains(out, hubapi.PoolTokenPrefix) {
 		t.Errorf("pool list = %q, %v", out, err)
 	}

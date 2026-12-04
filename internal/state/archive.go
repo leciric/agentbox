@@ -29,6 +29,16 @@ type ArchivedAgent struct {
 	CreatedAt     time.Time
 	ArchivedAt    time.Time
 	PR            ArchivedPR
+	Changes       ArchivedChanges // what its kept branch changed, when last measured
+}
+
+// ArchivedChanges is what a past agent's kept branch changed, measured when
+// the branch was at Commit ("" when it never was). The Work page lists them:
+// kept here, a daemon that just started answers its first page without a
+// git diff for each row.
+type ArchivedChanges struct {
+	Commit                       string
+	Files, Insertions, Deletions int
 }
 
 // ArchivedPR is an archived agent's pull request as last read; Number 0 for
@@ -66,6 +76,10 @@ const (
 )
 
 const archivedColumns = `project, name, id, title, task, ai, interface, branch, base_ref, base_commit, github_account, created_at, archived_at, pr_number, pr_title, pr_url, pr_state`
+
+// archivedSelect is what a read of the archive takes: archivedColumns, which
+// archiving writes, and the changes measured later (SetArchivedChanges).
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions`
 
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
@@ -224,7 +238,7 @@ func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]Archived
 		where = append(where, "archived_at < ?")
 		args = append(args, q.Until.Unix())
 	}
-	query := `SELECT ` + archivedColumns + ` FROM archived_agents WHERE ` + strings.Join(where, " AND ") + ` ORDER BY archived_at DESC, project, name`
+	query := `SELECT ` + archivedSelect + ` FROM archived_agents WHERE ` + strings.Join(where, " AND ") + ` ORDER BY archived_at DESC, project, name`
 	if q.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, q.Limit)
@@ -234,7 +248,7 @@ func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]Archived
 
 // ArchivedAgentByName is one archived agent.
 func (s *Store) ArchivedAgentByName(ctx context.Context, project, name string) (ArchivedAgent, error) {
-	found, err := s.queryArchived(ctx, `SELECT `+archivedColumns+` FROM archived_agents WHERE project = ? AND name = ?`, project, name)
+	found, err := s.queryArchived(ctx, `SELECT `+archivedSelect+` FROM archived_agents WHERE project = ? AND name = ?`, project, name)
 	if err != nil {
 		return ArchivedAgent{}, err
 	}
@@ -324,13 +338,22 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 		var a ArchivedAgent
 		var created, archived int64
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
-			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State); err != nil {
+			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions); err != nil {
 			return nil, err
 		}
 		a.CreatedAt, a.ArchivedAt = time.Unix(created, 0), time.Unix(archived, 0)
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// SetArchivedChanges keeps what a past agent's kept branch changed, as
+// measured at c.Commit.
+func (s *Store) SetArchivedChanges(ctx context.Context, project, name string, c ArchivedChanges) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE archived_agents SET changes_commit = ?, changes_files = ?, changes_insertions = ?, changes_deletions = ?
+		WHERE project = ? AND name = ?`, c.Commit, c.Files, c.Insertions, c.Deletions, project, name)
+	return err
 }
 
 // LastMessage is the text of the last item of a kind (assistant, user) in a
@@ -348,5 +371,5 @@ func (s *Store) LastMessage(ctx context.Context, project, agent, kind string) (s
 
 // ArchivedOfSession is the archived agents a chat session made, oldest first.
 func (s *Store) ArchivedOfSession(ctx context.Context, project, session string) ([]ArchivedAgent, error) {
-	return s.queryArchived(ctx, `SELECT `+archivedColumns+` FROM archived_agents WHERE project = ? AND created_by_session = ? ORDER BY created_at, name`, project, session)
+	return s.queryArchived(ctx, `SELECT `+archivedSelect+` FROM archived_agents WHERE project = ? AND created_by_session = ? ORDER BY created_at, name`, project, session)
 }

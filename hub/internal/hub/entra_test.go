@@ -234,15 +234,15 @@ func TestEntraLinkSignInAndUnlink(t *testing.T) {
 	owner := h.claim()
 	const oid = "aaaaaaaa-0000-0000-0000-000000000001"
 
-	// The home page offers to link.
-	if _, body := send(t, h.browser(owner), "GET", h.http.URL+"/hub/"); !strings.Contains(body, "Link Microsoft account") {
-		t.Fatal("the home page doesn't offer to link a Microsoft account")
+	// The devices page offers to link, and is where linking comes back to.
+	if _, body := send(t, h.browser(owner), "GET", h.http.URL+"/hub/devices"); !strings.Contains(body, "Link Microsoft account") {
+		t.Fatal("the devices page doesn't offer to link a Microsoft account")
 	}
-	if resp, body := h.linkMicrosoft(f, owner, oid); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/hub/" {
+	if resp, body := h.linkMicrosoft(f, owner, oid); resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/hub/devices" {
 		t.Fatalf("link callback: %d %s", resp.StatusCode, body)
 	}
-	if _, body := send(t, h.browser(owner), "GET", h.http.URL+"/hub/"); !strings.Contains(body, "ana@contoso.example") || !strings.Contains(body, "Unlink Microsoft account") {
-		t.Fatal("the home page doesn't show the linked account")
+	if _, body := send(t, h.browser(owner), "GET", h.http.URL+"/hub/devices"); !strings.Contains(body, "ana@contoso.example") || !strings.Contains(body, "Unlink Microsoft account") {
+		t.Fatal("the devices page doesn't show the linked account")
 	}
 
 	// A new browser signs in with it, and is the owner.

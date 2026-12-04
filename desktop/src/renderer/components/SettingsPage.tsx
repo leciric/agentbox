@@ -43,9 +43,13 @@ export function rememberSection(id: string): void {
 }
 
 // openSettingsSection takes the app to a section of Settings from anywhere in
-// it; App listens for the event.
+// it, and to one of its settings when entry names it (a SettingEntry's id);
+// App listens for the event, and the Settings it mounts brings the setting
+// into view.
 export const openSettingsEvent = 'agentbox:open-settings';
-export function openSettingsSection(id: string): void {
+let linkedEntry: { section: string; entry: string } | undefined;
+export function openSettingsSection(id: string, entry?: string): void {
+  linkedEntry = entry ? { section: id, entry } : undefined;
   window.dispatchEvent(new CustomEvent(openSettingsEvent, { detail: id }));
 }
 
@@ -73,7 +77,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
   const [advancedOpen, setAdvancedOpen] = useState(() => open.id !== essentialsId);
   // A setting to bring into view once its section is open: the first a
   // search found, when Enter opens it.
-  const [reveal, setReveal] = useState<string>();
+  const [reveal, setReveal] = useState<string | undefined>(() => (linkedEntry?.section === open.id ? linkedEntry.entry : undefined));
   const select = (id: string, entry?: string) => {
     localStorage.setItem(sectionKey, id);
     setStored(id);
@@ -94,6 +98,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
     const row = main.current?.querySelector<HTMLElement>(`[data-setting-id="${CSS.escape(reveal)}"]`);
     row?.scrollIntoView({ block: 'center' });
     row?.setAttribute('data-revealed', '');
+    if (row) linkedEntry = undefined;
     const done = setTimeout(() => row?.removeAttribute('data-revealed'), 1600);
     return () => clearTimeout(done);
   }, [reveal, open.id]);
@@ -459,7 +464,7 @@ export function SettingGroups({ groups }: { groups: SettingGroup[] }) {
   );
 }
 
-function Group({ group }: { group: SettingGroup }) {
+function Group({ group, unfold }: { group: SettingGroup; unfold?: boolean }) {
   if (group.cards) {
     return (
       <section className="grid gap-2.5" data-settings-group={group.id}>
@@ -476,9 +481,9 @@ function Group({ group }: { group: SettingGroup }) {
   }
   return (
     <SettingsGroup title={group.title} description={group.description}>
-      {group.entries.map((entry) => (
-        <Entry key={entry.id} entry={entry} />
-      ))}
+      {foldRuns(group.entries).map((run) =>
+        run.fold ? <Fold key={`fold:${run.entries[0].id}`} label={run.fold} entries={run.entries} open={unfold} /> : <Entry key={run.entries[0].id} entry={run.entries[0]} />,
+      )}
     </SettingsGroup>
   );
 }
@@ -489,6 +494,60 @@ function GroupHeader({ title, description }: { title: ReactNode; description?: R
       <h2 className="text-ui font-semibold text-primary">{title}</h2>
       {description && <p className="mt-0.5 text-caption leading-relaxed text-subtle">{description}</p>}
     </header>
+  );
+}
+
+// foldRuns parts a group's entries into the ones drawn as rows and the runs
+// that share a fold, in their order.
+function foldRuns(entries: SettingEntry[]): { fold?: string; entries: SettingEntry[] }[] {
+  const runs: { fold?: string; entries: SettingEntry[] }[] = [];
+  for (const entry of entries) {
+    const last = runs[runs.length - 1];
+    if (entry.fold && last?.fold === entry.fold) last.entries.push(entry);
+    else runs.push({ fold: entry.fold, entries: [entry] });
+  }
+  return runs;
+}
+
+// Fold is a few rows of a group kept closed under one line that says what
+// they are, how many, and how many are changed, so a change never hides
+// behind it. Search results open it, and so does the command palette asking
+// for a row inside.
+function Fold({ label, entries, open: unfold }: { label: string; entries: SettingEntry[]; open?: boolean }) {
+  const t = useT();
+  const asked = (id?: string) => !!id && entries.some((e) => e.id === id);
+  const [open, setOpen] = useState(() => !!unfold || asked(pendingReveal()?.setting));
+  const reveal = useReveal();
+  useEffect(() => {
+    if (asked(pendingReveal()?.setting)) setOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal]);
+  const changed = entries.filter((e) => e.modified).length;
+  return (
+    <div className="min-w-0" data-settings-fold={label}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full min-w-0 items-center gap-2 px-5 py-3.5 text-left text-ui text-secondary transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400/50"
+      >
+        <ChevronRight className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-90')} />
+        <span className="min-w-0 truncate font-medium">{label}</span>
+        {entries.length > 1 && (
+          <span className="shrink-0 text-caption text-subtle">
+            {t(changed > 0 ? 'settings.page.advancedCountChanged' : 'settings.page.advancedCount', { count: entries.length, changed })}
+          </span>
+        )}
+        {entries.length === 1 && changed > 0 && <span className="size-1.5 shrink-0 rounded-full bg-brand-400" title={t('settings.page.changed')} />}
+      </button>
+      {open && (
+        <div className="divide-y divide-line-faint border-t border-line-faint">
+          {entries.map((entry) => (
+            <Entry key={entry.id} entry={entry} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -568,7 +627,7 @@ function SearchResults({ found, query, icons, onOpen }: { found: SettingSection[
               <ChevronRight className="size-4 shrink-0 text-subtle transition group-hover:translate-x-0.5" />
             </button>
             {section.groups.map((group) => (
-              <Group key={group.id} group={group} />
+              <Group key={group.id} group={group} unfold />
             ))}
           </div>
         );
