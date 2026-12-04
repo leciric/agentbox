@@ -1,4 +1,5 @@
-// Serves media to the renderer as agentbox-media://media/<id>[/<path in a directory>],
+// Serves media to the renderer as agentbox-media://media/<id>[/<path in a directory>]
+// and its thumbnail as agentbox-media://thumb/<id>,
 // streamed from the daemon with range requests, so videos can seek and HTML
 // reports can load their own files; and the pictures sent in a chat, as
 // agentbox-media://api/v1/.../chat/images/<id>; and the pictures in a pull
@@ -37,7 +38,10 @@ export function handleMedia(): void {
     // A page a chat rendered (main/renders.ts), which is the app's own, not the daemon's.
     if (url.host === 'render') return renderResponse(url.pathname.replace(/^\//, ''));
     let path: string;
-    if (url.host === 'api') {
+    if (url.host === 'thumb') {
+      // A screenshot's or recording's thumbnail, for a gallery's card.
+      path = `/v1/media/${encodeURIComponent(decodeURIComponent(url.pathname.replace(/^\//, '')))}/thumb`;
+    } else if (url.host === 'api') {
       // A picture sent in a chat or in a pull request, or a Hatch page, and nothing else of the daemon's API.
       const allowed = apiPath(url);
       if (allowed === null) return new Response('not found', { status: 404, headers: cors });

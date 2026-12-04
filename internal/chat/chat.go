@@ -86,6 +86,16 @@ type Manager struct {
 	// its prompt cache expires (cachecard.go in the daemon). Off the lock, in
 	// a goroutine of its own.
 	LeadIdle func(a state.Agent)
+	// CacheTTL, when set, is how long a Claude Code chat's prompt cache lasts
+	// after its session was last used: five minutes or an hour, depending on
+	// its settings and its account (the daemon's cacheTTL). 0 leaves the chat
+	// alone. With it, a chat left idle that long carries on from a summary in
+	// a fresh session (idlecompact.go). Called off the conversation's lock.
+	CacheTTL func(a state.Agent) time.Duration
+	// Continued, when set, is called after an idle chat was carried on from a
+	// summary that way, so the daemon can take down the card that offered to
+	// compact it (cachecard.go). Off the lock, in a goroutine of its own.
+	Continued func(a state.Agent)
 	// Idle, when set, is called after a turn ends with nothing following it:
 	// no notice or message that waited started another. The daemon compacts a
 	// lead's full chat then (D73), while nobody is waiting on it. Off the
@@ -748,6 +758,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 	// Whatever the turn was waiting for, it is running now: a pending resume
 	// has been overtaken, and the limit isn't what the session is doing.
 	c.endLimit()
+	c.stopCacheClock()
 	if c.adapter != nil {
 		// Tasks that end from here on end during this turn, which reads them.
 		c.adapter.woke = nil
@@ -1381,6 +1392,7 @@ func (m *Manager) Clear(a state.Agent) error {
 	c.turn, c.tools, c.plan, c.open, c.openMessage = nil, map[string]*api.ChatItem{}, nil, nil, ""
 	c.queued, c.outbox, c.compaction = nil, nil, nil
 	c.clearLimit()
+	c.stopCacheClock()
 	c.stored.SessionID, c.stored.Handoff = "", ""
 	c.session.TurnStartedAt, c.session.ContextUsed, c.session.ContextSize = nil, 0, 0
 	c.session.Commands = []api.ChatCommand{}
@@ -1428,6 +1440,7 @@ func (m *Manager) Forget(ref string) {
 	c.dropBehind()
 	c.outbox = nil // the agent is going, and its conversation with it
 	c.cancelResume()
+	c.stopCacheClock()
 	if t := c.turn; t != nil {
 		t.cancelled = true
 		c.finishTurn(t, nil, errors.New("the agent was destroyed"))
@@ -1505,6 +1518,7 @@ func (m *Manager) Close() {
 		c.mu.Lock()
 		c.loseOutbox("AgentBox stopped.")
 		c.cancelResume()
+		c.stopCacheClock()
 		if t := c.turn; t != nil {
 			t.cancelled = true
 			c.finishTurn(t, nil, errors.New("AgentBox stopped"))
@@ -1630,6 +1644,12 @@ type conversation struct {
 	idleTimer Timer
 	idleGen   int64
 	activeAt  time.Time
+	// cacheTimer is the pending "the prompt cache has expired" wake-up of an
+	// idle chat, and cacheGen names the stretch of idle it belongs to, so one
+	// that fires after the session was used again does nothing
+	// (idlecompact.go).
+	cacheTimer Timer
+	cacheGen   uint64
 
 	// The running turn's open text item, tool calls, plan and unanswered permission requests.
 	open        *api.ChatItem
@@ -2868,8 +2888,12 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		agent := c.agent
 		c.m.background.Go(func() { c.m.LeadIdle(agent) })
 	}
-	// Nothing that waited started another turn, so the chat is idle: the
-	// moment the daemon can replace a full session without anyone waiting.
+	// Nothing that waited started another turn, so the chat is idle, and its
+	// prompt cache starts running out (idlecompact.go).
+	if c.turn == nil && !c.gone {
+		c.startCacheClock()
+	}
+	// The moment the daemon can replace a full session without anyone waiting.
 	if c.m.Idle != nil && c.turn == nil && !c.gone {
 		agent := c.agent
 		c.m.background.Go(func() { c.m.Idle(agent) })

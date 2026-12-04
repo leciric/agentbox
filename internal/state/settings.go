@@ -172,6 +172,12 @@ const (
 	// SettingResumeAfterLimit it is the installation's and on until turned
 	// off, read with FlagOn.
 	SettingContinueAfterRestart = "continue_after_restart"
+	// SettingCompactIdleChats says whether a Claude Code chat left idle past
+	// its prompt cache's lifetime carries on from a summary, so the next
+	// message doesn't re-send the whole context uncached
+	// (internal/chat/idlecompact.go). Installation-wide, like the two above,
+	// and on until turned off (FlagOn).
+	SettingCompactIdleChats = "compact_idle_chats"
 	// SettingFewerWorkersForMemory says whether a heavy command (a build, a
 	// test run) starts with fewer workers when the VM's memory is short
 	// (agent.MemoryWorkers). On until turned off, read with FlagOn; off, a

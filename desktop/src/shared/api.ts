@@ -249,6 +249,7 @@ export interface Settings {
   firstRun: boolean;
   resumeAfterLimit: boolean;
   continueAfterRestart: boolean;
+  compactIdleChats: boolean;
   fewerWorkersForMemory: boolean;
   creditAITool: boolean;
   builtWithBadge: boolean;
@@ -339,6 +340,7 @@ export interface UpdateSettingsRequest {
   openCodeVersion?: string;
   resumeAfterLimit?: boolean;
   continueAfterRestart?: boolean;
+  compactIdleChats?: boolean;
   fewerWorkersForMemory?: boolean;
   creditAITool?: boolean;
   builtWithBadge?: boolean;
@@ -3475,6 +3477,7 @@ export interface ChatItem {
   compaction?: ChatCompaction;
   goal?: AgentGoal;
   handoff?: string;
+  cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
   agentPermission?: ChatAgentPermission;
@@ -3569,6 +3572,11 @@ export interface ChatCompaction {
   state: string;
   waiting?: number;
   error?: string;
+}
+
+export interface ChatCacheExpired {
+  ttlSeconds: number;
+  contextUsed: number;
 }
 
 export interface AgentGoal {

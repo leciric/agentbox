@@ -101,6 +101,9 @@
 //                           card (&wide=1 at 720px instead of a 340px panel)
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
+//   ?chat=continued         an agent's chat that sat idle past its prompt cache
+//                           and was carried on from a summary: the marker
+//                           between its turns, which opens on the transfer
 //   ?wsl=create|nowsl       Windows' first screen before setup: the distro to
 //                           make, or WSL to install first (Install WSL
 //                           installs it; &restart=1: Windows has to restart
@@ -234,7 +237,10 @@
 //   ?overview=agent-96      that agent's Settings → Machine (OverviewTab) alone
 //   ?media=project|agent|all  a project's Media, 360 items across fourteen agents; all, the all-projects view
 //                           with long names and unbroken notes, or agent-99's
-//                           own Media tab, at the width of a narrow window
+//                           own Media tab, at the width of a narrow window;
+//                           &scale=10000 that many items, &files=<url> real files
+//                           for them, &bench=1 behind an Open button that times
+//                           the view's first paint (dev/mediaBench.tsx)
 //   &review=media           with ?app=, agent-15 (first waiting for review) holding 6 recordings and 4 screenshots and long check titles;
 //                           &review=lots, 36 pieces of media
 //   &review=pairs           with ?app=, agent-15 holding before/after pairs to compare
@@ -370,7 +376,7 @@ import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles.css';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ConnectionState, HostSetupStatus } from '../../preload';
 import type * as T from '../../shared/api';
@@ -409,7 +415,7 @@ import { Markdown } from '../components/chat/Markdown';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -420,6 +426,13 @@ import { PastAgentView } from '../components/PastAgents';
 import { WorkView } from '../components/WorkView';
 import { PageArrivals } from '../components/pages/PageArrivals';
 import { PagePreviewHost } from '../components/pages/PagePreview';
+import { MediaBench } from './mediaBench';
+import type { MediaScope } from '../lib/mediaPages';
+
+// MaybeBench puts a ?media= view behind MediaBench's Open button with &bench=1.
+function MaybeBench({ scope, children }: { scope: MediaScope; children: ReactNode }) {
+  return params.get('bench') ? <MediaBench scope={scope}>{children}</MediaBench> : <>{children}</>;
+}
 
 import { mockMedia, NotificationsPreview, seedNotifications } from './notifications';
 import { seedEvidence, seedLeadLines, seedReview, seedV2 } from './review';
@@ -921,8 +934,8 @@ if (params.get('homeAsk') === '1' || params.get('homeAsk') === 'lead') {
   }
   chooseSession(PROJECT, 'prod-login-500s');
 }
-if (media === 'all') seedAllMedia();
-else if (media) seedMedia(queryClient);
+if (media === 'all') seedAllMedia(Number(params.get('scale')) || undefined, params.get('files') ?? undefined);
+else if (media) seedMedia(queryClient, Number(params.get('scale')) || undefined, params.get('files') ?? undefined);
 if (notify) seedNotifications(queryClient, mockMedia());
 if (review || appView) seedReview(queryClient);
 // &tabs=idle: nothing published either, so the lead's Evidence has nothing in it.
@@ -1358,7 +1371,9 @@ function Preview() {
   if (media === 'all') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <MediaView heading onSelect={() => {}} />
+        <MaybeBench scope={{}}>
+          <MediaView heading onSelect={() => {}} />
+        </MaybeBench>
       </div>
     );
   }
@@ -1366,7 +1381,9 @@ function Preview() {
   if (media === 'agent') {
     return (
       <div style={{ height: '100vh', font: '13px var(--font-sans)' }}>
-        <MediaView agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-12`)!} onAskLead={() => {}} />
+        <MaybeBench scope={{ project: PROJECT, agent: 'agent-12' }}>
+          <MediaView agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-12`)!} onAskLead={() => {}} />
+        </MaybeBench>
       </div>
     );
   }
@@ -1509,6 +1526,10 @@ function Preview() {
         ) : chat === 'compaction' ? (
           <div style={{ maxWidth: 720 }}>
             <Timeline agent={{ ...fixtures.agents[0], ref: `${PROJECT}/lead`, name: 'lead' }} thread={compactionThread()} />
+          </div>
+        ) : chat === 'continued' ? (
+          <div style={{ maxWidth: 720 }}>
+            <Timeline agent={fixtures.agents[0]} thread={continuedThread()} />
           </div>
         ) : chat === 'awaiting' || chat === 'untracked' ? (
           <div style={{ height: '100%', margin: -24 }}>

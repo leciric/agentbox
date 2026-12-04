@@ -406,6 +406,22 @@ func (m *Manager) LeadPromptCacheTTL(a state.Agent) time.Duration {
 	return promptCacheTTLOf(existing)
 }
 
+// PromptCacheTTL is LeadPromptCacheTTL for any Claude Code chat: a lead's
+// settings are in its HOME on the host, an agent's in its machine, where AgentBox
+// writes them too (prepareAgentClaudeSettings). An agent's that can't be read,
+// its machine stopped for one, is read as unset.
+func (m *Manager) PromptCacheTTL(ctx context.Context, a state.Agent) time.Duration {
+	if a.IsLead() {
+		return m.LeadPromptCacheTTL(a)
+	}
+	var settings bytes.Buffer
+	path := "/home/" + m.User.Name + "/" + claudeSettingsFile
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "cat "+shellQuote(path)+" 2>/dev/null || true", nil, &settings, io.Discard); err != nil {
+		return 0
+	}
+	return promptCacheTTLOf(settings.Bytes())
+}
+
 // promptCacheTTLOf reads the TTL out of a settings.json, the variable first.
 func promptCacheTTLOf(settings []byte) time.Duration {
 	// Raw values, so a key of some other type — anywhere, the env included —

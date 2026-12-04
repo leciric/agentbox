@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -135,11 +136,17 @@ func (l *mediaLabeller) agent(project, name string) (string, bool, error) {
 }
 
 func (l *mediaLabeller) label(it state.Media) (api.MediaItem, error) {
-	path := ""
-	if l.withPath {
-		path = l.s.manager(nil).MediaPath(it)
+	item, err := l.unplaced(it)
+	if err == nil && l.withPath {
+		item.Path = l.s.manager(nil).MediaPath(it)
 	}
-	item := toAPIMedia(it, path)
+	return item, err
+}
+
+// unplaced is label without the item's path, which can take a stat to find:
+// a list searches by it, and places only the items it answers.
+func (l *mediaLabeller) unplaced(it state.Media) (api.MediaItem, error) {
+	item := toAPIMedia(it, "")
 	item.AgentName = it.Agent
 	title, gone, err := l.agent(it.Project, it.Agent)
 	if err != nil {
@@ -165,13 +172,16 @@ func (s *Server) eachMedia(ctx context.Context, l mediaList, labels *mediaLabell
 		if !labels.known(it.Project) {
 			return true
 		}
-		item, err := labels.label(it)
+		item, err := labels.unplaced(it)
 		if err != nil {
 			failed = err
 			return false
 		}
 		if !mediaMatches(item, l.terms) {
 			return true
+		}
+		if labels.withPath {
+			item.Path = labels.s.manager(nil).MediaPath(it)
 		}
 		return fn(item)
 	})
@@ -332,6 +342,18 @@ func mediaSearchTerms(q string) []string {
 // foldMedia is how a search and what it searches are compared: case and
 // accents ignored, so "resume" finds "Résumé".
 func foldMedia(s string) string {
+	// Most of what's searched is ASCII, which has no accents to take off:
+	// decomposing it anyway was most of a search's time.
+	ascii := true
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			ascii = false
+			break
+		}
+	}
+	if ascii {
+		return strings.ToLower(s)
+	}
 	return strings.ToLower(strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Mn, r) {
 			return -1

@@ -1,4 +1,4 @@
-import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, Info, LoaderCircle } from 'lucide-react';
+import { AlarmClock, Archive, ArrowRight, Brain, Check, ChevronRight, CircleAlert, Clock, Copy, History, Info, LoaderCircle } from 'lucide-react';
 import { personColor } from '../../lib/people';
 import { onPool } from '../../lib/placement';
 import { PersonAvatar } from '../People';
@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { memo, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as T from '../../../shared/api';
 import { api, isProjectChat } from '../../lib/api';
-import { formatDuration, timelineRows, type Row } from '../../lib/chat';
+import { formatDuration, formatTokens, timelineRows, type Row } from '../../lib/chat';
 import { editSending, failed, findSending, isSending, retrySending } from '../../lib/sending';
 import { cancelQueued, editQueued, isQueued, queuedOf } from '../../lib/outbox';
 import { chooseTarget } from '../../lib/messageTarget';
@@ -217,6 +217,8 @@ const TimelineRow = memo(
         if (row.item.group) return <GroupCard item={row.item} />;
         // And one of the project's agents asking permission, answered here.
         if (row.item.agentPermission) return <AgentPermissionCard item={row.item} chatRef={chatRef} />;
+        // And where an idle chat carried on from a summary.
+        if (row.item.cacheExpired) return <ContinuedMarker item={row.item} />;
         return row.item.kind === 'error' ? (
           <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-rose-500/20 bg-rose-500/[0.06] px-3.5 py-2.5 text-ui text-rose-100" role="alert" data-chat-item="error" data-chat-id={row.item.id}>
             <CircleAlert className="mt-0.5 size-4 shrink-0 text-rose-300" />
@@ -318,6 +320,34 @@ const deliveries: Record<string, { label: MessageKey; className: string }> = {
   // machine, is still starting. It goes in once that is done.
   starting: { label: 'chat.delivery.starting', className: 'text-subtle' },
 };
+
+// ContinuedMarker is where a chat left idle past its prompt cache carried on
+// from a summary in a fresh session (internal/chat/idlecompact.go). Nothing
+// went wrong and nothing needs doing, so it is a quiet divider rather than a
+// notice; it opens on what the fresh session is told.
+function ContinuedMarker({ item }: { item: T.ChatItem }) {
+  const t = useT();
+  const c = item.cacheExpired!;
+  const why = t('chat.timeline.continuedWhy', { minutes: Math.round(c.ttlSeconds / 60), tokens: formatTokens(c.contextUsed) });
+  return (
+    <details className="group/continued mb-4" data-chat-item="notice" data-chat-continued data-chat-id={item.id}>
+      <summary className="flex cursor-default list-none items-center gap-2 px-1 text-[11.5px] text-faint hover:text-tertiary" title={why}>
+        <span className="h-px min-w-4 flex-1 bg-line" />
+        <History className="size-3.5 shrink-0" />
+        <span className="shrink-0" data-chat-text>
+          {t('chat.timeline.continued')}
+        </span>
+        <span className="hidden min-w-0 truncate sm:inline">· {why}</span>
+        <ChevronRight className="size-3 shrink-0 transition-transform group-open/continued:rotate-90" />
+        <span className="h-px min-w-4 flex-1 bg-line" />
+      </summary>
+      <div className="mt-1.5 rounded-xl border border-line bg-surface-faint px-3.5 py-2.5 text-[12px] text-subtle">
+        <p className="break-words leading-relaxed">{t('chat.timeline.handoff')}</p>
+        <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-raised p-2.5 font-mono text-[11.5px] text-tertiary">{item.handoff}</pre>
+      </div>
+    </details>
+  );
+}
 
 // CompactionCard is the chat saving its conversation to the project's memory
 // and carrying on in a fresh session ([D73]). It is up while that runs, so a

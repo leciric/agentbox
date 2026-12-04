@@ -454,6 +454,8 @@ pub struct Settings {
     pub resume_after_limit: bool,
     #[serde(rename = "continueAfterRestart")]
     pub continue_after_restart: bool,
+    #[serde(rename = "compactIdleChats")]
+    pub compact_idle_chats: bool,
     #[serde(rename = "fewerWorkersForMemory")]
     pub fewer_workers_for_memory: bool,
     #[serde(rename = "creditAITool")]
@@ -642,6 +644,8 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub continue_after_restart: Option<bool>,
+    #[serde(rename = "compactIdleChats", skip_serializing_if = "Option::is_none")]
+    pub compact_idle_chats: Option<bool>,
     #[serde(
         rename = "fewerWorkersForMemory",
         skip_serializing_if = "Option::is_none"
@@ -5762,6 +5766,8 @@ pub struct ChatItem {
     pub goal: Option<AgentGoal>,
     #[serde(skip_serializing_if = "is_empty")]
     pub handoff: String,
+    #[serde(rename = "cacheExpired", skip_serializing_if = "Option::is_none")]
+    pub cache_expired: Option<ChatCacheExpired>,
     #[serde(rename = "projectMessage", skip_serializing_if = "Option::is_none")]
     pub project_message: Option<ChatProjectMessage>,
     #[serde(rename = "scheduledRun", skip_serializing_if = "Option::is_none")]
@@ -5920,6 +5926,15 @@ pub struct ChatCompaction {
     pub waiting: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatCacheExpired {
+    #[serde(rename = "ttlSeconds")]
+    pub ttl_seconds: i64,
+    #[serde(rename = "contextUsed")]
+    pub context_used: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

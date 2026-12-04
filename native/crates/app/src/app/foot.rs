@@ -341,7 +341,12 @@ impl AppView {
             let (client, item) = (self.client.clone(), m.clone());
             cx.spawn(async move |this, cx| {
                 let id = item.id.clone();
-                let res = media::fetch(client, item).await;
+                // A screenshot's card draws its thumbnail, not its file.
+                let res = if still {
+                    media::fetch(client, item).await
+                } else {
+                    media::fetch_thumb(client, item).await
+                };
                 this.update(cx, |this, cx| {
                     match res {
                         Ok(p) => {

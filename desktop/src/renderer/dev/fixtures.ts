@@ -342,6 +342,58 @@ export function compactionThread(): T.ChatThread {
   };
 }
 
+// continuedThread is an agent's chat that sat idle past its hour of prompt
+// cache and was carried on from a summary (internal/chat/idlecompact.go): the
+// marker between its turns, and the next message answered by the fresh
+// session.
+export function continuedThread(): T.ChatThread {
+  const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  let n = 0;
+  const item = (minutesAgo: number, it: Partial<T.ChatItem> & { kind: string; turn: string }): T.ChatItem => ({ id: `k${++n}`, createdAt: at(minutesAgo), updatedAt: at(minutesAgo), ...it });
+  const done = (minutesAgo: number) => ({ state: 'completed', endedAt: at(minutesAgo) });
+  const handoff = [
+    '[AgentBox: context transfer] This conversation sat idle for longer than its prompt cache lasts (1-hour), so rather than re-read all of it uncached it carries on in this new session.',
+    '',
+    "This is the conversation so far, written out because this session didn't take part in it. Carry on from its end: the message after this one is the user's next.",
+    '',
+    '### Turn 1',
+    '',
+    'User: Add a "New project" button to the sidebar, under the project list.',
+    '',
+    'You ran 14 commands, edited 3 files and read 22 files.',
+    '',
+    'You answered: The button is in Sidebar.tsx under the project list; it opens the same dialog as File → New project. Typecheck and the sidebar tests pass.',
+    '',
+    '### Turn 2',
+    '',
+    'User: Make it fit the folded rail too.',
+    '',
+    'You ran 6 commands and edited 1 file.',
+    '',
+    'You answered: Folded, it shows only the plus icon with a tooltip.',
+  ].join('\n');
+  return {
+    agent: `${PROJECT}/agent-12`,
+    seq: 1,
+    session: { state: 'ready', tool: 'claude', options: [], commands: [] },
+    items: [
+      item(190, { kind: 'user', turn: 'k1', text: 'Add a "New project" button to the sidebar, under the project list.', result: done(170) }),
+      item(170, { kind: 'assistant', turn: 'k1', text: 'The button is in `Sidebar.tsx` under the project list; it opens the same dialog as File → New project. Typecheck and the sidebar tests pass.' }),
+      item(160, { kind: 'user', turn: 'k3', text: 'Make it fit the folded rail too.', result: done(150) }),
+      item(150, { kind: 'assistant', turn: 'k3', text: 'Folded, it shows only the plus icon with a tooltip.' }),
+      item(90, {
+        kind: 'notice',
+        turn: 'k3',
+        text: 'Continued from a summary: the chat was idle longer than its 1-hour prompt cache lasts, so the next message starts a fresh session instead of re-sending 152k tokens of context uncached.',
+        handoff,
+        cacheExpired: { ttlSeconds: 3600, contextUsed: 152_000 },
+      }),
+      item(2, { kind: 'user', turn: 'k6', text: 'Now add a keyboard shortcut for it.', result: done(1) }),
+      item(1, { kind: 'assistant', turn: 'k6', text: 'Added ⌘⇧N (Ctrl+Shift+N elsewhere) for the New project dialog, next to the button.' }),
+    ],
+  };
+}
+
 export interface FixtureData {
   agents: T.Agent[];
   events: T.AgentEvent[];
@@ -764,6 +816,8 @@ export function buildFixtures(): FixtureData {
 // a drawn thumbnail for a screenshot, the text of a log. Filled by
 // mediaItems, read by installDevBridge.
 const mediaFiles = new Map<string, string>();
+// mediaThumbs is what its mediaThumbUrl serves, where it isn't the file itself.
+const mediaThumbs = new Map<string, string>();
 
 // setMediaFile serves url as item id's file, for fixtures made outside this file.
 // setNotifications gives the dev bridge its notifications (the questions are
@@ -805,13 +859,16 @@ export function setMediaFile(id: string, url: string): void {
 // every kind, so the gallery and its search can be checked at the size a busy
 // project reaches, with names, file names and notes long and unbroken enough
 // to push a card or the toolbar wider than its column.
-export function mediaItems(count = 360): T.MediaItem[] {
+// files, when given, is a server with real files for them (scripts/media-bench.mjs):
+// its /media/<id>.png and .mp4 for screenshots and recordings.
+export function mediaItems(count = 360, files = ''): T.MediaItem[] {
   const agents = [
     { name: 'agent-12', title: 'Add a "New project" button to the Sidebar' },
     { name: 'agent-96', title: 'Fix the agent rail overflowing on wide text' },
     { name: 'agent-97', title: 'Long path agent' },
     { name: 'agent-99', title: 'PR agent' },
-    ...Array.from({ length: 10 }, (_, n) => ({ name: `agent-${100 + n}`, title: `Fixture agent number ${n + 1}` })),
+    // A gallery at scale has many more agents.
+    ...Array.from({ length: count > 1000 ? 56 : 10 }, (_, n) => ({ name: `agent-${100 + n}`, title: `Fixture agent number ${n + 1}` })),
   ];
   const kinds = ['screenshot', 'recording', 'note', 'report', 'log', 'file', 'screenshot', 'note'];
   const topics = ['checkout', 'sidebar-overflow', 'login-flow', 'settings-agents-defaults', 'media-gallery', 'release-dry-run', 'rail-folded', 'pull-requests'];
@@ -850,7 +907,10 @@ export function mediaItems(count = 360): T.MediaItem[] {
       meta: kind === 'recording' ? { duration: 12 + (i % 50) } : kind === 'report' ? { tests: { passed: 40 + (i % 9), failed: i % 3, skipped: 1 } } : {},
       createdAt: new Date(now - i * 7 * 60_000).toISOString(),
     };
-    if (kind === 'screenshot') {
+    if (files && (kind === 'screenshot' || kind === 'recording')) {
+      mediaFiles.set(id, `${files}/media/${id}.${ext}`);
+      mediaThumbs.set(id, `${files}/thumb/${id}.${ext}`);
+    } else if (kind === 'screenshot') {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="${colors[i % colors.length]}" opacity="0.35"/><rect x="16" y="16" width="120" height="168" rx="8" fill="#fff" opacity="0.15"/><text x="152" y="104" font-family="sans-serif" font-size="18" fill="#fff">${topic}</text></svg>`;
       mediaFiles.set(id, `data:image/svg+xml,${encodeURIComponent(svg)}`);
     } else if (kind === 'log') {
@@ -862,8 +922,9 @@ export function mediaItems(count = 360): T.MediaItem[] {
 }
 
 // seedMedia gives the project, and agent-99, the gallery mediaItems makes.
-export function seedMedia(queryClient: QueryClient): void {
-  devState.media = mediaItems();
+// count and files make it bigger, with real files (mediaItems).
+export function seedMedia(queryClient: QueryClient, count?: number, files?: string): void {
+  devState.media = mediaItems(count, files);
   queryClient.setQueryData(['media', `${PROJECT}/agent-99`], devState.media.filter((m) => m.agentName === 'agent-99'));
 }
 
@@ -875,8 +936,8 @@ export function setDevMedia(items: T.MediaItem[]): void {
 
 // seedAllMedia gives the all-projects Media view the same gallery's
 // screenshots and recordings, with every third item moved to a second project.
-export function seedAllMedia(): void {
-  const all = mediaItems(720)
+export function seedAllMedia(count = 720, files = ''): void {
+  const all = mediaItems(count, files)
     .filter((m) => m.kind === 'screenshot' || m.kind === 'recording')
     .map((m, i) => (i % 3 === 0 ? { ...m, agent: `organic/${m.agentName}` } : m));
   setNotifications([], all);
@@ -885,11 +946,12 @@ export function seedAllMedia(): void {
 // devMedia answers GET /v1/media and /v1/media/counts the way the daemon
 // does (internal/daemon/media_list.go), from the fixtures' galleries; its
 // cursor is a plain offset.
+// The galleries sorted, made again only when they change: at ?scale= sizes,
+// sorting every request was the most of what a Media view's open measured.
+let devSorted: { media?: T.MediaItem[]; allMedia?: T.MediaItem[]; all: T.MediaItem[] } | undefined;
 function devMedia(path: string): unknown {
   const url = new URL(path, 'http://dev');
   const q = url.searchParams;
-  const pool = new Map<string, T.MediaItem>();
-  for (const m of [...(devState.media ?? []), ...(devState.allMedia ?? [])]) pool.set(m.id, m);
   const scope: MediaScope = {
     project: q.get('project') ?? undefined,
     agent: q.get('agent') ?? undefined,
@@ -898,17 +960,28 @@ function devMedia(path: string): unknown {
     favorite: q.has('favorite'),
     q: q.get('q') ?? undefined,
   };
-  const all = [...pool.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  if (devSorted?.media !== devState.media || devSorted?.allMedia !== devState.allMedia) {
+    const pool = new Map<string, T.MediaItem>();
+    for (const m of [...(devState.media ?? []), ...(devState.allMedia ?? [])]) pool.set(m.id, m);
+    const sorted = [...pool.values()].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
+    devSorted = { media: devState.media, allMedia: devState.allMedia, all: sorted };
+  }
+  const all = devSorted!.all;
   const keep = (m: T.MediaItem, s: MediaScope) => inScope(s, m) && (!q.has('unseen') || m.unseen === true);
   if (url.pathname.endsWith('/counts')) {
     const base = { kinds: scope.kinds };
     const out: T.MediaCounts = { total: 0, bytes: 0, kinds: {}, favorites: 0, unseen: 0, agents: [], projects: [], matching: 0, matchingBytes: 0 };
-    for (const m of all.filter((m) => inScope(base, m))) {
+    const projects = new Map<string, T.MediaProjectCount>();
+    const agents = new Map<string, T.MediaAgentCount>();
+    for (const m of all) {
+      if (!inScope(base, m)) continue;
       const [project, name] = m.agent.split('/');
-      const p = out.projects.find((x) => x.project === project) ?? out.projects[out.projects.push({ project, count: 0 }) - 1];
+      let p = projects.get(project);
+      if (!p) projects.set(project, (p = out.projects[out.projects.push({ project, count: 0 }) - 1]));
       p.count++;
       if (scope.project && project !== scope.project) continue;
-      const a = out.agents.find((x) => x.agent === m.agent) ?? out.agents[out.agents.push({ agent: m.agent, name, title: m.agentTitle, gone: m.agentGone, count: 0, bytes: 0 }) - 1];
+      let a = agents.get(m.agent);
+      if (!a) agents.set(m.agent, (a = out.agents[out.agents.push({ agent: m.agent, name, title: m.agentTitle, gone: m.agentGone, count: 0, bytes: 0 }) - 1]));
       a.count++;
       a.bytes += m.size;
       if (scope.agent && name !== scope.agent) continue;
@@ -926,11 +999,19 @@ function devMedia(path: string): unknown {
   }
   const from = Number(q.get('cursor') || 0);
   const limit = Number(q.get('limit') || 0);
-  const items = all.filter((m) => keep(m, scope));
-  if (!limit) return items;
-  const page: T.MediaPage = { items: items.slice(from, from + limit) };
-  if (from + limit < items.length) page.next = String(from + limit);
-  return page;
+  if (!limit) return all.filter((m) => keep(m, scope));
+  // A page reads only as far as its end, as the daemon's does.
+  const items: T.MediaItem[] = [];
+  let seen = 0;
+  for (const m of all) {
+    if (!keep(m, scope)) continue;
+    if (seen++ < from) continue;
+    if (items.length === limit) {
+      return { items, next: String(from + limit) } satisfies T.MediaPage;
+    }
+    items.push(m);
+  }
+  return { items } satisfies T.MediaPage;
 }
 
 function stacked(number: number, title: string, headBranch: string, baseBranch: string, agent: string, additions: number, deletions: number): T.PullRequest {
@@ -1995,6 +2076,7 @@ let defaultsSettings = {
   firstRun: false,
   resumeAfterLimit: true,
   continueAfterRestart: true,
+  compactIdleChats: true,
   fewerWorkersForMemory: true,
   creditAITool: false,
   builtWithBadge: false,
@@ -2133,6 +2215,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     'defaultClaudeEffort',
     'resumeAfterLimit',
     'continueAfterRestart',
+    'compactIdleChats',
     'fewerWorkersForMemory',
     'creditAITool',
     'builtWithBadge',
@@ -2879,11 +2962,16 @@ export function installDevBridge(): void {
       // The galleries read a page at a time, and their counts.
       if (method === 'GET' && (devState.media || devState.allMedia) && /^\/v1\/media(\/counts)?(\?|$)/.test(path))
         return { status: 200, body: JSON.stringify(devMedia(path)), contentType: 'application/json' };
-      // The ?media= scenarios' gallery, the project's and agent-99's.
-      if (method === 'GET' && devState.media && path.startsWith(`/v1/projects/${PROJECT}/media`))
-        return { status: 200, body: JSON.stringify(devState.media), contentType: 'application/json' };
-      if (method === 'GET' && devState.media && path === `/v1/agents/${PROJECT}/agent-99/media`)
-        return { status: 200, body: JSON.stringify(devState.media.filter((m) => m.agentName === 'agent-99')), contentType: 'application/json' };
+      // A project's and an agent's lists and counts, paged and filtered as
+      // GET /v1/media is: answering the whole gallery here drew every item
+      // of a ?scale= gallery at once.
+      const scoped = method === 'GET' && devState.media ? path.match(/^\/v1\/(?:projects\/([^/?]+)|agents\/([^/?]+)\/([^/?]+))\/media(\/counts)?(?:\?(.*))?$/) : null;
+      if (scoped) {
+        const q = new URLSearchParams(scoped[5] ?? '');
+        q.set('project', decodeURIComponent(scoped[1] ?? scoped[2]));
+        if (scoped[3]) q.set('agent', decodeURIComponent(scoped[3]));
+        return { status: 200, body: JSON.stringify(devMedia(`/v1/media${scoped[4] ?? ''}?${q}`)), contentType: 'application/json' };
+      }
       // Nothing is ready to review unless a scenario says so (dev/review.tsx).
       if (method === 'GET' && path.startsWith('/v1/review')) return { status: 200, body: JSON.stringify(pageOf([])), contentType: 'application/json' };
       // Outside the ?notify= scenarios the inbox has no questions: what fell
@@ -3014,6 +3102,7 @@ export function installDevBridge(): void {
     },
     target: { get: async () => ({ kind: 'local' }), set: async (t: unknown) => t, onChange: () => () => {} },
     mediaUrl: (id: string) => mediaFiles.get(id) ?? '',
+    mediaThumbUrl: (id: string) => mediaThumbs.get(id) ?? mediaFiles.get(id) ?? '',
     chatImageUrl: (path: string) => (path.includes('/chat/files/') ? toneUrl() : (pagePageUrl(path) ?? '')),
     pageThumb: (path: string) => pageThumbUrl(path),
     // No render host here: a chat's page is its frame's srcdoc (RichBlock).

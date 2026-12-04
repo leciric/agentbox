@@ -95,6 +95,11 @@ func (c *conversation) ownCompaction(ad *adapter, u acp.SessionUpdate) bool {
 	applyTool(it.Tool, u)
 	c.touch(it)
 	c.flush(true)
+	if c.turn == nil && !c.gone {
+		// The compaction read the session's cache and wrote a smaller one,
+		// which runs from now (idlecompact.go).
+		c.startCacheClock()
+	}
 	return true
 }
 

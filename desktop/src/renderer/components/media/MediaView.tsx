@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Check, Circle, Download, Images, LoaderCircle, MessagesSquare, MousePointerClick, Star, StickyNote } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { startTransition, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
@@ -23,7 +23,7 @@ import {
   type MediaHome,
   type MediaScopeName,
 } from '../../lib/mediaFilter';
-import { loadedItems, useMediaCounts, useMediaPages, useNextPageNear } from '../../lib/mediaPages';
+import { loadedItems, prefetchMedia, useMediaCounts, useMediaPages, useNextPageNear } from '../../lib/mediaPages';
 import { byDay, useMarkSeen, useSeeMedia } from '../../lib/notifications';
 import { isNew, markSeen as markPagesSeen, openPage } from '../../lib/pages';
 import { projectLabel } from '../../lib/projectName';
@@ -63,6 +63,11 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requests]);
   const set = (patch: Partial<MediaFilter>) => setFilter((f) => ({ ...f, ...patch }));
+  const queryClient = useQueryClient();
+  // The same scope as the list's below, without a search: what a scope opens on.
+  const readAhead = (f: MediaFilter) => {
+    if (showsMedia(f)) prefetchMedia(queryClient, { project: f.project, agent: f.agent, only: f.kind, unseen: f.unseen, favorite: f.favorite });
+  };
   const scope = activeScope(filter, home);
   const own = !!agent && scope === 'agent';
 
@@ -100,10 +105,14 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
   const scopePages = pagesIn(allPages, { ...filter, kind: pageKind, unseen: false, favorite: false }, '');
   const freshPages = scopePages.filter((e) => isNew(e.page));
   const entries = interleave(items, pages, !withMedia || !media.hasNextPage);
+  // The first paint holds one screenful of cards, the rest a frame later.
+  const firstScreen = useFirstScreen(entries.length);
   const index = items.findIndex((m) => m.id === openId);
   useNextPageNear(media, index, items.length);
 
-  const mediaTotal = counts.data?.total ?? 0;
+  // The first page draws without waiting for the counts, which read every
+  // item: until they come, what it holds is what there is.
+  const mediaTotal = counts.data?.total ?? loaded.length;
   const total = mediaTotal + scopePages.length;
   const bytes = counts.data?.bytes ?? 0; // what the media take on disk, since freeing that is why you delete them
   const filtered = !!filter.kind || filter.unseen || filter.favorite || !!search.trim();
@@ -148,6 +157,9 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
                   key={s}
                   aria-pressed={scope === s}
                   data-media-scope={s}
+                  // Its first page, read as the pointer comes, so it opens on it.
+                  onPointerEnter={() => readAhead(withScope(filter, s, home))}
+                  onFocus={() => readAhead(withScope(filter, s, home))}
                   onClick={() => {
                     setFilter(withScope(filter, s, home));
                     setSelecting(false);
@@ -278,7 +290,7 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
           <NoMatch query={search} onClear={() => setQuery('')} />
         ) : (
           <div className="flex flex-col gap-5">
-            {byDay(entries, (e) => e.at, now).map(([day, list]) => (
+            {byDay(entries.slice(0, firstScreen), (e) => e.at, now).map(([day, list]) => (
               <section key={day} className="flex flex-col gap-2.5" data-media-day={day}>
                 <h2 className="flex items-baseline gap-2 px-1 text-ui font-medium text-secondary">
                   {day}
@@ -306,7 +318,8 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
                 </div>
               </section>
             ))}
-            <MoreMedia pages={media} />
+            {/* Not while the first screenful is all that's drawn: it would read the next page at once. */}
+            {firstScreen >= entries.length && <MoreMedia pages={media} />}
           </div>
         )}
       </div>
@@ -351,6 +364,22 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
 // activeScope is the scope button a filter is on: the home agent's, the
 // home project's (any of its agents chosen), or everything, which is also
 // any other project's.
+// useFirstScreen is how many cards a gallery draws: when it opens, as many as
+// fill the window (cards are at least 240px wide and about 220px tall), and
+// from the next frame, all it has. Mounting a whole page of forty cards in the
+// first commit was most of a cold open's script time, for cards below the
+// fold; the rest now mount as a transition, after the first paint.
+function useFirstScreen(count: number): number {
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    if (all) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setAll(true)));
+    return () => cancelAnimationFrame(frame);
+  }, [all]);
+  if (all) return count;
+  return Math.ceil(window.innerWidth / 240) * Math.ceil(window.innerHeight / 220);
+}
+
 function activeScope(f: MediaFilter, home: MediaHome): MediaScopeName {
   if (home.agent && atHome(f, 'agent', home)) return 'agent';
   if (home.project && f.project === home.project) return 'project';
