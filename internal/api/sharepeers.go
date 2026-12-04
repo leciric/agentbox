@@ -140,6 +140,15 @@ type ShareRemote struct {
 	// why it isn't, when it isn't.
 	Machine      bool   `json:"machine"`
 	MachineError string `json:"machineError,omitempty"`
+	// LeadProjects are this AgentBox's projects whose leads the leads of
+	// its projects may message (message_project): none until chosen.
+	LeadProjects []string `json:"leadProjects"`
+}
+
+// UpdateShareRemoteRequest is PATCH /v1/share/remotes/{id}: what is left out
+// stays as it is.
+type UpdateShareRemoteRequest struct {
+	LeadProjects *[]string `json:"leadProjects,omitempty"`
 }
 
 // Where the agents a project's chat makes for a paired AgentBox run, as its
@@ -300,6 +309,12 @@ func (c *Client) AddShareRemote(ctx context.Context, link string) (ShareRemote, 
 func (c *Client) ShareRunOn(ctx context.Context, project string) (ShareRunOn, error) {
 	var out ShareRunOn
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/run-on", nil, &out)
+}
+
+// UpdateShareRemote changes what a remote may do here.
+func (c *Client) UpdateShareRemote(ctx context.Context, id string, req UpdateShareRemoteRequest) (ShareRemote, error) {
+	var out ShareRemote
+	return out, c.do(ctx, http.MethodPatch, "/v1/share/remotes/"+url.PathEscape(id), req, &out)
 }
 
 // RemoveShareRemote forgets a pairing with another AgentBox.

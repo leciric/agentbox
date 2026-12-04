@@ -34,7 +34,8 @@ type ShareQueued struct {
 	// Remote is the owner's id here (ShareRemote.ID), and Owner its name.
 	Remote string `json:"remote"`
 	Owner  string `json:"owner"`
-	// Kind is ShareDidMessage, ShareDidPrompt or ShareDidAnswer.
+	// Kind is ShareDidMessage, ShareDidPrompt, ShareDidAnswer, or
+	// ShareQueuedLead for a lead's message to a lead of the owner's.
 	Kind string `json:"kind"`
 	// Project is the project as it is known here ("<remote>~<project>").
 	Project string `json:"project"`
@@ -68,3 +69,7 @@ func (c *Client) ShareOutbox(ctx context.Context) ([]ShareQueued, error) {
 func (c *Client) CancelShareQueued(ctx context.Context, id int64) error {
 	return c.do(ctx, http.MethodDelete, "/v1/share/outbox/"+strconv.FormatInt(id, 10), nil, nil)
 }
+
+// ShareQueuedLead is a kept write that is one of this AgentBox's leads
+// messaging a lead of the owner's (message_project).
+const ShareQueuedLead = "lead-message"

@@ -5340,12 +5340,21 @@ pub struct ShareRemote {
     pub machine: bool,
     #[serde(rename = "machineError", skip_serializing_if = "is_empty")]
     pub machine_error: String,
+    #[serde(rename = "leadProjects", deserialize_with = "nullable")]
+    pub lead_projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddShareRemoteRequest {
     pub link: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateShareRemoteRequest {
+    #[serde(rename = "leadProjects", skip_serializing_if = "Option::is_none")]
+    pub lead_projects: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5991,6 +6000,8 @@ pub struct ChatProjectMessage {
     #[serde(rename = "expectsReply", skip_serializing_if = "is_empty")]
     pub expects_reply: bool,
     pub hop: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

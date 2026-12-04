@@ -335,7 +335,7 @@ func TestProjectMessagesAreCheckedScrubbedAndFenced(t *testing.T) {
 	if cards := projectCards(t, d, "api"); len(cards) != 1 || strings.Contains(cards[0].Text, token) {
 		t.Errorf("api's card shows %+v", cards)
 	}
-	notice := projectNotice(t1, messages[0], api.ProjectMessageSent)
+	notice := projectNotice(t1, messages[0], api.ProjectMessageSent, "web", "")
 	if strings.Count(notice, "</project-message>") != 1 || !strings.Contains(notice, "[project-message]") {
 		t.Errorf("the message closed its own fence:\n%s", notice)
 	}

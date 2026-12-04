@@ -102,6 +102,9 @@ func shareNoticeFor(typ string, data json.RawMessage, peer string) bool {
 	case shareNoticeEvent:
 		var n shareNotice
 		return json.Unmarshal(data, &n) == nil && n.Peer == peer
+	case shareLeadEvent:
+		var l shareLead
+		return json.Unmarshal(data, &l) == nil && l.Peer == peer
 	case api.EventNotification:
 		var n api.Notification
 		return json.Unmarshal(data, &n) == nil && n.Kind == api.NotifyMedia

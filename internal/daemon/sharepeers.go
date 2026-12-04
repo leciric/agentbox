@@ -378,6 +378,7 @@ func (s *Server) removeSharePeer(w http.ResponseWriter, r *http.Request) error {
 	if err := s.store.RemoveSharePeer(r.Context(), id); err != nil {
 		return err
 	}
+	_ = s.store.ForgetPairedLeadOps(r.Context(), id, time.Now().Add(-30*24*time.Hour))
 	sh := s.peering
 	sh.end(id, func(shareOpen) bool { return true })
 	sh.mu.Lock()
@@ -733,6 +734,20 @@ func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.Sha
 			return
 		}
 	}
+	// What this machine's leads sent its leads, and it hasn't acknowledged
+	// yet: again, which it does once (pairedleads.go).
+	if downs, err := s.store.ShareDownbox(ctx, p.ID); err == nil {
+		for _, d := range downs {
+			var op pairedLeadOp
+			if json.Unmarshal(d.Body, &op) != nil {
+				continue
+			}
+			data, _ := json.Marshal(shareLead{Peer: p.ID, Project: op.From, Op: op})
+			if send(api.Event{Type: shareLeadEvent, Time: time.Now(), Data: data}) != nil {
+				return
+			}
+		}
+	}
 	keepalive := time.NewTicker(cmp.Or(s.keepalive, 15*time.Second))
 	defer keepalive.Stop()
 	// What it reaches is read again now and then, so a project unshared
@@ -830,12 +845,16 @@ var shareChatRoute = regexp.MustCompile(`^(POST|PUT|PATCH|DELETE) /v1/(` +
 	`|agents/[^/]+/[^/]+/chat/(messages|cancel|start|permissions/[^/]+|options/[^/]+)` +
 	`|projects/[^/]+/questions/[^/]+/answer` +
 	`|projects/[^/]+/sessions(/[^/]+(/(snooze|close|reopen))?)?` +
+	`|projects/[^/]+/paired-leads` +
 	`)/?$`)
 
 // shareViewRoute is what a peer that may only look still sends: saying what
 // it has open (sharepeople.go), that it read a session, and that it opened
 // an agent (which wakes one stopped while idle, as opening it here does).
-var shareViewRoute = regexp.MustCompile(`^(PUT /v1/here|DELETE /v1/here/[^/]+|POST /v1/projects/[^/]+/sessions/[^/]+/seen|PUT /v1/agents/[^/]+/[^/]+/viewing)/?$`)
+// It also says which of its projects the owner's leads may message, and
+// acknowledges what they sent (pairedleads.go).
+var shareViewRoute = regexp.MustCompile(`^(PUT /v1/here|DELETE /v1/here/[^/]+|POST /v1/projects/[^/]+/sessions/[^/]+/seen|PUT /v1/agents/[^/]+/[^/]+/viewing` +
+	`|POST /v1/paired-leads/ack|PUT /v1/paired-leads/projects)/?$`)
 
 // shareHandsOn are the reads that hand over the machine: an agent's
 // terminal and its desktops, whose streams carry keys and clicks back.
@@ -891,6 +910,8 @@ func shareRouteIn(method, path string) shareRoute {
 		return shareRoute{global: "here"}
 	case method == http.MethodPost && path == "/v1/agents":
 		return shareRoute{bodyProject: true}
+	case method == http.MethodPost && path == "/v1/paired-leads/ack", method == http.MethodPut && path == "/v1/paired-leads/projects":
+		return shareRoute{global: "paired-leads"}
 	}
 	m := shareProjectRoute.FindStringSubmatch(path)
 	if m == nil {

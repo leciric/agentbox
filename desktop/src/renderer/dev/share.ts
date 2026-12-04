@@ -36,8 +36,8 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
       { id: 'peer_dev', name: 'CI runner', paired: ago(30), lastSeen: '', online: false, allProjects: false, projects: [], slots: 0, running: 0, access: 'view', ownMachine: false, machine: false, sync: false, usage: usage(0, 0) },
     ],
     remotes: [
-      { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: ago(60 * 24 * 20), projects: 3, machine: true },
-      { id: 'remote_eve', name: 'Eve’s studio', url: 'https://quiet-river-1234.trycloudflare.com', paired: ago(60 * 24 * 4), projects: 1, error: 'not reachable since 09:12: connection refused', machine: false, machineError: 'its AgentBox is offline' },
+      { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: ago(60 * 24 * 20), projects: 3, leadProjects: [], machine: true },
+      { id: 'remote_eve', name: 'Eve’s studio', url: 'https://quiet-river-1234.trycloudflare.com', paired: ago(60 * 24 * 4), projects: 1, error: 'not reachable since 09:12: connection refused', leadProjects: [], machine: false, machineError: 'its AgentBox is offline' },
     ],
   };
   // ?share=none: nothing paired either way.
@@ -106,7 +106,7 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
       }
     }
     if (method === 'POST' && path === '/v1/share/remotes') {
-      const r: T.ShareRemote = { id: 'remote_new', name: 'Frank’s desktop', url: 'https://frank.example.com', paired: new Date().toISOString(), projects: 2, machine: false };
+      const r: T.ShareRemote = { id: 'remote_new', name: 'Frank’s desktop', url: 'https://frank.example.com', paired: new Date().toISOString(), projects: 2, leadProjects: [], machine: false };
       st = { ...st, remotes: [...st.remotes, r] };
       return answer(r);
     }

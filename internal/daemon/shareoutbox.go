@@ -308,6 +308,9 @@ func (s *Server) deliverOutbox(ctx context.Context, c *remoteConn) (waiting bool
 				s.logf("share: forgetting a sent %s: %v", q.Kind, err)
 			}
 			s.logf("share: %s is back; sent the %s in %s kept for it", c.r.Name, q.Kind, q.Project)
+		} else if q.Kind == api.ShareQueuedLead {
+			// A lead's message: its lead hears why, and nothing waits.
+			s.pairedRefusedUp(ctx, c, q, res)
 		} else {
 			why := refusedWhy(c, res)
 			if err := s.store.RefuseShareQueued(ctx, q.ID, why); err != nil {

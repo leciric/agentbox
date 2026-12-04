@@ -186,7 +186,10 @@ func (s *Server) runRemoteFrom(ctx context.Context, r state.ShareRemote, was *re
 }
 
 func (s *Server) shareRemoteInfo(r state.ShareRemote) api.ShareRemote {
-	out := api.ShareRemote{ID: r.ID, Name: r.Name, URL: r.URL, Paired: r.Created}
+	out := api.ShareRemote{ID: r.ID, Name: r.Name, URL: r.URL, Paired: r.Created, LeadProjects: r.LeadProjects}
+	if out.LeadProjects == nil {
+		out.LeadProjects = []string{}
+	}
 	if c := s.remoteConn(r.ID); c != nil {
 		c.mu.Lock()
 		out.Projects, out.Error = len(c.projects), cmp.Or(c.gone, c.err)
@@ -292,6 +295,7 @@ func (s *Server) removeShareRemote(w http.ResponseWriter, r *http.Request) error
 	}
 	rs.mu.Unlock()
 	s.forgetRemoteHere(id)
+	_ = s.store.ForgetPairedLeadOps(r.Context(), id, time.Now().Add(-30*24*time.Hour))
 	s.publishShare(r.Context())
 	s.events.publish(api.EventProject, struct{}{})
 	s.publishOutbox(r.Context()) // what waited for it went with it
@@ -363,8 +367,10 @@ func (s *Server) remoteEventsOnce(ctx context.Context, c *remoteConn) error {
 	if hadErr {
 		s.publishShare(ctx)
 	}
-	// Reached: it is told where this machine is, if it wasn't yet.
+	// Reached: it is told where this machine is, if it wasn't yet, and
+	// which projects here its leads may message.
 	s.peering.addrs.soon("remote/" + c.r.ID)
+	go s.sendLeadProjects(ctx, c)
 	s.events.publish(api.EventProject, struct{}{})
 	for {
 		ev, err := next()
@@ -386,6 +392,11 @@ func (s *Server) remoteEventsOnce(ctx context.Context, c *remoteConn) error {
 		case shareNoticeEvent:
 			// A notification for this AgentBox's user (sharenotices.go).
 			s.remoteNoticeIn(ctx, data)
+			continue
+		case shareLeadEvent:
+			// One of its leads writing to one of this machine's, as it
+			// named them (pairedleads.go).
+			s.leadDownFromOwner(ctx, c, ev.Data)
 			continue
 		case api.EventNotification:
 			// The owner's user's, from an owner from before it kept them:

@@ -43,6 +43,10 @@
 //   ?homeAsk=1              the Home chat asked the project's lead something
 //                           and got its answer: cards in both chats (with
 //                           &home=1 for the Home chat's side)
+//   ?pairedLeads=1          the project's lead and a lead on a paired AgentBox
+//                           (Ana's web) talking; with &settings=share, Settings
+//                           → Share with Alice's AgentBox, whose leads may
+//                           message this project's
 //   ?homeAsk=lead           the other way round: the lead asked the Home chat
 //                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
@@ -412,7 +416,7 @@ import { Markdown } from '../components/chat/Markdown';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -896,6 +900,29 @@ queryClient.setQueryData(['instructions'], {
   updatedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
   limit: 4000,
 } satisfies T.Instructions);
+if (params.get('pairedLeads') === '1') {
+  for (const ref of [`${PROJECT}/lead`, `${PROJECT}/lead.prod-login-500s`]) {
+    queryClient.setQueryData<T.ChatThread>(['chat', ref], (thread) => {
+      const base = thread ?? { ...leadChat(), agent: ref, session: { ...leadChat().session, state: 'ready' } };
+      return { ...base, items: [...base.items, ...pairedLeadChats()] };
+    });
+  }
+  chooseSession(PROJECT, 'prod-login-500s');
+  queryClient.setQueryData(['share'], pairedShareStatus());
+  type Bridge = { request: (method: string, path: string, body?: unknown) => Promise<unknown> };
+  const bridge = (window as unknown as { agentbox: Bridge }).agentbox;
+  const inner = bridge.request;
+  let share = pairedShareStatus();
+  bridge.request = async (method, path, body) => {
+    if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(share), contentType: 'application/json' };
+    if (method === 'PATCH' && path.startsWith('/v1/share/remotes/')) {
+      const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateShareRemoteRequest;
+      share = { ...share, remotes: share.remotes.map((r) => ({ ...r, leadProjects: req.leadProjects ?? r.leadProjects })) };
+      return { status: 200, body: JSON.stringify(share.remotes[0]), contentType: 'application/json' };
+    }
+    return inner(method, path, body);
+  };
+}
 if (params.get('homeAsk') === '1' || params.get('homeAsk') === 'lead') {
   const { lead, home: homeItems } = homeAskChats(params.get('homeAsk') === 'lead');
   // The lead's session most recently active is the one asked: either the

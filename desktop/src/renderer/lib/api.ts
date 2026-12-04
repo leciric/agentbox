@@ -256,6 +256,7 @@ export const api = {
   updateSharePeer: (id: string, req: T.UpdateSharePeerRequest) => call<T.SharePeer>('PATCH', `/v1/share/peers/${encodeURIComponent(id)}`, req),
   removeSharePeer: (id: string) => call<void>('DELETE', `/v1/share/peers/${encodeURIComponent(id)}`),
   addShareRemote: (link: string) => call<T.ShareRemote>('POST', '/v1/share/remotes', { link } satisfies T.AddShareRemoteRequest),
+  updateShareRemote: (id: string, req: T.UpdateShareRemoteRequest) => call<T.ShareRemote>('PATCH', `/v1/share/remotes/${encodeURIComponent(id)}`, req),
   removeShareRemote: (id: string) => call<void>('DELETE', `/v1/share/remotes/${encodeURIComponent(id)}`),
   // Syncing with paired AgentBoxes (Settings → Share): a job that works out
   // what a sync would do, whose result is a SyncPlan, then the job that does
