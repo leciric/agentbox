@@ -33,7 +33,10 @@ metadata:
     {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
 spec:
   secretTargetRef:
-    - parameter: bearerToken
+    # "token": what metrics-api's bearer auth reads on every KEDA from 2.12;
+    # "bearerToken" is only an alias from 2.18, and older ones start no
+    # runner at all ("no token provided").
+    - parameter: token
       name: {{ $secretName }}
       key: {{ .Values.runnerSecret.key }}
 ---
