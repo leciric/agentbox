@@ -105,13 +105,13 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 	if p, err := c.ProjectSelf(read); err == nil {
 		def, self = p.Placement, p.Name
 	}
+	var usable []string
 	if found, err := c.ProjectPools(read); err == nil {
 		for _, p := range found {
-			serves := "serves no project"
-			if len(p.Projects) > 0 {
-				serves = "serves " + strings.Join(p.Projects, ", ")
+			pools = append(pools, "pool:"+p.Name)
+			if self != "" && slices.Contains(p.Projects, self) {
+				usable = append(usable, "pool:"+p.Name)
 			}
-			pools = append(pools, "pool:"+p.Name+" ("+serves+")")
 		}
 	}
 	d := "\"local\" or \"pool:<name>\"; left out, this project's default placement"
@@ -122,9 +122,14 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 	if len(pools) == 0 {
 		d += "No pools connected."
 	} else {
-		d += "Connected: " + strings.Join(pools, "; ") + ". A pool takes only the agents of projects it serves"
-		if self != "" {
-			d += ": this one is " + self
+		d += "Connected: " + strings.Join(pools, ", ") + ". An agent may go only to a pool its project chose as its placement, " +
+			"which the user sets in the project's settings"
+		switch {
+		case self == "":
+		case len(usable) == 0:
+			d += ": " + self + " chose none, so its agents run locally"
+		default:
+			d += ": " + self + " may use " + strings.Join(usable, ", ")
 		}
 		d += "."
 	}

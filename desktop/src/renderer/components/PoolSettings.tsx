@@ -1,27 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, Eye, EyeOff, FolderGit2, LoaderCircle, Plug, Unplug } from 'lucide-react';
+import { ChevronDown, Cloud, Eye, EyeOff, FolderGit2, LoaderCircle, Plug, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { hubHost, poolOf } from '../lib/placement';
+import { hubHost, poolOf, poolUsers } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { openSettingsSection } from './SettingsPage';
 import { usePools } from './Placement';
 import { Button } from './ui/button';
 import { Card, Notice } from './ui/card';
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from './ui/menu';
-import { selectTrigger } from './ui/select';
 import { Field, Input } from './ui/input';
 import { Tip } from './ui/tooltip';
 
 // PoolSettings is Settings → General → Pools: the Kubernetes clusters, each
 // behind a hub, that this machine can place agents on (`agentbox pool
 // connect|list|disconnect`). Connecting asks the hub first; the token is
-// write-only, as the daemon never gives it back. A pool a project or an agent
-// still uses can't be disconnected, and the daemon says which.
+// write-only, as the daemon never gives it back. Which projects a pool serves
+// is each project's own setting (Placement.tsx); its card only lists them. A
+// pool a project or an agent still uses can't be disconnected, and the daemon
+// says which.
 export function PoolSettings() {
   const t = useT();
   const queryClient = useQueryClient();
@@ -45,7 +46,6 @@ export function PoolSettings() {
         ) : (
           <ul className="grid gap-2" aria-label={t('settings.group.pools.title')}>
             {list.map((pool) => {
-              const usedBy = (projects.data ?? []).filter((p) => poolOf(p.placement) === pool.name).length;
               const running = (agents.data ?? []).filter((a) => poolOf(a.placement) === pool.name).length;
               return (
                 <li key={pool.name} data-pool={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong">
@@ -57,17 +57,15 @@ export function PoolSettings() {
                     </span>
                   </span>
                   <span className="text-caption text-subtle">
-                    {usedBy === 0 && running === 0
-                      ? t('pools.list.idle')
-                      : [usedBy > 0 && t('pools.list.projects', { count: usedBy }), running > 0 && t('pools.list.agents', { count: running })].filter(Boolean).join(' · ')}
+                    {running === 0 ? t('pools.list.idle') : t('pools.list.agents', { count: running })}
                   </span>
-                  <PoolProjects pool={pool} projects={projects.data ?? []} onChanged={refresh} />
                   <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
                     <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
                       <Unplug />
                       {t('pools.disconnect')}
                     </Button>
                   </Tip>
+                  <PoolUsers pool={pool} projects={projects.data ?? []} />
                 </li>
               );
             })}
@@ -92,59 +90,58 @@ export function PoolSettings() {
   );
 }
 
-// PoolProjects chooses the projects a pool serves: a pool serves none until
-// some are chosen, and the daemon refuses to place any other project's agents
-// on it. Taking a project off leaves its agents already there running.
-function PoolProjects({ pool, projects, onChanged }: { pool: T.Pool; projects: T.Project[]; onChanged: () => Promise<unknown> }) {
+// PoolUsers lists, read-only, the projects that use a pool. A project gets a
+// pool by choosing it as its placement in its own settings (ProjectPlacement),
+// so each name opens that project's settings at that row; there is nothing to
+// tick here. A handful show at once and the rest unfold, for a pool shared by
+// dozens of projects.
+const shownUsers = 6;
+function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) {
   const t = useT();
-  const queryClient = useQueryClient();
-  const served = pool.projects ?? [];
-  const toggle = useMutation({
-    mutationFn: (project: string) => (served.includes(project) ? api.disallowPoolProject(pool.name, project) : api.allowPoolProject(pool.name, project)),
-    onSuccess: async (updated) => {
-      queryClient.setQueryData<T.Pool[]>(['pools'], (old) => old?.map((p) => (p.name === updated.name ? updated : p)));
-      await onChanged();
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  const names = served.map((name) => {
-    const p = projects.find((pr) => pr.name === name);
-    return p ? projectLabel(p) : name;
-  });
-  const label = t('pools.projects.label', { name: pool.name });
+  const [all, setAll] = useState(false);
+  const users = poolUsers(pool, projects);
+  if (users.length === 0) {
+    return (
+      <p className="basis-full text-caption leading-snug text-subtle" data-pool-users="0">
+        {t('pools.users.none')}
+      </p>
+    );
+  }
+  const shown = all ? users : users.slice(0, shownUsers);
   return (
-    <Menu>
-      <MenuTrigger asChild>
-        <button type="button" aria-label={label} title={label} className={`${selectTrigger} w-full sm:w-56`} data-pool-projects={pool.name}>
-          <FolderGit2 className="size-3.5 shrink-0 text-subtle" />
-          <span className={`min-w-0 flex-1 truncate ${served.length === 0 ? 'text-amber-300' : ''}`}>{served.length === 0 ? t('pools.projects.none') : names.join(', ')}</span>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-subtle" />
-        </button>
-      </MenuTrigger>
-      <MenuContent align="end" className="max-h-80 min-w-[max(var(--radix-popper-anchor-width),15rem)] max-w-[min(24rem,calc(100vw-2rem))] overflow-y-auto">
-        <MenuLabel>{t('pools.projects.heading', { name: pool.name })}</MenuLabel>
-        {projects.length === 0 && <p className="px-2 py-1.5 text-caption text-subtle">{t('pools.projects.empty')}</p>}
-        {projects.map((p) => {
-          const on = served.includes(p.name);
+    <div className="grid min-w-0 basis-full gap-1.5" data-pool-users={users.length}>
+      <span className="text-caption text-subtle">{t('pools.users.count', { count: users.length })}</span>
+      <ul className={`flex min-w-0 flex-wrap gap-1.5 ${all ? 'max-h-48 overflow-y-auto' : ''}`} aria-label={t('pools.users.label', { name: pool.name })}>
+        {shown.map((u) => {
+          const p = projects.find((pr) => pr.name === u.name);
+          const name = p ? projectLabel(p) : u.name;
+          const label = u.inUse ? t('pools.users.open', { name }) : t('pools.users.openAccessOnly', { name });
           return (
-            <MenuItem
-              key={p.name}
-              icon={FolderGit2}
-              onSelect={(event) => {
-                event.preventDefault();
-                toggle.mutate(p.name);
-              }}
-              disabled={toggle.isPending}
-              hint={on ? <Check className="size-3.5 text-brand-300" /> : undefined}
-              data-pool-project={p.name}
-              data-pool-project-on={on ? '' : undefined}
-            >
-              <span className="truncate text-primary">{projectLabel(p)}</span>
-            </MenuItem>
+            <li key={u.name} className="min-w-0 max-w-full">
+              <button
+                type="button"
+                title={label}
+                aria-label={label}
+                onClick={() => openSettingsSection(`project:${u.name}`, 'placement')}
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-line-faint px-2 py-0.5 text-caption text-secondary transition hover:border-line-strong hover:text-primary"
+                data-pool-user={u.name}
+                data-pool-user-access-only={u.inUse ? undefined : ''}
+              >
+                <FolderGit2 className="size-3 shrink-0 text-subtle" />
+                <span className="min-w-0 truncate">{name}</span>
+                {!u.inUse && <span className="shrink-0 text-subtle">· {t('pools.users.accessOnly')}</span>}
+              </button>
+            </li>
           );
         })}
-      </MenuContent>
-    </Menu>
+      </ul>
+      {users.length > shownUsers && (
+        <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => setAll((v) => !v)} aria-expanded={all} data-pool-users-more>
+          <ChevronDown className={`size-3 transition ${all ? 'rotate-180' : ''}`} />
+          {all ? t('pools.users.fewer') : t('pools.users.more', { count: users.length - shownUsers })}
+        </button>
+      )}
+    </div>
   );
 }
 

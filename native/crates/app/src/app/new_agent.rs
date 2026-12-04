@@ -710,7 +710,7 @@ impl AppView {
         ];
         // Where it runs, once there's a pool to choose (Settings → Agents →
         // Pools): the project's placement until another is picked.
-        let places = super::settings::placement_choices(selected, self.pools());
+        let places = super::settings::placement_choices(selected, self.pools(), false);
         if places.len() > 1 {
             let saved = selected.map(|p| p.placement.as_str()).unwrap_or_default();
             let default = places
