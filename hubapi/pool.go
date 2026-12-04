@@ -277,6 +277,42 @@ type PoolStats struct {
 	Released  int `json:"released"`
 	Cancelled int `json:"cancelled"`
 	Failed    int `json:"failed"`
+	// Cost is what the pool costs, estimated from the prices the hub was
+	// given; nil when it was given none.
+	Cost *PoolCostEstimate `json:"cost,omitempty"`
+}
+
+// PoolCostEstimate is the pool's cost, in dollars, as estimated from prices
+// the hub was given (its --pool-cost): never a bill. The fixed part is the
+// hub's node, its disk and the database; runners cost their nodes, priced per
+// node, not per pod. A month is 730 hours.
+type PoolCostEstimate struct {
+	// FixedPerHour is the hub's node, its disk and the database.
+	FixedPerHour float64 `json:"fixedPerHour"`
+	// NodeSize is the runners' node size, like Standard_E4pds_v6;
+	// RunnersPerNode how many runners' requests fit on one.
+	NodeSize       string `json:"nodeSize,omitempty"`
+	RunnersPerNode int    `json:"runnersPerNode"`
+	MinNodes       int    `json:"minNodes"`
+	MaxNodes       int    `json:"maxNodes"`
+	// Now is the runner pods there are (running and starting) on Spot
+	// nodes, Full the pool's Max of them, and Worst every node at its
+	// pay-as-you-go price.
+	Now   PoolCostCase `json:"now"`
+	Full  PoolCostCase `json:"full"`
+	Worst PoolCostCase `json:"worst"`
+	// BudgetPerMonth is what the pool may cost in a month; 0 when none was
+	// given.
+	BudgetPerMonth float64 `json:"budgetPerMonth,omitempty"`
+}
+
+// PoolCostCase is one case of PoolCostEstimate: so many runner pods on so
+// many nodes, and what that costs with the fixed part.
+type PoolCostCase struct {
+	Runners  int     `json:"runners"`
+	Nodes    int     `json:"nodes"`
+	PerHour  float64 `json:"perHour"`
+	PerMonth float64 `json:"perMonth"`
 }
 
 // PoolHistory is one page of PathPoolHistory.

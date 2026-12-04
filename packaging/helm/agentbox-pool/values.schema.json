@@ -48,6 +48,22 @@
             }
           }
         },
+        "cost": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "hubPerHour": { "type": "number", "minimum": 0 },
+            "hubDiskPerMonth": { "type": "number", "minimum": 0 },
+            "databasePerMonth": { "type": "number", "minimum": 0 },
+            "nodeSize": { "type": "string" },
+            "spotPerHour": { "type": ["number", "string"], "minimum": 0 },
+            "payAsYouGoPerHour": { "type": "number", "minimum": 0 },
+            "minNodes": { "type": "integer", "minimum": 0 },
+            "maxNodes": { "type": "integer", "minimum": 1 },
+            "node": { "type": "object", "additionalProperties": { "type": ["string", "number"] } },
+            "budgetPerMonth": { "type": "number", "minimum": 0 }
+          }
+        },
         "httpRoute": {
           "type": "object",
           "properties": {
