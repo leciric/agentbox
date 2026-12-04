@@ -83,10 +83,11 @@ case_a() { # a-delete | a-drain | a-kill
               k delete pod "$pod" --grace-period=0 --force --wait=false >/dev/null 2>&1 || true ;;
     a-drain)  note "draining $node (runs $pod)"
               kubectl drain "$node" --ignore-daemonsets --delete-emptydir-data --timeout=300s >/dev/null 2>&1 &
+              DRAIN=$!
               ;;
   esac
   wait $DRIVER || true
-  [[ $mode == a-drain ]] && { wait || true; kubectl uncordon "$node" >/dev/null; note "uncordoned $node"; }
+  [[ $mode == a-drain ]] && { wait "$DRAIN" || true; kubectl uncordon "$node" >/dev/null; note "uncordoned $node"; }
   note "hub: $(k logs "deploy/$REL-agentbox-pool-hub" --since=15m | grep -E "$pod" | tr '\n' '|' | cut -c1-600)"
   if grep -q "WIP CHECK: WORK.md is back" "$log"; then note "PASS $mode: replaced, WIP back"; else note "FAIL $mode"; fi
 }
@@ -131,7 +132,9 @@ case_c() { # the hub starting while Postgres is down, then Postgres back
 }
 
 case_d() { # a helm upgrade that loses the runner secret, with an agent at work
-  local log=$LOGS/d-$(basename "$(dirname "$(dirname "$CHART")")").log name pod rc
+  local tag=main name pod rc log
+  [[ $CHART == "$SRC"/* ]] || tag=$(basename "$(cd "$CHART/../../.." && pwd)")
+  log=$LOGS/d-$tag.log
   name=d-$(date +%s)
   : >"$log"
   exec > >(tee -a "$log") 2>&1
@@ -165,6 +168,15 @@ case_e() { # node memory pressure: the hog dies, the runner and the tool live
   node=$CLUSTER-worker2 other=$CLUSTER-worker3
   kubectl cordon "$other" >/dev/null
   docker update --memory "$mem" --memory-swap "$mem" "$node" >/dev/null
+  # Kubelet's default on cgroup v2 sets memory.oom.group=1 on every container:
+  # an OOM kill of any process takes the whole container (the runner too).
+  # E_SINGLE_PROCESS_OOM_KILL=1 turns that off on the node, as
+  # singleProcessOOMKill does; the case puts it back after.
+  if [[ -n ${E_SINGLE_PROCESS_OOM_KILL:-} ]]; then
+    docker exec "$node" sh -c 'grep -q singleProcessOOMKill /var/lib/kubelet/config.yaml || echo "singleProcessOOMKill: true" >>/var/lib/kubelet/config.yaml; systemctl restart kubelet'
+    sleep 15
+    note "$node: kubelet singleProcessOOMKill: true"
+  fi
   note "$node capped at $mem (memory.max $(docker exec "$node" cat /sys/fs/cgroup/memory.max)); $other cordoned"
   agent "$name" -for 6m
   wait_log "$log" "SET UP" 600 || { note "FAIL: no runner"; give_up "$log"; return 1; }
@@ -181,6 +193,7 @@ EOF'
   "$driver" exec -placement "$pl" -user -- 'setsid nohup /opt/fake/claude -c "python3 /tmp/hog.py & while sleep 1; do :; done" >/tmp/tool.log 2>&1 < /dev/null &'
   sleep 4
   note "before: $("$driver" exec -placement "$pl" -- sh -c 'for p in $(pgrep -f "agentbox runner|claude -c|hog.py"); do printf "%s:%s:%s " $p $(cat /proc/$p/oom_score_adj) "$(cat /proc/$p/comm)"; done')"
+  note "the runner container's memory.oom.group: $("$driver" exec -placement "$pl" -- cat /sys/fs/cgroup/memory.oom.group)"
   cg=$("$driver" exec -placement "$pl" -- cat /sys/fs/cgroup/memory.events | tr '\n' ' ')
   note "pod memory.events before: $cg"
   for i in $(seq 1 90); do
@@ -195,6 +208,9 @@ EOF'
   kill $DRIVER 2>/dev/null || true; wait $DRIVER 2>/dev/null || true
   "$driver" end -placement "$pl" >/dev/null 2>&1 || true
   docker update --memory 0 --memory-swap 0 "$node" >/dev/null 2>&1 || docker update --memory -1 --memory-swap -1 "$node" >/dev/null 2>&1 || true
+  if [[ -n ${E_SINGLE_PROCESS_OOM_KILL:-} ]]; then
+    docker exec "$node" sh -c 'sed -i "/singleProcessOOMKill/d" /var/lib/kubelet/config.yaml; systemctl restart kubelet'
+  fi
   kubectl uncordon "$other" >/dev/null
 }
 

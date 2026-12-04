@@ -204,6 +204,9 @@ func agent(ctx context.Context, c *pool.Client, pools string, args []string) err
 
 func (a *agentRun) finish(ctx context.Context, rt *pool.Runtime, inst string, keep bool) error {
 	m, _ := rt.Machine(inst)
+	if m.Placement == "" {
+		return nil
+	}
 	if keep {
 		logf("keeping %s", m.Placement)
 		return nil
@@ -257,6 +260,10 @@ func (a *agentRun) place(ctx context.Context, wait time.Duration) (string, runne
 	}); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("no runner took %s within %s", p.ID, wait)
+		}
+		// As the daemon's failed create undoes its placement.
+		if _, eerr := a.c.End(context.Background(), p.ID); eerr == nil {
+			logf("ended %s", p.ID)
 		}
 		return p.ID, runnerapi.Info{}, err
 	}

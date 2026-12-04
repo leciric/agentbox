@@ -49,7 +49,11 @@ go run ./scripts/pool-local/driver end -placement plc_…
 | `b` | the runner deleted between its claim and its tunnel (F5) | a new runner is set up in seconds, not after the hub's claim lease |
 | `c` | Postgres scaled to 0, the hub restarted, Postgres back (F6) | the hub waits instead of crash-looping, Ready soon after Postgres |
 | `d` | `helm upgrade` with no runner secret while an agent works (F15) | the upgrade is refused |
-| `e` | the runner's node capped (`docker update --memory`), a hog under a process named `claude` | the hog dies, the runner and the "tool" live |
+| `e` | the runner's node capped (`docker update --memory`), a hog under a process named `claude`; `E_SINGLE_PROCESS_OOM_KILL=1` sets kubelet's `singleProcessOOMKill: true` on that node for the run | the hog dies, the runner and the "tool" live |
+
+Kubelet's default on cgroup v2 puts `memory.oom.group=1` on every container,
+so any OOM kill in the runner's container takes all of it, whatever each
+process's `oom_score_adj`: case e prints the value the runner pod has.
 
 Testing a branch: build its images under a tag, then pick them per case.
 
