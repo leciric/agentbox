@@ -541,6 +541,18 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 			})
 		}
 	}
+	// What the user told the chat to always do (memory/instructions.go), in
+	// full every time; best-effort like the offers above.
+	var standing []brief.Instruction
+	given, moreStanding, err := m.memory().Instructions(ctx, a.Project)
+	if err != nil {
+		m.logf("reading %s's instructions: %v", a.Project, err)
+	}
+	for _, in := range given {
+		standing = append(standing, brief.Instruction{
+			ID: in.ID, Title: in.Title, Text: memory.Excerpt(in.Content, instructionExcerpt), Global: in.Project == memory.Global,
+		})
+	}
 	// Whether the pull request watch is on here: the project's own say, or
 	// the installation's (the daemon's prWatchOn reads it the same way).
 	prWatch := p.PRWatch == state.PRWatchOn
@@ -558,38 +570,40 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		return err
 	}
 	text, err := brief.RenderLead(brief.LeadData{
-		Session:              session,
-		OtherSessions:        others,
-		Recheck:              recheck,
-		PRWatch:              prWatch,
-		FinishReview:         !p.FinishReviewOff,
-		VM:                   hostos.InVM(),
-		Host:                 hostos.Name(),
-		IOS:                  hostos.OS() == "darwin" && iossim.IsProject(root),
-		Project:              a.Project,
-		ProjectName:          p.DisplayName,
-		Root:                 root,
-		Worktree:             a.Worktree,
-		BaseRef:              a.BaseRef,
-		Autonomy:             p.Autonomy,
-		AgentModel:           leadAgentModel(p),
-		AgentTool:            agentToolName(p.AgentTool),
-		AgentDefaultModel:    defModel,
-		AgentDefaultWindow:   strings.ToLower(state.FormatContextWindow(defWindow)),
-		EnforceAgentDefaults: enforced,
-		ModelMenu:            models,
-		OpenCodeReady:        openCodeReady,
-		CursorReady:          m.CursorReady(),
-		GeminiReady:          m.GeminiReady(),
-		CopilotReady:         m.CopilotReady(),
-		ClaudeAccounts:       accountNames,
-		CanSpawn:             socket != "",
-		AgentPRs:             p.AgentPRs,
-		NoRemote:             gitrepo.NoRemote(p.Root),
-		Instructions:         instructions,
-		Notes:                projectNotes,
-		Recap:                recap,
-		NoteSuggestions:      suggestions,
+		Session:                  session,
+		OtherSessions:            others,
+		Recheck:                  recheck,
+		PRWatch:                  prWatch,
+		FinishReview:             !p.FinishReviewOff,
+		VM:                       hostos.InVM(),
+		Host:                     hostos.Name(),
+		IOS:                      hostos.OS() == "darwin" && iossim.IsProject(root),
+		Project:                  a.Project,
+		ProjectName:              p.DisplayName,
+		Root:                     root,
+		Worktree:                 a.Worktree,
+		BaseRef:                  a.BaseRef,
+		Autonomy:                 p.Autonomy,
+		AgentModel:               leadAgentModel(p),
+		AgentTool:                agentToolName(p.AgentTool),
+		AgentDefaultModel:        defModel,
+		AgentDefaultWindow:       strings.ToLower(state.FormatContextWindow(defWindow)),
+		EnforceAgentDefaults:     enforced,
+		ModelMenu:                models,
+		OpenCodeReady:            openCodeReady,
+		CursorReady:              m.CursorReady(),
+		GeminiReady:              m.GeminiReady(),
+		CopilotReady:             m.CopilotReady(),
+		ClaudeAccounts:           accountNames,
+		CanSpawn:                 socket != "",
+		AgentPRs:                 p.AgentPRs,
+		NoRemote:                 gitrepo.NoRemote(p.Root),
+		Instructions:             instructions,
+		Notes:                    projectNotes,
+		Recap:                    recap,
+		NoteSuggestions:          suggestions,
+		StandingInstructions:     standing,
+		MoreStandingInstructions: moreStanding,
 	})
 	if err != nil {
 		return err
@@ -790,6 +804,11 @@ const leadMCPTool = "mcp__agentbox"
 // brief carries: enough to judge it by, since the brief is resent with every
 // call the lead makes. search_memory has the rest.
 const noteSuggestionExcerpt = 200
+
+// instructionExcerpt is how much of a standing instruction the lead's brief
+// carries: the user's words, which a title alone may not hold, but not a page
+// of them on every call.
+const instructionExcerpt = 240
 
 // leadAgentModel is the project's model as the lead's brief reads it, which is
 // a Claude Code one: none for a project whose agents run another tool, unless

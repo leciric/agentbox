@@ -1980,6 +1980,10 @@ var migrations = []string{
 		created_at INTEGER NOT NULL
 	)`,
 	`CREATE INDEX share_downbox_by_peer ON share_downbox (peer_id, id)`,
+	// The lead's standing instructions were "Agent preference:" memories,
+	// found by a search before each create_agent, until they had a kind of
+	// their own that its brief renders every time (memory.KindInstruction).
+	`UPDATE memories SET kind = 'instruction' WHERE title LIKE 'Agent preference:%'`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

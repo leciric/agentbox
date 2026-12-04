@@ -282,18 +282,21 @@ func homeTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		},
 		{
 			Name: "remember",
-			Description: "Write down something that holds in every project: a preference of the user's (\"Agent " +
-				"preference: one agent at a time\"), a convention they want everywhere. Every project's chat and " +
+			Description: "Write down something that holds in every project: a standing instruction for every " +
+				"project's chat (\"one agent at a time\"), a convention they want everywhere. Every project's chat and " +
 				"agents read it beside their own memory, and the user sees it in Settings → Memory. Only what the " +
 				"user asked for, in their words; something about one project is that project's, so pass it to its " +
 				"chat with tell_lead instead. When this corrects something already remembered, pass supersedes.",
 			Schema: object([]string{"title"}, map[string]any{
-				"title":   str("one line somebody would recognise this by, like \"Agent preference: Sonnet for small fixes\""),
+				"title":   str("one line somebody would recognise this by, like \"Sonnet for small fixes\""),
 				"content": str("the preference or convention in full, in the user's words"),
-				"kind": choiceOf("\"decision\" for a preference or a choice the user made, \"project\" for a standing "+
-					"fact or convention (the default)", "project", "decision"),
+				"kind": choiceOf("\"instruction\" for something the user wants every project's chat to always or never "+
+					"do (how many agents, which model or account, what to review or merge), which each chat's brief then "+
+					"carries in full; \"decision\" for a choice the user made; \"project\" for a standing fact or "+
+					"convention (the default)", "project", "decision", "instruction"),
 				"importance": map[string]any{"type": "integer", "description": "1 to 5; 4 for a preference the user " +
-					"stated, which is what decides it is read before a project's own knowledge"},
+					"stated, which is what decides it is read before a project's own knowledge, and ranks it among " +
+					"the instructions a chat's brief has room for"},
 				"supersedes": str("the id of the memory for all projects this replaces, from search_memory"),
 			}),
 			Run: func(args json.RawMessage) (string, error) {

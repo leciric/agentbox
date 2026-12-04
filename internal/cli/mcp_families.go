@@ -157,8 +157,9 @@ func memoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"title":   str("one line somebody would recognise it by, like \"The API listens on port 7777\""),
 				"content": str("the fact in full, and what to do about it"),
 				"kind": choiceOf("project (a lasting fact, the default), decision (a choice and its reason), discovery (found the hard way), "+
-					"issue (a problem nobody has fixed) or episodic (an event that explains later ones)",
-					"project", "decision", "discovery", "issue", "episodic"),
+					"issue (a problem nobody has fixed), episodic (an event that explains later ones) or instruction (the user telling you to "+
+					"always or never do something about how you work, which your brief then carries every session)",
+					"project", "decision", "discovery", "issue", "episodic", "instruction"),
 				"importance": map[string]any{"type": "integer", "description": "1 to 5, 3 by default; it decides what a full brief keeps. 5 is rare: nobody should work here without it"},
 				"supersedes": str("the id of the memory this corrects, from search_memory: the old one stops coming back"),
 				"scope": choiceOf("all keeps it for every project, only when the user asks for that; project by default",

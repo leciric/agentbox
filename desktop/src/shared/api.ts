@@ -5074,6 +5074,7 @@ export const MemoryKindEpisodic = "episodic";
 export const MemoryKindDecision = "decision";
 export const MemoryKindDiscovery = "discovery";
 export const MemoryKindIssue = "issue";
+export const MemoryKindInstruction = "instruction";
 export const MemorySourceRepository = "repository";
 export const ReportKindProblem = "problem";
 export const ReportKindError = "error";

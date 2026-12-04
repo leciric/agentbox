@@ -6,6 +6,7 @@ package brief
 import (
 	_ "embed"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -153,6 +154,12 @@ func fenced(s string) string {
 	return memoryTag.ReplaceAllString(strings.TrimSpace(s), "[project-memory]")
 }
 
+// oneLine keeps an instruction to its line in the list, so nothing in it can
+// start a heading or a section of its own.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
 // LeadData describes a project's lead: the chat that directs the project's
 // agents from the host, without a machine or a shell of its own.
 type LeadData struct {
@@ -254,6 +261,24 @@ type LeadData struct {
 	// briefs to be offered to the lead as notes (memory/promote.go), which
 	// it accepts or dismisses. None is the ordinary case.
 	NoteSuggestions []NoteSuggestion
+	// Instructions are what the user told this chat to always (or never) do
+	// about how it works, live and newest-or-most-important first
+	// (memory.Instructions): every one is in the brief, because a search
+	// only finds what something thought to ask for. None is the ordinary
+	// case, and then the section says how to add one.
+	StandingInstructions []Instruction
+	// MoreStandingInstructions is how many more there are than the brief carries.
+	MoreStandingInstructions int
+}
+
+// Instruction is one standing instruction the lead follows.
+type Instruction struct {
+	ID, Title string
+	// Text is the instruction in the user's words, cut to a line; empty when
+	// the title says it all.
+	Text string
+	// Global is set for one the user gave for every project.
+	Global bool
 }
 
 // NoteSuggestion is one memory offered to the lead as a project note.
@@ -269,6 +294,10 @@ func RenderLead(d LeadData) (string, error) {
 	d.Instructions = strings.TrimSpace(d.Instructions)
 	d.Notes = strings.TrimSpace(d.Notes)
 	d.Recap = fenced(d.Recap)
+	d.StandingInstructions = slices.Clone(d.StandingInstructions)
+	for i, in := range d.StandingInstructions {
+		d.StandingInstructions[i].Title, d.StandingInstructions[i].Text = oneLine(in.Title), oneLine(in.Text)
+	}
 	return render(leadTmpl, d)
 }
 

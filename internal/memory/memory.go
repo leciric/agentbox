@@ -75,10 +75,17 @@ const (
 	KindDiscovery = "discovery"
 	// KindIssue is a known problem nobody has fixed yet.
 	KindIssue = "issue"
+	// KindInstruction is something the user told the lead to always (or
+	// never) do about how it works: "always merge my PRs", "one agent at a
+	// time". Every live one is rendered into the lead's own brief
+	// (Instructions), not searched for, so it is followed on every turn; it
+	// is the lead's, so an agent's context leaves it out. Only the lead and
+	// the Home chat write one, on the user's word: distillation never does.
+	KindInstruction = "instruction"
 )
 
 // Kinds are the memory kinds, in the order they are worth reading.
-var Kinds = []string{KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
+var Kinds = []string{KindInstruction, KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
 
 // Report statuses: how an agent's task ended.
 const (

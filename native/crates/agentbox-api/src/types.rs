@@ -8268,6 +8268,7 @@ pub const MEMORY_KIND_EPISODIC: &str = "episodic";
 pub const MEMORY_KIND_DECISION: &str = "decision";
 pub const MEMORY_KIND_DISCOVERY: &str = "discovery";
 pub const MEMORY_KIND_ISSUE: &str = "issue";
+pub const MEMORY_KIND_INSTRUCTION: &str = "instruction";
 pub const MEMORY_SOURCE_REPOSITORY: &str = "repository";
 pub const REPORT_KIND_PROBLEM: &str = "problem";
 pub const REPORT_KIND_ERROR: &str = "error";

@@ -368,11 +368,13 @@ func (d distilled) item() consolidationItem {
 
 // kind is the memory kind the model named, or "" to let AddMemory default it.
 // A kind nobody recognises is not refused — the fact is still worth keeping,
-// and "project" is what an unlabelled fact is.
+// and "project" is what an unlabelled fact is. Nor is "instruction" taken: an
+// instruction lands in the lead's brief on every turn, and only the user, through
+// a chat, gives one.
 func (d distilled) kind() string {
 	kind := strings.ToLower(strings.TrimSpace(d.Kind))
 	for _, k := range memory.Kinds {
-		if kind == k {
+		if kind == k && k != memory.KindInstruction {
 			return k
 		}
 	}
