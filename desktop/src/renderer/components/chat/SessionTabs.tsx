@@ -270,6 +270,16 @@ export function SessionTabs({
                   e.stopPropagation();
                   onClose(s.id);
                 }}
+                // A middle click on the × closes it too, without autoscroll.
+                onMouseDown={(e) => {
+                  if (e.button === 1) e.preventDefault();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button !== 1) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onClose(s.id);
+                }}
                 className={cn('absolute right-1.5 top-1 flex size-5 items-center justify-center rounded-md text-faint hover:bg-surface-strong hover:text-primary', !on && 'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100')}
               >
                 <X className="size-3" />
