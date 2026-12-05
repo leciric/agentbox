@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,11 +24,14 @@ import (
 // `pause`, `resume` and `status` do, through paths.VMSocket.
 
 const (
-	startTimeout   = 5 * time.Minute // from starting the supervisor to the VM answering ssh
-	stopTimeout    = 2 * time.Minute // for the supervisor to exit, on top of stopping the agents
-	sshTryTimeout  = 15 * time.Second
-	statusDeadline = 3 * time.Second
+	startTimeout  = 5 * time.Minute // from starting the supervisor to the VM answering ssh
+	stopTimeout   = 2 * time.Minute // for the supervisor to exit, on top of stopping the agents
+	sshTryTimeout = 15 * time.Second
 )
+
+// statusDeadline is how long Status waits for the supervisor to answer; a
+// variable for tests.
+var statusDeadline = 3 * time.Second
 
 // vmSocketWait is how long a supervisor has to answer on its socket, once
 // started.
@@ -35,6 +39,10 @@ var vmSocketWait = 30 * time.Second
 
 // ErrNotRunning is an action on a VM that isn't running.
 var ErrNotRunning = errors.New("AgentBox's VM isn't running: agentbox vm start")
+
+// ErrUnresponsive is a supervisor that took a request and didn't answer it in
+// time: it runs, it's only slow, as one whose VM is short of memory is.
+var ErrUnresponsive = errors.New("AgentBox's VM supervisor didn't answer in time")
 
 // errInVM is starting the VM from inside it. Its HOME can be the host's, whose
 // VM it would then see: a supervisor there would take its lock (virtiofs's
@@ -71,7 +79,8 @@ func Start(ctx context.Context, c Config, l Layout, p paths.Paths, log io.Writer
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if st, err := vmStatus(ctx, p); err == nil {
+	st, err := vmStatus(ctx, p)
+	if err == nil {
 		switch st.State {
 		case api.VMPaused:
 			_, _ = fmt.Fprintln(log, "Resuming AgentBox's VM…")
@@ -316,7 +325,8 @@ func Status(ctx context.Context, c Config, l Layout, p paths.Paths) api.VMStatus
 			State: api.VMMissing, Problem: ErrNotCreated.Error(),
 		}
 	}
-	if st, err := vmStatus(ctx, p); err == nil {
+	st, err := vmStatus(ctx, p)
+	if err == nil {
 		st.Disk = diskStatus(l)
 		if st.Limits != nil && st.Limits.MinDisk == 0 {
 			// A supervisor from before #161 never learned to say its disk's
@@ -326,11 +336,25 @@ func Status(ctx context.Context, c Config, l Layout, p paths.Paths) api.VMStatus
 		}
 		return st
 	}
-	st := offStatus(c, l)
-	if pid, running := supervisorRunning(l); running {
+	return unreachedStatus(offStatus(c, l), err, l, p)
+}
+
+// unreachedStatus is the state of a VM whose supervisor didn't give its
+// status: off when no supervisor runs. One that runs is lost only when
+// nothing listens on its socket: one that took the request and was slow to
+// answer it (ErrUnresponsive), or answered something this front end can't
+// read, runs. Calling it starting, with the lost-sockets problem, put the
+// desktop's top bar on "starting" whenever the VM was short of memory.
+func unreachedStatus(st api.VMStatus, err error, l Layout, p paths.Paths) api.VMStatus {
+	pid, running := supervisorRunning(l)
+	switch {
+	case !running:
+	case errors.Is(err, ErrNotRunning):
 		// Not off, and not to be started again: it runs, unreachable.
 		st.State = api.VMStarting
 		st.Problem = lostSupervisor(pid, p)
+	default:
+		st.State = api.VMRunning
 	}
 	return st
 }
@@ -371,6 +395,9 @@ func vmRequest(ctx context.Context, p paths.Paths, method, path string, body, ou
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
+		if timedOut(err) {
+			return ErrUnresponsive
+		}
 		return ErrNotRunning
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -383,7 +410,19 @@ func vmRequest(ctx context.Context, p paths.Paths, method, path string, body, ou
 		return errors.New(e.Error)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			if timedOut(err) {
+				return ErrUnresponsive
+			}
+			return err
+		}
 	}
 	return nil
+}
+
+// timedOut tells a request that ran out of time from one that found nothing
+// listening.
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
