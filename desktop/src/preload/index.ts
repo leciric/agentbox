@@ -19,6 +19,7 @@ export interface ConnectionState {
   state: 'connecting' | 'connected' | 'disconnected';
   error?: string;
   starting?: { since: number; step: string }; // the daemon is being started (main/daemon.ts StartProgress)
+  slow?: boolean; // the daemon is there but not answering in time (main/events.ts)
 }
 
 export type { StaleDaemon } from '../main/staledaemon';

@@ -110,6 +110,8 @@ function useSentence(free: FreeResources, status: Status): string {
       return t('shell.machine.connecting');
     case 'offline':
       return t('shell.machine.offline');
+    case 'slow':
+      return t('shell.machine.slow');
     case 'starting':
       return t('shell.machine.starting');
     case 'paused':
@@ -215,6 +217,7 @@ function Bubble({
           {connection.state === 'disconnected' && connection.error && status.kind === 'offline' && (
             <span className="text-caption leading-relaxed text-rose-300">{connection.error}</span>
           )}
+          {status.kind === 'slow' && connection.error && <span className="text-caption leading-relaxed text-muted">{connection.error}</span>}
           {free.vm?.error && <Notice className="text-caption">{free.vm.error}</Notice>}
           {status.kind === 'memory' && <span className="text-caption leading-relaxed text-muted">{t('shell.machine.memoryHint')}</span>}
           {connection.state === 'connected' && <RunningButton project={project} />}
