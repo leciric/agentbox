@@ -63,7 +63,8 @@ func Start(ctx context.Context, c Config, l Layout, p paths.Paths, log io.Writer
 	// will, and starting another would only fail on its lock, having removed
 	// nothing, but say nothing of why.
 	for {
-		if _, err := vmStatus(ctx, p); err == nil {
+		_, err := vmStatus(ctx, p)
+		if err == nil {
 			break
 		}
 		pid, running := supervisorRunning(l)
@@ -71,6 +72,9 @@ func Start(ctx context.Context, c Config, l Layout, p paths.Paths, log io.Writer
 			break
 		}
 		if time.Since(started) > vmSocketWait {
+			if !errors.Is(err, ErrNotRunning) {
+				return startFailed(l, slowSupervisor(pid))
+			}
 			return startFailed(l, lostSupervisor(pid, p))
 		}
 		select {
@@ -79,8 +83,7 @@ func Start(ctx context.Context, c Config, l Layout, p paths.Paths, log io.Writer
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	st, err := vmStatus(ctx, p)
-	if err == nil {
+	if st, err := vmStatus(ctx, p); err == nil {
 		switch st.State {
 		case api.VMPaused:
 			_, _ = fmt.Fprintln(log, "Resuming AgentBox's VM…")
@@ -297,6 +300,16 @@ func lostSupervisor(pid int, p paths.Paths) string {
 		who = fmt.Sprintf("its supervisor is pid %d", pid)
 	}
 	return fmt.Sprintf("AgentBox's VM runs (%s), but doesn't answer on %s: something removed its sockets. agentbox vm stop ends it, and agentbox vm start starts it again", who, p.VMSocket())
+}
+
+// slowSupervisor is why a VM whose supervisor runs and takes requests can't
+// be used yet: it doesn't answer them in time.
+func slowSupervisor(pid int) string {
+	who := "its supervisor"
+	if pid > 0 {
+		who = fmt.Sprintf("its supervisor is pid %d", pid)
+	}
+	return fmt.Sprintf("AgentBox's VM runs (%s), but is too slow to answer: it's probably short of memory. agentbox vm status shows it", who)
 }
 
 func Pause(ctx context.Context, l Layout, p paths.Paths) error {
