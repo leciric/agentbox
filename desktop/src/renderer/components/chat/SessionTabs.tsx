@@ -6,6 +6,7 @@ import { dropAt, groupSum, tabRow, type DropBox, type Drop, type Dragged } from 
 import { SessionStatusMark } from './SessionStatusMark';
 import { keysHint, sessionKeys } from '../../lib/shortcuts';
 import { cn } from '../../lib/utils';
+import { keepWheelVertical } from '../../lib/wheel';
 import { Button } from '../ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuMore, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../ui/popover';
@@ -98,6 +99,7 @@ export function SessionTabs({
   const [dragging, setDragging] = useState<Dragged>();
   const [drop, setDrop] = useState<Drop>();
   const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (row.current ? keepWheelVertical(row.current) : undefined), []);
   const press = useRef<{ drag: Dragged; x: number; moved: boolean } | null>(null);
   const justDragged = useRef(false);
   const items = tabRow(sessions, groups);
