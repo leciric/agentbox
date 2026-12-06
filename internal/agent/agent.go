@@ -956,9 +956,10 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 		}
 	}
-	// And its node_modules, which ensureNodeModules mounts this agent's own of.
+	// And its node_modules, which ensureNodeModules mounts this agent's own of,
+	// and its .git mounts, which point at that agent's worktree.
 	for device := range copied.Devices {
-		if strings.HasPrefix(device, nodeModulesDevice) {
+		if strings.HasPrefix(device, nodeModulesDevice) || (isGitDevice(device) && !slices.Contains(copiedDevices, device)) {
 			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 		}
 	}
@@ -971,11 +972,13 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 		func(ctx context.Context, c stepRuntime) error {
 			return c.AddDevice(ctx, a.Instance, "worktree", "disk", "source="+a.Worktree, "path="+a.Worktree)
 		},
-		func(ctx context.Context, c stepRuntime) error {
-			return c.AddDevice(ctx, a.Instance, "gitdir", "disk", "source="+repo.GitDir, "path="+repo.GitDir)
-		},
 	)
-	for _, d := range gitGuardDevices(repo.GitDir) {
+	// .git read-only, with what git writes mounted again on top (gitguard.go).
+	gitDevices, err := gitDirDevices(repo, a.Worktree)
+	if err != nil {
+		return "devices", err
+	}
+	for _, d := range gitDevices {
 		steps = append(steps, func(ctx context.Context, c stepRuntime) error {
 			return c.AddDevice(ctx, a.Instance, d.name, "disk", d.options...)
 		})
@@ -2345,6 +2348,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 		// target/ mounted now, before Cargo writes one through the share.
 		m.ensureBuildOutputs(ctx, a)
 		m.buildOutputSources(ctx, a)
+		m.guardGitDir(ctx, a)
 		ClearStaleCgroups(a.Instance)
 		err := m.Runtime.Start(ctx, a.Instance)
 		release()
@@ -2893,9 +2897,10 @@ func gitConfigWith(helper, hooksPath string) string {
 	if hooksPath != "" {
 		fmt.Fprintf(&b, "[core]\n\thooksPath = %s\n", gitQuote(hooksPath))
 	}
-	// The repository's .git/config is read-only in here (gitGuardDevices), so
-	// git push -u can't record an upstream: a plain git push still works.
-	b.WriteString("[push]\n\tautoSetupRemote = true\n")
+	// The repository's .git is read-only in here but for what commits,
+	// fetches and pushes write (gitguard.go): git push -u can't record an
+	// upstream, which autoSetupRemote makes up for, and gc can't run.
+	b.WriteString("[push]\n\tautoSetupRemote = true\n[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n")
 	if helper != "" {
 		fmt.Fprintf(&b, `[credential "https://github.com"]
 	helper =
