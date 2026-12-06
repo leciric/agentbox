@@ -2117,6 +2117,8 @@ let defaultsSettings = {
   dockerPruneOnStop: true,
   idleTimeSeconds: 2 * 60 * 60,
   idleReclaim: true,
+  autoCleanup: true,
+  autoCleanupIdleSeconds: 3600,
   idleFreezeSeconds: 30 * 60,
   idleStopSeconds: 60 * 60,
   leadRecheck: false,
@@ -2191,6 +2193,8 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.removeStoppedDays !== undefined) next.removeStoppedDays = req.removeStoppedDays;
   if (req.idleTimeSeconds !== undefined) next.idleTimeSeconds = req.idleTimeSeconds;
   if (req.idleReclaim !== undefined) next.idleReclaim = req.idleReclaim;
+  if (req.autoCleanup !== undefined) next.autoCleanup = req.autoCleanup;
+  if (req.autoCleanupIdleSeconds !== undefined) next.autoCleanupIdleSeconds = req.autoCleanupIdleSeconds;
   if (req.idleFreezeSeconds !== undefined) next.idleFreezeSeconds = req.idleFreezeSeconds;
   if (req.idleStopSeconds !== undefined) next.idleStopSeconds = req.idleStopSeconds;
   if (req.imageCache !== undefined) next.imageCache = req.imageCache;

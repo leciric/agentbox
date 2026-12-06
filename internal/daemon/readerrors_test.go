@@ -139,13 +139,13 @@ func TestRemovalRechecksRightBeforeActing(t *testing.T) {
 	a := finishedLongAgo(t, d, repo, "agent-01", false, false)
 	st := agent.Status{Agent: a}
 	m := d.srv.manager(nil)
-	want := "it finished with no changes and no pull request more than a day ago"
-	if reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now()); reason != want || err != nil {
+	want := "it finished with no changes and no pull request"
+	if reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now(), time.Hour); reason != want || err != nil {
 		t.Fatalf("recheckRemoval = %q, %v; want %q", reason, err, want)
 	}
 	for _, fault := range readFaults {
 		undo := gitrepo.FailUnder(a.Worktree, fault)
-		reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now())
+		reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now(), time.Hour)
 		undo()
 		if err == nil {
 			t.Errorf("with %v, recheckRemoval = %q and no error", fault, reason)
@@ -155,7 +155,7 @@ func TestRemovalRechecksRightBeforeActing(t *testing.T) {
 	if err := d.srv.store.SetAgentStatus(ctx, a.Project, a.Name, state.AgentDestroying); err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now()); reason != "" || err != nil {
+	if reason, err := d.srv.recheckRemoval(ctx, m, repo, st, nil, time.Now(), time.Hour); reason != "" || err != nil {
 		t.Errorf("an agent being destroyed already: recheckRemoval = %q, %v", reason, err)
 	}
 }

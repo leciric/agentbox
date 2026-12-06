@@ -6,6 +6,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -452,6 +453,19 @@ type CreateOptions struct {
 	// machine is made, to return once the image is ready. Without it, a
 	// missing image fails the create at once.
 	AwaitImage func(ctx context.Context, a state.Agent) error
+	// Restore, when set, brings back the past agent Name rather than making
+	// a new one; StartAt is where its branch is (FindRestorePoint).
+	Restore *RestoreOptions
+}
+
+// RestoreOptions is what a restored agent keeps of the past one.
+type RestoreOptions struct {
+	ID         string // its ID, which its token rows carry
+	Branch     string // its branch, the whole name
+	BaseCommit string // what its changes are measured from
+	// Tree is a commit whose files are laid over StartAt as uncommitted
+	// work; "" for none.
+	Tree string
 }
 
 // Create builds an agent from the project's saved base, or from the base image.
@@ -516,6 +530,9 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 	if err != nil {
 		return state.Agent{}, err
 	}
+	if opts.Restore != nil && (onPool != "" || opts.Name == "" || opts.StartAt == "") {
+		return state.Agent{}, errors.New("a past agent is restored on this machine, by its name, at its commit")
+	}
 	if onPool == "" {
 		if err := m.checkImageTool(ctx, opts.AI); err != nil {
 			return state.Agent{}, err
@@ -571,7 +588,17 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		m.logf("%s is behind its remote: starting from the remote's %s, and leaving %s where it is", from, newer[:12], from)
 		commit = newer
 	}
+	baseCommit, startAt := commit, ""
+	if r := opts.Restore; r != nil {
+		// Its changes are still measured from where it was made.
+		startAt = commit
+		if c, err := repo.ResolveCommit(r.BaseCommit); err == nil && r.BaseCommit != "" {
+			baseCommit = c
+		}
+	}
 	return m.build(ctx, plan{
+		restore:       opts.Restore,
+		startAt:       startAt,
 		pool:          onPool,
 		project:       p,
 		repo:          repo,
@@ -588,7 +615,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		iface:         iface,
 		source:        source,
 		baseRef:       from,
-		baseCommit:    commit,
+		baseCommit:    baseCommit,
 		copyEnv:       opts.CopyEnv,
 		finishNotice:  opts.FinishNotice,
 		leadSession:   opts.LeadSession,
@@ -678,6 +705,8 @@ type plan struct {
 	added         func(context.Context, state.Agent) error // see CreateOptions.Added
 	queued        *state.Agent                             // the queued agent this makes, when it isn't a new one
 	awaitImage    func(context.Context, state.Agent) error // see CreateOptions.AwaitImage; nil when the image is ready
+	restore       *RestoreOptions                          // see CreateOptions.Restore
+	startAt       string                                   // where the worktree starts, when not baseCommit (a restore)
 }
 
 // LeftBehindError is a create that failed and couldn't take back the agent it
@@ -707,7 +736,9 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		}
 	}
 	var branch string
-	if q := pl.queued; q != nil && q.Branch != "" && !pl.repo.BranchExists(q.Branch) {
+	if r := pl.restore; r != nil && r.Branch != "" {
+		branch = r.Branch
+	} else if q := pl.queued; q != nil && q.Branch != "" && !pl.repo.BranchExists(q.Branch) {
 		// The branch it was queued with, which nothing else took meanwhile.
 		branch = q.Branch
 	} else {
@@ -739,6 +770,9 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		FinishNotice:     pl.finishNotice,
 		Connectors:       pl.connectors,
 		CreatedBySession: pl.leadSession,
+	}
+	if pl.restore != nil {
+		a.ID = pl.restore.ID
 	}
 	if pl.pool != "" {
 		// The clone in the runner's pod is its worktree.
@@ -857,16 +891,32 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 
 	m.shareRoom(ctx, "creating "+a.Ref()+"'s worktree")
 	m.logf("Creating worktree %s on branch %s (from %s)", a.Worktree, a.Branch, a.BaseRef)
-	if err := pl.repo.AddWorktree(a.Worktree, a.Branch, a.BaseCommit, "agentbox: "+a.Ref()); err != nil {
+	start := cmp.Or(pl.startAt, a.BaseCommit)
+	// A restored agent's branch, still here, is checked out as it is, and
+	// stays whatever happens: it is the work being restored.
+	keepBranch := pl.restore != nil && pl.repo.BranchExists(a.Branch)
+	var err error
+	if keepBranch {
+		err = pl.repo.AddWorktreeOn(a.Worktree, a.Branch, "agentbox: "+a.Ref())
+	} else {
+		err = pl.repo.AddWorktree(a.Worktree, a.Branch, start, "agentbox: "+a.Ref())
+	}
+	if err != nil {
 		return fail("worktree", err)
 	}
 	undo = append(undo, func() {
 		_ = pl.repo.RemoveWorktree(a.Worktree)
-		_ = pl.repo.DeleteBranch(a.Branch)
+		if !keepBranch {
+			_ = pl.repo.DeleteBranch(a.Branch)
+		}
 		deleteAgentRefs(pl.repo, a.Name)
 	})
-	if pl.tree != "" {
-		if err := gitrepo.ApplyTree(a.Worktree, pl.tree); err != nil {
+	tree := pl.tree
+	if pl.restore != nil {
+		tree = pl.restore.Tree
+	}
+	if tree != "" {
+		if err := gitrepo.ApplyTree(a.Worktree, tree); err != nil {
 			return fail("worktree", err)
 		}
 	}
@@ -2601,6 +2651,7 @@ func (m *Manager) Destroy(ctx context.Context, a state.Agent, opts DestroyOption
 		opts.Archived()
 	}
 	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		m.keepPoolWIP(context.WithoutCancel(ctx), repo, a)
 		m.forgetOnPool(context.WithoutCancel(ctx), repo, a, opts.DeleteBranch)
 	}
 	m.removeLeftovers(context.WithoutCancel(ctx), repo, a, opts)
@@ -2623,6 +2674,9 @@ func (m *Manager) removeLeftovers(ctx context.Context, repo gitrepo.Repo, a stat
 	// A pool agent's worktree was in its pod, and its path names nothing
 	// here: removing it would remove whatever is there instead.
 	if _, onPool := PoolOf(a); !onPool {
+		// Its files, uncommitted ones too, stay restorable after its branch
+		// and worktree go (restore.go).
+		m.keepWorktree(repo, a)
 		m.logf("Removing worktree %s", a.Worktree)
 		if m.WorktreeTrashed != nil && m.trashWorktree(repo, a) {
 			m.WorktreeTrashed()
@@ -2666,13 +2720,17 @@ func (m *Manager) removeLeftovers(ctx context.Context, repo gitrepo.Repo, a stat
 }
 
 // DeleteArchived forgets an archived agent for good: its record, its chat and
-// the pictures sent in it. Its media and branch are left as they are: the
-// media has its own retention, and the branch is git's.
+// the pictures sent in it, and the WIP ref Destroy kept to restore it from.
+// Its media and branch are left as they are: the media has its own
+// retention, and the branch is git's.
 func (m *Manager) DeleteArchived(ctx context.Context, project, name string) error {
 	if err := m.Store.DeleteArchivedAgent(ctx, project, name); err != nil {
 		return err
 	}
 	_ = os.RemoveAll(m.Paths.ChatImages(project, name))
+	if _, repo, err := m.project(ctx, project); err == nil {
+		ForgetKept(repo, name)
+	}
 	return nil
 }
 

@@ -96,7 +96,7 @@ export function ChatTab({
   autoStart?: boolean;
   onOpenAgent?: (ref: string) => void;
   openAt?: ChatOpenAt;
-  readOnly?: { onContinue: () => void; onDelete: () => void; onReopen?: () => void; note?: string; continueLabel?: string };
+  readOnly?: { onContinue: () => void; onDelete: () => void; onReopen?: () => void; reopenLabel?: string; note?: string; continueLabel?: string };
   // Something to show over the composer, such as the review card.
   // A function gets the wake button's state while the agent sleeps, to merge
   // it into its own bar.
@@ -436,7 +436,7 @@ export function ChatTab({
               {readOnly.onReopen && (
                 <Button size="sm" variant="secondary" className="shrink-0" onClick={readOnly.onReopen} data-past-reopen>
                   <RotateCcw />
-                  {t('sessions.reopen')}
+                  {readOnly.reopenLabel ?? t('sessions.reopen')}
                 </Button>
               )}
               <Button size="sm" variant="primary" className="shrink-0" onClick={readOnly.onContinue} data-past-continue>

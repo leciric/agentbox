@@ -835,6 +835,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	}()
 	s.killReclaimWriters()
 	s.firstSweeps.Add(4)
+	// Before anything lists past agents or makes one.
+	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
@@ -1322,6 +1324,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/archived-agents/{project}/{agent}", s.getArchived)
 	h("DELETE /v1/archived-agents/{project}/{agent}", s.deleteArchived)
 	h("POST /v1/archived-agents/{project}/{agent}/continue", s.continueArchived)
+	h("POST /v1/archived-agents/{project}/{agent}/restore", s.restoreArchived)
 	// Their files, read from their branch's commit (archivedfiles.go).
 	h("GET /v1/archived-agents/{project}/{agent}/files", s.archivedFiles)
 	h("GET /v1/archived-agents/{project}/{agent}/diff", s.archivedDiff)

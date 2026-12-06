@@ -530,6 +530,10 @@ pub struct Settings {
     pub idle_freeze_seconds: i64,
     #[serde(rename = "idleStopSeconds")]
     pub idle_stop_seconds: i64,
+    #[serde(rename = "autoCleanup")]
+    pub auto_cleanup: bool,
+    #[serde(rename = "autoCleanupIdleSeconds")]
+    pub auto_cleanup_idle_seconds: i64,
     #[serde(rename = "leadRecheck")]
     pub lead_recheck: bool,
     #[serde(rename = "leadRecheckMinutes")]
@@ -719,6 +723,13 @@ pub struct UpdateSettingsRequest {
     pub idle_freeze_seconds: Option<i64>,
     #[serde(rename = "idleStopSeconds", skip_serializing_if = "Option::is_none")]
     pub idle_stop_seconds: Option<i64>,
+    #[serde(rename = "autoCleanup", skip_serializing_if = "Option::is_none")]
+    pub auto_cleanup: Option<bool>,
+    #[serde(
+        rename = "autoCleanupIdleSeconds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_cleanup_idle_seconds: Option<i64>,
     #[serde(rename = "leadRecheck", skip_serializing_if = "Option::is_none")]
     pub lead_recheck: Option<bool>,
     #[serde(rename = "leadRecheckMinutes", skip_serializing_if = "Option::is_none")]
@@ -5744,6 +5755,8 @@ pub struct ChatItem {
     pub woken: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub hidden: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub lifecycle: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -107,6 +107,7 @@ import { SecretsTab } from "./SecretsTab";
 import { PoolSettings } from "./PoolSettings";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
+import { AutoCleanup } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
@@ -1622,6 +1623,14 @@ function InstalledSettings({
               keywords: t("settings.entry.remove-stopped.keywords"),
               modified: changed((s) => s.removeStopped || s.removeStoppedDays !== 7),
               render: () => <RemoveStopped />,
+            },
+            {
+              id: "auto-cleanup",
+              description: t("settings.autoCleanup.description"),
+              label: t("settings.entry.auto-cleanup.label"),
+              keywords: t("settings.entry.auto-cleanup.keywords"),
+              modified: changed((s) => !s.autoCleanup || s.autoCleanupIdleSeconds !== 3600), // on, an hour, by default
+              render: () => <AutoCleanup />,
             },
           ],
         },
