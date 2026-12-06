@@ -38,7 +38,10 @@ func gitGuardDevices(gitDir string) []gitGuardDevice {
 // ensureGitGuard adds the read-only mounts to a machine made before them. It
 // logs rather than fails: the agent works without them, as it always has.
 func (m *Manager) ensureGitGuard(ctx context.Context, a state.Agent) {
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	if !m.hasDevices() {
+		return
+	}
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return
 	}
@@ -58,7 +61,7 @@ func (m *Manager) ensureGitGuard(ctx context.Context, a state.Agent) {
 		if _, ok := devices[d.name]; ok {
 			continue
 		}
-		if err := m.Incus.AddDevice(ctx, a.Instance, d.name, "disk", d.options...); err != nil {
+		if err := m.devices().AddDevice(ctx, a.Instance, d.name, "disk", d.options...); err != nil {
 			m.logf("making %s's %s read-only: %v", a.Ref(), d.name, err)
 		}
 	}

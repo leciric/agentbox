@@ -78,7 +78,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) {
 				base, _ := repo.ResolveCommit("main")
 				_ = repo.AddWorktree(filepath.Join(t.TempDir(), "agent-02"), "agentbox/agent-02", base, "test")
-				_ = repo.Fetch(ctx, "origin")
+				_ = repo.Fetch(ctx, "origin", "")
 				_, _ = repo.FastForward("main", gitrepo.Upstream{Remote: "origin", Ref: "refs/remotes/origin/main"})
 			},
 		},
@@ -99,7 +99,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) {
 				base, _ := repo.ResolveCommit("main")
 				_ = repo.AddWorktree(filepath.Join(t.TempDir(), "agent-02"), "agentbox/agent-02", base, "test")
-				_ = repo.Fetch(ctx, "origin")
+				_ = repo.Fetch(ctx, "origin", "")
 				_, _ = repo.FastForward("main", gitrepo.Upstream{Remote: "origin", Ref: "refs/remotes/origin/main"})
 			},
 		},
@@ -137,14 +137,14 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 				testutil.Git(t, repo.Root, "config", "remote.origin.url", "ssh://git@example.invalid/x.git")
 				testutil.Git(t, repo.Root, "config", "core.sshCommand", script)
 			},
-			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin") },
+			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin", "") },
 		},
 		{
 			name: "remote.origin.uploadpack on fetch",
 			plant: func(t *testing.T, repo gitrepo.Repo, _, script string) {
 				testutil.Git(t, repo.Root, "config", "remote.origin.uploadpack", script)
 			},
-			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin") },
+			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin", "") },
 		},
 		{
 			name: "an ext:: remote on fetch",
@@ -152,7 +152,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 				testutil.Git(t, repo.Root, "config", "protocol.ext.allow", "always")
 				testutil.Git(t, repo.Root, "config", "remote.origin.url", "ext::"+script)
 			},
-			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin") },
+			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin", "") },
 		},
 		{
 			name: "core.gitProxy on fetch",
@@ -160,7 +160,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 				testutil.Git(t, repo.Root, "config", "remote.origin.url", "git://example.invalid/x.git")
 				testutil.Git(t, repo.Root, "config", "core.gitProxy", script)
 			},
-			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin") },
+			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin", "") },
 		},
 		{
 			name: "a credential helper on fetch",
@@ -175,7 +175,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 				testutil.Git(t, repo.Root, "config", "credential."+srv.URL+".helper", "!"+script)
 				testutil.Git(t, repo.Root, "config", "core.askPass", script)
 			},
-			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin") },
+			call: func(t *testing.T, repo gitrepo.Repo, _, _ string) { _ = repo.Fetch(ctx, "origin", "") },
 		},
 		{
 			name: "a remote named like an option",
@@ -184,7 +184,7 @@ func TestRepoConfigCannotRunCommands(t *testing.T) {
 			},
 			call: func(t *testing.T, repo gitrepo.Repo, _, script string) {
 				// What UpstreamOf reads from branch.<name>.remote, which an agent can set.
-				_ = repo.Fetch(ctx, "--upload-pack="+script)
+				_ = repo.Fetch(ctx, "--upload-pack="+script, "")
 			},
 		},
 	}

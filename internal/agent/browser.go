@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ var browserPorts = map[string]struct {
 
 // copiedDevices point at one agent's host paths and sockets, so a copy of an
 // agent (a fork or a project base) must not keep them.
-var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, vncDevice, devtoolsDevice, androidViewDevice, recordingDevice}
+var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
 
 type BrowserStatus struct {
 	// Display is the agent's desktop: the display and its VNC server. It runs
@@ -98,6 +99,23 @@ func (m *Manager) EnsureBrowser(ctx context.Context, a state.Agent) {
 	}
 }
 
+// RefreshBrowser brings the current browser.sh into an agent whose desktop
+// was up before the daemon started, and has it start what that browser.sh
+// runs beside the display (its idle watcher), without opening the browser.
+// Best-effort, like EnsureBrowser.
+func (m *Manager) RefreshBrowser(ctx context.Context, a state.Agent) {
+	if m.BrowserSocket == nil || !m.displayUp(ctx, a) {
+		return
+	}
+	err := m.prepareBrowser(ctx, a)
+	if err == nil {
+		err = m.runBrowserScript(ctx, a, "refresh")
+	}
+	if err != nil {
+		m.logf("%s's browser stays open when idle: %v", a.Ref(), err)
+	}
+}
+
 func (m *Manager) StopBrowser(ctx context.Context, a state.Agent) error {
 	if err := m.prepareBrowser(ctx, a); err != nil {
 		return err
@@ -114,7 +132,7 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -129,7 +147,7 @@ func (m *Manager) prepareBrowser(ctx context.Context, a state.Agent) error {
 	}
 	m.installWallpaper(ctx, a)
 	m.installTheme(ctx, a)
-	return m.Incus.WriteFile(ctx, a.Instance, browserScriptPath, browserScript, 0, 0, 0o755)
+	return m.Runtime.WriteFile(ctx, a.Instance, browserScriptPath, browserScript, 0, 0, 0o755)
 }
 
 // addSocketProxy makes a port that listens on the agent's 127.0.0.1 reachable
@@ -140,7 +158,7 @@ func (m *Manager) addSocketProxy(ctx context.Context, a state.Agent, device, ser
 		return err
 	}
 	_ = os.Remove(socket) // left by an earlier device
-	err := m.Incus.AddDevice(ctx, a.Instance, device,
+	err := m.devices().AddDevice(ctx, a.Instance, device,
 		"proxy",
 		"listen=unix:"+socket,
 		fmt.Sprintf("connect=tcp:127.0.0.1:%d", port),
@@ -153,7 +171,7 @@ func (m *Manager) addSocketProxy(ctx context.Context, a state.Agent, device, ser
 
 func (m *Manager) runBrowserScript(ctx context.Context, a state.Agent, action string) error {
 	var out bytes.Buffer
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, browserScriptPath+" "+action, nil, &out, &out); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, browserScriptPath+" "+action, nil, &out, &out); err != nil {
 		if msg := strings.TrimSpace(out.String()); msg != "" {
 			return fmt.Errorf("browser %s: %s", action, msg)
 		}
@@ -170,11 +188,11 @@ func (m *Manager) BrowserStatus(ctx context.Context, a state.Agent) (BrowserStat
 	if m.BrowserSocket == nil {
 		return status, nil
 	}
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil || inst.Status != "Running" {
 		return status, err
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.browserDevices(ctx, a)
 	if err != nil {
 		return status, err
 	}
@@ -261,10 +279,52 @@ func (m *Manager) displayUp(ctx context.Context, a state.Agent) bool {
 		return false
 	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
-	greeting := make([]byte, 3)
-	_, err = io.ReadFull(conn, greeting)
-	return err == nil && string(greeting) == "RFB"
+	return vncHandshakes(conn)
+}
+
+// vncHandshakes runs the RFB handshake through the security result and says
+// whether a VNC server answered. Hanging up earlier counts as a failed login
+// to TigerVNC: every client here comes from 127.0.0.1, so a probe that read
+// only the greeting would, after enough of them, blacklist the real viewer.
+func vncHandshakes(conn net.Conn) bool {
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	version := make([]byte, 12)
+	if _, err := io.ReadFull(conn, version); err != nil || string(version[:4]) != "RFB " {
+		return false
+	}
+	// Servers older than 3.7 have no security type list: the greeting is
+	// all that can be checked.
+	if string(version[4:11]) < "003.007" {
+		return true
+	}
+	if _, err := conn.Write([]byte("RFB 003.008\n")); err != nil {
+		return false
+	}
+	var n [1]byte
+	if _, err := io.ReadFull(conn, n[:]); err != nil {
+		return false
+	}
+	if n[0] == 0 {
+		// No security types, then the reason: a server that has blacklisted
+		// us. It is up, and browser.sh restarts it without the blacklist.
+		return true
+	}
+	types := make([]byte, n[0])
+	if _, err := io.ReadFull(conn, types); err != nil || !slices.Contains(types, 1) {
+		// Not "None": the greeting was a VNC server's, which is the question.
+		return err == nil
+	}
+	if _, err := conn.Write([]byte{1}); err != nil {
+		return false
+	}
+	var result [4]byte
+	if _, err := io.ReadFull(conn, result[:]); err != nil {
+		return false
+	}
+	// ClientInit (shared) as well: a client that leaves before it is, to an
+	// Xvnc without -UseBlacklist=0, one that failed to get in.
+	_, err := conn.Write([]byte{1})
+	return err == nil
 }
 
 // DialVNC connects to the VNC server on the agent's display. Chromium doesn't
@@ -281,18 +341,41 @@ func (m *Manager) DialVNC(ctx context.Context, a state.Agent) (net.Conn, error) 
 }
 
 func (m *Manager) dialVNC(ctx context.Context, a state.Agent) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "unix", m.BrowserSocket(a.Instance, "vnc"))
+	return m.dialBrowser(ctx, a, "vnc")
+}
+
+// dialBrowser reaches service's port on the agent's 127.0.0.1: through its
+// proxy device's socket here, or, for a pool's machine, which has no
+// devices, through its runner (runnerapi.PathDial).
+func (m *Manager) dialBrowser(ctx context.Context, a state.Agent, service string) (net.Conn, error) {
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		return m.Pools.DialPort(ctx, a.Instance, browserPorts[service].port)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unix", m.BrowserSocket(a.Instance, service))
+}
+
+// browserDevices are the agent's devices, as far as its desktop goes: a
+// pool's machine has none, and its runner reaches every port, as if it had
+// them all.
+func (m *Manager) browserDevices(ctx context.Context, a state.Agent) (map[string]map[string]string, error) {
+	if _, ok := PoolOf(a); ok && m.Pools != nil {
+		all := map[string]map[string]string{}
+		for _, p := range browserPorts {
+			all[p.device] = nil
+		}
+		return all, nil
+	}
+	return m.devices().Devices(ctx, a.Instance)
 }
 
 // devtools is an HTTP client for the agent's DevTools endpoint, through its
 // proxy device. Chromium only answers requests addressed to 127.0.0.1 or
 // localhost, so URLs keep that host.
 func (m *Manager) devtools(a state.Agent) *http.Client {
-	socket := m.BrowserSocket(a.Instance, "cdp")
 	return &http.Client{Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			return m.dialBrowser(ctx, a, "cdp")
 		},
 	}}
 }
