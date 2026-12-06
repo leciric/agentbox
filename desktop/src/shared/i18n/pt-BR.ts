@@ -1153,7 +1153,7 @@ export const ptBR: Messages = {
   'nav.group.panel': 'Painel do agente',
   'settings.entry.hidden-nav.label': 'Navegação oculta',
   'settings.entry.hidden-nav.keywords': 'ocultar mostrar navegação menu barra lateral painel mídia tarefas trabalho restaurar reexibir',
-  'settings.hiddenNav.description': 'Itens da barra lateral, abas e visões do painel do agente que você ocultou com clique direito → Ocultar. Guardado só neste computador.',
+  'settings.hiddenNav.description': 'Itens da barra lateral e visões do painel do agente que você ocultou com clique direito → Ocultar. Guardado só neste computador.',
   'settings.hiddenNav.none': 'Nada oculto',
   'settings.hiddenNav.show': 'Mostrar',
   'settings.hiddenNav.showAll': 'Mostrar tudo',

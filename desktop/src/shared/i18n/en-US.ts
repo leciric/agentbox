@@ -1152,7 +1152,7 @@ export const enUS = {
   'nav.group.panel': 'Agent panel',
   'settings.entry.hidden-nav.label': 'Hidden navigation',
   'settings.entry.hidden-nav.keywords': 'hide show navigation menu sidebar panel media jobs work restore unhide',
-  'settings.hiddenNav.description': 'Sidebar items, agent tabs and panel views you hid with right-click → Hide. Kept on this computer only.',
+  'settings.hiddenNav.description': 'Sidebar items and agent panel views you hid with right-click → Hide. Kept on this computer only.',
   'settings.hiddenNav.none': 'Nothing hidden',
   'settings.hiddenNav.show': 'Show',
   'settings.hiddenNav.showAll': 'Show all',
