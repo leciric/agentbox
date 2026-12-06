@@ -785,6 +785,9 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // The projects as seeded above, the pool's project on GitHub: the
+    // daemon's answer, which the move dialog reads afresh.
+    if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
     // Continue on another machine: the move is a job that ends a few
     // seconds later, with the agent where it was asked to go.
     const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
