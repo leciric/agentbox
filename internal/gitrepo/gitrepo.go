@@ -3,6 +3,7 @@ package gitrepo
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/trace"
 )
 
@@ -665,14 +667,14 @@ func outputAt(low bool, dir string, env []string, args ...string) (out string, e
 	if ferr := faultAt(dir); ferr != nil {
 		return "", &gitError{args: args, err: ferr}
 	}
-	name, argv := "git", append([]string{"-C", dir}, args...)
+	cmd := gitsafe.Command(context.Background(), dir, args...)
 	if low {
-		name, argv = lowPriority(name, argv)
+		name, argv := lowPriority(cmd.Args[0], cmd.Args[1:])
+		lc := exec.Command(name, argv...)
+		lc.Env = cmd.Env
+		cmd = lc
 	}
-	cmd := exec.Command(name, argv...)
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
@@ -685,13 +687,8 @@ func outputAt(low bool, dir string, env []string, args ...string) (out string, e
 // gitSpan names a git command's span after its subcommand ("git rev-list"),
 // past the options before it.
 func gitSpan(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-c" || a == "-C":
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return "git " + a
-		}
+	if sub := gitsafe.Subcommand(args); sub != "" {
+		return "git " + sub
 	}
 	return "git"
 }

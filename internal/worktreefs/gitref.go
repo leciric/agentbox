@@ -7,16 +7,17 @@ package worktreefs
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os/exec"
 	"path"
 	"strconv"
 	"strings"
 
 	"agentbox/internal/api"
+	"agentbox/internal/gitsafe"
 )
 
 // ErrNoBranch is a branch that is in neither the repository nor its origin.
@@ -244,7 +245,7 @@ func ReadAt(root, commit, p string, full bool) (api.FileContent, error) {
 
 // blob reads up to limit bytes of a blob, without waiting for the rest.
 func blob(root, oid string, limit int64) ([]byte, error) {
-	cmd := exec.Command("git", "-C", root, "cat-file", "blob", oid)
+	cmd := gitsafe.Command(context.Background(), root, "cat-file", "blob", oid)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

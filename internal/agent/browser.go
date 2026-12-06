@@ -53,7 +53,7 @@ var browserPorts = map[string]struct {
 
 // copiedDevices point at one agent's host paths and sockets, so a copy of an
 // agent (a fork or a project base) must not keep them.
-var copiedDevices = []string{"worktree", "gitdir", agentAPIDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
+var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
 
 type BrowserStatus struct {
 	// Display is the agent's desktop: the display and its VNC server. It runs

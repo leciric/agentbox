@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/portable"
 	"agentbox/internal/state"
 )
@@ -34,8 +34,7 @@ type repoRef struct {
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd := gitsafe.Command(ctx, dir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -102,8 +101,7 @@ func (in Instance) exportRepository(ctx context.Context, w *portable.Writer, e p
 		be := portable.Entry{ID: ProjectEntryID(p.Name, RepositoryBundle), Kind: RepositoryBundle, Project: p.Name, Items: 1,
 			Path: "projects/" + p.Name + "/repository.bundle"}
 		if _, err := w.Add(be, "", func(out io.Writer) error {
-			cmd := exec.CommandContext(ctx, "git", "bundle", "create", "--quiet", "-", "--all")
-			cmd.Dir = p.Root
+			cmd := gitsafe.Command(ctx, p.Root, "bundle", "create", "--quiet", "-", "--all")
 			var stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = out, &stderr
 			if err := cmd.Run(); err != nil {

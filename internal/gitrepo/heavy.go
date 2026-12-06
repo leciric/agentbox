@@ -1,7 +1,9 @@
 package gitrepo
 
 import (
+	"agentbox/internal/gitsafe"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -314,7 +316,7 @@ func escapeIgnore(path string) string {
 
 // outputIn is output with stdin.
 func outputIn(dir, stdin string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := gitsafe.Command(context.Background(), dir, args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

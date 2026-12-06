@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/state"
 )
 
@@ -106,12 +107,12 @@ func hostCopyFiles(ctx context.Context, roots []string, from string) (string, []
 	if !info.IsDir() {
 		list, base = parent, filepath.Base(real)
 	}
-	args := []string{"-C", list, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
+	args := []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
 	if base != "" {
 		args = append(args, base)
 	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitsafe.Command(ctx, list, args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

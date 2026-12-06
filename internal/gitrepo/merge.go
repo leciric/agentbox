@@ -1,6 +1,8 @@
 package gitrepo
 
 import (
+	"agentbox/internal/gitsafe"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -100,7 +102,7 @@ func (r Repo) Merge(branch, into, message string) (Merged, error) {
 func (r Repo) mergeCommit(branch, into, tip, base, message string) (string, error) {
 	// Exit 1 is a conflict, which output answers with nothing: merge-tree
 	// still printed the files, so it runs here.
-	cmd := exec.Command("git", "-C", r.Root, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, tip)
+	cmd := gitsafe.Command(context.Background(), r.Root, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, tip)
 	b, err := cmd.Output()
 	var exit *exec.ExitError
 	if err != nil && errors.As(err, &exit) && exit.ExitCode() == 1 {

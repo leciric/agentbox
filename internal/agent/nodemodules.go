@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/nodemods"
 	"agentbox/internal/state"
 )
@@ -291,7 +291,7 @@ func trackedFilesNamed(worktree string, names ...string) []string {
 	for _, name := range names {
 		patterns = append(patterns, name, ":(glob)**/"+name)
 	}
-	out, err := exec.Command("git", append([]string{"-C", worktree, "ls-files", "-z", "--"}, patterns...)...).Output()
+	out, err := gitsafe.Command(context.Background(), worktree, append([]string{"ls-files", "-z", "--"}, patterns...)...).Output()
 	if err != nil {
 		return nil
 	}

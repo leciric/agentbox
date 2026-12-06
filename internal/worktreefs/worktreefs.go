@@ -11,13 +11,13 @@ package worktreefs
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 
 	"agentbox/internal/api"
+	"agentbox/internal/gitsafe"
 )
 
 const (
@@ -392,7 +393,7 @@ func Status(root, base string) (map[string]string, bool, error) {
 }
 
 func git(dir string, stdin io.Reader, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "core.quotepath=off"}, args...)...)
+	cmd := gitsafe.Command(context.Background(), dir, append([]string{"-c", "core.quotepath=off"}, args...)...)
 	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

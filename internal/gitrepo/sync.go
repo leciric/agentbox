@@ -5,11 +5,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/trace"
 )
 
@@ -79,7 +79,7 @@ func (r Repo) Fetch(ctx context.Context, remote, githubToken string) (err error)
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
 	var args []string
-	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
+	env := []string{"SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never"}
 	if githubToken != "" {
 		// An empty helper clears the ones configured before it, the
 		// user's for github.com included, since -c is read last.
@@ -87,11 +87,13 @@ func (r Repo) Fetch(ctx context.Context, remote, githubToken string) (err error)
 		args = append(args, "-c", key, "-c", key+GitHubCredentialHelper)
 		env = append(env, "GH_TOKEN="+githubToken)
 	}
-	args = append(args, "-C", r.Root, "fetch", "--quiet", "--no-write-fetch-head", remote)
+	// remote comes from config an agent can write (UpstreamOf): never an option.
+	args = append(args, "fetch", "--quiet", "--no-write-fetch-head", gitsafe.UploadPack, "--end-of-options", remote)
 	_, span := trace.Start(ctx, "git fetch", "dir", r.Root)
 	defer func() { span.End(err) }()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = env
+	cmd := gitsafe.Command(ctx, r.Root, args...)
+	cmd.Env = append(cmd.Env, env...)
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	// ssh, started by git, holds the output open after git is killed.
 	cmd.WaitDelay = 2 * time.Second
 	var stderr bytes.Buffer

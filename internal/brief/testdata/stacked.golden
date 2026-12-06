@@ -51,7 +51,7 @@ Every tool call sends this whole conversation to the model again: at your model'
 ## Git
 
 - Commit your work on `agentbox/feat-csv-import`.
-- **When you finish, push `agentbox/feat-csv-import` to `origin` and open a pull request** against `agentbox/feat-csv-export` (`git push -u origin agentbox/feat-csv-import`, then `gh pr create`), titled as a conventional commit (`feat: …`, `fix: …`) for someone reading the changelog. Say what changed and how you checked it, with the before and after screenshots (attached as Media says).
+- **When you finish, push `agentbox/feat-csv-import` to `origin` and open a pull request** against `agentbox/feat-csv-export` (`git push origin agentbox/feat-csv-import`, then `gh pr create`), titled as a conventional commit (`feat: …`, `fix: …`) for someone reading the changelog. Say what changed and how you checked it, with the before and after screenshots (attached as Media says).
 - Never push to `agentbox/feat-csv-export`, merge or close a pull request, or force-push a branch that isn't `agentbox/feat-csv-import`.
 - **You're stacked on agent-07's branch, `agentbox/feat-csv-export`**, so your pull request shows only your commits. If `origin` doesn't have `agentbox/feat-csv-export` yet, wait for agent-07 to push it; don't push it yourself. When its pull request merges, AgentBox retargets yours and tells you how to rebase.
 - Don't credit yourself or your AI tool: no `Co-authored-by` trailer for it in a commit, no "Generated with …" line in a pull request.

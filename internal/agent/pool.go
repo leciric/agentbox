@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -15,6 +13,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/pool"
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
@@ -407,7 +406,7 @@ func (m *Manager) FetchPoolBranch(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	ref := "refs/heads/" + a.Branch
-	err = gitWithToken(ctx, repo.Root, token, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+ref+":"+ref)
+	err = gitWithToken(ctx, repo.Root, token, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", gitsafe.UploadPack, "--end-of-options", remote, "+"+ref+":"+ref)
 	if err != nil && strings.Contains(err.Error(), "couldn't find remote ref") {
 		return nil
 	}
@@ -432,13 +431,13 @@ func BranchDiff(root string, a state.Agent, onto []string, stat bool, paths ...s
 // pushRef pushes commit from the repository at root to ref on remote, with
 // the GitHub token when there is one; no commit deletes ref.
 func pushRef(ctx context.Context, root, remote, token, commit, ref string) error {
-	return gitWithToken(ctx, root, token, "push", "--quiet", "--no-verify", "--force", remote, commit+":"+ref)
+	return gitWithToken(ctx, root, token, "push", "--quiet", "--no-verify", "--force", gitsafe.ReceivePack, "--end-of-options", remote, commit+":"+ref)
 }
 
 // gitWithToken runs git in the repository at root, signed in to GitHub with
 // token when there is one.
 func gitWithToken(ctx context.Context, root, token string, gitArgs ...string) error {
-	args := []string{"-C", root}
+	var args []string
 	if token != "" {
 		// The token reaches git's helper through its environment, never its
 		// command line.
@@ -446,19 +445,19 @@ func gitWithToken(ctx context.Context, root, token string, gitArgs ...string) er
 			"-c", `credential.helper=!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=$AGENTBOX_GIT_TOKEN"; }; f`)
 	}
 	args = append(args, gitArgs...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "AGENTBOX_GIT_TOKEN="+token)
+	cmd := gitsafe.Command(ctx, root, args...)
+	cmd.Env = append(cmd.Env, "AGENTBOX_GIT_TOKEN="+token)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git %s: %v: %s", strings.Join(gitArgs[:1], " "), err, strings.TrimSpace(out.String()))
+		return fmt.Errorf("git %s: %v: %s", gitsafe.Subcommand(gitArgs), err, strings.TrimSpace(out.String()))
 	}
 	return nil
 }
 
 // gitRun runs git in the repository at root.
 func gitRun(root string, args ...string) error {
-	out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput()
+	out, err := gitsafe.Command(context.Background(), root, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(string(out)))
 	}
