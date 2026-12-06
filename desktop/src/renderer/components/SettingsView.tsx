@@ -95,6 +95,7 @@ import { defaults as notifyDefaults, usePrefs, useDnd } from "../lib/notifyPrefs
 import { setGroupIdle, useGroupIdle } from "../lib/groupIdle";
 import { setReviewing, useReviewing } from "../lib/reviewAlert";
 import { setTopBarDetailed, useTopBarDetailed } from "../lib/topBarLayout";
+import { setNavHidden, showAllNav, useHiddenNav, type NavId } from "../lib/hiddenNav";
 import { setUiV2, useUiV2 } from "../lib/uiV2";
 import { onSwitchToV2, setTourState, startTour, welcomeTour } from "../lib/tours";
 import { pageStackModes, setPageStackMode, usePageStackMode } from "../lib/pageStackMode";
@@ -848,6 +849,7 @@ function InstalledSettings({
   const setup = useQuery({ queryKey: ["setup"], queryFn: api.setup });
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const topBarDetailed = useTopBarDetailed();
+  const hiddenNav = useHiddenNav();
   const uiV2 = useUiV2();
   const reviewing = useReviewing();
   const groupIdle = useGroupIdle();
@@ -997,6 +999,13 @@ function InstalledSettings({
               keywords: t("settings.entry.reviewing.keywords"),
               modified: !reviewing,
               render: () => <ReviewingSetting />,
+            },
+            {
+              id: "hidden-nav",
+              label: t("settings.entry.hidden-nav.label"),
+              keywords: t("settings.entry.hidden-nav.keywords"),
+              modified: hiddenNav.length > 0,
+              render: () => <HiddenNavSetting />,
             },
             {
               id: "topbar-detailed",
@@ -2097,6 +2106,65 @@ function EnvironmentSetting() {
         </div>
       }
     />
+  );
+}
+
+const hiddenNavLabel: Record<NavId, MessageKey> = {
+  "sidebar.pastAgents": "pastAgents.title",
+  "sidebar.media": "shell.nav.media",
+  "sidebar.jobs": "shell.nav.jobs",
+  "tab.terminal": "agent.tab.terminal",
+  "tab.browser": "agent.tab.desktop",
+  "tab.android": "agent.tab.android",
+  "tab.media": "agent.tab.media",
+  "tab.snapshots": "agent.tab.snapshots",
+  "panel.desktop": "panel.view.desktop",
+  "panel.terminal": "panel.view.terminal",
+  "panel.files": "panel.view.files",
+  "panel.evidence": "panel.view.evidence",
+};
+
+const hiddenNavGroup: Record<string, MessageKey> = {
+  sidebar: "nav.group.sidebar",
+  tab: "nav.group.tab",
+  panel: "nav.group.panel",
+};
+
+// HiddenNavSetting lists what was hidden with right-click → Hide, each with a
+// button to bring it back (lib/hiddenNav.ts, per computer).
+function HiddenNavSetting() {
+  const t = useT();
+  const hidden = useHiddenNav();
+  return (
+    <SettingRow
+      label={t("settings.entry.hidden-nav.label")}
+      description={t("settings.hiddenNav.description")}
+      control={
+        hidden.length > 0 ? (
+          <Button size="sm" variant="ghost" data-hidden-nav-show-all onClick={showAllNav}>
+            {t("settings.hiddenNav.showAll")}
+          </Button>
+        ) : (
+          <span className="text-sm text-subtle" data-hidden-nav-empty>
+            {t("settings.hiddenNav.none")}
+          </span>
+        )
+      }
+    >
+      {hidden.length > 0 && (
+        <ul className="mt-2 grid gap-1" data-hidden-nav-list>
+          {hidden.map((id) => (
+            <li key={id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13px]">
+              <span className="min-w-0 flex-1 truncate text-title">{t(hiddenNavLabel[id])}</span>
+              <span className="text-[11.5px] text-subtle">{t(hiddenNavGroup[id.split(".")[0]])}</span>
+              <Button size="sm" variant="ghost" data-hidden-nav-show={id} onClick={() => setNavHidden(id, false)}>
+                {t("settings.hiddenNav.show")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingRow>
   );
 }
 

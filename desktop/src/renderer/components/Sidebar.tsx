@@ -7,6 +7,8 @@ import type * as T from '../../shared/api';
 import * as A from '../../shared/api';
 import type { View } from '../App';
 import { api } from '../lib/api';
+import { useHiddenNav } from '../lib/hiddenNav';
+import { HideNavMenu } from './HideNavMenu';
 import { useMediaCounts } from '../lib/mediaPages';
 import { shownKinds } from './AllMediaView';
 import { t as tNow, useT, type MessageKey } from '../lib/i18n';
@@ -58,6 +60,10 @@ export function Sidebar({
   onNewAgent: (project: string) => void;
 }) {
   const t = useT();
+  const hiddenNav = useHiddenNav();
+  const hideMedia = hiddenNav.includes('sidebar.media');
+  const hidePast = hiddenNav.includes('sidebar.pastAgents');
+  const hideJobs = hiddenNav.includes('sidebar.jobs');
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const sections = useQuery({ queryKey: ['sections'], queryFn: api.sections });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
@@ -393,7 +399,11 @@ export function Sidebar({
           {t('shell.nav.home')}
         </NavItem>
         <HomeChatItem active={view.kind === 'homeChat'} onClick={() => onSelect({ kind: 'homeChat' })} />
-        <MediaNavItem active={view.kind === 'media'} onClick={() => onSelect({ kind: 'media' })} />
+        {!hideMedia && (
+          <HideNavMenu id="sidebar.media">
+            <MediaNavItem active={view.kind === 'media'} onClick={() => onSelect({ kind: 'media' })} />
+          </HideNavMenu>
+        )}
       </div>
 
       <nav
@@ -541,13 +551,21 @@ export function Sidebar({
             </span>
           </NavItem>
         )}
-        <NavItem icon={Archive} active={view.kind === 'pastAgents'} onClick={() => onSelect({ kind: 'pastAgents' })}>
-          {t('pastAgents.title')}
-        </NavItem>
-        <NavItem icon={ListChecks} active={view.kind === 'jobs'} onClick={() => onSelect({ kind: 'jobs' })}>
-          {t('shell.nav.jobs')}
-          {running > 0 && <span className="ml-auto rounded-full bg-sky-400/15 px-1.5 text-[10.5px] text-sky-300">{t('shell.sidebar.running', { count: running })}</span>}
-        </NavItem>
+        {!hidePast && (
+          <HideNavMenu id="sidebar.pastAgents">
+            <NavItem icon={Archive} active={view.kind === 'pastAgents'} onClick={() => onSelect({ kind: 'pastAgents' })}>
+              {t('pastAgents.title')}
+            </NavItem>
+          </HideNavMenu>
+        )}
+        {!hideJobs && (
+          <HideNavMenu id="sidebar.jobs">
+            <NavItem icon={ListChecks} active={view.kind === 'jobs'} onClick={() => onSelect({ kind: 'jobs' })}>
+              {t('shell.nav.jobs')}
+              {running > 0 && <span className="ml-auto rounded-full bg-sky-400/15 px-1.5 text-[10.5px] text-sky-300">{t('shell.sidebar.running', { count: running })}</span>}
+            </NavItem>
+          </HideNavMenu>
+        )}
         <NavItem icon={FolderPlus} onClick={onAddProject}>
           {t('shell.home.addProject')}
         </NavItem>

@@ -30,6 +30,8 @@ import { useSeeMedia } from '../../lib/notifications';
 import { isLeadRef, livePages, openPage } from '../../lib/pages';
 import { pastAgentsKey } from '../../lib/pastAgents';
 import { projectLabel } from '../../lib/projectName';
+import { panelNav, useHiddenNav } from '../../lib/hiddenNav';
+import { HideNavMenu } from '../HideNavMenu';
 import {
   chaptersOf,
   chatPanel,
@@ -412,9 +414,10 @@ function LeadSwitch({ project, tab, files, count }: { project: string; tab: Lead
 // only the lit one is named, then none.
 function ViewSwitch({ chat, whose, view, labels }: { chat: string; whose: Whose; view: PanelView | undefined; labels: 'all' | 'on' | 'none' }) {
   const t = useT();
+  const hidden = useHiddenNav();
   return (
     <div role="radiogroup" aria-label={t('panel.switch')} className="flex shrink-0 items-center rounded-lg border border-line bg-surface-faint p-0.5" data-panel-switch>
-      {switchViews.map((v) => {
+      {switchViews.filter((v) => v === view || !hidden.includes(panelNav(v))).map((v) => {
         const Icon = viewIcon[v];
         const can = hasView(whose, v);
         const on = view === v;
@@ -440,13 +443,14 @@ function ViewSwitch({ chat, whose, view, labels }: { chat: string; whose: Whose;
             {named && label}
           </button>
         );
-        return !named || !can ? (
+        const item = !named || !can ? (
           <Tip key={v} label={can ? label : t('panel.noMachine', { view: label.toLowerCase() })}>
             <span className="flex">{button}</span>
           </Tip>
         ) : (
           button
         );
+        return <HideNavMenu key={v} id={panelNav(v)}>{item}</HideNavMenu>;
       })}
     </div>
   );

@@ -24,6 +24,8 @@ import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
 import { useT, type MessageKey } from '../../lib/i18n';
+import { useHiddenNav, type NavId } from '../../lib/hiddenNav';
+import { HideNavMenu } from '../HideNavMenu';
 import { pageItems, useQuestions, useReviewHead } from '../../lib/inboxPages';
 import { activeProjects, agentSt, countSt, filterCount, leadLine, leadBusy, liveOrder, projectRows, toggle, type AgentSt, type Filters, type ProjectRows, type Row } from '../../lib/leadFirst';
 import { useGroupIdle } from '../../lib/groupIdle';
@@ -70,6 +72,7 @@ const countKeys: { st: AgentSt; key: MessageKey }[] = [
 
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
+  const hiddenNav = useHiddenNav();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   const activity = useQuery({ queryKey: ['projectActivity'], queryFn: api.projectActivity, refetchInterval: 60_000 });
@@ -358,7 +361,9 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           ] as const
         ).map(({ kind, icon: Icon, label, alert }) => {
           const active = view.kind === kind;
-          return (
+          const hideId: NavId | undefined = kind === 'settings' ? undefined : `sidebar.${kind}`;
+          if (hideId && hiddenNav.includes(hideId)) return null;
+          const item = (
             <Tip key={kind} label={label}>
               <button
                 type="button"
@@ -376,6 +381,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
               </button>
             </Tip>
           );
+          return hideId ? <HideNavMenu key={kind} id={hideId}>{item}</HideNavMenu> : item;
         })}
         <UpdateCheck />
       </div>

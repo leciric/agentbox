@@ -63,6 +63,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Tip } from './ui/tooltip';
 import { useUiV2 } from '../lib/uiV2';
 import { PanelButton } from './v2/PanelButton';
+import { HideNavMenu } from './HideNavMenu';
+import { useHiddenNav } from '../lib/hiddenNav';
 import { AgentMachineBar } from './v2/AgentMachineBar';
 
 // An agent's Settings tab: what it says about the agent's machine, code and AI
@@ -99,6 +101,7 @@ export function AgentView({
   chatCard?: (agent: T.Agent) => ReactNode;
 }) {
   const t = useT();
+  const hiddenNav = useHiddenNav();
   const queryClient = useQueryClient();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
   // A message of this chat the search palette opened.
@@ -243,6 +246,8 @@ export function AgentView({
   }
 
   const mediaCount = mediaCounts.data?.total ?? 0;
+  // A hidden tab stays while it's the one open, so hiding it never pulls the page away.
+  const shownTab = (id: 'terminal' | 'browser' | 'android' | 'media' | 'snapshots') => active === id || !hiddenNav.includes(`tab.${id}`);
   const error = action.error ?? rename.error;
 
   // The header has the agent's title, its state as one badge, which opens its
@@ -322,34 +327,52 @@ export function AgentView({
                 )}
               </TabsTrigger>
             )}
-            <TabsTrigger value="terminal">
-              <SquareTerminal />
-              {t('agent.tab.terminal')}
-            </TabsTrigger>
-            <TabsTrigger value="browser">
-              <Monitor />
-              {t('agent.tab.desktop')}
-            </TabsTrigger>
-            {hasAndroid && (
+            {shownTab('terminal') && (
+              <HideNavMenu id="tab.terminal">
+              <TabsTrigger value="terminal">
+                <SquareTerminal />
+                {t('agent.tab.terminal')}
+              </TabsTrigger>
+              </HideNavMenu>
+            )}
+            {shownTab('browser') && (
+              <HideNavMenu id="tab.browser">
+              <TabsTrigger value="browser">
+                <Monitor />
+                {t('agent.tab.desktop')}
+              </TabsTrigger>
+              </HideNavMenu>
+            )}
+            {hasAndroid && shownTab('android') && (
+              <HideNavMenu id="tab.android">
               <TabsTrigger value="android">
                 <Smartphone />
                 {t('agent.tab.android')}
                 {android.data?.booted && <span className="size-1.5 rounded-full bg-emerald-400" aria-label={t('agent.view.running')} />}
               </TabsTrigger>
+              </HideNavMenu>
             )}
-            <TabsTrigger value="media">
-              <Images />
-              {t('agent.tab.media')}
-              {mediaCount > 0 && <span className="rounded-full bg-brand-500/20 px-1.5 text-[10px] tabular-nums text-brand-200">{mediaCount}</span>}
-            </TabsTrigger>
+            {shownTab('media') && (
+              <HideNavMenu id="tab.media">
+              <TabsTrigger value="media">
+                <Images />
+                {t('agent.tab.media')}
+                {mediaCount > 0 && <span className="rounded-full bg-brand-500/20 px-1.5 text-[10px] tabular-nums text-brand-200">{mediaCount}</span>}
+              </TabsTrigger>
+              </HideNavMenu>
+            )}
             <TabsTrigger value="settings">
               <SlidersHorizontal />
               {t('agent.tab.settings')}
             </TabsTrigger>
-            <TabsTrigger value="snapshots">
-              <Camera />
-              {t('agent.tab.snapshots')}
-            </TabsTrigger>
+            {shownTab('snapshots') && (
+              <HideNavMenu id="tab.snapshots">
+              <TabsTrigger value="snapshots">
+                <Camera />
+                {t('agent.tab.snapshots')}
+              </TabsTrigger>
+              </HideNavMenu>
+            )}
           </TabsList>
           {chatty && active === 'chat' && (
             <div className="flex shrink-0 items-center gap-2">
