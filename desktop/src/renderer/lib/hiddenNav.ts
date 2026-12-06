@@ -1,5 +1,5 @@
-// Navigation entries the user chose to hide: the sidebar's Past agents, Media
-// and Jobs, an agent's tabs (Classic) and the views of its panel (New). It's
+// Navigation entries the user chose to hide: the sidebar's Work, Media
+// and Jobs and the views of an agent's panel. It's
 // how this app looks on this computer, not something the daemon needs, so it
 // lives in localStorage beside the app's other local choices and is never
 // synced. Settings, Home and an agent's Chat and Settings aren't listed: they
@@ -7,14 +7,9 @@
 import { useSyncExternalStore } from 'react';
 
 export const hideableNav = [
-  'sidebar.pastAgents',
+  'sidebar.work',
   'sidebar.media',
   'sidebar.jobs',
-  'tab.terminal',
-  'tab.browser',
-  'tab.android',
-  'tab.media',
-  'tab.snapshots',
   'panel.desktop',
   'panel.terminal',
   'panel.files',
