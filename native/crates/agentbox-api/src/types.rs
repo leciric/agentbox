@@ -4587,10 +4587,14 @@ pub struct AndroidStatus {
     #[serde(skip_serializing_if = "is_empty")]
     pub problem: String,
     #[serde(skip_serializing_if = "is_empty")]
+    pub unsupported: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub sdk: String,
     #[serde(deserialize_with = "nullable")]
     pub images: Vec<String>,
     pub running: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub online: bool,
     pub booted: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub image: String,

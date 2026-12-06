@@ -312,7 +312,10 @@
 //                           comma-separated), from &step=n (default 0)
 //   &panelwidth=340         with ?app=, the right-hand panel that wide
 //   &android=1              the project is an Android one and its agents' emulators
-//                           have booted: the v2 panel's Android view, with its dot
+//                           have booted: the v2 panel's Android view, with its dot;
+//                           &android=off, they're off until Start, which boots one
+//                           through its steps in about 15 seconds;
+//                           &android=mac, the app on a Mac, which has none
 //   &stream=ws://localhost:5902
 //                           streams (terminals, views) are WebSockets to that
 //                           server, by path, and agents' desktops are up: with
@@ -705,7 +708,23 @@ if (iosScenario) {
 }
 
 // &android=1: the project is an Android one, so its agents' panels have Android.
-const androidProject = params.get('android') === '1';
+const androidScenario = params.get('android');
+const androidProject = androidScenario === '1' || androidScenario === 'off' || androidScenario === 'mac';
+// &android=off: when each agent's Start was pressed, for its boot's steps.
+const androidStarts = new Map<string, number>();
+const androidAt = (path: string): T.AndroidStatus => {
+  const images = ['system-images;android-35;google_apis;x86_64'];
+  if (androidScenario === 'mac') {
+    return { available: false, unsupported: true, problem: 'this AgentBox runs in a VM on macOS, which has no Android emulators', images: [], running: false, booted: false, gpu: false };
+  }
+  const started = androidStarts.get(path.replace(/\/(start|stop)$/, ''));
+  const s = androidScenario === '1' ? Infinity : started === undefined ? -1 : (Date.now() - started) / 1000;
+  const running = s >= 2.5, online = s >= 6, booted = s >= 15;
+  return {
+    available: true, images, running, online, booted, gpu: true,
+    ...(running && { image: images[0], device: booted ? 'Pixel 7, Android 15 (API 35)' : 'Pixel 7, API 35' }),
+  };
+};
 const tabsScenario = params.get('tabs');
 if (androidProject) fixtures.projects.find((p) => p.name === PROJECT)!.android = true;
 // &stream=ws://…: the bridge's streams are the browser's own WebSockets
@@ -984,6 +1003,8 @@ if (appView) {
   stubProjectChats();
   // &ios=…, after seedV2's projects: the project is an iOS one.
   if (iosScenario) queryClient.setQueryData<T.Project[]>(['projects'], (ps) => ps?.map((p) => (p.name === PROJECT ? { ...p, ios: true } : p)));
+  // &android=…, likewise: an Android one.
+  if (androidProject) queryClient.setQueryData<T.Project[]>(['projects'], (ps) => ps?.map((p) => (p.name === PROJECT ? { ...p, android: true } : p)));
   // and an agent asks to forward ports to the Mac (agentbox ios forward).
   if (iosScenario)
     queryClient.setQueryData<T.Question[]>(['questions', PROJECT], (qs) => [
@@ -1057,8 +1078,17 @@ if (appView) {
     if (seeded) return { status: 200, body: JSON.stringify(seeded), contentType: 'application/json' };
     // With &android=1, every agent's emulator has booted: Android's green dot.
     if (androidProject && method === 'GET' && /^\/v1\/agents\/[^/]+\/[^/]+\/android$/.test(path)) {
-      const booted: T.AndroidStatus = { available: true, images: ['android-35'], running: true, booted: true, image: 'android-35', device: 'emulator-5554', gpu: true };
-      return { status: 200, body: JSON.stringify(booted), contentType: 'application/json' };
+      return { status: 200, body: JSON.stringify(androidAt(path)), contentType: 'application/json' };
+    }
+    // Start lasts until Android has booted, as the daemon's does.
+    if (androidProject && method === 'POST' && /^\/v1\/agents\/[^/]+\/[^/]+\/android\/start$/.test(path)) {
+      androidStarts.set(path.replace(/\/start$/, ''), Date.now());
+      await new Promise((done) => setTimeout(done, 15_200));
+      return { status: 200, body: JSON.stringify(androidAt(path)), contentType: 'application/json' };
+    }
+    if (androidProject && method === 'POST' && /^\/v1\/agents\/[^/]+\/[^/]+\/android\/stop$/.test(path)) {
+      androidStarts.delete(path.replace(/\/stop$/, ''));
+      return { status: 200, body: JSON.stringify(androidAt(path)), contentType: 'application/json' };
     }
     const contextual = tabsScenario && method === 'GET' && /^\/v1\/agents\/[^/]+\/[^/]+\/(snapshots|browser|android)$/.exec(path);
     if (contextual || (tabsScenario && method === 'GET' && path.startsWith('/v1/media/counts'))) {

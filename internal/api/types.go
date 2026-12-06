@@ -4322,14 +4322,20 @@ type ClaudeLoginCodeRequest struct {
 
 // AndroidStatus describes an agent's Android emulator.
 type AndroidStatus struct {
-	Available bool     `json:"available"`         // this machine can run emulators: KVM and an Android SDK
-	Problem   string   `json:"problem,omitempty"` // why it can't
-	SDK       string   `json:"sdk,omitempty"`     // the Android SDK on the host, shared read-only with agents
-	Images    []string `json:"images"`            // installed system images, best first
-	Running   bool     `json:"running"`           // the emulator runs
-	Booted    bool     `json:"booted"`            // and Android has finished starting
-	Image     string   `json:"image,omitempty"`   // the running device's system image
-	Device    string   `json:"device,omitempty"`  // like "Pixel 7, Android 15 (API 35)"
+	Available bool   `json:"available"`         // this machine can run emulators: KVM and an Android SDK
+	Problem   string `json:"problem,omitempty"` // why it can't
+	// Unsupported: it can't whatever is installed (a Mac, an arm64 machine),
+	// so no setting fixes Problem.
+	Unsupported bool     `json:"unsupported,omitempty"`
+	SDK         string   `json:"sdk,omitempty"` // the Android SDK on the host, shared read-only with agents
+	Images      []string `json:"images"`        // installed system images, best first
+	Running     bool     `json:"running"`       // the emulator runs
+	// Online: adb reaches the running emulator, so Android itself is
+	// booting; before it, the emulator is still starting its virtual machine.
+	Online bool   `json:"online,omitempty"`
+	Booted bool   `json:"booted"`           // and Android has finished starting
+	Image  string `json:"image,omitempty"`  // the running device's system image
+	Device string `json:"device,omitempty"` // like "Pixel 7, Android 15 (API 35)"
 	// GPU: the emulator renders on the agent's GPU, and on SwiftShader, its
 	// software renderer, otherwise: with no GPU, or when it didn't start on
 	// the GPU, which GPUProblem then says.

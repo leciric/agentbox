@@ -59,17 +59,19 @@ export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_
 `
 
 type AndroidStatus struct {
-	Available  bool   // this machine can run emulators
-	Problem    string // why it can't
-	SDK        string
-	Images     []string
-	Running    bool // the emulator runs
-	Booted     bool // and Android has finished starting
-	Stream     bool // its video stream is served
-	Image      string
-	Device     string
-	GPU        bool   // renders on the agent's GPU, not SwiftShader
-	GPUProblem string // why it fell back to SwiftShader from the GPU
+	Available   bool   // this machine can run emulators
+	Problem     string // why it can't
+	Unsupported bool   // whatever is installed (AndroidUnsupported)
+	SDK         string
+	Images      []string
+	Running     bool // the emulator runs
+	Online      bool // adb reaches it: Android is booting
+	Booted      bool // and Android has finished starting
+	Stream      bool // its video stream is served
+	Image       string
+	Device      string
+	GPU         bool   // renders on the agent's GPU, not SwiftShader
+	GPUProblem  string // why it fell back to SwiftShader from the GPU
 }
 
 type AndroidOptions struct {
@@ -271,7 +273,7 @@ func (m *Manager) androidRun(ctx context.Context, a state.Agent, args string) (s
 func (m *Manager) AndroidStatus(ctx context.Context, a state.Agent) (AndroidStatus, error) {
 	status := AndroidStatus{Images: []string{}}
 	if sdk, err := m.AndroidHost(); err != nil {
-		status.Problem = err.Error()
+		status.Problem, status.Unsupported = err.Error(), AndroidUnsupported() != nil
 	} else {
 		status.Available, status.SDK = true, sdk.Path
 		for _, image := range sdk.Images {
@@ -291,6 +293,12 @@ func (m *Manager) AndroidStatus(ctx context.Context, a state.Agent) (AndroidStat
 	if err != nil {
 		return status, err
 	}
+	readAndroidStatus(out, &status)
+	return status, nil
+}
+
+// readAndroidStatus reads android.sh status's key=value lines into status.
+func readAndroidStatus(out string, status *AndroidStatus) {
 	values := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
@@ -298,12 +306,13 @@ func (m *Manager) AndroidStatus(ctx context.Context, a state.Agent) (AndroidStat
 		}
 	}
 	status.Running, status.Booted, status.Stream = values["running"] == "1", values["booted"] == "1", values["stream"] == "1"
+	// An android.sh from before "online" has only booted to go by.
+	status.Online = status.Running && (values["online"] == "1" || status.Booted)
 	if status.Running {
 		status.Image = values["image"]
 		status.Device = describeDevice(values["image"], values["release"])
 		status.GPU, status.GPUProblem = values["gpu"] == "host", values["gpu_problem"]
 	}
-	return status, nil
 }
 
 // describeDevice is like "Pixel 7, Android 15 (API 35)".

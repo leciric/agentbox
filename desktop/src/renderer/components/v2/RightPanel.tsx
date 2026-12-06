@@ -326,12 +326,15 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
   // Browser, Android and Evidence are on the switch once there's something
   // in them (a port its Chromium has open, a running emulator, media or a
   // page), or while open; the switch's + opens the others (lib/agentTabs.ts).
+  // An Android project's agents have Android on it from the start, so its
+  // emulator starts from there, unless this machine can't run one (a Mac),
+  // which the view, under +, then explains.
   const browserStatus = useQuery({ queryKey: ['browser', live?.ref], queryFn: () => api.browser(live!.ref), enabled: live?.state === 'running', refetchInterval: 10_000 });
   const evidence = useHasEvidence(project, whose && whose.kind !== 'lead' ? whoseName(whose) : undefined);
   const views = whose ? viewsOf(whose, android, ios) : [];
   const hiddenViews = hiddenTabs<PanelView>(views.filter((v) => v === 'browser' || v === 'android' || v === 'evidence'), {
     browser: browserPorts(browserStatus.data?.pages ?? []).length > 0 || browserInUse(browserStatus.data),
-    android: androidStatus.data?.running === true,
+    android: androidStatus.data?.running === true || (!!projects.data?.find((p) => p.name === project)?.android && androidStatus.data?.unsupported !== true),
     evidence,
   } as Record<PanelView, boolean>, view ?? '');
   // Android, last shown for an agent of a project no longer one: its default.

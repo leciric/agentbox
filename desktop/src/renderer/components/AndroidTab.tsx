@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, ClipboardPaste, Ellipsis, FileText, LoaderCircle, MousePointer2, Play, Smartphone, Square, TriangleAlert, Wrench } from 'lucide-react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Camera, Check, ClipboardPaste, Ellipsis, FileText, LoaderCircle, MousePointer2, Play, Smartphone, Square, TriangleAlert, Wrench } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -8,6 +8,8 @@ import { useT } from '../lib/i18n';
 import { clock } from '../lib/media';
 import { cn, errorMessage } from '../lib/utils';
 import { DeviceStreamView, type DeviceStreamHandle } from './device/DeviceStreamView';
+import type { StreamState } from './device/session';
+import { bootProgress, bootStep, bootSteps, type BootStep } from './androidBoot';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './ui/menu';
@@ -15,8 +17,12 @@ import { stateLabel } from './state';
 import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 
+// When each agent's emulator was started from here, so its progress survives
+// the panel switching views (the start request lasts until Android booted).
+const bootStarts = new Map<string, number>();
+
 // AndroidTab shows the agent's own Android emulator, shaped like the phone it
-// is. You can start it, capture it into Media, and tap and type on it.
+// is. You can start it, watch it boot, capture it into Media, and tap and type on it.
 // compact (UI v2's narrow panel) names its toolbar's buttons in tooltips only.
 export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { agent: T.Agent; onOpenMedia: () => void; onSetup: () => void; compact?: boolean }) {
   const t = useT();
@@ -36,10 +42,11 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
   });
   const [control, setControl] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [startedAt, setStartedAt] = useState<number | null>(() => bootStarts.get(agent.ref) ?? null);
   const booted = running && status.data?.booted === true;
   const device = useRef<DeviceStreamHandle>(null);
-  const [connected, setConnected] = useState(false);
+  const [stream, setStream] = useState<StreamState['phase']>('connecting');
+  const connected = stream === 'playing';
   const paste = async () => {
     const text = await window.agentbox.readText();
     if (text) device.current?.send({ type: 'text', text });
@@ -47,16 +54,26 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
 
   const setStatus = (next: T.AndroidStatus) => queryClient.setQueryData(['android', agent.ref], next);
   const saved = (item: T.MediaItem) => toast(t('agent.media.saved', { name: item.name }), { action: { label: t('agent.media.view'), onClick: onOpenMedia } });
+  const startKey = ['android-start', agent.ref];
   const start = useMutation({
+    mutationKey: startKey,
     mutationFn: () => api.startAndroid(agent.ref),
     onMutate: () => {
-      setStartedAt(Date.now());
+      const at = Date.now();
+      bootStarts.set(agent.ref, at);
+      setStartedAt(at);
       // The request lasts until Android has booted; meanwhile the status shows it starting.
       setTimeout(() => void queryClient.invalidateQueries({ queryKey: ['android', agent.ref] }), 1_500);
     },
     onSuccess: setStatus,
-    onSettled: () => setStartedAt(null),
+    onError: () => {
+      bootStarts.delete(agent.ref);
+      setStartedAt(null);
+    },
   });
+  // A start from before this view mounted (another view of the panel, or the
+  // cockpit) is still under way.
+  const startPending = useIsMutating({ mutationKey: startKey }) > 0;
   const stop = useMutation({ mutationFn: () => api.stopAndroid(agent.ref), onSuccess: setStatus });
   const shot = useMutation({ mutationFn: () => api.screenshot(agent.ref, { target: 'android', name: 'android screenshot' }), onSuccess: saved });
   const logs = useMutation({ mutationFn: () => api.addLogs(agent.ref, { android: true, since: '10m', name: 'logcat' }), onSuccess: saved });
@@ -71,13 +88,21 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
     },
   });
   const error = start.error ?? stop.error ?? shot.error ?? logs.error ?? record.error;
-  const starting = start.isPending || (status.data?.running === true && !booted);
+  const starting = startPending || (status.data?.running === true && !booted);
+  // Booted, the screen still connecting after a start watched from here is
+  // the boot's last step; once it plays, the boot is over.
+  const step: BootStep | null = bootStep({ pending: startPending, status: running ? status.data : undefined, stream, watched: startedAt !== null });
+  useEffect(() => {
+    if (!booted || stream === 'connecting') return;
+    bootStarts.delete(agent.ref);
+    setStartedAt(null);
+  }, [booted, stream, agent.ref]);
 
   useEffect(() => {
-    if (!recordingHere && !starting) return;
+    if (!recordingHere && !step) return;
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
-  }, [recordingHere, starting]);
+  }, [recordingHere, step]);
 
   const elapsed = recording.data?.startedAt ? (now - new Date(recording.data.startedAt).getTime()) / 1000 : 0;
   const image = status.data?.images[0];
@@ -164,8 +189,13 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
               enabled={booted}
               control={control}
               buttons={['back', 'home', 'recents', 'rotate']}
-              onState={(state) => setConnected(state.phase === 'playing')}
+              onState={(state) => setStream(state.phase)}
             />
+          </div>
+        )}
+        {booted && step === 'screen' && (
+          <div className="absolute inset-0 flex items-center justify-center bg-surface/80 p-6 backdrop-blur-sm">
+            <BootProgress step={step} startedAt={startedAt} now={now} />
           </div>
         )}
 
@@ -180,26 +210,21 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
                 <p className="text-sm text-tertiary">
                   {t('agent.view.isState', { name: agent.title || agent.name, state: stateLabel(agent.state) })}
                 </p>
-              ) : starting ? (
-                <>
-                  <p className="text-sm text-secondary">{t('agent.android.starting')}</p>
-                  <p className="text-xs text-subtle">
-                    {startedAt
-                      ? t('agent.android.bootingSoFar', { seconds: Math.max(0, Math.round((now - startedAt) / 1000)) })
-                      : t('agent.android.booting')}
-                  </p>
-                </>
+              ) : step ? (
+                <BootProgress step={step} startedAt={startedAt} now={now} />
               ) : status.data && !status.data.available ? (
                 <>
                   <p className="flex items-center gap-2 text-sm text-secondary">
                     <TriangleAlert className="size-4 text-amber-300" />
-                    {t('agent.android.unavailable')}
+                    {status.data.unsupported ? t('agent.android.unsupported') : t('agent.android.unavailable')}
                   </p>
                   <p className="text-xs leading-relaxed text-subtle">{status.data.problem}</p>
-                  <Button className="mt-1" onClick={onSetup}>
-                    <Wrench />
-                    {t('agent.android.openSettings')}
-                  </Button>
+                  {!status.data.unsupported && (
+                    <Button className="mt-1" onClick={onSetup}>
+                      <Wrench />
+                      {t('agent.android.openSettings')}
+                    </Button>
+                  )}
                 </>
               ) : (
                 <>
@@ -210,7 +235,7 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
                       code: (c) => <Code>{c}</Code>,
                     })}
                   </p>
-                  <Button variant="primary" className="mt-1" disabled={!status.data} onClick={() => start.mutate()}>
+                  <Button variant="primary" className="mt-1" disabled={!status.data} onClick={() => start.mutate()} data-android-start>
                     <Play />
                     {t('agent.android.start')}
                   </Button>
@@ -243,6 +268,33 @@ export function AndroidTab({ agent, onOpenMedia, onSetup, compact = false }: { a
           {!booted ? '' : control ? t('agent.android.controlOn') : t('agent.android.viewOnly')}
         </span>
       </div>
+    </div>
+  );
+}
+
+// BootProgress is the emulator's boot, step by step: the machine made ready,
+// the emulator's virtual machine, Android's own boot, then its screen.
+function BootProgress({ step, startedAt, now }: { step: BootStep; startedAt: number | null; now: number }) {
+  const t = useT();
+  const elapsed = startedAt ? Math.max(0, (now - startedAt) / 1000) : null;
+  const at = bootSteps.indexOf(step);
+  return (
+    <div className="grid w-64 max-w-full gap-3 text-left" role="status" aria-live="polite" data-android-boot={step}>
+      <p className="text-center text-sm text-secondary">{t('agent.android.starting')}</p>
+      <div className="h-1 overflow-hidden rounded-full bg-well" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(bootProgress(step, elapsed) * 100)}>
+        <div className="h-full rounded-full bg-brand-400 transition-[width] duration-1000 ease-linear" style={{ width: `${bootProgress(step, elapsed) * 100}%` }} />
+      </div>
+      <ol className="grid gap-1.5">
+        {bootSteps.map((s, i) => (
+          <li key={s} className={cn('flex items-center gap-2 text-xs', i < at ? 'text-tertiary' : i === at ? 'text-secondary' : 'text-faint')}>
+            {i < at ? <Check className="size-3.5 shrink-0 text-emerald-400" /> : i === at ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-brand-300" /> : <span className="mx-[5px] size-1 shrink-0 rounded-full bg-current" />}
+            <span className="min-w-0 truncate">{t(`agent.android.boot.${s}`)}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="text-center text-xs text-subtle">
+        {elapsed === null ? t('agent.android.booting') : t('agent.android.bootingSoFar', { seconds: Math.round(elapsed) })}
+      </p>
     </div>
   );
 }

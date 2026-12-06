@@ -2744,9 +2744,11 @@ export interface EditReviewNoteRequest {
 export interface AndroidStatus {
   available: boolean;
   problem?: string;
+  unsupported?: boolean;
   sdk?: string;
   images: string[];
   running: boolean;
+  online?: boolean;
   booted: boolean;
   image?: string;
   device?: string;

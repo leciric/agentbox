@@ -36,8 +36,8 @@ func findAndroidSDK() (android.SDK, error) {
 
 func toAPIAndroid(st agent.AndroidStatus) api.AndroidStatus {
 	return api.AndroidStatus{
-		Available: st.Available, Problem: st.Problem, SDK: st.SDK, Images: st.Images,
-		Running: st.Running, Booted: st.Booted, Image: st.Image, Device: st.Device,
+		Available: st.Available, Problem: st.Problem, Unsupported: st.Unsupported, SDK: st.SDK, Images: st.Images,
+		Running: st.Running, Online: st.Online, Booted: st.Booted, Image: st.Image, Device: st.Device,
 		GPU: st.GPU, GPUProblem: st.GPUProblem,
 	}
 }

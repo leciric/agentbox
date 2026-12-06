@@ -47,12 +47,16 @@ func printAndroid(cmd *cobra.Command, st api.AndroidStatus) {
 		default:
 			_, _ = fmt.Fprintln(out, "It renders in software (SwiftShader): this agent has no GPU it can use")
 		}
+	case st.Online:
+		_, _ = fmt.Fprintln(out, "The emulator is up and Android is booting")
 	case st.Running:
 		_, _ = fmt.Fprintln(out, "The emulator is starting")
 	default:
 		_, _ = fmt.Fprintln(out, "The emulator isn't running")
 	}
-	if !st.Available {
+	if !st.Available && st.Unsupported {
+		_, _ = fmt.Fprintf(out, "This machine can't run emulators: %s\n", st.Problem)
+	} else if !st.Available {
 		_, _ = fmt.Fprintf(out, "This machine can't run emulators yet: %s\n", st.Problem)
 	}
 }

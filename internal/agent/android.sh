@@ -260,9 +260,11 @@ stream)
   stream
   ;;
 status)
-  running=0 up=0 shown=0 release=
+  running=0 online=0 up=0 shown=0 release=
   if emulator_running; then
     running=1
+    # adb sees the device once Android's own system starts, a while before it has booted.
+    [ "$(adb get-state 2>/dev/null)" != device ] || online=1
     if booted; then
       up=1
       release=$(adb shell getprop ro.build.version.release 2>/dev/null | tr -d '\r')
@@ -270,6 +272,7 @@ status)
   fi
   streaming && shown=1
   echo "running=$running"
+  echo "online=$online"
   echo "booted=$up"
   echo "stream=$shown"
   echo "image=$(cat "$state/android-image" 2>/dev/null || true)"

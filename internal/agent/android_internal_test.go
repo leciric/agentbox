@@ -169,3 +169,32 @@ func TestAndroidStreamsWhereItsProxyDeviceConnects(t *testing.T) {
 		}
 	}
 }
+
+// status's lines tell the emulator's boot apart from Android's: online is
+// adb reaching the device, which an older android.sh never says, and is
+// only true while the emulator runs.
+func TestReadAndroidStatusTellsTheBootsStages(t *testing.T) {
+	cases := []struct {
+		out                     string
+		running, online, booted bool
+	}{
+		{"running=0\nonline=0\nbooted=0\n", false, false, false},
+		{"running=1\nonline=0\nbooted=0\n", true, false, false},
+		{"running=1\nonline=1\nbooted=0\n", true, true, false},
+		{"running=1\nonline=1\nbooted=1\nimage=system-images;android-35;google_apis;x86_64\nrelease=15\n", true, true, true},
+		{"running=1\nbooted=1\n", true, true, true}, // an android.sh from before online
+		{"running=0\nonline=1\n", false, false, false},
+	}
+	for _, c := range cases {
+		var st AndroidStatus
+		readAndroidStatus(c.out, &st)
+		if st.Running != c.running || st.Online != c.online || st.Booted != c.booted {
+			t.Errorf("%q: running %v online %v booted %v, want %v %v %v", c.out, st.Running, st.Online, st.Booted, c.running, c.online, c.booted)
+		}
+	}
+	var st AndroidStatus
+	readAndroidStatus("running=1\nonline=1\nbooted=1\nimage=system-images;android-35;google_apis;x86_64\nrelease=15\n", &st)
+	if st.Device != "Pixel 7, Android 15 (API 35)" {
+		t.Errorf("device %q", st.Device)
+	}
+}
