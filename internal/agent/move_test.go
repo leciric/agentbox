@@ -200,7 +200,7 @@ exit 0`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Placement != "pool:team" || back.Worktree != runnerapi.Workspace || back.PoolPlacement != "" {
+	if back.Placement != "pool:team" || back.Worktree != ws || back.PoolPlacement != "" {
 		t.Fatalf("after a failed move here, the agent is %+v; want it on the pool, stopped", back)
 	}
 	if !f.m.Pools.Has(back.Instance) {

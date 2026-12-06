@@ -207,8 +207,11 @@ func (m *Manager) moveToPool(ctx context.Context, a state.Agent, p state.Project
 			m.logf("putting %s back on this machine: %v", a.Ref(), serr)
 		}
 		// The WIP ref would bring this attempt's files back over whatever
-		// it does here next, the next time it goes to a pool.
-		_ = pushRef(cleanup, repo.Root, remote, token, "", runnerapi.WIPRef(a.Branch))
+		// it does here next, the next time it goes to a pool; the
+		// placement's starting point is no use to anyone either.
+		for _, ref := range []string{runnerapi.WIPRef(a.Branch), tempRef(a)} {
+			_ = pushRef(cleanup, repo.Root, remote, token, "", ref)
+		}
 		return res, &CreateError{Ref: a.Ref(), Step: step, Err: err}
 	}
 	placed, step, err := m.placeOnPool(ctx, a, repo, "")
@@ -345,11 +348,16 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 	}
 	res.Head, res.WIP = head, wip
 
-	if running {
+	switch {
+	case running:
 		m.logf("Ending its placement on the pool %s", poolName)
 		if err := m.Runtime.Delete(ctx, a.Instance); err != nil {
 			return res, fmt.Errorf("ending its placement: %w", err)
 		}
+	case a.PoolPlacement != "":
+		// What it held is over, or never connected: end it, so its pod
+		// doesn't linger.
+		_ = m.Runtime.ForceStop(ctx, a.Instance)
 	}
 	was := a
 	m.Pools.Forget(a.Instance)
@@ -364,7 +372,7 @@ func (m *Manager) moveHere(ctx context.Context, a state.Agent, p state.Project, 
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
 		}
-		if serr := m.Store.SetAgentPlace(cleanup, was.Project, was.Name, was.Placement, runnerapi.Workspace); serr != nil {
+		if serr := m.Store.SetAgentPlace(cleanup, was.Project, was.Name, was.Placement, was.Worktree); serr != nil {
 			m.logf("putting %s back on the pool: %v", a.Ref(), serr)
 		}
 		m.Pools.Add(was.Instance, pool.Machine{Pool: poolName})
