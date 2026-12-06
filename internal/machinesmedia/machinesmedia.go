@@ -21,13 +21,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/paths"
 )
 
@@ -312,7 +312,7 @@ func (s Store) Delete(id string) error {
 // repository.
 func Describe(ctx context.Context, dir string) (worktree, repo, branch string) {
 	git := func(args ...string) string {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output()
+		out, err := gitsafe.Command(ctx, dir, args...).Output()
 		if err != nil {
 			return ""
 		}

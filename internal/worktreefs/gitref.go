@@ -7,16 +7,17 @@ package worktreefs
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os/exec"
 	"path"
 	"strconv"
 	"strings"
 
 	"agentbox/internal/api"
+	"agentbox/internal/gitsafe"
 )
 
 // ErrNoBranch is a branch that is in neither the repository nor its origin.
@@ -34,6 +35,26 @@ func BranchCommit(root, branch string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%w: %s", ErrNoBranch, branch)
+}
+
+// BranchTips is every branch's commit in the repository at root, read at
+// once, as BranchCommit reads one: the local branch's, or origin's when there
+// is no local one.
+func BranchTips(root string) (map[string]string, error) {
+	out, err := git(root, nil, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads/", "refs/remotes/origin/")
+	if err != nil {
+		return nil, err
+	}
+	tips := map[string]string{}
+	for line := range strings.Lines(out) {
+		commit, ref, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			tips[branch] = commit
+		} else if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && tips[branch] == "" {
+			tips[branch] = commit
+		}
+	}
+	return tips, nil
 }
 
 func commitOf(root, rev string) (string, error) {
@@ -224,7 +245,7 @@ func ReadAt(root, commit, p string, full bool) (api.FileContent, error) {
 
 // blob reads up to limit bytes of a blob, without waiting for the rest.
 func blob(root, oid string, limit int64) ([]byte, error) {
-	cmd := exec.Command("git", "-C", root, "cat-file", "blob", oid)
+	cmd := gitsafe.Command(context.Background(), root, "cat-file", "blob", oid)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
