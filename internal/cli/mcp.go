@@ -1021,6 +1021,26 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				return describeAccountSwitch(res), nil
 			},
 		},
+		{
+			Name: "move_agent",
+			Description: "Move an agent between this machine and a pool when the user asks. It carries on there with its branch, " +
+				"uncommitted work and chat; processes, Docker and its desktop stay behind.",
+			Schema: object([]string{"agent", "to"}, map[string]any{
+				"agent": agent,
+				"to":    str(`"local" or "pool:<name>"`),
+			}),
+			Run: func(args json.RawMessage) (string, error) {
+				var in struct{ Agent, To string }
+				if err := decodeArgs(args, &in); err != nil {
+					return "", err
+				}
+				job, err := c.MoveAgent(ctx, in.Agent, api.MoveRequest{To: in.To})
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("Moving %s to %s (job %s): it can take minutes on a pool; list_agents shows where it runs once done.", in.Agent, in.To, job.ID), nil
+			},
+		},
 		checkpointsTool(ctx, c, agent),
 	}
 	tools = append(tools, memoryTools(ctx, c)...)

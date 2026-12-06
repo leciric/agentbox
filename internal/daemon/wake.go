@@ -58,6 +58,12 @@ func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.Ch
 		item, err := s.chat.SendMessage(a, msg)
 		return told{item: item}, err
 	}
+	if s.isMoving(a.Ref()) {
+		// Its machine is being swapped for one somewhere else: the message
+		// waits in its chat, and the move hands it over there.
+		item, err := s.chat.HoldMessage(a, msg)
+		return told{item: item}, err
+	}
 	// A machine that is stopping still says Running, and its chat would take
 	// the message and die with it: wait for the stop, then start it again
 	// below, as for any stopped machine.

@@ -3594,6 +3594,20 @@ func (s *Store) SetAgentPoolPlacement(ctx context.Context, project, name, placem
 	return nil
 }
 
+// SetAgentPlace records that an agent's machine is somewhere else now (a move,
+// agent.Manager.Move): its placement ("" for this machine, or "pool:<name>")
+// and its worktree there, holding no pool placement yet.
+func (s *Store) SetAgentPlace(ctx context.Context, project, name, placement, worktree string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE agents SET placement = ?, worktree = ?, pool_placement = '' WHERE project = ? AND name = ?`, placement, worktree, project, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
 // SetAgentWorktree records where an agent's worktree is in its machine: for
 // an agent on a pool, where its runner cloned the repository.
 func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree string) error {

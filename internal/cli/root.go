@@ -359,6 +359,7 @@ func NewRootCmd() *cobra.Command {
 		newSnapshotsCmd(a),
 		newRestoreCmd(a),
 		newForkCmd(a),
+		newMoveCmd(a),
 		newCheckpointsCmd(a),
 		newRollbackCmd(a),
 		newTopCmd(a),

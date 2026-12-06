@@ -567,6 +567,20 @@ export interface ForkRequest {
   checkpoint?: string;
 }
 
+export interface MoveRequest {
+  to: string;
+}
+
+export interface MoveResult {
+  agent: Agent;
+  from: string;
+  to: string;
+  head: string;
+  wip: string;
+  sessionCarried: boolean;
+  resumed: boolean;
+}
+
 export interface UpdateAgentRequest {
   title?: string;
   claudeAccount?: string;
@@ -5193,6 +5207,7 @@ export const FeatureMenuOpenTerminal = "menu.agent.open_terminal";
 export const FeatureMenuInfo = "menu.agent.info";
 export const FeatureMenuLifecycle = "menu.agent.lifecycle";
 export const FeatureMenuRetire = "menu.agent.retire";
+export const FeatureMenuMove = "menu.agent.move";
 export const FeatureMenuCopyBranch = "menu.agent.copy_branch";
 export const FeatureMenuOpenPullRequest = "menu.agent.open_pr";
 export const FeatureMenuDestroy = "menu.agent.destroy";

@@ -760,6 +760,7 @@ const poolFixtures: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev', projects: fixtures.projects.map((p) => p.name) },
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
 ];
+const movesDone = new Map<string, number>();
 if (pool) {
   const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
   const at = new Date().toISOString();
@@ -784,6 +785,25 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // Continue on another machine: the move is a job that ends a few
+    // seconds later, with the agent where it was asked to go.
+    const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
+    if (move && method === 'POST') {
+      const ref = `${decodeURIComponent(move[1])}/${decodeURIComponent(move[2])}`;
+      const to = (body as { to?: string } | undefined)?.to ?? 'local';
+      const id = `job-move-${Date.now()}`;
+      movesDone.set(id, Date.now() + 3_000);
+      setTimeout(() => {
+        const a = fixtures.agents.find((x) => x.ref === ref);
+        if (a) Object.assign(a, to === 'local' ? { placement: '', worktree: `/home/user/.local/share/agentbox/worktrees/${ref}`, poolRunner: undefined } : { placement: to, worktree: '/workspace' });
+      }, 3_000);
+      return { status: 202, body: JSON.stringify({ id, kind: 'move', target: ref, status: 'running', startedAt: new Date().toISOString() }), contentType: 'application/json' };
+    }
+    const job = /^\/v1\/jobs\/(job-move-\d+)$/.exec(path);
+    if (job && method === 'GET') {
+      const done = Date.now() >= (movesDone.get(job[1]) ?? 0);
+      return { status: 200, body: JSON.stringify({ id: job[1], kind: 'move', status: done ? 'succeeded' : 'running', startedAt: new Date().toISOString() }), contentType: 'application/json' };
+    }
     // agentbox pool projects add|remove, which the app no longer sends.
     const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
     const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));

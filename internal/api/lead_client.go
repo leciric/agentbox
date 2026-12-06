@@ -269,6 +269,13 @@ func (c *Client) ForkAgent(ctx context.Context, agent string, req ForkRequest) (
 	return out, c.do(ctx, http.MethodPost, c.leadPath("/agents/"+url.PathEscape(agent)+"/fork"), req, &out)
 }
 
+// MoveAgent starts a job that moves one of the lead's project's agents to
+// another machine (MoveRequest).
+func (c *Client) MoveAgent(ctx context.Context, agent string, req MoveRequest) (Job, error) {
+	var out Job
+	return out, c.do(ctx, http.MethodPost, c.leadPath("/agents/"+url.PathEscape(agent)+"/move"), req, &out)
+}
+
 // ProjectSkills lists every skill, each saying whether the lead's project's
 // agents get it.
 func (c *Client) ProjectSkills(ctx context.Context) ([]Skill, error) {

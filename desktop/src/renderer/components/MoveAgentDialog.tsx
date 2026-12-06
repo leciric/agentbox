@@ -1,0 +1,88 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import type * as T from '../../shared/api';
+import { api } from '../lib/api';
+import { useT } from '../lib/i18n';
+import { placementValue, places } from '../lib/placement';
+import { errorMessage } from '../lib/utils';
+import { ConfirmDialog } from './ConfirmDialog';
+import { PlacementPicker, usePools } from './Placement';
+
+// MoveAgentDialog is "Continue on another machine": the agent moves between
+// this machine and a pool with its branch, its uncommitted work and its
+// conversation, and carries on there (POST …/move, agent.Manager.Move). It
+// says plainly what comes along and what doesn't, since what ran in the old
+// machine is gone once it moves. The move runs as a job: the dialog closes at
+// once, and a toast says how it ended.
+export function MoveAgentDialog({ agent, open, onOpenChange }: { agent: T.Agent; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const pools = usePools();
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
+  const project = projects.data?.find((p) => p.name === agent.project);
+  const here = placementValue(agent.placement);
+  // Between this machine and a pool: an agent on a pool can only come back here.
+  const options = places(project, pools.data ?? []).filter((o) => o.value !== here && (here === 'local' || o.kind === 'local'));
+  const [to, setTo] = useState('');
+  useEffect(() => {
+    if (open) setTo(options.find((o) => !o.unavailable)?.value ?? '');
+  }, [open, options.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const name = agent.title || agent.name;
+  const target = options.find((o) => o.value === to);
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('agent.move.title', { name })}
+      description={t('agent.move.description')}
+      confirmLabel={t('agent.move.confirm')}
+      confirmDisabled={!target || !!target.unavailable}
+      onConfirm={async () => {
+        const job = await api.moveAgent(agent.ref, { to });
+        const where = target?.name ?? to;
+        const id = toast.loading(t('agent.move.moving', { name, where }));
+        void waitForJob(job.id).then(
+          async (done) => {
+            await queryClient.invalidateQueries({ queryKey: ['agents'] });
+            await queryClient.invalidateQueries({ queryKey: ['fleet', agent.project] });
+            if (done.status === 'succeeded') toast.success(t('agent.move.done', { name, where }), { id, description: t('agent.move.doneNote') });
+            else toast.error(t('agent.move.failed', { name, where }), { id, description: done.error });
+          },
+          (err) => toast.error(t('agent.move.failed', { name, where }), { id, description: errorMessage(err) }),
+        );
+      }}
+    >
+      <div className="grid gap-3" data-move-agent={agent.ref}>
+        {options.length === 0 ? (
+          <p className="text-sm text-amber-300" data-move-nowhere>
+            {t('agent.move.nowhere')}
+          </p>
+        ) : (
+          <PlacementPicker label={t('agent.move.to')} value={to || options[0].value} options={options} onChange={setTo} />
+        )}
+        <div className="grid gap-2 rounded-xl border border-line bg-surface-faint p-3.5 text-sm" data-move-travels>
+          <p className="flex items-start gap-2 text-secondary">
+            <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
+            <span>{t('agent.move.comes')}</span>
+          </p>
+          <p className="flex items-start gap-2 text-secondary">
+            <X className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
+            <span>{t('agent.move.stays')}</span>
+          </p>
+        </div>
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+// waitForJob resolves with a job once it has finished.
+async function waitForJob(id: string): Promise<T.Job> {
+  for (;;) {
+    const job = await api.job(id);
+    if (job.status !== 'running') return job;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
