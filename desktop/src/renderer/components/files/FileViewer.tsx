@@ -142,7 +142,11 @@ export function FileViewer({
         ) : data.tooLarge ? (
           <Note>{t('files.viewer.tooLarge', { size: formatSize(data.size) })}</Note>
         ) : data.image && data.data ? (
-          <div className="h-full bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px]" data-file-image>
+          <div className="relative h-full bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px]" data-file-image>
+            <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-md border border-line bg-surface/90 px-2 py-0.5 text-[11px] tabular-nums text-secondary shadow-sm backdrop-blur" data-file-image-info>
+              {dims?.path === path ? `${dims.w} × ${dims.h} · ` : ''}
+              {formatSize(data.size)}
+            </div>
             <ZoomableImage key={path} src={`data:${data.image};base64,${data.data}`} alt={name} className="h-full" onSize={(w, h) => setDims({ path, w, h })} />
           </div>
         ) : data.binary ? (
