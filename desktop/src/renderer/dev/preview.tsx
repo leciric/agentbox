@@ -169,8 +169,11 @@
 //                           opened it (the daemon's error)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
 //                           (Settings' "Detailed top bar") rather than the bubble
-//   ?conn=connecting|disconnected
-//                           the connection to the daemon (default: connected)
+//   ?conn=connecting|disconnected|slow|starting
+//                           the connection to the daemon (default: connected);
+//                           =slow a daemon that's there but slow to answer,
+//                           =starting the app starting it (what a slow one
+//                           was taken for before)
 //   ?mem=tight              with ?power: the VM's memory, or the host's, past 85%
 //   ?claude=near            with ?power: the Claude account's 5-hour window at 92%
 //   ?usage=1                the top bar's usage meter against two Claude
@@ -407,6 +410,7 @@ import { laterKey } from '../lib/vmMove';
 import { VMSize } from '../components/VMSize';
 import { connectEvents, seedConnection } from '../lib/events';
 import { applyLanguage, useLanguage } from '../lib/i18n';
+import { t } from '../../shared/i18n/index.ts';
 import { ChatMenu, ChatStatus, ChatTab } from '../components/chat/ChatTab';
 import { Timeline } from '../components/chat/Timeline';
 import { DashboardPanel } from '../components/dashboard/DashboardPanel';
@@ -1168,7 +1172,11 @@ seedConnection(
     ? { state: 'disconnected', error: 'connect ECONNREFUSED /home/you/.local/share/agentbox/run/agentbox.sock' }
     : conn === 'connecting'
       ? { state: 'connecting' }
-      : { state: 'connected' },
+      : conn === 'slow'
+        ? { state: 'connecting', slow: true, error: t('web.main.daemonSlow') }
+        : conn === 'starting'
+          ? { state: 'connecting', starting: { since: Date.now() - 12_000, step: '' } }
+          : { state: 'connected' },
 );
 const seededRun = power && free ? freeRun(queryClient, free) : undefined;
 

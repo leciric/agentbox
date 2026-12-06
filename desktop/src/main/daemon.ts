@@ -12,6 +12,9 @@ import { progressStep, startFailure } from './startfailure';
 import { t } from '../shared/i18n/index.ts';
 import { NotListeningError, onWindows, relayRefused, startRelay } from './relay';
 import { linuxVM, vmState } from './vmmode';
+import { notListening, probeOf, startDecision, type Probe } from './daemonprobe';
+
+export { notListening };
 import { wslStoppedByUser } from './vmpower';
 import { isOutdated, type StaleDaemon, StaleTracker } from './staledaemon';
 
@@ -75,24 +78,33 @@ export function unreachable(err: unknown): ApiResponse {
   return { status: 503, body: JSON.stringify({ error, code: 'daemon_unreachable' }), contentType: 'application/json' };
 }
 
-// notListening tells whether a request failed before it reached a daemon, so
-// it's safe to start one and send the request again.
-export function notListening(err: unknown): boolean {
-  const code = (err as NodeJS.ErrnoException).code;
-  return code === 'ENOENT' || code === 'ECONNREFUSED';
-}
-
 // reached is set once the app has talked to a daemon: from then on, in
 // Linux VM mode, a VM that went off stays off until the user starts it.
 let reached = false;
 
-async function answers(): Promise<boolean> {
+async function probe(): Promise<Probe> {
+  let found: Probe;
   try {
-    const ok = (await request('GET', '/v1/version')).status === 200;
-    reached ||= ok;
-    return ok;
-  } catch {
-    return false;
+    found = probeOf(await request('GET', '/v1/version'));
+  } catch (err) {
+    found = probeOf(undefined, err);
+  }
+  reached ||= found === 'up';
+  return found;
+}
+
+async function answers(): Promise<boolean> {
+  return (await probe()) === 'up';
+}
+
+// DaemonSlowError is a start that found the daemon the app had reached
+// there but not answering: nothing to start, so the app says it's slow and
+// tries again rather than saying it's starting AgentBox.
+export class DaemonSlowError extends Error {
+  readonly slow = true;
+  constructor() {
+    super(t('web.main.daemonSlow'));
+    this.name = 'DaemonSlowError';
   }
 }
 
@@ -309,7 +321,9 @@ async function start(): Promise<void> {
   await vmInitDone();
   const bin = agentboxBin();
   if (onWindows) await startRelay(bin);
-  if (await answers()) return;
+  const decision = startDecision(await probe(), reached);
+  if (decision === 'done') return;
+  if (decision === 'slow') throw new DaemonSlowError();
   if (process.env.AGENTBOX_NO_AUTOSTART) {
     throw new Error(t('web.main.daemonNotRunning', { socket: socketPath }));
   }

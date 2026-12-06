@@ -268,6 +268,56 @@ func TestALostSupervisorIsntStartedAgain(t *testing.T) {
 	}
 }
 
+// A supervisor that takes the status request and is slow to answer it (its
+// VM short of memory) runs: Status says running, with no problem, rather
+// than starting with the lost-sockets one. A socket with nothing on it is
+// still lost.
+func TestASlowSupervisorIsRunningNotLost(t *testing.T) {
+	t.Setenv(hostos.Env, "")
+	p := shortPaths(t)
+	l := NewLayout(p, "agentbox")
+	c := Config{Name: "agentbox", CPUs: 2, MemoryMin: 4 * GiB, MemoryCap: 8 * GiB}
+	if err := c.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(l.Run(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockFile(l.LockFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	old := statusDeadline
+	statusDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { statusDeadline = old })
+
+	if st := Status(t.Context(), c, l, p); st.State != api.VMStarting || !strings.Contains(st.Problem, "doesn't answer") {
+		t.Errorf("with no socket: Status = %s (%q), want it lost", st.State, st.Problem)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(p.VMSocket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", p.VMSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { close(release); _ = srv.Close() })
+
+	if st := Status(t.Context(), c, l, p); st.State != api.VMRunning || st.Problem != "" {
+		t.Errorf("slow supervisor: Status = %s (%q), want running with no problem", st.State, st.Problem)
+	}
+}
+
 // In AgentBox's own VM, nothing starts a VM, whatever its HOME holds.
 func TestStartAndSuperviseRefuseInTheVM(t *testing.T) {
 	t.Setenv(hostos.Env, hostos.Linux)
