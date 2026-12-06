@@ -13,7 +13,7 @@ const FIT: View = { scale: 1, x: 0, y: 0 };
 // ZoomableImage shows a picture fitted to its box and lets the wheel, a pinch,
 // double-click, the buttons and + / − / 0 zoom it. `scale` is relative to the
 // fitted size (1 = Fit); x and y are the pan in pixels from the centre.
-export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
+export function ZoomableImage({ src, alt, className = 'h-[70vh]', onSize }: { src: string; alt: string; className?: string; onSize?: (width: number, height: number) => void }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
@@ -98,7 +98,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
   const percent = Math.round(view.scale * (img.current ? sizes().ratio : 1) * 100);
 
   return (
-    <div className="relative h-[70vh] w-full select-none">
+    <div className={`relative w-full select-none ${className}`}>
       <div
         ref={box}
         className={`flex size-full items-center justify-center overflow-hidden ${dragging ? 'cursor-grabbing' : view.scale > 1 ? 'cursor-grab' : 'cursor-zoom-in'}`}
@@ -128,7 +128,10 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
           src={src}
           alt={alt}
           draggable={false}
-          onLoad={() => setView((v) => ({ ...v }))}
+          onLoad={(event) => {
+            setView((v) => ({ ...v }));
+            onSize?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
+          }}
           className="max-h-full max-w-full object-contain will-change-transform"
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
         />

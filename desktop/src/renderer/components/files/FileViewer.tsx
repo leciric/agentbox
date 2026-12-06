@@ -12,6 +12,7 @@ import { cn, errorMessage } from '../../lib/utils';
 import { Markdown } from '../chat/Markdown';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/menu';
 import { Tip } from '../ui/tooltip';
+import { ZoomableImage } from '../ZoomableImage';
 import { statusLetter, statusText } from './FileTree';
 import { useWindow } from './useWindow';
 
@@ -44,6 +45,7 @@ export function FileViewer({
 }) {
   const t = useT();
   const [full, setFull] = useState(false);
+  const [dims, setDims] = useState<{ path: string; w: number; h: number }>();
   useEffect(() => setFull(false), [path]);
   const file = useQuery({
     queryKey: ['file', chatRef, path, full],
@@ -99,7 +101,12 @@ export function FileViewer({
             </button>
           </MenuTrigger>
           <MenuContent align="end">
-            {data && <div className="px-2.5 pb-1 pt-1.5 text-[11px] tabular-nums text-faint">{formatSize(data.size)}</div>}
+            {data && (
+              <div className="px-2.5 pb-1 pt-1.5 text-[11px] tabular-nums text-faint">
+                {dims?.path === path && data.image ? `${dims.w} × ${dims.h} · ` : ''}
+                {formatSize(data.size)}
+              </div>
+            )}
             <MenuItem icon={Copy} onSelect={() => copy(line ? `${path}:${line}` : path)}>
               {t('files.viewer.copyRelative')}
             </MenuItem>
@@ -135,8 +142,8 @@ export function FileViewer({
         ) : data.tooLarge ? (
           <Note>{t('files.viewer.tooLarge', { size: formatSize(data.size) })}</Note>
         ) : data.image && data.data ? (
-          <div className="flex h-full items-center justify-center overflow-auto bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px] p-4">
-            <img src={`data:${data.image};base64,${data.data}`} alt={name} className="max-h-full max-w-full object-contain" data-file-image />
+          <div className="h-full bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px]" data-file-image>
+            <ZoomableImage key={path} src={`data:${data.image};base64,${data.data}`} alt={name} className="h-full" onSize={(w, h) => setDims({ path, w, h })} />
           </div>
         ) : data.binary ? (
           <Note>{t('files.viewer.binary', { size: formatSize(data.size) })}</Note>
