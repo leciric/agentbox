@@ -5,11 +5,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/trace"
 )
 
@@ -66,11 +66,11 @@ func (r Repo) BaseBranch() (branch string, up Upstream, ok bool) {
 func (r Repo) Fetch(ctx context.Context, remote string) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	args := []string{"-C", r.Root, "fetch", "--quiet", "--no-write-fetch-head", remote}
 	_, span := trace.Start(ctx, "git fetch", "dir", r.Root)
 	defer func() { span.End(err) }()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
+	// remote comes from config an agent can write (UpstreamOf): never an option.
+	cmd := gitsafe.Command(ctx, r.Root, "fetch", "--quiet", "--no-write-fetch-head", gitsafe.UploadPack, "--end-of-options", remote)
+	cmd.Env = append(cmd.Env, "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
 	// ssh, started by git, holds the output open after git is killed.
 	cmd.WaitDelay = 2 * time.Second
 	var stderr bytes.Buffer

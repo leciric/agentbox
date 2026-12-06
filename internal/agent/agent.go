@@ -773,6 +773,11 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 			return c.AddDevice(ctx, a.Instance, "gitdir", "disk", "source="+repo.GitDir, "path="+repo.GitDir)
 		},
 	)
+	for _, d := range gitGuardDevices(repo.GitDir) {
+		steps = append(steps, func(ctx context.Context, c incus.Client) error {
+			return c.AddDevice(ctx, a.Instance, d.name, "disk", d.options...)
+		})
+	}
 	// A copy of a machine made by an earlier release, or of a base saved from
 	// one, carries the limits that release set on it.
 	steps = append(steps, oldLimitSteps(a.Instance, copied.Config, copied.Devices)...)
@@ -1844,6 +1849,7 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 	if err := m.EnsureAgentAPI(ctx, a); err != nil {
 		return inst, err
 	}
+	m.ensureGitGuard(ctx, a)
 	if booted {
 		// EnsureAgentAPI just checked the socket without waiting for the
 		// boot (replugHiddenSocket's boot=false): right after Incus.Start,
@@ -2232,6 +2238,9 @@ func gitConfigWith(helper, hooksPath string) string {
 	if hooksPath != "" {
 		fmt.Fprintf(&b, "[core]\n\thooksPath = %s\n", gitQuote(hooksPath))
 	}
+	// The repository's .git/config is read-only in here (gitGuardDevices), so
+	// git push -u can't record an upstream: a plain git push still works.
+	b.WriteString("[push]\n\tautoSetupRemote = true\n")
 	if helper != "" {
 		fmt.Fprintf(&b, `[credential "https://github.com"]
 	helper =

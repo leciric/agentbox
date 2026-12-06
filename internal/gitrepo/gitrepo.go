@@ -3,15 +3,16 @@ package gitrepo
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/trace"
 )
 
@@ -430,10 +431,8 @@ func run(dir string, args ...string) (string, error) {
 func output(dir string, env []string, args ...string) (out string, err error) {
 	span := trace.Begin(gitSpan(args), "dir", dir)
 	defer func() { span.End(err) }()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd := gitsafe.Command(context.Background(), dir, args...)
+	cmd.Env = append(cmd.Env, env...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
@@ -446,13 +445,8 @@ func output(dir string, env []string, args ...string) (out string, err error) {
 // gitSpan names a git command's span after its subcommand ("git rev-list"),
 // past the options before it.
 func gitSpan(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "-c" || a == "-C":
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return "git " + a
-		}
+	if sub := gitsafe.Subcommand(args); sub != "" {
+		return "git " + sub
 	}
 	return "git"
 }

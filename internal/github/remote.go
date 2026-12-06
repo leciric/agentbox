@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentbox/internal/gitsafe"
 )
 
 // ErrNoRepo means the project's git remote isn't a GitHub repository. The two
@@ -88,7 +90,7 @@ func ParseRemote(remote string) (Repo, error) {
 
 // RepoOf finds the GitHub repository a checkout pushes to, from its origin.
 func RepoOf(root string) (Repo, error) {
-	out, err := exec.Command("git", "-C", root, "remote", "get-url", "origin").Output()
+	out, err := gitsafe.Command(context.Background(), root, "remote", "get-url", "origin").Output()
 	if err != nil {
 		return Repo{}, fmt.Errorf("%w: %w", ErrNoRepo, ErrNoOrigin)
 	}
