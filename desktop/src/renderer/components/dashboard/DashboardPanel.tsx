@@ -60,13 +60,15 @@ export function DashboardPanel({ overview, onSelect }: { overview: ReactNode; on
 }
 
 // The Graph's filters, kept for the session as its tab comes and goes.
-const lastFilters = { retired: false, days: 7, emptyProjects: true };
+const lastFilters = { retired: false, days: 7, emptyProjects: true, home: true };
 
 function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
   const t = useT();
   const [retired, setRetiredState] = useState(lastFilters.retired);
   const [days, setDaysState] = useState(lastFilters.days);
   const [emptyProjects, setEmptyState] = useState(lastFilters.emptyProjects);
+  const [home, setHomeState] = useState(lastFilters.home);
+  const setHome = (v: boolean) => setHomeState((lastFilters.home = v));
   const setRetired = (v: boolean) => setRetiredState((lastFilters.retired = v));
   const setDays = (v: number) => setDaysState((lastFilters.days = v));
   const setEmptyProjects = (v: boolean) => setEmptyState((lastFilters.emptyProjects = v));
@@ -78,7 +80,7 @@ function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
     refetchInterval: 60_000,
     placeholderData: (previous) => previous,
   });
-  const shown = graph.data ? visible(graph.data, { emptyProjects }) : undefined;
+  const shown = graph.data ? visible(graph.data, { emptyProjects, home }) : undefined;
   const c = shown ? counts(shown) : undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 md:px-8 md:pb-6">
@@ -91,6 +93,10 @@ function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
         <label className="flex items-center gap-2 text-ui text-secondary">
           <Switch checked={emptyProjects} onCheckedChange={setEmptyProjects} data-graph-filter="empty" />
           {t('dashboard.graph.emptyProjects')}
+        </label>
+        <label className="flex items-center gap-2 text-ui text-secondary">
+          <Switch checked={home} onCheckedChange={setHome} data-graph-filter="home" />
+          {t('dashboard.graph.homeProject')}
         </label>
         <div className="w-40" title={t('dashboard.graph.windowHint')}>
           <Select value={String(days)} onChange={(v) => setDays(Number(v))} aria-label={t('dashboard.graph.window')} data-graph-filter="days">

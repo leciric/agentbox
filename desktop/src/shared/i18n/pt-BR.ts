@@ -2192,6 +2192,7 @@ export const ptBR: Messages = {
   'dashboard.graph.intro': 'Como seus projetos e agentes se ligam: agentes empilhados uns nos outros, fan-outs, a sessão do chat que criou cada agente e projetos cujos chats conversaram.',
   'dashboard.graph.retired': 'Agentes aposentados',
   'dashboard.graph.emptyProjects': 'Projetos vazios',
+  'dashboard.graph.homeProject': 'Projeto Home',
   'dashboard.graph.window': 'Período',
   'dashboard.graph.days': '{count, plural, one {Último dia} other {Últimos # dias}}',
   'dashboard.graph.windowHint': 'Mensagens entre projetos e agentes aposentados deste período',
