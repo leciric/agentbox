@@ -311,6 +311,28 @@ func (c *Client) ReviewCase(ctx context.Context, ref string) (ReviewCase, error)
 	return out, c.do(ctx, http.MethodGet, path+"/case", nil, &out)
 }
 
+// ReviewRound is what changed in an agent's work since the user sent it
+// back, or nil when it hasn't come back from a Send back.
+func (c *Client) ReviewRound(ctx context.Context, ref string) (*ReviewRound, error) {
+	path, err := AgentPath(ref)
+	if err != nil {
+		return nil, err
+	}
+	var body string
+	if err := c.do(ctx, http.MethodGet, path+"/round", nil, &body); err != nil || strings.TrimSpace(body) == "" {
+		return nil, err
+	}
+	var out ReviewRound
+	return &out, json.Unmarshal([]byte(body), &out)
+}
+
+// DiffSinceVerdict is the interdiff: what an agent's work changed after the
+// user sent it back.
+func (c *Client) DiffSinceVerdict(ctx context.Context, ref string) (string, error) {
+	var out string
+	return out, c.agentDo(ctx, http.MethodGet, ref, "/diff?since=verdict", nil, &out)
+}
+
 // MarkCase keeps the user's mark on a claim of an agent's case.
 func (c *Client) MarkCase(ctx context.Context, ref string, req CaseMarkRequest) error {
 	path, err := AgentPath(ref)
@@ -357,6 +379,20 @@ func (c *Client) RemoveClaim(ctx context.Context, ref, id string) error {
 		return err
 	}
 	return c.do(ctx, http.MethodDelete, path+"/"+url.PathEscape(id), nil, nil)
+}
+
+// AnswerNote says what an agent did about a note the user sent it back with
+// (round two of its review); ref "" is the agent the client runs in.
+func (c *Client) AnswerNote(ctx context.Context, ref string, note int64, answer string) error {
+	path := "/v1/self/review-notes"
+	if ref != "" {
+		p, err := AgentPath(ref)
+		if err != nil {
+			return err
+		}
+		path = p + "/review-notes"
+	}
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("%s/%d/answer", path, note), AnswerNoteRequest{Answer: answer}, nil)
 }
 
 // RequestCredential asks the user for a credential this agent lacks, from

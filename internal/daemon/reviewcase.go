@@ -571,6 +571,7 @@ func (s *Server) caseOf(ctx context.Context, a state.Agent, finish string) (api.
 		for i := range c.Claims {
 			c.Claims[i].Mark = marks[c.Claims[i].ID]
 		}
+		s.carryMarks(ctx, a, finish, &c)
 	}
 	if finish != "" {
 		// Work with no finish yet is still moving, its report too: built

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, runState, standingOf, stepStop, stopsOf, testReports, testTotals } from './reviewCase.ts';
+import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stepStop, stopsOf, testReports, testTotals, walkedClaims } from './reviewCase.ts';
 
 const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
 
@@ -133,4 +133,40 @@ test('To review puts what needs a look first, the most reasons first', () => {
   ]);
   assert.deepEqual(look.map((x) => x.item.agent), ['two', 'one', 'none']);
   assert.deepEqual(ready.map((x) => x.item.agent), ['ready-new', 'ready-old']);
+});
+
+test('round two opens first, folds carried claims and pairs round one with round two', () => {
+  const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
+  const stops = stopsOf({ ...none, diff: true, round: true, claims: ['a'] });
+  assert.deepEqual(stops, ['round', 'claim:a', 'diff']);
+  assert.equal(openingStop(stops, undefined, true, true, [{ id: 'a', text: '', kind: '', status: 'failed', by: '' }]), 'round');
+  assert.equal(openingStop(stops, 'claim:a', true, true), 'claim:a');
+  const claims = [
+    { id: 'a', text: '', kind: '', status: 'shown', by: '', mark: 'y', was: 'y', carried: true },
+    { id: 'b', text: '', kind: '', status: 'shown', by: '', was: 'n' },
+  ];
+  assert.deepEqual(walkedClaims(claims, false).map((c) => c.id), ['b']);
+  assert.deepEqual(walkedClaims(claims, true).map((c) => c.id), ['a', 'b']);
+  const item = (id: string) => ({ id, agent: 'p/a', kind: 'screenshot', name: id, size: 0, source: 'agent', meta: {}, createdAt: '' });
+  const round = {
+    round: 2,
+    since: '',
+    commits: [{ sha: '1', subject: 'fix' }],
+    files: ['a.go'],
+    insertions: 1,
+    deletions: 0,
+    notes: [
+      { id: 1, path: '', side: '', start: 0, end: 0, code: '', body: 'x', status: 'pending', createdAt: '', answer: 'done' },
+      { id: 2, path: '', side: '', start: 0, end: 0, code: '', body: 'y', status: 'pending', createdAt: '' },
+    ],
+    evidence: [
+      { name: 'menu', kind: 'screenshot', before: item('m1'), after: item('m2') },
+      { name: 'new', kind: 'screenshot', after: item('n') },
+      { name: 'old', kind: 'screenshot', before: item('o') },
+    ],
+    same: 1,
+  };
+  assert.deepEqual(roundCounts(round), { commits: 1, notes: 2, answered: 1, evidence: 3 });
+  assert.deepEqual(roundPairs(round).map((p) => [p.key, p.before.id, p.after.id]), [['round:menu', 'm1', 'm2']]);
+  assert.deepEqual(roundAlone(round), { added: [item('n')], gone: [item('o')] });
 });

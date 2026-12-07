@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { Check, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, Images, MessageSquarePlus, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronsUpDown, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, History, Images, MessageSquarePlus, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import type { Proof } from '../lib/review';
-import { adversarialTone, byState, ciCounts, claimIdOf, claimStop, findingsFirst, finishTone, proofCount, runState, standingOf, testTotals, type RunState, type Standing, type Stop, type TestReport, type Tone } from '../lib/reviewCase';
+import { adversarialTone, byState, roundCounts, ciCounts, claimIdOf, claimStop, findingsFirst, finishTone, proofCount, runState, standingOf, testTotals, type RunState, type Standing, type Stop, type TestReport, type Tone } from '../lib/reviewCase';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { findingText } from './AdversarialReview';
 import { Markdown } from './chat/Markdown';
@@ -40,18 +40,23 @@ export interface CaseData {
   // case is the agent's case, once read (M1): its claims drive the rail.
   case?: T.ReviewCase;
   adversarial?: T.AdversarialReview;
+  // round is what changed since the user sent the work back (L3), on work
+  // that came back from it.
+  round?: T.ReviewRound;
 }
 
 const toneText: Record<Tone, string> = { ok: 'text-emerald-400', warn: 'text-amber-400', bad: 'text-rose-400', none: 'text-subtle' };
 
 // CaseRail is the rail. stops are the ones offered, at the one on stage.
-export function CaseRail({ data, stops, at, onPick, inert, className }: { data: CaseData; stops: readonly Stop[]; at: Stop; onPick: (s: Stop) => void; inert: boolean; className?: string }) {
+export function CaseRail({ data, stops, at, onPick, inert, className, unfolded = false, onUnfold }: { data: CaseData; stops: readonly Stop[]; at: Stop; onPick: (s: Stop) => void; inert: boolean; className?: string; unfolded?: boolean; onUnfold?: (on: boolean) => void }) {
   const t = useT();
   const remaining = data.case?.left?.length ? data.case.left : (data.report?.remainingIssues ?? []);
   const claims = data.case?.claims ?? [];
   const gaps = data.case?.gaps ?? [];
   const unlinked = data.case?.unlinked ?? [];
   const summary = data.report?.summary || data.said;
+  const carried = claims.filter((c) => c.carried);
+  const round = data.round;
   const row = (stop: Stop, icon: LucideIcon, label: string, value: ReactNode, tone: Tone = 'none') =>
     stops.includes(stop) && (
       <RailRow key={stop} stop={stop} on={at === stop} icon={icon} label={label} value={value} tone={tone} onPick={onPick} />
@@ -64,6 +69,11 @@ export function CaseRail({ data, stops, at, onPick, inert, className }: { data: 
   ].filter(Boolean);
   return (
     <aside aria-label={t('review.case.title')} className={cn('flex min-h-0 w-[320px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-line-faint bg-surface-faint px-4 py-4', className)} inert={inert} data-review-case>
+      {round && (
+        <RailSection label={t('review.round.section')} flush>
+          {row('round', History, t('review.round.row', { round: round.round }), roundValue(t, round), round.notes.some((n) => !n.answer) ? 'warn' : 'none')}
+        </RailSection>
+      )}
       <RailSection label={t('review.case.asked')}>
         {(data.task || data.case?.task) ? <Clamped text={data.task || data.case?.task || ''} lines={6} plain data="task" /> : <p className="text-ui text-subtle" data-review-case-task="">{t('review.case.noTask')}</p>}
       </RailSection>
@@ -72,9 +82,20 @@ export function CaseRail({ data, stops, at, onPick, inert, className }: { data: 
       </RailSection>
       {claims.length > 0 && (
         <RailSection label={t('review.claims.title')} extra={<ClaimTally claims={claims} />} flush>
-          {claims.map((c, i) => (
-            <ClaimRow key={c.id} claim={c} n={i + 1} on={claimIdOf(at) === c.id} onPick={() => onPick(claimStop(c.id))} />
-          ))}
+          {claims.map((c, i) => (!c.carried || unfolded ? <ClaimRow key={c.id} claim={c} n={i + 1} on={claimIdOf(at) === c.id} onPick={() => onPick(claimStop(c.id))} round={round?.round} /> : null))}
+          {carried.length > 0 && onUnfold && (
+            <button
+              type="button"
+              className="flex min-w-0 items-center gap-2.5 rounded-r-lg px-2 py-1.5 text-left text-caption text-subtle hover:bg-surface-raised hover:text-primary"
+              title={unfolded ? undefined : t('review.claims.carriedTip')}
+              aria-expanded={unfolded}
+              onClick={() => onUnfold(!unfolded)}
+              data-review-claims-carried={carried.length}
+            >
+              <ChevronsUpDown className="size-3.5 shrink-0 text-emerald-400" />
+              <span className="min-w-0">{unfolded ? t('review.claims.carriedHide') : t('review.claims.carried', { count: carried.length })}</span>
+            </button>
+          )}
         </RailSection>
       )}
       {gaps.length > 0 && (
@@ -238,7 +259,7 @@ function ClaimTally({ claims }: { claims: readonly T.CaseClaim[] }) {
 
 // ClaimRow is a claim in the rail: its standing's icon, its number and
 // text (two lines at most), and how we know it, or the user's mark.
-function ClaimRow({ claim, n, on, onPick }: { claim: T.CaseClaim; n: number; on: boolean; onPick: () => void }) {
+function ClaimRow({ claim, n, on, onPick, round }: { claim: T.CaseClaim; n: number; on: boolean; onPick: () => void; round?: number }) {
   const t = useT();
   const standing = standingOf(claim);
   const Icon = standingIcon[standing];
@@ -263,6 +284,13 @@ function ClaimRow({ claim, n, on, onPick }: { claim: T.CaseClaim; n: number; on:
           <span className="tabular-nums text-faint">{n} · </span>
           {t(standingLabel[standing])}
           {claim.mark && claim.status !== 'shown' && <span className="text-subtle"> · {t(standingLabel[standingOf({ status: claim.status })])}</span>}
+          {round && claim.carried && <span className="text-subtle" data-review-claim-kept=""> · {t('review.claims.kept', { round: round - 1 })}</span>}
+          {round && claim.was && !claim.carried && (
+            <span className={claim.was === 'n' ? 'text-rose-400' : 'text-subtle'} data-review-claim-was={claim.was}>
+              {' · '}
+              {t(claim.was === 'n' ? 'review.claims.wasN' : 'review.claims.wasY', { round: round - 1 })}
+            </span>
+          )}
         </span>
       </span>
     </button>
@@ -682,3 +710,8 @@ function AdversarialPanel({ review }: { review: T.AdversarialReview }) {
 }
 
 const severityKey = (s: string): MessageKey => (s === 'high' ? 'adversarial.severity.high' : s === 'medium' ? 'adversarial.severity.medium' : 'adversarial.severity.low');
+
+function roundValue(t: ReturnType<typeof useT>, round: T.ReviewRound): ReactNode {
+  const c = roundCounts(round);
+  return <span className="tabular-nums">{t('review.round.value', { commits: c.commits, answered: c.answered, notes: c.notes })}</span>;
+}

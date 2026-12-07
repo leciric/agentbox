@@ -3237,6 +3237,61 @@ type ReviewNote struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	SentAt     *time.Time `json:"sentAt,omitempty"`
 	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+	// Answer is what the agent said it did about a sent note (agentbox
+	// review answer), at AnsweredAt: round two shows it beside the note.
+	Answer     string     `json:"answer,omitempty"`
+	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
+}
+
+// AnswerNoteRequest is POST /v1/self/review-notes/{id}/answer: an agent
+// saying what it did about a note it was sent.
+type AnswerNoteRequest struct {
+	Answer string `json:"answer"`
+}
+
+// ReviewRound is GET /v1/agents/{project}/{agent}/round (L3 of the Case
+// Review): what changed since the user sent the work back, for the agent
+// that came back from it. Round is 2 for the first time back. Since is when
+// the user sent it back, Asked what they asked in a line, and Tip where the
+// branch was then. Commits are those on the branch since Tip, newest first;
+// Rewritten when Tip isn't in the branch any more (a rebase or force push),
+// so the changes since are tree against tree. Files are the files changed
+// since Tip, with Insertions and Deletions; the interdiff itself is GET
+// /v1/agents/{project}/{agent}/diff?since=verdict. Notes are the notes sent
+// back, each with the agent's answer. Evidence is each piece of proof whose
+// latest take changed since: round one's (Before, the "after" the user saw)
+// against round two's (After); Same counts those that didn't change.
+// GET answers 204 for an agent that was never sent back, or hasn't finished
+// since.
+type ReviewRound struct {
+	Round      int             `json:"round"`
+	Since      time.Time       `json:"since"`
+	Asked      string          `json:"asked,omitempty"`
+	Tip        string          `json:"tip,omitempty"`
+	Commits    []RoundCommit   `json:"commits"`
+	Rewritten  bool            `json:"rewritten,omitempty"`
+	Files      []string        `json:"files"`
+	Insertions int             `json:"insertions"`
+	Deletions  int             `json:"deletions"`
+	Notes      []ReviewNote    `json:"notes"`
+	Evidence   []RoundEvidence `json:"evidence"`
+	Same       int             `json:"same"`
+}
+
+type RoundCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// RoundEvidence is one piece of proof across two rounds, by Name (a pair's
+// name, or the item's): Before is what the user saw at their verdict (a
+// pair's after), After what the agent has now. Either is missing for proof
+// that is new, or gone.
+type RoundEvidence struct {
+	Name   string     `json:"name"`
+	Kind   string     `json:"kind"`
+	Before *MediaItem `json:"before,omitempty"`
+	After  *MediaItem `json:"after,omitempty"`
 }
 
 // What a ReviewNote is on.
@@ -3311,6 +3366,12 @@ type CaseClaim struct {
 	Files    []string       `json:"files,omitempty"`
 	Reviewer string         `json:"reviewer,omitempty"`
 	Mark     string         `json:"mark,omitempty"`
+	// Was is the user's mark on this claim when they sent the work back
+	// (L3), on the agent's next round. Carried is Mark being that one,
+	// kept: a claim marked y that nothing since touched (none of its files,
+	// none of its proof), until the user marks it again.
+	Was     string `json:"was,omitempty"`
+	Carried bool   `json:"carried,omitempty"`
 }
 
 // The statuses, kinds and authors of a CaseClaim, and its marks.

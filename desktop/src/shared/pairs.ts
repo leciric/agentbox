@@ -15,6 +15,9 @@ export interface Pair<M extends Pairable = T.MediaItem> {
   name: string;
   before: M;
   after: M;
+  // sides names the halves where they aren't a before and an after: round
+  // two's review compares round one's after with round two's (L3).
+  sides?: { before: string; after: string };
 }
 
 const sideInName = /^(?:(before|after)[-_ ]+(.+)|(.+?)[-_ ]+(before|after))$/i;

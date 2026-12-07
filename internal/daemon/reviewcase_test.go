@@ -224,12 +224,13 @@ func TestChangesMessageOnMediaAndClaims(t *testing.T) {
 	msg := changesMessage("Also this.", notes, media, pictures)
 	for _, want := range []string{
 		"Also this.",
-		"Notes on lines of your diff:\n\n1. a.go:3",
+		"agentbox review answer <note>",
+		"Notes on lines of your diff:\n\nNote 1: a.go:3",
 		"Notes on your media",
-		"1. screenshot \"tabs-after\", the region 12%–52% across, 30%–50% down, picture 1 attached\n\nThe tabs overlap.",
-		"2. recording \"walkthrough\", at 1:04, no picture attached (it couldn't be made: no ffmpeg)\n\nIt flickers here.",
-		"3. media gone (since deleted)",
-		"Notes on your claims:\n\n1. On your claim \"Saves on blur\":\n\nIt doesn't.",
+		"Note 2: screenshot \"tabs-after\", the region 12%–52% across, 30%–50% down, picture 1 attached\n\nThe tabs overlap.",
+		"Note 3: recording \"walkthrough\", at 1:04, no picture attached (it couldn't be made: no ffmpeg)\n\nIt flickers here.",
+		"Note 4: media gone (since deleted)",
+		"Notes on your claims:\n\nNote 5: on your claim \"Saves on blur\":\n\nIt doesn't.",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the message lacks %q:\n%s", want, msg)
@@ -418,7 +419,7 @@ func TestCaseEndpointsAndNotes(t *testing.T) {
 	for _, want := range []string{
 		`screenshot \"tabs-after\", the region 25%–75% across, 25%–75% down, picture 1 attached`,
 		`recording \"walkthrough\", at 0:03, no picture attached`,
-		`On your claim \"Tabs wrap\"`,
+		`on your claim \"Tabs wrap\"`,
 	} {
 		waitFor(t, "the notes to reach the AI tool: "+want, func() bool { return w.tool.got(want) })
 	}

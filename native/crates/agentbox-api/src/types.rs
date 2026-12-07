@@ -4637,6 +4637,10 @@ pub struct ReviewNote {
     pub sent_at: Option<String>,
     #[serde(rename = "resolvedAt", skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub answer: String,
+    #[serde(rename = "answeredAt", skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4712,6 +4716,10 @@ pub struct CaseClaim {
     pub reviewer: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub mark: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub was: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub carried: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4768,6 +4776,54 @@ pub struct CaseMarkRequest {
     pub finish: String,
     pub claim: String,
     pub mark: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewRound {
+    pub round: i64,
+    pub since: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub asked: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub tip: String,
+    #[serde(deserialize_with = "nullable")]
+    pub commits: Vec<RoundCommit>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub rewritten: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<String>,
+    pub insertions: i64,
+    pub deletions: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub notes: Vec<ReviewNote>,
+    #[serde(deserialize_with = "nullable")]
+    pub evidence: Vec<RoundEvidence>,
+    pub same: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoundCommit {
+    pub sha: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoundEvidence {
+    pub name: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<MediaItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<MediaItem>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnswerNoteRequest {
+    pub answer: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -2051,6 +2051,42 @@ var migrations = []string{
 		created_at INTEGER NOT NULL,
 		PRIMARY KEY (project, agent, id)
 	)`,
+	// Round two of a review (L3 of the Case Review, reviewround.go): each
+	// Send back, with the work it was on (its finish and branch tip), the
+	// media the user saw and the notes it sent; and the agent's answer to
+	// each note. Media a round saw that its agent deletes, to record it
+	// again, is moved to superseded_media rather than deleted, so round two
+	// can be compared with it.
+	`CREATE TABLE review_rounds (
+		project TEXT NOT NULL,
+		agent   TEXT NOT NULL,
+		finish  TEXT NOT NULL,
+		tip     TEXT NOT NULL DEFAULT '',
+		media   TEXT NOT NULL DEFAULT '[]',
+		notes   TEXT NOT NULL DEFAULT '[]',
+		asked   TEXT NOT NULL DEFAULT '',
+		at      INTEGER NOT NULL,
+		PRIMARY KEY (project, agent, at)
+	)`,
+	`ALTER TABLE review_notes ADD COLUMN answer TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE review_notes ADD COLUMN answered_at INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE superseded_media (
+		id         TEXT PRIMARY KEY,
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		file       TEXT NOT NULL DEFAULT '',
+		mime       TEXT NOT NULL DEFAULT '',
+		size       INTEGER NOT NULL DEFAULT 0,
+		sha256     TEXT NOT NULL DEFAULT '',
+		source     TEXT NOT NULL,
+		text       TEXT NOT NULL DEFAULT '',
+		meta       TEXT NOT NULL DEFAULT '{}',
+		created_at INTEGER NOT NULL,
+		orphaned_at INTEGER NOT NULL DEFAULT 0,
+		favorite   INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2903,6 +2939,9 @@ var projectOwned = []string{
 	"review_notes",
 	"review_cases",
 	"review_marks",
+	"review_rounds",
+	// Its files are in the agent's media directory, which goes with it.
+	"superseded_media",
 	"agent_claims",
 	"issue_agents",
 	"checkpoints",
@@ -3926,6 +3965,9 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 		return err
 	}
 	if err := s.removeReviewCase(ctx, project, name); err != nil {
+		return err
+	}
+	if err := s.removeReviewRounds(ctx, project, name); err != nil {
 		return err
 	}
 	if err := s.removeCheckpoints(ctx, project, name); err != nil {

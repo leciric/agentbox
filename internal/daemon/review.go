@@ -605,10 +605,16 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 	s.setFreeWhenIdle(a.Ref(), false) // it has work to do again
 	// Recorded first, so the agent is never back in Ready to review on the
 	// work the user just turned down while the message is on its way.
+	now, asked := time.Now(), notesSummary(text, notes, media)
 	if err := s.store.SetAgentReview(ctx, state.AgentReview{
-		Project: a.Project, Agent: a.Name, Verdict: api.ReviewChanges, Fingerprint: fingerprint, Note: notesSummary(text, notes, media), At: time.Now(),
+		Project: a.Project, Agent: a.Name, Verdict: api.ReviewChanges, Fingerprint: fingerprint, Note: asked, At: now,
 	}); err != nil {
 		return err
+	}
+	// Before the agent hears of it, and starts deleting what it will record
+	// again: round two compares with what the user saw (reviewround.go).
+	if err := s.keepRound(ctx, a, fingerprint, asked, notes, now); err != nil {
+		s.logf("%s: keeping its review round: %v", a.Ref(), err)
 	}
 	t, err := s.tellAgent(ctx, a, changesMessage(text, notes, media, pictures), images...)
 	s.events.publish(api.EventReview, a.Project)
@@ -652,8 +658,12 @@ func changesMessage(text string, notes []state.ReviewNote, media map[string]stat
 	if len(onClaims) > 0 {
 		parts = append(parts, "Notes on your claims:\n\n"+claimNotesText(onClaims))
 	}
+	answer := ""
+	if len(notes) > 0 {
+		answer = "Answer each note with what you did about it (agentbox review answer <note> \"<what you did>\"), before you finish: the user reads the answers beside their notes. "
+	}
 	return "The user reviewed your work and asks for changes:\n\n" + strings.Join(parts, "\n\n") +
-		"\n\nMake them on the same branch, update the pull request, and finish as before. " +
+		"\n\nMake them on the same branch, update the pull request, and finish as before. " + answer +
 		"Delete media the changes outdate (agentbox media rm <id>) and record it again under the same names."
 }
 

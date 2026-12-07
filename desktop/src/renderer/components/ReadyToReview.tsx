@@ -11,7 +11,7 @@ import { hasChangesPane, usePhoneReview } from '../lib/phoneReview';
 import { projectLabel } from '../lib/projectName';
 import { pageItems, refreshInbox, type useReviewPages, withoutAgent } from '../lib/inboxPages';
 import { type Walk, gallery, goBack, goForward, isTyping, latestAdversarial, latestReview, mergeBlock, mergeBlockReason, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, seeking, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type ReviewAction } from '../lib/review';
-import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, stepStop, stopsOf, testReports, withMark, type Stop } from '../lib/reviewCase';
+import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, roundPairs, stepStop, stopsOf, testReports, walkedClaims, withMark, type Stop } from '../lib/reviewCase';
 import { defaultMethod, loadMethodPrefs, rememberMethod } from '../lib/mergeMethod';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { languageOfPath, parsePatch } from '../lib/pulls';
@@ -24,6 +24,7 @@ import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
 import { CaseRail, CheckStage, ClaimCaption, GapStage, type CaseData } from './ReviewCase';
+import { RoundStage } from './ReviewRound';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
@@ -319,7 +320,14 @@ function ReviewCarousel({
   const caseQuery = useQuery({ queryKey: caseKey, queryFn: () => api.reviewCase(item.ref), enabled: caseOn, retry: false });
   const theCase = caseQuery.data;
   const claims = theCase?.claims ?? [];
-  const caseLoading = caseOn && caseQuery.isPending;
+  // Round two (L3): the work came back from Send back, and the review opens
+  // on what changed since. Claims marked right that nothing touched stay
+  // marked and folded, out of the walk, unless the fold is opened.
+  const roundQuery = useQuery({ queryKey: ['reviewRound', item.ref], queryFn: () => api.reviewRound(item.ref), enabled: caseOn, retry: false });
+  const round = roundQuery.data ?? undefined;
+  const [unfolded, setUnfolded] = useState(false);
+  const walked = walkedClaims(claims, unfolded);
+  const caseLoading = caseOn && (caseQuery.isPending || roundQuery.isPending);
   // Merge, Mark reviewed and Request changes are verdicts on work that
   // waits for one; anything else is only looked at.
   const awaiting = work ? work.status === 'review' : awaitingReview(item);
@@ -349,18 +357,18 @@ function ReviewCarousel({
   // With claims, the media stop is what no claim points at: Other evidence.
   const other = claims.length ? otherProof(proof, claims) : proof;
   const changesPane = hasChangesPane(phone, pr);
-  const stops = stopsOf({ media: proofCount(other) > 0, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial, claims: claims.map((c) => c.id) });
+  const stops = stopsOf({ media: proofCount(other) > 0, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial, claims: walked.map((c) => c.id), round: !!round });
   // A stop picked by hand for this agent stays; otherwise the review opens
   // on the first claim that needs you, or without claims on the media, or
   // on the diff when there's none.
   const [picked, setPicked] = useState<Stop>();
-  const stop = openingStop(stops, picked, hasMedia, !media.isPending && !pages.isPending && !caseLoading, claims);
+  const stop = openingStop(stops, picked, hasMedia, !media.isPending && !pages.isPending && !caseLoading, walked);
   const claimId = claimIdOf(stop);
   const claimAt = claimId ? claims.findIndex((c) => c.id === claimId) : -1;
   const claim = claimAt >= 0 ? claims[claimAt] : undefined;
   const shownProof = claim ? claimProof(proof, claim) : undefined;
   // Whether the stage shows media, which takes the media's keys.
-  const onProof = stop === 'proof' || (!!shownProof && proofCount(shownProof.proof) > 0);
+  const onProof = stop === 'proof' || (!!shownProof && proofCount(shownProof.proof) > 0) || (stop === 'round' && !!round && roundPairs(round).length > 0);
   // noting is the claim's note box open under the stage (N opens it).
   const [noting, setNoting] = useState(false);
   useEffect(() => setNoting(false), [stop]);
@@ -693,7 +701,7 @@ function ReviewCarousel({
   // carry it (lib/work.ts workQuery).
   const said = item.summary || report?.summary || '';
   const content = useRef<HTMLDivElement>(null);
-  const caseData: CaseData = { task, report, said, proof: other, changes: item.changes, notes: pendingNotes.filter((n) => !n.target || n.target === 'diff').length, pr: phone ? undefined : pr, runs: detail.data?.checkRuns, tests, finish, adversarial, case: theCase };
+  const caseData: CaseData = { task, report, said, proof: other, changes: item.changes, notes: pendingNotes.filter((n) => !n.target || n.target === 'diff').length, pr: phone ? undefined : pr, runs: detail.data?.checkRuns, tests, finish, adversarial, case: theCase, round };
 
   return (
     <>
@@ -813,6 +821,8 @@ function ReviewCarousel({
             {rail && (
               <CaseRail
                 data={caseData}
+                unfolded={unfolded}
+                onUnfold={setUnfolded}
                 stops={stops}
                 at={stop}
                 onPick={(s) => {
@@ -824,6 +834,7 @@ function ReviewCarousel({
               />
             )}
             <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
+              {stop === 'round' && round && <RoundStage agent={item.ref} project={item.project} round={round} media={mediaItems} proofRef={proofView} />}
               {stop === 'proof' &&
                 (media.isPending || caseLoading ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={other} pins={!phone} />)}
               {claim && shownProof && (
@@ -1161,7 +1172,7 @@ export function AgentDiff({ agent, past }: { agent: string; past?: boolean }) {
   );
 }
 
-function AgentFileDiff({ path, patch }: { path: string; patch: string }) {
+export function AgentFileDiff({ path, patch }: { path: string; patch: string }) {
   const t = useT();
   const lines = useMemo(() => parsePatch(patch), [patch]);
   const tokens = useHighlighted(lines, languageOfPath(path));
