@@ -1071,7 +1071,7 @@ var lanReads = []*regexp.Regexp{
 	// item's file, with range requests so a video seeks.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
-	regexp.MustCompile(`^/v1/media/[^/]+/file$`),
+	regexp.MustCompile(`^/v1/media/[^/]+/(file|thumb)$`),
 	// The phone app's Usage screen, read only: the token ledger and its
 	// turns (the Tokens tab), each Claude account's last reported usage
 	// limits (named as the app names them, nothing of the credential), and
@@ -1132,6 +1132,14 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
+	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
+		"POST /v1/agents/{project}/{agent}/pool-bench",
+	}},
+	{"Paired leads, which link this AgentBox's leads to another's: set up on the computer", []string{
+		"POST /v1/projects/{project}/paired-leads",
+		"POST /v1/paired-leads/ack",
+		"PUT /v1/paired-leads/projects",
+	}},
 	{"Saying what is open in a shared project, which the phone's app shows of others (GET /v1/here, a read) but doesn't say of itself: its requests are each audited, and a renewal every few seconds would bury the log", []string{
 		"PUT /v1/here",
 		"DELETE /v1/here/{client}",
