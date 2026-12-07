@@ -271,6 +271,10 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			}
 		}
 		markItem(&e.item, marks)
+		if e.finished {
+			// Its case at a glance, for its latest finish (reviewcase.go).
+			e.item.Case = s.glanceOf(ctx, a, ev, e.item.PR)
+		}
 		r, ok, err := s.store.AgentReviewOf(ctx, a.Project, a.Name)
 		if err != nil {
 			continue // its verdict unread, it may well be one the user gave
@@ -585,15 +589,28 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 	} else if json.Unmarshal([]byte(fingerprint), &reviewMark{}) != nil {
 		return fmt.Errorf("fingerprint %q isn't one this list gave", fingerprint)
 	}
+	media := map[string]state.Media{}
+	if slices.ContainsFunc(notes, func(n state.ReviewNote) bool { return n.Target == api.ReviewTargetMedia }) {
+		items, err := s.store.Media(ctx, a.Project, a.Name)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			media[it.ID] = it
+		}
+	}
+	// Made before anything is recorded: the slowest part, a recording's
+	// frame taken with ffmpeg.
+	pictures, images := s.notePictures(ctx, a, notes, media)
 	s.setFreeWhenIdle(a.Ref(), false) // it has work to do again
 	// Recorded first, so the agent is never back in Ready to review on the
 	// work the user just turned down while the message is on its way.
 	if err := s.store.SetAgentReview(ctx, state.AgentReview{
-		Project: a.Project, Agent: a.Name, Verdict: api.ReviewChanges, Fingerprint: fingerprint, Note: notesSummary(text, notes), At: time.Now(),
+		Project: a.Project, Agent: a.Name, Verdict: api.ReviewChanges, Fingerprint: fingerprint, Note: notesSummary(text, notes, media), At: time.Now(),
 	}); err != nil {
 		return err
 	}
-	t, err := s.tellAgent(ctx, a, changesMessage(text, notes))
+	t, err := s.tellAgent(ctx, a, changesMessage(text, notes, media, pictures), images...)
 	s.events.publish(api.EventReview, a.Project)
 	if err != nil {
 		return err
@@ -607,14 +624,33 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 }
 
 // changesMessage is what an agent is told when the user asks for changes
-// from the review: what they wrote, then their notes on the diff.
-func changesMessage(text string, notes []state.ReviewNote) string {
+// from the review: what they wrote, then their notes on the diff, on its
+// media (with the pictures attached, pictures says which) and on the claims
+// of its case.
+func changesMessage(text string, notes []state.ReviewNote, media map[string]state.Media, pictures map[int64]notePicture) string {
 	var parts []string
 	if text != "" {
 		parts = append(parts, text)
 	}
-	if len(notes) > 0 {
-		parts = append(parts, "Notes on lines of your diff:\n\n"+notesText(notes))
+	var onDiff, onMedia, onClaims []state.ReviewNote
+	for _, n := range notes {
+		switch n.Target {
+		case api.ReviewTargetMedia:
+			onMedia = append(onMedia, n)
+		case api.ReviewTargetClaim:
+			onClaims = append(onClaims, n)
+		default:
+			onDiff = append(onDiff, n)
+		}
+	}
+	if len(onDiff) > 0 {
+		parts = append(parts, "Notes on lines of your diff:\n\n"+notesText(onDiff))
+	}
+	if len(onMedia) > 0 {
+		parts = append(parts, "Notes on your media (each picture is the spot the note is on, outlined in red):\n\n"+mediaNotesText(onMedia, media, pictures))
+	}
+	if len(onClaims) > 0 {
+		parts = append(parts, "Notes on your claims:\n\n"+claimNotesText(onClaims))
 	}
 	return "The user reviewed your work and asks for changes:\n\n" + strings.Join(parts, "\n\n") +
 		"\n\nMake them on the same branch, update the pull request, and finish as before. " +

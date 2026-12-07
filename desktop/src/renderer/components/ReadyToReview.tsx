@@ -11,7 +11,7 @@ import { hasChangesPane, usePhoneReview } from '../lib/phoneReview';
 import { projectLabel } from '../lib/projectName';
 import { pageItems, refreshInbox, type useReviewPages, withoutAgent } from '../lib/inboxPages';
 import { type Walk, gallery, goBack, goForward, isTyping, latestAdversarial, latestReview, mergeBlock, mergeBlockReason, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, seeking, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type ReviewAction } from '../lib/review';
-import { openingStop, stepStop, stopsOf, testReports, type Stop } from '../lib/reviewCase';
+import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, stepStop, stopsOf, testReports, withMark, type Stop } from '../lib/reviewCase';
 import { defaultMethod, loadMethodPrefs, rememberMethod } from '../lib/mergeMethod';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { languageOfPath, parsePatch } from '../lib/pulls';
@@ -23,7 +23,7 @@ import { ReviewProof, type ProofHandle } from './ReviewProof';
 import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
-import { CaseRail, CheckStage, type CaseData } from './ReviewCase';
+import { CaseRail, CheckStage, ClaimCaption, GapStage, type CaseData } from './ReviewCase';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
@@ -197,6 +197,9 @@ const settleMs = 400;
 const armMs = 3000;
 
 const keyLabels: Record<ReviewAction, MessageKey> = {
+  markYes: 'review.key.markYes',
+  markNo: 'review.key.markNo',
+  pin: 'review.key.pin',
   merge: 'review.key.merge',
   requestChanges: 'review.key.requestChanges',
   reviewed: 'review.key.reviewed',
@@ -306,6 +309,16 @@ function ReviewCarousel({
   const events = useQuery({ queryKey: ['agentEvents', item.project], queryFn: () => api.agentEvents(item.project), enabled: !phone });
   const finish = latestReview(events.data, item.ref);
   const adversarial = latestAdversarial(events.data, item.ref);
+  // The case (M1 of the Case Review): the agent's claims and the proof for
+  // each, as the finish reviewer mapped them or the daemon inferred them. A
+  // past agent's machine is gone, and the phone isn't let read it: they
+  // review without claims, as phase S did.
+  const caseOn = !phone && !past;
+  const caseKey = ['reviewCase', item.ref];
+  const caseQuery = useQuery({ queryKey: caseKey, queryFn: () => api.reviewCase(item.ref), enabled: caseOn, retry: false });
+  const theCase = caseQuery.data;
+  const claims = theCase?.claims ?? [];
+  const caseLoading = caseOn && caseQuery.isPending;
   // Merge, Mark reviewed and Request changes are verdicts on work that
   // waits for one; anything else is only looked at.
   const awaiting = work ? work.status === 'review' : awaitingReview(item);
@@ -332,12 +345,48 @@ function ReviewCarousel({
   const proof = proofOf(mediaItems, phone ? [] : pagesFor(pages.data, item.ref));
   const tests = testReports(mediaItems);
   const hasMedia = gallery(proof).length > 0;
+  // With claims, the media stop is what no claim points at: Other evidence.
+  const other = claims.length ? otherProof(proof, claims) : proof;
   const changesPane = hasChangesPane(phone, pr);
-  const stops = stopsOf({ media: hasMedia, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial });
+  const stops = stopsOf({ media: proofCount(other) > 0, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial, claims: claims.map((c) => c.id) });
   // A stop picked by hand for this agent stays; otherwise the review opens
-  // on the media, or on the diff when there's none.
+  // on the first claim that needs you, or without claims on the media, or
+  // on the diff when there's none.
   const [picked, setPicked] = useState<Stop>();
-  const stop = openingStop(stops, picked, hasMedia, !media.isPending && !pages.isPending);
+  const stop = openingStop(stops, picked, hasMedia, !media.isPending && !pages.isPending && !caseLoading, claims);
+  const claimId = claimIdOf(stop);
+  const claimAt = claimId ? claims.findIndex((c) => c.id === claimId) : -1;
+  const claim = claimAt >= 0 ? claims[claimAt] : undefined;
+  const shownProof = claim ? claimProof(proof, claim) : undefined;
+  // Whether the stage shows media, which takes the media's keys.
+  const onProof = stop === 'proof' || (!!shownProof && proofCount(shownProof.proof) > 0);
+  // noting is the claim's note box open under the stage (N opens it).
+  const [noting, setNoting] = useState(false);
+  useEffect(() => setNoting(false), [stop]);
+  // A mark shows at once; the daemon keeps it against the finish it's on,
+  // and the lists read again, as a mark moves the agent in To review.
+  const mark = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: string }) => api.markClaim(item.ref, { finish: theCase?.finish ?? '', claim: id, mark: value }),
+    onMutate: ({ id, value }) => {
+      const was = queryClient.getQueryData<T.ReviewCase>(caseKey);
+      if (was) queryClient.setQueryData<T.ReviewCase>(caseKey, withMark(was, id, value));
+      return { was };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.was) queryClient.setQueryData(caseKey, ctx.was);
+      toast.error(t('review.claims.markFailed', { error: errorMessage(err) }));
+    },
+    onSettled: () => refreshInbox(queryClient),
+  });
+  const markClaim = (value: 'y' | 'n' | '') => {
+    if (!claim) return;
+    mark.mutate({ id: claim.id, value });
+    // Right goes on to the next stop, for a run of Y; wrong stays, its
+    // note open, as Send back will want to say why.
+    if (value === 'y') setPicked(stepStop(stops, stop, 1));
+    if (value === 'n') setNoting(true);
+  };
+  const marks = marksVerdict(claims, 0);
   const toggle = (s: Stop) => setPicked(stop === s ? 'proof' : s);
   // The rail, beside the stage where the window is wide and over it where
   // it isn't; F shows or hides it either way.
@@ -456,13 +505,18 @@ function ReviewCarousel({
   const [changing, setChanging] = useState(false);
   const [note, setNote] = useState('');
   const changesBox = useRef<HTMLTextAreaElement>(null);
-  const notes = useReviewNotes(item.ref, !phone);
+  const notes = useReviewNotes(item.ref, !phone, mediaItems);
   const pendingNotes = drafts(notes.notes);
+  // Claims marked wrong go back with the notes; one with a note of its own
+  // is said by its note.
+  const wrongClaims = claims.filter((c) => c.mark === 'n' && !pendingNotes.some((n) => n.target === 'claim' && n.claim === c.id));
+  const wrongText = wrongClaims.length ? `${t('review.claims.wrongIntro')}\n${wrongClaims.map((c) => `- ${c.text}`).join('\n')}` : '';
+  const verdict = marksVerdict(claims, pendingNotes.length);
   // The review moves on as soon as they're sent: the daemon may have to start
   // the agent's machine before it answers. If they don't go, the agent is
   // back in the list, and what was written is in the toast, to copy.
   const send = useMutation({
-    mutationFn: (text: string) => api.requestChanges(item.ref, { text, fingerprint: item.fingerprint, notes: pendingNotes.map((n) => n.id) }),
+    mutationFn: (text: string) => api.requestChanges(item.ref, { text: [wrongText, text].filter(Boolean).join('\n\n'), fingerprint: item.fingerprint, notes: pendingNotes.map((n) => n.id) }),
     onMutate: () => {
       dropFromList(queryClient, item.ref);
       toast(t('review.changesSent', { agent: item.agent }));
@@ -482,7 +536,7 @@ function ReviewCarousel({
   });
   const sendChanges = () => {
     const text = note.trim();
-    if ((text || pendingNotes.length > 0) && !send.isPending) send.mutate(text);
+    if ((text || pendingNotes.length > 0 || wrongText) && !send.isPending) send.mutate(text);
   };
   // C focuses the box, opening it when it's closed.
   const requestChanges = () => {
@@ -501,8 +555,15 @@ function ReviewCarousel({
   // reads the pull request as merged, and Approve there would take a second
   // click as a verdict on work whose merge may yet fail.
   const merging = !!pr && merge.running.has(pr.number);
-  const primary: 'local' | 'green' | 'approve' | 'merge' = localMerge ? 'local' : merging ? 'merge' : whenGreen ? 'green' : !prOpen ? 'approve' : 'merge';
-  const pressPrimary = () => (primary === 'local' || primary === 'merge' ? mergeKey() : primary === 'green' ? resolveAndGo() : reviewAndGo());
+  // With a claim marked wrong or a note waiting (M2), the primary is Send
+  // back, and the merge waits under More.
+  const sendBackFirst = verdict.sendBack && !merging && (!phone || !!phone.verdicts);
+  const primary: 'local' | 'green' | 'approve' | 'merge' | 'sendBack' = sendBackFirst ? 'sendBack' : localMerge ? 'local' : merging ? 'merge' : whenGreen ? 'green' : !prOpen ? 'approve' : 'merge';
+  const pressPrimary = () =>
+    primary === 'sendBack' ? (changing ? sendChanges() : requestChanges()) : primary === 'local' || primary === 'merge' ? mergeKey() : primary === 'green' ? resolveAndGo() : reviewAndGo();
+  // What goes back with Send back: the notes, and the claims marked wrong
+  // with none of their own.
+  const sendCount = pendingNotes.length + wrongClaims.length;
   const approveLabel = prOpen ? t('review.approveKeepPr') : t('review.approve');
   const approveHint = t('review.approveHint', { agent: item.agent });
 
@@ -586,6 +647,13 @@ function ReviewCarousel({
         return proofView.current?.zoom(-1);
       case 'zoomReset':
         return proofView.current?.zoom(0);
+      case 'markYes':
+        return claim && markClaim('y');
+      case 'markNo':
+        return claim && markClaim('n');
+      case 'pin':
+        if (onProof && !proofView.current?.pin()) toast(t('review.pins.nothing'));
+        return;
       case 'help':
         return setHelp((h) => !h);
     }
@@ -599,13 +667,15 @@ function ReviewCarousel({
       e.preventDefault();
       return void pressPrimary();
     }
-    const action = reviewShortcut(e);
+    let action = reviewShortcut(e);
+    // N is the next agent, but on a claim it marks it wrong (Y right).
+    if (action === 'nextItem' && claim) action = 'markNo';
     if (!action || (e.repeat && !repeatable(action))) return;
     // The gallery's keys are the media's: in the diff the arrows scroll,
     // Space presses the button that has focus, and a player with focus plays
     // and seeks itself. ↑ ↓ always walk the case, the diff being one stop
     // on it; the diff scrolls with the wheel, Page Up and Down, and J K.
-    if (proofKey(action) && (stop !== 'proof' || (action === 'play' && pressable(e.target as HTMLElement)) || seeking(action, e.target as HTMLElement))) return;
+    if (proofKey(action) && (!onProof || (action === 'play' && pressable(e.target as HTMLElement)) || seeking(action, e.target as HTMLElement))) return;
     // With the keys listed, only ? (or Esc) does anything: it closes them.
     if (help && action !== 'help') return;
     e.preventDefault();
@@ -613,14 +683,14 @@ function ReviewCarousel({
   };
   // Space let go ends a pair's look at its before.
   const onKeyUp = (e: KeyboardEvent) => {
-    if (e.key === ' ' && stop === 'proof' && !isTyping(e.target as HTMLElement)) proofView.current?.hold(false);
+    if (e.key === ' ' && onProof && !isTyping(e.target as HTMLElement)) proofView.current?.hold(false);
   };
 
   // A past agent said what its report says: the Work page's rows no longer
   // carry it (lib/work.ts workQuery).
   const said = item.summary || report?.summary || '';
   const content = useRef<HTMLDivElement>(null);
-  const caseData: CaseData = { task, report, said, proof, changes: item.changes, notes: pendingNotes.length, pr: phone ? undefined : pr, runs: detail.data?.checkRuns, tests, finish, adversarial };
+  const caseData: CaseData = { task, report, said, proof: other, changes: item.changes, notes: pendingNotes.filter((n) => !n.target || n.target === 'diff').length, pr: phone ? undefined : pr, runs: detail.data?.checkRuns, tests, finish, adversarial, case: theCase };
 
   return (
     <>
@@ -646,6 +716,17 @@ function ReviewCarousel({
             content.current?.focus();
             return;
           }
+          if (proofView.current?.pinning()) {
+            event.preventDefault();
+            proofView.current.pin(false);
+            return;
+          }
+          if (noting) {
+            event.preventDefault();
+            setNoting(false);
+            content.current?.focus();
+            return;
+          }
           if (notes.composing || notes.editing !== null) {
             event.preventDefault();
             notes.compose(null);
@@ -663,7 +744,7 @@ function ReviewCarousel({
             setRailChosen(false);
             return;
           }
-          if (stop !== 'proof' && hasMedia) {
+          if (stop !== 'proof' && !claim && hasMedia && stops.includes('proof')) {
             event.preventDefault();
             setPicked('proof');
           }
@@ -672,7 +753,13 @@ function ReviewCarousel({
         <ReviewNotesContext.Provider value={notes}>
           {/* What it is, and whether it can merge: that line is the finding,
               read before anything else, the reason Merge waits if it does. */}
-          <header className="grid min-w-0 gap-1.5 border-b border-line-faint px-5 pb-3 pr-14 pt-3" inert={help}>
+          <header className="relative grid min-w-0 gap-1.5 border-b border-line-faint px-5 pb-3 pr-14 pt-3" inert={help}>
+            {/* The session's progress, M4: how far through what waits. */}
+            {position && position.count > 1 && (
+              <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-strong" role="progressbar" aria-valuemin={0} aria-valuemax={position.count} aria-valuenow={position.n - 1} aria-label={t('review.progress', { n: position.n, count: position.count })} data-review-progress={`${position.n}/${position.count}`}>
+                <div className="h-full bg-brand-400 transition-[width]" style={{ width: `${((position.n - 1) / position.count) * 100}%` }} />
+              </div>
+            )}
             <div className="flex min-w-0 items-center gap-3">
               <Button size="icon-sm" variant="ghost" onClick={() => setRailChosen(!rail)} aria-pressed={rail} aria-label={rail ? t('review.case.hide') : t('review.case.show')} title={`${rail ? t('review.case.hide') : t('review.case.show')} (F)`} data-review-rail-toggle>
                 {rail ? <PanelLeftClose /> : <PanelLeftOpen />}
@@ -735,7 +822,21 @@ function ReviewCarousel({
             )}
             <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
               {stop === 'proof' &&
-                (media.isPending ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={proof} />)}
+                (media.isPending || caseLoading ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={other} pins={!phone} />)}
+              {claim && shownProof && (
+                <div className="flex min-h-0 flex-1 flex-col" data-review-slide="claim">
+                  <div className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+                    {media.isPending ? (
+                      <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>
+                    ) : proofCount(shownProof.proof) > 0 ? (
+                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} pins={!phone} />
+                    ) : (
+                      <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} />
+                    )}
+                  </div>
+                  <ClaimCaption claim={claim} n={claimAt + 1} count={claims.length} source={theCase?.source ?? ''} onMark={markClaim} noting={noting} onNoting={setNoting} />
+                </div>
+              )}
               {stop === 'diff' &&
                 (phone && pr ? (
                   <div className="flex min-h-0 flex-1 flex-col" data-review-slide="changes">
@@ -790,6 +891,16 @@ function ReviewCarousel({
           {changing && (
             <div className="mx-4 mb-3 grid gap-2 rounded-xl border border-line-strong bg-well p-3" inert={help} data-review-changes-box>
               <div className="text-caption text-muted">{t('review.changesTo', { agent: item.agent })}</div>
+              {wrongText && (
+                <div className="grid gap-1 rounded-lg border border-rose-400/30 bg-modal px-2.5 py-2" data-review-wrong-claims>
+                  <span className="text-caption font-medium text-rose-300">{t('review.claims.wrongGoing', { count: wrongClaims.length })}</span>
+                  <ul className="grid list-disc gap-0.5 pl-4 text-ui text-primary [overflow-wrap:anywhere]">
+                    {wrongClaims.map((c) => (
+                      <li key={c.id}>{c.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <NotesList notes={notes.notes} />
               <textarea
                 ref={changesBox}
@@ -820,7 +931,7 @@ function ReviewCarousel({
                   {t('common.cancel')}
                   <Hint k="Esc" />
                 </Button>
-                <Button size="sm" variant="primary" disabled={(!note.trim() && pendingNotes.length === 0) || send.isPending} onClick={sendChanges} data-review-changes-send>
+                <Button size="sm" variant="primary" disabled={(!note.trim() && pendingNotes.length === 0 && !wrongText) || send.isPending} onClick={sendChanges} data-review-changes-send>
                   {send.isPending ? <LoaderCircle className="animate-spin" /> : <MessageSquareText />}
                   {t('review.changesSend')}
                   <Hint k={isMac ? '⌘ Enter' : 'Ctrl Enter'} />
@@ -846,12 +957,14 @@ function ReviewCarousel({
               <>
                 {(!phone || phone.verdicts) && (
                   <>
-                    <Button size="sm" variant="secondary" aria-expanded={changing} onClick={requestChanges} data-review-changes>
-                      <Undo2 />
-                      <span>{t('review.requestChanges')}</span>
-                      {pendingNotes.length > 0 && <NotesCount n={pendingNotes.length} />}
-                      <Hint k="C" />
-                    </Button>
+                    {primary !== 'sendBack' && (
+                      <Button size="sm" variant="secondary" aria-expanded={changing} onClick={requestChanges} data-review-changes>
+                        <Undo2 />
+                        <span>{t('review.requestChanges')}</span>
+                        {sendCount > 0 && <NotesCount n={sendCount} />}
+                        <Hint k="C" />
+                      </Button>
+                    )}
                     <Menu open={moreOpen} onOpenChange={setMoreOpen}>
                       <MenuTrigger asChild>
                         <Button size="sm" variant="secondary" disabled={marking} data-review-more>
@@ -873,9 +986,9 @@ function ReviewCarousel({
                             </span>
                           </MenuItem>
                         )}
-                        {primary === 'green' && pr && (
+                        {(primary === 'green' || (primary === 'sendBack' && !mergeDisabled)) && pr && (
                           <MenuItem icon={GitMerge} onSelect={mergeAndGo} data-review-merge-now>
-                            {t('review.mergeNow', { number: pr.number })}
+                            {primary === 'sendBack' ? t('review.claims.mergeAnyway', { number: pr.number }) : t('review.mergeNow', { number: pr.number })}
                           </MenuItem>
                         )}
                         <MenuItem icon={Archive} onSelect={dropAndGo} data-review-drop>
@@ -891,7 +1004,9 @@ function ReviewCarousel({
                 {/* Why the primary waits, or what it does, beside it; narrow,
                     on a line of its own under the actions. */}
                 <span className={cn('ml-auto min-w-0 flex-1 truncate text-right text-caption text-muted', (footerNote || primary === 'approve') && 'max-sm:order-last max-sm:basis-full max-sm:text-left')} data-merge-blocked title={primary === 'approve' ? approveHint : footerReason}>
-                  {primary === 'local'
+                  {primary === 'sendBack'
+                    ? t(marks.wrong ? 'review.claims.sendBackWhy' : 'review.claims.sendBackNotes', { count: marks.wrong })
+                    : primary === 'local'
                     ? t('review.mergeHere.note')
                     : primary === 'approve'
                       ? approveHint
@@ -901,7 +1016,13 @@ function ReviewCarousel({
                           ? <span className="text-primary" data-review-merge-armed>{t('review.mergeArmed', { number: pr.number })}</span>
                           : footerNote}
                 </span>
-                {phone && !phone.merge && primary !== 'approve' ? null : primary === 'local' ? (
+                {primary === 'sendBack' ? (
+                  <Button size="sm" variant="primary" aria-expanded={changing} onClick={pressPrimary} data-review-changes data-review-primary="sendBack">
+                    <Undo2 />
+                    <span>{t('review.claims.sendBack', { count: sendCount })}</span>
+                    <Hint k="C" onPrimary />
+                  </Button>
+                ) : phone && !phone.merge && primary !== 'approve' ? null : primary === 'local' ? (
                   <Button size="sm" variant="primary" disabled={mergeHere.isPending} title={t('review.mergeHere.title', { base: item.baseRef || 'main' })} onClick={mergeAndGo} data-review-merge-here>
                     {mergeHere.isPending ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
                     <span>{t('review.mergeHere', { base: item.baseRef && item.baseRef !== 'HEAD' ? item.baseRef : 'main' })}</span>
@@ -926,6 +1047,7 @@ function ReviewCarousel({
                     <Button size="sm" variant="primary" className="rounded-r-none" disabled={mergeDisabled} title={footerReason ?? t(methodLabels[method] ?? 'memory.pulls.merge')} onClick={mergeAndGo} data-review-merge data-merge-method={method}>
                       {pr && merge.running.has(pr.number) ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
                       <span>{pr ? t('review.mergeNumber', { number: pr.number }) : t('review.noPullRequest')}</span>
+                      {pr && marks.unmarked > 0 && <span className="opacity-80" data-review-unmarked={marks.unmarked}>· {t('review.claims.unmarked', { count: marks.unmarked })}</span>}
                       {!mergeDisabled && <Hint k="M" onPrimary />}
                     </Button>
                     <Menu open={methodOpen} onOpenChange={setMethodOpen}>

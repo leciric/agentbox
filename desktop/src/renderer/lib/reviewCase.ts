@@ -1,13 +1,23 @@
 // The review's case (components/ReviewCase.tsx): one rail beside the stage
-// with what the agent was asked, what it reported, its evidence and the
+// with what the agent was asked, what it claims, its evidence and the
 // machines' checks, and what it left open. Each row of the rail is a stop:
-// picking one puts it on the stage, and ↑ ↓ walk them in the rail's order.
+// picking one puts it on the stage, and ↑ ↓ walk them in the rail's order,
+// one walk through the claims, the changes and the checks (M2 of the Case
+// Review).
 import type * as T from '../../shared/api';
+import type { Pair } from '../../shared/pairs';
+import type { Proof } from './review';
 
-// A stop is what the stage shows: the agent's media (the proof), its diff,
-// its pull request's description, or one of the checks: CI, the test
-// reports it kept, the finish review and the adversarial review.
-export type Stop = 'proof' | 'diff' | 'pr' | 'ci' | 'tests' | 'finish' | 'adversarial';
+// A stop is what the stage shows: a claim and its proof, the agent's other
+// media (what no claim points at), its diff, its pull request's
+// description, or one of the checks: CI, the test reports it kept, the
+// finish review and the adversarial review.
+export type ClaimStop = `claim:${string}`;
+export type Stop = ClaimStop | 'proof' | 'diff' | 'pr' | 'ci' | 'tests' | 'finish' | 'adversarial';
+
+export const claimStop = (id: string): ClaimStop => `claim:${id}`;
+export const isClaimStop = (s: Stop): s is ClaimStop => s.startsWith('claim:');
+export const claimIdOf = (s: Stop): string | undefined => (isClaimStop(s) ? s.slice('claim:'.length) : undefined);
 
 // What the case has, which decides the stops the rail offers.
 export interface CaseParts {
@@ -18,14 +28,19 @@ export interface CaseParts {
   tests: boolean;
   finish: boolean;
   adversarial: boolean;
+  // claims are the case's claims' IDs, in its order.
+  claims?: readonly string[];
 }
 
-// stopsOf is the stops in the rail's order: the evidence (media, then the
-// changes and the pull request), then the checks. The media is always a
-// stop, even with none, where the stage says so.
+// stopsOf is the stops in the rail's order: the claims, then the evidence
+// no claim points at (media, then the changes and the pull request), then
+// the checks. The media is a stop whenever there is any, and with no claims
+// always, where the stage says there's none.
 export function stopsOf(parts: CaseParts): Stop[] {
+  const claims = parts.claims ?? [];
   const all: [Stop, boolean][] = [
-    ['proof', true],
+    ...claims.map((id): [Stop, boolean] => [claimStop(id), true]),
+    ['proof', parts.media || claims.length === 0],
     ['diff', parts.diff],
     ['pr', parts.pr],
     ['ci', parts.ci],
@@ -44,14 +59,98 @@ export function stepStop(stops: readonly Stop[], at: Stop, by: number): Stop {
   return stops[Math.min(stops.length - 1, Math.max(0, i + by))];
 }
 
-// openingStop is the stop the review opens on: the media when there is any,
-// else the diff (work with nothing to look at still has code to read),
-// else the media, which says there's none. Until the media has loaded it
-// is the media; a stop picked by hand always wins while it's offered.
-export function openingStop(stops: readonly Stop[], picked: Stop | undefined, hasMedia: boolean, loaded: boolean): Stop {
+// openingStop is the stop the review opens on. With claims, the first that
+// needs you: failed, then only said, then shown, unmarked; a case whose
+// every claim is checked (or marked) opens on its first, ready for a run of
+// Y. Without, the media when there is any, else the diff (work with nothing
+// to look at still has code to read), else the media, which says there's
+// none. Until the case and the media have loaded it is the media; a stop
+// picked by hand always wins while it's offered.
+export function openingStop(stops: readonly Stop[], picked: Stop | undefined, hasMedia: boolean, loaded: boolean, claims: readonly T.CaseClaim[] = []): Stop {
   if (picked && stops.includes(picked)) return picked;
+  if (claims.length) {
+    const open = claims.filter((c) => !c.mark);
+    const first = (status: string) => open.find((c) => c.status === status);
+    const c = first('failed') ?? first('said') ?? first('shown') ?? claims[0];
+    return claimStop(c.id);
+  }
   if (!loaded || hasMedia) return 'proof';
   return stops.includes('diff') ? 'diff' : 'proof';
+}
+
+// claimProof is the part of the proof a claim points at: the pairs either
+// half of which it names, and its recordings, screenshots and pages. at is
+// where in a recording it starts, the first evidence's that says.
+export function claimProof(proof: Proof, claim: Pick<T.CaseClaim, 'evidence'>): { proof: Proof; at?: number } {
+  const ids = new Set((claim.evidence ?? []).map((e) => e.media));
+  const at = (claim.evidence ?? []).find((e) => e.at !== undefined && e.at !== null)?.at;
+  return {
+    proof: {
+      pairs: (proof.pairs ?? []).filter((p: Pair) => ids.has(p.before.id) || ids.has(p.after.id)),
+      recordings: proof.recordings.filter((r) => ids.has(r.media.id)),
+      screenshots: proof.screenshots.filter((m) => ids.has(m.id)),
+      pages: proof.pages.filter((p) => ids.has(p.id)),
+    },
+    at: at ?? undefined,
+  };
+}
+
+// otherProof is the proof no claim points at: "Other evidence", under the
+// claims.
+export function otherProof(proof: Proof, claims: readonly Pick<T.CaseClaim, 'evidence'>[]): Proof {
+  const ids = new Set(claims.flatMap((c) => (c.evidence ?? []).map((e) => e.media)));
+  return {
+    pairs: (proof.pairs ?? []).filter((p) => !ids.has(p.before.id) && !ids.has(p.after.id)),
+    recordings: proof.recordings.filter((r) => !ids.has(r.media.id)),
+    screenshots: proof.screenshots.filter((m) => !ids.has(m.id)),
+    pages: proof.pages.filter((p) => !ids.has(p.id)),
+  };
+}
+
+export const proofCount = (p: Proof) => (p.pairs?.length ?? 0) + p.recordings.length + p.screenshots.length + p.pages.length;
+
+// A claim's standing, as the rail shows it: the user's mark when there is
+// one, else how we know.
+export type Standing = 'yes' | 'no' | 'checked' | 'shown' | 'said' | 'failed';
+
+export function standingOf(c: Pick<T.CaseClaim, 'mark' | 'status'>): Standing {
+  if (c.mark === 'y') return 'yes';
+  if (c.mark === 'n') return 'no';
+  return c.status === 'checked' || c.status === 'shown' || c.status === 'failed' ? c.status : 'said';
+}
+
+// The verdict the marks point to (S5's one primary, worked out, M2): with a
+// claim marked wrong or a note waiting to go, Send back; otherwise Merge,
+// saying how many claims weren't marked, so skipping is a visible choice.
+export function marksVerdict(claims: readonly Pick<T.CaseClaim, 'mark'>[], drafts: number): { sendBack: boolean; unmarked: number; wrong: number } {
+  const wrong = claims.filter((c) => c.mark === 'n').length;
+  return { sendBack: wrong > 0 || drafts > 0, unmarked: claims.filter((c) => !c.mark).length, wrong };
+}
+
+// withMark is the case with a claim's mark changed, as it's shown before the
+// daemon answers.
+export function withMark(c: T.ReviewCase, claim: string, mark: string): T.ReviewCase {
+  return { ...c, claims: c.claims.map((x) => (x.id === claim ? { ...x, mark: mark || undefined } : x)) };
+}
+
+// queueOrder is the To review list sorted by what needs you (M4): what needs
+// a look first (a failed check, a concern, a gap, a claim only said), then
+// what looks ready, newest first in each; work with no case at a glance
+// (not finished, or an older daemon) last of what needs a look, as it can't
+// be said to be ready.
+export function needsLook(item: Pick<T.ReviewItem, 'case'>): boolean {
+  return !item.case || item.case.suggest !== 'merge';
+}
+
+export function queueGroups<W extends { item: Pick<T.ReviewItem, 'case' | 'finishedAt'> }>(items: readonly W[]): { look: W[]; ready: W[] } {
+  const newest = (a: W, b: W) => new Date(b.item.finishedAt).getTime() - new Date(a.item.finishedAt).getTime();
+  // Within what needs a look, the most reasons first: a failed claim and a
+  // red check outweigh a claim only said.
+  const weight = (w: W) => (w.item.case ? (w.item.case.needs?.length ?? 0) + 1 : 0);
+  return {
+    look: items.filter((w) => needsLook(w.item)).sort((a, b) => weight(b) - weight(a) || newest(a, b)),
+    ready: items.filter((w) => !needsLook(w.item)).sort(newest),
+  };
 }
 
 // A test report is a file the agent kept with its counts (`agentbox media

@@ -301,6 +301,25 @@ func (c *Client) DeleteReviewNote(ctx context.Context, ref string, id int64) err
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("%s/review-notes/%d", path, id), nil, nil)
 }
 
+// ReviewCase is an agent's work as a case: its claims and their proof.
+func (c *Client) ReviewCase(ctx context.Context, ref string) (ReviewCase, error) {
+	path, err := AgentPath(ref)
+	if err != nil {
+		return ReviewCase{}, err
+	}
+	var out ReviewCase
+	return out, c.do(ctx, http.MethodGet, path+"/case", nil, &out)
+}
+
+// MarkCase keeps the user's mark on a claim of an agent's case.
+func (c *Client) MarkCase(ctx context.Context, ref string, req CaseMarkRequest) error {
+	path, err := AgentPath(ref)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPut, path+"/case/marks", req, nil)
+}
+
 // RequestCredential asks the user for a credential this agent lacks, from
 // inside it, and waits for the answer.
 func (c *Client) RequestCredential(ctx context.Context, req CredentialRequest) (Question, error) {

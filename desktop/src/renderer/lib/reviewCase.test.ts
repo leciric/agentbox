@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { adversarialTone, byState, ciCounts, findingsFirst, finishTone, openingStop, runState, stepStop, stopsOf, testReports, testTotals } from './reviewCase.ts';
+import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, runState, standingOf, stepStop, stopsOf, testReports, testTotals } from './reviewCase.ts';
 
 const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
 
@@ -67,4 +67,66 @@ test('the reviews’ verdicts become tones, and the diff check’s findings come
   assert.equal(adversarialTone(adv), 'warn');
   assert.equal(adversarialTone({ ...adv, verdict: 'fail' }), 'bad');
   assert.deepEqual(findingsFirst(adv).map((f) => [f.finding.summary, f.check]), [['golden rewritten', true], ['bug', false], ['nit', false]]);
+});
+
+// M2: claims drive the stage.
+const claimOf = (id: string, status: string, mark?: string, evidence: T.CaseEvidence[] = []): T.CaseClaim => ({ id, text: id, kind: 'visual', status, by: 'reviewer', evidence, mark });
+
+test('the claims come first in the walk, then other evidence, the changes and the checks', () => {
+  const stops = stopsOf({ media: false, diff: true, pr: true, ci: true, tests: false, finish: true, adversarial: false, claims: ['c1', 'c2'] });
+  assert.deepEqual(stops, ['claim:c1', 'claim:c2', 'diff', 'pr', 'ci', 'finish']);
+  // With media no claim points at, it's a stop after the claims.
+  assert.equal(stopsOf({ media: true, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false, claims: ['c1'] })[1], 'proof');
+});
+
+test('the review opens on the first claim that needs you', () => {
+  const stops = ['claim:a', 'claim:b', 'claim:c', 'diff'] as const;
+  const claims = [claimOf('a', 'checked'), claimOf('b', 'shown'), claimOf('c', 'said')];
+  assert.equal(openingStop(stops, undefined, true, true, claims), 'claim:c');
+  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'checked'), claimOf('b', 'failed')]), 'claim:b');
+  // Marked ones are done with.
+  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'said', 'y'), claimOf('b', 'shown')]), 'claim:b');
+  // Every claim checked: the first, for a run of Y.
+  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'checked'), claimOf('b', 'checked')]), 'claim:a');
+  assert.equal(openingStop(stops, 'diff', true, true, claims), 'diff');
+});
+
+test('a claim shows the proof it points at; the rest is other evidence', () => {
+  const m = (id: string, kind = 'screenshot') => ({ id, kind, name: id, meta: {}, createdAt: '2026-12-01T00:00:00Z' }) as T.MediaItem;
+  const proof = {
+    pairs: [{ key: 'p', name: 'p', before: m('b'), after: m('a') }],
+    recordings: [{ media: m('r', 'recording'), chapters: [] }],
+    screenshots: [m('s1'), m('s2')],
+    pages: [],
+  };
+  const c = claimOf('c1', 'shown', undefined, [{ media: 'a' }, { media: 'r', at: 9.5 }]);
+  const mine = claimProof(proof, c);
+  assert.equal(mine.proof.pairs?.length, 1);
+  assert.equal(mine.proof.recordings.length, 1);
+  assert.equal(mine.proof.screenshots.length, 0);
+  assert.equal(mine.at, 9.5);
+  const rest = otherProof(proof, [c]);
+  assert.deepEqual(rest.screenshots.map((s) => s.id), ['s1', 's2']);
+  assert.equal(proofCount(rest), 2);
+});
+
+test('marks decide the primary: a wrong claim or a note is Send back', () => {
+  assert.deepEqual(marksVerdict([claimOf('a', 'shown', 'y'), claimOf('b', 'said')], 0), { sendBack: false, unmarked: 1, wrong: 0 });
+  assert.deepEqual(marksVerdict([claimOf('a', 'shown', 'n')], 0), { sendBack: true, unmarked: 0, wrong: 1 });
+  assert.equal(marksVerdict([], 2).sendBack, true);
+  assert.equal(standingOf({ status: 'shown', mark: 'n' }), 'no');
+  assert.equal(standingOf({ status: 'weird' }), 'said');
+});
+
+test('To review puts what needs a look first, the most reasons first', () => {
+  const w = (agent: string, mins: number, c?: T.CaseGlance) => ({ item: { agent, finishedAt: new Date(Date.UTC(2026, 11, 1, 12, mins)).toISOString(), case: c } });
+  const { look, ready } = queueGroups([
+    w('ready-old', 1, { claims: [], suggest: 'merge', source: 'inferred' }),
+    w('one', 5, { claims: [], needs: ['said'], suggest: 'look', source: 'reviewer' }),
+    w('ready-new', 9, { claims: [], suggest: 'merge', source: 'reviewer' }),
+    w('two', 2, { claims: [], needs: ['failed', 'ci'], suggest: 'look', source: 'reviewer' }),
+    w('none', 7),
+  ]);
+  assert.deepEqual(look.map((x) => x.item.agent), ['two', 'one', 'none']);
+  assert.deepEqual(ready.map((x) => x.item.agent), ['ready-new', 'ready-old']);
 });

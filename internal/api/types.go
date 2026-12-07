@@ -3054,6 +3054,8 @@ type ReviewItem struct {
 	// MergeWhenGreen is set while its pull request waits to be merged when
 	// its checks pass, or when that was given up, with why.
 	MergeWhenGreen *MergeWhenGreen `json:"mergeWhenGreen,omitempty"`
+	// Case is its case at a glance, on finished work (CaseGlance).
+	Case *CaseGlance `json:"case,omitempty"`
 }
 
 // ReviewPage is GET /v1/review with ?limit= (and the same under a project),
@@ -3156,19 +3158,163 @@ type RequestChangesRequest struct {
 // what the user wrote. Status is ReviewNoteDraft until Request changes sends
 // it, then ReviewNotePending, or ReviewNoteResolved once the code it quotes
 // has changed in the agent's worktree, or the user said so.
+//
+// A note's Target says what it is on (M3 of the Case Review):
+// ReviewTargetDiff (or "", as every note before it was) for lines of the
+// diff, with Path, Side, Start, End and Code; ReviewTargetMedia for a spot in
+// one of the agent's media, with Media, Rect (a screenshot's region, or a
+// recording frame's) and At (seconds into a recording); ReviewTargetClaim for
+// a claim of the agent's case, with Claim, its ID, and ClaimText, what it
+// said. Send back attaches a crop of every media note's region, as a picture
+// the agent can look at.
 type ReviewNote struct {
 	ID         int64      `json:"id"`
+	Target     string     `json:"target,omitempty"`
 	Path       string     `json:"path"`
 	Side       string     `json:"side"`
 	Start      int        `json:"start"`
 	End        int        `json:"end"`
 	Code       string     `json:"code"`
+	Media      string     `json:"media,omitempty"`
+	Rect       *CaseRect  `json:"rect,omitempty"`
+	At         *float64   `json:"at,omitempty"`
+	Claim      string     `json:"claim,omitempty"`
+	ClaimText  string     `json:"claimText,omitempty"`
 	Body       string     `json:"body"`
 	Status     string     `json:"status"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	SentAt     *time.Time `json:"sentAt,omitempty"`
 	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
 }
+
+// What a ReviewNote is on.
+const (
+	ReviewTargetDiff  = "diff"
+	ReviewTargetMedia = "media"
+	ReviewTargetClaim = "claim"
+)
+
+// ReviewCase is an agent's work as a case (GET /v1/agents/{project}/{agent}/case,
+// M1 of the Case Review): what it was asked, what it claims, and the proof
+// for each claim. The finish reviewer writes it (Source CaseSourceReviewer)
+// as it reviews a finish; where it didn't, or couldn't, the daemon infers
+// one (CaseSourceInferred) from the agent's media and report: a
+// before/after pair is a claim, and so is each bullet of the report's
+// summary. Finish is the finished event it is of; Marks are kept against it.
+type ReviewCase struct {
+	Finish string      `json:"finish,omitempty"`
+	Source string      `json:"source"`
+	Task   string      `json:"task,omitempty"`
+	Claims []CaseClaim `json:"claims"`
+	// Gaps are what was asked and nothing shows ("no pt-BR frame").
+	Gaps []string `json:"gaps,omitempty"`
+	// Unlinked are changed files no claim explains.
+	Unlinked []string `json:"unlinked,omitempty"`
+	// Left is what the agent's report says it left open.
+	Left []string `json:"left,omitempty"`
+	// Model is the model that wrote it, for a reviewer's case.
+	Model string `json:"model,omitempty"`
+}
+
+// The sources of a ReviewCase.
+const (
+	CaseSourceReviewer = "reviewer"
+	CaseSourceInferred = "inferred"
+)
+
+// CaseClaim is one thing the agent claims its work does. Status is how we
+// know: CaseChecked (a test, CI or the reviewer verified it), CaseShown (media
+// shows it), CaseSaid (nothing does) or CaseFailed (a check, or the reviewer,
+// found it untrue). Kind is CaseVisual, CaseBehaviour or CaseCode; By is who
+// wrote the claim (CaseByAgent, CaseByReviewer, CaseByInferred). Reviewer is
+// the finish reviewer's own words on it. Mark is the user's: "y", "n" or "".
+type CaseClaim struct {
+	ID       string         `json:"id"`
+	Text     string         `json:"text"`
+	Kind     string         `json:"kind"`
+	Status   string         `json:"status"`
+	By       string         `json:"by"`
+	Evidence []CaseEvidence `json:"evidence,omitempty"`
+	Files    []string       `json:"files,omitempty"`
+	Reviewer string         `json:"reviewer,omitempty"`
+	Mark     string         `json:"mark,omitempty"`
+}
+
+// The statuses, kinds and authors of a CaseClaim, and its marks.
+const (
+	CaseChecked    = "checked"
+	CaseShown      = "shown"
+	CaseSaid       = "said"
+	CaseFailed     = "failed"
+	CaseVisual     = "visual"
+	CaseBehaviour  = "behaviour"
+	CaseCode       = "code"
+	CaseByAgent    = "agent"
+	CaseByReviewer = "reviewer"
+	CaseByInferred = "inferred"
+	CaseMarkYes    = "y"
+	CaseMarkNo     = "n"
+)
+
+// CaseEvidence is one piece of a claim's proof: a media item's ID, with,
+// for a recording, the second it shows the claim at, and the region of the
+// picture that shows it.
+type CaseEvidence struct {
+	Media  string    `json:"media"`
+	At     *float64  `json:"at,omitempty"`
+	Region *CaseRect `json:"region,omitempty"`
+}
+
+// CaseRect is a region of a picture as fractions of its width and height,
+// 0 to 1 from its top left.
+type CaseRect struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// CaseMarkRequest is PUT /v1/agents/{project}/{agent}/case/marks: the user's
+// mark on a claim of the case of Finish, CaseMarkYes, CaseMarkNo or "" to
+// clear it.
+type CaseMarkRequest struct {
+	Finish string `json:"finish"`
+	Claim  string `json:"claim"`
+	Mark   string `json:"mark"`
+}
+
+// CaseGlance is a case as the To review list shows it (M4): each claim's
+// status as a dot (with the user's mark when there is one), how many gaps,
+// and what needs a look, which sorts the list: CaseNeedFailed, CaseNeedSaid,
+// CaseNeedGap, CaseNeedReview (the finish review found problems),
+// CaseNeedAdversarial (concerns or a fail) and CaseNeedCI (a check failed).
+// Suggest is the verdict it points to: CaseSuggestMerge when nothing needs a
+// look, CaseSuggestLook when something does.
+type CaseGlance struct {
+	Claims  []CaseDot `json:"claims"`
+	Gaps    int       `json:"gaps,omitempty"`
+	Needs   []string  `json:"needs,omitempty"`
+	Suggest string    `json:"suggest"`
+	Source  string    `json:"source"`
+}
+
+// CaseDot is one claim in a CaseGlance.
+type CaseDot struct {
+	Status string `json:"status"`
+	Mark   string `json:"mark,omitempty"`
+}
+
+// What a CaseGlance says needs a look, and its suggestions.
+const (
+	CaseNeedFailed      = "failed"
+	CaseNeedSaid        = "said"
+	CaseNeedGap         = "gap"
+	CaseNeedReview      = "review"
+	CaseNeedAdversarial = "adversarial"
+	CaseNeedCI          = "ci"
+	CaseSuggestMerge    = "merge"
+	CaseSuggestLook     = "look"
+)
 
 // The sides a ReviewNote's lines are numbered on, and its statuses.
 const (
@@ -3181,13 +3327,23 @@ const (
 
 // AddReviewNoteRequest is POST /v1/agents/{project}/{agent}/review-notes: a
 // new draft note.
+//
+// Target is ReviewTargetDiff (or "") for lines of the diff, ReviewTargetMedia
+// with Media (and Rect, At) for a spot in a picture or a recording, or
+// ReviewTargetClaim with Claim and ClaimText for a claim of the case.
 type AddReviewNoteRequest struct {
-	Path  string `json:"path"`
-	Side  string `json:"side"`
-	Start int    `json:"start"`
-	End   int    `json:"end"`
-	Code  string `json:"code"`
-	Body  string `json:"body"`
+	Target    string    `json:"target,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Side      string    `json:"side,omitempty"`
+	Start     int       `json:"start,omitempty"`
+	End       int       `json:"end,omitempty"`
+	Code      string    `json:"code,omitempty"`
+	Media     string    `json:"media,omitempty"`
+	Rect      *CaseRect `json:"rect,omitempty"`
+	At        *float64  `json:"at,omitempty"`
+	Claim     string    `json:"claim,omitempty"`
+	ClaimText string    `json:"claimText,omitempty"`
+	Body      string    `json:"body"`
 }
 
 // EditReviewNoteRequest is PATCH /v1/agents/{project}/{agent}/review-notes/{id}:

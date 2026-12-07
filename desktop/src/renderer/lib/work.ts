@@ -2,6 +2,7 @@
 // past, newest first, grouped by day, from GET /v1/work.
 import type * as T from '../../shared/api.ts';
 import { stackOrder } from './stacks.ts';
+import { queueGroups } from './reviewCase.ts';
 
 // workKey is the start of every Work query's key: a verdict, a merge, a
 // destroy or a delete refreshes them all.
@@ -72,7 +73,22 @@ export function outcomeOf(w: T.WorkItem): string {
 // WorkRow is a line of the list as it is drawn: a day's heading, or a piece
 // of work under it, depth down a stack of that day's work (stackOrder), first
 // when it is the day's first.
-export type WorkRow = { kind: 'day'; key: string; day: string } | { kind: 'work'; key: string; work: T.WorkItem; depth: number; first: boolean };
+// In To review the headings are instead the queue's two groups (queueRows).
+export type WorkRow = { kind: 'day'; key: string; day: string } | { kind: 'group'; key: string; group: 'look' | 'ready'; count: number } | { kind: 'work'; key: string; work: T.WorkItem; depth: number; first: boolean };
+
+// queueRows is To review's lines (M4 of the Case Review): what needs a look
+// first, then what looks ready, each under its heading (lib/reviewCase.ts
+// queueGroups), whatever day it finished.
+export function queueRows(items: readonly T.WorkItem[]): WorkRow[] {
+  const { look, ready } = queueGroups(items);
+  const out: WorkRow[] = [];
+  for (const [group, list] of [['look', look], ['ready', ready]] as const) {
+    if (!list.length) continue;
+    out.push({ kind: 'group', key: `group:${group}`, group, count: list.length });
+    list.forEach((work, n) => out.push({ kind: 'work', key: work.item.ref, work, depth: 0, first: n === 0 }));
+  }
+  return out;
+}
 
 const branchKey = (project: string, branch?: string) => (branch ? `${project}\n${branch}` : undefined);
 

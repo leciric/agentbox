@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Columns2, ExternalLink, Film, Image as ImageIcon, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Columns2, ExternalLink, Film, Image as ImageIcon, MapPin, Play } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref, type RefObject } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
@@ -11,6 +11,8 @@ import { PageIcon } from './pages/PageThumb';
 import { pairStart, placeholderShape, ReviewCompare, ReviewVideos, usePicSize, type CompareHandle, type PairState, type Zooming } from './ReviewCompare';
 import { barHeightOf, Clip, clock, Placeholder, useSize, Viewport, type ClipHandle } from './ReviewZoom';
 import { Button } from './ui/button';
+import { Kbd } from './ui/card';
+import { PinLayer, type PinTarget } from './ReviewPins';
 
 export { clock };
 
@@ -43,17 +45,24 @@ export interface ProofHandle {
   // zoom zooms the piece on show in (1) or out (-1) around its middle, or
   // fits it again (0).
   zoom: (by: 1 | -1 | 0) => void;
+  // pin starts or stops pinning a note on the picture on stage (A), or
+  // toggles it; false when there's nothing to pin on.
+  pin: (on?: boolean) => boolean;
+  pinning: () => boolean;
 }
 
 // What the stage leaves the rest of the proof, down the review's body: its
 // padding and the bar under the stage; a pair its comparison's modes.
 const reserve = { padding: 32, bar: 40, compare: 44 };
 
-export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; project: string; proof: Proof }) {
+// start is where a recording on stage first starts, the second a claim
+// points at; pins, whether notes can be pinned on the pictures (M3).
+export function ReviewProof({ ref, project, proof, start, pins }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; pins?: boolean }) {
   const t = useT();
   const shown = gallery(proof);
   const [at, setAt] = useState(0);
-  const [time, setTime] = useState(0);
+  const [time, setTime] = useState(start ?? 0);
+  const [pinning, setPinning] = useState(false);
   const [view, setView] = useState<View>('fit');
   const [pair, setPair] = useState<PairState>(pairStart);
   // frame is the viewport on show and the picture in it, for + − to zoom
@@ -70,7 +79,9 @@ export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; p
   const chapter = rec ? chapterAt(rec.chapters, time) : -1;
   // The screenshots taken during the chapter playing are lit in the strip.
   const lit = new Set(rec?.chapters[chapter]?.shots.map((s) => s.id));
+  const target: PinTarget | undefined = !pins || !current ? undefined : current.kind === 'pair' ? { id: current.pair.after.id, kind: current.pair.after.kind === 'recording' ? 'recording' : 'screenshot' } : current.kind === 'recording' ? { id: current.take.media.id, kind: 'recording' } : current.kind === 'screenshot' ? { id: current.media.id, kind: 'screenshot' } : undefined;
   const pick = (n: number) => {
+    setPinning(false);
     setAt(n);
     setTime(0);
     setView('fit');
@@ -95,6 +106,12 @@ export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; p
     compareMode: () => compare.current?.cycle(),
     highlight: () => compare.current?.highlight(),
     zoom,
+    pin: (on) => {
+      if (!target) return false;
+      setPinning((was) => on ?? !was);
+      return true;
+    },
+    pinning: () => pinning,
   }));
 
   if (!current) {
@@ -124,6 +141,7 @@ export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; p
     <div ref={root} className="flex min-h-full min-w-0 max-w-full items-start gap-4 overflow-x-clip p-4" data-review-proof data-review-media-at={at + 1}>
       <div ref={column} className="grid min-w-0 flex-1 content-start justify-items-center gap-2">
         {width > 0 && (
+          <div className="relative grid max-w-full justify-items-center">
           <Stage
             key={shownKey(current)}
             shown={current}
@@ -138,8 +156,10 @@ export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; p
             time={time}
             onTime={setTime}
           />
+          {target && <PinLayer key={target.id} target={target} pinning={pinning} onDone={() => setPinning(false)} />}
+          </div>
         )}
-        <StageBar {...nav} view={view} frame={frame} onFit={() => setView('fit')} />
+        <StageBar {...nav} view={view} frame={frame} onFit={() => setView('fit')} pinning={target ? pinning : undefined} onPin={() => setPinning((p) => !p)} />
       </div>
       <Strip shown={shown} at={at} lit={lit} onPick={pick} height={room} />
     </div>
@@ -186,12 +206,19 @@ function Position({ shown, n, count, onStep, dark }: { shown: Shown; n: number; 
 
 // StageBar is under the stage: where the piece is in the gallery, its name,
 // and how far it's zoomed (a click fits it again).
-function StageBar({ view, frame, onFit, ...nav }: { shown: Shown; n: number; count: number; onStep: (by: number) => void; view: View; frame?: { port: Size; pic: Size }; onFit: () => void }) {
+function StageBar({ view, frame, onFit, pinning, onPin, ...nav }: { shown: Shown; n: number; count: number; onStep: (by: number) => void; view: View; frame?: { port: Size; pic: Size }; onFit: () => void; pinning?: boolean; onPin: () => void }) {
   const t = useT();
   const { shown } = nav;
   return (
     <div className="flex w-full min-w-0 items-center gap-2 text-ui text-secondary" data-review-stage-bar>
       <Position {...nav} />
+      {pinning !== undefined && (
+        <Button size="sm" variant={pinning ? 'primary' : 'ghost'} className="h-7 shrink-0" aria-pressed={pinning} onClick={onPin} title={t('review.pins.buttonTitle')} data-review-pin-button>
+          <MapPin />
+          {t('review.pins.button')}
+          <Kbd>A</Kbd>
+        </Button>
+      )}
       {view !== 'fit' && frame && (
         <button type="button" onClick={onFit} className="shrink-0 rounded-md px-1.5 font-mono text-caption tabular-nums text-subtle hover:text-primary" title={t('review.zoom.fitTitle')} data-review-zoom={percent(view, frame.port, frame.pic)}>
           {percent(view, frame.port, frame.pic)}% · {t('review.zoom.fit')}
@@ -275,7 +302,7 @@ function Screenshot({ media, room, zooming }: { media: T.MediaItem; room?: Size;
       data-review-stage="screenshot"
       data-review-stage-size={`${pic.w}x${pic.h}`}
     >
-      <img src={mediaUrl(media)} alt={media.name} draggable={false} className="size-full object-contain" />
+      <img src={mediaUrl(media)} alt={media.name} draggable={false} className="size-full object-contain" data-review-picture={media.id} />
     </Viewport>
   );
 }

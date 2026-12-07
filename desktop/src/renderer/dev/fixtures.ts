@@ -424,6 +424,14 @@ export function buildFixtures(): FixtureData {
     // Its turn ended on a CI watch it left running in the background: awaiting,
     // not idle, and kept out of Finished until the watch ends and it reports.
     agent({ ref: `${PROJECT}/agent-41`, title: 'Watch CI on the release branch', chat: 'ready', background: ['Watch CI run 42'], interface: 'chat' }),
+    // ?review=pairs has agent-15 and agent-17 finished too, so the Work page's
+    // To review is a queue of three to sort by what needs a look (M4).
+    ...(new URLSearchParams(location.search).get('review') === 'pairs'
+      ? [
+          agent({ ref: `${PROJECT}/agent-15`, title: 'Settings tabs no longer clip at 1024px', chat: 'ready', outcome: 'done' }),
+          agent({ ref: `${PROJECT}/agent-17`, title: 'Markdown renders in Ctrl+K and sidebar previews', ai: 'codex', chat: 'ready', outcome: 'done' }),
+        ]
+      : []),
     // How the daemon judged their last turns (T.Agent.outcome): one ended on a
     // question in its own words, one died mid-turn on a dropped websocket, one
     // finished with a pull request, one is carried on after a restart.

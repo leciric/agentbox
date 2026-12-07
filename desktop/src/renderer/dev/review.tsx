@@ -15,6 +15,7 @@ import { buildFixtures, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFil
 import { setDraft } from '../lib/drafts';
 import { screen } from './notifications';
 import { seedPages } from './pages';
+import { glances } from './caseGlances';
 
 const min = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -57,11 +58,13 @@ function items(): T.ReviewItem[] {
       summary:
         'The section list was a fixed 248px column with nowrap labels, so pt-BR’s longer names pushed the page past the window. It is now `minmax(180px, 248px)` and labels wrap.\n\nChecked dark and light, en-US and pt-BR, at 1024×640 and 800×600.',
       changes: { files: 2, insertions: 20, deletions: 4, dirty: false },
+      case: glances['agent-15'],
     }),
     item('agent-17', 'Markdown renders in Ctrl+K and sidebar previews', 'agentbox/markdown-previews', 8 * min, {
       ai: 'codex',
       summary: 'Previews now go through the inline Markdown renderer, clamped to two lines. Not pushed yet: waiting on your look before opening a PR.',
       changes: { files: 1, insertions: 3, deletions: 2, dirty: true },
+      case: glances['agent-17'],
     }),
     // agent-18's pull request is merged: its finished card is hidden in the lead
     // chat behind "1 merged hidden" (lib/finished.ts).
@@ -75,6 +78,7 @@ function items(): T.ReviewItem[] {
       summary:
         'Added a **New project** button at the top of the sidebar, with a tooltip and the `Ctrl+Shift+N` shortcut.\n\n- The empty sidebar points at it too\n- Strings are in en-US and pt-BR\n\nScreenshots and a recording are in Media; PR #318 is green.',
       changes: { files: 4, insertions: 142, deletions: 17, dirty: false },
+      case: glances['agent-12'],
     }),
     item('agent-41', 'Release CI: find what failed', 'agentbox/release-ci-failures', 40 * min, {
       ai: 'codex',
@@ -82,6 +86,7 @@ function items(): T.ReviewItem[] {
       pr: { ...pr, number: 312, title: 'fix: the release build waits for the signed Mac zip', checks: new URLSearchParams(location.search).get('checks') === 'pending' ? 'pending' : 'failing', additions: 12, deletions: 3, headBranch: 'agentbox/release-ci-failures' },
       summary: 'The release build started before the signed Mac zip was uploaded. It now waits for it. The Windows job still fails on a flaky test, so checks are red.',
       changes: { files: 2, insertions: 12, deletions: 3, dirty: false },
+      case: glances['agent-41'],
     }),
     item('agent-98', 'Speed up the daemon’s startup', 'agentbox/agent-98-startup-is-slow-on-a-cold-cache-with-many-projects', 3 * 60 * min),
   ];
@@ -464,6 +469,75 @@ export function seedReview(queryClient: QueryClient): void {
   devRequests.push(reviewRequest);
 }
 
+// agent15Case is agent-15's case as its finish reviewer wrote it, against
+// ?review=pairs's media: a pair it checked, a recording and a pair it only
+// saw, a claim nothing shows (a gap), and one about code it read.
+function agent15Case(): T.ReviewCase {
+  return {
+    finish: 'ev-agent-15',
+    source: 'reviewer',
+    model: 'sonnet',
+    task: 'Settings’ section list is cut off at 1024px, worst in pt-BR. Make it fit at every window size the app allows, in both languages, and show it before and after.',
+    claims: [
+      {
+        id: 'c1',
+        text: 'The project page’s counts show open agents and pull requests at 1920',
+        kind: 'visual',
+        status: 'checked',
+        by: 'reviewer',
+        evidence: [{ media: 'pr-counts-after' }, { media: 'pr-counts-before' }],
+        files: ['desktop/src/renderer/components/ProjectHeader.tsx'],
+        reviewer: 'Image 5 shows “3 agents · 2 PRs” beside the title; image 1 has nothing there.',
+      },
+      {
+        id: 'c2',
+        text: 'Walking through Settings, no section is cut off at 800×600',
+        kind: 'behaviour',
+        status: 'shown',
+        by: 'reviewer',
+        evidence: [{ media: 'pr-walk-after', at: 9.5 }, { media: 'pr-walk-before' }],
+        files: ['desktop/src/renderer/components/SettingsView.tsx'],
+        reviewer: 'Frames 3 and 4 of the after show every tab; it is too small to read the labels.',
+      },
+      { id: 'c3', text: 'The menu keeps every item at 1440', kind: 'visual', status: 'shown', by: 'reviewer', evidence: [{ media: 'pr-menu-after' }, { media: 'pr-menu-before' }] },
+      { id: 'c4', text: 'pt-BR’s longer labels wrap to two lines instead of clipping', kind: 'visual', status: 'said', by: 'reviewer', files: ['desktop/src/shared/i18n/pt-BR.ts'] },
+      {
+        id: 'c5',
+        text: 'The section list is minmax(180px, 248px) and its labels may wrap',
+        kind: 'code',
+        status: 'checked',
+        by: 'reviewer',
+        files: ['desktop/src/renderer/components/SettingsView.tsx'],
+        reviewer: 'The diff changes the grid column and drops whitespace-nowrap.',
+      },
+    ],
+    gaps: ['Asked for both languages; no pt-BR frame'],
+    unlinked: ['desktop/src/renderer/lib/zoom.ts'],
+    left: ['The 800×600 check was only done in dark'],
+  };
+}
+
+const cases = new Map<string, T.ReviewCase>();
+
+// caseRequest answers GET .../case and PUT .../case/marks: agent-15's case
+// above with ?review=pairs, an inferred case with no claims for the rest
+// (the review then is phase S's), and the marks kept until reload.
+function caseRequest(method: string, route: string, body: unknown): { status: number; body: string; contentType: string } | undefined {
+  const m = /^\/v1\/agents\/[^/]+\/([^/]+)\/case(\/marks)?$/.exec(route);
+  if (!m) return undefined;
+  const [, agent, marks] = m;
+  const json = (status: number, v: unknown) => ({ status, body: v === undefined ? '' : JSON.stringify(v), contentType: 'application/json' });
+  if (!cases.has(agent)) cases.set(agent, agent === 'agent-15' && new URLSearchParams(location.search).get('review') === 'pairs' ? agent15Case() : { source: 'inferred', claims: [] });
+  const c = cases.get(agent)!;
+  if (method === 'GET' && !marks) return json(200, c);
+  if (method === 'PUT' && marks) {
+    const req = body as T.CaseMarkRequest;
+    cases.set(agent, { ...c, claims: c.claims.map((x) => (x.id === req.claim ? { ...x, mark: req.mark || undefined } : x)) });
+    return json(204, undefined);
+  }
+  return json(405, { error: 'no' });
+}
+
 // notes are each agent's notes on its diff (components/ReviewNotes.tsx), as
 // the daemon would keep them: drafts until Request changes sends them, then
 // pending, and the first resolved when the agent comes back with new work,
@@ -480,7 +554,7 @@ function notesRequest(method: string, route: string, body: unknown): { status: n
   if (method === 'GET' && !id) return json(200, list);
   if (method === 'POST' && !id) {
     const req = body as T.AddReviewNoteRequest;
-    const note: T.ReviewNote = { ...req, id: ++noteSeq, status: 'draft', createdAt: new Date().toISOString() };
+    const note: T.ReviewNote = { path: '', side: '', start: 0, end: 0, code: '', ...req, id: ++noteSeq, status: 'draft', createdAt: new Date().toISOString() };
     notes.set(agent, [...list, note]);
     return json(201, note);
   }
@@ -505,7 +579,7 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
   // The top bar re-reads the Claude limits every 30s, past what was seeded.
   if (method === 'GET' && path === '/v1/limits') return { status: 200, body: '[]', contentType: 'application/json' };
   const [route, query] = path.split('?');
-  const noted = notesRequest(method, route, body);
+  const noted = notesRequest(method, route, body) ?? caseRequest(method, route, body);
   if (noted) return noted;
   // The composer's AI tool picker (#297), which no other fixture answers.
   if (method === 'GET' && route === `/v1/projects/${PROJECT}/chat/runners`) {

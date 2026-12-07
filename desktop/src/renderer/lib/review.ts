@@ -212,6 +212,9 @@ export type ReviewAction =
   | 'zoomIn'
   | 'zoomOut'
   | 'zoomReset'
+  | 'markYes'
+  | 'markNo'
+  | 'pin'
   | 'help';
 
 // The keys, as the review's ? overlay lists them: the verdicts, then the
@@ -221,6 +224,11 @@ export type ReviewAction =
 // keys that stand for it, when they differ.
 export const reviewKeys: readonly { keys: readonly string[]; match?: readonly string[]; action: ReviewAction }[] = [
   { keys: ['M'], action: 'merge' },
+  // Y and N mark the claim on stage right or wrong (M2). N is the next agent
+  // everywhere else, so it's matched as that and turned into a mark while a
+  // claim is on stage (ReviewCarousel).
+  { keys: ['Y'], action: 'markYes' },
+  { keys: ['N'], match: [], action: 'markNo' },
   { keys: ['C'], action: 'requestChanges' },
   { keys: ['R'], action: 'reviewed' },
   { keys: ['N'], action: 'nextItem' },
@@ -238,6 +246,7 @@ export const reviewKeys: readonly { keys: readonly string[]; match?: readonly st
   { keys: ['+'], match: ['+', '='], action: 'zoomIn' },
   { keys: ['−'], match: ['-', '_'], action: 'zoomOut' },
   { keys: ['0'], action: 'zoomReset' },
+  { keys: ['A'], action: 'pin' },
   { keys: ['D'], action: 'toggleDiff' },
   { keys: ['J'], action: 'nextFile' },
   { keys: ['K'], action: 'previousFile' },
