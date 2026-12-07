@@ -35,9 +35,16 @@ export function FocusLayer({ id, rect }: { id: string; rect: T.CaseRect }) {
   return (
     <div ref={layer} className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" data-review-focus={id}>
       {style && (
-        <span className="absolute rounded-sm border-2 border-brand-400 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" style={style} data-review-focus-box>
-          <span className="absolute bottom-full left-0 mb-1 whitespace-nowrap rounded bg-brand-500 px-1.5 py-0.5 text-caption font-medium text-white">{t('review.focus.label')}</span>
-        </span>
+        <>
+          <span className="absolute rounded-sm border-2 border-brand-400 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" style={style} data-review-focus-box />
+          {/* Kept on the stage when the box runs off it (a pair opens framed on its change). */}
+          <span
+            className="absolute whitespace-nowrap rounded bg-brand-500 px-1.5 py-0.5 text-caption font-medium text-white"
+            style={{ left: Math.max(4, style.left), top: style.top >= 26 ? style.top - 24 : Math.max(4, style.top + style.height + 4) }}
+          >
+            {t('review.focus.label')}
+          </span>
+        </>
       )}
     </div>
   );
