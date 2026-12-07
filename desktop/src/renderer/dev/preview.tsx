@@ -185,7 +185,6 @@
 //   ?home=1                 the Home chat, whose Memory tab lists AgentBox-wide
 //                           memories (the filter box narrows them)
 //   ?whatsnew=1             the What's new dialog, open on the newest release
-//   ?whatsnew=1             the What's new dialog, open on the newest release
 //   ?pulls=1                a project's pull requests list, with a long
 //                           GitHub login on one row
 //   ?pulls=limited          the same, read before the account's GitHub rate
