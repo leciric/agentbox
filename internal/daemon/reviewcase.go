@@ -300,12 +300,13 @@ func caseKind(k string) string {
 
 // caseStatus is a status the reviewer wrote, as one of a claim's.
 func caseStatus(st string) string {
-	switch st = strings.ToLower(strings.TrimSpace(st)); {
-	case st == api.CaseChecked || st == "verified" || st == "pass" || st == "passed":
+	st = strings.ToLower(strings.TrimSpace(st))
+	switch st {
+	case api.CaseChecked, "verified", "pass", "passed":
 		return api.CaseChecked
-	case st == api.CaseShown:
+	case api.CaseShown:
 		return api.CaseShown
-	case st == api.CaseFailed || st == "fail" || st == "broken" || st == "untrue":
+	case api.CaseFailed, "fail", "broken", "untrue":
 		return api.CaseFailed
 	}
 	return api.CaseSaid
