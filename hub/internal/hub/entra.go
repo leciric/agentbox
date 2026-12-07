@@ -328,14 +328,14 @@ func firstLine(s string) string {
 // Microsoft, kept in the hub's memory by its state, which the browser holds
 // in a cookie: what the browser brings back can't change who it links.
 type entraFlow struct {
-	link     bool   // link the account to userID, rather than sign in
-	userID   string // link: who
-	session  string // link: the hash of the session that asked
-	verifier string // PKCE
-	nonce    string
-	next     string // sign-in: where to go after
-	label    string // sign-in: the device's name
-	expires  time.Time
+	Link     bool   // link the account to userID, rather than sign in
+	UserID   string // link: who
+	Session  string // link: the hash of the session that asked
+	Verifier string // PKCE
+	Nonce    string
+	Next     string // sign-in: where to go after
+	Label    string // sign-in: the device's name
+	Expires  time.Time
 }
 
 func (s *Server) entraRoutes(mux *http.ServeMux) {
@@ -358,7 +358,7 @@ func (s *Server) entraLogin(w http.ResponseWriter, r *http.Request) {
 	if len(label) > 100 {
 		label = label[:100]
 	}
-	s.entraStart(w, r, entraFlow{next: next, label: cmpOr(label, "Browser")})
+	s.entraStart(w, r, entraFlow{Next: next, Label: cmpOr(label, "Browser")})
 }
 
 // entraLink sends the signed-in user to Microsoft to link their account. It's
@@ -372,7 +372,7 @@ func (s *Server) entraLink(w http.ResponseWriter, r *http.Request) {
 		s.entraPage(w, r, http.StatusForbidden, err.Error())
 		return
 	}
-	s.entraStart(w, r, entraFlow{link: true, userID: u.ID, session: sess.TokenHash, next: "/hub/devices"})
+	s.entraStart(w, r, entraFlow{Link: true, UserID: u.ID, Session: sess.TokenHash, Next: "/hub/devices"})
 }
 
 func (s *Server) entraUnlink(w http.ResponseWriter, r *http.Request) {
@@ -400,30 +400,30 @@ func (s *Server) entraStart(w http.ResponseWriter, r *http.Request, f entraFlow)
 		return
 	}
 	state := newToken("")
-	f.verifier, f.nonce, f.expires = newToken(""), newToken(""), time.Now().Add(entraFlowLifetime)
-	s.mu.Lock()
-	if s.entraFlows == nil {
-		s.entraFlows = map[string]entraFlow{}
+	f.Verifier, f.Nonce, f.Expires = newToken(""), newToken(""), time.Now().Add(entraFlowLifetime)
+	n, err := s.Store.CountEphemeral(r.Context(), ephEntra, "", time.Now())
+	if err != nil {
+		s.logf("sign in with Microsoft: %v", err)
+		s.entraPage(w, r, http.StatusServiceUnavailable, "The hub can't start a sign-in right now: try again in a moment.")
+		return
 	}
-	now := time.Now()
-	for k, old := range s.entraFlows {
-		if now.After(old.expires) {
-			delete(s.entraFlows, k)
-		}
-	}
-	if len(s.entraFlows) >= 1000 { // nobody fills the hub's memory with them
-		s.mu.Unlock()
+	if n >= 1000 { // nobody fills the hub's database with them
 		s.entraPage(w, r, http.StatusTooManyRequests, "Too many sign-ins at once: try again in a few minutes.")
 		return
 	}
-	s.entraFlows[state] = f
-	s.mu.Unlock()
+	// In the database: Microsoft sends the browser back to whichever
+	// replica the load balancer picks.
+	if err := s.putEphemeral(r.Context(), ephEntra, state, "", f, f.Expires); err != nil {
+		s.logf("sign in with Microsoft: %v", err)
+		s.entraPage(w, r, http.StatusServiceUnavailable, "The hub can't start a sign-in right now: try again in a moment.")
+		return
+	}
 	// Lax: the browser comes back to the callback by a top-level GET.
 	http.SetCookie(w, &http.Cookie{
 		Name: entraCookie, Value: state, Path: entraPath, MaxAge: int(entraFlowLifetime / time.Second),
 		HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteLaxMode,
 	})
-	challenge := sha256.Sum256([]byte(f.verifier))
+	challenge := sha256.Sum256([]byte(f.Verifier))
 	q := url.Values{
 		"client_id":             {s.Entra.ClientID},
 		"response_type":         {"code"},
@@ -431,11 +431,11 @@ func (s *Server) entraStart(w http.ResponseWriter, r *http.Request, f entraFlow)
 		"redirect_uri":          {s.baseURL(r) + entraCallbackPath},
 		"scope":                 {entraScope},
 		"state":                 {state},
-		"nonce":                 {f.nonce},
+		"nonce":                 {f.Nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
 		"code_challenge_method": {"S256"},
 	}
-	if f.link {
+	if f.Link {
 		q.Set("prompt", "select_account")
 	}
 	sep := "?"
@@ -454,11 +454,12 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 		s.entraPage(w, r, http.StatusBadRequest, "This sign-in didn't start in this browser, or it took too long: start it again.")
 		return
 	}
-	s.mu.Lock()
-	f, ok := s.entraFlows[state]
-	delete(s.entraFlows, state)
-	s.mu.Unlock()
-	if !ok || time.Now().After(f.expires) {
+	flow, err := getEphemeral[entraFlow](r.Context(), s.Store, ephEntra, state, true)
+	f, ok := flow.v, err == nil
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		s.logf("sign in with Microsoft: %v", err)
+	}
+	if !ok || time.Now().After(f.Expires) {
 		s.entraPage(w, r, http.StatusBadRequest, "This sign-in took too long, or the hub restarted: start it again.")
 		return
 	}
@@ -471,20 +472,20 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	token, err := s.Entra.exchange(ctx, q.Get("code"), f.verifier, s.baseURL(r)+entraCallbackPath)
+	token, err := s.Entra.exchange(ctx, q.Get("code"), f.Verifier, s.baseURL(r)+entraCallbackPath)
 	if err != nil {
 		s.logf("sign in with Microsoft: %v", err)
 		s.entraPage(w, r, http.StatusBadGateway, "Microsoft didn't finish the sign-in: try again.")
 		return
 	}
-	claims, err := s.Entra.verifyIDToken(ctx, token, f.nonce, time.Now())
+	claims, err := s.Entra.verifyIDToken(ctx, token, f.Nonce, time.Now())
 	if err != nil {
 		s.logf("sign in with Microsoft from %s refused: %v", clientIP(r), err)
 		s.entraPage(w, r, http.StatusUnauthorized, "The hub couldn't verify Microsoft's answer, so it didn't sign you in.")
 		return
 	}
 	username := cmpOr(claims.PreferredUsername, claims.Name)
-	if f.link {
+	if f.Link {
 		s.entraFinishLink(w, r, f, claims, username)
 		return
 	}
@@ -500,14 +501,14 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 		s.entraPage(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	sess, tok, err := s.newSession(ctx, u, f.label)
+	sess, tok, err := s.newSession(ctx, u, f.Label)
 	if err != nil {
 		s.entraPage(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
 	setCookie(w, r, tok, sess.ExpiresAt)
-	s.logf("%s signed in with Microsoft (%s) from %s (%s)", cmpOr(u.Email, u.ID), username, clientIP(r), f.label)
-	http.Redirect(w, r, f.next, http.StatusSeeOther)
+	s.logf("%s signed in with Microsoft (%s) from %s (%s)", cmpOr(u.Email, u.ID), username, clientIP(r), f.Label)
+	http.Redirect(w, r, f.Next, http.StatusSeeOther)
 }
 
 // entraLinkByEmail links a Microsoft account nobody linked yet to the user
@@ -545,15 +546,15 @@ func (s *Server) entraFinishLink(w http.ResponseWriter, r *http.Request, f entra
 	ctx := r.Context()
 	// The browser that comes back must still be signed in as whoever asked.
 	c, err := r.Cookie(cookieName)
-	if err != nil || hashToken(c.Value) != f.session {
+	if err != nil || hashToken(c.Value) != f.Session {
 		s.entraPage(w, r, http.StatusForbidden, "This browser isn't signed in as the account that asked to link: sign in and try again.")
 		return
 	}
-	if sess, err := s.Store.Session(ctx, f.session, time.Now()); err != nil || sess.UserID != f.userID {
+	if sess, err := s.Store.Session(ctx, f.Session, time.Now()); err != nil || sess.UserID != f.UserID {
 		s.entraPage(w, r, http.StatusForbidden, "Your session on the hub ended: sign in and try again.")
 		return
 	}
-	err = s.Store.LinkEntra(ctx, EntraLink{UserID: f.userID, TenantID: claims.TenantID, ObjectID: claims.ObjectID, Username: username, CreatedAt: time.Now()})
+	err = s.Store.LinkEntra(ctx, EntraLink{UserID: f.UserID, TenantID: claims.TenantID, ObjectID: claims.ObjectID, Username: username, CreatedAt: time.Now()})
 	if errors.Is(err, ErrExists) {
 		s.entraPage(w, r, http.StatusConflict, fmt.Sprintf("The Microsoft account %s is already linked to another account on this hub.", cmpOr(username, "you signed in with")))
 		return
@@ -561,8 +562,8 @@ func (s *Server) entraFinishLink(w http.ResponseWriter, r *http.Request, f entra
 		s.entraPage(w, r, http.StatusInternalServerError, err.Error())
 		return
 	}
-	s.logf("user %s linked the Microsoft account %s (oid %s)", f.userID, username, claims.ObjectID)
-	http.Redirect(w, r, f.next, http.StatusSeeOther)
+	s.logf("user %s linked the Microsoft account %s (oid %s)", f.UserID, username, claims.ObjectID)
+	http.Redirect(w, r, f.Next, http.StatusSeeOther)
 }
 
 // entraPage tells the browser why it wasn't signed in.

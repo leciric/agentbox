@@ -387,6 +387,13 @@ func (r *runner) tunnel(ctx context.Context) error {
 		if errors.Is(err, errGone) {
 			return err
 		}
+		if errors.Is(err, hubapi.ErrTunnelRedial) {
+			// The hub replica holding the tunnel is going away: the next
+			// lands on another, while this one finishes what it carries.
+			r.logf("tunnel: %v", err)
+			backoff = time.Second
+			continue
+		}
 		r.logf("tunnel: %v", err)
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
@@ -421,11 +428,15 @@ func (r *runner) connect(ctx context.Context) error {
 		_ = conn.CloseNow()
 		return err
 	}
-	defer func() { _ = session.Close() }()
 	r.logf("tunnel up")
-	srv := &http.Server{Handler: r.handler(), ReadHeaderTimeout: 30 * time.Second}
+	// ctx ending closes it, whether it is still the tunnel or one left to
+	// finish its streams after the hub asked for a new one.
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
-	defer stop()
-	_ = srv.Serve(session)
-	return errors.New("the tunnel closed")
+	err = hubapi.ServeTunnel(session, r.handler())
+	if errors.Is(err, hubapi.ErrTunnelRedial) {
+		return err
+	}
+	stop()
+	_ = session.Close()
+	return err
 }

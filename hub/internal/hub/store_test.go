@@ -14,14 +14,23 @@ import (
 // eachStore runs fn against SQLite, and against Postgres when
 // AGENTBOX_TEST_POSTGRES names a database that the test may empty.
 func eachStore(t *testing.T, fn func(t *testing.T, s Store)) {
-	ctx := context.Background()
-	t.Run("sqlite", func(t *testing.T) {
-		s, err := OpenStore(ctx, "sqlite:"+filepath.Join(t.TempDir(), "hub.db"))
+	eachDatabase(t, func(t *testing.T, dsn string) {
+		s, err := OpenStore(context.Background(), dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = s.Close() }()
 		fn(t, s)
+	})
+}
+
+// eachDatabase runs fn with the DSN of an empty SQLite database, and of an
+// emptied Postgres one when AGENTBOX_TEST_POSTGRES names one, for a test
+// that opens it more than once.
+func eachDatabase(t *testing.T, fn func(t *testing.T, dsn string)) {
+	ctx := context.Background()
+	t.Run("sqlite", func(t *testing.T) {
+		fn(t, "sqlite:"+filepath.Join(t.TempDir(), "hub.db"))
 	})
 	t.Run("postgres", func(t *testing.T) {
 		dsn := os.Getenv("AGENTBOX_TEST_POSTGRES")
@@ -53,12 +62,7 @@ func eachStore(t *testing.T, fn func(t *testing.T, s Store)) {
 			}
 		}
 		_ = db.Close()
-		s, err := OpenStore(ctx, dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = s.Close() }()
-		fn(t, s)
+		fn(t, dsn)
 	})
 }
 

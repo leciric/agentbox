@@ -208,6 +208,8 @@ type Store interface {
 
 	// The agent pool (poolstore.go).
 	PoolStore
+	// Several replicas, and short-lived records (clusterstore.go).
+	ClusterStore
 
 	Close() error
 }

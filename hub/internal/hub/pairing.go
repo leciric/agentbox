@@ -23,27 +23,32 @@ import (
 //
 // It is OAuth's device authorization grant (RFC 8628) in all but name, and
 // for the same reason: what asks may have no browser, or a browser that
-// isn't signed in. Pending pairings live in memory, as the tunnels do: a hub
-// that restarts forgets them, and whoever asked asks again.
+// isn't signed in. Pending pairings are kept in the database for their few
+// minutes (ephemeral.go), so the approval and the polls may reach any of the
+// hub's replicas.
 
 const (
 	pairingLifetime = 10 * time.Minute
 	pairingInterval = 2 * time.Second
-	// Unauthenticated callers can't fill the hub's memory with pairings.
+	// Unauthenticated callers can't fill the hub's database with pairings.
 	maxPairingsPerAddress = 5
 	maxPairings           = 500
 )
 
 type pairing struct {
-	secretHash string
-	code       string
-	req        hubapi.HubPairRequest
-	address    string
-	created    time.Time
-	expires    time.Time
-	status     string
-	userID     string // who approved it
+	SecretHash string
+	Code       string
+	Req        hubapi.HubPairRequest
+	Address    string
+	Created    time.Time
+	Expires    time.Time
+	Status     string
+	UserID     string // who approved it
 }
+
+// pairingKept is how long a pairing is kept past its expiry, to answer that
+// it expired rather than that there is no such pairing.
+const pairingKept = pairingLifetime
 
 // codeAlphabet has no vowels, so no code spells a word, and no digits, so
 // none reads as another (RFC 8628, section 6.1).
@@ -99,15 +104,6 @@ func (s *Server) baseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// expirePairings drops the pairings that ran out. s.mu is held.
-func (s *Server) expirePairings(now time.Time) {
-	for code, p := range s.pairings {
-		if !now.Before(p.expires) {
-			delete(s.pairings, code)
-		}
-	}
-}
-
 func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) error {
 	var req hubapi.HubPairRequest
 	if err := readJSON(r, &req); err != nil {
@@ -132,35 +128,32 @@ func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := time.Now()
 	secret := newToken(hubapi.PairingSecretPrefix)
-	p := &pairing{secretHash: hashToken(secret), req: req, address: clientIP(r), created: now, expires: now.Add(pairingLifetime), status: hubapi.PairPending}
-	s.mu.Lock()
-	if s.pairings == nil {
-		s.pairings = map[string]*pairing{}
+	p := pairing{SecretHash: hashToken(secret), Req: req, Address: clientIP(r), Created: now, Expires: now.Add(pairingLifetime), Status: hubapi.PairPending}
+	ctx := r.Context()
+	n, err := s.Store.CountEphemeral(ctx, ephPairing, p.Address, now)
+	if err != nil {
+		return err
 	}
-	s.expirePairings(now)
-	n := 0
-	for _, other := range s.pairings {
-		if other.address == p.address {
-			n++
-		}
+	total, err := s.Store.CountEphemeral(ctx, ephPairing, "", now)
+	if err != nil {
+		return err
 	}
-	if n >= maxPairingsPerAddress || len(s.pairings) >= maxPairings {
-		s.mu.Unlock()
+	if n >= maxPairingsPerAddress || total >= maxPairings {
 		return httpError{http.StatusTooManyRequests, "too many pairings are waiting for approval: approve or let them expire, then try again"}
 	}
-	for {
-		p.code = newCode()
-		if s.pairings[p.code] == nil {
-			break
-		}
+	kept := p.Expires.Add(pairingKept)
+	p.Code, err = s.putNewCode(ctx, ephPairing, p.Address, func(code string) any { p.Code = code; return p }, kept, newCode)
+	if err != nil {
+		return err
 	}
-	s.pairings[p.code] = p
-	s.mu.Unlock()
-	approve := s.baseURL(r) + hubapi.PathApprovePage + "?code=" + url.QueryEscape(p.code)
+	if err := s.putEphemeral(ctx, ephPairingSecret, p.SecretHash, p.Code, p.Code, kept); err != nil {
+		return err
+	}
+	approve := s.baseURL(r) + hubapi.PathApprovePage + "?code=" + url.QueryEscape(p.Code)
 	qr, _ := QR(approve)
-	s.logf("%s %q asks to pair from %s: code %s", req.Kind, req.Label, p.address, p.code)
+	s.logf("%s %q asks to pair from %s: code %s", req.Kind, req.Label, p.Address, p.Code)
 	return writeJSON(w, http.StatusOK, hubapi.HubPairing{
-		Secret: secret, Code: p.code, ApproveURL: approve, ExpiresAt: p.expires,
+		Secret: secret, Code: p.Code, ApproveURL: approve, ExpiresAt: p.Expires,
 		Interval: int(pairingInterval / time.Second), QR: qr,
 	})
 }
@@ -184,18 +177,49 @@ func environmentName(name, hostname string) string {
 	return name
 }
 
-// pairingBySecret finds the pairing a secret belongs to. s.mu is held.
-func (s *Server) pairingBySecret(secret string) *pairing {
+// pairingBySecret finds the pairing a secret belongs to, and takes it (it
+// is answered once) when take says so of it.
+func (s *Server) pairingBySecret(ctx context.Context, secret string, take func(pairing) bool) (pairing, error) {
+	notFound := httpError{http.StatusNotFound, "no such pairing: it expired, or was already used"}
 	if !strings.HasPrefix(secret, hubapi.PairingSecretPrefix) {
-		return nil
+		return pairing{}, notFound
 	}
 	hash := hashToken(secret)
-	for _, p := range s.pairings {
-		if p.secretHash == hash {
-			return p
-		}
+	byCode, err := getEphemeral[string](ctx, s.Store, ephPairingSecret, hash, false)
+	if errors.Is(err, ErrNotFound) {
+		return pairing{}, notFound
+	} else if err != nil {
+		return pairing{}, err
 	}
-	return nil
+	code := byCode.v
+	p, err := getEphemeral[pairing](ctx, s.Store, ephPairing, code, false)
+	if errors.Is(err, ErrNotFound) || (err == nil && p.v.SecretHash != hash) {
+		return pairing{}, notFound
+	} else if err != nil {
+		return pairing{}, err
+	}
+	if !take(p.v) {
+		return p.v, nil
+	}
+	// Only one poll gets an approved pairing's token, whichever replica it
+	// reaches.
+	p, err = getEphemeral[pairing](ctx, s.Store, ephPairing, code, true)
+	if errors.Is(err, ErrNotFound) {
+		return pairing{}, notFound
+	} else if err != nil {
+		return pairing{}, err
+	}
+	_, _ = s.Store.TakeEphemeral(ctx, ephPairingSecret, hash, time.Now())
+	return p.v, nil
+}
+
+// pairingStatus is p's status at now: a pending pairing past its expiry has
+// expired.
+func pairingStatus(p pairing, now time.Time) string {
+	if p.Status == hubapi.PairPending && !now.Before(p.Expires) {
+		return hubapi.PairExpired
+	}
+	return p.Status
 }
 
 // pairToken answers whoever asked for a pairing: pending until a device
@@ -206,68 +230,60 @@ func (s *Server) pairToken(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	now := time.Now()
-	s.mu.Lock()
-	p := s.pairingBySecret(req.Secret)
-	if p == nil {
-		s.mu.Unlock()
-		return httpError{http.StatusNotFound, "no such pairing: it expired, or was already used"}
+	// Answered once, with its token or why not.
+	p, err := s.pairingBySecret(r.Context(), req.Secret, func(p pairing) bool { return pairingStatus(p, now) != hubapi.PairPending })
+	if err != nil {
+		return err
 	}
-	status := p.status
-	if status == hubapi.PairPending && !now.Before(p.expires) {
-		status = hubapi.PairExpired
-	}
-	if status != hubapi.PairPending {
-		delete(s.pairings, p.code) // answered once, with its token or why not
-	}
-	s.mu.Unlock()
+	status := pairingStatus(p, now)
 	if status != hubapi.PairApproved {
 		return writeJSON(w, http.StatusOK, hubapi.HubPairResult{Status: status})
 	}
-	u, err := s.Store.UserByID(r.Context(), p.userID)
+	u, err := s.Store.UserByID(r.Context(), p.UserID)
 	if err != nil {
 		return err
 	}
 	out := hubapi.HubPairResult{Status: hubapi.PairApproved}
-	switch p.req.Kind {
+	switch p.Req.Kind {
 	case hubapi.PairDevice:
-		sess, token, err := s.newSession(r.Context(), u, p.req.Label)
+		sess, token, err := s.newSession(r.Context(), u, p.Req.Label)
 		if err != nil {
 			return err
 		}
 		out.Session = &hubapi.HubSession{Token: token, User: toAPIUser(u), ExpiresAt: sess.ExpiresAt}
-		s.logf("device %q (code %s) signed in", p.req.Label, p.code)
+		s.logf("device %q (code %s) signed in", p.Req.Label, p.Code)
 	case hubapi.PairEnvironment:
-		e, token, err := s.addEnvironment(r.Context(), u, p.req.Name, true)
+		e, token, err := s.addEnvironment(r.Context(), u, p.Req.Name, true)
 		if err != nil {
 			return err
 		}
-		e.Hostname, e.Version = p.req.Hostname, p.req.Version
-		out.Environment = &hubapi.HubEnvironmentToken{Environment: s.toAPIEnvironment(e), Token: token}
-		s.logf("environment %s (code %s) added", e.Name, p.code)
+		e.Hostname, e.Version = p.Req.Hostname, p.Req.Version
+		out.Environment = &hubapi.HubEnvironmentToken{Environment: s.toAPIEnvironment(r.Context(), e), Token: token}
+		s.logf("environment %s (code %s) added", e.Name, p.Code)
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
 // pendingPairing is the pairing a code in the path names, while it can still
 // be approved.
-func (s *Server) pendingPairing(r *http.Request) (*pairing, error) {
+func (s *Server) pendingPairing(r *http.Request) (ephemeral[pairing], error) {
 	code := normalizeCode(r.PathValue("code"))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := s.pairings[code]
-	if p == nil || !time.Now().Before(p.expires) {
-		return nil, httpError{http.StatusNotFound, "no pairing has that code: it expired, or was mistyped"}
+	p, err := getEphemeral[pairing](r.Context(), s.Store, ephPairing, code, false)
+	if errors.Is(err, ErrNotFound) || (err == nil && !time.Now().Before(p.v.Expires)) {
+		return p, httpError{http.StatusNotFound, "no pairing has that code: it expired, or was mistyped"}
+	} else if err != nil {
+		return p, err
 	}
-	if p.status != hubapi.PairPending {
-		return nil, httpError{http.StatusConflict, "that pairing was already " + p.status}
+	if p.v.Status != hubapi.PairPending {
+		return p, httpError{http.StatusConflict, "that pairing was already " + p.v.Status}
 	}
 	return p, nil
 }
 
-func pairingInfo(p *pairing) hubapi.HubPairingInfo {
+func pairingInfo(p pairing) hubapi.HubPairingInfo {
 	return hubapi.HubPairingInfo{
-		Code: p.code, Kind: p.req.Kind, Label: p.req.Label, Name: p.req.Name, Hostname: p.req.Hostname,
-		Version: p.req.Version, Address: p.address, CreatedAt: p.created, ExpiresAt: p.expires,
+		Code: p.Code, Kind: p.Req.Kind, Label: p.Req.Label, Name: p.Req.Name, Hostname: p.Req.Hostname,
+		Version: p.Req.Version, Address: p.Address, CreatedAt: p.Created, ExpiresAt: p.Expires,
 	}
 }
 
@@ -279,10 +295,7 @@ func (s *Server) getPairing(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	info := pairingInfo(p)
-	s.mu.Unlock()
-	return writeJSON(w, http.StatusOK, info)
+	return writeJSON(w, http.StatusOK, pairingInfo(p.v))
 }
 
 func (s *Server) decidePairing(approve bool) func(http.ResponseWriter, *http.Request) error {
@@ -295,17 +308,19 @@ func (s *Server) decidePairing(approve bool) func(http.ResponseWriter, *http.Req
 		if err != nil {
 			return err
 		}
-		s.mu.Lock()
-		if p.status != hubapi.PairPending {
-			s.mu.Unlock()
-			return httpError{http.StatusConflict, "that pairing was already " + p.status}
-		}
-		p.status, p.userID = hubapi.PairDenied, u.ID
+		decided := p.v
+		decided.Status, decided.UserID = hubapi.PairDenied, u.ID
 		if approve {
-			p.status = hubapi.PairApproved
+			decided.Status = hubapi.PairApproved
 		}
-		info := pairingInfo(p)
-		s.mu.Unlock()
+		// Only while it is still as read: two devices deciding at once, on
+		// two replicas, can't both.
+		if err := swapEphemeral(r.Context(), s.Store, ephPairing, decided.Code, p, decided); errors.Is(err, ErrNotFound) {
+			return httpError{http.StatusConflict, "that pairing was already decided"}
+		} else if err != nil {
+			return err
+		}
+		info := pairingInfo(decided)
 		verb := "denied"
 		if approve {
 			verb = "approved"

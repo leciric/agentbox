@@ -2,6 +2,7 @@ package hub
 
 import (
 	_ "embed"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -136,19 +137,15 @@ func (s *Server) authorizePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := normalizeCode(r.PostForm.Get("pairing_code"))
-	s.mu.Lock()
-	c, ok := s.mcpCodes[code]
-	if ok && !time.Now().Before(c.expires) {
-		delete(s.mcpCodes, code)
-		ok = false
+	// A code works once: allowing takes it.
+	found, err := getEphemeral[mcpCode](r.Context(), s.Store, ephMCPCode, code, step == "allow")
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		s.logf("reading an MCP pairing code: %v", err)
 	}
-	if ok && step == "allow" {
-		delete(s.mcpCodes, code) // a code works once
-	}
-	s.mu.Unlock()
+	c, ok := found.v, err == nil && time.Now().Before(found.v.Expires)
 	var pairing MCPPairing
 	if ok {
-		if pairing, err = s.Store.MCPPairing(r.Context(), c.pairingID); err != nil {
+		if pairing, err = s.Store.MCPPairing(r.Context(), c.PairingID); err != nil {
 			ok = false
 		}
 	}
@@ -169,5 +166,11 @@ func (s *Server) authorizePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logf("the app %q signed in to the pairing %q from %s", client.Name, pairing.Label, ip)
-	finish("code", s.newOAuthCode(oauthCode{pairingID: pairing.ID, clientID: client.ID, redirectURI: d.Params["redirect_uri"], challenge: d.Params["code_challenge"]}))
+	oauth, err := s.newOAuthCode(r.Context(), oauthCode{PairingID: pairing.ID, ClientID: client.ID, RedirectURI: d.Params["redirect_uri"], Challenge: d.Params["code_challenge"]})
+	if err != nil {
+		s.logf("making an authorization code for %q: %v", client.Name, err)
+		finish("error", "server_error", "error_description", "the hub couldn't make an authorization code: try again")
+		return
+	}
+	finish("code", oauth)
 }

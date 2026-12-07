@@ -1,8 +1,16 @@
 # AgentBox pool: the hub, its database, and the runner pods KEDA starts.
 #
-# The hub runs as ONE replica (its runner tunnels live in its process) and is
-# replaced rather than rolled (strategy Recreate). Runner pods are one-shot:
-# each claims one placement, serves one agent, pushes its work and exits.
+# On Postgres (the default) the hub runs as several replicas and is rolled
+# one pod at a time: an upgrade drops no connection and loses no agent. On
+# SQLite it is one pod, replaced (strategy Recreate). Runner pods are
+# one-shot: each claims one placement, serves one agent, pushes its work and
+# exits.
+#
+# MIGRATIONS: during a rolling upgrade the previous hub version runs beside
+# the new one, on the same database, after the new one migrated it. So the
+# hub's migrations are additive only (new tables, new columns with a default,
+# new indexes), never a rename, a drop or a changed type: hub/internal/hub's
+# sqlstore.go says so beside them.
 
 nameOverride: ""
 fullnameOverride: ""
@@ -23,10 +31,60 @@ hub:
   # serves plain HTTP: terminate TLS in the Ingress.
   url: ""
 
-  # Replaced, never rolled: a second hub running beside the first would hold
-  # none of its runners' tunnels. Set RollingUpdate yourself if you know better.
+  # How many hubs, on Postgres (database.mode postgres or external). Each
+  # runner's and environment's tunnel is in one of them; the database records
+  # which, and the others pass requests for it there, on an internal port
+  # (8081) that only the replicas reach, with a secret they share. SQLite
+  # takes one writer: with it, the hub is 1 replica replaced with Recreate,
+  # and an upgrade drops every connection for the moment it takes.
+  replicas: 2
+
+  # Rolled one pod at a time, a new one ready before an old one goes. The
+  # one going stops being ready, waits drain.delay for the Service to drop
+  # it, asks every runner and environment holding a tunnel to it to dial
+  # again (they land on another replica), finishes what is in flight, and
+  # exits. Ignored on SQLite (Recreate).
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  # Told to stop, the hub serves on unready for `delay`, then hands its
+  # tunnels over and finishes the requests in flight, for up to `timeout` in
+  # all; a stream still open then (a terminal, an agent's chat with its
+  # runner) is cut, and its client connects again. terminationGracePeriodSeconds
+  # is a margin above the timeout.
+  drain:
+    delay: 5s
+    timeout: 90s
+  terminationGracePeriodSeconds: 120
+
+  # Never fewer than this many hubs ready while nodes are drained (on
+  # Postgres, with more than one replica). Note: with every replica on one
+  # node of a one-node pool, that node's drain waits until another node can
+  # take one.
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+    maxUnavailable: ""
+
+  # Prefer the replicas on different nodes and zones (a soft podAntiAffinity
+  # and topologySpreadConstraints with ScheduleAnyway), when hub.affinity and
+  # hub.topologySpreadConstraints aren't set.
+  spread: true
+  topologySpreadConstraints: []
+
+  # The secret the replicas trust one another with on the internal port. The
+  # chart makes one and keeps it across upgrades; or name a Secret you made.
+  internalSecret:
+    existingSecret: ""
+    key: secret
+
+  # Lets the internal port (8081) be reached only by the other replicas; the
+  # hub's own port stays open to all, as without it.
+  networkPolicy:
+    enabled: true
 
   service:
     type: ClusterIP

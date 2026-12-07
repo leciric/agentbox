@@ -22,14 +22,20 @@ metadata:
   labels:
     {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
 spec:
-  # One hub: a runner's tunnel lives in the process that accepted it.
-  replicas: 1
   {{- if $sqlite }}
-  # The volume is ReadWriteOnce, and SQLite takes one writer: the old pod must
-  # be gone before the new one starts.
+  # One hub on SQLite: the volume is ReadWriteOnce, and SQLite takes one
+  # writer, so the old pod must be gone before the new one starts. Upgrades
+  # without downtime need Postgres (database.mode postgres or external).
+  replicas: 1
   strategy:
     type: Recreate
   {{- else }}
+  # Several replicas on Postgres (the hub's cluster.go): each runner's and
+  # environment's tunnel is in one of them, the database says which, and the
+  # others pass requests for it there on the internal port. A rolling update
+  # adds a new pod before it takes an old one away (maxSurge 1,
+  # maxUnavailable 0), and the old one hands its tunnels over as it drains.
+  replicas: {{ .Values.hub.replicas }}
   strategy:
     {{- toYaml .Values.hub.strategy | nindent 4 }}
   {{- end }}
@@ -59,6 +65,9 @@ spec:
       {{- with .Values.hub.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}
+      # Long enough for the drain (hub.drain.timeout) and a margin: the hub
+      # hands its tunnels over and finishes what is in flight, then exits.
+      terminationGracePeriodSeconds: {{ .Values.hub.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -141,12 +150,41 @@ spec:
                   key: {{ .clientSecret.key | default "client-secret" | quote }}
             {{- end }}
             {{- end }}
+            # Told to stop: unready at once, serving as before for drain.delay
+            # while the Service drops it (the image has no shell for a
+            # preStop sleep), then hands its tunnels over, for up to
+            # drain.timeout in all.
+            - name: AGENTBOX_HUB_DRAIN_DELAY
+              value: {{ .Values.hub.drain.delay | quote }}
+            - name: AGENTBOX_HUB_DRAIN_TIMEOUT
+              value: {{ .Values.hub.drain.timeout | quote }}
+            {{- if not $sqlite }}
+            # One replica of several (cluster.go): the others reach it on the
+            # internal port at its pod's IP, with the secret they share.
+            - name: AGENTBOX_HUB_INTERNAL_LISTEN
+              value: "0.0.0.0:8081"
+            - name: AGENTBOX_HUB_REPLICA_ID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: AGENTBOX_HUB_REPLICA_HOST
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: AGENTBOX_HUB_INTERNAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "agentbox-pool.internalSecretName" . }}
+                  key: {{ include "agentbox-pool.internalSecretKey" . }}
+            {{- end }}
             {{- with .Values.hub.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           ports:
             - name: http
               containerPort: 8080
+            {{- if not $sqlite }}
+            - name: internal
+              containerPort: 8081
+            {{- end }}
             {{- if .Values.hub.metrics.enabled }}
             - name: metrics
               containerPort: {{ .Values.hub.metrics.port }}
@@ -155,9 +193,12 @@ spec:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 2
             failureThreshold: 150
+          # Ready while the database answers and the hub isn't going away:
+          # what the Service sends requests by. Alive is /healthz.
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
-            periodSeconds: 5
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 2
           livenessProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 20
@@ -192,7 +233,36 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.hub.affinity }}
+      {{- if .Values.hub.affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- toYaml .Values.hub.affinity | nindent 8 }}
+      {{- else if and (not $sqlite) .Values.hub.spread }}
+      # Apart where they can be: one node going takes one replica, not all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 20 }}
+      {{- end }}
+      {{- if .Values.hub.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml .Values.hub.topologySpreadConstraints | nindent 8 }}
+      {{- else if and (not $sqlite) .Values.hub.spread }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
       {{- end }}

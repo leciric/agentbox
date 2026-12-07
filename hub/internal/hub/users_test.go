@@ -124,7 +124,7 @@ func TestAddingAndRemovingUsers(t *testing.T) {
 	if _, err := h.store.Session(ctx, sess.TokenHash, sess.CreatedAt); err == nil {
 		t.Error("her session is still stored")
 	}
-	for deadline := time.Now().Add(5 * time.Second); h.server.online(env.ID) || conn.Status().Connected; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); h.server.heldEnvironment(env.ID) != nil || conn.Status().Connected; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("her environment is still connected")
 		}

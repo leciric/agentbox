@@ -8,7 +8,8 @@ autoscaler.
 
 | What | Where |
 |------|-------|
-| The hub, 1 replica (`Recreate`), `/healthz` probes, non-root, read-only root filesystem | `templates/hub.yaml` |
+| The hub, 2 replicas rolled one at a time on Postgres (1, `Recreate`, on SQLite), `/readyz` and `/healthz` probes, non-root, read-only root filesystem | `templates/hub.yaml` |
+| The replicas' shared secret, a PodDisruptionBudget, and a NetworkPolicy keeping their internal port to themselves | `templates/hub-cluster.yaml` |
 | Postgres StatefulSet with a PVC, and its Secret holding the DSN (`database.mode: postgres`, the default) | `templates/postgres.yaml`, `database-secret.yaml` |
 | An external Postgres by DSN or Secret (`external`), or SQLite on a PVC (`sqlite`) | `templates/database-secret.yaml`, `sqlite-pvc.yaml` |
 | ScaledJob (metrics-api on the hub's pending count, `accurate`, at most 40), the runner pod, a ServiceAccount, a NetworkPolicy | `templates/runner.yaml` |
@@ -51,6 +52,42 @@ helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool --version <version>
 Each user's pool token, for `agentbox pool connect`, comes from the same place:
 `… -- /agentbox-hub pool token <label>`. The hub's page (`/hub/`, signed in as its
 owner) does both too.
+
+## Upgrades without downtime
+
+On Postgres (`database.mode` `postgres` or `external`) the hub runs as
+`hub.replicas` (2) pods, and `helm upgrade` rolls them one at a time: a new
+pod is ready before an old one goes (`maxSurge: 1`, `maxUnavailable: 0`), so
+daemons, the web UI and runners are never left without a hub, and no agent is
+lost.
+
+- A runner's (and an environment's) tunnel is a WebSocket, held by one pod.
+  Every pod records in the database which tunnels it holds, and passes a
+  request for a tunnel another pod holds to that pod, on the internal port
+  8081, with a secret only the pods share (`<release>-agentbox-pool-hub-internal`,
+  made once and kept).
+- A pod told to stop answers 503 on `/readyz` at once, keeps serving for
+  `hub.drain.delay` while the Service drops it, then asks each runner and
+  environment to open a new tunnel (it lands on another pod) and closes the
+  old one once nothing is left on it, within `hub.drain.timeout`. A stream
+  still open then (a terminal, an agent's chat with its runner) is cut, and its
+  client connects again, as after any network drop.
+- Pairings, sign-ins with Microsoft and MCP codes are in the database, so they
+  finish on whichever pod the next request reaches.
+- The hub's database migrations are additive only: the old version runs on
+  the migrated database until its pods are gone.
+
+The first upgrade from a chart with one hub (`Recreate`) is a rolling update
+like any other, except that the old pod's hub predates all this: while it
+runs beside the new ones, a request reaching a new pod for a runner the old
+pod holds answers 503 (a daemon retries), and when it goes its runners dial
+again, a few seconds later, to the new pods. Runner pods started before the
+upgrade can't be asked to move, so each one's tunnel closes once it is idle
+or at the drain's end, and it dials again. From the next upgrade on, none of
+this happens.
+
+SQLite is one process's: with it the hub is 1 replica replaced with
+`Recreate`, and an upgrade drops every connection for the time it takes.
 
 ## Sign in with Microsoft
 
