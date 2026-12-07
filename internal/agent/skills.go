@@ -13,7 +13,9 @@ import (
 
 // Skills are delivered like secrets: written whole into the agent's HOME
 // whenever what it gets changes, and when it starts. Claude Code, Codex,
-// OpenCode and Cursor all watch or rescan their skill folders, so a running
+// OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI (which read
+// ~/.agents/skills too) all
+// watch or rescan their skill folders, so a running
 // agent picks a change up without a restart, let alone a rebuild.
 
 // SkillsFor is every skill on in a project, with its files: its override there,
@@ -56,9 +58,12 @@ func (m *Manager) WriteSkills(ctx context.Context, a state.Agent) error {
 	if err != nil {
 		return err
 	}
+	if a.IsHome() {
+		list = skills.WithBuiltin(list)
+	}
 	list = m.withOrgSkills(ctx, a, list)
 	if a.IsLead() {
-		return skills.InstallLocal(m.Paths.LeadHome(a.Project), list)
+		return skills.InstallLocal(m.leadHome(a), list)
 	}
 	archive, err := skills.Tar(list)
 	if err != nil {
@@ -66,7 +71,7 @@ func (m *Manager) WriteSkills(ctx context.Context, a state.Agent) error {
 	}
 	home := "/home/" + m.User.Name
 	owner := strconv.Itoa(m.User.UID) + ":" + strconv.Itoa(m.User.GID)
-	_, err = m.Incus.ExecInput(ctx, bytes.NewReader(archive), a.Instance, "sh", "-c", skills.InstallScript, "sh", home, owner)
+	_, err = m.Runtime.ExecInput(ctx, bytes.NewReader(archive), a.Instance, "sh", "-c", skills.InstallScript, "sh", home, owner)
 	return err
 }
 
@@ -92,7 +97,7 @@ func (m *Manager) RewriteSkills(ctx context.Context, project string) error {
 			if a.Status != state.AgentReady {
 				continue
 			}
-			if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+			if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 				continue
 			}
 		}

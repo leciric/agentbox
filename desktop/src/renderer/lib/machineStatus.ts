@@ -9,6 +9,7 @@ export type MachineKind =
   | 'running' // up, connected, with room
   | 'memory' // up, connected, its memory nearly full
   | 'connecting' // up, the daemon not answering yet
+  | 'slow' // up, the daemon there but slow to answer (a VM short of memory)
   | 'starting' // the app is starting the daemon, and the VM or WSL distro with it
   | 'offline' // up, the connection to the daemon lost
   | 'paused'
@@ -45,6 +46,8 @@ export function machineStatus(vm: VMPower | null, connection: ConnectionState, h
     if (vm.state === 'paused') return of('paused', 'warn');
     if (vm.state !== 'running') return of('busy', 'busy');
   }
+  // A daemon that's there but slow isn't one being started, nor one lost.
+  if (connection.slow) return of('slow', 'warn');
   if (connection.state === 'disconnected') return of('offline', 'bad');
   if (connection.state === 'connecting') return of('connecting', 'busy');
   if (memory && memory.capPercent > memoryFull) return of('memory', 'warn');

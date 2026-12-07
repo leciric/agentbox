@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "database": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["postgres", "external", "sqlite"] }
+      }
+    },
+    "hub": {
+      "type": "object",
+      "properties": {
+        "auth": {
+          "type": "object",
+          "properties": {
+            "entra": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "tenantId": {
+                  "type": "string",
+                  "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                },
+                "clientId": { "type": "string" },
+                "clientSecret": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "existingSecret": { "type": "string" },
+                    "key": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
+              "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+              "then": {
+                "properties": {
+                  "tenantId": { "minLength": 1 },
+                  "clientId": { "minLength": 1 },
+                  "clientSecret": {
+                    "properties": { "existingSecret": { "minLength": 1 } },
+                    "required": ["existingSecret"]
+                  }
+                },
+                "required": ["tenantId", "clientId", "clientSecret"]
+              }
+            }
+          }
+        },
+        "cost": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "hubPerHour": { "type": "number", "minimum": 0 },
+            "hubDiskPerMonth": { "type": "number", "minimum": 0 },
+            "databasePerMonth": { "type": "number", "minimum": 0 },
+            "nodeSize": { "type": "string" },
+            "spotPerHour": { "type": ["number", "string"], "minimum": 0 },
+            "payAsYouGoPerHour": { "type": "number", "minimum": 0 },
+            "minNodes": { "type": "integer", "minimum": 0 },
+            "maxNodes": { "type": "integer", "minimum": 1 },
+            "node": { "type": "object", "additionalProperties": { "type": ["string", "number"] } },
+            "budgetPerMonth": { "type": "number", "minimum": 0 }
+          }
+        },
+        "httpRoute": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "hostnames": { "type": "array", "items": { "type": "string" } },
+            "parentRefs": { "type": "array", "items": { "type": "object" } },
+            "envoyTrafficPolicy": {
+              "type": "object",
+              "properties": { "enabled": { "type": "boolean" } }
+            }
+          }
+        }
+      }
+    },
+    "keda": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pollingInterval": { "type": "integer", "minimum": 1 },
+        "maxReplicaCount": { "type": "integer", "minimum": 1 },
+        "scalingStrategy": { "enum": ["custom", "accurate", "eager"] },
+        "pendingPodConditions": { "type": "array", "items": { "type": "string" } },
+        "customScalingQueueLengthDeduction": { "type": "integer" },
+        "customScalingRunningJobPercentage": { "type": ["string", "number"] }
+      }
+    },
+    "runner": {
+      "type": "object",
+      "properties": {
+        "activeDeadlineSeconds": { "type": "integer", "minimum": 1 },
+        "readinessPeriodSeconds": { "type": "integer", "minimum": 1 },
+        "terminationGracePeriodSeconds": { "type": "integer", "minimum": 0 },
+        "docker": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "sizeLimit": { "type": "string" }
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" } }
+        }
+      }
+    }
+  }
+}

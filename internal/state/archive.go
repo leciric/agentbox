@@ -29,6 +29,19 @@ type ArchivedAgent struct {
 	CreatedAt     time.Time
 	ArchivedAt    time.Time
 	PR            ArchivedPR
+	Changes       ArchivedChanges // what its kept branch changed, when last measured
+	// CreatedBySession is the chat session that made it, while that session
+	// is kept; "" for none.
+	CreatedBySession string
+}
+
+// ArchivedChanges is what a past agent's kept branch changed, measured when
+// the branch was at Commit ("" when it never was). The Work page lists them:
+// kept here, a daemon that just started answers its first page without a
+// git diff for each row.
+type ArchivedChanges struct {
+	Commit                       string
+	Files, Insertions, Deletions int
 }
 
 // ArchivedPR is an archived agent's pull request as last read; Number 0 for
@@ -67,6 +80,11 @@ const (
 
 const archivedColumns = `project, name, id, title, task, ai, interface, branch, base_ref, base_commit, github_account, created_at, archived_at, pr_number, pr_title, pr_url, pr_state`
 
+// archivedSelect is what a read of the archive takes: archivedColumns, which
+// archiving writes, the changes measured later (SetArchivedChanges) and the
+// session that made the agent.
+const archivedSelect = archivedColumns + `, changes_commit, changes_files, changes_insertions, changes_deletions, created_by_session`
+
 // maxTask is how much of an agent's first message the archive keeps.
 const maxTask = 4000
 
@@ -91,6 +109,14 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 			return err
 		}
 	}
+	if task == "" {
+		// Made, or half made, and retired before its task ever reached its
+		// chat: what it was asked to do is still worth keeping.
+		task, err = agentTaskText(ctx, tx, a.Project, a.Name)
+		if err != nil {
+			return err
+		}
+	}
 	if r := []rune(task); len(r) > maxTask {
 		task = string(r[:maxTask]) + "…"
 	}
@@ -100,6 +126,15 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		a.CreatedAt.Unix(), at.Unix(), pr.Number, pr.Title, pr.URL, pr.State); err != nil {
 		return err
 	}
+	// Kept apart from archivedColumns, the insert's: reads take it with
+	// archivedSelect, for the session's own output (daemon/sessionoutput.go)
+	// and the Home Dashboard's graph.
+	if a.CreatedBySession != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE archived_agents SET created_by_session = ? WHERE project = ? AND name = ?`,
+			a.CreatedBySession, a.Project, a.Name); err != nil {
+			return err
+		}
+	}
 	for _, q := range []string{
 		`DELETE FROM agents WHERE project = ? AND name = ?`,
 		`DELETE FROM secrets WHERE project = ? AND agent = ?`,
@@ -108,6 +143,8 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		`DELETE FROM agent_events WHERE project = ? AND agent = ?`,
 		`DELETE FROM checkpoints WHERE project = ? AND agent = ?`,
 		`DELETE FROM running_turns WHERE project = ? AND agent = ?`,
+		`DELETE FROM agent_goals WHERE project = ? AND agent = ?`,
+		`DELETE FROM agent_tasks WHERE project = ? AND agent = ?`,
 		// The session lived in its machine, which is gone: nothing resumes it.
 		`UPDATE chats SET session_id = '', handoff = '' WHERE project = ? AND agent = ?`,
 	} {
@@ -123,10 +160,22 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 	return tx.Commit()
 }
 
+// FirstMessage is the text of the first message somebody sent in an agent's
+// chat, its task, as ArchiveAgent keeps it: "" for none.
+func (s *Store) FirstMessage(ctx context.Context, project, agent string) (string, error) {
+	task, err := firstMessage(ctx, s.db, project, agent)
+	if r := []rune(task); len(r) > maxTask {
+		task = string(r[:maxTask]) + "…"
+	}
+	return task, err
+}
+
 // firstMessage is the text of the first message somebody sent in a chat.
-func firstMessage(ctx context.Context, tx *trace.Tx, project, agent string) (string, error) {
+func firstMessage(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project, agent string) (string, error) {
 	var text sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT json_extract(data, '$.text') FROM chat_items
+	err := q.QueryRowContext(ctx, `SELECT json_extract(data, '$.text') FROM chat_items
 		WHERE project = ? AND agent = ? AND json_extract(data, '$.kind') = 'user' AND coalesce(json_extract(data, '$.woken'), 0) = 0
 		ORDER BY position LIMIT 1`, project, agent).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -180,8 +229,9 @@ func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]Archived
 	case PRNone:
 		where = append(where, "pr_number = 0")
 	case PROpen, PRClosed, PRMerged:
-		where = append(where, "pr_number > 0 AND pr_state = ?")
-		args = append(args, q.PRState)
+		// Written out, not bound: one of three constants, and what lets the
+		// open ones be read from their own index (archived_agents_open_prs).
+		where = append(where, "pr_number > 0 AND pr_state = '"+q.PRState+"'")
 	default:
 		return nil, fmt.Errorf("a pull request's state is %s, %s, %s or %s, not %q", PROpen, PRMerged, PRClosed, PRNone, q.PRState)
 	}
@@ -193,7 +243,7 @@ func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]Archived
 		where = append(where, "archived_at < ?")
 		args = append(args, q.Until.Unix())
 	}
-	query := `SELECT ` + archivedColumns + ` FROM archived_agents WHERE ` + strings.Join(where, " AND ") + ` ORDER BY archived_at DESC, project, name`
+	query := `SELECT ` + archivedSelect + ` FROM archived_agents WHERE ` + strings.Join(where, " AND ") + ` ORDER BY archived_at DESC, project, name`
 	if q.Limit > 0 {
 		query += ` LIMIT ?`
 		args = append(args, q.Limit)
@@ -203,7 +253,7 @@ func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]Archived
 
 // ArchivedAgentByName is one archived agent.
 func (s *Store) ArchivedAgentByName(ctx context.Context, project, name string) (ArchivedAgent, error) {
-	found, err := s.queryArchived(ctx, `SELECT `+archivedColumns+` FROM archived_agents WHERE project = ? AND name = ?`, project, name)
+	found, err := s.queryArchived(ctx, `SELECT `+archivedSelect+` FROM archived_agents WHERE project = ? AND name = ?`, project, name)
 	if err != nil {
 		return ArchivedAgent{}, err
 	}
@@ -293,13 +343,22 @@ func (s *Store) queryArchived(ctx context.Context, query string, args ...any) ([
 		var a ArchivedAgent
 		var created, archived int64
 		if err := rows.Scan(&a.Project, &a.Name, &a.ID, &a.Title, &a.Task, &a.AI, &a.Interface, &a.Branch, &a.BaseRef, &a.BaseCommit,
-			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State); err != nil {
+			&a.GitHubAccount, &created, &archived, &a.PR.Number, &a.PR.Title, &a.PR.URL, &a.PR.State,
+			&a.Changes.Commit, &a.Changes.Files, &a.Changes.Insertions, &a.Changes.Deletions, &a.CreatedBySession); err != nil {
 			return nil, err
 		}
 		a.CreatedAt, a.ArchivedAt = time.Unix(created, 0), time.Unix(archived, 0)
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// SetArchivedChanges keeps what a past agent's kept branch changed, as
+// measured at c.Commit.
+func (s *Store) SetArchivedChanges(ctx context.Context, project, name string, c ArchivedChanges) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE archived_agents SET changes_commit = ?, changes_files = ?, changes_insertions = ?, changes_deletions = ?
+		WHERE project = ? AND name = ?`, c.Commit, c.Files, c.Insertions, c.Deletions, project, name)
+	return err
 }
 
 // LastMessage is the text of the last item of a kind (assistant, user) in a
@@ -313,4 +372,9 @@ func (s *Store) LastMessage(ctx context.Context, project, agent, kind string) (s
 		return "", nil
 	}
 	return strings.TrimSpace(text.String), err
+}
+
+// ArchivedOfSession is the archived agents a chat session made, oldest first.
+func (s *Store) ArchivedOfSession(ctx context.Context, project, session string) ([]ArchivedAgent, error) {
+	return s.queryArchived(ctx, `SELECT `+archivedSelect+` FROM archived_agents WHERE project = ? AND created_by_session = ? ORDER BY created_at, name`, project, session)
 }
