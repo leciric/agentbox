@@ -579,9 +579,9 @@ function ReviewCarousel({
     if (!action || (e.repeat && !repeatable(action))) return;
     // The gallery's keys are the media's: in the diff the arrows scroll,
     // Space presses the button that has focus, and a player with focus plays
-    // and seeks itself. ↑ ↓ scroll the diff and the description too.
+    // and seeks itself. ↑ ↓ always walk the case, the diff being one stop
+    // on it; the diff scrolls with the wheel, Page Up and Down, and J K.
     if (proofKey(action) && (stop !== 'proof' || (action === 'play' && pressable(e.target as HTMLElement)) || seeking(action, e.target as HTMLElement))) return;
-    if ((action === 'previousStop' || action === 'nextStop') && (stop === 'diff' || stop === 'pr')) return;
     // With the keys listed, only ? (or Esc) does anything: it closes them.
     if (help && action !== 'help') return;
     e.preventDefault();
