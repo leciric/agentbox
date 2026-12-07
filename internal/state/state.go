@@ -2011,6 +2011,35 @@ var migrations = []string{
 		agent      TEXT NOT NULL,
 		at         INTEGER NOT NULL
 	)`,
+	// The Case Review (reviewcases.go): an agent's case, as the finish
+	// reviewer wrote it for its latest finish (only the latest is kept), and
+	// the user's marks on its claims, kept against the finish they were made
+	// on.
+	`CREATE TABLE review_cases (
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		finish     TEXT NOT NULL,
+		body       TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
+	`CREATE TABLE review_marks (
+		project TEXT NOT NULL,
+		agent   TEXT NOT NULL,
+		finish  TEXT NOT NULL,
+		claim   TEXT NOT NULL,
+		mark    TEXT NOT NULL,
+		at      INTEGER NOT NULL,
+		PRIMARY KEY (project, agent, finish, claim)
+	)`,
+	// Review notes on media and claims, besides lines of the diff: target
+	// says which; at_seconds is -1 when a media note names no moment.
+	`ALTER TABLE review_notes ADD COLUMN target TEXT NOT NULL DEFAULT 'diff'`,
+	`ALTER TABLE review_notes ADD COLUMN media_id TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE review_notes ADD COLUMN rect TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE review_notes ADD COLUMN at_seconds REAL NOT NULL DEFAULT -1`,
+	`ALTER TABLE review_notes ADD COLUMN claim TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE review_notes ADD COLUMN claim_text TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2861,6 +2890,8 @@ var projectOwned = []string{
 	"agent_events",
 	"agent_reviews",
 	"review_notes",
+	"review_cases",
+	"review_marks",
 	"issue_agents",
 	"checkpoints",
 	"questions",
@@ -3877,6 +3908,9 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 		return err
 	}
 	if err := s.removeReviewNotes(ctx, project, name); err != nil {
+		return err
+	}
+	if err := s.removeReviewCase(ctx, project, name); err != nil {
 		return err
 	}
 	if err := s.removeCheckpoints(ctx, project, name); err != nil {

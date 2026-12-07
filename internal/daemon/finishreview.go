@@ -353,9 +353,12 @@ func (s *Server) reviewWork(ctx context.Context, a state.Agent, ev api.AgentEven
 		review.Round = 2
 	}
 	prompt, images := s.reviewPrompt(ctx, a, ev, round.earlier)
-	review.Images = images
+	review.Images = len(images)
 	answer, ranOn, err := s.askReview(ctx, a, model, prompt)
 	review.Model = cmp.Or(ranOn, model)
+	if err == nil {
+		s.keepReviewCase(ctx, a, ev.ID, review.Model, answer, images)
+	}
 	if err != nil {
 		s.logf("%s: reviewing its work: %v", a.Ref(), err)
 		review.Verdict, review.Note = api.AgentReviewError, headWords(err.Error(), 200)
@@ -500,6 +503,17 @@ Pass the work unless something concrete is wrong with it. A problem is something
 - The pull request's description claims something the diff or the media don't show.
 Taste, polish, more tests and anything outside the task are not problems. Don't guess: when the material below doesn't let you tell, it isn't a problem.
 
+Before the verdict, set the work out as a case, for the user who reviews it after you: a line "CASE:", then one JSON block, in a ` + "```json" + ` fence, of this shape:
+
+{"claims": [{"text": "...", "kind": "visual", "status": "shown", "evidence": [{"image": 3}, {"media": "settings-after"}], "files": ["src/settings.ts"], "reviewer": "..."}], "gaps": ["..."], "unlinked": ["..."]}
+
+- claims: what the work claims to do, from the task, its summary and its pull request; one sentence each, at most %[3]d, the most important first.
+- kind: visual (something people see), behaviour (something that happens when used) or code (neither).
+- status: checked (you verified it in the diff or a test), shown (media shows it), said (only claimed) or failed (it is untrue or broken).
+- evidence: the images that show it, by number, and media by name; none for a claim nothing shows.
+- files: the changed files it is in. reviewer: what you found of it, in a sentence.
+- gaps: what the task asked for that nothing shows. unlinked: changed files no claim explains.
+
 End your answer with your verdict, in exactly one of these two forms, with nothing after it:
 
 VERDICT: PASS
@@ -510,10 +524,10 @@ VERDICT: PROBLEMS
 
 // reviewPrompt is the review's prompt: what to do, then what the agent was
 // asked, what it said, its pull request, its media and its diff, then the
-// images. It answers with how many images it holds.
-func (s *Server) reviewPrompt(ctx context.Context, a state.Agent, ev api.AgentEvent, earlier []string) ([]acp.ContentBlock, int) {
+// images. It answers with the images it holds, in their numbers' order.
+func (s *Server) reviewPrompt(ctx context.Context, a state.Agent, ev api.AgentEvent, earlier []string) ([]acp.ContentBlock, []reviewImage) {
 	var b strings.Builder
-	fmt.Fprintf(&b, reviewAsk, a.Name, maxReviewProblems)
+	fmt.Fprintf(&b, reviewAsk, a.Name, maxReviewProblems, maxCaseClaims)
 	if len(earlier) > 0 {
 		b.WriteString("\n\nThis is a second review. The first sent the agent back to fix these, and it has finished again: check whether they are fixed, and whether the fixes broke anything.\n")
 		for _, p := range earlier {
@@ -538,14 +552,12 @@ func (s *Server) reviewPrompt(ctx context.Context, a state.Agent, ev api.AgentEv
 	section("Its media", cmp.Or(listing, "None: it saved no screenshot, recording or note."))
 	section("Its diff", s.reviewDiff(a, ev.PR))
 	prompt := []acp.ContentBlock{{Type: "text", Text: b.String()}}
-	n := 0
-	for _, im := range images {
-		n++
+	for i, im := range images {
 		prompt = append(prompt,
-			acp.ContentBlock{Type: "text", Text: fmt.Sprintf("Image %d: %s", n, im.label)},
+			acp.ContentBlock{Type: "text", Text: fmt.Sprintf("Image %d: %s", i+1, im.label)},
 			acp.ContentBlock{Type: "image", MimeType: "image/jpeg", Data: base64.StdEncoding.EncodeToString(im.jpeg)})
 	}
-	return prompt, n
+	return prompt, images
 }
 
 // reviewAsks is the task a was created with, and the last few messages it
@@ -623,10 +635,14 @@ func (s *Server) reviewDiff(a state.Agent, pr *api.PullRequest) string {
 	return out + "```diff\n" + strings.TrimRight(diff, "\n") + "\n```"
 }
 
-// reviewImage is one image the review looks at.
+// reviewImage is one image the review looks at: the media it is of, and
+// for a recording's frame the second it was taken at, which is what the
+// case's evidence names when the review cites the image by its number.
 type reviewImage struct {
 	label string
 	jpeg  []byte
+	media string
+	at    *float64
 }
 
 // reviewMedia lists a's media for the review, and makes images of its newest
@@ -665,7 +681,7 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 				lines = append(lines, fmt.Sprintf("- %s screenshot %q (couldn't be read: %v)", at, it.Name, err))
 				continue
 			}
-			images = append(images, reviewImage{label: fmt.Sprintf("screenshot %q, taken %s", it.Name, at), jpeg: im})
+			images = append(images, reviewImage{label: fmt.Sprintf("screenshot %q, taken %s", it.Name, at), jpeg: im, media: it.ID})
 			lines = append(lines, fmt.Sprintf("- %s screenshot %q: image %d", at, it.Name, len(images)))
 		case agent.MediaRecording:
 			var meta agent.MediaMeta
@@ -682,7 +698,8 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 			}
 			first := len(images) + 1
 			for i, f := range frames {
-				images = append(images, reviewImage{label: fmt.Sprintf("recording %q, frame %d of %d (%s)", it.Name, i+1, len(frames), f.at), jpeg: f.jpeg})
+				sec := f.sec
+				images = append(images, reviewImage{label: fmt.Sprintf("recording %q, frame %d of %d (%s)", it.Name, i+1, len(frames), f.at), jpeg: f.jpeg, media: it.ID, at: &sec})
 			}
 			lines = append(lines, fmt.Sprintf("- %s recording %q, %s: frames in images %d to %d", at, it.Name, length, first, len(images)))
 		case agent.MediaNote:
@@ -706,9 +723,11 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 
 var errNoFrames = errors.New("none came out")
 
-// frame is one frame of a recording, as a JPEG, and where in it.
+// frame is one frame of a recording, as a JPEG, and where in it: at in
+// words, sec in seconds.
 type frame struct {
 	at   string
+	sec  float64
 	jpeg []byte
 }
 
@@ -732,18 +751,27 @@ done
 // with ffmpeg here when this machine has it, and in the agent's machine,
 // whose image always does, when it doesn't.
 func (s *Server) recordingFrames(ctx context.Context, a state.Agent, path string, size int64, duration float64) ([]frame, error) {
-	if path == "" {
-		return nil, fmt.Errorf("it has no file")
-	}
-	args := []string{}
 	if duration <= 0 {
 		duration = 4
 	}
+	var times []float64
 	for i := range reviewFrames {
 		// Spread over it, the last near its end, which is where a walkthrough
 		// usually shows what it came to: 1/8, 3/8, 5/8, 7/8 of the way.
-		at := duration * (float64(2*i) + 1) / float64(2*reviewFrames)
-		args = append(args, fmt.Sprintf("%.2f", at))
+		times = append(times, duration*(float64(2*i)+1)/float64(2*reviewFrames))
+	}
+	return s.recordingFramesAt(ctx, a, path, size, times)
+}
+
+// recordingFramesAt takes a recording's frames at these seconds, as
+// recordingFrames does; one past its end comes out as none.
+func (s *Server) recordingFramesAt(ctx context.Context, a state.Agent, path string, size int64, times []float64) ([]frame, error) {
+	if path == "" {
+		return nil, fmt.Errorf("it has no file")
+	}
+	args := make([]string, 0, len(times))
+	for _, t := range times {
+		args = append(args, fmt.Sprintf("%.2f", max(0, t)))
 	}
 	var out bytes.Buffer
 	var stderr strings.Builder
@@ -781,10 +809,11 @@ func (s *Server) recordingFrames(ctx context.Context, a state.Agent, path string
 		if err != nil || len(raw) == 0 {
 			continue
 		}
+		f := frame{at: at, jpeg: raw}
 		if sec, err := time.ParseDuration(at + "s"); err == nil {
-			at = sec.Round(time.Second).String() + " in"
+			f.at, f.sec = sec.Round(time.Second).String()+" in", sec.Seconds()
 		}
-		frames = append(frames, frame{at: at, jpeg: raw})
+		frames = append(frames, f)
 	}
 	return frames, nil
 }

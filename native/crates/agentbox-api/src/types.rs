@@ -4573,6 +4573,8 @@ pub struct ReviewItem {
     pub machine_kept: bool,
     #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]
     pub merge_when_green: Option<MergeWhenGreen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub case: Option<CaseGlance>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4596,11 +4598,23 @@ pub struct RequestChangesRequest {
 #[serde(default)]
 pub struct ReviewNote {
     pub id: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub target: String,
     pub path: String,
     pub side: String,
     pub start: i64,
     pub end: i64,
     pub code: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rect: Option<CaseRect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub claim: String,
+    #[serde(rename = "claimText", skip_serializing_if = "is_empty")]
+    pub claim_text: String,
     pub body: String,
     pub status: String,
     #[serde(rename = "createdAt")]
@@ -4614,11 +4628,28 @@ pub struct ReviewNote {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AddReviewNoteRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub target: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub path: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub side: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub start: i64,
+    #[serde(skip_serializing_if = "is_empty")]
     pub end: i64,
+    #[serde(skip_serializing_if = "is_empty")]
     pub code: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rect: Option<CaseRect>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub claim: String,
+    #[serde(rename = "claimText", skip_serializing_if = "is_empty")]
+    pub claim_text: String,
     pub body: String,
 }
 
@@ -4629,6 +4660,92 @@ pub struct EditReviewNoteRequest {
     pub body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewCase {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub finish: String,
+    pub source: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub task: String,
+    #[serde(deserialize_with = "nullable")]
+    pub claims: Vec<CaseClaim>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub gaps: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub unlinked: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub left: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseClaim {
+    pub id: String,
+    pub text: String,
+    pub kind: String,
+    pub status: String,
+    pub by: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub evidence: Vec<CaseEvidence>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub files: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub reviewer: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub mark: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseEvidence {
+    pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<CaseRect>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseMarkRequest {
+    pub finish: String,
+    pub claim: String,
+    pub mark: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseGlance {
+    #[serde(deserialize_with = "nullable")]
+    pub claims: Vec<CaseDot>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub gaps: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub needs: Vec<String>,
+    pub suggest: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CaseDot {
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub mark: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, FileDiff, FlaskConical, GitPullRequest, Images, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, type LucideIcon } from 'lucide-react';
+import { Check, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, Images, MessageSquarePlus, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import type { Proof } from '../lib/review';
-import { adversarialTone, byState, ciCounts, findingsFirst, finishTone, runState, testTotals, type RunState, type Stop, type TestReport, type Tone } from '../lib/reviewCase';
+import { adversarialTone, byState, ciCounts, claimIdOf, claimStop, findingsFirst, finishTone, proofCount, runState, standingOf, testTotals, type RunState, type Standing, type Stop, type TestReport, type Tone } from '../lib/reviewCase';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { findingText } from './AdversarialReview';
 import { Markdown } from './chat/Markdown';
@@ -12,6 +12,7 @@ import { pullDetailQuery } from './PullRequestModal';
 import { OutcomeBadge } from './ReadyToReview';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
+import { NoteBox, NoteCard, useReviewNotesContext } from './ReviewNotes';
 
 // The review's case (S1 of the Case Review): one rail beside the stage, in
 // place of the header's summary line, the report strip, the old case column
@@ -36,6 +37,8 @@ export interface CaseData {
   runs?: T.PullCheck[];
   tests: TestReport[];
   finish?: T.AgentReview;
+  // case is the agent's case, once read (M1): its claims drive the rail.
+  case?: T.ReviewCase;
   adversarial?: T.AdversarialReview;
 }
 
@@ -44,7 +47,10 @@ const toneText: Record<Tone, string> = { ok: 'text-emerald-400', warn: 'text-amb
 // CaseRail is the rail. stops are the ones offered, at the one on stage.
 export function CaseRail({ data, stops, at, onPick, inert, className }: { data: CaseData; stops: readonly Stop[]; at: Stop; onPick: (s: Stop) => void; inert: boolean; className?: string }) {
   const t = useT();
-  const remaining = data.report?.remainingIssues ?? [];
+  const remaining = data.case?.left?.length ? data.case.left : (data.report?.remainingIssues ?? []);
+  const claims = data.case?.claims ?? [];
+  const gaps = data.case?.gaps ?? [];
+  const unlinked = data.case?.unlinked ?? [];
   const summary = data.report?.summary || data.said;
   const row = (stop: Stop, icon: LucideIcon, label: string, value: ReactNode, tone: Tone = 'none') =>
     stops.includes(stop) && (
@@ -59,13 +65,32 @@ export function CaseRail({ data, stops, at, onPick, inert, className }: { data: 
   return (
     <aside aria-label={t('review.case.title')} className={cn('flex min-h-0 w-[320px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-line-faint bg-surface-faint px-4 py-4', className)} inert={inert} data-review-case>
       <RailSection label={t('review.case.asked')}>
-        {data.task ? <Clamped text={data.task} lines={6} plain data="task" /> : <p className="text-ui text-subtle" data-review-case-task="">{t('review.case.noTask')}</p>}
+        {(data.task || data.case?.task) ? <Clamped text={data.task || data.case?.task || ''} lines={6} plain data="task" /> : <p className="text-ui text-subtle" data-review-case-task="">{t('review.case.noTask')}</p>}
       </RailSection>
       <RailSection label={t('review.case.reported')} extra={data.report && <OutcomeBadge outcome={data.report.status} />}>
         {summary ? <Clamped text={summary} lines={8} data="report" /> : <p className="text-ui text-subtle">{t('review.noSummary')}</p>}
       </RailSection>
-      <RailSection label={t('review.case.evidence')} flush>
-        {row('proof', Images, t('review.case.media'), mediaValue(t, data.proof))}
+      {claims.length > 0 && (
+        <RailSection label={t('review.claims.title')} extra={<ClaimTally claims={claims} />} flush>
+          {claims.map((c, i) => (
+            <ClaimRow key={c.id} claim={c} n={i + 1} on={claimIdOf(at) === c.id} onPick={() => onPick(claimStop(c.id))} />
+          ))}
+        </RailSection>
+      )}
+      {gaps.length > 0 && (
+        <RailSection label={t('review.claims.gaps')} tone="warn">
+          <ul className="grid gap-1 text-ui text-secondary [overflow-wrap:anywhere]" data-review-case-gaps>
+            {gaps.map((g) => (
+              <li key={g} className="flex min-w-0 gap-2">
+                <FileQuestion className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+                <span className="min-w-0">{g}</span>
+              </li>
+            ))}
+          </ul>
+        </RailSection>
+      )}
+      <RailSection label={claims.length ? t('review.claims.other') : t('review.case.evidence')} flush>
+        {row('proof', Images, t('review.case.media'), mediaValue(t, data.proof, claims.length > 0))}
         {row(
           'diff',
           FileDiff,
@@ -79,6 +104,18 @@ export function CaseRail({ data, stops, at, onPick, inert, className }: { data: 
           ) : (
             ''
           ),
+          unlinked.length > 0 ? 'warn' : 'none',
+        )}
+        {unlinked.length > 0 && (
+          <div className="grid gap-0.5 px-2 pb-1 pl-8" data-review-case-unlinked>
+            <span className="text-caption text-amber-400">{t('review.claims.unlinked', { count: unlinked.length })}</span>
+            {unlinked.slice(0, 6).map((f) => (
+              <span key={f} className="truncate font-mono text-caption text-subtle" title={f}>
+                {f}
+              </span>
+            ))}
+            {unlinked.length > 6 && <span className="text-caption text-faint">{t('review.claims.moreFiles', { count: unlinked.length - 6 })}</span>}
+          </div>
         )}
         {data.pr && row('pr', GitPullRequest, t('review.case.pr'), <span className="font-mono">#{data.pr.number}</span>)}
       </RailSection>
@@ -98,6 +135,14 @@ export function CaseRail({ data, stops, at, onPick, inert, className }: { data: 
         <Kbd>↑</Kbd>
         <Kbd>↓</Kbd>
         {t('review.case.walk')}
+        {claims.length > 0 && (
+          <>
+            <span className="mx-1">·</span>
+            <Kbd>Y</Kbd>
+            <Kbd>N</Kbd>
+            {t('review.claims.markKeys')}
+          </>
+        )}
         <span className="mx-1">·</span>
         <Kbd>F</Kbd>
         {t('review.case.hideKey')}
@@ -161,9 +206,215 @@ function RailRow({ stop, on, icon: Icon, label, value, tone, onPick }: { stop: S
 
 type Tr = ReturnType<typeof useT>;
 
-function mediaValue(t: Tr, proof: Proof): string {
-  const n = (proof.pairs?.length ?? 0) + proof.recordings.length + proof.screenshots.length + proof.pages.length;
-  return n ? t('review.case.pieces', { count: n }) : t('review.case.mediaNone');
+// mediaValue is how much media the media stop holds: with claims, what no
+// claim points at (the stop's proof is only that).
+function mediaValue(t: Tr, proof: Proof, other: boolean): string {
+  const n = proofCount(proof);
+  return n ? t('review.case.pieces', { count: n }) : other ? t('review.claims.otherNone') : t('review.case.mediaNone');
+}
+
+// How each standing of a claim shows: its icon, tone and name.
+export const standingIcon: Record<Standing, LucideIcon> = { yes: ThumbsUp, no: ThumbsDown, checked: CircleCheck, shown: Images, said: CircleHelp, failed: CircleX };
+export const standingTone: Record<Standing, Tone> = { yes: 'ok', no: 'bad', checked: 'ok', shown: 'none', said: 'warn', failed: 'bad' };
+const standingLabel: Record<Standing, MessageKey> = {
+  yes: 'review.claims.yes',
+  no: 'review.claims.no',
+  checked: 'review.claims.checked',
+  shown: 'review.claims.shown',
+  said: 'review.claims.said',
+  failed: 'review.claims.failed',
+};
+
+// ClaimTally is how many claims are marked, beside the section's name.
+function ClaimTally({ claims }: { claims: readonly T.CaseClaim[] }) {
+  const t = useT();
+  const marked = claims.filter((c) => c.mark).length;
+  return (
+    <span className="ml-auto font-normal tabular-nums text-subtle" data-review-claims-marked={`${marked}/${claims.length}`}>
+      {t('review.claims.marked', { marked, count: claims.length })}
+    </span>
+  );
+}
+
+// ClaimRow is a claim in the rail: its standing's icon, its number and
+// text (two lines at most), and how we know it, or the user's mark.
+function ClaimRow({ claim, n, on, onPick }: { claim: T.CaseClaim; n: number; on: boolean; onPick: () => void }) {
+  const t = useT();
+  const standing = standingOf(claim);
+  const Icon = standingIcon[standing];
+  const tone = standingTone[standing];
+  return (
+    <button
+      type="button"
+      aria-current={on || undefined}
+      onClick={onPick}
+      className={cn(
+        'relative flex min-w-0 items-start gap-2.5 rounded-r-lg px-2 py-1.5 text-left text-ui transition-colors before:absolute before:inset-y-1 before:left-0 before:w-px',
+        on ? 'bg-surface-raised text-title before:bg-brand-400' : 'text-primary hover:bg-surface-raised',
+      )}
+      data-review-stop={claimStop(claim.id)}
+      data-review-claim={claim.id}
+      data-review-claim-standing={standing}
+    >
+      <Icon className={cn('mt-0.5 size-3.5 shrink-0', tone === 'none' ? 'text-subtle' : toneText[tone])} />
+      <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="line-clamp-2 [overflow-wrap:anywhere]">{claim.text}</span>
+        <span className={cn('text-caption', tone === 'none' ? 'text-subtle' : toneText[tone])}>
+          <span className="tabular-nums text-faint">{n} · </span>
+          {t(standingLabel[standing])}
+          {claim.mark && claim.status !== 'shown' && <span className="text-subtle"> · {t(standingLabel[standingOf({ status: claim.status })])}</span>}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+// ClaimCaption is under the stage while a claim is on it: the claim again,
+// how we know (and who said so), the reviewer's own words and the files
+// behind it; then the marks, Y and N, and its notes. N opens a note for
+// what's wrong, as Send back will want one.
+export function ClaimCaption({ claim, n, count, source, onMark, noting, onNoting }: { claim: T.CaseClaim; n: number; count: number; source: string; onMark: (mark: 'y' | 'n' | '') => void; noting: boolean; onNoting: (on: boolean) => void }) {
+  const t = useT();
+  const notes = useReviewNotesContext();
+  const standing = standingOf({ status: claim.status });
+  const Icon = standingIcon[standing];
+  const tone = standingTone[standing];
+  const mine = (notes?.notes ?? []).filter((x) => x.target === 'claim' && x.claim === claim.id && x.status === 'draft');
+  return (
+    <div className="grid min-w-0 shrink-0 gap-2 border-t border-line-faint bg-surface-faint px-5 py-3" data-review-claim-caption={claim.id}>
+      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2">
+        <div className="grid min-w-0 flex-1 basis-80 gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-subtle">
+            <span className="tabular-nums">{t('review.claims.position', { n, count })}</span>
+            <span aria-hidden className="text-faint">·</span>
+            <span className={cn('flex items-center gap-1', toneText[tone])} data-review-claim-status={claim.status}>
+              <Icon className="size-3.5" />
+              {t(howKey[standing] ?? 'review.claims.how.said')}
+            </span>
+            <span aria-hidden className="text-faint">·</span>
+            <span>{t(claim.by === 'agent' ? 'review.claims.byAgent' : claim.by === 'reviewer' || source === 'reviewer' ? 'review.claims.byReviewer' : 'review.claims.byInferred')}</span>
+          </div>
+          <p className="text-body font-medium text-title [overflow-wrap:anywhere]" data-review-claim-text>
+            {claim.text}
+          </p>
+          {claim.reviewer && (
+            <p className="text-ui text-secondary [overflow-wrap:anywhere]" data-review-claim-reviewer>
+              <span className="text-subtle">{t('review.claims.reviewerSaid')} </span>
+              {claim.reviewer}
+            </p>
+          )}
+          {(claim.files?.length ?? 0) > 0 && (
+            <p className="flex min-w-0 flex-wrap gap-1" data-review-claim-files>
+              {claim.files?.map((f) => (
+                <span key={f} className="max-w-full truncate rounded bg-surface-strong px-1.5 font-mono text-caption text-secondary" title={f}>
+                  {f}
+                </span>
+              ))}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={t('review.claims.markLabel')}>
+          <Button size="sm" variant={claim.mark === 'y' ? 'primary' : 'secondary'} aria-pressed={claim.mark === 'y'} onClick={() => onMark(claim.mark === 'y' ? '' : 'y')} data-review-mark-yes>
+            <Check />
+            {t('review.claims.right')}
+            <Kbd>Y</Kbd>
+          </Button>
+          <Button size="sm" variant={claim.mark === 'n' ? 'destructive' : 'secondary'} aria-pressed={claim.mark === 'n'} onClick={() => onMark(claim.mark === 'n' ? '' : 'n')} data-review-mark-no>
+            <X />
+            {t('review.claims.wrong')}
+            <Kbd>N</Kbd>
+          </Button>
+          {notes && (
+            <Button size="icon-sm" variant="ghost" onClick={() => onNoting(true)} aria-label={t('review.claims.note')} title={t('review.claims.note')} data-review-claim-note>
+              <MessageSquarePlus />
+            </Button>
+          )}
+        </div>
+      </div>
+      {notes && noting && (
+        <NoteBox
+          title={t('review.claims.noteTitle')}
+          saveLabel={t('review.notes.save')}
+          onSave={(body) => notes.addOn({ target: 'claim', claim: claim.id, claimText: claim.text }, body).then((ok) => (ok && onNoting(false), ok))}
+          onCancel={() => onNoting(false)}
+        />
+      )}
+      {mine.map((x) => (
+        <NoteCard key={x.id} note={x} />
+      ))}
+    </div>
+  );
+}
+
+const howKey: Partial<Record<Standing, MessageKey>> = {
+  checked: 'review.claims.how.checked',
+  shown: 'review.claims.how.shown',
+  said: 'review.claims.how.said',
+  failed: 'review.claims.how.failed',
+};
+
+// GapStage is a claim with nothing to show on the stage: what would prove
+// it, Ask for proof (a note for Send back), or its diff.
+export function GapStage({ claim, onDiff }: { claim: T.CaseClaim; onDiff?: () => void }) {
+  const t = useT();
+  const notes = useReviewNotesContext();
+  const asked = (notes?.notes ?? []).some((x) => x.target === 'claim' && x.claim === claim.id && x.status === 'draft');
+  const code = claim.kind === 'code' || claim.kind === 'behaviour';
+  // Checked or failed with nothing to look at: a test or the reviewer read
+  // it in the code, which is what the stage says, with the files behind it;
+  // that isn't a gap.
+  if (claim.status === 'checked' || claim.status === 'failed') {
+    const failed = claim.status === 'failed';
+    return (
+      <div className="flex min-h-full items-center justify-center p-6" data-review-code-claim={claim.id}>
+        <div className="grid w-full max-w-xl gap-3 rounded-xl border border-line bg-surface p-5">
+          <div className={cn('flex items-center gap-2 text-body font-medium', failed ? 'text-rose-400' : 'text-emerald-400')}>
+            {failed ? <CircleX className="size-4" /> : <CircleCheck className="size-4" />}
+            {t(failed ? 'review.claims.codeFailed' : 'review.claims.codeChecked')}
+          </div>
+          {claim.reviewer && <p className="text-ui text-primary [overflow-wrap:anywhere]">{claim.reviewer}</p>}
+          {(claim.files?.length ?? 0) > 0 && (
+            <ul className="grid gap-0.5">
+              {claim.files?.map((f) => (
+                <li key={f} className="truncate font-mono text-caption text-secondary" title={f}>
+                  {f}
+                </li>
+              ))}
+            </ul>
+          )}
+          {onDiff && (
+            <Button size="sm" variant="secondary" className="w-fit" onClick={onDiff} data-review-gap-diff>
+              <FileDiff />
+              {t('review.claims.seeDiff')}
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-full items-center justify-center p-6" data-review-gap={claim.id}>
+      <div className="grid max-w-md justify-items-center gap-3 rounded-xl border border-dashed border-line-strong bg-surface-faint px-6 py-10 text-center">
+        <TriangleAlert className="size-7 text-amber-400" />
+        <div className="text-body font-medium text-title">{t('review.claims.gapTitle')}</div>
+        <p className="text-ui text-secondary">{t(code ? 'review.claims.gapCode' : 'review.claims.gapVisual')}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {notes && (
+            <Button size="sm" variant="secondary" disabled={asked} onClick={() => void notes.addOn({ target: 'claim', claim: claim.id, claimText: claim.text }, t('review.claims.askBody'))} data-review-ask-proof>
+              <MessageSquarePlus />
+              {asked ? t('review.claims.asked') : t('review.claims.ask')}
+            </Button>
+          )}
+          {onDiff && (
+            <Button size="sm" variant="ghost" onClick={onDiff} data-review-gap-diff>
+              <FileDiff />
+              {t('review.claims.seeDiff')}
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function ciTone(data: CaseData): Tone {

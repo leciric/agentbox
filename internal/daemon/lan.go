@@ -1318,6 +1318,8 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/review-notes",
 		"PATCH /v1/agents/{project}/{agent}/review-notes/{id}",
 		"DELETE /v1/agents/{project}/{agent}/review-notes/{id}",
+		"GET /v1/agents/{project}/{agent}/case",
+		"PUT /v1/agents/{project}/{agent}/case/marks",
 		"POST /v1/agents/stop",
 		"GET /v1/agents/{project}/{agent}",
 		"PATCH /v1/agents/{project}/{agent}",

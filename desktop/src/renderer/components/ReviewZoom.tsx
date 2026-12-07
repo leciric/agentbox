@@ -362,6 +362,7 @@ export function Clip({
       <Viewport pic={pic} view={view} onView={onView} shared={shared} onPort={onPort} onTap={toggle} className={cn(!size && 'min-h-0 flex-1')} style={size && { height: size.h }} over={over} data-review-stage="recording">
         <video
           ref={video}
+          data-review-picture={item.id}
           src={mediaUrl(item)}
           poster={mediaThumbUrl(item)}
           autoPlay={autoPlay}

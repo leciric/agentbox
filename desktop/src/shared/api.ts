@@ -2731,6 +2731,7 @@ export interface ReviewItem {
   reviewedAt?: string;
   machineKept?: boolean;
   mergeWhenGreen?: MergeWhenGreen;
+  case?: CaseGlance;
 }
 
 export interface ReviewRequest {
@@ -2746,11 +2747,17 @@ export interface RequestChangesRequest {
 
 export interface ReviewNote {
   id: number;
+  target?: string;
   path: string;
   side: string;
   start: number;
   end: number;
   code: string;
+  media?: string;
+  rect?: CaseRect;
+  at?: number;
+  claim?: string;
+  claimText?: string;
   body: string;
   status: string;
   createdAt: string;
@@ -2759,17 +2766,78 @@ export interface ReviewNote {
 }
 
 export interface AddReviewNoteRequest {
-  path: string;
-  side: string;
-  start: number;
-  end: number;
-  code: string;
+  target?: string;
+  path?: string;
+  side?: string;
+  start?: number;
+  end?: number;
+  code?: string;
+  media?: string;
+  rect?: CaseRect;
+  at?: number;
+  claim?: string;
+  claimText?: string;
   body: string;
 }
 
 export interface EditReviewNoteRequest {
   body?: string;
   resolved?: boolean;
+}
+
+export interface ReviewCase {
+  finish?: string;
+  source: string;
+  task?: string;
+  claims: CaseClaim[];
+  gaps?: string[];
+  unlinked?: string[];
+  left?: string[];
+  model?: string;
+}
+
+export interface CaseClaim {
+  id: string;
+  text: string;
+  kind: string;
+  status: string;
+  by: string;
+  evidence?: CaseEvidence[];
+  files?: string[];
+  reviewer?: string;
+  mark?: string;
+}
+
+export interface CaseEvidence {
+  media: string;
+  at?: number;
+  region?: CaseRect;
+}
+
+export interface CaseRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface CaseMarkRequest {
+  finish: string;
+  claim: string;
+  mark: string;
+}
+
+export interface CaseGlance {
+  claims: CaseDot[];
+  gaps?: number;
+  needs?: string[];
+  suggest: string;
+  source: string;
+}
+
+export interface CaseDot {
+  status: string;
+  mark?: string;
 }
 
 export interface AndroidStatus {

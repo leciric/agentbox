@@ -2,6 +2,7 @@
 // dev bridge filters the way the daemon does, deletes from, and whose chats
 // are seeded, so the list, its filters and a read-only chat can be seen and
 // clicked through without a daemon.
+import { glances } from './caseGlances';
 import type { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { asleepChat, PROJECT } from './fixtures';
@@ -74,9 +75,14 @@ function liveWork(): T.WorkItem[] {
         task: 'The release workflow started building before the signed Mac zip was uploaded, so the v0.18 release went out without it. Make the release job wait for the zip, and show the release panel with every artefact listed, before and after.',
         report: report('agent-41', 'done', 'The release job now **waits for the signed Mac zip** before it builds the checksums. The release panel lists every artefact, the zip included.\n\nChecked the panel at 1920×1080, on a phone and across two monitors; tests are in `release-junit.xml`.', ['The wait has no timeout yet', 'Windows still fails on a flaky test, unrelated']),
       },
-      { pr: { ...pr(404, 'open', 'ci: watch the release branch'), checks: 'passing' }, changes: { files: 3, insertions: 41, deletions: 6, dirty: false } },
+      { pr: { ...pr(404, 'open', 'ci: watch the release branch'), checks: 'failing' }, changes: { files: 3, insertions: 41, deletions: 6, dirty: false }, case: glances['agent-41'] },
     ),
     live('agent-98', 'Question agent', 'review', 40 * 60_000),
+    // The rest of the preview's agents ready to review (dev/review.tsx), with
+    // their cases at a glance: To review sorts them by what needs a look.
+    live('agent-15', 'Settings tabs no longer clip at 1024px', 'review', 2 * 60_000, { report: report('agent-15', 'done', 'The section list fits at 1024px and in pt-BR.'), screenshots: 4, recordings: 2 }, { case: glances['agent-15'], changes: { files: 2, insertions: 20, deletions: 4, dirty: false }, pr: { ...pr(371, 'open', 'fix: Settings’ section list fits at 1024px and in pt-BR'), checks: 'passing' } }),
+    live('agent-12', 'Add a "New project" button to the Sidebar', 'review', 3 * 60_000, { report: report('agent-12', 'done', 'Added a New project button at the top of the sidebar.'), screenshots: 2, recordings: 1 }, { case: glances['agent-12'], changes: { files: 4, insertions: 142, deletions: 17, dirty: false }, pr: { ...pr(318, 'open', 'feat: a "New project" button at the top of the sidebar'), checks: 'passing' } }),
+    live('agent-17', 'Markdown renders in Ctrl+K and sidebar previews', 'review', 8 * 60_000, { report: report('agent-17', 'done', 'Previews go through the inline Markdown renderer.'), screenshots: 3 }, { case: glances['agent-17'], ai: 'codex', changes: { files: 1, insertions: 3, deletions: 2, dirty: true } }),
     // A stack: agent-22 was made from agent-21's branch, and is listed first,
     // having finished later.
     live('agent-22', 'Export button on the reminders page', 'working', 20 * 60_000, {}, { branch: 'agentbox/csv-export-button', baseRef: 'agentbox/csv-export', pr: { ...pr(86, 'open', 'feat: an Export button on the reminders page'), baseBranch: 'agentbox/csv-export', checks: 'passing' } }),

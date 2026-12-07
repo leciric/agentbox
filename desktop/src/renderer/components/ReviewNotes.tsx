@@ -15,6 +15,9 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import { whereLabel, type NoteRange } from '../lib/reviewNotes';
+import { mediaThumbUrl, mediaUrl } from '../lib/media';
+import { readableName } from '../lib/review';
+import { clock } from './ReviewZoom';
 import { cn, errorMessage } from '../lib/utils';
 import { Badge, type BadgeVariant } from './ui/badge';
 import { Button } from './ui/button';
@@ -28,6 +31,11 @@ export type ReviewNotes = {
   editing: number | null;
   setEditing: (id: number | null) => void;
   add: (range: NoteRange, body: string) => Promise<boolean>;
+  // addOn keeps a note on something other than lines of the diff: a spot
+  // in a picture or a recording, or a claim (M3 of the Case Review).
+  addOn: (target: Omit<T.AddReviewNoteRequest, 'body'>, body: string) => Promise<boolean>;
+  // media is the agent's media, for a media note's crop.
+  media: readonly T.MediaItem[];
   edit: (id: number, body: string) => Promise<boolean>;
   remove: (id: number) => void;
   resolve: (id: number, resolved: boolean) => void;
@@ -43,7 +51,7 @@ export const reviewNotesKey = (agent: string) => ['reviewNotes', agent];
 // useReviewNotes is an agent's notes as the daemon has them, and what the
 // review does with them. enabled false reads none: the phone, which the
 // daemon doesn't let read them (lib/phoneReview.ts).
-export function useReviewNotes(agent: string, enabled = true): ReviewNotes {
+export function useReviewNotes(agent: string, enabled = true, media: readonly T.MediaItem[] = []): ReviewNotes {
   const t = useT();
   const queryClient = useQueryClient();
   const key = reviewNotesKey(agent);
@@ -73,6 +81,12 @@ export function useReviewNotes(agent: string, enabled = true): ReviewNotes {
         compose(null);
         return true;
       }, failed),
+    addOn: (target, body) =>
+      api.addReviewNote(agent, { ...target, body }).then((note) => {
+        put(note);
+        return true;
+      }, failed),
+    media,
     edit: (id, body) =>
       api.editReviewNote(agent, id, { body }).then((note) => {
         put(note);
@@ -144,8 +158,21 @@ export function NoteBox({ title, initial = '', saveLabel, onSave, onCancel }: { 
 }
 
 // Where is a note's lines, and its file when it's listed away from them.
-function Where({ note, withPath }: { note: Pick<T.ReviewNote, 'path' | 'side' | 'start' | 'end'>; withPath?: boolean }) {
+function Where({ note, withPath }: { note: Pick<T.ReviewNote, 'path' | 'side' | 'start' | 'end' | 'target' | 'media' | 'at' | 'claimText'>; withPath?: boolean }) {
   const t = useT();
+  const notes = useReviewNotesContext();
+  if (note.target === 'claim') {
+    return (
+      <span className="min-w-0 truncate" title={note.claimText}>
+        {t('review.notes.onClaim', { claim: note.claimText ?? '' })}
+      </span>
+    );
+  }
+  if (note.target === 'media') {
+    const m = notes?.media.find((x) => x.id === note.media);
+    const name = m ? readableName(m.name) : t('review.notes.someMedia');
+    return <span className="min-w-0 truncate">{note.at !== undefined && note.at !== null ? t('review.notes.onMoment', { name, at: clock(note.at) }) : t('review.notes.onPicture', { name })}</span>;
+  }
   const where = whereLabel(note);
   return (
     <span className="min-w-0 truncate">
@@ -198,6 +225,7 @@ export function NoteCard({ note, withPath, quote }: { note: T.ReviewNote; withPa
         )}
       </div>
       {first && <code className="block truncate font-mono text-caption text-subtle">{first}</code>}
+      {note.target === 'media' && <NoteCrop note={note} />}
       <p className="whitespace-pre-wrap break-words text-ui text-primary">{note.body}</p>
     </div>
   );
@@ -243,5 +271,35 @@ export function NotesList({ notes }: { notes: T.ReviewNote[] }) {
         </details>
       )}
     </div>
+  );
+}
+
+// NoteCrop is a media note's region of its screenshot, as the agent will get
+// it, drawn from the picture itself; a recording's moment shows its poster.
+function NoteCrop({ note }: { note: T.ReviewNote }) {
+  const notes = useReviewNotesContext();
+  const m = notes?.media.find((x) => x.id === note.media);
+  if (!m) return null;
+  const r = note.rect ?? { x: 0, y: 0, w: 1, h: 1 };
+  const w = m.meta.width || 0;
+  const h = m.meta.height || 0;
+  // The box keeps the region's shape, at most 220 by 110.
+  const aspect = w && h ? (r.w * w) / (r.h * h) : 16 / 10;
+  const boxW = Math.min(220, 110 * aspect);
+  const boxH = boxW / aspect;
+  const url = m.kind === 'recording' ? mediaThumbUrl(m) : mediaUrl(m);
+  return (
+    <span
+      className="block shrink-0 overflow-hidden rounded-md border border-line bg-black bg-no-repeat"
+      style={{
+        width: boxW,
+        height: boxH,
+        backgroundImage: `url("${url}")`,
+        backgroundSize: `${100 / r.w}% ${100 / r.h}%`,
+        backgroundPosition: `${r.w < 1 ? (r.x / (1 - r.w)) * 100 : 0}% ${r.h < 1 ? (r.y / (1 - r.h)) * 100 : 0}%`,
+      }}
+      aria-hidden
+      data-review-note-crop={note.id}
+    />
   );
 }

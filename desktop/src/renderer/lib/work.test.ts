@@ -60,7 +60,7 @@ test('workRows is one flat list: each day, then its work with its stacks togethe
   const on = (agent: string, at: string, branch: string, baseRef?: string) => item(agent, at, { item: { project: 'pawly', agent, ref: `pawly/${agent}`, finishedAt: at, fingerprint: '', branch, baseRef } });
   const rows = workRows([on('child', day(23, 18), 'b-child', 'b-parent'), on('other', day(23, 12), 'b-other', 'main'), on('parent', day(23, 9), 'b-parent', 'main'), on('old', day(21, 9), 'b-old', 'b-parent')]);
   assert.deepEqual(
-    rows.map((r) => (r.kind === 'day' ? r.day : `${r.work.item.agent}:${r.depth}${r.first ? ':first' : ''}`)),
+    rows.map((r) => (r.kind === 'day' ? r.day : r.kind === 'group' ? r.group : `${r.work.item.agent}:${r.depth}${r.first ? ':first' : ''}`)),
     // A day lists a parent with what stands on it, where the parent is; under another day that parent isn't listed, so that work stands alone.
     ['2026-10-23', 'other:0:first', 'parent:0', 'child:1', '2026-10-21', 'old:0:first'],
   );

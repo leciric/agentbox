@@ -307,6 +307,7 @@ type Server struct {
 	machineKept  map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
 	reviewHeld   map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
 	reviewKnown  map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
+	cases        caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
 	leadAPIs     map[string]*http.Server  // per-project lead API servers
 
 	// groupFor is the groups made here for another AgentBox's lead, by ID,
@@ -1260,6 +1261,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/agents/{project}/{agent}/review-notes", s.addReviewNote)
 	h("PATCH /v1/agents/{project}/{agent}/review-notes/{id}", s.editReviewNote)
 	h("DELETE /v1/agents/{project}/{agent}/review-notes/{id}", s.deleteReviewNote)
+	h("GET /v1/agents/{project}/{agent}/case", s.agentCase)
+	h("PUT /v1/agents/{project}/{agent}/case/marks", s.markCase)
 	h("GET /v1/projects/{project}/questions", s.projectQuestions)
 	h("POST /v1/projects/{project}/questions/{id}/answer", s.answerAsUser)
 	h("POST /v1/projects/{project}/questions/{id}/dismiss", s.dismissQuestion)
