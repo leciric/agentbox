@@ -51,6 +51,8 @@
 //                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
 //                           its agents are waiting on at its end
+//   ?orgskills=1            Settings → Skills with the Claude organization's
+//                           skills of the "work" account (orgSkillsFixture)
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
 //                           or Lima to install first, or the experimental vz
 //                           driver's VM, made and not finished (no Lima needed)
@@ -1725,6 +1727,27 @@ function GitHubPreview() {
   );
 }
 
+// orgSkillsFixture is what ?orgskills=1 has the Claude organization of the
+// "work" account provision (GET /v1/org-skills).
+function orgSkillsFixture(): T.OrgSkill[] {
+  const at = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const skill = (name: string, description: string, body: string, userInvocable = true): T.OrgSkill => ({
+    name,
+    description,
+    accounts: ['work'],
+    userInvocable,
+    fileCount: 2,
+    size: 2400 + body.length,
+    updatedAt: at,
+    content: `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`,
+  });
+  return [
+    skill('brand-voice', 'Write in the company’s voice: product names, tone and the words we never use. Use for any customer-facing text.', '# Brand voice\n\nCheck every sentence against `glossary.md` before you hand text back.'),
+    skill('incident-report', 'Turn an incident’s timeline into the post-mortem template the on-call team files in Confluence.', '# Incident report\n\n1. Collect the timeline.\n2. Fill in `template.md`.'),
+    skill('security-checklist', 'The organization’s security review checklist, for any change touching auth, secrets or user data.', '# Security checklist\n\nGo through each item in order.', false),
+  ];
+}
+
 // settingsBridge answers what Settings polls and the dev bridge would answer
 // with a bare {}: the phone's LAN status, off and unpaired, and the lists of
 // skills, connectors and memories, empty.
@@ -1806,6 +1829,7 @@ function settingsBridge(): void {
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
   const share = params.get('share') === 'many' || params.get('share') === 'none' ? shareFixture(inner, queryClient, params.get('share') === 'none') : null;
   bridge.request = async (method, path, body) => {
+    if (method === 'GET' && /^\/v1\/org-skills(\?|$)/.test(path)) return answer(params.get('orgskills') ? orgSkillsFixture() : []);
     const shared = share && (await share(method, path, body));
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));

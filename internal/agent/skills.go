@@ -50,7 +50,8 @@ func skillsProject(a state.Agent) string {
 }
 
 // WriteSkills installs an agent's skills, replacing the ones AgentBox put there
-// before. A lead's go into its HOME on this machine; an agent's through its
+// before: the stored ones it has on, and its Claude organization's
+// (orgskills.go). A lead's go into its HOME on this machine; an agent's through its
 // machine, which must be running.
 func (m *Manager) WriteSkills(ctx context.Context, a state.Agent) error {
 	list, err := m.SkillsFor(ctx, skillsProject(a))
@@ -60,6 +61,7 @@ func (m *Manager) WriteSkills(ctx context.Context, a state.Agent) error {
 	if a.IsHome() {
 		list = skills.WithBuiltin(list)
 	}
+	list = m.withOrgSkills(ctx, a, list)
 	if a.IsLead() {
 		return skills.InstallLocal(m.leadHome(a), list)
 	}

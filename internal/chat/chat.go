@@ -86,6 +86,10 @@ type Manager struct {
 	// its prompt cache expires (cachecard.go in the daemon). Off the lock, in
 	// a goroutine of its own.
 	LeadIdle func(a state.Agent)
+	// OrgSkills, when set, names the skills an agent has from its Claude
+	// organization, installed beside the stored ones, so a mention of one
+	// is turned into what its tool runs too.
+	OrgSkills func(a state.Agent) []string
 	// CacheTTL, when set, is how long a Claude Code chat's prompt cache lasts
 	// after its session was last used: five minutes or an hour, depending on
 	// its settings and its account (the daemon's cacheTTL). 0 leaves the chat
