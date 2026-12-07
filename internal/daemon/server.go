@@ -1443,6 +1443,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/media/{id}", s.mediaItem)
 	h("GET /v1/media/{id}/file", s.mediaFile)
 	h("GET /v1/media/{id}/thumb", s.mediaThumb)
+	h("GET /v1/media/{id}/steps", s.mediaSteps)
 	h("DELETE /v1/media/{id}", s.deleteMedia)
 	h("PATCH /v1/media/{id}", s.updateMedia)
 	h("GET /v1/media", s.allMedia)

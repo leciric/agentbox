@@ -471,6 +471,7 @@ relative paths are relative to the agent's worktree.`,
 
 func newMediaNoteCmd(a *app) *cobra.Command {
 	var name string
+	var claims []string
 	cmd := &cobra.Command{
 		Use:   "note [agent] <text>",
 		Short: "Leave a short note, like a summary of what was done",
@@ -484,7 +485,7 @@ func newMediaNoteCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			item, err := c.AddNote(cmd.Context(), ref, api.NoteRequest{Text: rest[0], Name: name})
+			item, err := c.AddNote(cmd.Context(), ref, api.NoteRequest{Text: rest[0], Name: name, Claims: claims})
 			if err != nil {
 				return err
 			}
@@ -493,6 +494,7 @@ func newMediaNoteCmd(a *app) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "a title (default: the note's first line)")
+	cmd.Flags().StringSliceVar(&claims, "claim", nil, "during a recording, start your claim of this id's proof at the step this note starts; repeat for more")
 	return cmd
 }
 

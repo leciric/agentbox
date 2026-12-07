@@ -8,7 +8,7 @@ import { mediaUrl } from '../lib/media';
 import { frameOn, union, type Box } from '../lib/regions';
 import { cn, errorMessage } from '../lib/utils';
 import { arrangePair, box, sizeOf, type Size, type View } from '../lib/zoom';
-import { barHeight, Clip, Label, Placeholder, useSize, Viewport, type ClipHandle, type Rect } from './ReviewZoom';
+import { Label, Placeholder, useSize, Viewport, type Rect } from './ReviewZoom';
 import { Kbd } from './ui/card';
 
 // The review's stage for a before/after pair of screenshots
@@ -21,9 +21,8 @@ import { Kbd } from './ui/card';
 // place; the slider lays one over the other with a divider to drag.
 // Highlight marks the pixels that changed, for two of the same size, and is
 // on until turned off. Q cycles the modes and H highlights (ReviewProof's
-// handle, the keys being the review's). A pair of recordings isn't
-// compared: two walkthroughs rarely show the same screen at the same
-// moment, so ReviewVideos plays each with its own controls.
+// handle, the keys being the review's). A pair of recordings is compared
+// step by step instead (ReviewSteps).
 
 export interface CompareHandle {
   cycle: () => void;
@@ -408,77 +407,4 @@ async function diffPair(pair: Pair): Promise<Difference> {
   (canvas.getContext('2d') as OffscreenCanvasRenderingContext2D).putImageData(new ImageData(diff.overlay, a.width, a.height), 0, 0);
   const url = URL.createObjectURL(await canvas.convertToBlob({ type: 'image/png' }));
   return { status: 'ready', url, changed: diff.changed, total: diff.total, regions: diff.regions };
-}
-
-// ReviewVideos is a pair of recordings: the before and the after, each a
-// player of its own (Clip), neither following the other in time but zoomed
-// and panned together, side by side or one over the other as a pair of
-// screenshots is. Space plays or pauses the one last used, the before until
-// then.
-export function ReviewVideos({ ref, pair, dark, height, zooming }: { ref?: Ref<CompareHandle>; pair: Pair; dark: boolean; height?: number; zooming: Zooming }) {
-  const t = useT();
-  const clips = useRef<Record<Side, ClipHandle | null>>({ before: null, after: null });
-  const used = useRef<Side>('before');
-  useImperativeHandle(ref, () => ({
-    cycle: () => {},
-    highlight: () => {},
-    hold: (down) => down && clips.current[used.current]?.toggle(),
-  }));
-  const space = useRef<HTMLDivElement>(null);
-  const measured = useSize(space);
-  const sizes = { after: usePicSize(pair.after), before: usePicSize(pair.before) };
-  const known = sizes.after && sizes.before ? { after: sizes.after, before: sizes.before } : undefined;
-  const pic = known?.after ?? { w: 16, h: 10 };
-  const [afterPort, setAfterPort] = useState<Size>({ w: 0, h: 0 });
-  // Each half's bar is under its picture, so the pictures share what's left.
-  const bars = (n: number) => n * barHeight;
-  const roomFor = (rows: number): Size => ({ w: measured.w, h: (height ?? measured.h) - bars(rows) });
-  const { arrangement } = arrangePair({ w: measured.w, h: (height ?? measured.h) - barHeight }, known?.before ?? pic, pic, gap);
-  const room = roomFor(arrangement === 'rows' ? 2 : 1);
-  const halves = arrangePair(room, known?.before ?? pic, pic, gap);
-  const halfRoom = arrangement === 'columns' ? { w: (room.w - gap) / 2, h: room.h } : { w: room.w, h: (room.h - gap) / 2 };
-  const half = (s: Side) => (height === undefined ? halfRoom : halves[s]);
-  const placeholder = box({ w: measured.w, h: (height ?? measured.h) - barHeight }, placeholderShape);
-  return (
-    <div
-      ref={space}
-      className={cn('flex w-full min-w-0 items-center justify-center', height === undefined && 'h-full min-h-0', arrangement === 'rows' && 'flex-col')}
-      style={{
-        gap,
-        height: height === undefined ? undefined : !known ? placeholder.h + barHeight : arrangement === 'columns' ? Math.max(half('before').h, half('after').h) + barHeight : half('before').h + half('after').h + 2 * barHeight + gap,
-      }}
-      data-review-videos={arrangement}
-    >
-      {measured.w > 0 && !known && <Placeholder size={height === undefined ? undefined : { w: placeholder.w, h: placeholder.h + barHeight }} dark={dark} />}
-      {measured.w > 0 &&
-        known &&
-        (['before', 'after'] as const).map((s) => (
-          <Clip
-            key={s}
-            ref={(c) => {
-              clips.current[s] = c;
-            }}
-            item={pair[s]}
-            pic={known[s]}
-            size={{ w: Math.floor(half(s).w), h: Math.floor(half(s).h) }}
-            view={zooming.view}
-            onView={zooming.onView}
-            shared={s === 'before' ? { pic, port: afterPort } : undefined}
-            onPort={
-              s === 'after'
-                ? (port) => {
-                    setAfterPort((p) => (p.w === port.w && p.h === port.h ? p : port));
-                    zooming.onPort(port, pic);
-                  }
-                : undefined
-            }
-            dark={dark}
-            onUse={() => {
-              used.current = s;
-            }}
-            over={(r) => <Label rect={r}>{t(s === 'before' ? 'review.compare.before' : 'review.compare.after')}</Label>}
-          />
-        ))}
-    </div>
-  );
 }

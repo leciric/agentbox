@@ -971,6 +971,11 @@ export function seedMedia(queryClient: QueryClient, count?: number, files?: stri
 
 // setDevMedia is the gallery the dev bridge answers media lists from, for a
 // scenario with its own (dev/pip.tsx).
+// setMediaSteps is what GET /v1/media/{id}/steps answers for a recording.
+export function setMediaSteps(id: string, steps: T.MediaSteps): void {
+  devState.mediaSteps = { ...devState.mediaSteps, [id]: steps };
+}
+
 export function setDevMedia(items: T.MediaItem[]): void {
   devState.media = items;
 }
@@ -1637,6 +1642,10 @@ export function dropDevAgent(ref: string): void {
 const devState: {
   projects: T.Project[];
   media?: T.MediaItem[];
+  // Recordings' steps and idle stretches, by media ID, as the daemon cuts
+  // them (GET /v1/media/{id}/steps); one with none answers 404, as an older
+  // daemon does.
+  mediaSteps?: Record<string, T.MediaSteps>;
   // The ?notify= scenarios' bell history and all-projects media (notifications.tsx).
   notifications?: T.Notification[];
   allMedia?: T.MediaItem[];
@@ -3020,6 +3029,11 @@ export function installDevBridge(): void {
       if (method === 'GET' && devState.cpuUsage && path.startsWith('/v1/usage/cpu')) return { status: 200, body: JSON.stringify(devState.cpuUsage), contentType: 'application/json' };
       if (method === 'GET' && devState.job && path === `/v1/jobs/${devState.job.id}`) return { status: 200, body: JSON.stringify(devState.job), contentType: 'application/json' };
       if (method === 'GET' && /^\/v1\/jobs\/[^/]+\/log$/.test(path)) return { status: 200, body: devState.jobLog ?? '', contentType: 'text/plain' };
+      const stepsOf = method === 'GET' ? path.match(/^\/v1\/media\/([^/?]+)\/steps$/) : null;
+      if (stepsOf) {
+        const s = devState.mediaSteps?.[decodeURIComponent(stepsOf[1])];
+        return s ? { status: 200, body: JSON.stringify(s), contentType: 'application/json' } : { status: 404, body: JSON.stringify({ error: 'not found' }), contentType: 'application/json' };
+      }
       // The galleries read a page at a time, and their counts.
       if (method === 'GET' && (devState.media || devState.allMedia) && /^\/v1\/media(\/counts)?(\?|$)/.test(path))
         return { status: 200, body: JSON.stringify(devMedia(path)), contentType: 'application/json' };

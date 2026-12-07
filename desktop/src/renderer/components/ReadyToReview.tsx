@@ -217,6 +217,7 @@ const keyLabels: Record<ReviewAction, MessageKey> = {
   previousChapter: 'review.key.previousChapter',
   nextChapter: 'review.key.nextChapter',
   compareMode: 'review.key.compareMode',
+  swapRecording: 'review.key.swapRecording',
   highlight: 'review.key.highlight',
   zoomIn: 'review.key.zoomIn',
   zoomOut: 'review.key.zoomOut',
@@ -639,6 +640,8 @@ function ReviewCarousel({
         return proofView.current?.chapter(1);
       case 'compareMode':
         return proofView.current?.compareMode();
+      case 'swapRecording':
+        return proofView.current?.swap();
       case 'highlight':
         return proofView.current?.highlight();
       case 'zoomIn':
@@ -829,7 +832,7 @@ function ReviewCarousel({
                     {media.isPending ? (
                       <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>
                     ) : proofCount(shownProof.proof) > 0 ? (
-                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} focus={shownProof.focus} pins={!phone} />
+                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} startMedia={shownProof.atMedia} focus={shownProof.focus} pins={!phone} />
                     ) : (
                       <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} />
                     )}

@@ -40,6 +40,10 @@ type Guard struct {
 	// its deadline starts: Playwright's opens the machine's browser when it
 	// has closed (desktop.EnsureBrowser).
 	Before func()
+	// Call, when set, is told of each tool call as it is passed on: its
+	// tool and its arguments (Playwright's go into a recording's steps,
+	// desktop.LogPlaywrightCall).
+	Call func(tool string, args json.RawMessage)
 
 	mu      sync.Mutex
 	out     io.Writer
@@ -123,7 +127,8 @@ type relayed struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params struct {
-		Name string `json:"name"`
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	} `json:"params"`
 }
 
@@ -134,6 +139,9 @@ func (g *Guard) fromClient(line []byte) {
 	_ = json.Unmarshal(line, &m)
 	if m.Method == "tools/call" && g.Before != nil {
 		g.Before()
+	}
+	if m.Method == "tools/call" && g.Call != nil {
+		g.Call(m.Params.Name, m.Params.Arguments)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

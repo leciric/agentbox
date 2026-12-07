@@ -140,7 +140,7 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 		case "note":
 			var req api.NoteRequest
 			if err = readJSON(r, &req); err == nil {
-				item, err = m.AddNote(ctx, a, req.Text, req.Name, source)
+				item, err = m.AddNote(ctx, a, req.Text, req.Name, source, req.Claims...)
 			}
 		case "logs":
 			var req api.LogsRequest
@@ -154,6 +154,7 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 		if err != nil {
 			return err
 		}
+		s.warmSteps(item)
 		// Labelled as the Media lists label it, so the app can put it
 		// straight into a list it's showing.
 		labelled := toAPIMedia(item, m.MediaPath(item))

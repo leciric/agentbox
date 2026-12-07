@@ -22,6 +22,8 @@ export interface Proof {
 export interface Take {
   media: T.MediaItem;
   chapters: Chapter[];
+  // shots are the screenshots taken while it recorded, at seconds into it.
+  shots?: { at: number; media: T.MediaItem }[];
 }
 
 // A chapter is one thing an agent checked while it recorded: a note it saved
@@ -50,7 +52,7 @@ export function proofOf(media: readonly T.MediaItem[], pages: readonly T.Artifac
   const recordings = rest
     .filter((m) => m.kind === 'recording')
     .reverse()
-    .map((rec) => ({ media: rec, chapters: chaptersOf(rec, notes, screenshots) }));
+    .map((rec) => ({ media: rec, chapters: chaptersOf(rec, notes, screenshots), shots: shotsOf(rec, screenshots) }));
   return { pairs, recordings, screenshots: rest.filter((m) => m.kind === 'screenshot'), pages: [...pages].sort((a, b) => ms(a.createdAt) - ms(b.createdAt)) };
 }
 
@@ -72,6 +74,13 @@ export function gallery(proof: Proof): Shown[] {
     ...proof.screenshots.map((media): Shown => ({ kind: 'screenshot', media })),
     ...proof.pages.map((page): Shown => ({ kind: 'page', page })),
   ];
+}
+
+// shotsOf is the screenshots taken while rec recorded, at seconds into its video.
+function shotsOf(rec: T.MediaItem, screenshots: readonly T.MediaItem[]): { at: number; media: T.MediaItem }[] {
+  const start = ms(rec.createdAt);
+  const length = recordedFor(rec.meta) * 1000;
+  return screenshots.filter((m) => ms(m.createdAt) >= start && ms(m.createdAt) <= start + length).map((m) => ({ at: videoAt(rec.meta, (ms(m.createdAt) - start) / 1000), media: m }));
 }
 
 function chaptersOf(rec: T.MediaItem, notes: readonly T.MediaItem[], screenshots: readonly T.MediaItem[]): Chapter[] {
@@ -208,6 +217,7 @@ export type ReviewAction =
   | 'previousChapter'
   | 'nextChapter'
   | 'compareMode'
+  | 'swapRecording'
   | 'highlight'
   | 'zoomIn'
   | 'zoomOut'
@@ -243,6 +253,7 @@ export const reviewKeys: readonly { keys: readonly string[]; match?: readonly st
   { keys: [']'], action: 'nextChapter' },
   { keys: ['Q'], action: 'compareMode' },
   { keys: ['H'], action: 'highlight' },
+  { keys: ['B'], action: 'swapRecording' },
   { keys: ['+'], match: ['+', '='], action: 'zoomIn' },
   { keys: ['−'], match: ['-', '_'], action: 'zoomOut' },
   { keys: ['0'], action: 'zoomReset' },
@@ -275,6 +286,7 @@ export const proofKey = (action: ReviewAction) =>
   action === 'previousChapter' ||
   action === 'nextChapter' ||
   action === 'compareMode' ||
+  action === 'swapRecording' ||
   action === 'highlight' ||
   action === 'zoomIn' ||
   action === 'zoomOut' ||

@@ -4101,6 +4101,38 @@ type UpdateMediaRequest struct {
 	Favorite *bool `json:"favorite,omitempty"`
 }
 
+// MediaSteps is a recording cut into steps, with the stretches where its
+// screen stands still, for the review's player (GET /v1/media/{id}/steps,
+// L2 of the Case Review). The daemon works them out once, the first time
+// they're asked for, and keeps them beside the item's thumbnail.
+type MediaSteps struct {
+	// Steps are in the order they play, each from its At to the next's.
+	Steps []MediaStep `json:"steps"`
+	// From is where the steps came from: "notes" the agent saved while it
+	// recorded, "actions" it took on its display (clicks, typing, pages
+	// opened), "shots" it took, or "" when there are none.
+	From string `json:"from,omitempty"`
+	// Idle are the stretches where nothing on screen moves, which the
+	// player hatches on its bar and skips.
+	Idle []MediaSpan `json:"idle"`
+	// Duration is the video's length in seconds, when it is known.
+	Duration float64 `json:"duration,omitempty"`
+}
+
+// MediaStep is one step of a recording: where it starts, in seconds into
+// the video, and what it is.
+type MediaStep struct {
+	At     float64 `json:"at"`
+	Title  string  `json:"title"`
+	Detail string  `json:"detail,omitempty"`
+}
+
+// MediaSpan is a stretch of a video, in seconds into it.
+type MediaSpan struct {
+	From float64 `json:"from"`
+	To   float64 `json:"to"`
+}
+
 type MediaMeta struct {
 	Width    int         `json:"width,omitempty"`
 	Height   int         `json:"height,omitempty"`
@@ -4206,6 +4238,9 @@ type AddMediaRequest struct {
 type NoteRequest struct {
 	Text string `json:"text"`
 	Name string `json:"name,omitempty"`
+	// Claims are the agent's claims the note is proof of: made while a
+	// recording runs, the step it starts is where those claims' proof starts.
+	Claims []string `json:"claims,omitempty"`
 }
 
 type LogsRequest struct {

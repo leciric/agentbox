@@ -805,6 +805,9 @@ export const api = {
   // saveShare saves what the agent did as one page to send anyone, where the
   // user picks (a browser downloads it): where it went, or '' for nowhere.
   saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // A recording's steps and idle stretches, worked out once by the daemon
+  // (internal/daemon/media_steps.go).
+  mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),
   deleteMedia: (id: string) => call<void>('DELETE', `/v1/media/${encodeURIComponent(id)}`),
   setMediaFavorite: (id: string, favorite: boolean) =>
     call<T.MediaItem>('PATCH', `/v1/media/${encodeURIComponent(id)}`, { favorite } satisfies T.UpdateMediaRequest),
