@@ -783,6 +783,9 @@ export const api = {
 
   browser: (ref: string) => call<T.BrowserStatus>('GET', `${agent(ref)}/browser`),
   browserAction: (ref: string, action: 'start' | 'stop') => call<T.BrowserStatus>('POST', `${agent(ref)}/browser/${action}`),
+  // browserOpen starts ref's browser if it must and opens url in it, on its
+  // desktop: the review's Try it (L4).
+  browserOpen: (ref: string, url: string) => call<T.BrowserStatus>('POST', `${agent(ref)}/browser/open`, { url } satisfies T.BrowserOpenRequest),
   // pickElement shows the element picker on the page in ref's browser and
   // answers once an element is clicked, or with none once it is cancelled.
   pickElement: (ref: string, hint: string) => call<T.ElementPickResult>('POST', `${agent(ref)}/browser/pick`, { hint } satisfies T.ElementPickRequest),

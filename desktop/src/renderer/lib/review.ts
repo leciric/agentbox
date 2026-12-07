@@ -207,6 +207,7 @@ export type ReviewAction =
   | 'previousStop'
   | 'nextStop'
   | 'openPr'
+  | 'tryIt'
   | 'toggleDiff'
   | 'toggleRail'
   | 'nextFile'
@@ -262,6 +263,7 @@ export const reviewKeys: readonly { keys: readonly string[]; match?: readonly st
   { keys: ['J'], action: 'nextFile' },
   { keys: ['K'], action: 'previousFile' },
   { keys: ['O'], action: 'openPr' },
+  { keys: ['T'], action: 'tryIt' },
   { keys: ['?'], action: 'help' },
 ];
 

@@ -1,7 +1,9 @@
 // A project's review, within the phone's scopes: the agents ready to review
 // (#322), each with what it said when it finished, what it changed, its
 // screenshots and recordings (each before/after pair first, one half at a
-// time, a swipe flipping to the other), and its pull request, which a phone with the
+// time, a swipe flipping to the other), its case's claims as cards to mark
+// right or wrong (ClaimCards.tsx, L5 of the Case Review), and its pull
+// request, which a phone with the
 // "merge" scope merges after confirming it here (the daemon refuses a
 // phone's merge that doesn't say so). The method is a choice the phone
 // remembers, as the desktop's split Merge button does (#329). One agent shows
@@ -26,6 +28,7 @@ import { colors } from '../../ui/theme.ts';
 import { chatPath } from '../home/HomeScreen.tsx';
 import { Markdown } from '../threads/Markdown.tsx';
 import { mergeBlock, pickMethod, rememberMethod, useMergeMethod } from './merge.ts';
+import { ClaimCards } from './ClaimCards.tsx';
 import { type Walk, advance, goBack, nextPending, position, startWalk } from './walk.ts';
 
 export function ReviewScreen() {
@@ -86,7 +89,7 @@ export function ReviewScreen() {
           <>
             <Text style={styles.cardSub}>{t('review.agentPosition', position(walk, live))}</Text>
             <ErrorBoundary key={current.ref} label={t('mobile.error.row')} resetKey={current}>
-              <ReviewCard item={current} pulls={pulls.data} mayMerge={mayMerge} />
+              <ReviewCard item={current} pulls={pulls.data} mayMerge={mayMerge} mayAnswer={mayAnswer} />
             </ErrorBoundary>
             <ReviewActions
               key={`${current.ref}:actions`}
@@ -231,7 +234,7 @@ function ReviewActions({
   );
 }
 
-function ReviewCard({ item, pulls, mayMerge }: { item: T.ReviewItem; pulls?: T.ProjectPullRequests; mayMerge: boolean }) {
+function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; pulls?: T.ProjectPullRequests; mayMerge: boolean; mayAnswer: boolean }) {
   const t = useT();
   const router = useRouter();
   const media = useQuery({ queryKey: ['media', item.ref], queryFn: () => api.agentMedia(item.ref) });
@@ -253,6 +256,7 @@ function ReviewCard({ item, pulls, mayMerge }: { item: T.ReviewItem; pulls?: T.P
           {t('review.changes', { files: item.changes.files })} <Text style={{ color: colors.emerald }}>+{item.changes.insertions}</Text> <Text style={{ color: colors.rose }}>−{item.changes.deletions}</Text>
         </Text>
       )}
+      <ClaimCards item={item} media={media.data ?? []} mayAnswer={mayAnswer} />
       {pairs.map((p) => (
         <PairView key={p.key} pair={p} />
       ))}

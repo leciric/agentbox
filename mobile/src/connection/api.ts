@@ -121,6 +121,11 @@ export const api = {
   // (lanWrites in internal/daemon/lan.go).
   markReviewed: (ref: string, fingerprint: string) => call<void>('POST', `${agent(ref)}/review`, { verdict: 'reviewed', fingerprint } satisfies T.ReviewRequest),
   requestChanges: (ref: string, text: string, fingerprint: string) => call<unknown>('POST', `${agent(ref)}/request-changes`, { text, fingerprint } satisfies T.RequestChangesRequest),
+  // An agent's case, its claims and the proof of each (L5 of the Case
+  // Review), and a mark on one of them: right, wrong or "" to clear it, which
+  // is the "answer" scope's as a verdict is.
+  reviewCase: (ref: string) => call<unknown>('GET', `${agent(ref)}/case`).then(P.reviewCase),
+  markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   agentMedia: (ref: string) => call<unknown>('GET', `${agent(ref)}/media`).then(P.media),
   projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
   pulls: (name: string, refresh = false) => call<unknown>('GET', `${project(name)}/pulls${refresh ? '?refresh=1' : ''}`).then(P.pulls),

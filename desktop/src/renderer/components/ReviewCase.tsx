@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, History, Images, MessageSquarePlus, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { Check, ChevronsUpDown, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, History, Images, MessageSquarePlus, MousePointerClick, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { useT, type MessageKey } from '../lib/i18n';
@@ -48,7 +48,7 @@ export interface CaseData {
 const toneText: Record<Tone, string> = { ok: 'text-emerald-400', warn: 'text-amber-400', bad: 'text-rose-400', none: 'text-subtle' };
 
 // CaseRail is the rail. stops are the ones offered, at the one on stage.
-export function CaseRail({ data, stops, at, onPick, inert, className, unfolded = false, onUnfold }: { data: CaseData; stops: readonly Stop[]; at: Stop; onPick: (s: Stop) => void; inert: boolean; className?: string; unfolded?: boolean; onUnfold?: (on: boolean) => void }) {
+export function CaseRail({ data, stops, at, onPick, inert, className, unfolded = false, onUnfold, onTry }: { data: CaseData; stops: readonly Stop[]; at: Stop; onPick: (s: Stop) => void; inert: boolean; className?: string; unfolded?: boolean; onUnfold?: (on: boolean) => void; onTry?: () => void }) {
   const t = useT();
   const remaining = data.case?.left?.length ? data.case.left : (data.report?.remainingIssues ?? []);
   const claims = data.case?.claims ?? [];
@@ -108,6 +108,12 @@ export function CaseRail({ data, stops, at, onPick, inert, className, unfolded =
               </li>
             ))}
           </ul>
+          {onTry && (
+            <Button size="sm" variant="ghost" className="h-7 w-fit" onClick={onTry} title={t('review.try.tip')} data-review-gaps-try>
+              <MousePointerClick />
+              {t('review.try.button')}
+            </Button>
+          )}
         </RailSection>
       )}
       <RailSection label={claims.length ? t('review.claims.other') : t('review.case.evidence')} flush>
@@ -301,7 +307,7 @@ function ClaimRow({ claim, n, on, onPick, round }: { claim: T.CaseClaim; n: numb
 // how we know (and who said so), the reviewer's own words and the files
 // behind it; then the marks, Y and N, and its notes. N opens a note for
 // what's wrong, as Send back will want one.
-export function ClaimCaption({ claim, n, count, source, onMark, noting, onNoting }: { claim: T.CaseClaim; n: number; count: number; source: string; onMark: (mark: 'y' | 'n' | '') => void; noting: boolean; onNoting: (on: boolean) => void }) {
+export function ClaimCaption({ claim, n, count, source, onMark, noting, onNoting, onTry, trying = false }: { claim: T.CaseClaim; n: number; count: number; source: string; onMark: (mark: 'y' | 'n' | '') => void; noting: boolean; onNoting: (on: boolean) => void; onTry?: () => void; trying?: boolean }) {
   const t = useT();
   const notes = useReviewNotesContext();
   const standing = standingOf({ status: claim.status });
@@ -342,6 +348,13 @@ export function ClaimCaption({ claim, n, count, source, onMark, noting, onNoting
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={t('review.claims.markLabel')}>
+          {onTry && (
+            <Button size="sm" variant={trying ? 'primary' : 'ghost'} aria-pressed={trying} onClick={onTry} title={t('review.try.tip')} data-review-try-it>
+              <MousePointerClick />
+              {t('review.try.button')}
+              <Kbd>T</Kbd>
+            </Button>
+          )}
           <Button size="sm" variant={claim.mark === 'y' ? 'primary' : 'secondary'} aria-pressed={claim.mark === 'y'} onClick={() => onMark(claim.mark === 'y' ? '' : 'y')} data-review-mark-yes>
             <Check />
             {t('review.claims.right')}
@@ -382,8 +395,9 @@ const howKey: Partial<Record<Standing, MessageKey>> = {
 };
 
 // GapStage is a claim with nothing to show on the stage: what would prove
-// it, Ask for proof (a note for Send back), or its diff.
-export function GapStage({ claim, onDiff }: { claim: T.CaseClaim; onDiff?: () => void }) {
+// it, Ask for proof (a note for Send back), Try it (L4: see for yourself on
+// the agent's desktop, while its machine is kept), or its diff.
+export function GapStage({ claim, onDiff, onTry }: { claim: T.CaseClaim; onDiff?: () => void; onTry?: () => void }) {
   const t = useT();
   const notes = useReviewNotesContext();
   const asked = (notes?.notes ?? []).some((x) => x.target === 'claim' && x.claim === claim.id && x.status === 'draft');
@@ -431,6 +445,12 @@ export function GapStage({ claim, onDiff }: { claim: T.CaseClaim; onDiff?: () =>
             <Button size="sm" variant="secondary" disabled={asked} onClick={() => void notes.addOn({ target: 'claim', claim: claim.id, claimText: claim.text }, t('review.claims.askBody'))} data-review-ask-proof>
               <MessageSquarePlus />
               {asked ? t('review.claims.asked') : t('review.claims.ask')}
+            </Button>
+          )}
+          {onTry && (
+            <Button size="sm" variant="secondary" onClick={onTry} title={t('review.try.tip')} data-review-gap-try>
+              <MousePointerClick />
+              {t('review.try.button')}
             </Button>
           )}
           {onDiff && (

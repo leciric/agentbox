@@ -16,6 +16,7 @@ import { setDraft } from '../lib/drafts';
 import { screen } from './notifications';
 import { seedPages } from './pages';
 import { glances } from './caseGlances';
+import { setDesktopStandIn, standIn } from '../components/pip/standIn';
 
 const min = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -230,12 +231,12 @@ function pairs(): T.MediaItem[] {
   });
   return [
     shot('pr-counts-before', 'counts-project-dark-1920-before', 30 * min, countsScreen(false, 1920, 1080), 1920, 1080),
-    shot('pr-sidebar', 'sidebar-at-1024', 26 * min, new URL('./concepts/media/settings-2.webp', import.meta.url).href, 1280, 800),
+    shot('pr-sidebar', 'sidebar-at-1024', 26 * min, new URL('./concepts/media/settings-2.webp', import.meta.url).href, 1280, 800, { url: 'http://localhost:5173/#/settings/models' }),
     rec('pr-walk-before', 'before', 24 * min),
     shot('pr-menu-before', 'menu at 1280', 20 * min, countsScreen(false, 1280, 800), 1280, 800, { pair: 'menu', side: 'before' }),
-    shot('pr-counts-after', 'counts-project-dark-1920-after', 10 * min, countsScreen(true, 1920, 1080), 1920, 1080),
+    shot('pr-counts-after', 'counts-project-dark-1920-after', 10 * min, countsScreen(true, 1920, 1080), 1920, 1080, { url: 'http://localhost:5173/#/projects/web?counts' }),
     rec('pr-walk-after', 'after', 8 * min),
-    shot('pr-menu-after', 'menu at 1440', 6 * min, countsScreen(true, 1440, 900), 1440, 900, { pair: 'menu', side: 'after' }),
+    shot('pr-menu-after', 'menu at 1440', 6 * min, countsScreen(true, 1440, 900), 1440, 900, { pair: 'menu', side: 'after', url: 'http://localhost:5173/#/projects/app' }),
   ];
 }
 
@@ -474,6 +475,8 @@ async function recording(w = 640, h = 400): Promise<string> {
 
 export function seedReview(queryClient: QueryClient): void {
   client = queryClient;
+  // Try it's desktop (L4): agent-15's app as its own Chromium shows it.
+  if (!standIn) setDesktopStandIn(() => <img src={new URL('./concepts/media/settings-2.webp', import.meta.url).href} alt="" className="block w-full" />);
   seedPages(queryClient);
   // The top bar's meters, which no other fixture seeds.
   queryClient.setQueryData(['claudeLimits'], []);
@@ -674,6 +677,19 @@ function caseRequest(method: string, route: string, body: unknown): { status: nu
   return json(405, { error: 'no' });
 }
 
+// browserRequest answers an agent's browser as Try it (L4) drives it: it
+// opens the page asked for, on a desktop the stand-in draws (seedReview).
+const opened = new Map<string, T.BrowserPage>();
+function browserRequest(method: string, route: string, body: unknown): { status: number; body: string; contentType: string } | undefined {
+  const m = /^\/v1\/agents\/[^/]+\/([^/]+)\/browser(?:\/(open|start))?$/.exec(route);
+  if (!m) return undefined;
+  const [, agent, action] = m;
+  if (method === 'POST' && action === 'open') opened.set(agent, { id: '1', url: (body as T.BrowserOpenRequest).url, title: 'AgentBox' });
+  const page = opened.get(agent);
+  const status: T.BrowserStatus = { display: true, running: !!action || !!page, version: 'Chromium 131', pages: page ? [page] : [] };
+  return { status: 200, body: JSON.stringify(status), contentType: 'application/json' };
+}
+
 // notes are each agent's notes on its diff (components/ReviewNotes.tsx), as
 // the daemon would keep them: drafts until Request changes sends them, then
 // pending, and the first resolved when the agent comes back with new work,
@@ -715,7 +731,9 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
   // The top bar re-reads the Claude limits every 30s, past what was seeded.
   if (method === 'GET' && path === '/v1/limits') return { status: 200, body: '[]', contentType: 'application/json' };
   const [route, query] = path.split('?');
-  const noted = roundRequest(method, route, query) ?? notesRequest(method, route, body) ?? caseRequest(method, route, body);
+  // Where the preview proxy listens, for Try it's Open in your browser.
+  if (method === 'GET' && path === '/v1/preview') return { status: 200, body: JSON.stringify({ addr: '127.0.0.1:7777' } satisfies T.PreviewInfo), contentType: 'application/json' };
+  const noted = roundRequest(method, route, query) ?? notesRequest(method, route, body) ?? caseRequest(method, route, body) ?? browserRequest(method, route, body);
   if (noted) return noted;
   // The composer's AI tool picker (#297), which no other fixture answers.
   if (method === 'GET' && route === `/v1/projects/${PROJECT}/chat/runners`) {

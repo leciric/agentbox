@@ -311,6 +311,7 @@ impl DiffView {
                     end: r.end,
                     code: r.code,
                     body,
+                    ..Default::default()
                 })
                 .unwrap_or_default();
                 (Method::POST, base.clone(), body)

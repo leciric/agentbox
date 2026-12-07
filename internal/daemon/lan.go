@@ -1092,6 +1092,10 @@ var lanReads = []*regexp.Regexp{
 	// item's file, with range requests so a video seeks, and a recording's
 	// steps.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
+	// An agent's case (L5 of the Case Review): the phone's review walks the
+	// same claims as the desktop's, as cards. It names the files behind each
+	// claim, not their code, which stays on the computer.
+	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/case$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
 	regexp.MustCompile(`^/v1/media/[^/]+/(file|thumb|steps)$`),
 	// The phone app's Usage screen, read only: the token ledger and its
@@ -1145,6 +1149,9 @@ var lanWrites = []struct {
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), ""},
+	// Marking a claim of its case right or wrong is the same answer, a
+	// claim at a time (L5).
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), ""},
 	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/merge$`), ""},
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), ""},
 	// A session shown on the phone is read there, which is reading.
@@ -1163,6 +1170,12 @@ var lanRefused = []struct {
 }{
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
+	}},
+	{"Moving an agent to a paired AgentBox, with its work and records: done from the computer, which holds both", []string{
+		"POST /v1/agents/{project}/{agent}/move",
+	}},
+	{"A Claude organization's skills, read with the computer's Claude account: the phone's composer offers the project's own skills", []string{
+		"GET /v1/org-skills",
 	}},
 	{"Paired leads, which link this AgentBox's leads to another's: set up on the computer", []string{
 		"POST /v1/projects/{project}/paired-leads",
@@ -1319,8 +1332,6 @@ var lanRefused = []struct {
 		"POST /v1/agents/{project}/{agent}/review-notes",
 		"PATCH /v1/agents/{project}/{agent}/review-notes/{id}",
 		"DELETE /v1/agents/{project}/{agent}/review-notes/{id}",
-		"GET /v1/agents/{project}/{agent}/case",
-		"PUT /v1/agents/{project}/{agent}/case/marks",
 		"GET /v1/agents/{project}/{agent}/round",
 		"POST /v1/agents/{project}/{agent}/review-notes/{id}/answer",
 		"GET /v1/agents/{project}/{agent}/claims",

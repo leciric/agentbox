@@ -11,7 +11,7 @@ import { hasChangesPane, usePhoneReview } from '../lib/phoneReview';
 import { projectLabel } from '../lib/projectName';
 import { pageItems, refreshInbox, type useReviewPages, withoutAgent } from '../lib/inboxPages';
 import { type Walk, gallery, goBack, goForward, isTyping, latestAdversarial, latestReview, mergeBlock, mergeBlockReason, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, seeking, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type ReviewAction } from '../lib/review';
-import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, roundPairs, stepStop, stopsOf, testReports, walkedClaims, withMark, type Stop } from '../lib/reviewCase';
+import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, roundPairs, stepStop, stopsOf, testReports, tryUrl, walkedClaims, withMark, type Stop } from '../lib/reviewCase';
 import { defaultMethod, loadMethodPrefs, rememberMethod } from '../lib/mergeMethod';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { languageOfPath, parsePatch } from '../lib/pulls';
@@ -25,6 +25,7 @@ import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
 import { CaseRail, CheckStage, ClaimCaption, GapStage, type CaseData } from './ReviewCase';
 import { RoundStage } from './ReviewRound';
+import { TryStage } from './ReviewTry';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
@@ -224,6 +225,7 @@ const keyLabels: Record<ReviewAction, MessageKey> = {
   zoomOut: 'review.key.zoomOut',
   zoomReset: 'review.key.zoomReset',
   openPr: 'review.key.openPr',
+  tryIt: 'review.key.tryIt',
   help: 'review.key.help',
 };
 
@@ -313,9 +315,10 @@ function ReviewCarousel({
   const adversarial = latestAdversarial(events.data, item.ref);
   // The case (M1 of the Case Review): the agent's claims and the proof for
   // each, as the finish reviewer mapped them or the daemon inferred them. A
-  // past agent's machine is gone, and the phone isn't let read it: they
-  // review without claims, as phase S did.
-  const caseOn = !phone && !past;
+  // past agent's machine is gone: it is reviewed without claims, as phase S
+  // did. The phone reads the case too (L5); round two, which reads the
+  // worktree's diff, stays the computer's.
+  const caseOn = !past;
   const caseKey = ['reviewCase', item.ref];
   const caseQuery = useQuery({ queryKey: caseKey, queryFn: () => api.reviewCase(item.ref), enabled: caseOn, retry: false });
   const theCase = caseQuery.data;
@@ -323,11 +326,11 @@ function ReviewCarousel({
   // Round two (L3): the work came back from Send back, and the review opens
   // on what changed since. Claims marked right that nothing touched stay
   // marked and folded, out of the walk, unless the fold is opened.
-  const roundQuery = useQuery({ queryKey: ['reviewRound', item.ref], queryFn: () => api.reviewRound(item.ref), enabled: caseOn, retry: false });
+  const roundQuery = useQuery({ queryKey: ['reviewRound', item.ref], queryFn: () => api.reviewRound(item.ref), enabled: caseOn && !phone, retry: false });
   const round = roundQuery.data ?? undefined;
   const [unfolded, setUnfolded] = useState(false);
   const walked = walkedClaims(claims, unfolded);
-  const caseLoading = caseOn && (caseQuery.isPending || roundQuery.isPending);
+  const caseLoading = caseOn && (caseQuery.isPending || (!phone && roundQuery.isPending));
   // Merge, Mark reviewed and Request changes are verdicts on work that
   // waits for one; anything else is only looked at.
   const awaiting = work ? work.status === 'review' : awaitingReview(item);
@@ -372,6 +375,19 @@ function ReviewCarousel({
   // noting is the claim's note box open under the stage (N opens it).
   const [noting, setNoting] = useState(false);
   useEffect(() => setNoting(false), [stop]);
+  // trying is Try it (L4) on the stage: the agent's own app on its desktop,
+  // at url, with your mouse and keyboard on it while control is on. Only
+  // while its machine is kept: never for a past agent, nor on the phone.
+  // Another stop, or another agent, leaves it.
+  const canTry = !phone && !past;
+  const [trying, setTrying] = useState<{ url: string; control: boolean } | null>(null);
+  useEffect(() => setTrying(null), [stop, item.ref]);
+  const leaveTry = () => {
+    setTrying(null);
+    content.current?.focus();
+  };
+  const tryIt = () => canTry && setTrying((was) => (was ? null : { url: tryUrl(claim, mediaItems), control: true }));
+  const tryAgent = { ref: item.ref, name: item.agent, project: item.project };
   // A mark shows at once; the daemon keeps it against the finish it's on,
   // and the lists read again, as a mark moves the agent in To review.
   const mark = useMutation({
@@ -388,7 +404,8 @@ function ReviewCarousel({
     onSettled: () => refreshInbox(queryClient),
   });
   const markClaim = (value: 'y' | 'n' | '') => {
-    if (!claim) return;
+    // A mark is an answer: a phone without that scope only looks.
+    if (!claim || (phone && !phone.verdicts)) return;
     mark.mutate({ id: claim.id, value });
     // Right goes on to the next stop, for a run of Y; wrong stays, its
     // note open, as Send back will want to say why.
@@ -636,6 +653,8 @@ function ReviewCarousel({
       case 'openPr':
         if (pr) void window.agentbox.openExternal(pr.url);
         return;
+      case 'tryIt':
+        return tryIt();
       case 'previousMedia':
         return proofView.current?.step(-1);
       case 'nextMedia':
@@ -672,6 +691,8 @@ function ReviewCarousel({
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || isTyping(e.target as HTMLElement)) return;
+    // Trying it with control on, the keys are the agent's desktop's.
+    if (trying?.control) return;
     // Ctrl or ⌘ with Enter presses the primary (a merge, from the keyboard,
     // still twice).
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && awaiting && !help && !e.repeat) {
@@ -725,6 +746,12 @@ function ReviewCarousel({
             event.preventDefault();
             setHelp(false);
             content.current?.focus();
+            return;
+          }
+          // With control on, Esc is the agent's desktop's; else it leaves Try it.
+          if (trying) {
+            event.preventDefault();
+            if (!trying.control) leaveTry();
             return;
           }
           if (proofView.current?.pinning()) {
@@ -830,28 +857,34 @@ function ReviewCarousel({
                   if (!wide) setRailChosen(false);
                 }}
                 inert={help}
+                onTry={canTry ? tryIt : undefined}
                 className={cn(!wide && 'absolute inset-y-0 left-0 z-20 max-w-[calc(100%-3rem)] border-r-line-strong bg-modal')}
               />
             )}
             <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
-              {stop === 'round' && round && <RoundStage agent={item.ref} project={item.project} round={round} media={mediaItems} proofRef={proofView} />}
+              {trying && !claim && <TryStage agent={tryAgent} url={trying.url} control={trying.control} onControl={(control) => setTrying({ ...trying, control })} onBack={leaveTry} />}
+              {stop === 'round' && round && !trying && <RoundStage agent={item.ref} project={item.project} round={round} media={mediaItems} proofRef={proofView} />}
               {stop === 'proof' &&
+                !trying &&
                 (media.isPending || caseLoading ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={other} pins={!phone} />)}
               {claim && shownProof && (
                 <div className="flex min-h-0 flex-1 flex-col" data-review-slide="claim">
                   <div className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-                    {media.isPending ? (
+                    {trying ? (
+                      <TryStage agent={tryAgent} url={trying.url} control={trying.control} onControl={(control) => setTrying({ ...trying, control })} onBack={leaveTry} />
+                    ) : media.isPending ? (
                       <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>
                     ) : proofCount(shownProof.proof) > 0 ? (
                       <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} startMedia={shownProof.atMedia} focus={shownProof.focus} pins={!phone} />
                     ) : (
-                      <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} />
+                      <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} onTry={canTry ? tryIt : undefined} />
                     )}
                   </div>
-                  <ClaimCaption claim={claim} n={claimAt + 1} count={claims.length} source={theCase?.source ?? ''} onMark={markClaim} noting={noting} onNoting={setNoting} />
+                  <ClaimCaption claim={claim} n={claimAt + 1} count={claims.length} source={theCase?.source ?? ''} onMark={markClaim} noting={noting} onNoting={setNoting} onTry={canTry ? tryIt : undefined} trying={!!trying} />
                 </div>
               )}
               {stop === 'diff' &&
+                !trying &&
                 (phone && pr ? (
                   <div className="flex min-h-0 flex-1 flex-col" data-review-slide="changes">
                     {phone.files(item.project, pr)}
@@ -875,7 +908,7 @@ function ReviewCarousel({
                 ) : (
                   <AgentDiff agent={item.ref} past={past} />
                 ))}
-              {stop === 'pr' && pr && !phone && (
+              {stop === 'pr' && pr && !phone && !trying && (
                 <div className="mx-auto grid w-full max-w-4xl content-start gap-4 p-5" data-review-details>
                   <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line" data-review-slide="pr">
                     <h3 className="flex min-w-0 items-center gap-2 border-b border-line-faint px-4 py-2 text-ui font-medium text-primary">
@@ -899,7 +932,7 @@ function ReviewCarousel({
                   </section>
                 </div>
               )}
-              {(stop === 'ci' || stop === 'tests' || stop === 'finish' || stop === 'adversarial') && <CheckStage stop={stop} project={item.project} data={caseData} />}
+              {(stop === 'ci' || stop === 'tests' || stop === 'finish' || stop === 'adversarial') && !trying && <CheckStage stop={stop} project={item.project} data={caseData} />}
             </section>
           </div>
           {changing && (

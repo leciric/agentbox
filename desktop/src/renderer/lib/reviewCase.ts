@@ -265,3 +265,35 @@ export function roundPairs(r: T.ReviewRound): Pair[] {
 export function roundAlone(r: T.ReviewRound): { added: T.MediaItem[]; gone: T.MediaItem[] } {
   return { added: r.evidence.filter((e) => !e.before && e.after).map((e) => e.after!), gone: r.evidence.filter((e) => e.before && !e.after).map((e) => e.before!) };
 }
+
+// Try it (L4 of the Case Review): the review opens the agent's own app on
+// its desktop, at the page its proof was taken on, while its machine is
+// kept. tryUrl is that page: the URL a browser screenshot of the claim's
+// was taken at (meta.url), else the agent's latest screenshot's, for a gap
+// that has no proof, else '' (the desktop as it is).
+export function tryUrl(claim: Pick<T.CaseClaim, 'evidence'> | undefined, media: readonly Pick<T.MediaItem, 'id' | 'meta' | 'createdAt'>[]): string {
+  const web = (m: Pick<T.MediaItem, 'meta'> | undefined) => (m?.meta?.url && /^https?:\/\//i.test(m.meta.url) ? m.meta.url : '');
+  const byId = new Map(media.map((m) => [m.id, m]));
+  for (const e of claim?.evidence ?? []) {
+    const url = web(byId.get(e.media));
+    if (url) return url;
+  }
+  const latest = [...media].filter((m) => web(m)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  return web(latest);
+}
+
+// tryOutside is where your own browser reaches url, a page of the agent's
+// machine: through the daemon's preview proxy (addr) when it is on the
+// machine itself (localhost), else url as it is. '' when the proxy is off.
+export function tryOutside(url: string, agent: { name: string; project: string }, addr: string | undefined): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return '';
+  }
+  if (!['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(u.hostname)) return url;
+  if (!addr) return '';
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  return `http://${port}.${agent.name}.${agent.project}.localhost:${addr.split(':').pop()}${u.pathname}${u.search}${u.hash}`;
+}

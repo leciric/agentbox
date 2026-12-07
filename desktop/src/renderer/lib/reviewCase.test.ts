@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stepStop, stopsOf, testReports, testTotals, walkedClaims } from './reviewCase.ts';
+import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stepStop, stopsOf, testReports, testTotals, tryOutside, tryUrl, walkedClaims } from './reviewCase.ts';
 
 const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
 
@@ -169,4 +169,26 @@ test('round two opens first, folds carried claims and pairs round one with round
   assert.deepEqual(roundCounts(round), { commits: 1, notes: 2, answered: 1, evidence: 3 });
   assert.deepEqual(roundPairs(round).map((p) => [p.key, p.before.id, p.after.id]), [['round:menu', 'm1', 'm2']]);
   assert.deepEqual(roundAlone(round), { added: [item('n')], gone: [item('o')] });
+});
+
+test('Try it opens the page a claim was shown on, else the latest one, else none', () => {
+  const media = [
+    { id: 'a', meta: { url: 'http://localhost:5173/settings' }, createdAt: '2026-12-07T10:00:00Z' },
+    { id: 'b', meta: { url: 'http://localhost:5173/accounts' }, createdAt: '2026-12-07T11:00:00Z' },
+    { id: 'c', meta: { target: 'display' }, createdAt: '2026-12-07T12:00:00Z' },
+    { id: 'd', meta: { url: 'about:blank' }, createdAt: '2026-12-07T13:00:00Z' },
+  ] as T.MediaItem[];
+  assert.equal(tryUrl({ evidence: [{ media: 'c' }, { media: 'a' }] }, media), 'http://localhost:5173/settings');
+  assert.equal(tryUrl({ evidence: [] }, media), 'http://localhost:5173/accounts');
+  assert.equal(tryUrl(undefined, media), 'http://localhost:5173/accounts');
+  assert.equal(tryUrl(undefined, [media[2]]), '');
+});
+
+test('Try it in your own browser goes through the preview proxy for the machine’s own pages', () => {
+  const agent = { name: 'agent-15', project: 'app' };
+  assert.equal(tryOutside('http://localhost:5173/settings?tab=2#x', agent, '127.0.0.1:7777'), 'http://5173.agent-15.app.localhost:7777/settings?tab=2#x');
+  assert.equal(tryOutside('http://127.0.0.1/', agent, ':7777'), 'http://80.agent-15.app.localhost:7777/');
+  assert.equal(tryOutside('https://example.com/a', agent, undefined), 'https://example.com/a');
+  assert.equal(tryOutside('http://localhost:3000/', agent, undefined), '');
+  assert.equal(tryOutside('not a url', agent, ':7777'), '');
 });
