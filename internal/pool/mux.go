@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/hashicorp/yamux"
 
 	"agentbox/hubapi"
@@ -97,7 +96,9 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 	if time.Now().Before(m.retryAt) {
 		return nil, nil, errNoMux
 	}
-	conn, err := c.dial(ctx, id, runnerapi.PathMux, nil)
+	// Resumable: a hub replica going away cuts the connection, not the
+	// streams on it, the AI tool's turn among them.
+	conn, config, err := c.dialResumable(ctx, id, runnerapi.PathMux, nil)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
@@ -110,9 +111,9 @@ func (c *Client) session(ctx context.Context, id string) (*yamux.Session, *http.
 		}
 		return nil, nil, errNoMux
 	}
-	s, err := yamux.Client(websocket.NetConn(context.Background(), conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	s, err := yamux.Client(conn, config)
 	if err != nil {
-		_ = conn.CloseNow()
+		_ = conn.Close()
 		m.retryAt = time.Now().Add(muxRetryFailed)
 		return nil, nil, errNoMux
 	}

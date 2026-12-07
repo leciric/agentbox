@@ -123,9 +123,14 @@ func (t *heldTunnel) init(kind, id string, session *yamux.Session) {
 // runs; or, once t is retiring, to the replica holding its replacement.
 // Counted before it looks, so that the drain, which marks t retiring and
 // then waits for the count to fall to 0, cuts nothing that went on it.
+// A resumable stream isn't counted: cut, it dials again, through another
+// replica, and carries on (hubapi.DialResumable), so the drain needn't wait
+// for it to end, which for a daemon's mux is never.
 func (s *Server) serveHeld(t *heldTunnel, p *httputil.ReverseProxy, w http.ResponseWriter, r *http.Request) {
-	t.inflight.Add(1)
-	defer t.inflight.Add(-1)
+	if !resumable(r) {
+		t.inflight.Add(1)
+		defer t.inflight.Add(-1)
+	}
 	if t.retiring.Load() && s.forward(w, r, t.kind, t.id) {
 		return
 	}
@@ -152,6 +157,10 @@ func (t *heldTunnel) redial(ctx context.Context) bool {
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusNoContent
 }
+
+// resumable reports whether r is a WebSocket that resumes on another
+// connection when its own is cut (hubapi.HeaderResume).
+func resumable(r *http.Request) bool { return r.Header.Get(hubapi.HeaderResume) != "" }
 
 // forwardedKey marks a request another replica passed on: it is served here
 // or not at all, never passed on again.
@@ -328,8 +337,27 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, kind, id string
 	if !ok {
 		return false
 	}
-	s.forwarding.Add(1)
-	defer s.forwarding.Add(-1)
+	if resumable(r) {
+		// Not waited for: the drain cuts it as it ends, and it resumes
+		// through another replica.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		s.resumingMu.Lock()
+		if s.resuming == nil {
+			s.resuming = map[*context.CancelFunc]struct{}{}
+		}
+		s.resuming[&cancel] = struct{}{}
+		s.resumingMu.Unlock()
+		defer func() {
+			s.resumingMu.Lock()
+			delete(s.resuming, &cancel)
+			s.resumingMu.Unlock()
+		}()
+		r = r.WithContext(ctx)
+	} else {
+		s.forwarding.Add(1)
+		defer s.forwarding.Add(-1)
+	}
 	client := clientIP(r)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -494,6 +522,13 @@ func (s *Server) Drain(ctx context.Context) {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+	// The resumable streams it passes on are cut now, rather than when the
+	// process exits: their far ends dial again, through another replica.
+	s.resumingMu.Lock()
+	for cancel := range s.resuming {
+		(*cancel)()
+	}
+	s.resumingMu.Unlock()
 	s.logf("went away: %d tunnels moved to another replica, %d closed idle for their far end to dial again, %d cut short", moved.Load(), idle.Load(), cut.Load())
 }
 

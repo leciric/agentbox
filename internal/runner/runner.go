@@ -131,6 +131,9 @@ type runner struct {
 	pushed   wipState // what was last pushed
 	pushMu   sync.Mutex
 	listens  map[string]func() // stops the listener on each socket path
+	// resumes are the daemon's streams (its mux, its sockets) that carry on
+	// when their connection through the hub drops and the daemon dials again.
+	resumes hubapi.ResumeServer
 
 	usage *usageSampler // the pod's latest Usage
 
@@ -231,9 +234,23 @@ func Run(ctx context.Context, cfg Config) error {
 	everPushed := r.pushed != (wipState{})
 	r.mu.Unlock()
 	r.leaving(leaving, err == nil && (res.Pushed || everPushed))
+	if why == "released" {
+		// Its daemon ends the placement as soon as it has the answer, which
+		// closes the tunnel: going first, the runner would look vanished.
+		select {
+		case <-gone:
+		case <-time.After(releaseWait):
+		}
+	}
 	r.stopListens()
+	// The daemon's streams end now, rather than waiting to resume.
+	r.resumes.CloseAll(time.Second)
 	return nil
 }
+
+// releaseWait is how long a released runner waits for its daemon to end the
+// placement before it exits anyway.
+const releaseWait = 5 * time.Second
 
 // leaving tells the hub the runner is going away for reason
 // (hubapi.PathPoolRunnerLeaving), with whether it pushed its work; nothing
