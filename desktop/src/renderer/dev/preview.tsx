@@ -342,6 +342,9 @@
 //                           &section=general Settings on that section;
 //                           &destroy=4000 makes destroying an agent take 4s
 //                           and succeed
+//   ?move=1                 with ?pool=1, Continue on another machine, open on
+//                           agent-99: this machine, the pools and the paired
+//                           AgentBoxes it can move to
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
 //   ?pool=1                 pools connected (Settings → General → Pools), the
@@ -420,6 +423,7 @@ import { api } from '../lib/api';
 import { Markdown } from '../components/chat/Markdown';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
+import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { shareFixture } from './share';
 import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
@@ -500,6 +504,7 @@ const podAgent = params.get('pod') === '1'; // agent-99 as a pool agent (dev/pod
 const power = params.get('power');
 const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
+const moveAgent = params.get('move') === '1';
 const pool = params.get('pool') === '1';
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
@@ -1387,6 +1392,7 @@ function Preview() {
   if (usage) return <UsagePreview />;
   if (notify) return <NotificationsPreview scenario={notify} />;
   if (newAgent) return <NewAgentDialog project={PROJECT} onClose={() => {}} onCreated={() => {}} />;
+  if (moveAgent) return <MoveAgentDialog agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} open onOpenChange={() => {}} />;
 
   if (power) {
     return (
