@@ -23,7 +23,8 @@ AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's fro
   pipe. `agentbox wsl install` installs WSL itself behind Windows' administrator prompt (exit
   status 3: Windows has to restart), `agentbox wsl init` makes the distro; both apps' Setup run them.
 - **Installing** is one line per system, both scripts in `internal/installsh` (tested against fake
-  machines, published by `scripts/r2-publish.sh` with each stable release): `install.sh` on Linux
+  machines, attached to each stable GitHub release by `release.yml`, served from
+  `releases/latest/download/`): `install.sh` on Linux
   and a Mac, `install.ps1` on Windows.
 - **The native app** (`native/`, Rust and GPUI, experimental) is a second client of the socket with
   the `agentbox` tool built in (`scripts/native-cli.sh`), packaged by `scripts/native-package.sh`.

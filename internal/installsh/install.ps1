@@ -1,6 +1,6 @@
 # Installs AgentBox on Windows, in PowerShell:
 #
-#   irm https://downloads.useagentbox.dev/install.ps1 | iex
+#   irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1 | iex
 #
 # It checks this computer first and downloads nothing until every check
 # passes: 64-bit Windows 10 version 2004 or later (or Windows 11), 8 GB of
@@ -21,9 +21,10 @@
 #   -Channel   $env:AGENTBOX_CHANNEL = 'nightly'    the newest nightly, not the newest release
 #   -NoOpen    $env:AGENTBOX_INSTALL_NO_OPEN = 1    don't open AgentBox afterwards
 #
-#   & ([scriptblock]::Create((irm https://downloads.useagentbox.dev/install.ps1))) -Check
+#   & ([scriptblock]::Create((irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1))) -Check
 #
-# $env:DOWNLOADS_URL points it at another copy of the downloads. It runs in
+# $env:RELEASES_URL points it at another list of releases, and
+# $env:DOWNLOADS_URL at another copy of their files (<url>/<tag>/<file>). It runs in
 # Windows PowerShell 5.1, which every Windows has, and in PowerShell 7.
 #
 # All of it is one function, called on the last line: a download cut off
@@ -44,7 +45,11 @@ function Install-AgentBox {
     $ProgressPreference = 'SilentlyContinue'
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-    $downloads = 'https://downloads.useagentbox.dev'
+    # The list of releases is on our own site (internal/update's
+    # DefaultReleasesURL); their files are on GitHub.
+    $releasesUrl = 'https://downloads.useagentbox.dev/releases.json'
+    if ($env:RELEASES_URL) { $releasesUrl = $env:RELEASES_URL }
+    $downloads = 'https://github.com/leciric/agentbox/releases/download'
     if ($env:DOWNLOADS_URL) { $downloads = $env:DOWNLOADS_URL.TrimEnd('/') }
     if (-not $Channel) { $Channel = $env:AGENTBOX_CHANNEL }
     if (-not $Channel) { $Channel = 'stable' }
@@ -62,7 +67,7 @@ function Install-AgentBox {
         $onWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
         if (-not $onWindows) {
             Write-Host "This script installs AgentBox on Windows. On Linux and on a Mac:"
-            Write-Host "  curl -fsSL $downloads/install.sh | sh"
+            Write-Host "  curl -fsSL https://github.com/leciric/agentbox/releases/latest/download/install.sh | sh"
             return 1
         }
         $system = Get-CimInstance Win32_ComputerSystem
@@ -141,7 +146,7 @@ function Install-AgentBox {
     try {
         # releases.json is newest first, in GitHub's shape. A nightly is a
         # prerelease whose tag says nightly.
-        $releases = Invoke-RestMethod -Uri "$downloads/releases.json" -UseBasicParsing
+        $releases = Invoke-RestMethod -Uri $releasesUrl -UseBasicParsing
         $tag = $null
         foreach ($r in @($releases)) {
             $nightly = [bool]$r.prerelease -and ($r.tag_name -match '-nightly\.')
@@ -151,7 +156,7 @@ function Install-AgentBox {
             }
         }
         if (-not $tag) {
-            Write-Host "Couldn't find a $Channel release in $downloads/releases.json."
+            Write-Host "Couldn't find a $Channel release in $releasesUrl."
             return 1
         }
         $version = $tag.TrimStart('v')
@@ -159,7 +164,7 @@ function Install-AgentBox {
         if ($Native) { $asset = "AgentBox-Native-experimental-$version-windows-x64-setup.exe" }
 
         Write-Host "==> Downloading AgentBox $version ($asset)"
-        $sums = (Invoke-WebRequest -Uri "$downloads/releases/$tag/SHA256SUMS" -UseBasicParsing).Content
+        $sums = (Invoke-WebRequest -Uri "$downloads/$tag/SHA256SUMS" -UseBasicParsing).Content
         if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
         $want = $null
         foreach ($line in ($sums -split "`n")) {
@@ -175,7 +180,7 @@ function Install-AgentBox {
             return 1
         }
         $setup = Join-Path $tmp $asset
-        Invoke-WebRequest -Uri "$downloads/releases/$tag/$asset" -OutFile $setup -UseBasicParsing
+        Invoke-WebRequest -Uri "$downloads/$tag/$asset" -OutFile $setup -UseBasicParsing
         $got = (Get-FileHash -Algorithm SHA256 -Path $setup).Hash.ToLower()
         if ($got -ne $want) {
             Write-Host "The download doesn't match the release's SHA256SUMS (want $want, got $got): nothing was installed."
@@ -192,7 +197,7 @@ function Install-AgentBox {
         } else {
             $run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
             if ($run.ExitCode -ne 0) {
-                Write-Host "The installer failed (exit status $($run.ExitCode)): nothing was installed. Run it yourself to see why: $downloads/releases/$tag/$asset"
+                Write-Host "The installer failed (exit status $($run.ExitCode)): nothing was installed. Run it yourself to see why: $downloads/$tag/$asset"
                 return 1
             }
         }

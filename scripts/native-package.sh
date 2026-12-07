@@ -26,9 +26,7 @@
 # Every asset is named AgentBox-Native-experimental-<version>-…, which nothing
 # that looks for the Electron app's files matches: the app's own update
 # (latest-linux.yml, AgentBox-<version>-<arch>-setup.exe/-portable.exe by
-# name), install.sh (AgentBox-<version>-amd64.deb, …), and r2-page.py, which
-# lists these under "Native app (experimental)" and never offers them on its
-# download button.
+# name) and install.sh (AgentBox-<version>-amd64.deb, …).
 #
 # Beside them, three more files with the exact names the app's own update asks
 # for (native/crates/app/src/update.rs, asset_name; <arch> is Node's, x64 or
@@ -38,8 +36,8 @@
 # and -mac-arm64.app.tar.gz (the signed .app). nightly.yml's SHA256SUMS lists
 # them (its agentbox-* glob). A copy installed from the .deb is under /usr and
 # is never overwritten: its update opens the release page instead. They are
-# lowercase agentbox-native-*, so the Electron app's update, install.sh and
-# r2-page.py (which hides them) don't see them. A test pins the names:
+# lowercase agentbox-native-*, so the Electron app's update and install.sh
+# don't see them. A test pins the names:
 # update.rs, release_files_match_the_packaging.
 #
 # On Windows, AgentBox-Native-experimental-<version>-windows-x64-setup.exe is
@@ -195,7 +193,7 @@ Package: agentbox-native
 Version: ${version/-/\~}
 Architecture: $arch
 Maintainer: AgentBox <https://github.com/leciric/agentbox>
-Homepage: https://downloads.useagentbox.dev
+Homepage: https://github.com/leciric/agentbox
 Section: devel
 Priority: optional
 Depends: $depends
@@ -222,7 +220,7 @@ pkgname = agentbox-native
 pkgbase = agentbox-native
 pkgver = ${version/-/_}-1
 pkgdesc = AgentBox's native desktop app (experimental), a client of the same AgentBox daemon
-url = https://downloads.useagentbox.dev
+url = https://github.com/leciric/agentbox
 builddate = $(date +%s)
 packager = AgentBox <https://github.com/leciric/agentbox>
 size = $(du -sb "$pm/usr" | cut -f1)

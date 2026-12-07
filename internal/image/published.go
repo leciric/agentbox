@@ -30,8 +30,7 @@ import (
 // out at their tools.txt pins, and those of Codex and OpenCode when they're on, and makes it its own as it would a local build.
 // It lives on this repository's GitHub releases, one prerelease per image
 // version, tagged image-<version> and never marked latest, so app releases and
-// their update check don't see it, and on the CDN the app's releases are
-// downloaded from, under images/image-<version>/, which is tried first.
+// their update check don't see it.
 // Assets are flat, so each carries its architecture, and the image is split
 // into parts, which Setup downloads at once, joins and checks:
 //
@@ -47,12 +46,14 @@ import (
 // when the download fails or a component is on.
 
 // DefaultImagesURLs are where published images are, the first preferred,
-// unless the daemon's AGENTBOX_IMAGES_URL says otherwise: the CDN in front of
-// the R2 bucket the app's releases are downloaded from, and GitHub's release
-// downloads, which need no authentication since the repository is public and
-// have every image the CDN has. Build adds /image-<version>/<asset>.
+// unless the daemon's AGENTBOX_IMAGES_URL says otherwise: GitHub's release
+// downloads, which need no authentication since the repository is public, and
+// where the app's own releases download from too. Build adds
+// /image-<version>/<asset>. (Images were also copied to the R2 bucket behind
+// downloads.useagentbox.dev, tried first; nothing is copied there any more,
+// and an AgentBox from before then that asks for a newer image there is sent
+// on to GitHub by the 404.)
 var DefaultImagesURLs = []string{
-	"https://downloads.useagentbox.dev/images",
 	"https://github.com/leciric/agentbox/releases/download",
 }
 

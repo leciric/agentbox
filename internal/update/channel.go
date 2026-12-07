@@ -22,26 +22,28 @@ const (
 )
 
 // DefaultReleasesURL is the list of releases unless AGENTBOX_RELEASES_URL says
-// otherwise: releases.json in the Cloudflare R2 bucket the release and nightly
-// workflows publish to (scripts/r2-publish.sh), newest first, in the shape of
-// GitHub's release list. The repository is private, so GitHub's own list and
-// downloads answer nobody but its collaborators. useagentbox.dev only
-// ever answers with a stable release, so the nightly channel asks here as well.
+// otherwise: releases.json, the newest stable release and the newest nightly,
+// newest first, in the shape of GitHub's release list, which the release and
+// nightly workflows write to the Cloudflare R2 bucket behind
+// downloads.useagentbox.dev (scripts/r2-releases-json.sh). Each release's files
+// download from GitHub (Releases), where the list points them. The list stays
+// on our own domain: GitHub's API allows an address 60 unauthenticated
+// requests an hour, and installations already out there read it here.
+// useagentbox.dev only ever answers with a stable release, so the nightly
+// channel asks here as well.
 const DefaultReleasesURL = "https://downloads.useagentbox.dev/releases.json"
 
-// ReleasePage is the page of the release tagged tag, beside the release list
-// at base (DefaultReleasesURL when empty): releases/<tag>/index.html, which
-// scripts/r2-publish.sh writes into the directory holding the release's
-// assets. The directory itself is the AppImage's update feed
-// (desktop/src/shared/appUpdate.ts). An R2 bucket serves no directory
-// listing or index, so the page is named in full.
-func ReleasePage(base, tag string) string {
-	list, err := url.Parse(cmp.Or(base, DefaultReleasesURL))
-	if err != nil {
-		return ""
-	}
-	page := list.ResolveReference(&url.URL{Path: "releases/" + url.PathEscape(tag) + "/index.html"})
-	return page.String()
+// Releases is where AgentBox's releases are published, as GitHub releases of
+// the public repository: Releases+"/download/<tag>/<file>" is a release's file,
+// Releases+"/latest/download/<file>" the latest stable release's, and
+// Releases+"/tag/<tag>" its page.
+const Releases = "https://github.com/leciric/agentbox/releases"
+
+// ReleasePage is the page of the release tagged tag on GitHub, which shows
+// its notes and its files. The AppImage's update feed is the directory its
+// files download from, beside it (desktop/src/shared/appimageupdate.ts).
+func ReleasePage(tag string) string {
+	return Releases + "/tag/" + url.PathEscape(tag)
 }
 
 // nightlyVersion is what the nightly workflow calls a build:
@@ -128,6 +130,7 @@ func LatestRelease(ctx context.Context, base, channel string) (Latest, error) {
 	}
 	var releases []struct {
 		Tag        string `json:"tag_name"`
+		Page       string `json:"html_url"`
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
@@ -148,7 +151,7 @@ func LatestRelease(ctx context.Context, base, channel string) (Latest, error) {
 			continue
 		}
 		if v := strings.TrimPrefix(rel.Tag, "v"); best.Version == "" || Newer(v, best.Version) {
-			best = Latest{Version: v, URL: ReleasePage(base, rel.Tag)}
+			best = Latest{Version: v, URL: page(rel.Page, rel.Tag)}
 			for _, a := range rel.Assets {
 				best.Assets = append(best.Assets, Asset(a))
 			}
@@ -158,4 +161,13 @@ func LatestRelease(ctx context.Context, base, channel string) (Latest, error) {
 		return Latest{}, fmt.Errorf("release list: no release")
 	}
 	return best, nil
+}
+
+// page is a release's page as the list gives it (html_url, as GitHub's own
+// list does), when that is a web page, or else its page on GitHub.
+func page(listed, tag string) string {
+	if u, err := url.Parse(listed); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		return listed
+	}
+	return ReleasePage(tag)
 }
