@@ -7,7 +7,7 @@ The page shows every release in releases.json (the newest stable and the
 newest nightly) as a card, its assets grouped by platform, and leads with a
 download button for the visitor's OS taken from tag's release (the stable one
 when no tag is given). <notes dir>/<tag>.html, when there, is the release's
-notes as GitHub renders them. It looks like agentbox.linting.dev (zinc,
+notes as GitHub renders them. It looks like useagentbox.dev (zinc,
 violet, Inter where installed, light and dark) and is one file that requests
 nothing else: downloads are absolute URLs, so the same page works at the
 bucket's root and in releases/<tag>/.
@@ -250,7 +250,7 @@ footer a:hover{{color:var(--strong)}}
 </head>
 <body>
 <header><div class="wrap">
-<a class="brand" href="https://agentbox.linting.dev">{logo}AgentBox</a>
+<a class="brand" href="https://useagentbox.dev">{logo}AgentBox</a>
 <button class="toggle" id="theme" type="button" aria-label="Switch theme">{theme}</button>
 </div></header>
 <main class="wrap">
@@ -264,7 +264,7 @@ footer a:hover{{color:var(--strong)}}
 {cards}
 </div>
 </main>
-<footer><div class="wrap">AgentBox · <a href="https://agentbox.linting.dev">agentbox.linting.dev</a> · check a download against its release’s SHA256SUMS</div></footer>
+<footer><div class="wrap">AgentBox · <a href="https://useagentbox.dev">useagentbox.dev</a> · check a download against its release’s SHA256SUMS</div></footer>
 <script>
 (function(){{
   var c={choices},ua=navigator.userAgent,os=/Mac/.test(ua)?"mac":/Win/.test(ua)?"windows":"linux",n={{linux:"Linux",mac:"macOS",windows:"Windows"}};

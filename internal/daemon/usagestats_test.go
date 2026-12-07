@@ -13,7 +13,7 @@ import (
 	"agentbox/internal/api"
 )
 
-// fakeUsage stands in for agentbox.linting.dev: it answers the update check,
+// fakeUsage stands in for useagentbox.dev: it answers the update check,
 // and keeps every usage report it is sent.
 type fakeUsage struct {
 	mu      sync.Mutex

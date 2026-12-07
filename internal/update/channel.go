@@ -25,9 +25,9 @@ const (
 // otherwise: releases.json in the Cloudflare R2 bucket the release and nightly
 // workflows publish to (scripts/r2-publish.sh), newest first, in the shape of
 // GitHub's release list. The repository is private, so GitHub's own list and
-// downloads answer nobody but its collaborators. agentbox.linting.dev only
+// downloads answer nobody but its collaborators. useagentbox.dev only
 // ever answers with a stable release, so the nightly channel asks here as well.
-const DefaultReleasesURL = "https://downloads.agentbox.linting.dev/releases.json"
+const DefaultReleasesURL = "https://downloads.useagentbox.dev/releases.json"
 
 // ReleasePage is the page of the release tagged tag, beside the release list
 // at base (DefaultReleasesURL when empty): releases/<tag>/index.html, which

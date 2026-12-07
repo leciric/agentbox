@@ -61,7 +61,7 @@ func (s *Server) watchUpdates(ctx context.Context) {
 const settingUpdatePing = "update_ping_day"
 
 // pingInstall counts the install, once a UTC day: the one request to
-// agentbox.linting.dev, which carries the install's ID, version, OS and
+// useagentbox.dev, which carries the install's ID, version, OS and
 // architecture. The day is kept only once the server answered, so a failure is
 // tried again with the next check. The usage stats not sent yet go with it,
 // whatever it found (usagestats.go).

@@ -1954,8 +1954,8 @@ const nightlyVersion = '0.11.0-nightly.20260929.12';
 function nightlyStatus(current: string, channel: string): T.UpdateStatus {
   const available =
     channel === 'nightly'
-      ? { version: '0.11.0-nightly.20260930.13', url: 'https://downloads.agentbox.linting.dev/releases/v0.11.0-nightly.20260930.13/index.html' }
-      : { version: '0.10.0', url: 'https://downloads.agentbox.linting.dev/releases/v0.10.0/index.html' };
+      ? { version: '0.11.0-nightly.20260930.13', url: 'https://downloads.useagentbox.dev/releases/v0.11.0-nightly.20260930.13/index.html' }
+      : { version: '0.10.0', url: 'https://downloads.useagentbox.dev/releases/v0.10.0/index.html' };
   return { current, enabled: true, channel, nightly: true, available, checkedAt: new Date().toISOString() };
 }
 export function seedNightly(queryClient: QueryClient): void {

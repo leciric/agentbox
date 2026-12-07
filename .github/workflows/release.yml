@@ -411,7 +411,7 @@ jobs:
 
   # The repository is private, so its releases answer nobody but its
   # collaborators: users download from the Cloudflare R2 bucket
-  # agentbox-releases (https://downloads.agentbox.linting.dev), and the app
+  # agentbox-releases (https://downloads.useagentbox.dev), and the app
   # checks for updates there (internal/update's DefaultReleasesURL). Its own
   # job, so that a rerun after a failure here leaves GitHub's release alone.
   # One at a time with the other workflow's, since both rewrite releases.json.

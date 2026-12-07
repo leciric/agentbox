@@ -115,7 +115,7 @@ func TestLatestReleasePicksTheNewestReleaseOrNightly(t *testing.T) {
 
 func TestReleasePageIsBesideTheList(t *testing.T) {
 	for _, tc := range []struct{ base, want string }{
-		{"", "https://downloads.agentbox.linting.dev/releases/v0.11.0/index.html"},
+		{"", "https://downloads.useagentbox.dev/releases/v0.11.0/index.html"},
 		{"https://example.com/agentbox/releases.json?x=1", "https://example.com/agentbox/releases/v0.11.0/index.html"},
 		{"http://127.0.0.1:8080", "http://127.0.0.1:8080/releases/v0.11.0/index.html"},
 	} {
