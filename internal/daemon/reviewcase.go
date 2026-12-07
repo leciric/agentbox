@@ -25,6 +25,9 @@ import (
 // An agent's work as a case (api.ReviewCase, M1 of the Case Review): what it
 // was asked, what it claims, and the proof of each claim.
 //
+// The claims the agent declared itself (claims.go) come first, exactly as it
+// wrote them, whichever way the rest was made (withAgentClaims).
+//
 // The finish reviewer writes one as it reviews a finish (reviewAsk's CASE:
 // block, read by parseCase), which is kept against that finish
 // (review_cases, the latest only). Where there is none for the agent's latest
@@ -126,6 +129,7 @@ func (s *Server) keepReviewCase(ctx context.Context, a state.Agent, finish, mode
 // read loosely: {"image": 3}, {"media": "settings-after"}, 3 or "image 3".
 type caseJSON struct {
 	Claims []struct {
+		ID       string            `json:"id"`
 		Text     string            `json:"text"`
 		Kind     string            `json:"kind"`
 		Status   string            `json:"status"`
@@ -179,6 +183,7 @@ func parseCase(answer string, images []reviewImage, items []state.Media) *api.Re
 		byName[strings.ToLower(trimMediaExt(it.Name))] = it.ID
 	}
 	out := &api.ReviewCase{Source: api.CaseSourceReviewer, Claims: []api.CaseClaim{}}
+	var ids []string
 	for _, cl := range in.Claims {
 		text := oneLine(cl.Text, maxCaseText)
 		if text == "" {
@@ -203,12 +208,21 @@ func parseCase(answer string, images []reviewImage, items []state.Media) *api.Re
 			c.Status = api.CaseSaid // shown by nothing it named
 		}
 		out.Claims = append(out.Claims, c)
+		ids = append(ids, cl.ID)
 		if len(out.Claims) == maxCaseClaims {
 			break
 		}
 	}
+	// A claim the agent declared keeps its ID, which is how the case finds
+	// it again (withAgentClaims); the rest are numbered.
+	seen := map[string]bool{}
 	for i := range out.Claims {
-		out.Claims[i].ID = "c" + strconv.Itoa(i+1)
+		id := strings.ToLower(strings.TrimSpace(ids[i]))
+		if agent.CheckClaimID(id) != nil || seen[id] {
+			id = "c" + strconv.Itoa(i+1)
+		}
+		seen[id] = true
+		out.Claims[i].ID = id
 	}
 	out.Gaps = caseList(in.Gaps)
 	out.Unlinked = caseList(in.Unlinked)
@@ -538,6 +552,11 @@ func (s *Server) caseOf(ctx context.Context, a state.Agent, finish string) (api.
 	default:
 		return api.ReviewCase{}, err
 	}
+	claims, err := s.store.Claims(ctx, a.Project, a.Name)
+	if err != nil {
+		return api.ReviewCase{}, err
+	}
+	c = withAgentClaims(c, claims, items)
 	if len(c.Left) == 0 && report != nil {
 		c.Left = caseList(report.RemainingIssues)
 	}

@@ -2450,6 +2450,10 @@ pub struct MediaMeta {
     pub side: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub raw: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub claims: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<CaseRect>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2526,6 +2530,10 @@ pub struct ScreenshotRequest {
     pub pair: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub side: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub claims: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub focus: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2549,6 +2557,8 @@ pub struct RecordRequest {
     pub side: String,
     #[serde(rename = "noEdit", skip_serializing_if = "is_empty")]
     pub no_edit: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub claims: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -2627,6 +2637,8 @@ pub struct AddMediaRequest {
     pub pair: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub side: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub claims: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

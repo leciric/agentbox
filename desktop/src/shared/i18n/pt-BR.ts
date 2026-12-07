@@ -566,6 +566,7 @@ export const ptBR: Messages = {
   'review.pins.button': 'Fixar',
   'review.pins.buttonTitle': 'Fixar uma nota em um ponto da imagem',
   'review.pins.how': 'Arraste sobre o que está errado, ou clique · Esc para parar',
+  'review.focus.label': 'O agente aponta aqui',
   'review.pins.nothing': 'Não há imagem aqui para fixar uma nota',
   'review.pins.title': 'Nota neste ponto',
   'review.pins.titleAt': 'Nota neste ponto aos {at}',

@@ -505,9 +505,9 @@ Taste, polish, more tests and anything outside the task are not problems. Don't 
 
 Before the verdict, set the work out as a case, for the user who reviews it after you: a line "CASE:", then one JSON block, in a ` + "```json" + ` fence, of this shape:
 
-{"claims": [{"text": "...", "kind": "visual", "status": "shown", "evidence": [{"image": 3}, {"media": "settings-after"}], "files": ["src/settings.ts"], "reviewer": "..."}], "gaps": ["..."], "unlinked": ["..."]}
+{"claims": [{"id": "...", "text": "...", "kind": "visual", "status": "shown", "evidence": [{"image": 3}, {"media": "settings-after"}], "files": ["src/settings.ts"], "reviewer": "..."}], "gaps": ["..."], "unlinked": ["..."]}
 
-- claims: what the work claims to do, from the task, its summary and its pull request; one sentence each, at most %[3]d, the most important first.
+- claims: what the work claims to do, at most %[3]d. First each of the agent's own claims, under "What it claims" below when it made any: its id and its text as it wrote them, with your status and findings. Then what else the work claims, from the task, its summary and its pull request, with no id: one sentence each, the most important first.
 - kind: visual (something people see), behaviour (something that happens when used) or code (neither).
 - status: checked (you verified it in the diff or a test), shown (media shows it), said (only claimed) or failed (it is untrue or broken).
 - evidence: the images that show it, by number, and media by name; none for a claim nothing shows.
@@ -545,6 +545,7 @@ func (s *Server) reviewPrompt(ctx context.Context, a state.Agent, ev api.AgentEv
 		section(fmt.Sprintf("Asked of it since (%d of %d)", i+1, len(asked)), ask)
 	}
 	section("What it said when it finished", headBytes(cmp.Or(s.chat.LastMessage(a), ev.Summary), maxReviewSaid))
+	section("What it claims", s.reviewClaims(ctx, a))
 	if ev.PR != nil {
 		section(fmt.Sprintf("Its pull request, #%d: %s", ev.PR.Number, ev.PR.Title), cmp.Or(s.reviewPRBody(ctx, a, ev.PR.Number), "(no description, or it couldn't be read)"))
 	}
@@ -558,6 +559,38 @@ func (s *Server) reviewPrompt(ctx context.Context, a state.Agent, ev api.AgentEv
 			acp.ContentBlock{Type: "image", MimeType: "image/jpeg", Data: base64.StdEncoding.EncodeToString(im.jpeg)})
 	}
 	return prompt, images
+}
+
+// reviewClaims lists the claims a declared, by ID, for the review to check:
+// the media that names each is marked in "Its media".
+func (s *Server) reviewClaims(ctx context.Context, a state.Agent) string {
+	claims, err := s.store.Claims(ctx, a.Project, a.Name)
+	if err != nil || len(claims) == 0 {
+		return ""
+	}
+	lines := []string{"Its own claims, each with its id; the media it says proves one is marked \"proof of <id>\" below."}
+	for _, c := range claims {
+		kind := ""
+		if c.Kind != "" {
+			kind = " (" + c.Kind + ")"
+		}
+		lines = append(lines, fmt.Sprintf("- %s%s: %s", c.ID, kind, c.Text))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// proofOf is what a media line of the review says of the claims the item is
+// proof of, and the part of it that shows them: "" for none.
+func proofOf(it state.Media) string {
+	var meta agent.MediaMeta
+	if json.Unmarshal([]byte(it.Meta), &meta) != nil || len(meta.Claims) == 0 {
+		return ""
+	}
+	out := ", proof of " + strings.Join(meta.Claims, ", ")
+	if f := meta.Focus; f != nil {
+		out += fmt.Sprintf(" (shown in the box from %.0f%%,%.0f%% to %.0f%%,%.0f%% of the picture)", f.X*100, f.Y*100, (f.X+f.W)*100, (f.Y+f.H)*100)
+	}
+	return out
 }
 
 // reviewAsks is the task a was created with, and the last few messages it
@@ -682,7 +715,7 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 				continue
 			}
 			images = append(images, reviewImage{label: fmt.Sprintf("screenshot %q, taken %s", it.Name, at), jpeg: im, media: it.ID})
-			lines = append(lines, fmt.Sprintf("- %s screenshot %q: image %d", at, it.Name, len(images)))
+			lines = append(lines, fmt.Sprintf("- %s screenshot %q%s: image %d", at, it.Name, proofOf(it), len(images)))
 		case agent.MediaRecording:
 			var meta agent.MediaMeta
 			_ = json.Unmarshal([]byte(it.Meta), &meta)
@@ -701,7 +734,7 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 				sec := f.sec
 				images = append(images, reviewImage{label: fmt.Sprintf("recording %q, frame %d of %d (%s)", it.Name, i+1, len(frames), f.at), jpeg: f.jpeg, media: it.ID, at: &sec})
 			}
-			lines = append(lines, fmt.Sprintf("- %s recording %q, %s: frames in images %d to %d", at, it.Name, length, first, len(images)))
+			lines = append(lines, fmt.Sprintf("- %s recording %q, %s%s: frames in images %d to %d", at, it.Name, length, proofOf(it), first, len(images)))
 		case agent.MediaNote:
 			if notes++; notes > maxReviewNotes {
 				continue
@@ -709,7 +742,7 @@ func (s *Server) reviewMedia(ctx context.Context, a state.Agent) (string, []revi
 			text := strings.Join(strings.Fields(cmp.Or(it.Text, it.Name)), " ")
 			lines = append(lines, fmt.Sprintf("- %s note: %s", at, headBytes(text, 300)))
 		default:
-			lines = append(lines, fmt.Sprintf("- %s %s %q", at, it.Kind, it.Name))
+			lines = append(lines, fmt.Sprintf("- %s %s %q%s", at, it.Kind, it.Name, proofOf(it)))
 		}
 	}
 	if notes > maxReviewNotes {

@@ -141,6 +141,11 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	}
 	handle("GET /v1/self/media/{id}/file", s.selfMediaFile(self))
 	handle("DELETE /v1/self/media/{id}", s.selfDeleteMedia(self))
+	// What it claims its work does, which its media names as proof and the
+	// review is built around (claims.go).
+	handle("GET /v1/self/claims", s.claims("list", self))
+	handle("POST /v1/self/claims", s.claims("add", self))
+	handle("DELETE /v1/self/claims/{id}", s.claims("remove", self))
 	// Its project's memory: it reads all of it, and appends what it found,
 	// what it produced and how its task went. Writing a memory down and
 	// saying what the project is doing now are not an agent's to do.

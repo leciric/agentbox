@@ -12,6 +12,7 @@ import { pairStart, placeholderShape, ReviewCompare, ReviewVideos, usePicSize, t
 import { barHeightOf, Clip, clock, Placeholder, useSize, Viewport, type ClipHandle } from './ReviewZoom';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
+import { FocusLayer } from './ReviewFocus';
 import { PinLayer, type PinTarget } from './ReviewPins';
 
 export { clock };
@@ -56,8 +57,9 @@ export interface ProofHandle {
 const reserve = { padding: 32, bar: 40, compare: 44 };
 
 // start is where a recording on stage first starts, the second a claim
-// points at; pins, whether notes can be pinned on the pictures (M3).
-export function ReviewProof({ ref, project, proof, start, pins }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; pins?: boolean }) {
+// points at; pins, whether notes can be pinned on the pictures (M3); focus,
+// the region of each picture that shows the claim, outlined on it (L1).
+export function ReviewProof({ ref, project, proof, start, pins, focus }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; pins?: boolean; focus?: Record<string, T.CaseRect> }) {
   const t = useT();
   const shown = gallery(proof);
   const [at, setAt] = useState(0);
@@ -79,6 +81,9 @@ export function ReviewProof({ ref, project, proof, start, pins }: { ref?: Ref<Pr
   const chapter = rec ? chapterAt(rec.chapters, time) : -1;
   // The screenshots taken during the chapter playing are lit in the strip.
   const lit = new Set(rec?.chapters[chapter]?.shots.map((s) => s.id));
+  // The picture on stage whose part the claim points at: a pair's after, or
+  // its before when only that has one (both halves are in the compare).
+  const focused = !focus || !current ? undefined : current.kind === 'screenshot' ? current.media.id : current.kind === 'pair' && current.pair.after.kind !== 'recording' ? [current.pair.after.id, current.pair.before.id].find((id) => focus[id]) : undefined;
   const target: PinTarget | undefined = !pins || !current ? undefined : current.kind === 'pair' ? { id: current.pair.after.id, kind: current.pair.after.kind === 'recording' ? 'recording' : 'screenshot' } : current.kind === 'recording' ? { id: current.take.media.id, kind: 'recording' } : current.kind === 'screenshot' ? { id: current.media.id, kind: 'screenshot' } : undefined;
   const pick = (n: number) => {
     setPinning(false);
@@ -156,6 +161,7 @@ export function ReviewProof({ ref, project, proof, start, pins }: { ref?: Ref<Pr
             time={time}
             onTime={setTime}
           />
+          {focused && focus?.[focused] && <FocusLayer key={focused} id={focused} rect={focus[focused]} />}
           {target && <PinLayer key={target.id} target={target} pinning={pinning} onDone={() => setPinning(false)} />}
           </div>
         )}

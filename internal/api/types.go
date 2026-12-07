@@ -3222,6 +3222,27 @@ const (
 	CaseSourceInferred = "inferred"
 )
 
+// AgentClaim is one thing an agent declares its work does, in its own words
+// (agentbox claim add, or the report tool's claims): L1 of the Case Review.
+// ID is the agent's own short name for it, which its media names with
+// --claim; Kind is CaseVisual, CaseBehaviour, CaseCode or "" for unsaid. The
+// case puts these first, exactly as written, with the media that names them
+// as their proof, and the finish reviewer checks them.
+type AgentClaim struct {
+	ID        string    `json:"id"`
+	Text      string    `json:"text"`
+	Kind      string    `json:"kind,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// AddClaimRequest is POST .../claims: a claim to add, or to replace the one
+// of the same ID.
+type AddClaimRequest struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+	Kind string `json:"kind,omitempty"`
+}
+
 // CaseClaim is one thing the agent claims its work does. Status is how we
 // know: CaseChecked (a test, CI or the reviewer verified it), CaseShown (media
 // shows it), CaseSaid (nothing does) or CaseFailed (a check, or the reviewer,
@@ -4050,6 +4071,12 @@ type MediaMeta struct {
 	// Raw is an edited recording's original, unedited: the name of its file,
 	// served with ?raw=1. Both have the same timeline.
 	Raw string `json:"raw,omitempty"`
+	// Claims are the IDs of the agent's claims (AgentClaim) this item is
+	// proof of, and Focus the part of a screenshot that shows them, as
+	// fractions of the picture: the box of the element the agent named when
+	// it took it (L1 of the Case Review).
+	Claims []string  `json:"claims,omitempty"`
+	Focus  *CaseRect `json:"focus,omitempty"`
 }
 
 type MediaCut struct {
@@ -4072,6 +4099,12 @@ type ScreenshotRequest struct {
 	// <pair>-<side>.
 	Pair string `json:"pair,omitempty"`
 	Side string `json:"side,omitempty"`
+	// Claims are the agent's claims it is proof of (MediaMeta.Claims).
+	// Focus is what in it shows them: a CSS selector on the browser's page,
+	// whose box is taken as the picture is, or "x,y,w,h" in the picture's
+	// pixels for any target.
+	Claims []string `json:"claims,omitempty"`
+	Focus  string   `json:"focus,omitempty"`
 }
 
 type RecordRequest struct {
@@ -4093,6 +4126,8 @@ type RecordRequest struct {
 	// edited as it stops: zoomed in on the clicks, with its notes as
 	// captions. An edited recording keeps its original beside it (MediaMeta.Raw).
 	NoEdit bool `json:"noEdit,omitempty"`
+	// Claims are the agent's claims it is proof of (MediaMeta.Claims).
+	Claims []string `json:"claims,omitempty"`
 }
 
 type RecordingStatus struct {
@@ -4109,10 +4144,11 @@ type AddMediaRequest struct {
 	Path string `json:"path"`
 	Kind string `json:"kind,omitempty"`
 	Name string `json:"name,omitempty"`
-	// Pair and Side make it one half of a before/after pair, as
-	// ScreenshotRequest's do.
-	Pair string `json:"pair,omitempty"`
-	Side string `json:"side,omitempty"`
+	// Pair and Side make it one half of a before/after pair, and Claims the
+	// proof of claims, as ScreenshotRequest's do.
+	Pair   string   `json:"pair,omitempty"`
+	Side   string   `json:"side,omitempty"`
+	Claims []string `json:"claims,omitempty"`
 }
 
 type NoteRequest struct {

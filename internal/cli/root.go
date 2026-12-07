@@ -377,6 +377,7 @@ func NewRootCmd() *cobra.Command {
 		newHostCmd(a),
 		newBrowserCmd(a),
 		newMediaCmd(a),
+		newClaimCmd(a),
 		newMachinesCmd(a),
 		newAndroidCmd(a),
 		newIOSCmd(a),

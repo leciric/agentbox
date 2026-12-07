@@ -174,7 +174,7 @@ func newAndroidScreenshotCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			item, err := c.Screenshot(cmd.Context(), ref, api.ScreenshotRequest{Target: "android", Name: name, Pair: pair.pair, Side: pair.side()})
+			item, err := c.Screenshot(cmd.Context(), ref, api.ScreenshotRequest{Target: "android", Name: name, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
 			if err != nil {
 				return err
 			}
@@ -201,7 +201,7 @@ func newAndroidRecordStartCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: "android", Name: name, LimitSeconds: int(limit.Seconds()), Pair: pair.pair, Side: pair.side()})
+			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: "android", Name: name, LimitSeconds: int(limit.Seconds()), Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
 			if err != nil {
 				return err
 			}

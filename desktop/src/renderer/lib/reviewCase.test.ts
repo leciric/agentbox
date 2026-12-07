@@ -105,6 +105,10 @@ test('a claim shows the proof it points at; the rest is other evidence', () => {
   assert.equal(mine.proof.recordings.length, 1);
   assert.equal(mine.proof.screenshots.length, 0);
   assert.equal(mine.at, 9.5);
+  assert.deepEqual(mine.focus, {});
+  // The agent's --focus (or the reviewer's region) is kept by picture.
+  const box = { x: 0.1, y: 0.2, w: 0.3, h: 0.1 };
+  assert.deepEqual(claimProof(proof, claimOf('tabs', 'shown', undefined, [{ media: 'a', region: box }, { media: 'b' }])).focus, { a: box });
   const rest = otherProof(proof, [c]);
   assert.deepEqual(rest.screenshots.map((s) => s.id), ['s1', 's2']);
   assert.equal(proofCount(rest), 2);

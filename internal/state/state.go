@@ -2026,6 +2026,17 @@ var migrations = []string{
 	`ALTER TABLE review_notes ADD COLUMN at_seconds REAL NOT NULL DEFAULT -1`,
 	`ALTER TABLE review_notes ADD COLUMN claim TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE review_notes ADD COLUMN claim_text TEXT NOT NULL DEFAULT ''`,
+	// What an agent claims its work does, in its own words (claims.go): the
+	// case's first claims, which its media names as proof.
+	`CREATE TABLE agent_claims (
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		id         TEXT NOT NULL,
+		text       TEXT NOT NULL,
+		kind       TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent, id)
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2876,6 +2887,7 @@ var projectOwned = []string{
 	"review_notes",
 	"review_cases",
 	"review_marks",
+	"agent_claims",
 	"issue_agents",
 	"checkpoints",
 	"questions",
@@ -3878,6 +3890,9 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 		return err
 	}
 	if err := s.removeReviewNotes(ctx, project, name); err != nil {
+		return err
+	}
+	if err := s.removeClaims(ctx, project, name); err != nil {
 		return err
 	}
 	if err := s.removeReviewCase(ctx, project, name); err != nil {

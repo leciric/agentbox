@@ -218,10 +218,12 @@ func mediaAgent(item api.MediaItem) string {
 }
 
 // pairFlags are --pair, --before and --after, which make what a command keeps
-// one half of a before/after pair, for the review to show the two together.
+// one half of a before/after pair, for the review to show the two together,
+// and --claim, which makes it the proof of the agent's claims (agentbox claim).
 type pairFlags struct {
 	pair          string
 	before, after bool
+	claims        []string
 }
 
 func (p *pairFlags) add(cmd *cobra.Command) {
@@ -229,6 +231,7 @@ func (p *pairFlags) add(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&p.before, "before", false, "the pair's before (its pair taken from the name, like settings-before, without --pair)")
 	cmd.Flags().BoolVar(&p.after, "after", false, "the pair's after")
 	cmd.MarkFlagsMutuallyExclusive("before", "after")
+	cmd.Flags().StringSliceVar(&p.claims, "claim", nil, `make it the proof of your claim of this id (agentbox claim add <id> "<text>"); repeat for more`)
 }
 
 // side is before, after, or "" for neither.
@@ -255,7 +258,7 @@ func newMediaScreenshotCmd(a *app) *cobra.Command {
 			if display {
 				req.Target = "display"
 			}
-			req.Pair, req.Side = pair.pair, pair.side()
+			req.Pair, req.Side, req.Claims = pair.pair, pair.side(), pair.claims
 			c, err := a.scopedClient(cmd, ref)
 			if err != nil {
 				return err
@@ -272,6 +275,7 @@ func newMediaScreenshotCmd(a *app) *cobra.Command {
 	cmd.Flags().StringVar(&req.Target, "target", "", "browser, display or android (default: the browser's page, or the display when the browser has none)")
 	cmd.Flags().BoolVar(&display, "display", false, "same as --target display")
 	cmd.Flags().BoolVar(&req.FullPage, "full-page", false, "the whole page, not just the visible part")
+	cmd.Flags().StringVar(&req.Focus, "focus", "", `what in it shows the claim: a CSS selector on the browser's page, like "[role=tablist]", or x,y,w,h in the picture's pixels`)
 	pair.add(cmd)
 	return cmd
 }
@@ -324,7 +328,7 @@ app's Android tab.`,
 			if err != nil {
 				return err
 			}
-			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.pair, Side: pair.side()})
+			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
 			if err != nil {
 				return err
 			}
@@ -439,7 +443,7 @@ relative paths are relative to the agent's worktree.`,
 				return errors.New("usage: agentbox media add [agent] <path>")
 			}
 			req.Path = rest[0]
-			req.Pair, req.Side = pair.pair, pair.side()
+			req.Pair, req.Side, req.Claims = pair.pair, pair.side(), pair.claims
 			if ref == "" && !filepath.IsAbs(req.Path) {
 				abs, err := filepath.Abs(req.Path)
 				if err != nil {

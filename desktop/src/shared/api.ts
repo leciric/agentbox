@@ -1440,6 +1440,8 @@ export interface MediaMeta {
   pair?: string;
   side?: string;
   raw?: string;
+  claims?: string[];
+  focus?: CaseRect;
 }
 
 export interface MediaCut {
@@ -1487,6 +1489,8 @@ export interface ScreenshotRequest {
   name?: string;
   pair?: string;
   side?: string;
+  claims?: string[];
+  focus?: string;
 }
 
 export interface RecordRequest {
@@ -1499,6 +1503,7 @@ export interface RecordRequest {
   pair?: string;
   side?: string;
   noEdit?: boolean;
+  claims?: string[];
 }
 
 export interface RecordingStatus {
@@ -1546,6 +1551,7 @@ export interface AddMediaRequest {
   name?: string;
   pair?: string;
   side?: string;
+  claims?: string[];
 }
 
 export interface NoteRequest {

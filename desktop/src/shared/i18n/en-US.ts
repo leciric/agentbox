@@ -565,6 +565,7 @@ export const enUS = {
   'review.pins.button': 'Pin',
   'review.pins.buttonTitle': 'Pin a note on a spot in the picture',
   'review.pins.how': 'Drag over what’s wrong, or click it · Esc to stop',
+  'review.focus.label': 'The agent points here',
   'review.pins.nothing': 'There’s no picture here to pin a note on',
   'review.pins.title': 'Note on this spot',
   'review.pins.titleAt': 'Note on this spot at {at}',

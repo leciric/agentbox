@@ -148,7 +148,7 @@ copy 600 pixels wide to look at, and prints its path.`,
 			if err != nil {
 				return err
 			}
-			item, err := c.Screenshot(cmd.Context(), ref, api.ScreenshotRequest{Target: "ios", Name: name, Pair: pair.pair, Side: pair.side()})
+			item, err := c.Screenshot(cmd.Context(), ref, api.ScreenshotRequest{Target: "ios", Name: name, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
 			if err != nil {
 				return err
 			}
