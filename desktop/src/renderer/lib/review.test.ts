@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { countLabel, remainingAfter, wrapWalk, goBack, goForward, mergeBlock, nextPending, startWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, repeatable, isTyping, firstLine, pressable, proofKey, gallery, chapterAt, proofOf, readableName, step } from './review.ts';
+import { remainingAfter, wrapWalk, goBack, goForward, mergeBlock, nextPending, startWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, repeatable, isTyping, firstLine, pressable, proofKey, seeking, gallery, chapterAt, proofOf, readableName, step, latestReview, latestAdversarial } from './review.ts';
 
 const page = (id: string, createdAt: string) => ({ id, createdAt }) as T.Artifact;
 const pr = { number: 12, title: 'feat: dark mode', state: 'open', checks: 'passing', url: '' } as T.PullRequest;
@@ -94,11 +94,6 @@ test('step stops at either end', () => {
   assert.equal(step(0, 0, 1), 0);
 });
 
-test('the list helpers', () => {
-  assert.equal(countLabel(7), '7');
-  assert.equal(countLabel(120), '99+');
-});
-
 test('mergeBlock says why a pull request can’t be merged from the review', () => {
   assert.equal(mergeBlock(pr), null);
   assert.equal(mergeBlock({ ...pr, checks: 'pending' }), null, 'pending checks are the confirmation’s to warn about');
@@ -135,19 +130,29 @@ test('reviewShortcut maps keys to actions, and leaves modified ones alone', () =
   assert.equal(reviewShortcut({ key: 'd' }), 'toggleDiff');
   assert.equal(reviewShortcut({ key: 'j' }), 'nextFile');
   assert.equal(reviewShortcut({ key: 'k' }), 'previousFile');
-  assert.equal(reviewShortcut({ key: 'i' }), 'toggleDetails');
+  assert.equal(reviewShortcut({ key: 'i' }), null);
+  // ↑ ↓ walk the case's rail, F hides it.
+  assert.equal(reviewShortcut({ key: 'ArrowDown' }), 'nextStop');
+  assert.equal(reviewShortcut({ key: 'ArrowUp' }), 'previousStop');
+  assert.equal(reviewShortcut({ key: 'f' }), 'toggleRail');
+  assert.ok(!proofKey('toggleRail') && !proofKey('nextStop') && repeatable('nextStop'));
   assert.equal(reviewShortcut({ key: 'o' }), 'openPr');
   assert.equal(reviewShortcut({ key: '?' }), 'help');
-  // The arrows, Space, [ ] and F work the proof's gallery.
+  // ← →, Space and [ ] work the proof's gallery.
   assert.equal(reviewShortcut({ key: 'ArrowRight' }), 'nextMedia');
   assert.equal(reviewShortcut({ key: 'ArrowLeft' }), 'previousMedia');
   assert.equal(reviewShortcut({ key: ' ' }), 'play');
   assert.equal(reviewShortcut({ key: ']' }), 'nextChapter');
-  assert.equal(reviewShortcut({ key: 'f' }), 'expand');
   assert.ok(proofKey('nextMedia') && !proofKey('toggleDiff'));
+  // Q and H work a before/after pair's comparison; X and V, beside C, do nothing.
+  assert.equal(reviewShortcut({ key: 'q' }), 'compareMode');
+  assert.equal(reviewShortcut({ key: 'h' }), 'highlight');
+  assert.ok(proofKey('compareMode') && !repeatable('compareMode'));
+  assert.equal(reviewShortcut({ key: 'x' }), null);
+  assert.equal(reviewShortcut({ key: 'v' }), null);
   assert.equal(reviewShortcut({ key: 'r', metaKey: true }), null);
   assert.equal(reviewShortcut({ key: 'm', ctrlKey: true }), null);
-  assert.equal(reviewShortcut({ key: 'x' }), null);
+  assert.equal(reviewShortcut({ key: 'z' }), null);
   // Every key the review lists does what it says.
   for (const k of reviewKeys) for (const key of k.match ?? k.keys) assert.equal(reviewShortcut({ key }), k.action, key);
   // A held key moves through files, never merges twice.
@@ -247,4 +252,73 @@ test('a review opened on one agent goes on to the others waiting', () => {
   assert.equal(nextPending(order, 'b', live)?.ref, 'a');
   // A walk keeps its own order.
   assert.deepEqual(walkOrder({ item: live[0], order: ['a', 'c'] }), ['a', 'c']);
+});
+
+// agent-635's counts-project-dark-1920-before showed first and its -after
+// last, with everything else between them.
+test('proofOf shows each before/after pair together, before then after, ahead of the rest', () => {
+  const proof = proofOf(
+    [
+      item('counts-project-dark-1920-before', 'screenshot', '2026-10-28T10:00:00Z'),
+      item('sidebar', 'screenshot', '2026-10-28T10:01:00Z'),
+      item('walk', 'recording', '2026-10-28T10:02:00Z', { meta: { duration: 10 } }),
+      item('first look', 'screenshot', '2026-10-28T10:03:00Z', { meta: { pair: 'menu', side: 'before' } }),
+      item('counts-project-dark-1920-after', 'screenshot', '2026-10-28T10:04:00Z'),
+      item('second look', 'screenshot', '2026-10-28T10:05:00Z', { meta: { pair: 'menu', side: 'after' } }),
+    ],
+    [],
+  );
+  const shown = gallery(proof);
+  assert.deepEqual(
+    shown.map((s) => (s.kind === 'pair' ? `${s.pair.before.id} | ${s.pair.after.id}` : s.kind === 'recording' ? s.take.media.id : s.kind === 'screenshot' ? s.media.id : s.page.id)),
+    ['counts-project-dark-1920-before | counts-project-dark-1920-after', 'first look | second look', 'walk', 'sidebar'],
+  );
+});
+
+// Each letter's neighbours on a QWERTY keyboard.
+const qwerty = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+function neighbours(key: string): string[] {
+  const row = qwerty.findIndex((r) => r.includes(key));
+  const col = qwerty[row].indexOf(key);
+  // Each row sits about half a key right of the one above.
+  const near = (r: number, cols: number[]) => cols.map((c) => qwerty[r]?.[c]).filter((k): k is string => !!k);
+  return [...near(row, [col - 1, col + 1]), ...near(row - 1, [col, col + 1]), ...near(row + 1, [col - 1, col])];
+}
+
+test('no compare key sits next to a verdict', () => {
+  assert.deepEqual(neighbours('c').sort(), ['d', 'f', 'v', 'x']);
+  const verdicts = reviewKeys.filter((k) => k.action === 'merge' || k.action === 'requestChanges' || k.action === 'reviewed').map((k) => k.keys[0].toLowerCase());
+  for (const action of ['compareMode', 'highlight'] as const) {
+    const key = reviewKeys.find((k) => k.action === action)?.keys[0].toLowerCase() ?? '';
+    for (const verdict of verdicts) assert.ok(!neighbours(key).includes(verdict), `${key} is next to ${verdict}`);
+  }
+});
+
+test('a player with focus takes Space and the arrows', () => {
+  assert.ok(seeking('nextMedia', { tagName: 'VIDEO' }));
+  assert.ok(seeking('play', { tagName: 'video' }));
+  assert.ok(!seeking('merge', { tagName: 'VIDEO' }));
+  assert.ok(!seeking('nextMedia', { tagName: 'DIV' }));
+});
+
+test('latestReview is the review of the latest finish, and none while a newer finish waits for one', () => {
+  const ev = (kind: string, ref: string, review?: Partial<T.AgentReview>) => ({ kind, ref, review }) as T.AgentEvent;
+  const pass = { verdict: 'pass', round: 2 };
+  // Newest first.
+  assert.deepEqual(latestReview([ev('reviewed', 'p/a', pass), ev('finished', 'p/a'), ev('reviewed', 'p/a', { verdict: 'problems' })], 'p/a'), pass);
+  assert.equal(latestReview([ev('finished', 'p/a'), ev('reviewed', 'p/a', pass)], 'p/a'), undefined);
+  assert.deepEqual(latestReview([ev('reviewed', 'p/b', { verdict: 'error' }), ev('asked', 'p/a'), ev('reviewed', 'p/a', pass)], 'p/a'), pass);
+  assert.equal(latestReview(undefined, 'p/a'), undefined);
+});
+
+test('latestAdversarial is the adversarial review of the latest finish, and none while a newer finish waits for one', () => {
+  const ev = (kind: string, ref: string, id: string, adversarial?: Partial<T.AdversarialReview>) => ({ kind, ref, id, adversarial }) as T.AgentEvent;
+  const fail = { verdict: 'fail', round: 1, finish: 'f1' };
+  // Newest first.
+  assert.deepEqual(latestAdversarial([ev('reviewed', 'p/a', 'r1'), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f1')], 'p/a'), fail);
+  assert.equal(latestAdversarial([ev('finished', 'p/a', 'f2'), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f1')], 'p/a'), undefined);
+  // An older finish's review recorded after the newer finish: not this one's.
+  assert.equal(latestAdversarial([ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/a', 'f2'), ev('finished', 'p/a', 'f1')], 'p/a'), undefined);
+  assert.deepEqual(latestAdversarial([ev('adversarial_review', 'p/b', 'a2', { verdict: 'ok', finish: 'g1' }), ev('adversarial_review', 'p/a', 'a1', fail), ev('finished', 'p/b', 'g1'), ev('finished', 'p/a', 'f1')], 'p/a'), fail);
+  assert.equal(latestAdversarial(undefined, 'p/a'), undefined);
 });

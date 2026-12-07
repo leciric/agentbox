@@ -1,0 +1,44 @@
+# A git server in the cluster for the runners to clone and push WIP to, in
+# place of GitHub: git daemon over git://, anonymous, push allowed. The runner
+# image has git, so it serves; driver.go pushes the starting commit through
+# the NodePort.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: pool-local-git}
+spec:
+  selector: {matchLabels: {app: pool-local-git}}
+  template:
+    metadata: {labels: {app: pool-local-git}}
+    spec:
+      nodeSelector: {agentbox.io/pool: hub}
+      tolerations: [{key: agentbox.io/pool, operator: Equal, value: hub, effect: NoSchedule}]
+      containers:
+        - name: git
+          image: local/agentbox-runner:main
+          imagePullPolicy: Never
+          command: [bash, -c]
+          args:
+            - |
+              set -e
+              mkdir -p /srv/git && cd /srv/git
+              if [ ! -d repo.git ]; then
+                git init -q --bare -b main repo.git
+                git -C repo.git config receive.denyNonFastForwards false
+                tmp=$(mktemp -d); git -C $tmp init -q -b main
+                echo "# pool-local" > $tmp/README.md
+                git -C $tmp add . && git -C $tmp -c user.name=t -c user.email=t@t commit -qm init
+                git -C $tmp push -q /srv/git/repo.git main
+              fi
+              exec /usr/bin/tini -- git daemon --reuseaddr --base-path=/srv/git --export-all \
+                --enable=receive-pack --informative-errors --verbose /srv/git
+          ports: [{containerPort: 9418}]
+          volumeMounts: [{name: srv, mountPath: /srv/git}]
+      volumes: [{name: srv, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: pool-local-git}
+spec:
+  type: NodePort
+  selector: {app: pool-local-git}
+  ports: [{port: 9418, targetPort: 9418, nodePort: 30418}]

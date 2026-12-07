@@ -3,6 +3,8 @@ package chat
 import (
 	"reflect"
 	"testing"
+
+	"agentbox/internal/state"
 )
 
 func TestSkillPromptRewritesMentionsForEachTool(t *testing.T) {
@@ -26,5 +28,21 @@ func TestSkillPromptRewritesMentionsForEachTool(t *testing.T) {
 		if got := skillPrompt(tc.tool, tc.text, known); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("skillPrompt(%s, %q) = %q; want %q", tc.tool, tc.text, got, tc.want)
 		}
+	}
+}
+
+// A mention of a skill the agent has from its Claude organization is
+// rewritten too: the daemon installs those beside the stored ones.
+func TestSkillNamesIncludeTheOrganizations(t *testing.T) {
+	t.Parallel()
+	m := &Manager{Store: openStore(t), OrgSkills: func(a state.Agent) []string {
+		if a.AI != "claude" {
+			return nil
+		}
+		return []string{"release-notes"}
+	}}
+	a := state.Agent{Project: "p", Name: "agent-01", AI: "claude"}
+	if got := skillPrompt("claude", "$release-notes for v2", m.skillNames(a)); len(got) != 1 || got[0] != "/release-notes for v2" {
+		t.Errorf("got %q", got)
 	}
 }

@@ -1,45 +1,45 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { PrNumberLink } from './PrNumberLink';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileDiff, GitBranch, GitMerge, GitPullRequest, Info, Keyboard, LoaderCircle, MessageSquareText, Play, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDashed, CircleDot, CircleX, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, Keyboard, LoaderCircle, MessageSquare, MessageSquareText, PanelLeftClose, PanelLeftOpen, Undo2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import { pagesFor } from '../lib/pages';
+import { hasChangesPane, usePhoneReview } from '../lib/phoneReview';
 import { projectLabel } from '../lib/projectName';
-import { pageItems, pageTotal, refreshInbox, useReviewPages, withoutAgent } from '../lib/inboxPages';
-import { type Walk, firstLine, goBack, goForward, isTyping, mergeBlock, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type MergeBlock, type ReviewAction } from '../lib/review';
+import { pageItems, refreshInbox, type useReviewPages, withoutAgent } from '../lib/inboxPages';
+import { type Walk, gallery, goBack, goForward, isTyping, latestAdversarial, latestReview, mergeBlock, mergeBlockReason, pressable, proofKey, nextPending, proofOf, remainingAfter, repeatable, seeking, wrapWalk, walkItems, walkOrder, queueOf, reviewKeys, reviewShortcut, step, type ReviewAction } from '../lib/review';
+import { claimIdOf, claimProof, marksVerdict, openingStop, otherProof, proofCount, roundPairs, stepStop, stopsOf, testReports, tryUrl, walkedClaims, withMark, type Stop } from '../lib/reviewCase';
 import { defaultMethod, loadMethodPrefs, rememberMethod } from '../lib/mergeMethod';
-import { isUnseen, markReadySeen, useUnseen } from '../lib/reviewAlert';
-import { useNow } from '../lib/useNow';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { languageOfPath, parsePatch } from '../lib/pulls';
 import { drafts, splitGitDiff } from '../lib/reviewNotes';
-import { Markdown } from './chat/Markdown';
+import { awaitingReview } from '../lib/work';
 import { DiffTable, useHighlighted } from './DiffTable';
 import { NotesList, ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
-import { MoreMedia } from './MediaTab';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
+import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
-import { checksVariants, PullRequestView, stateVariants } from './PullRequestModal';
-import { checksLabels, methodLabels, stateLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
+import { pullDetailQuery, PullRequestView } from './PullRequestModal';
+import { CaseRail, CheckStage, ClaimCaption, GapStage, type CaseData } from './ReviewCase';
+import { RoundStage } from './ReviewRound';
+import { TryStage } from './ReviewTry';
+import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
+import { methodLabels, usePullLabels, usePullMerge } from './PullRequestsPanel';
 import { AIIcon } from './state';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Kbd, Notice } from './ui/card';
-import { Dialog, DialogContent, DialogTitle, fullWhenNarrow } from './ui/dialog';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './ui/menu';
 
-// "Ready to review" is a section of the top bar's inbox (components/Inbox.tsx):
-// the agents that finished and wait for the user to look at their work,
-// newest first, and below them the ones already reviewed, folded. Both lists
-// load a page at a time as they're scrolled (lib/inboxPages.ts). Picking one
-// opens the review carousel (ReviewDialog), which Review all walks through
-// what's waiting. Opening an agent there is seeing it (it leaves the
-// inbox's count), not reviewing it: Mark reviewed moves it to Reviewed, until
-// its work changes. Reviewing turned off in Settings leaves
-// the section out.
+// "Ready to review" is the agents that finished and wait for the user to look
+// at their work, newest first, and the ones already reviewed (v2/ReviewV2.tsx
+// lists both, a page at a time, lib/inboxPages.ts). Picking one opens the
+// review carousel (ReviewDialog), which Review all walks through what's
+// waiting. Mark reviewed moves it to Reviewed, until its work changes.
 
 // A review session is the agent on screen and, when it walks through what's
 // waiting, the order it walks them in (lib/review.ts queueOf). An agent
@@ -49,92 +49,30 @@ export type ReviewSession = Walk;
 
 type ReviewPages = ReturnType<typeof useReviewPages>;
 
-// ReviewSection is the inbox's list of what's waiting. shown is what was
-// new when the inbox opened, which stays marked while it's open.
-export function ReviewSection({ pages, shown, open, onBegin }: { pages: ReviewPages; shown: ReadonlySet<string>; open: boolean; onBegin: (session: ReviewSession) => void }) {
-  const t = useT();
-  const [showReviewed, setShowReviewed] = useState(false);
-  const reviewed = useReviewPages(true, open && showReviewed);
-  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const now = useNow(60_000);
-  const unseen = useUnseen();
-  const isNew = (i: T.ReviewItem) => isUnseen(unseen, i) || isUnseen(shown, i);
-  const items = pageItems(pages.data);
-  const done = pageItems(reviewed.data);
-  const order = items.map((i) => i.ref);
-  return (
-    <section className="border-b border-line-faint pb-1" data-review-list>
-      <div className="flex items-center gap-2 px-2.5 pb-1 pt-2">
-        <span className="text-[11px] font-medium uppercase tracking-wide text-subtle">{t('review.button')}</span>
-        {items.length > 0 && <span className="text-[11px] text-subtle">{t('review.waiting', { count: pageTotal(pages.data) })}</span>}
-        {items.length > 0 && (
-          <Button size="sm" variant="primary" className="ml-auto h-7" data-review-all onClick={() => onBegin({ item: items[0], order })}>
-            <Play />
-            {t('review.reviewAll')}
-          </Button>
-        )}
-      </div>
-      {items.length === 0 ? (
-        <div className="px-3 py-3 text-[12.5px] text-muted">{pages.isPending ? t('common.loading') : t('review.empty')}</div>
-      ) : (
-        <>
-          {items.map((item) => (
-            <ReviewRow key={item.ref} item={item} isNew={isNew(item)} now={now} projects={projects.data} onOpen={() => onBegin({ item, order })} />
-          ))}
-          <MoreMedia pages={pages} />
-        </>
-      )}
-      <div data-reviewed-section>
-        <button
-          type="button"
-          aria-expanded={showReviewed}
-          data-reviewed-toggle
-          onClick={() => setShowReviewed((s) => !s)}
-          className="flex w-full items-center gap-1.5 rounded-md px-3 py-1.5 text-left text-[12px] font-medium text-muted transition hover:bg-surface-raised hover:text-primary"
-        >
-          <ChevronDown className={cn('size-3.5 transition-transform', !showReviewed && '-rotate-90')} />
-          {t('review.reviewedSection')}
-          {done.length > 0 && <span className="text-subtle">{pageTotal(reviewed.data)}</span>}
-        </button>
-        {showReviewed &&
-          (done.length ? (
-            <>
-              {done.map((item) => (
-                <ReviewRow key={item.ref} item={item} isNew={false} now={now} projects={projects.data} onOpen={() => onBegin({ item, order: null })} />
-              ))}
-              <MoreMedia pages={reviewed} />
-            </>
-          ) : (
-            <div className="px-4 py-3 text-[12px] text-subtle">{reviewed.isPending ? t('common.loading') : t('review.reviewedEmpty')}</div>
-          ))}
-      </div>
-    </section>
-  );
-}
-
 // ReviewDialog is the carousel on the session's agent, as the list has it now
-// (its pull request merged, say), with the one after it in the walk.
-// UI v2's has a Reviewed tab (ReviewV2): tabs sit in the carousel's header,
-// and list, while there is one, is shown in the dialog in its place.
+// (its pull request merged, say), with the one after it in the walk. The
+// Work page (WorkView) opens it on any agent's work, live or past: work is
+// what it lists of the agent, and onOpenChat opens its whole chat.
 export function ReviewDialog({
   session,
   pages,
   onSession,
-  tabs,
-  list,
-  onCloseList,
+  work,
+  onOpenChat,
 }: {
   session: ReviewSession | null;
   pages: ReviewPages;
   onSession: (session: ReviewSession | null) => void;
-  tabs?: ReactNode;
-  list?: ReactNode;
-  onCloseList?: () => void;
+  work?: (ref: string) => T.WorkItem | undefined;
+  onOpenChat?: (item: T.ReviewItem, past: boolean) => void;
 }) {
   const t = useT();
   const items = walkItems(pageItems(pages.data), session?.project);
   const current = session && (items.find((i) => i.ref === session.item.ref) ?? session.item);
-  const order = session && walkOrder(session);
+  // Work that waits for no verdict (Work's past, reviewed or running agents)
+  // is looked at on its own: there's nothing to walk on to.
+  const alone = !!session && !!work && work(session.item.ref)?.status !== 'review';
+  const order = session && !alone ? walkOrder(session) : null;
   const next = session && order ? nextPending(order, session.item.ref, items) : undefined;
   const queue = order ? queueOf(order, items) : null;
   const position = queue && session ? { n: queue.indexOf(session.item.ref) + 1, count: queue.length } : undefined;
@@ -158,15 +96,24 @@ export function ReviewDialog({
   };
   return (
     <Dialog
-      open={current !== null || !!list}
+      open={current !== null}
       onOpenChange={(open) => {
-        if (open) return;
-        onSession(null);
-        onCloseList?.();
+        if (!open) onSession(null);
       }}
     >
-      {list}
-      {!list && current && <ReviewCarousel key={current.ref} item={current} position={position} next={next} canBack={!!session?.trail?.length} onNext={advance} onBack={() => session && onSession(goBack(session))} tabs={tabs} />}
+      {current && (
+        <ReviewCarousel
+          key={current.ref}
+          item={current}
+          work={work?.(current.ref)}
+          position={position}
+          next={next}
+          canBack={!!session?.trail?.length}
+          onNext={advance}
+          onBack={() => session && onSession(goBack(session))}
+          onOpenChat={onOpenChat}
+        />
+      )}
     </Dialog>
   );
 }
@@ -188,11 +135,11 @@ export function ReviewRow({ item, isNew, now, projects, onOpen }: { item: T.Revi
         <AIIcon ai={item.ai || 'claude'} className={cn('mt-0.5 size-4 shrink-0', done && 'opacity-60')} />
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex min-w-0 items-baseline gap-2">
-            <span className={cn('truncate text-[13px] font-medium', done ? 'text-secondary' : 'text-primary', !item.title && 'font-mono')}>{item.title || item.agent}</span>
-            {isNew && <span className="shrink-0 rounded-full bg-brand-500 px-1.5 text-[9.5px] font-semibold uppercase leading-4 text-white">{t('review.new')}</span>}
-            <span className="ml-auto shrink-0 text-[11px] text-subtle">{done && item.reviewedAt ? <VerdictText item={item} now={now} /> : timeAgo(item.finishedAt, now)}</span>
+            <span className={cn('truncate text-ui font-medium', done ? 'text-secondary' : 'text-primary', !item.title && 'font-mono')}>{item.title || item.agent}</span>
+            {isNew && <span className="shrink-0 rounded-full bg-brand-500 px-1.5 text-caption font-medium leading-4 text-white">{t('review.new')}</span>}
+            <span className="ml-auto shrink-0 text-caption text-subtle">{done && item.reviewedAt ? <VerdictText item={item} now={now} /> : timeAgo(item.finishedAt, now)}</span>
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-muted">
+          <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted">
             <span className="shrink-0 truncate">{projectLabel(item.project, projects)}</span>
             {item.branch && (
               <>
@@ -200,15 +147,15 @@ export function ReviewRow({ item, isNew, now, projects, onOpen }: { item: T.Revi
                   ·
                 </span>
                 <GitBranch className="size-3 shrink-0 text-faint" />
-                <span className="min-w-0 truncate font-mono text-[11px]">{item.branch}</span>
+                <span className="min-w-0 truncate font-mono text-caption">{item.branch}</span>
               </>
             )}
-            {item.pr && <span className="ml-auto shrink-0 font-mono text-[11px] text-secondary">#{item.pr.number}</span>}
+            {item.pr && <span className="ml-auto shrink-0 font-mono text-caption text-secondary">#{item.pr.number}</span>}
           </span>
         </span>
       </button>
       {!done && (
-        <Button size="sm" variant="secondary" className="mt-2 h-7 shrink-0" onClick={markReviewed} data-review-mark>
+        <Button size="sm" variant="secondary" className="mt-2 h-7 shrink-0" onClick={markReviewed} title={t('review.approveHint', { agent: item.agent })} data-review-mark>
           <Check />
           {t('review.markReviewed')}
         </Button>
@@ -218,14 +165,16 @@ export function ReviewRow({ item, isNew, now, projects, onOpen }: { item: T.Revi
 }
 
 // markItemReviewed records the verdict on the work as shown and takes the
-// agent off the list at once. quiet leaves out its toast, for the review,
-// which goes on to the next agent: "marked reviewed" over a "Merged" toast
-// read as if the merge hadn't happened.
-export function markItemReviewed(queryClient: QueryClient, item: T.ReviewItem, t: ReturnType<typeof useT>, quiet = false) {
+// agent off the list at once: reviewed (Approve, which stops the agent's
+// machine once its work is safe, internal/daemon/reviewfree.go) or
+// dismissed (Drop, which leaves the machine be). quiet leaves out its
+// toast, for the review, which goes on to the next agent: "approved" over a
+// "Merged" toast read as if the merge hadn't happened.
+export function markItemReviewed(queryClient: QueryClient, item: T.ReviewItem, t: ReturnType<typeof useT>, quiet = false, verdict: 'reviewed' | 'dismissed' = 'reviewed') {
   dropFromList(queryClient, item.ref);
   return api
-    .review(item.ref, { verdict: 'reviewed', fingerprint: item.fingerprint })
-    .then(() => !quiet && toast(t('review.marked', { agent: item.title || item.agent })))
+    .review(item.ref, { verdict, fingerprint: item.fingerprint })
+    .then(() => !quiet && toast(t(verdict === 'dismissed' ? 'review.dropped' : 'review.marked', { agent: item.title || item.agent })))
     .catch((err) => toast.error(t('review.failed', { error: errorMessage(err) })))
     .finally(() => refreshInbox(queryClient));
 }
@@ -242,13 +191,6 @@ function VerdictText({ item, now }: { item: T.ReviewItem; now?: number }) {
   return <>{t(item.verdict === 'dismissed' ? 'review.verdict.dismissed' : item.verdict === 'changes' ? 'review.verdict.changes' : 'review.verdict.reviewed', { when })}</>;
 }
 
-const blockLabels: Record<Exclude<MergeBlock, 'merged' | 'closed'>, MessageKey> = {
-  draft: 'review.mergeBlocked.draft',
-  failing: 'review.mergeBlocked.failing',
-  conflict: 'review.mergeBlocked.conflict',
-  noPermission: 'review.mergeBlocked.noPermission',
-};
-
 // settleMs is how long after an agent comes up its Merge and Reviewed wait
 // before taking a click.
 const settleMs = 400;
@@ -257,11 +199,17 @@ const settleMs = 400;
 const armMs = 3000;
 
 const keyLabels: Record<ReviewAction, MessageKey> = {
+  markYes: 'review.key.markYes',
+  markNo: 'review.key.markNo',
+  pin: 'review.key.pin',
   merge: 'review.key.merge',
   requestChanges: 'review.key.requestChanges',
   reviewed: 'review.key.reviewed',
   nextItem: 'review.key.nextItem',
   previousItem: 'review.key.previousItem',
+  previousStop: 'review.key.previousStop',
+  nextStop: 'review.key.nextStop',
+  toggleRail: 'review.key.toggleRail',
   toggleDiff: 'review.key.toggleDiff',
   nextFile: 'review.key.nextFile',
   previousFile: 'review.key.previousFile',
@@ -270,54 +218,122 @@ const keyLabels: Record<ReviewAction, MessageKey> = {
   play: 'review.key.play',
   previousChapter: 'review.key.previousChapter',
   nextChapter: 'review.key.nextChapter',
-  expand: 'review.key.expand',
-  toggleDetails: 'review.key.toggleDetails',
+  compareMode: 'review.key.compareMode',
+  swapRecording: 'review.key.swapRecording',
+  highlight: 'review.key.highlight',
+  zoomIn: 'review.key.zoomIn',
+  zoomOut: 'review.key.zoomOut',
+  zoomReset: 'review.key.zoomReset',
   openPr: 'review.key.openPr',
+  tryIt: 'review.key.tryIt',
   help: 'review.key.help',
 };
 
 // isMac picks ⌘ over Ctrl in the hints.
 const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
 
-// A pane is what the body shows: the proof, which the review opens on, or
-// the diff or the details in its place. D and I (and their buttons in the
-// header) show one and, pressed again, go back to the proof.
-type Pane = 'proof' | 'diff' | 'details';
-
-// ReviewCarousel is one agent's review, built around the decision. The
-// header says what changed (the title and the first line of what the agent
-// said) and where its pull request stands (state and checks); the body is
-// its proof (ReviewProof); the footer is the verdicts, Merge first. The
-// diff, with its line notes (ReviewNotes), and the details (everything the
-// agent said, its branch, the pull request's description and checks) are a
-// key or a click away, in the proof's place. Every action has a key, shown
-// on its button and listed by ?; none fires while typing (isTyping).
-// Opening an agent only sees it; Merge, Mark reviewed and Request changes
-// record a verdict and go on to the next agent.
+// ReviewCarousel is one agent's review, the Case Review's phase S: a view
+// over the whole window, not a box in the middle of it (S3), so the proof
+// gets the room. The header says what it is and whether it can merge; under
+// it, the case's rail (ReviewCase.tsx: what was asked, the report once, the
+// evidence, the checks, what's left open, S1) beside the stage, which shows
+// the stop picked in the rail: the media (ReviewProof), the diff with its
+// line notes (ReviewNotes), the pull request's description, or a check. F
+// hides the rail. The footer is the verdict (S5): one primary, Merge (or
+// Merge when green while checks run, or Approve where there's nothing to
+// merge), Send back beside it, and the rest under More, Approve saying it
+// stops the agent's machine. Every action has a key, shown on its button
+// and listed by ?; none fires while typing (isTyping). Opening an agent
+// only sees it; a verdict records it and goes on to the next agent.
 function ReviewCarousel({
   item,
+  work,
   position,
   next,
   canBack,
   onNext,
   onBack,
-  tabs,
+  onOpenChat,
 }: {
   item: T.ReviewItem;
+  // work is the agent as the Work page lists it: whether it's a past agent,
+  // its task and its report.
+  work?: T.WorkItem;
   position?: { n: number; count: number };
   next?: T.ReviewItem;
   // canBack is whether an agent was shown before this one in the walk.
   canBack: boolean;
   onNext: () => void;
   onBack: () => void;
-  tabs?: ReactNode;
+  onOpenChat?: (item: T.ReviewItem, past: boolean) => void;
 }) {
   const t = useT();
   const queryClient = useQueryClient();
+  // On the phone, what the daemon lets it reach (lib/phoneReview.ts).
+  const phone = usePhoneReview();
+  const past = !!work?.past;
+  // A past agent's media is the project's under its name: its own routes
+  // went with its machine.
   const media = useQuery({
-    queryKey: ['media', item.ref],
-    queryFn: () => api.media(item.ref),
+    queryKey: past ? ['media', item.ref, 'past'] : ['media', item.ref],
+    queryFn: () => (past ? api.projectMedia(item.project, item.agent) : api.media(item.ref)),
   });
+  const mediaItems = Array.isArray(media.data) ? media.data : [];
+  // The task and the final report. The Work page's rows carry them when
+  // listed in full; opened elsewhere, the agent's own row of the project's
+  // Work is read (found by its name), which has both.
+  const listed = work?.task ? work : undefined;
+  // The search matches more than the name (agent-1 finds agent-10, and any
+  // task that mentions it), so it reads on, a few pages at most, until its
+  // own row turns up.
+  const found = useQuery({
+    queryKey: ['work', item.project, 'case', item.agent],
+    queryFn: async () => {
+      let cursor = '';
+      for (let i = 0; i < 5; i++) {
+        const page = await api.workPage(new URLSearchParams({ q: item.agent, limit: '50', ...(cursor && { cursor }) }), item.project);
+        const mine = page.items.find((w) => w.item.ref === item.ref);
+        if (mine || !page.next) return mine ?? null;
+        cursor = page.next;
+      }
+      return null;
+    },
+    enabled: !phone && !listed,
+  });
+  const workItem = listed ?? found.data ?? undefined;
+  const reports = useQuery({
+    queryKey: ['memory', item.project, 'reports', item.agent],
+    queryFn: () => api.memoryReports(item.project, item.agent),
+    enabled: !phone && !work?.report?.summary && !workItem?.report?.summary && (found.isFetched || !!listed),
+  });
+  const report = (work?.report?.summary ? work.report : undefined) ?? (workItem?.report?.summary ? workItem.report : undefined) ?? reports.data?.[0];
+  const task = workItem?.task || work?.task || report?.task;
+  // What the finish and adversarial reviews found, from the project's agent
+  // events, as the agent list and the chat card read them.
+  const events = useQuery({ queryKey: ['agentEvents', item.project], queryFn: () => api.agentEvents(item.project), enabled: !phone });
+  const finish = latestReview(events.data, item.ref);
+  const adversarial = latestAdversarial(events.data, item.ref);
+  // The case (M1 of the Case Review): the agent's claims and the proof for
+  // each, as the finish reviewer mapped them or the daemon inferred them. A
+  // past agent's machine is gone: it is reviewed without claims, as phase S
+  // did. The phone reads the case too (L5); round two, which reads the
+  // worktree's diff, stays the computer's.
+  const caseOn = !past;
+  const caseKey = ['reviewCase', item.ref];
+  const caseQuery = useQuery({ queryKey: caseKey, queryFn: () => api.reviewCase(item.ref), enabled: caseOn, retry: false });
+  const theCase = caseQuery.data;
+  const claims = theCase?.claims ?? [];
+  // Round two (L3): the work came back from Send back, and the review opens
+  // on what changed since. Claims marked right that nothing touched stay
+  // marked and folded, out of the walk, unless the fold is opened.
+  const roundQuery = useQuery({ queryKey: ['reviewRound', item.ref], queryFn: () => api.reviewRound(item.ref), enabled: caseOn && !phone, retry: false });
+  const round = roundQuery.data ?? undefined;
+  const [unfolded, setUnfolded] = useState(false);
+  const walked = walkedClaims(claims, unfolded);
+  const caseLoading = caseOn && (caseQuery.isPending || (!phone && roundQuery.isPending));
+  // Merge, Mark reviewed and Request changes are verdicts on work that
+  // waits for one; anything else is only looked at.
+  const awaiting = work ? work.status === 'review' : awaitingReview(item);
   const pages = useProjectPages(item.project);
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   // The pull request as the project's list has it now, merged under us say,
@@ -328,9 +344,81 @@ function ReviewCarousel({
     enabled: !!item.pr,
   });
   const pr = (item.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item.pr;
-  const proof = proofOf(media.data ?? [], pagesFor(pages.data, item.ref));
-  const [pane, setPane] = useState<Pane>('proof');
-  const toggle = (p: Pane) => setPane((now) => (now === p ? 'proof' : p));
+  // Its check runs, for the rail's CI row and the CI stop.
+  // Read again whenever the project's pull requests are (the pulls event),
+  // so a rerun that fails doesn't leave the rail saying they passed.
+  const detail = useQuery({ ...pullDetailQuery(item.project, pr?.number ?? 0), enabled: !!pr && !phone });
+  const pullsRead = pulls.dataUpdatedAt;
+  useEffect(() => {
+    if (pullsRead && pr) void queryClient.invalidateQueries({ queryKey: pullDetailQuery(item.project, pr.number).queryKey });
+    // Only a new read of the list says to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pullsRead]);
+  const proof = proofOf(mediaItems, phone ? [] : pagesFor(pages.data, item.ref));
+  const tests = testReports(mediaItems);
+  const hasMedia = gallery(proof).length > 0;
+  // With claims, the media stop is what no claim points at: Other evidence.
+  const other = claims.length ? otherProof(proof, claims) : proof;
+  const changesPane = hasChangesPane(phone, pr);
+  const stops = stopsOf({ media: proofCount(other) > 0, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial, claims: walked.map((c) => c.id), round: !!round });
+  // A stop picked by hand for this agent stays; otherwise the review opens
+  // on the first claim that needs you, or without claims on the media, or
+  // on the diff when there's none.
+  const [picked, setPicked] = useState<Stop>();
+  const stop = openingStop(stops, picked, hasMedia, !media.isPending && !pages.isPending && !caseLoading, walked);
+  const claimId = claimIdOf(stop);
+  const claimAt = claimId ? claims.findIndex((c) => c.id === claimId) : -1;
+  const claim = claimAt >= 0 ? claims[claimAt] : undefined;
+  const shownProof = claim ? claimProof(proof, claim) : undefined;
+  // Whether the stage shows media, which takes the media's keys.
+  const onProof = stop === 'proof' || (!!shownProof && proofCount(shownProof.proof) > 0) || (stop === 'round' && !!round && roundPairs(round).length > 0);
+  // noting is the claim's note box open under the stage (N opens it).
+  const [noting, setNoting] = useState(false);
+  useEffect(() => setNoting(false), [stop]);
+  // trying is Try it (L4) on the stage: the agent's own app on its desktop,
+  // at url, with your mouse and keyboard on it while control is on. Only
+  // while its machine is kept: never for a past agent, nor on the phone.
+  // Another stop, or another agent, leaves it.
+  const canTry = !phone && !past;
+  const [trying, setTrying] = useState<{ url: string; control: boolean } | null>(null);
+  useEffect(() => setTrying(null), [stop, item.ref]);
+  const leaveTry = () => {
+    setTrying(null);
+    content.current?.focus();
+  };
+  const tryIt = () => canTry && setTrying((was) => (was ? null : { url: tryUrl(claim, mediaItems), control: true }));
+  const tryAgent = { ref: item.ref, name: item.agent, project: item.project };
+  // A mark shows at once; the daemon keeps it against the finish it's on,
+  // and the lists read again, as a mark moves the agent in To review.
+  const mark = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: string }) => api.markClaim(item.ref, { finish: theCase?.finish ?? '', claim: id, mark: value }),
+    onMutate: ({ id, value }) => {
+      const was = queryClient.getQueryData<T.ReviewCase>(caseKey);
+      if (was) queryClient.setQueryData<T.ReviewCase>(caseKey, withMark(was, id, value));
+      return { was };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.was) queryClient.setQueryData(caseKey, ctx.was);
+      toast.error(t('review.claims.markFailed', { error: errorMessage(err) }));
+    },
+    onSettled: () => refreshInbox(queryClient),
+  });
+  const markClaim = (value: 'y' | 'n' | '') => {
+    // A mark is an answer: a phone without that scope only looks.
+    if (!claim || (phone && !phone.verdicts)) return;
+    mark.mutate({ id: claim.id, value });
+    // Right goes on to the next stop, for a run of Y; wrong stays, its
+    // note open, as Send back will want to say why.
+    if (value === 'y') setPicked(stepStop(stops, stop, 1));
+    if (value === 'n') setNoting(true);
+  };
+  const marks = marksVerdict(claims, 0);
+  const toggle = (s: Stop) => setPicked(stop === s ? 'proof' : s);
+  // The rail, beside the stage where the window is wide and over it where
+  // it isn't; F shows or hides it either way.
+  const wide = useWide();
+  const [railChosen, setRailChosen] = useState<boolean>();
+  const rail = railChosen ?? wide;
   const [help, setHelp] = useState(false);
   const labels = usePullLabels(item.project);
   // The review's own "Merged" toast says whose it was and where it went.
@@ -341,14 +429,11 @@ function ReviewCarousel({
       toast.success(t('review.merged', { number: merged.number, agent: item.agent, base: merged.baseBranch || item.pr?.baseBranch || '' }), { description: merged.title });
       refreshInbox(queryClient);
     },
-    { quiet: true },
+    { quiet: true, confirmed: !!phone },
   );
   const blocked = pr ? mergeBlock(pr, pulls.data) : null;
   const canMerge = !!pr && blocked !== 'merged' && blocked !== 'closed';
-  const mergeReason = blocked && blocked !== 'merged' && blocked !== 'closed' ? t(blockLabels[blocked], { base: pr?.baseBranch ?? '' }) : undefined;
-
-  // Opening an agent's work is seeing it, which only leaves the inbox's count.
-  useEffect(() => markReadySeen({ ref: item.ref, fingerprint: item.fingerprint }), [item.ref, item.fingerprint]);
+  const mergeReason = pr ? mergeBlockReason(pr, pulls.data) : undefined;
 
   const [marking, setMarking] = useState(false);
   // A click that lands within settleMs of an agent coming up is the second
@@ -358,11 +443,12 @@ function ReviewCarousel({
     shownAt.current = performance.now();
   }, []);
   const settled = () => performance.now() - shownAt.current > settleMs;
-  const [picked, setPicked] = useState<string>();
+  const [pickedMethod, setPickedMethod] = useState<string>();
   const [methodOpen, setMethodOpen] = useState(false);
-  const method = picked && merge.methods.includes(picked) ? picked : defaultMethod(merge.methods, loadMethodPrefs(), item.project);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const method = pickedMethod && merge.methods.includes(pickedMethod) ? pickedMethod : defaultMethod(merge.methods, loadMethodPrefs(), item.project);
   const pickMethod = (m: string) => {
-    setPicked(m);
+    setPickedMethod(m);
     rememberMethod(item.project, m);
   };
   const prOpen = pr?.state === 'open';
@@ -375,9 +461,54 @@ function ReviewCarousel({
     onNext();
   };
   const reviewAndGo = () => !marking && settled() && markReviewed();
+  // Drop takes it off the list with no verdict on the work: its machine
+  // stays, as for work that won't be used.
+  const dropAndGo = () => {
+    if (marking || !settled()) return;
+    setMarking(true);
+    void markItemReviewed(queryClient, item, t, false, 'dismissed');
+    onNext();
+  };
+  // Merge when green (Settings, off by default): reviewed now, and merged by
+  // the daemon with the method picked here once the checks pass, at once
+  // when they already do. The review goes on; the toast can take it back.
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const resolve = useMutation({
+    mutationFn: ({ number, method }: { number: number; method: string }) => api.mergeWhenGreen(item.project, number, { method, agent: item.agent, fingerprint: item.fingerprint }),
+    onMutate: () => {
+      dropFromList(queryClient, item.ref);
+      onNext();
+    },
+    onSuccess: (mark) =>
+      toast(t('review.mergeWhenGreen.queued', { number: mark.number }), {
+        description: item.title || item.agent,
+        action: { label: t('review.mergeWhenGreen.cancel'), onClick: () => void cancelMergeWhenGreen(queryClient, item.project, mark.number, t) },
+      }),
+    onError: (err) => toast.error(t('review.mergeWhenGreen.failed', { error: errorMessage(err) })),
+    onSettled: () => refreshInbox(queryClient),
+  });
+  const resolveAndGo = () => pr && !mergeDisabled && !resolve.isPending && settled() && resolve.mutate({ number: pr.number, method });
   // Merged, it's reviewed too (quietly: the "Merged" toast is the news) and
   // the review goes on to the next agent.
-  const mergeAndGo = () => pr && !mergeDisabled && settled() && merge.mergeWith(pr, method, markReviewed);
+  // A project with no remote has no pull requests: its agent's branch is
+  // merged here, into the branch it started from (MergeAgentRequest).
+  const noRemote = !!projects.data?.find((p) => p.name === item.project)?.noRemote;
+  const localMerge = !pr && noRemote && !past && !phone;
+  const mergeHere = useMutation({
+    mutationFn: () => api.mergeAgent(item.ref),
+    onSuccess: (m) => {
+      toast.success(t(m.upToDate ? 'review.mergeHere.upToDate' : 'review.mergeHere.done', { branch: m.branch, into: m.into }));
+      void queryClient.invalidateQueries({ queryKey: ['diff', item.ref] });
+      markReviewed();
+    },
+    onError: (err) => toast.error(t('review.mergeHere.failed', { error: errorMessage(err) })),
+  });
+  const mergeAndGo = () => {
+    if (localMerge) return !mergeHere.isPending && settled() && mergeHere.mutate();
+    // A phone's merge is confirmed there first, as its Pull requests' is.
+    if (phone) return pr && !mergeDisabled && settled() && merge.request(pr, { method, done: markReviewed });
+    return pr && !mergeDisabled && settled() && merge.mergeWith(pr, method, markReviewed);
+  };
   // A merge can't be undone and M is one key, so from the keyboard it takes
   // two: the first arms it (the footer says so), a second within armMs merges.
   // A click on Merge is deliberate enough on its own.
@@ -388,34 +519,50 @@ function ReviewCarousel({
     return () => clearTimeout(id);
   }, [armed]);
   const mergeKey = () => {
-    if (!pr || mergeDisabled) return;
+    if (!localMerge && (!pr || mergeDisabled)) return;
     if (!armed) return setArmed(true);
     setArmed(false);
     mergeAndGo();
   };
-  // Request changes opens a box over the footer; what's written goes to the
+  // Send back opens a box over the footer; what's written goes to the
   // agent's chat (the daemon wakes its machine), and the review goes on.
   // Notes on the diff's lines go with it (ReviewNotes), the drafts listed
   // in its box. Enter is a new line there; Ctrl or ⌘ with it sends.
   const [changing, setChanging] = useState(false);
   const [note, setNote] = useState('');
   const changesBox = useRef<HTMLTextAreaElement>(null);
-  const notes = useReviewNotes(item.ref);
+  const notes = useReviewNotes(item.ref, !phone, mediaItems);
   const pendingNotes = drafts(notes.notes);
+  // Claims marked wrong go back with the notes; one with a note of its own
+  // is said by its note.
+  const wrongClaims = claims.filter((c) => c.mark === 'n' && !pendingNotes.some((n) => n.target === 'claim' && n.claim === c.id));
+  const wrongText = wrongClaims.length ? `${t('review.claims.wrongIntro')}\n${wrongClaims.map((c) => `- ${c.text}`).join('\n')}` : '';
+  const verdict = marksVerdict(claims, pendingNotes.length);
+  // The review moves on as soon as they're sent: the daemon may have to start
+  // the agent's machine before it answers. If they don't go, the agent is
+  // back in the list, and what was written is in the toast, to copy.
   const send = useMutation({
-    mutationFn: (text: string) => api.requestChanges(item.ref, { text, fingerprint: item.fingerprint, notes: pendingNotes.map((n) => n.id) }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: reviewNotesKey(item.ref) });
+    mutationFn: (text: string) => api.requestChanges(item.ref, { text: [wrongText, text].filter(Boolean).join('\n\n'), fingerprint: item.fingerprint, notes: pendingNotes.map((n) => n.id) }),
+    onMutate: () => {
       dropFromList(queryClient, item.ref);
       toast(t('review.changesSent', { agent: item.agent }));
-      refreshInbox(queryClient);
       onNext();
     },
-    onError: (err) => toast.error(t('review.changesFailed', { error: errorMessage(err) })),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: reviewNotesKey(item.ref) });
+      refreshInbox(queryClient);
+    },
+    onError: (err, text) => {
+      refreshInbox(queryClient);
+      toast.error(t('review.changesFailed', { error: errorMessage(err) }), {
+        description: text || undefined,
+        action: text ? { label: t('common.copy'), onClick: () => window.agentbox.copyText(text) } : undefined,
+      });
+    },
   });
   const sendChanges = () => {
     const text = note.trim();
-    if ((text || pendingNotes.length > 0) && !send.isPending) send.mutate(text);
+    if ((text || pendingNotes.length > 0 || wrongText) && !send.isPending) send.mutate(text);
   };
   // C focuses the box, opening it when it's closed.
   const requestChanges = () => {
@@ -426,14 +573,34 @@ function ReviewCarousel({
   const footerReason = !pr ? t('review.mergeBlocked.none') : blocked === 'merged' ? t('review.mergeBlocked.merged') : blocked === 'closed' ? t('review.mergeBlocked.closed') : mergeReason;
   const mergeDisabled = !prOpen || !!mergeReason || merge.running.has(pr?.number ?? 0);
   const footerNote = mergeDisabled ? footerReason : merge.failed[pr?.number ?? 0] ? t('memory.pulls.mergeFailed', { error: merge.failed[pr?.number ?? 0] }) : '';
+  // The one primary: merge here, without a remote; Merge when green while
+  // the checks run (when it's on in Settings); Approve where there's no
+  // open pull request to merge; else Merge.
+  const whenGreen = !phone && !!settings.data?.mergeWhenGreen && prOpen && pr?.checks === 'pending' && !mergeDisabled;
+  // A merge under way keeps Merge (disabled) where it is: the list already
+  // reads the pull request as merged, and Approve there would take a second
+  // click as a verdict on work whose merge may yet fail.
+  const merging = !!pr && merge.running.has(pr.number);
+  // With a claim marked wrong or a note waiting (M2), the primary is Send
+  // back, and the merge waits under More.
+  const sendBackFirst = verdict.sendBack && !merging && (!phone || !!phone.verdicts);
+  const primary: 'local' | 'green' | 'approve' | 'merge' | 'sendBack' = sendBackFirst ? 'sendBack' : localMerge ? 'local' : merging ? 'merge' : whenGreen ? 'green' : !prOpen ? 'approve' : 'merge';
+  const pressPrimary = () =>
+    primary === 'sendBack' ? (changing ? sendChanges() : requestChanges()) : primary === 'local' || primary === 'merge' ? mergeKey() : primary === 'green' ? resolveAndGo() : reviewAndGo();
+  // What goes back with Send back: the notes, and the claims marked wrong
+  // with none of their own.
+  const sendCount = pendingNotes.length + wrongClaims.length;
+  const approveLabel = prOpen ? t('review.approveKeepPr') : t('review.approve');
+  const approveHint = t('review.approveHint', { agent: item.agent });
 
   // J and K move through the diff's files: in the tree, the file picked; in
-  // the list, the one scrolled to the top. From the proof they open the diff.
+  // the list, the one scrolled to the top. Elsewhere they open the diff.
   const body = useRef<HTMLElement>(null);
   const proofView = useRef<ProofHandle>(null);
   const fileAt = useRef(-1);
   const stepFile = (by: number) => {
-    if (pane !== 'diff') return setPane('diff');
+    if (!changesPane) return;
+    if (stop !== 'diff') return setPicked('diff');
     const root = body.current;
     if (!root) return;
     const tree = [...root.querySelectorAll<HTMLElement>('[data-tree-file]')];
@@ -454,26 +621,31 @@ function ReviewCarousel({
   };
   useEffect(() => {
     fileAt.current = -1;
-  }, [pane]);
+    body.current?.scrollTo({ top: 0 });
+  }, [stop]);
 
   const act = (action: ReviewAction) => {
     switch (action) {
       case 'merge':
-        return mergeKey();
+        return awaiting && mergeKey();
       case 'requestChanges':
-        return requestChanges();
+        return awaiting && requestChanges();
       case 'reviewed':
-        return reviewAndGo();
+        return awaiting && reviewAndGo();
       case 'nextItem':
         if (next) onNext();
         return;
       case 'previousItem':
         if (canBack) onBack();
         return;
+      case 'previousStop':
+        return setPicked(stepStop(stops, stop, -1));
+      case 'nextStop':
+        return setPicked(stepStop(stops, stop, 1));
+      case 'toggleRail':
+        return setRailChosen(!rail);
       case 'toggleDiff':
-        return toggle('diff');
-      case 'toggleDetails':
-        return toggle('details');
+        return changesPane && toggle('diff');
       case 'nextFile':
         return stepFile(1);
       case 'previousFile':
@@ -481,18 +653,37 @@ function ReviewCarousel({
       case 'openPr':
         if (pr) void window.agentbox.openExternal(pr.url);
         return;
+      case 'tryIt':
+        return tryIt();
       case 'previousMedia':
         return proofView.current?.step(-1);
       case 'nextMedia':
         return proofView.current?.step(1);
       case 'play':
-        return proofView.current?.togglePlay();
+        return proofView.current?.hold(true);
       case 'previousChapter':
         return proofView.current?.chapter(-1);
       case 'nextChapter':
         return proofView.current?.chapter(1);
-      case 'expand':
-        return proofView.current?.toggleExpand();
+      case 'compareMode':
+        return proofView.current?.compareMode();
+      case 'swapRecording':
+        return proofView.current?.swap();
+      case 'highlight':
+        return proofView.current?.highlight();
+      case 'zoomIn':
+        return proofView.current?.zoom(1);
+      case 'zoomOut':
+        return proofView.current?.zoom(-1);
+      case 'zoomReset':
+        return proofView.current?.zoom(0);
+      case 'markYes':
+        return claim && markClaim('y');
+      case 'markNo':
+        return claim && markClaim('n');
+      case 'pin':
+        if (onProof && !proofView.current?.pin()) toast(t('review.pins.nothing'));
+        return;
       case 'help':
         return setHelp((h) => !h);
     }
@@ -500,42 +691,77 @@ function ReviewCarousel({
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || isTyping(e.target as HTMLElement)) return;
-    const action = reviewShortcut(e);
+    // Trying it with control on, the keys are the agent's desktop's.
+    if (trying?.control) return;
+    // Ctrl or ⌘ with Enter presses the primary (a merge, from the keyboard,
+    // still twice).
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && awaiting && !help && !e.repeat) {
+      e.preventDefault();
+      return void pressPrimary();
+    }
+    let action = reviewShortcut(e);
+    // N is the next agent, but on a claim it marks it wrong (Y right).
+    if (action === 'nextItem' && claim) action = 'markNo';
     if (!action || (e.repeat && !repeatable(action))) return;
-    // The gallery's keys are the proof's: in the diff the arrows scroll, and
-    // Space presses the button that has focus.
-    if (proofKey(action) && (pane !== 'proof' || (action === 'play' && pressable(e.target as HTMLElement)))) return;
+    // The gallery's keys are the media's: in the diff the arrows scroll,
+    // Space presses the button that has focus, and a player with focus plays
+    // and seeks itself. ↑ ↓ always walk the case, the diff being one stop
+    // on it; the diff scrolls with the wheel, Page Up and Down, and J K.
+    if (proofKey(action) && (!onProof || (action === 'play' && pressable(e.target as HTMLElement)) || seeking(action, e.target as HTMLElement))) return;
     // With the keys listed, only ? (or Esc) does anything: it closes them.
     if (help && action !== 'help') return;
     e.preventDefault();
     act(action);
   };
+  // Space let go ends a pair's look at its before.
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (e.key === ' ' && onProof && !isTyping(e.target as HTMLElement)) proofView.current?.hold(false);
+  };
 
-  const summary = firstLine(item.summary);
+  // A past agent said what its report says: the Work page's rows no longer
+  // carry it (lib/work.ts workQuery).
+  const said = item.summary || report?.summary || '';
   const content = useRef<HTMLDivElement>(null);
+  const caseData: CaseData = { task, report, said, proof: other, changes: item.changes, notes: pendingNotes.filter((n) => !n.target || n.target === 'diff').length, pr: phone ? undefined : pr, runs: detail.data?.checkRuns, tests, finish, adversarial, case: theCase, round };
 
   return (
     <>
       <DialogContent
         ref={content}
-        className={cn('flex h-[min(94vh,1040px)] max-h-[94vh] w-[calc(100vw-2rem)] max-w-[1400px] flex-col gap-0 overflow-hidden p-0', fullWhenNarrow)}
+        className="inset-0 left-0 top-0 flex h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 animate-fade-in flex-col gap-0 overflow-hidden rounded-none border-0 bg-chat p-0 shadow-none"
         data-review-carousel={item.ref}
-        data-review-pane={pane}
+        data-review-pane={stop}
+        data-review-rail={rail ? 'shown' : 'hidden'}
         onKeyDown={onKeyDown}
+        onKeyUp={onKeyUp}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           (event.currentTarget as HTMLElement | null)?.focus();
         }}
         // Esc closes what's over the review first: the keys, a note's box,
-        // the Request changes box, an expanded screenshot. Then the review.
+        // the Send back box, then the rail where it lies over the stage, then
+        // goes back to the media from another stop. Then it leaves the review.
         onEscapeKeyDown={(event) => {
-          if (!help && !changing && proofView.current?.collapse()) {
-            event.preventDefault();
-            return;
-          }
           if (help) {
             event.preventDefault();
             setHelp(false);
+            content.current?.focus();
+            return;
+          }
+          // With control on, Esc is the agent's desktop's; else it leaves Try it.
+          if (trying) {
+            event.preventDefault();
+            if (!trying.control) leaveTry();
+            return;
+          }
+          if (proofView.current?.pinning()) {
+            event.preventDefault();
+            proofView.current.pin(false);
+            return;
+          }
+          if (noting) {
+            event.preventDefault();
+            setNoting(false);
             content.current?.focus();
             return;
           }
@@ -545,18 +771,39 @@ function ReviewCarousel({
             notes.setEditing(null);
             return;
           }
-          if (!changing) return;
-          event.preventDefault();
-          setChanging(false);
-          content.current?.focus();
+          if (changing) {
+            event.preventDefault();
+            setChanging(false);
+            content.current?.focus();
+            return;
+          }
+          if (rail && !wide) {
+            event.preventDefault();
+            setRailChosen(false);
+            return;
+          }
+          if (stop !== 'proof' && !claim && hasMedia && stops.includes('proof')) {
+            event.preventDefault();
+            setPicked('proof');
+          }
         }}
       >
         <ReviewNotesContext.Provider value={notes}>
-          {/* What changed, and where its pull request stands. */}
-          <header className="grid gap-1 border-b border-line px-5 py-3 pr-14" inert={help}>
+          {/* What it is, and whether it can merge: that line is the finding,
+              read before anything else, the reason Merge waits if it does. */}
+          <header className="relative grid min-w-0 gap-1.5 border-b border-line-faint px-5 pb-3 pr-14 pt-3" inert={help}>
+            {/* The session's progress, M4: how far through what waits. */}
+            {position && position.count > 1 && (
+              <div className="absolute inset-x-0 top-0 h-0.5 bg-surface-strong" role="progressbar" aria-valuemin={0} aria-valuemax={position.count} aria-valuenow={position.n - 1} aria-label={t('review.progress', { n: position.n, count: position.count })} data-review-progress={`${position.n}/${position.count}`}>
+                <div className="h-full bg-brand-400 transition-[width]" style={{ width: `${((position.n - 1) / position.count) * 100}%` }} />
+              </div>
+            )}
             <div className="flex min-w-0 items-center gap-3">
+              <Button size="icon-sm" variant="ghost" onClick={() => setRailChosen(!rail)} aria-pressed={rail} aria-label={rail ? t('review.case.hide') : t('review.case.show')} title={`${rail ? t('review.case.hide') : t('review.case.show')} (F)`} data-review-rail-toggle>
+                {rail ? <PanelLeftClose /> : <PanelLeftOpen />}
+              </Button>
               <AIIcon ai={item.ai || 'claude'} className="size-5 shrink-0" />
-              <DialogTitle className={cn('min-w-0 truncate text-[16px] leading-snug', !item.title && 'font-mono')} title={item.title || item.agent}>
+              <DialogTitle className={cn('min-w-0 truncate text-display font-semibold leading-snug', !item.title && 'font-mono')} title={item.title || item.agent}>
                 {item.title || item.agent}
               </DialogTitle>
               {item.verdict && (
@@ -570,7 +817,7 @@ function ReviewCarousel({
                     <Button size="icon-sm" variant="ghost" disabled={!canBack} onClick={onBack} title={`${t('review.backTitle')} (P)`} aria-label={t('review.key.previousItem')} data-review-back>
                       <ChevronLeft />
                     </Button>
-                    <span className="text-[12px] tabular-nums text-subtle" data-review-agent-position={`${position.n}/${position.count}`}>
+                    <span className="font-mono text-caption tabular-nums text-subtle" data-review-agent-position={`${position.n}/${position.count}`}>
                       {t('review.position', { n: position.n, count: position.count })}
                     </span>
                     <Button size="icon-sm" variant="ghost" disabled={!next} onClick={onNext} title={next ? `${t('review.nextIs', { agent: next.title || next.agent })} (N)` : undefined} aria-label={t('review.key.nextItem')} data-review-next>
@@ -578,88 +825,93 @@ function ReviewCarousel({
                     </Button>
                   </>
                 )}
-                {tabs}
-              </div>
-            </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 pl-8 text-[12.5px]">
-              <p className={cn('min-w-0 flex-1 basis-[320px] truncate', summary ? 'text-secondary' : 'italic text-subtle')} title={item.summary || undefined} data-review-summary-line>
-                {summary || t('review.noSummary')}
-              </p>
-              {pr && <PrStatus pr={pr} />}
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                <Button size="sm" variant={pane === 'diff' ? 'secondary' : 'ghost'} className="h-7" aria-pressed={pane === 'diff'} onClick={() => toggle('diff')} data-review-toggle="diff">
-                  <FileDiff />
-                  {t('review.diff')}
-                  {item.changes && item.changes.files > 0 && (
-                    <span className="font-mono text-[11.5px]">
-                      <span className="text-emerald-400">+{item.changes.insertions}</span> <span className="text-rose-400">−{item.changes.deletions}</span>
-                    </span>
-                  )}
-                  {pendingNotes.length > 0 && <NotesCount n={pendingNotes.length} />}
-                  <Hint k="D" />
-                </Button>
-                <Button size="sm" variant={pane === 'details' ? 'secondary' : 'ghost'} className="h-7" aria-pressed={pane === 'details'} onClick={() => toggle('details')} data-review-toggle="details">
-                  <Info />
-                  {t('review.details')}
-                  <Hint k="I" />
-                </Button>
+                {onOpenChat && (
+                  <Button size="sm" variant="ghost" className="h-7 max-sm:px-2" onClick={() => onOpenChat(item, past)} aria-label={t('review.chat')} data-review-chat>
+                    <MessageSquare />
+                    <span className="max-sm:hidden">{t('review.chat')}</span>
+                  </Button>
+                )}
+                {!phone && <ShareButton agentRef={item.ref} compact className="lg:hidden" />}
+                {!phone && <ShareButton agentRef={item.ref} className="max-lg:hidden" />}
                 {pr && (
-                  <Button size="sm" variant="ghost" className="h-7" onClick={() => void window.agentbox.openExternal(pr.url)} title={t('pulls.detail.openOnGitHub')} data-review-github>
+                  <Button size="sm" variant="ghost" className="h-7 max-sm:px-2" onClick={() => void window.agentbox.openExternal(pr.url)} title={t('pulls.detail.openOnGitHub')} aria-label={t('review.github')} data-review-github>
                     <ExternalLink />
-                    {t('review.github')}
+                    <span className="max-sm:hidden">{t('review.github')}</span>
                     <Hint k="O" />
                   </Button>
                 )}
               </div>
             </div>
+            <Readiness item={item} pr={pr} blocked={footerReason} />
           </header>
-          <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
-            {pane === 'proof' &&
-              (media.isPending ? <div className="p-6 text-[13px] text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={proof} />)}
-            {pane === 'diff' &&
-              (pr ? (
-                <div className="flex min-h-0 flex-1 flex-col bg-modal" data-review-slide="changes">
-                  <PullRequestView
-                    inline
-                    bare
-                    view="files"
-                    project={item.project}
-                    pr={pr}
-                    canMerge={canMerge}
-                    mergeRunning={merge.running.has(pr.number)}
-                    mergeError={merge.failed[pr.number]}
-                    onMerge={() => merge.request(pr)}
-                    edits={labels.edits}
-                    onToggleLabel={(label, on) => labels.toggleLabel(pr, label, on)}
-                  />
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            {rail && (
+              <CaseRail
+                data={caseData}
+                unfolded={unfolded}
+                onUnfold={setUnfolded}
+                stops={stops}
+                at={stop}
+                onPick={(s) => {
+                  setPicked(s);
+                  if (!wide) setRailChosen(false);
+                }}
+                inert={help}
+                onTry={canTry ? tryIt : undefined}
+                className={cn(!wide && 'absolute inset-y-0 left-0 z-20 max-w-[calc(100%-3rem)] border-r-line-strong bg-modal')}
+              />
+            )}
+            <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
+              {trying && !claim && <TryStage agent={tryAgent} url={trying.url} control={trying.control} onControl={(control) => setTrying({ ...trying, control })} onBack={leaveTry} />}
+              {stop === 'round' && round && !trying && <RoundStage agent={item.ref} project={item.project} round={round} media={mediaItems} proofRef={proofView} />}
+              {stop === 'proof' &&
+                !trying &&
+                (media.isPending || caseLoading ? <div className="p-6 text-ui text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={other} pins={!phone} />)}
+              {claim && shownProof && (
+                <div className="flex min-h-0 flex-1 flex-col" data-review-slide="claim">
+                  <div className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+                    {trying ? (
+                      <TryStage agent={tryAgent} url={trying.url} control={trying.control} onControl={(control) => setTrying({ ...trying, control })} onBack={leaveTry} />
+                    ) : media.isPending ? (
+                      <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>
+                    ) : proofCount(shownProof.proof) > 0 ? (
+                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} startMedia={shownProof.atMedia} focus={shownProof.focus} pins={!phone} />
+                    ) : (
+                      <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} onTry={canTry ? tryIt : undefined} />
+                    )}
+                  </div>
+                  <ClaimCaption claim={claim} n={claimAt + 1} count={claims.length} source={theCase?.source ?? ''} onMark={markClaim} noting={noting} onNoting={setNoting} onTry={canTry ? tryIt : undefined} trying={!!trying} />
                 </div>
-              ) : (
-                <AgentDiff agent={item.ref} />
-              ))}
-            {pane === 'details' && (
-              <div className="mx-auto grid w-full max-w-4xl content-start gap-6 p-5" data-review-details>
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
-                  <span className="font-medium text-secondary">{projectLabel(item.project, projects.data)}</span>
-                  {item.branch && (
-                    <span className="flex min-w-0 items-center gap-1">
-                      <GitBranch className="size-3 shrink-0 text-faint" />
-                      <span className="truncate font-mono text-[11.5px]">{item.branch}</span>
-                    </span>
-                  )}
-                  <span className="text-faint">· {t('review.finished', { when: timeAgo(item.finishedAt) })}</span>
-                  {item.machineKept && (
-                    <Badge variant="warning" data-review-machine-kept>
-                      {t('review.machineKept')}
-                    </Badge>
-                  )}
-                </div>
-                <section data-review-summary>
-                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-subtle">{t('review.summary')}</h3>
-                  {item.summary ? <Markdown text={item.summary} className="text-[13px]" /> : <p className="text-[12.5px] italic text-subtle">{t('review.noSummary')}</p>}
-                </section>
-                {pr && (
+              )}
+              {stop === 'diff' &&
+                !trying &&
+                (phone && pr ? (
+                  <div className="flex min-h-0 flex-1 flex-col" data-review-slide="changes">
+                    {phone.files(item.project, pr)}
+                  </div>
+                ) : pr ? (
+                  <div className="flex min-h-0 flex-1 flex-col bg-modal" data-review-slide="changes">
+                    <PullRequestView
+                      inline
+                      bare
+                      view="files"
+                      project={item.project}
+                      pr={pr}
+                      canMerge={canMerge}
+                      mergeRunning={merge.running.has(pr.number)}
+                      mergeError={merge.failed[pr.number]}
+                      onMerge={() => merge.request(pr)}
+                      edits={labels.edits}
+                      onToggleLabel={(label, on) => labels.toggleLabel(pr, label, on)}
+                    />
+                  </div>
+                ) : (
+                  <AgentDiff agent={item.ref} past={past} />
+                ))}
+              {stop === 'pr' && pr && !phone && !trying && (
+                <div className="mx-auto grid w-full max-w-4xl content-start gap-4 p-5" data-review-details>
                   <section className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-line" data-review-slide="pr">
-                    <h3 className="flex min-w-0 items-center gap-2 border-b border-line-faint px-4 py-2 text-[12.5px] font-medium text-primary">
+                    <h3 className="flex min-w-0 items-center gap-2 border-b border-line-faint px-4 py-2 text-ui font-medium text-primary">
                       <GitPullRequest className="size-3.5 shrink-0 text-subtle" />
                       <span className="min-w-0 truncate">{pr.title}</span>
                       <span className="shrink-0 font-mono text-subtle">#{pr.number}</span>
@@ -678,13 +930,24 @@ function ReviewCarousel({
                       onToggleLabel={(label, on) => labels.toggleLabel(pr, label, on)}
                     />
                   </section>
-                )}
-              </div>
-            )}
-          </section>
+                </div>
+              )}
+              {(stop === 'ci' || stop === 'tests' || stop === 'finish' || stop === 'adversarial') && !trying && <CheckStage stop={stop} project={item.project} data={caseData} />}
+            </section>
+          </div>
           {changing && (
             <div className="mx-4 mb-3 grid gap-2 rounded-xl border border-line-strong bg-well p-3" inert={help} data-review-changes-box>
-              <div className="text-[12px] text-muted">{t('review.changesTo', { agent: item.agent })}</div>
+              <div className="text-caption text-muted">{t('review.changesTo', { agent: item.agent })}</div>
+              {wrongText && (
+                <div className="grid gap-1 rounded-lg border border-rose-400/30 bg-modal px-2.5 py-2" data-review-wrong-claims>
+                  <span className="text-caption font-medium text-rose-300">{t('review.claims.wrongGoing', { count: wrongClaims.length })}</span>
+                  <ul className="grid list-disc gap-0.5 pl-4 text-ui text-primary [overflow-wrap:anywhere]">
+                    {wrongClaims.map((c) => (
+                      <li key={c.id}>{c.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <NotesList notes={notes.notes} />
               <textarea
                 ref={changesBox}
@@ -700,7 +963,7 @@ function ReviewCarousel({
                 }}
                 placeholder={pendingNotes.length > 0 ? t('review.notes.extra') : t('review.changesPlaceholder')}
                 aria-label={t('review.requestChanges')}
-                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-[13px] text-primary outline-none ring-1 ring-line focus:ring-brand-400"
+                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-ui text-primary outline-none ring-1 ring-line focus:ring-brand-400"
                 data-review-changes-input
               />
               <div className="flex justify-end gap-2">
@@ -715,7 +978,7 @@ function ReviewCarousel({
                   {t('common.cancel')}
                   <Hint k="Esc" />
                 </Button>
-                <Button size="sm" variant="primary" disabled={(!note.trim() && pendingNotes.length === 0) || send.isPending} onClick={sendChanges} data-review-changes-send>
+                <Button size="sm" variant="primary" disabled={(!note.trim() && pendingNotes.length === 0 && !wrongText) || send.isPending} onClick={sendChanges} data-review-changes-send>
                   {send.isPending ? <LoaderCircle className="animate-spin" /> : <MessageSquareText />}
                   {t('review.changesSend')}
                   <Hint k={isMac ? '⌘ Enter' : 'Ctrl Enter'} />
@@ -723,50 +986,139 @@ function ReviewCarousel({
               </div>
             </div>
           )}
-          {/* The verdicts, Merge last and loudest. Narrow, they wrap rather
-              than drop their labels: icons alone left Request changes and
-              Merge to guess (UX test, finding 8). */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-line bg-modal px-4 py-2.5" inert={help} data-review-actions>
+          {!phone && <MergeWhenGreenNote item={item} />}
+          {/* The verdict: Send back, More (Approve, Drop, and Merge when the
+              primary is Merge when green), then why the primary waits, then
+              the primary, last and loudest. Narrow, they wrap rather than
+              drop their labels (UX test, finding 8). */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-line-faint bg-modal px-4 py-2.5" inert={help} data-review-actions>
             <Button size="sm" variant="ghost" className="max-md:hidden" onClick={() => setHelp(true)} aria-label={t('review.keys.title')} data-review-keys>
               <Keyboard />
               <Hint k="?" />
             </Button>
-            <Button size="sm" variant="secondary" aria-expanded={changing} onClick={requestChanges} data-review-changes>
-              <MessageSquareText />
-              <span>{t('review.requestChanges')}</span>
-              {pendingNotes.length > 0 && <NotesCount n={pendingNotes.length} />}
-              <Hint k="C" />
-            </Button>
-            <Button size="sm" variant="secondary" disabled={marking} onClick={reviewAndGo} data-review-done title={next ? t('review.nextIs', { agent: next.title || next.agent }) : undefined}>
-              <Check />
-              <span>{t('review.markReviewed')}</span>
-              <Hint k="R" />
-            </Button>
-            {/* Why Merge can't, beside it; narrow, on a line of its own under the actions. */}
-            <span className={cn('ml-auto min-w-0 flex-1 truncate text-right text-[12px] text-amber-200 [:root[data-appearance=light]_&]:text-amber-700', footerNote && 'max-sm:order-last max-sm:basis-full max-sm:text-left')} data-merge-blocked title={footerReason}>
-              {armed && pr && !mergeDisabled ? <span className="text-primary" data-review-merge-armed>{t('review.mergeArmed', { number: pr.number })}</span> : footerNote}
-            </span>
-            <div className="flex shrink-0 items-stretch" data-review-merge-split>
-              <Button size="sm" variant="primary" className="rounded-r-none" disabled={mergeDisabled} title={footerReason ?? t(methodLabels[method] ?? 'memory.pulls.merge')} onClick={mergeAndGo} data-review-merge data-merge-method={method}>
-                {pr && merge.running.has(pr.number) ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
-                <span>{pr ? t('review.mergeNumber', { number: pr.number }) : t('review.noPullRequest')}</span>
-                {!mergeDisabled && <Hint k="M" onPrimary />}
-              </Button>
-              <Menu open={methodOpen} onOpenChange={setMethodOpen}>
-                <MenuTrigger asChild>
-                  <Button size="sm" variant="primary" className="rounded-l-none border-l border-white/25 px-1.5" disabled={mergeDisabled} aria-label={t('memory.pulls.method')} data-review-merge-method>
-                    <ChevronDown />
+            {awaiting && phone && !phone.verdicts && !phone.merge ? (
+              <span className="min-w-0 flex-1 text-caption text-subtle" data-review-phone-look>
+                {t('review.phoneLookOnly')}
+              </span>
+            ) : awaiting ? (
+              <>
+                {(!phone || phone.verdicts) && (
+                  <>
+                    {primary !== 'sendBack' && (
+                      <Button size="sm" variant="secondary" aria-expanded={changing} onClick={requestChanges} data-review-changes>
+                        <Undo2 />
+                        <span>{t('review.requestChanges')}</span>
+                        {sendCount > 0 && <NotesCount n={sendCount} />}
+                        <Hint k="C" />
+                      </Button>
+                    )}
+                    <Menu open={moreOpen} onOpenChange={setMoreOpen}>
+                      <MenuTrigger asChild>
+                        <Button size="sm" variant="secondary" disabled={marking} data-review-more>
+                          {t('review.more')}
+                          <ChevronDown />
+                        </Button>
+                      </MenuTrigger>
+                      <MenuContent className="w-80" align="start">
+                        {primary !== 'approve' && (
+                          <MenuItem icon={Check} onSelect={reviewAndGo} data-review-done>
+                            <span className="grid gap-0.5">
+                              <span className="flex items-center gap-2">
+                                {approveLabel}
+                                <Kbd>R</Kbd>
+                              </span>
+                              <span className="text-caption text-subtle" data-review-approve-hint>
+                                {approveHint}
+                              </span>
+                            </span>
+                          </MenuItem>
+                        )}
+                        {(primary === 'green' || (primary === 'sendBack' && !mergeDisabled)) && pr && (
+                          <MenuItem icon={GitMerge} onSelect={mergeAndGo} data-review-merge-now>
+                            {primary === 'sendBack' ? t('review.claims.mergeAnyway', { number: pr.number }) : t('review.mergeNow', { number: pr.number })}
+                          </MenuItem>
+                        )}
+                        <MenuItem icon={Archive} onSelect={dropAndGo} data-review-drop>
+                          <span className="grid gap-0.5">
+                            {t('review.drop')}
+                            <span className="text-caption text-subtle">{t('review.dropHint')}</span>
+                          </span>
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  </>
+                )}
+                {/* Why the primary waits, or what it does, beside it; narrow,
+                    on a line of its own under the actions. */}
+                <span className={cn('ml-auto min-w-0 flex-1 truncate text-right text-caption text-muted', (footerNote || primary === 'approve') && 'max-sm:order-last max-sm:basis-full max-sm:text-left')} data-merge-blocked title={primary === 'approve' ? approveHint : footerReason}>
+                  {primary === 'sendBack'
+                    ? t(marks.wrong ? 'review.claims.sendBackWhy' : 'review.claims.sendBackNotes', { count: marks.wrong })
+                    : primary === 'local'
+                    ? t('review.mergeHere.note')
+                    : primary === 'approve'
+                      ? approveHint
+                      : primary === 'green'
+                        ? t('review.mergeWhenGreen.why')
+                        : armed && pr && !mergeDisabled
+                          ? <span className="text-primary" data-review-merge-armed>{t('review.mergeArmed', { number: pr.number })}</span>
+                          : footerNote}
+                </span>
+                {primary === 'sendBack' ? (
+                  <Button size="sm" variant="primary" aria-expanded={changing} onClick={pressPrimary} data-review-changes data-review-primary="sendBack">
+                    <Undo2 />
+                    <span>{t('review.claims.sendBack', { count: sendCount })}</span>
+                    <Hint k="C" onPrimary />
                   </Button>
-                </MenuTrigger>
-                <MenuContent className="min-w-40">
-                  {merge.methods.map((m) => (
-                    <MenuItem key={m} icon={m === method ? Check : undefined} onSelect={() => pickMethod(m)} data-merge-option={m}>
-                      {methodLabels[m] ? t(methodLabels[m]) : m}
-                    </MenuItem>
-                  ))}
-                </MenuContent>
-              </Menu>
-            </div>
+                ) : phone && !phone.merge && primary !== 'approve' ? null : primary === 'local' ? (
+                  <Button size="sm" variant="primary" disabled={mergeHere.isPending} title={t('review.mergeHere.title', { base: item.baseRef || 'main' })} onClick={mergeAndGo} data-review-merge-here>
+                    {mergeHere.isPending ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
+                    <span>{t('review.mergeHere', { base: item.baseRef && item.baseRef !== 'HEAD' ? item.baseRef : 'main' })}</span>
+                    <Hint k="M" onPrimary />
+                  </Button>
+                ) : primary === 'approve' ? (
+                  (!phone || phone.verdicts) && (
+                    <Button size="sm" variant="primary" disabled={marking} onClick={reviewAndGo} title={approveHint} data-review-done data-review-primary="approve">
+                      <Check />
+                      <span>{approveLabel}</span>
+                      <Hint k="R" onPrimary />
+                    </Button>
+                  )
+                ) : primary === 'green' && pr ? (
+                  <Button size="sm" variant="primary" disabled={resolve.isPending} onClick={resolveAndGo} title={t('review.mergeWhenGreen')} data-review-merge-when-green data-review-primary="green">
+                    <Clock />
+                    <span>{t('review.mergeWhenGreenNumber', { number: pr.number })}</span>
+                    <Hint k={isMac ? '⌘ Enter' : 'Ctrl Enter'} onPrimary />
+                  </Button>
+                ) : (
+                  <div className="flex shrink-0 items-stretch" data-review-merge-split data-review-primary="merge">
+                    <Button size="sm" variant="primary" className="rounded-r-none" disabled={mergeDisabled} title={footerReason ?? t(methodLabels[method] ?? 'memory.pulls.merge')} onClick={mergeAndGo} data-review-merge data-merge-method={method}>
+                      {pr && merge.running.has(pr.number) ? <LoaderCircle className="animate-spin" /> : <GitMerge />}
+                      <span>{pr ? t('review.mergeNumber', { number: pr.number }) : t('review.noPullRequest')}</span>
+                      {pr && marks.unmarked > 0 && <span className="opacity-80" data-review-unmarked={marks.unmarked}>· {t('review.claims.unmarked', { count: marks.unmarked })}</span>}
+                      {!mergeDisabled && <Hint k="M" onPrimary />}
+                    </Button>
+                    <Menu open={methodOpen} onOpenChange={setMethodOpen}>
+                      <MenuTrigger asChild>
+                        <Button size="sm" variant="primary" className="rounded-l-none border-l border-white/25 px-1.5" disabled={mergeDisabled} aria-label={t('memory.pulls.method')} data-review-merge-method>
+                          <ChevronDown />
+                        </Button>
+                      </MenuTrigger>
+                      <MenuContent className="min-w-40">
+                        {merge.methods.map((m) => (
+                          <MenuItem key={m} icon={m === method ? Check : undefined} onSelect={() => pickMethod(m)} data-merge-option={m}>
+                            {methodLabels[m] ? t(methodLabels[m]) : m}
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  </div>
+                )}
+              </>
+            ) : (
+              <span className="ml-auto min-w-0 truncate text-caption text-subtle" data-review-looked>
+                {t(past ? 'review.lookOnly.past' : item.verdict ? 'review.lookOnly.reviewed' : item.fingerprint ? 'review.lookOnly.done' : 'review.lookOnly.working')}
+              </span>
+            )}
           </div>
           {help && (
             <KeysHelp
@@ -783,6 +1135,19 @@ function ReviewCarousel({
   );
 }
 
+// useWide is whether the window has room for the rail beside the stage.
+function useWide(): boolean {
+  const query = '(min-width: 1024px)';
+  const [wide, setWide] = useState(() => typeof window === 'undefined' || window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const on = () => setWide(list.matches);
+    list.addEventListener('change', on);
+    return () => list.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
 // Hint is a button's key, left out where the window is narrow.
 function Hint({ k, onPrimary }: { k: string; onPrimary?: boolean }) {
   return (
@@ -795,18 +1160,42 @@ function Hint({ k, onPrimary }: { k: string; onPrimary?: boolean }) {
 // NotesCount is how many line notes wait to go with Request changes.
 function NotesCount({ n }: { n: number }) {
   return (
-    <span className="rounded-full bg-amber-400/20 px-1.5 text-[11px] font-semibold tabular-nums text-amber-200 [:root[data-appearance=light]_&]:text-amber-700" data-review-notes-count>
+    <span className="rounded-full bg-amber-400/20 px-1.5 text-caption font-semibold tabular-nums text-amber-200 [:root[data-appearance=light]_&]:text-amber-700" data-review-notes-count>
       {n}
     </span>
   );
 }
-// AgentDiff is the agent's whole diff, for an agent that opened no pull
-// request: file by file, as the pull request's are, notes and all.
-function AgentDiff({ agent }: { agent: string }) {
+const outcomeVariants: Record<string, 'success' | 'warning' | 'danger' | 'default'> = { done: 'success', partial: 'warning', blocked: 'warning', failed: 'danger' };
+
+// outcomeLabels names a report's status.
+export const outcomeLabels: Record<string, MessageKey> = {
+  done: 'work.outcome.done',
+  partial: 'work.outcome.partial',
+  blocked: 'work.outcome.blocked',
+  failed: 'work.outcome.failed',
+  working: 'work.outcome.working',
+};
+
+// OutcomeBadge is what came of an agent's work, as its report says.
+export function OutcomeBadge({ outcome }: { outcome: string }) {
   const t = useT();
-  const diff = useQuery({ queryKey: ['diff', agent], queryFn: () => api.diff(agent) });
+  if (!outcome) return null;
+  return (
+    <Badge variant={outcomeVariants[outcome] ?? 'default'} className="shrink-0" title={outcome === 'working' ? undefined : t('work.outcome.tip')} data-work-outcome={outcome}>
+      {outcomeLabels[outcome] ? t(outcomeLabels[outcome]) : outcome}
+    </Badge>
+  );
+}
+
+// AgentDiff is the agent's whole diff, for an agent that opened no pull
+// request: file by file, as the pull request's are, notes and all. A past
+// agent's is its kept branch's. A session's header shows its agents' together
+// (chat/SessionHeader.tsx).
+export function AgentDiff({ agent, past }: { agent: string; past?: boolean }) {
+  const t = useT();
+  const diff = useQuery({ queryKey: ['diff', agent, !!past], queryFn: () => (past ? api.archivedDiff(agent) : api.diff(agent)) });
   if (diff.error) return <Notice className="m-5">{t('review.diffUnavailable', { error: errorMessage(diff.error) })}</Notice>;
-  if (!diff.data) return <div className="p-6 text-[13px] text-subtle">{t('common.loading')}</div>;
+  if (!diff.data) return <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>;
   return (
     <div className="grid min-w-0 flex-1 content-start gap-3 bg-sunken p-4" data-review-diff>
       {splitGitDiff(diff.data).map((f) => (
@@ -816,13 +1205,13 @@ function AgentDiff({ agent }: { agent: string }) {
   );
 }
 
-function AgentFileDiff({ path, patch }: { path: string; patch: string }) {
+export function AgentFileDiff({ path, patch }: { path: string; patch: string }) {
   const t = useT();
   const lines = useMemo(() => parsePatch(patch), [patch]);
   const tokens = useHighlighted(lines, languageOfPath(path));
   return (
     <div className="min-w-0 overflow-hidden rounded-xl border border-line-faint" data-pull-file={path}>
-      <div className="truncate bg-surface-raised/40 px-3 py-2 font-mono text-[12.5px] text-secondary" title={path}>
+      <div className="truncate bg-surface-raised/40 px-3 py-2 font-mono text-ui text-secondary" title={path}>
         {path}
       </div>
       {lines.length > 0 ? (
@@ -830,30 +1219,70 @@ function AgentFileDiff({ path, patch }: { path: string; patch: string }) {
           <DiffTable path={path} lines={lines} tokens={tokens} />
         </div>
       ) : (
-        <p className="px-3 py-2 text-[12px] text-subtle">{t('pulls.detail.noDiff')}</p>
+        <p className="px-3 py-2 text-caption text-subtle">{t('pulls.detail.noDiff')}</p>
       )}
     </div>
   );
 }
 
-// PrStatus is where the pull request stands, in the header: its number, its
-// state when it isn't simply open, its checks and a conflict.
-function PrStatus({ pr }: { pr: T.PullRequest }) {
+// Readiness is the header's second line: whether the work can merge, in one
+// sentence (why Merge waits, the same words as beside it, or that it's
+// ready), then what it is: its pull request, the branch into its base, how
+// much it changed and when it finished. Colour is on the sentence's icon
+// alone; the figures carry their signs.
+function Readiness({ item, pr, blocked }: { item: T.ReviewItem; pr?: T.PullRequest; blocked?: string }) {
   const t = useT();
+  const head = pr?.headBranch || item.branch;
+  const state = !pr ? 'none' : pr.state === 'merged' ? 'merged' : blocked ? 'blocked' : pr.checks === 'pending' ? 'pending' : 'ready';
+  const Icon = { none: CircleDashed, merged: GitMerge, blocked: CircleX, pending: CircleDot, ready: CircleCheck }[state];
+  const tone = { none: 'text-faint', merged: 'text-subtle', blocked: 'text-rose-400', pending: 'text-amber-400', ready: 'text-emerald-400' }[state];
+  const sentence = blocked ?? t(state === 'pending' ? 'review.readyPending' : 'review.ready', { base: pr?.baseBranch || '' });
+  const dot = (
+    <span aria-hidden className="text-faint">
+      ·
+    </span>
+  );
   return (
-    <span className="flex shrink-0 items-center gap-1.5" data-review-pr-state={pr.state}>
-      <GitPullRequest className="size-3.5 shrink-0 text-faint" />
-      <PrNumberLink pr={pr} className="font-mono text-[12px]" />
-      {pr.draft ? <Badge>{t('memory.pulls.draft')}</Badge> : pr.state !== 'open' && <Badge variant={stateVariants[pr.state] ?? 'default'}>{stateLabels[pr.state] ? t(stateLabels[pr.state]) : pr.state}</Badge>}
-      {pr.state === 'open' && pr.checks && (
-        <Badge variant={checksVariants[pr.checks] ?? 'default'} data-review-checks={pr.checks}>
-          {t('memory.pulls.checks', {
-            state: checksLabels[pr.checks] ? t(checksLabels[pr.checks]) : pr.checks,
-          })}
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-8 text-caption text-subtle" data-review-readiness={state} data-review-pr-state={pr?.state} data-review-checks={pr?.checks || undefined}>
+      <span className="flex shrink-0 items-center gap-1.5 text-body text-primary">
+        <Icon className={cn('size-4 shrink-0', tone)} />
+        {sentence}
+      </span>
+      {pr && (
+        <>
+          {dot}
+          <PrNumberLink pr={pr} className="shrink-0 font-mono" />
+        </>
+      )}
+      {head && (
+        <>
+          {dot}
+          <span className="flex min-w-0 items-center gap-1 font-mono">
+            <GitBranch className="size-3 shrink-0 text-faint" />
+            <span className="min-w-0 truncate">{head}</span>
+            {pr?.baseBranch && <span className="shrink-0">→ {pr.baseBranch}</span>}
+          </span>
+        </>
+      )}
+      {item.changes && item.changes.files > 0 && (
+        <>
+          {dot}
+          <span className="shrink-0">
+            {t('pulls.detail.files', { count: item.changes.files })}{' '}
+            <span className="font-mono tabular-nums">
+              +{item.changes.insertions} −{item.changes.deletions}
+            </span>
+          </span>
+        </>
+      )}
+      {dot}
+      <span className="shrink-0">{t('review.finished', { when: timeAgo(item.finishedAt) })}</span>
+      {item.machineKept && (
+        <Badge variant="warning" data-review-machine-kept>
+          {t('review.machineKept')}
         </Badge>
       )}
-      {pr.state === 'open' && pr.conflict && <Badge variant="danger">{t('memory.pulls.conflicts')}</Badge>}
-    </span>
+    </div>
   );
 }
 
@@ -875,23 +1304,23 @@ function KeysHelp({ onClose }: { onClose: () => void }) {
     </li>
   );
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-scrim p-6 backdrop-blur-sm" onClick={onClose} data-review-keys-help>
-      <div role="dialog" aria-modal aria-labelledby="review-keys-title" className="grid w-full max-w-md gap-4 rounded-2xl border border-line-strong bg-modal p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-scrim p-6" onClick={onClose} data-review-keys-help>
+      <div role="dialog" aria-modal aria-labelledby="review-keys-title" className="grid w-full max-w-md gap-4 rounded-2xl border border-line-strong bg-modal p-5 shadow-pop" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <Keyboard className="size-4 text-subtle" />
-          <h2 id="review-keys-title" className="flex-1 text-[14px] font-semibold text-title">
+          <h2 id="review-keys-title" className="flex-1 text-body font-semibold text-title">
             {t('review.keys.title')}
           </h2>
           <button ref={close} type="button" onClick={onClose} aria-label={t('common.close')} className="rounded-md p-1 text-subtle transition-colors hover:bg-surface-raised hover:text-primary">
             <X className="size-4" />
           </button>
         </div>
-        <ul className="grid gap-2 text-[12.5px]">
+        <ul className="grid gap-2 text-ui">
           {reviewKeys.map((k) => row(k.keys, t(keyLabels[k.action])))}
           {row([isMac ? '⌘ Enter' : 'Ctrl Enter'], t('review.key.send'))}
           {row(['Esc'], t('review.key.close'))}
         </ul>
-        <p className="text-[12px] text-subtle">{t('review.keys.typing')}</p>
+        <p className="text-caption text-subtle">{t('review.keys.typing')}</p>
       </div>
     </div>
   );

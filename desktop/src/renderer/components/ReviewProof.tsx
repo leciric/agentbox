@@ -1,72 +1,144 @@
-import { Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Film, Image as ImageIcon, Maximize2, Minimize2, Pause, Play } from 'lucide-react';
-import { useEffect, useImperativeHandle, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { ChevronLeft, ChevronRight, Columns2, ExternalLink, Film, Image as ImageIcon, MapPin, Play } from 'lucide-react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref, type RefObject } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { mediaUrl } from '../lib/media';
-import { chapterAt, gallery, readableName, step, type Proof, type Shown, type Take } from '../lib/review';
+import { mediaThumbUrl, mediaUrl } from '../lib/media';
+import { chapterAt, gallery, readableName, shownKey, step, type Chapter, type Proof, type Shown, type Take } from '../lib/review';
 import { cn } from '../lib/utils';
+import { box, percent, sizeOf, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
 import { PageIcon } from './pages/PageThumb';
+import { pairStart, placeholderShape, ReviewCompare, usePicSize, type CompareHandle, type PairState, type Zooming } from './ReviewCompare';
+import { ReviewSteps, useRecordingSteps, type StepsHandle } from './ReviewSteps';
+import { chaptersOfSteps, stepStart } from '../lib/recordingSteps';
+import { barHeightOf, Clip, clock, Placeholder, useSize, Viewport, type ClipHandle } from './ReviewZoom';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
+import { FocusLayer } from './ReviewFocus';
+import { PinLayer, type PinTarget } from './ReviewPins';
 
-// The review's proof, what it opens on: everything the agent showed it
-// checked, in one gallery (lib/review.ts gallery). The stage shows one piece
-// of it, a recording, a screenshot or a page, and the strip under it lists
-// all of them, the one on stage lit; a recording's chapters (what it checked
-// at each moment) are beside it, to jump to. ← → step through the gallery
-// whatever the kind, Space plays and pauses, [ ] move through the chapters
-// and F fills the review with the piece on stage (ProofHandle, the keys
-// being the review's: ReviewCarousel).
+export { clock };
 
-// clock is seconds as m:ss.
-export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+// The review's proof, its media: everything the agent showed it checked, in
+// one gallery (lib/review.ts gallery). The stage takes all the room the
+// review leaves it (S3 of the Case Review): there is no second viewer to
+// open, so F hides the case's rail instead (ReviewCarousel). It shows one
+// piece, a recording, a screenshot or a page, in a box hugging it at the
+// largest size that fits (lib/zoom.ts box); a thin column beside it lists
+// all of them, when there is more than one, the one on stage lit. A
+// recording's chapters are titled steps on its bar (ReviewZoom Clip). A
+// before/after pair is one piece: two screenshots compared on stage, opening
+// on Change (ReviewCompare), two recordings compared step by step, B
+// playing the other (ReviewSteps). A recording's steps and the stretches
+// it skips are the daemon's (L2: lib/recordingSteps.ts). ← → step through the gallery whatever the kind, Space
+// plays and pauses, or is held to see a pair's before; [ ] move through the
+// chapters, Q and H work a pair's comparison; + − zoom it and 0 fits it
+// again, as Ctrl or ⌘ and the wheel or a pinch do (ReviewZoom.tsx), the
+// halves of a pair together (ProofHandle, the keys being the review's:
+// ReviewCarousel).
 
 // ProofHandle is what the review's keys do to the proof.
 export interface ProofHandle {
   step: (by: number) => void;
-  togglePlay: () => void;
+  // hold is Space going down and up: a recording plays or pauses as it goes
+  // down; a pair shows its before while it's held.
+  hold: (down: boolean) => void;
   chapter: (by: number) => void;
-  toggleExpand: () => void;
-  // collapse leaves the expanded view, and says whether it was in it, so
-  // Esc does that before it closes the review.
-  collapse: () => boolean;
+  compareMode: () => void;
+  highlight: () => void;
+  // swap plays the other recording of a pair, from the same step (B).
+  swap: () => void;
+  // zoom zooms the piece on show in (1) or out (-1) around its middle, or
+  // fits it again (0).
+  zoom: (by: 1 | -1 | 0) => void;
+  // pin starts or stops pinning a note on the picture on stage (A), or
+  // toggles it; false when there's nothing to pin on.
+  pin: (on?: boolean) => boolean;
+  pinning: () => boolean;
 }
 
-export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; project: string; proof: Proof }) {
+// What the stage leaves the rest of the proof, down the review's body: its
+// padding and the bar under the stage; a pair its comparison's modes.
+const reserve = { padding: 32, bar: 40, compare: 44 };
+
+// start is where a recording on stage first starts, the second a claim
+// points at (in startMedia, when it says which), moved back to the start of
+// its step once the steps come; pins, whether notes can be pinned on the pictures (M3); focus,
+// the region of each picture that shows the claim, outlined on it (L1).
+export function ReviewProof({ ref, project, proof, start, startMedia, pins, focus }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; startMedia?: string; pins?: boolean; focus?: Record<string, T.CaseRect> }) {
   const t = useT();
   const shown = gallery(proof);
   const [at, setAt] = useState(0);
-  const [time, setTime] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  const player = useRef<PlayerHandle>(null);
+  const [time, setTime] = useState(start ?? 0);
+  const [pinning, setPinning] = useState(false);
+  const [view, setView] = useState<View>('fit');
+  const [pair, setPair] = useState<PairState>(pairStart);
+  // frame is the viewport on show and the picture in it, for + − to zoom
+  // around its middle.
+  const [frame, setFrame] = useState<{ port: Size; pic: Size }>();
+  const player = useRef<ClipHandle>(null);
+  const compare = useRef<CompareHandle>(null);
+  const stepsView = useRef<StepsHandle>(null);
   const root = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const width = useSize(column).w;
+  const bodyHeight = useParentHeight(root);
   const current = shown[Math.min(at, shown.length - 1)];
   const rec = current?.kind === 'recording' ? current.take : undefined;
-  const chapter = rec ? chapterAt(rec.chapters, time) : -1;
+  const steps = useRecordingSteps(rec?.media);
+  const chapters = rec ? chaptersOfSteps(rec, steps) : [];
+  const chapter = rec ? chapterAt(chapters, time) : -1;
   // The screenshots taken during the chapter playing are lit in the strip.
-  const lit = new Set(rec?.chapters[chapter]?.shots.map((s) => s.id));
+  const lit = new Set(chapters[chapter]?.shots.map((s) => s.id));
+  const recordingPair = current?.kind === 'pair' && current.pair.before.kind === 'recording';
+  // A claim's moment plays from the start of its step, once the steps have
+  // come: where it was placed until then is moved back to it, once.
+  const snapped = useRef(false);
+  useEffect(() => {
+    if (snapped.current || start === undefined || !rec || !steps?.steps.length || at !== 0) return;
+    snapped.current = true;
+    const from = stepStart(chapters, start);
+    if (from < start - 0.05) player.current?.seek(from);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the steps come
+  }, [steps]);
+  // The picture on stage whose part the claim points at: a pair's after, or
+  // its before when only that has one (both halves are in the compare).
+  const focused = !focus || !current ? undefined : current.kind === 'screenshot' ? current.media.id : current.kind === 'pair' && current.pair.after.kind !== 'recording' ? [current.pair.after.id, current.pair.before.id].find((id) => focus[id]) : undefined;
+  const target: PinTarget | undefined = !pins || !current ? undefined : current.kind === 'pair' ? { id: current.pair.after.id, kind: current.pair.after.kind === 'recording' ? 'recording' : 'screenshot' } : current.kind === 'recording' ? { id: current.take.media.id, kind: 'recording' } : current.kind === 'screenshot' ? { id: current.media.id, kind: 'screenshot' } : undefined;
   const pick = (n: number) => {
+    setPinning(false);
     setAt(n);
     setTime(0);
+    setView('fit');
+    setPair(pairStart);
+    setFrame(undefined);
     // The strip follows the stage, for the keys.
     root.current?.querySelector(`[data-review-media="${n + 1}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
-  const expand = (on: boolean) => {
-    setExpanded(on);
-    // Expanded fills the body from its top.
-    if (on) root.current?.parentElement?.scrollTo({ top: 0 });
+  const zoom = (by: 1 | -1 | 0) => {
+    if (by === 0) return setView('fit');
+    if (!frame) return;
+    setView(zoomAt(view, by > 0 ? zoomStep : 1 / zoomStep, frame.port.w / 2, frame.port.h / 2, frame.port, frame.pic));
   };
   useImperativeHandle(ref, () => ({
     step: (by) => shown.length && pick(step(at, shown.length, by)),
-    togglePlay: () => player.current?.toggle(),
-    chapter: (by) => player.current?.chapter(by),
-    toggleExpand: () => current && expand(!expanded),
-    collapse: () => {
-      if (!expanded) return false;
-      setExpanded(false);
+    hold: (down) => (recordingPair ? stepsView.current?.hold(down) : current?.kind === 'pair' ? compare.current?.hold(down) : down && player.current?.toggle()),
+    chapter: (by) => {
+      if (recordingPair) return stepsView.current?.step(by);
+      if (!chapters.length) return;
+      const to = chapters[step(Math.max(chapter, 0), chapters.length, by)];
+      if (to) player.current?.seek(to.at);
+    },
+    swap: () => stepsView.current?.swap(),
+    compareMode: () => compare.current?.cycle(),
+    highlight: () => compare.current?.highlight(),
+    zoom,
+    pin: (on) => {
+      if (!target) return false;
+      setPinning((was) => on ?? !was);
       return true;
     },
+    pinning: () => pinning,
   }));
 
   if (!current) {
@@ -81,342 +153,363 @@ export function ReviewProof({ ref, project, proof }: { ref?: Ref<ProofHandle>; p
     );
   }
 
-  const stage = (
-    <Stage
-      key={current.kind === 'recording' ? current.take.media.id : current.kind === 'screenshot' ? current.media.id : current.page.id}
-      shown={current}
-      project={project}
-      expanded={expanded}
-      player={player}
-      chapter={chapter}
-      onTime={setTime}
-      onExpand={() => expand(!expanded)}
-    />
-  );
-  const bar = (
-    <StageBar
-      shown={current}
-      n={at}
-      count={shown.length}
-      expanded={expanded}
-      onStep={(by) => pick(step(at, shown.length, by))}
-      onExpand={() => expand(!expanded)}
-    />
-  );
+  // The stage takes what the body has left, down to a floor that keeps a
+  // picture worth looking at (the body scrolls under it).
+  const room = Math.max(0, bodyHeight - reserve.padding);
+  const height = Math.max(220, room - reserve.bar - (current.kind === 'pair' && current.pair.before.kind !== 'recording' ? reserve.compare : 0));
+  const zooming: Zooming = {
+    view,
+    onView: setView,
+    onPort: (port, pic) => setFrame((f) => (f && f.port.w === port.w && f.port.h === port.h && f.pic.w === pic.w && f.pic.h === pic.h ? f : { port, pic })),
+  };
+  const nav = { shown: current, n: at, count: shown.length, onStep: (by: number) => pick(step(at, shown.length, by)) };
 
   return (
-    <div ref={root} className={cn('relative grid min-h-full min-w-0 max-w-full grid-cols-[minmax(0,1fr)] content-start overflow-x-clip gap-4 p-4 sm:p-5', expanded && 'h-full')} data-review-proof data-review-media-at={at + 1}>
-      {expanded ? (
-        // Expanded, the piece on stage fills the body, its bar over it.
-        <div className="absolute inset-0 z-10 flex flex-col gap-3 bg-black/95 p-4" data-review-expanded>
-          {bar}
-          <div className="flex min-h-0 flex-1 items-center justify-center">{stage}</div>
-        </div>
-      ) : (
-        <div className={cn('grid min-w-0 max-w-full gap-5', rec && 'lg:grid-cols-[minmax(0,1fr)_280px]')}>
-          <div className="grid min-w-0 content-start gap-2">
-            {stage}
-            {bar}
+    <div ref={root} className="flex min-h-full min-w-0 max-w-full items-start gap-4 overflow-x-clip p-4" data-review-proof data-review-media-at={at + 1}>
+      <div ref={column} className="grid min-w-0 flex-1 content-start justify-items-center gap-2">
+        {width > 0 && (
+          <div className="relative grid max-w-full justify-items-center">
+          <Stage
+            key={shownKey(current)}
+            shown={current}
+            project={project}
+            room={{ w: width, h: height }}
+            zooming={zooming}
+            pair={pair}
+            onPair={setPair}
+            player={player}
+            compare={compare}
+            stepsView={stepsView}
+            chapters={chapters}
+            idle={steps?.idle}
+            start={start !== undefined ? { media: startMedia ?? '', at: start } : undefined}
+            chapter={chapter}
+            time={time}
+            onTime={setTime}
+          />
+          {focused && focus?.[focused] && <FocusLayer key={focused} id={focused} rect={focus[focused]} />}
+          {target && <PinLayer key={target.id} target={target} pinning={pinning} onDone={() => setPinning(false)} />}
           </div>
-          {rec && <Chapters take={rec} at={chapter} onPick={(s) => player.current?.seek(s)} />}
-        </div>
-      )}
-      <Strip shown={shown} at={at} lit={lit} onPick={pick} />
+        )}
+        <StageBar {...nav} view={view} frame={frame} onFit={() => setView('fit')} pinning={target ? pinning : undefined} onPin={() => setPinning((p) => !p)} />
+      </div>
+      <Strip shown={shown} at={at} lit={lit} onPick={pick} height={room} />
     </div>
   );
 }
 
-// nameOf is what a piece of proof is called.
-const nameOf = (s: Shown) => (s.kind === 'recording' ? readableName(s.take.media.name) : s.kind === 'screenshot' ? readableName(s.media.name) : s.page.title);
+// useParentHeight is the height of what el scrolls in: the review's body.
+function useParentHeight(el: RefObject<HTMLElement | null>): number {
+  const [h, setH] = useState(0);
+  useLayoutEffect(() => {
+    const parent = el.current?.parentElement;
+    if (!parent) return;
+    const measure = () => setH(parent.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [el]);
+  return h;
+}
 
-// StageBar is under the stage: where the piece is in the gallery, its name,
-// and Expand.
-function StageBar({ shown, n, count, expanded, onStep, onExpand }: { shown: Shown; n: number; count: number; expanded: boolean; onStep: (by: number) => void; onExpand: () => void }) {
+// nameOf is what a piece of proof is called.
+const nameOf = (s: Shown) =>
+  s.kind === 'pair' ? readableName(s.pair.name) : s.kind === 'recording' ? readableName(s.take.media.name) : s.kind === 'screenshot' ? readableName(s.media.name) : s.page.title;
+
+// Position is where the piece is in the gallery and its name.
+function Position({ shown, n, count, onStep, dark }: { shown: Shown; n: number; count: number; onStep: (by: number) => void; dark?: boolean }) {
   const t = useT();
+  const ghost = dark ? 'text-white/80 hover:bg-white/10 hover:text-white' : undefined;
   return (
-    <div className={cn('flex min-w-0 items-center gap-2 text-[12.5px]', expanded ? 'text-white/80' : 'text-secondary')} data-review-stage-bar>
-      <Button size="icon-sm" variant="ghost" disabled={n === 0} onClick={() => onStep(-1)} aria-label={t('review.previous')} title={`${t('review.previous')} (←)`}>
+    <div className={cn('flex min-w-0 flex-1 items-center gap-2 text-ui', dark ? 'text-white/85' : 'text-secondary')}>
+      <Button size="icon-sm" variant="ghost" className={ghost} disabled={n === 0} onClick={() => onStep(-1)} aria-label={t('review.previous')} title={`${t('review.previous')} (←)`}>
         <ChevronLeft />
       </Button>
-      <span className="shrink-0 tabular-nums text-subtle">{t('review.position', { n: n + 1, count })}</span>
-      <Button size="icon-sm" variant="ghost" disabled={n === count - 1} onClick={() => onStep(1)} aria-label={t('review.next')} title={`${t('review.next')} (→)`}>
+      <span className={cn('shrink-0 font-mono text-caption tabular-nums', dark ? 'text-white/50' : 'text-subtle')}>{t('review.position', { n: n + 1, count })}</span>
+      <Button size="icon-sm" variant="ghost" className={ghost} disabled={n === count - 1} onClick={() => onStep(1)} aria-label={t('review.next')} title={`${t('review.next')} (→)`}>
         <ChevronRight />
       </Button>
-      <KindIcon shown={shown} className="size-3.5 shrink-0 text-subtle" />
+      <KindIcon shown={shown} className={cn('size-3.5 shrink-0', dark ? 'text-white/50' : 'text-subtle')} />
       <span className="min-w-0 flex-1 truncate">{nameOf(shown)}</span>
+    </div>
+  );
+}
+
+// StageBar is under the stage: where the piece is in the gallery, its name,
+// and how far it's zoomed (a click fits it again).
+function StageBar({ view, frame, onFit, pinning, onPin, ...nav }: { shown: Shown; n: number; count: number; onStep: (by: number) => void; view: View; frame?: { port: Size; pic: Size }; onFit: () => void; pinning?: boolean; onPin: () => void }) {
+  const t = useT();
+  const { shown } = nav;
+  return (
+    <div className="flex w-full min-w-0 items-center gap-2 text-ui text-secondary" data-review-stage-bar>
+      <Position {...nav} />
+      {pinning !== undefined && (
+        <Button size="sm" variant={pinning ? 'primary' : 'ghost'} className="h-7 shrink-0" aria-pressed={pinning} onClick={onPin} title={t('review.pins.buttonTitle')} data-review-pin-button>
+          <MapPin />
+          {t('review.pins.button')}
+          <Kbd>A</Kbd>
+        </Button>
+      )}
+      {view !== 'fit' && frame && (
+        <button type="button" onClick={onFit} className="shrink-0 rounded-md px-1.5 font-mono text-caption tabular-nums text-subtle hover:text-primary" title={t('review.zoom.fitTitle')} data-review-zoom={percent(view, frame.port, frame.pic)}>
+          {percent(view, frame.port, frame.pic)}% · {t('review.zoom.fit')}
+        </button>
+      )}
       {shown.kind === 'page' && shown.page.url && (
         <Button size="sm" variant="ghost" className="h-7" onClick={() => void window.agentbox.openExternal(shown.page.url)}>
           <ExternalLink />
           {t('review.openPage')}
         </Button>
       )}
-      <Button size="sm" variant="ghost" className="h-7" aria-pressed={expanded} onClick={onExpand} data-review-expand>
-        {expanded ? <Minimize2 /> : <Maximize2 />}
-        {t(expanded ? 'review.collapse' : 'review.expand')}
-        <span className="max-md:hidden" aria-hidden>
-          <Kbd>{expanded ? 'Esc' : 'F'}</Kbd>
-        </span>
-      </Button>
     </div>
   );
 }
 
 function KindIcon({ shown, className }: { shown: Shown; className?: string }) {
+  if (shown.kind === 'pair') return <Columns2 className={className} />;
   if (shown.kind === 'recording') return <Film className={className} />;
   if (shown.kind === 'screenshot') return <ImageIcon className={className} />;
   return <PageIcon className={className} />;
 }
 
-// Stage is the piece of proof on show, at the size of the recording's
-// player, or filling the body when expanded.
+// Stage is the piece of proof on show: given room, in a box hugging it inside
+// that room; without, filling the viewer.
 function Stage({
   shown,
   project,
-  expanded,
+  room,
+  zooming,
+  pair,
+  onPair,
   player,
+  compare,
+  stepsView,
+  chapters,
+  idle,
+  start,
   chapter,
+  time,
   onTime,
-  onExpand,
 }: {
   shown: Shown;
   project: string;
-  expanded: boolean;
-  player: Ref<PlayerHandle>;
+  room?: Size;
+  zooming: Zooming;
+  pair: PairState;
+  onPair: (s: PairState) => void;
+  player: Ref<ClipHandle>;
+  compare: Ref<CompareHandle>;
+  stepsView: Ref<StepsHandle>;
+  chapters: Chapter[];
+  idle?: readonly T.MediaSpan[];
+  start?: { media: string; at: number };
   chapter: number;
+  time: number;
   onTime: (seconds: number) => void;
-  onExpand: () => void;
 }) {
-  const box = expanded ? 'size-full' : 'mx-auto aspect-[16/10] w-full';
-  const width = expanded ? undefined : { maxWidth: 'calc(50vh * 1.6)' };
-  if (shown.kind === 'recording') return <Player ref={player} take={shown.take} chapter={chapter} onTime={onTime} expanded={expanded} />;
-  if (shown.kind === 'screenshot') {
-    return (
-      <button type="button" onClick={onExpand} className={cn(box, 'block overflow-hidden rounded-xl border border-line-strong bg-black')} style={width} data-review-stage="screenshot">
-        <img src={mediaUrl(shown.media)} alt={shown.media.name} draggable={false} className="size-full object-contain" />
-      </button>
-    );
+  const dark = !room;
+  if (shown.kind === 'pair') {
+    if (shown.pair.before.kind === 'recording') {
+      const mine = start && (!start.media || start.media === shown.pair.before.id || start.media === shown.pair.after.id) ? { media: start.media || shown.pair.after.id, at: start.at } : undefined;
+      return <ReviewSteps ref={stepsView} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} start={mine} />;
+    }
+    return <ReviewCompare ref={compare} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} state={pair} onState={onPair} />;
   }
-  return <PageFrame project={project} page={shown.page} className={cn(box, 'overflow-hidden rounded-xl border border-line-strong')} style={width} />;
+  if (shown.kind === 'recording') return <Recording ref={player} take={shown.take} chapters={chapters} idle={idle} room={room} zooming={zooming} chapter={chapter} time={time} onTime={onTime} />;
+  if (shown.kind === 'screenshot') return <Screenshot media={shown.media} room={room} zooming={zooming} />;
+  const page = room ? pageBox(room) : undefined;
+  return <PageFrame project={project} page={shown.page} className={cn('overflow-hidden rounded-xl border', room ? 'border-line-strong' : 'size-full min-h-0 border-white/10')} style={page} />;
 }
 
-// Strip is every piece of proof, the one on stage lit; a click puts it there.
-function Strip({ shown, at, lit, onPick }: { shown: Shown[]; at: number; lit: ReadonlySet<string>; onPick: (n: number) => void }) {
-  const t = useT();
-  const counts = [
-    shown.filter((s) => s.kind === 'recording').length && t('review.count.recordings', { count: shown.filter((s) => s.kind === 'recording').length }),
-    shown.filter((s) => s.kind === 'screenshot').length && t('review.count.screenshots', { count: shown.filter((s) => s.kind === 'screenshot').length }),
-    shown.filter((s) => s.kind === 'page').length && t('review.count.pages', { count: shown.filter((s) => s.kind === 'page').length }),
-  ].filter(Boolean);
-  if (shown.length < 2) return null;
+// A page has no size of its own: it gets a 16:10 window's.
+const pageBox = (room: Size): CSSProperties => {
+  const w = Math.min(room.w, room.h * 1.6);
+  return { width: w, height: w / 1.6 };
+};
+
+// Screenshot is one picture. Until its size is known (recorded without one,
+// still loading) a placeholder stands in for it.
+function Screenshot({ media, room, zooming }: { media: T.MediaItem; room?: Size; zooming: Zooming }) {
+  const pic = usePicSize(media);
+  if (!pic) return <Placeholder size={room && box(room, placeholderShape)} dark={!room} />;
+  const size = room && box(room, pic);
   return (
-    <section className="min-w-0">
-      <h3 className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-subtle">
-        {t('review.media')}
-        <span className="font-normal normal-case tracking-normal">{counts.join(' · ')}</span>
-        <span className="ml-auto font-normal normal-case tracking-normal max-md:hidden">{t('review.mediaKeys')}</span>
-      </h3>
-      <div className="flex max-w-full gap-2 overflow-x-auto overscroll-x-contain p-0.5 pb-1 [scrollbar-width:thin]" data-review-shots>
-        {shown.map((s, i) => (
-          <button
-            key={s.kind === 'recording' ? s.take.media.id : s.kind === 'screenshot' ? s.media.id : s.page.id}
-            type="button"
-            title={nameOf(s)}
-            aria-current={i === at || undefined}
-            onClick={() => onPick(i)}
-            className={cn(
-              'w-36 shrink-0 overflow-hidden rounded-lg border bg-surface text-left transition hover:border-line-heavy',
-              i === at ? 'border-brand-400 ring-1 ring-brand-400' : s.kind === 'screenshot' && lit.has(s.media.id) ? 'border-brand-400/50' : 'border-line-strong',
-            )}
-            data-review-media={i + 1}
-            data-review-media-kind={s.kind}
-          >
-            <Thumb shown={s} />
-            <span className="flex min-w-0 items-center gap-1.5 px-2 py-1.5 text-[11.5px] text-secondary">
-              <KindIcon shown={s} className="size-3 shrink-0 text-subtle" />
-              <span className="min-w-0 truncate">{nameOf(s)}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-    </section>
+    <Viewport
+      pic={pic}
+      view={zooming.view}
+      onView={zooming.onView}
+      onPort={(port) => zooming.onPort(port, pic)}
+      className={cn('shrink-0 rounded-xl', room ? 'border border-line-strong bg-black' : 'size-full min-h-0')}
+      style={size && { width: size.w, height: size.h }}
+      data-review-stage="screenshot"
+      data-review-stage-size={`${pic.w}x${pic.h}`}
+    >
+      <img src={mediaUrl(media)} alt={media.name} draggable={false} className="size-full object-contain" data-review-picture={media.id} />
+    </Viewport>
   );
 }
 
+// Recording is a recording, the chapter playing named over the picture, its
+// bar cut into its chapters. It goes on from where it was when it moves
+// with the stage.
+function Recording({ ref, take, chapters, idle, room, zooming, chapter, time, onTime }: { ref: Ref<ClipHandle>; take: Take; chapters: Chapter[]; idle?: readonly T.MediaSpan[]; room?: Size; zooming: Zooming; chapter: number; time: number; onTime: (seconds: number) => void }) {
+  const t = useT();
+  const pic = usePicSize(take.media);
+  const bar = barHeightOf(chapters);
+  const size = room && box({ w: room.w, h: room.h - bar }, pic ?? placeholderShape);
+  const current = chapters[chapter];
+  // Where it starts is where it was when this stage opened, not as it plays.
+  const [startAt] = useState(time);
+  if (!pic) return <Placeholder size={size && { w: size.w, h: size.h + bar }} dark={!room} />;
+  return (
+    <Clip
+      ref={ref}
+      item={take.media}
+      pic={pic}
+      size={size}
+      view={zooming.view}
+      onView={zooming.onView}
+      onPort={(port) => zooming.onPort(port, pic)}
+      dark={!room}
+      marks={chapters}
+      idle={idle}
+      chapter={chapter}
+      startAt={startAt}
+      autoPlay
+      onTime={onTime}
+      over={() =>
+        current && (
+          <span className="pointer-events-none absolute left-3 top-3 max-w-[80%] truncate rounded-md bg-black/70 px-2 py-1 text-caption text-white">
+            <span className="tabular-nums text-white/60">{t('review.position', { n: chapter + 1, count: chapters.length })}</span> {current.title}
+          </span>
+        )
+      }
+    />
+  );
+}
+
+// Strip is every piece of proof, a thin column beside the stage, in cards
+// of one height whatever the size of what's in them, the one on stage
+// marked in the brand's colour (the review's mark for what's picked), those
+// taken during the chapter playing outlined; a click puts one on stage. With
+// one piece there's nothing to pick, and no column.
+function Strip({ shown, at, lit, onPick, height }: { shown: Shown[]; at: number; lit: ReadonlySet<string>; onPick: (n: number) => void; height: number }) {
+  const t = useT();
+  if (shown.length < 2) return null;
+  return (
+    <nav aria-label={t('review.media')} className="sticky top-4 grid w-36 shrink-0 content-start gap-2 overflow-y-auto overscroll-contain p-0.5 [scrollbar-width:thin] max-sm:hidden" style={{ maxHeight: height }} data-review-shots>
+      {shown.map((s, i) => (
+        <button
+          key={shownKey(s)}
+          type="button"
+          title={nameOf(s)}
+          aria-current={i === at || undefined}
+          onClick={() => onPick(i)}
+          className={cn(
+            'relative w-full overflow-hidden rounded-lg border bg-surface text-left transition-colors hover:border-line-heavy',
+            'before:absolute before:inset-y-2 before:left-0 before:z-10 before:w-0.5 before:rounded-full',
+            i === at ? 'border-line-heavy before:bg-brand-400' : s.kind === 'screenshot' && lit.has(s.media.id) ? 'border-line-heavy' : 'border-line',
+          )}
+          data-review-media={i + 1}
+          data-review-media-kind={s.kind}
+        >
+          <Thumb shown={s} />
+          <span className={cn('flex h-6 min-w-0 items-center gap-1.5 px-2 text-caption', i === at ? 'text-title' : 'text-secondary')}>
+            <KindIcon shown={s} className="size-3 shrink-0 text-subtle" />
+            <span className="min-w-0 truncate">{nameOf(s)}</span>
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+// thumbHeight is every card's picture, whatever the shape of what's in it:
+// cropped from its top-left corner, where an app's title and navigation are,
+// or, for a portrait or very wide one that cropping would reduce to a strip
+// of it (Still), all of it, contained.
+const thumb = 'relative block h-20 overflow-hidden bg-black';
+
 function Thumb({ shown }: { shown: Shown }) {
-  if (shown.kind === 'screenshot') return <img src={mediaUrl(shown.media)} alt="" draggable={false} className="aspect-[16/10] w-full bg-black object-cover object-top" />;
+  const t = useT();
+  if (shown.kind === 'pair') {
+    // Its halves, before then after, each named.
+    return (
+      <span className={cn(thumb, 'grid grid-cols-2 gap-px bg-line-strong')} data-review-thumb="pair">
+        {(['before', 'after'] as const).map((side) => (
+          <span key={side} className="relative block min-w-0 overflow-hidden bg-black">
+            <Still item={shown.pair[side]} />
+            <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1 text-micro font-medium leading-4 text-white">{t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}</span>
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (shown.kind === 'screenshot') {
+    return (
+      <span className={thumb}>
+        <Still item={shown.media} />
+      </span>
+    );
+  }
   if (shown.kind === 'recording') {
     return (
-      <span className="relative flex aspect-[16/10] w-full items-center justify-center bg-black text-white/80">
-        <Play className="size-6 fill-current" />
-        {shown.take.media.meta.duration ? <span className="absolute bottom-1 right-1.5 rounded bg-black/70 px-1 text-[10.5px] tabular-nums">{clock(shown.take.media.meta.duration)}</span> : null}
+      <span className={thumb}>
+        <Still item={shown.take.media} />
+        {shown.take.media.meta.duration ? <span className="absolute bottom-1 right-1.5 rounded bg-black/75 px-1 text-caption tabular-nums text-white">{clock(shown.take.media.meta.duration)}</span> : null}
       </span>
     );
   }
   return (
-    <span className="flex aspect-[16/10] w-full items-center justify-center bg-surface-faint">
+    <span className={cn(thumb, 'flex items-center justify-center bg-surface-faint')}>
       <PageIcon className="size-6 text-subtle" />
     </span>
   );
 }
 
-// Chapters is what the agent checked in the recording playing, the chapter
-// playing lit; a click plays from it.
-function Chapters({ take, at, onPick }: { take: Take; at: number; onPick: (seconds: number) => void }) {
-  const t = useT();
-  return (
-    <section className="min-w-0" data-review-chapters>
-      <h3 className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-subtle">
-        {t('review.checked')}
-        {take.chapters.length > 1 && (
-          <span className="ml-auto flex gap-1 font-normal normal-case max-md:hidden" aria-hidden>
-            <Kbd>[</Kbd>
-            <Kbd>]</Kbd>
-          </span>
-        )}
-      </h3>
-      {take.chapters.length === 0 ? (
-        <p className="text-[12px] leading-relaxed text-subtle">{t('review.noChapters')}</p>
-      ) : (
-        <ol className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
-          {take.chapters.map((c, i) => (
-            <li key={`${c.at}-${i}`}>
-              <button
-                type="button"
-                onClick={() => onPick(c.at)}
-                aria-current={i === at || undefined}
-                className={cn('flex w-full gap-2.5 rounded-lg px-2.5 py-2 text-left transition', i === at ? 'bg-surface-strong' : 'hover:bg-surface-raised')}
-                data-review-chapter={i + 1}
-              >
-                <span className={cn('mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full', i === at ? 'bg-emerald-400/20 text-emerald-300' : 'text-emerald-400')}>
-                  <Check className="size-3.5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-baseline gap-2">
-                    <span className={cn('min-w-0 flex-1 [overflow-wrap:anywhere] text-[13px]', i === at ? 'text-title' : 'text-primary')}>{c.title}</span>
-                    <span className="shrink-0 text-[11px] tabular-nums text-faint">{clock(c.at)}</span>
-                  </span>
-                  {c.detail && <span className="mt-0.5 line-clamp-3 block [overflow-wrap:anywhere] text-[12px] leading-snug text-subtle">{c.detail}</span>}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
-    </section>
-  );
-}
-
-export interface PlayerHandle {
-  seek: (seconds: number) => void;
-  toggle: () => void;
-  chapter: (by: number) => void;
-}
-
-// Player plays a recording muted, with a scrubber cut into its chapters and
-// the one playing named over the picture.
-function Player({ ref, take, chapter, onTime, expanded }: { ref: Ref<PlayerHandle>; take: Take; chapter: number; onTime: (seconds: number) => void; expanded: boolean }) {
-  const t = useT();
-  const video = useRef<HTMLVideoElement>(null);
-  const [time, setTime] = useState(0);
-  const [length, setLength] = useState(take.media.meta.duration ?? 0);
-  const [playing, setPlaying] = useState(false);
-  const [broken, setBroken] = useState(false);
-  const seek = (s: number) => {
-    const v = video.current;
-    if (!v) return;
-    v.currentTime = s;
-    void v.play().catch(() => {});
-  };
-  const toggle = () => {
-    const v = video.current;
-    if (v) void (v.paused ? v.play().catch(() => {}) : v.pause());
-  };
-  useImperativeHandle(ref, () => ({
-    seek,
-    toggle,
-    chapter: (by) => {
-      if (!take.chapters.length) return;
-      const to = take.chapters[step(Math.max(chapter, 0), take.chapters.length, by)];
-      if (to) seek(to.at);
-    },
-  }));
-  const current = take.chapters[chapter];
-  // The scrubber's segments: one per chapter, or the whole recording.
-  const marks = take.chapters.length ? take.chapters.map((c) => c.at) : [0];
-  if (broken) {
-    return (
-      <div className="flex flex-col items-center gap-2 rounded-xl border border-line bg-surface-faint p-10 text-center">
-        <CircleAlert className="size-8 text-faint" />
-        <div className="text-sm font-medium text-secondary">{t('agent.mediaTab.unplayable')}</div>
-        <div className="max-w-sm text-xs text-subtle">{t('agent.mediaTab.unplayableBody')}</div>
-      </div>
-    );
+// Still is a screenshot, or a recording's poster (the daemon's thumbnail,
+// its first frame where there is none) under a play mark, covering its card;
+// or contained in it when it's portrait or more than about 2.5 times as wide
+// as tall (stillFit), by its file's size once loaded.
+function Still({ item }: { item: T.MediaItem }) {
+  const [loaded, setLoaded] = useState<Size>();
+  const [poster, setPoster] = useState(true);
+  const fit = stillFit(loaded ?? sizeOf(item.meta));
+  const cls = cn('absolute inset-0 size-full', fit === 'contain' ? 'object-contain' : 'object-cover object-left-top');
+  if (item.kind !== 'recording') {
+    return <img src={mediaUrl(item)} alt="" draggable={false} loading="lazy" className={cls} onLoad={(e) => setLoaded({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} data-review-still={fit} />;
   }
   return (
-    <div
-      className={cn('mx-auto w-full overflow-hidden rounded-xl border border-line-strong bg-black', expanded && 'flex h-full flex-col')}
-      style={expanded ? undefined : { maxWidth: 'calc(50vh * 1.6)' }}
-      data-review-player={take.media.id}
-    >
-      <div className={cn('relative', expanded && 'min-h-0 flex-1')}>
+    <>
+      {poster ? (
+        <img src={mediaThumbUrl(item)} alt="" draggable={false} loading="lazy" className={cn(cls, 'opacity-80')} onLoad={(e) => setLoaded({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} onError={() => setPoster(false)} data-review-still={fit} />
+      ) : (
         <video
-          ref={video}
-          src={mediaUrl(take.media)}
-          autoPlay
+          src={`${mediaUrl(item)}#t=0.1`}
           muted
-          playsInline
-          onClick={toggle}
-          onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setLength(e.currentTarget.duration)}
-          onTimeUpdate={(e) => {
-            setTime(e.currentTarget.currentTime);
-            onTime(e.currentTarget.currentTime);
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onError={() => setBroken(true)}
-          className={cn('block w-full cursor-pointer object-contain', expanded ? 'h-full' : 'aspect-[16/10]')}
+          preload="metadata"
+          tabIndex={-1}
+          className={cn(cls, 'pointer-events-none opacity-70')}
+          onLoadedMetadata={(e) => setLoaded({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+          data-review-still={fit}
         />
-        {current && (
-          <span className="pointer-events-none absolute left-3 top-3 max-w-[80%] truncate rounded-md bg-black/65 px-2 py-1 text-[12px] text-white backdrop-blur">
-            <span className="tabular-nums text-white/60">{t('review.position', { n: chapter + 1, count: take.chapters.length })}</span> {current.title}
-          </span>
-        )}
-      </div>
-      <div className="flex items-center gap-3 px-3 py-2 text-white">
-        <button type="button" onClick={toggle} aria-label={t(playing ? 'review.pause' : 'review.play')} title={`${t(playing ? 'review.pause' : 'review.play')} (Space)`} className="text-white/85 hover:text-white">
-          {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
-        </button>
-        <div className="flex h-5 min-w-0 flex-1 items-center gap-1">
-          {marks.map((start, i) => {
-            const end = marks[i + 1] ?? length;
-            const span = Math.max(end - start, 0.001);
-            const p = Math.max(0, Math.min(1, (time - start) / span));
-            return (
-              <button
-                key={`${start}-${i}`}
-                type="button"
-                title={take.chapters[i]?.title}
-                aria-label={take.chapters[i]?.title ?? t('review.play')}
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  seek(start + ((e.clientX - r.left) / r.width) * span);
-                }}
-                className="group flex h-full min-w-1 items-center"
-                style={{ flex: `${span} 1 0` }}
-              >
-                <span className={cn('block h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all group-hover:h-1.5', i === chapter && take.chapters.length > 0 && 'h-1.5')}>
-                  <span className="block h-full bg-white" style={{ width: `${p * 100}%` }} />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <span className="shrink-0 text-[11.5px] tabular-nums text-white/70">
-          {clock(time)} / {clock(length)}
-        </span>
-      </div>
-    </div>
+      )}
+      <span className="absolute inset-0 flex items-center justify-center text-white/90">
+        <Play className="size-5 fill-current drop-shadow" />
+      </span>
+    </>
   );
+}
+
+// stillFit is how a card shows a picture of this size: cropped, for one
+// about as wide as a card; contained, for a portrait one (a phone's) or one
+// more than 2.5 times as wide as tall (monitors side by side), which a crop
+// would reduce to a corner of it.
+export function stillFit(size: Size | undefined): 'cover' | 'contain' {
+  if (!size || !size.w || !size.h) return 'cover';
+  const ratio = size.w / size.h;
+  return ratio < 1 || ratio > 2.5 ? 'contain' : 'cover';
 }
 
 // PageFrame is a Hatch page, framed as the page preview frames it: an opaque

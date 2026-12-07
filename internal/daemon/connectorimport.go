@@ -196,7 +196,7 @@ func (s *Server) importSecret(ctx context.Context, project string, c connectors.
 	} else {
 		value = c.Value
 		for i := 2; ; i++ {
-			have, err := s.secrets().Resolve(ctx, project, "", name)
+			have, err := s.secrets().Own(ctx, project, "", name)
 			if err != nil || have == value {
 				break
 			}
