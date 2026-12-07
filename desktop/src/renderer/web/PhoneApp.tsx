@@ -51,6 +51,8 @@ import { reconnectNow } from './bridge';
 import { parseRoute, routeHash, type Route } from './route';
 import { InstallNote } from './Install';
 import { PlainHTTPNote } from './PhonePair';
+import { FolderIcon } from '../components/v2/SidebarSections';
+import { arrangeFolders, useCollapsed } from './phoneFolders';
 import { PhoneMode } from '../lib/useDictation';
 import { PhoneMediaScreen } from './PhoneMedia';
 import { PhonePullFilesScreen } from './PhonePullFiles';
@@ -451,12 +453,36 @@ function useChats(phone: T.LANPhone): Chats {
 // the fold.
 const needsYou = (rows: ChatEntry[]) => rows.filter((r) => r.status.tone === 'urgent');
 
-// ChatSections is the chats in sections, those that need you first: the
-// list's body, and the switcher's.
+// Fold is a header that folds what is under it with a tap, and says what is
+// in it while it is folded.
+function Fold({ name, icon, folded, summary, onToggle, ...rest }: { name: string; icon?: ReactNode; folded: boolean; summary: string; onToggle: () => void } & Record<`data-${string}`, string | undefined>) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      aria-expanded={!folded}
+      aria-label={t(folded ? 'web.phone.expand' : 'web.phone.collapse', { name })}
+      onClick={onToggle}
+      className="flex min-h-11 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-left active:bg-surface-raised"
+      {...rest}
+    >
+      <ChevronRight className={cn('size-3.5 shrink-0 text-subtle transition-transform', !folded && 'rotate-90')} />
+      {icon}
+      <span className="min-w-0 truncate text-caption font-medium text-subtle">{name}</span>
+      {folded && <span className="min-w-0 flex-1 truncate text-right text-caption text-faint">{summary}</span>}
+    </button>
+  );
+}
+
+// ChatSections is the chats in the desktop sidebar's folders (D79), those
+// that need you first: the list's body, and the switcher's. A project and a
+// folder fold with a tap on their header; what needs you stays on top.
 function ChatSections({ chats, first, here, onOpen }: { chats: Chats; first?: string; here?: string; onOpen: (route: Route) => void }) {
   const t = useT();
+  const sectionsQ = useQuery({ queryKey: ['sections'], queryFn: api.sections });
+  const layoutQ = useQuery({ queryKey: ['sidebarLayout'], queryFn: api.sidebarLayout, staleTime: 60_000 });
+  const collapsed = useCollapsed();
   const urgent = needsYou(chats.rows);
-  const groups = first ? [...chats.groups.filter((g) => g.project.name === first), ...chats.groups.filter((g) => g.project.name !== first)] : chats.groups;
   const row = (r: ChatEntry, where?: string) => (
     <ChatRow
       key={routeHash(r.route)}
@@ -471,6 +497,46 @@ function ChatSections({ chats, first, here, onOpen }: { chats: Chats; first?: st
       data-phone-chat={r.chat}
     />
   );
+  const byName = new Map(chats.groups.map((g) => [g.project.name, g]));
+  // A project with something going on stays out of Hidden, as in the sidebar.
+  const active = new Set(chats.groups.filter((g) => g.rows.some((r) => r.status.live || r.status.tone === 'urgent')).map((g) => g.project.name));
+  const arranged = arrangeFolders(
+    chats.groups.map((g) => g.project),
+    sectionsQ.data ?? [],
+    layoutQ.data?.hidden ?? [],
+    active,
+  );
+  const need = (ps: T.Project[]) => ps.reduce((n, p) => n + urgent.filter((r) => r.project?.name === p.name).length, 0);
+  const summary = (parts: string[]) => parts.filter(Boolean).join(' · ');
+  const chatCount = (ps: T.Project[]) => ps.reduce((n, p) => n + (byName.get(p.name)?.rows.filter((r) => !r.plain).length ?? 0), 0);
+  const project = (p: T.Project) => {
+    const g = byName.get(p.name);
+    if (!g) return null;
+    const folded = collapsed.has(`p:${p.name}`);
+    const n = need([p]);
+    return (
+      <section key={p.name} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" data-phone-project={p.name} data-phone-folded={folded ? '' : undefined}>
+        <Fold
+          name={projectLabel(p)}
+          folded={folded}
+          summary={summary([t('web.phone.summaryChats', { count: chatCount([p]) }), n ? t('web.phone.summaryNeed', { count: n }) : ''])}
+          onToggle={() => collapsed.toggle(`p:${p.name}`)}
+          data-phone-fold="project"
+        />
+        {!folded && g.rows.filter((r) => !urgent.includes(r)).map((r) => row(r))}
+      </section>
+    );
+  };
+  // The project the switcher opened from goes first, out of its folder.
+  const lead = first ? byName.get(first)?.project : undefined;
+  const rest = (ps: T.Project[]) => ps.filter((p) => p !== lead && p.name !== first);
+  const folderBlock = (f: { section: T.Section; projects: T.Project[] }) => {
+    const ps = rest(f.projects);
+    if (ps.length === 0) return null;
+    return (
+      <FoldGroup key={f.section.id} id={`s:${f.section.id}`} name={f.section.name} icon={<FolderIcon color={f.section.color} />} projects={ps} collapsed={collapsed} need={need} chatCount={chatCount} render={project} data-phone-folder={f.section.id} />
+    );
+  };
   return (
     <>
       {urgent.length > 0 && (
@@ -483,13 +549,44 @@ function ChatSections({ chats, first, here, onOpen }: { chats: Chats; first?: st
         {!urgent.includes(chats.home) && row(chats.home)}
         {row(chats.usage)}
       </section>
-      {groups.map(({ project, rows }) => (
-        <section key={project.name} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" data-phone-project={project.name}>
-          <h2 className="px-2 pb-1 text-caption font-medium text-subtle">{projectLabel(project)}</h2>
-          {rows.filter((r) => !urgent.includes(r)).map((r) => row(r))}
-        </section>
-      ))}
+      {lead && project(lead)}
+      {arranged.folders.map(folderBlock)}
+      {rest(arranged.loose).map(project)}
+      {rest(arranged.hidden).length > 0 && (
+        <FoldGroup id="hidden" name={t('web.phone.hiddenProjects')} projects={rest(arranged.hidden)} collapsed={collapsed} need={need} chatCount={chatCount} render={project} defaultFolded data-phone-folder="hidden" />
+      )}
     </>
+  );
+}
+
+// FoldGroup is a folder: a header that folds its projects.
+function FoldGroup({ id, name, icon, projects, collapsed, need, chatCount, render, defaultFolded, ...rest }: {
+  id: string;
+  name: string;
+  icon?: ReactNode;
+  projects: T.Project[];
+  collapsed: ReturnType<typeof useCollapsed>;
+  need: (ps: T.Project[]) => number;
+  chatCount: (ps: T.Project[]) => number;
+  render: (p: T.Project) => ReactNode;
+  defaultFolded?: boolean;
+} & Record<`data-${string}`, string | undefined>) {
+  const t = useT();
+  // Hidden starts folded: it is kept as the desktop does, at the bottom, out of the way.
+  const folded = defaultFolded ? !collapsed.has(`open:${id}`) : collapsed.has(id);
+  const n = need(projects);
+  return (
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1" data-phone-folded={folded ? '' : undefined} {...rest}>
+      <Fold
+        name={name}
+        icon={icon}
+        folded={folded}
+        summary={[t('web.phone.summaryProjects', { count: projects.length }), t('web.phone.summaryChats', { count: chatCount(projects) }), n ? t('web.phone.summaryNeed', { count: n }) : ''].filter(Boolean).join(' · ')}
+        onToggle={() => collapsed.toggle(defaultFolded ? `open:${id}` : id)}
+        data-phone-fold="folder"
+      />
+      {!folded && <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2 pl-2">{projects.map(render)}</div>}
+    </div>
   );
 }
 

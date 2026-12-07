@@ -507,6 +507,14 @@ func TestLANRoute(t *testing.T) {
 		// Who else is in a shared project is read; saying what a phone has
 		// open is not.
 		{"GET", "/v1/here", "read"},
+		// The sidebar's folders and hidden projects are read; changing them is not.
+		{"GET", "/v1/sections", "read"},
+		{"GET", "/v1/sidebar", "read"},
+		{"POST", "/v1/sections", ""},
+		{"PATCH", "/v1/sections/s1", ""},
+		{"DELETE", "/v1/sections/s1", ""},
+		{"PUT", "/v1/projects/layout", ""},
+		{"PUT", "/v1/sidebar", ""},
 		{"PUT", "/v1/here", ""},
 		{"DELETE", "/v1/here/c1", ""},
 		// The Home chat is a project named _home, sessions too.
