@@ -60,7 +60,22 @@ export function DashboardPanel({ overview, onSelect }: { overview: ReactNode; on
 }
 
 // The Graph's filters, kept for the session as its tab comes and goes.
-const lastFilters = { retired: false, days: 7, emptyProjects: true, home: true };
+const homeKey = 'agentbox.graph.showHome';
+function readHome(): boolean {
+  try {
+    return localStorage.getItem(homeKey) !== 'false';
+  } catch {
+    return true;
+  }
+}
+function writeHome(v: boolean) {
+  try {
+    localStorage.setItem(homeKey, String(v));
+  } catch {
+    // Private mode or no storage: the choice lasts the session.
+  }
+}
+const lastFilters = { retired: false, days: 7, emptyProjects: true, home: readHome() };
 
 function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
   const t = useT();
@@ -68,7 +83,10 @@ function GraphPanel({ onSelect }: { onSelect: (view: View) => void }) {
   const [days, setDaysState] = useState(lastFilters.days);
   const [emptyProjects, setEmptyState] = useState(lastFilters.emptyProjects);
   const [home, setHomeState] = useState(lastFilters.home);
-  const setHome = (v: boolean) => setHomeState((lastFilters.home = v));
+  const setHome = (v: boolean) => {
+    writeHome(v);
+    setHomeState((lastFilters.home = v));
+  };
   const setRetired = (v: boolean) => setRetiredState((lastFilters.retired = v));
   const setDays = (v: number) => setDaysState((lastFilters.days = v));
   const setEmptyProjects = (v: boolean) => setEmptyState((lastFilters.emptyProjects = v));
