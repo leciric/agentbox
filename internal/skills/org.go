@@ -207,7 +207,7 @@ func (c OrgClient) orgUUID(ctx context.Context, token string) (string, error) {
 	if org := resp.Header.Get("anthropic-organization-id"); uuidish.MatchString(org) {
 		return org, nil
 	}
-	return "", fmt.Errorf("Anthropic didn't say which organization the token is in (%s)", resp.Status)
+	return "", fmt.Errorf("no organization named for the token (Anthropic answered %s)", resp.Status)
 }
 
 func (c OrgClient) list(ctx context.Context, token, org string) ([]listedSkill, error) {
