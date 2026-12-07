@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,8 +84,8 @@ func TestReviewNotesAreSentWithRequestChanges(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Also add a test.",
-		"1. save.go:3-4\n\n```diff\n+func save() {\n+\tdelete(all)\n```\n\nAsk before deleting everything.",
-		"2. save.go:7 (removed lines, numbered as in the old file)",
+		fmt.Sprintf("Note %d: save.go:3-4\n\n```diff\n+func save() {\n+\tdelete(all)\n```\n\nAsk before deleting everything.", onCode.ID),
+		fmt.Sprintf("Note %d: save.go:7 (removed lines, numbered as in the old file)", onRemoved.ID),
 		"it's what undo reads.",
 	} {
 		// The tool gets the prompt as JSON.
