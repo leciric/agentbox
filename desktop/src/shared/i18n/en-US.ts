@@ -553,7 +553,7 @@ export const enUS = {
   'review.claims.markFailed': 'The mark wasn’t kept: {error}',
   'review.claims.wrongIntro': 'These claims don’t hold:',
   'review.claims.wrongGoing': '{count, plural, one {# claim marked wrong goes back} other {# claims marked wrong go back}}',
-  'review.claims.sendBack': '{count, plural, =0 {Send back} one {Send back · # note} other {Send back · # notes}}',
+  'review.claims.sendBack': '{count, plural, =0 {Send back} other {Send back · #}}',
   'review.claims.sendBackWhy': '{count, plural, one {A claim is marked wrong} other {# claims are marked wrong}}',
   'review.claims.sendBackNotes': 'Your notes are waiting to go back',
   'review.claims.mergeAnyway': 'Merge #{number} anyway',

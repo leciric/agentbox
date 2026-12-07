@@ -554,7 +554,7 @@ export const ptBR: Messages = {
   'review.claims.markFailed': 'A marcação não foi guardada: {error}',
   'review.claims.wrongIntro': 'Estas afirmações não se confirmam:',
   'review.claims.wrongGoing': '{count, plural, one {# afirmação marcada errada volta} other {# afirmações marcadas erradas voltam}}',
-  'review.claims.sendBack': '{count, plural, =0 {Devolver} one {Devolver · # nota} other {Devolver · # notas}}',
+  'review.claims.sendBack': '{count, plural, =0 {Devolver} other {Devolver · #}}',
   'review.claims.sendBackWhy': '{count, plural, one {Uma afirmação está marcada errada} other {# afirmações estão marcadas erradas}}',
   'review.claims.sendBackNotes': 'Suas notas estão esperando para voltar',
   'review.claims.mergeAnyway': 'Fazer merge do #{number} mesmo assim',
