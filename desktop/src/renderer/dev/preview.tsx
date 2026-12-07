@@ -761,6 +761,16 @@ const poolFixtures: T.Pool[] = [
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
 ];
 const movesDone = new Map<string, number>();
+const movePeers: T.ShareStatus = {
+  name: 'Leandro’s workstation',
+  slots: 4,
+  ready: true,
+  peers: [],
+  remotes: [
+    { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: new Date().toISOString(), projects: 3, leadProjects: [], machine: false },
+    { id: 'remote_eve', name: 'Eve’s studio', url: 'https://quiet-river-1234.trycloudflare.com', paired: new Date().toISOString(), projects: 1, error: 'connection refused', leadProjects: [], machine: false },
+  ],
+};
 if (pool) {
   const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
   const at = new Date().toISOString();
@@ -785,6 +795,9 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // A paired AgentBox this one pasted the link of, which a move can go to,
+    // and one that can't be reached now.
+    if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
     // The projects as seeded above, the pool's project on GitHub: the
     // daemon's answer, which the move dialog reads afresh.
     if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
@@ -798,7 +811,8 @@ if (pool) {
       movesDone.set(id, Date.now() + 3_000);
       setTimeout(() => {
         const a = fixtures.agents.find((x) => x.ref === ref);
-        if (a) Object.assign(a, to === 'local' ? { placement: '', worktree: `/home/user/.local/share/agentbox/worktrees/${ref}`, poolRunner: undefined } : { placement: to, worktree: '/workspace' });
+        if (a && to.startsWith('agentbox:')) fixtures.agents.splice(fixtures.agents.indexOf(a), 1);
+        else if (a) Object.assign(a, to === 'local' ? { placement: '', worktree: `/home/user/.local/share/agentbox/worktrees/${ref}`, poolRunner: undefined } : { placement: to, worktree: '/workspace' });
       }, 3_000);
       return { status: 202, body: JSON.stringify({ id, kind: 'move', target: ref, status: 'running', startedAt: new Date().toISOString() }), contentType: 'application/json' };
     }

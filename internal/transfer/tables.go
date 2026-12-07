@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -79,7 +80,7 @@ func columns(ctx context.Context, q querier, table string) ([]column, error) {
 		}
 	}
 	if len(cols) == 0 && rows.Err() == nil {
-		return nil, fmt.Errorf("this AgentBox has no table %s", table)
+		return nil, fmt.Errorf("this AgentBox has no table %s: %w", table, errNoTable)
 	}
 	return cols, rows.Err()
 }
@@ -94,8 +95,20 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
+// errNoTable is a table this AgentBox doesn't have.
+var errNoTable = errors.New("no such table")
+
 // dump reads a spec's rows for a project.
 func dump(ctx context.Context, q querier, spec tableSpec, project string) (tableRows, error) {
+	args := make([]any, strings.Count(spec.where, "?"))
+	for i := range args {
+		args[i] = project
+	}
+	return dumpWhere(ctx, q, spec, args...)
+}
+
+// dumpWhere reads a spec's rows with args for its where clause's ?s.
+func dumpWhere(ctx context.Context, q querier, spec tableSpec, args ...any) (tableRows, error) {
 	cols, err := columns(ctx, q, spec.table)
 	if err != nil {
 		return tableRows{}, err
@@ -118,10 +131,6 @@ func dump(ctx context.Context, q querier, spec tableSpec, project string) (table
 		for _, c := range key {
 			t.Key = append(t.Key, c.name)
 		}
-	}
-	args := make([]any, strings.Count(spec.where, "?"))
-	for i := range args {
-		args[i] = project
 	}
 	rows, err := q.QueryContext(ctx, `SELECT `+quoteAll(t.Columns)+` FROM `+spec.table+` WHERE `+spec.where+orderBy(t.Key), args...)
 	if err != nil {

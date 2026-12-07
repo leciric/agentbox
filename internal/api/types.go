@@ -1611,9 +1611,13 @@ type RecreateRequest struct {
 // where it was: its branch, its worktree with what is uncommitted and
 // untracked in it, its conversation and, for Claude Code, its session. What
 // ran in its machine — processes, Docker containers, its desktop — doesn't
-// come along. Its row, chat, pull request watch and review stay its own.
+// come along. Between this machine and a pool its row, chat, pull request
+// watch and review stay its own; to a paired AgentBox they all go with it, and
+// it is a past agent here.
 type MoveRequest struct {
-	// To is where: "local" for this machine, or "pool:<name>".
+	// To is where: "local" for this machine, "pool:<name>", or a paired
+	// AgentBox this one pasted the link of, by its name or ID (or
+	// "agentbox:<name>"), which must let this one send it agents.
 	To string `json:"to"`
 }
 
@@ -1632,6 +1636,11 @@ type MoveResult struct {
 	SessionCarried bool `json:"sessionCarried"`
 	// Resumed says a turn the move cut short carries on there.
 	Resumed bool `json:"resumed"`
+	// AgentBox is the paired AgentBox it moved to, by name, and Ref the
+	// agent as that AgentBox knows it now (project/agent); both empty for a
+	// move on this AgentBox, whose Agent is the agent as it is now.
+	AgentBox string `json:"agentBox,omitempty"`
+	Ref      string `json:"ref,omitempty"`
 }
 
 // MigrationCheckRequest asks the daemon to compare what it has with a copy of
