@@ -1048,6 +1048,10 @@ var lanReads = []*regexp.Regexp{
 	// stream's EventHere, which a phone already follows, then keeps current;
 	// saying what the phone has open is not allowed (lanRefused).
 	regexp.MustCompile(`^/v1/here$`),
+	// The desktop sidebar's folders (D79) and its hidden projects, which the
+	// phone's list groups its projects by; changing either is the app's
+	// (lanRefused).
+	regexp.MustCompile(`^/v1/(sections|sidebar)$`),
 	// A project: its chat's sessions, what its agents are doing, their
 	// questions and finished work, its pull requests, its pages, its skills
 	// (the composer's slash menu) and its icon.
@@ -1169,17 +1173,15 @@ var lanRefused = []struct {
 		"PATCH /v1/customization",
 		"DELETE /v1/customization",
 	}},
-	{"Changing the app's settings, theme, sidebar and sections, and what only the app on the computer reads: its notifications and who is looking", []string{
+	{"Changing the app's settings, theme, sidebar and sections (the phone reads the sections and the sidebar's hidden projects, lanReads), and what only the app on the computer reads: its notifications and who is looking", []string{
 		"PATCH /v1/theme",
 		"PATCH /v1/settings",
 		"GET /v1/instructions",
 		"PUT /v1/instructions",
-		"GET /v1/sections",
 		"POST /v1/sections",
 		"PATCH /v1/sections/{id}",
 		"DELETE /v1/sections/{id}",
 		"PUT /v1/projects/layout",
-		"GET /v1/sidebar",
 		"PUT /v1/sidebar",
 		"GET /v1/presence",
 		"PUT /v1/presence",

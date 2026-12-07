@@ -180,9 +180,18 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
   if (!document.head.querySelector('meta[name=viewport]')) document.head.append(viewport);
   const base = buildFixtures().projects[0];
   const projects: T.Project[] = [
-    { ...base, name: PROJECT, displayName: 'AgentBox' },
-    { ...base, name: OTHER, displayName: 'Reminders app' },
+    { ...base, name: PROJECT, displayName: 'AgentBox', section: 'sec-product' },
+    { ...base, name: 'notes-app', displayName: 'Notes app', section: 'sec-product' },
+    { ...base, name: OTHER, displayName: 'Reminders app', section: 'sec-side' },
+    { ...base, name: 'blog', displayName: 'Blog' },
+    { ...base, name: 'old-experiments', displayName: 'Old experiments' },
   ];
+  // The desktop sidebar's folders and its hidden projects, which the phone's
+  // list groups by.
+  const sections = [
+    { id: 'sec-product', name: 'Product', position: 0, collapsed: false, color: 'sky', description: '', createdAt: '' },
+    { id: 'sec-side', name: 'Side projects', position: 1, collapsed: false, color: 'peach', description: '', createdAt: '' },
+  ] satisfies T.Section[];
   const agents: T.Agent[] = [
     agentOf('agent-12', PROJECT, { title: 'Reminders page with tests', chat: 'running' }),
     agentOf('agent-09', PROJECT, { title: 'Clean up the build folder', chat: 'waiting' }),
@@ -277,6 +286,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     const [route] = path.split('?');
     if (method === 'GET' && route === '/v1/projects') return answer(projects);
     if (method === 'GET' && route === '/v1/agents') return answer(agents);
+    if (method === 'GET' && route === '/v1/sections') return answer(sections);
+    if (method === 'GET' && route === '/v1/sidebar') return answer({ hidden: ['old-experiments'] } satisfies T.SidebarLayout);
     if (method === 'GET' && route === '/v1/settings') return answer({ language: params.get('lang') ?? 'en-US' });
     const leadOf = method === 'GET' ? /^\/v1\/projects\/([^/]+)(?:\/sessions\/main)?\/lead$/.exec(route) : null;
     if (leadOf) return answer(leads[decodeURIComponent(leadOf[1])]);
