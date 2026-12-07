@@ -1304,6 +1304,7 @@ var lanRefused = []struct {
 		"GET /v1/archived-agents/{project}/{agent}",
 		"DELETE /v1/archived-agents/{project}/{agent}",
 		"POST /v1/archived-agents/{project}/{agent}/continue",
+		"POST /v1/archived-agents/{project}/{agent}/restore",
 	}},
 	{"Managing a project chat's sessions and a chat itself: renaming, ordering, grouping, closing, clearing, publishing and its runner", []string{
 		"PATCH /v1/projects/{project}/sessions/{session}",
