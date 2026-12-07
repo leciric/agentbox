@@ -1,16 +1,26 @@
 // How the review compares a before/after pair (components/ReviewCompare.tsx):
-// side by side, a slider over the two, or flipping between them, and whether
-// it marks the pixels that changed. The last mode chosen is how this app
-// compares on this computer, so it lives in localStorage, as
-// pageStackMode.ts's choice does.
+// Change, the after with what changed outlined and the before under Space;
+// side by side; or a slider over the two. A pair opens on Change, or side by
+// side when its halves aren't the same size (startMode); Q moves on from
+// there for that pair. Whether it marks the pixels that changed is
+// remembered on this computer, on until turned off, so it lives in
+// localStorage, as pageStackMode.ts's choice does.
 import { useSyncExternalStore } from 'react';
+import { regionsOf, type Box } from './regions.ts';
 
-export type CompareMode = 'side' | 'slider' | 'flip';
-export const compareModes: CompareMode[] = ['side', 'slider', 'flip'];
+export type CompareMode = 'change' | 'side' | 'slider';
+export const compareModes: CompareMode[] = ['change', 'side', 'slider'];
 
 export interface ComparePrefs {
-  mode: CompareMode;
   highlight: boolean;
+}
+
+// startMode is the mode a pair opens in: Change, which shows the after at
+// the stage's full size with the before one key away in the same place; or
+// side by side for halves of different sizes (a phone beside a desktop),
+// which can't sit in the same place.
+export function startMode(before: { w: number; h: number } | undefined, after: { w: number; h: number } | undefined): CompareMode {
+  return before && after && (before.w !== after.w || before.h !== after.h) ? 'side' : 'change';
 }
 
 const storageKey = 'agentbox.review.compare';
@@ -20,9 +30,9 @@ let current: ComparePrefs | undefined;
 export function parseComparePrefs(v: string | null): ComparePrefs {
   try {
     const p = JSON.parse(v ?? '') as Partial<ComparePrefs>;
-    return { mode: compareModes.includes(p.mode as CompareMode) ? (p.mode as CompareMode) : 'side', highlight: p.highlight === true };
+    return { highlight: p.highlight !== false };
   } catch {
-    return { mode: 'side', highlight: false };
+    return { highlight: true };
   }
 }
 
@@ -57,17 +67,19 @@ export function useComparePrefs(): ComparePrefs {
   );
 }
 
-// nextMode is the mode after mode, V's cycle.
+// nextMode is the mode after mode, Q's cycle.
 export const nextMode = (mode: CompareMode): CompareMode => compareModes[(compareModes.indexOf(mode) + 1) % compareModes.length];
 
 // A difference is what highlighting found between two pictures of the same
 // size: an overlay of the same size (RGBA), the pixels that changed in solid
 // magenta and the 16px cells around them tinted, so a change of a pixel or
-// two still shows; and how many pixels changed.
+// two still shows; how many pixels changed; and where, as a few boxes,
+// largest first (lib/regions.ts), which Change outlines and frames.
 export interface Difference {
   overlay: Uint8ClampedArray<ArrayBuffer>;
   changed: number;
   total: number;
+  regions: Box[];
 }
 
 const cell = 16;
@@ -89,7 +101,7 @@ export function pixelDiff(a: Uint8ClampedArray, b: Uint8ClampedArray, width: num
     changed++;
     cells[Math.floor(p / width / cell) * cols + Math.floor((p % width) / cell)] = 1;
   }
-  if (!changed) return { overlay, changed, total };
+  if (!changed) return { overlay, changed, total, regions: [] };
   for (let p = 0, i = 0; p < total; p++, i += 4) {
     const solid = hit[p] === 1;
     if (!solid && !cells[Math.floor(p / width / cell) * cols + Math.floor((p % width) / cell)]) continue;
@@ -98,5 +110,5 @@ export function pixelDiff(a: Uint8ClampedArray, b: Uint8ClampedArray, width: num
     overlay[i + 2] = 170;
     overlay[i + 3] = solid ? 230 : 60;
   }
-  return { overlay, changed, total };
+  return { overlay, changed, total, regions: regionsOf(cells, cols, Math.ceil(height / cell), cell, width, height) };
 }

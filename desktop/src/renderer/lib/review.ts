@@ -74,19 +74,6 @@ export function gallery(proof: Proof): Shown[] {
   ];
 }
 
-// A pane is what the review's body shows: the proof, the diff or the details.
-export type Pane = 'proof' | 'diff' | 'details';
-
-// reviewPane is the pane the review opens on: the proof when there is any to
-// show, else Details, since an agent with no media still has something to
-// read. Until the proof has loaded it opens on the proof; and a pane the user
-// picked by hand for this item always wins.
-export function reviewPane(proof: Proof, picked: Pane | undefined, loaded: boolean): Pane {
-  if (picked) return picked;
-  if (!loaded) return 'proof';
-  return gallery(proof).length === 0 ? 'details' : 'proof';
-}
-
 function chaptersOf(rec: T.MediaItem, notes: readonly T.MediaItem[], screenshots: readonly T.MediaItem[]): Chapter[] {
   const start = ms(rec.createdAt);
   const length = recordedFor(rec.meta) * 1000;
@@ -199,17 +186,20 @@ export const wrapWalk = (walk: Walk, remaining: readonly T.ReviewItem[]): Walk =
 });
 
 // ReviewAction is what a key does in the review. merge, reviewed and
-// requestChanges are the verdicts (each goes on to the next agent waiting);
-// nextItem and previousItem move through the walk without one.
+// requestChanges (Send back) are the verdicts (each goes on to the next agent
+// waiting); nextItem and previousItem move through the walk without one;
+// previousStop and nextStop walk the case's rail (lib/reviewCase.ts).
 export type ReviewAction =
   | 'merge'
   | 'requestChanges'
   | 'reviewed'
   | 'nextItem'
   | 'previousItem'
+  | 'previousStop'
+  | 'nextStop'
   | 'openPr'
   | 'toggleDiff'
-  | 'toggleDetails'
+  | 'toggleRail'
   | 'nextFile'
   | 'previousFile'
   | 'previousMedia'
@@ -217,7 +207,6 @@ export type ReviewAction =
   | 'play'
   | 'previousChapter'
   | 'nextChapter'
-  | 'expand'
   | 'compareMode'
   | 'highlight'
   | 'zoomIn'
@@ -236,12 +225,14 @@ export const reviewKeys: readonly { keys: readonly string[]; match?: readonly st
   { keys: ['R'], action: 'reviewed' },
   { keys: ['N'], action: 'nextItem' },
   { keys: ['P'], action: 'previousItem' },
+  { keys: ['↑'], match: ['ArrowUp'], action: 'previousStop' },
+  { keys: ['↓'], match: ['ArrowDown'], action: 'nextStop' },
+  { keys: ['F'], action: 'toggleRail' },
   { keys: ['←'], match: ['ArrowLeft'], action: 'previousMedia' },
   { keys: ['→'], match: ['ArrowRight'], action: 'nextMedia' },
   { keys: ['Space'], match: [' '], action: 'play' },
   { keys: ['['], action: 'previousChapter' },
   { keys: [']'], action: 'nextChapter' },
-  { keys: ['F'], action: 'expand' },
   { keys: ['Q'], action: 'compareMode' },
   { keys: ['H'], action: 'highlight' },
   { keys: ['+'], match: ['+', '='], action: 'zoomIn' },
@@ -250,7 +241,6 @@ export const reviewKeys: readonly { keys: readonly string[]; match?: readonly st
   { keys: ['D'], action: 'toggleDiff' },
   { keys: ['J'], action: 'nextFile' },
   { keys: ['K'], action: 'previousFile' },
-  { keys: ['I'], action: 'toggleDetails' },
   { keys: ['O'], action: 'openPr' },
   { keys: ['?'], action: 'help' },
 ];
@@ -265,8 +255,8 @@ export function reviewShortcut(e: { key: string; ctrlKey?: boolean; altKey?: boo
   return byKey.get(e.key.toLowerCase()) ?? null;
 }
 
-// proofKey is whether action works the proof's gallery, which only the proof
-// pane takes: in the diff, the arrows scroll. Q and H work a pair's
+// proofKey is whether action works the proof's gallery, which only the
+// media on stage takes: in the diff, the arrows scroll. Q and H work a pair's
 // comparison, and sit away from the verdicts' M, C and R, so a slip of the
 // finger on them can't merge or ask for changes (review.test.ts).
 export const proofKey = (action: ReviewAction) =>
@@ -275,7 +265,6 @@ export const proofKey = (action: ReviewAction) =>
   action === 'play' ||
   action === 'previousChapter' ||
   action === 'nextChapter' ||
-  action === 'expand' ||
   action === 'compareMode' ||
   action === 'highlight' ||
   action === 'zoomIn' ||
@@ -285,7 +274,7 @@ export const proofKey = (action: ReviewAction) =>
 // repeatable is whether holding a key down may act again: moving through
 // files and agents may, a verdict or a toggle may not.
 export const repeatable = (action: ReviewAction) =>
-  action === 'nextFile' || action === 'previousFile' || action === 'nextItem' || action === 'previousItem' || action === 'previousMedia' || action === 'nextMedia' || action === 'previousChapter' || action === 'nextChapter' || action === 'zoomIn' || action === 'zoomOut';
+  action === 'nextFile' || action === 'previousFile' || action === 'nextItem' || action === 'previousItem' || action === 'previousStop' || action === 'nextStop' || action === 'previousMedia' || action === 'nextMedia' || action === 'previousChapter' || action === 'nextChapter' || action === 'zoomIn' || action === 'zoomOut';
 
 // isTyping is whether a key press belongs to what has focus rather than to
 // the review: a field, an editable element, or a menu's typeahead.

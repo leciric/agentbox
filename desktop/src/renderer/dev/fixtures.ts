@@ -502,6 +502,38 @@ export function buildFixtures(): FixtureData {
   ];
 
   const events: T.AgentEvent[] = [
+    // agent-41's latest finish and what its two reviews found, for the
+    // review's case (components/ReviewCase.tsx): the finish review passed,
+    // the adversarial review has a concern and the diff check a finding.
+    {
+      id: 'e41-adv',
+      project: PROJECT,
+      agent: 'agent-41',
+      ref: `${PROJECT}/agent-41`,
+      kind: 'adversarial_review',
+      adversarial: {
+        verdict: 'concerns',
+        round: 1,
+        route: 'user',
+        finish: 'e41-fin',
+        commits: 2,
+        model: 'claude-sonnet-5-5',
+        findings: [{ severity: 'medium', file: '.github/workflows/release.yml', line: 142, summary: 'The wait loop has no timeout: a zip that never uploads holds the job until GitHub kills it after 6 hours', fix: 'give the wait a 20-minute timeout' }],
+        checks: [{ severity: 'low', kind: 'golden-rewritten', file: 'desktop/src/renderer/dev/shots/release-panel.golden.png', summary: 'golden file rewritten' }],
+        ran: ['actionlint .github/workflows/release.yml', 'go test ./internal/release'],
+      },
+      at: new Date(Date.now() - 20 * 60_000).toISOString(),
+    },
+    {
+      id: 'e41-rev',
+      project: PROJECT,
+      agent: 'agent-41',
+      ref: `${PROJECT}/agent-41`,
+      kind: 'reviewed',
+      review: { verdict: 'pass', round: 1, finish: 'e41-fin', model: 'claude-haiku-5-5', images: 3 },
+      at: new Date(Date.now() - 25 * 60_000).toISOString(),
+    },
+    { id: 'e41-fin', project: PROJECT, agent: 'agent-41', ref: `${PROJECT}/agent-41`, kind: 'finished', at: new Date(Date.now() - 30 * 60_000).toISOString() },
     // The adversarial review of agent-97's finish (components/AdversarialReview.tsx):
     // failed, with the diff check's findings and what the reviewer ran.
     {
