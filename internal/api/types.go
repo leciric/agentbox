@@ -854,6 +854,14 @@ type Settings struct {
 	IdleReclaim       bool `json:"idleReclaim"`
 	IdleFreezeSeconds int  `json:"idleFreezeSeconds"`
 	IdleStopSeconds   int  `json:"idleStopSeconds"`
+	// AutoCleanup is "clean up finished agents": while on, an agent whose
+	// pull request or branch was merged, or that finished having changed
+	// nothing, is removed once it has been idle AutoCleanupIdleSeconds,
+	// never one with uncommitted or unpushed work or still working. A
+	// removed agent stays in Past agents, from where it can be restored. On
+	// unless it was turned off.
+	AutoCleanup            bool `json:"autoCleanup"`
+	AutoCleanupIdleSeconds int  `json:"autoCleanupIdleSeconds"`
 	// LeadRecheck is "lead rechecks agents": while on, every
 	// LeadRecheckMinutes the daemon wakes each project's chat with a short
 	// status of its running agents — only when an agent has been idle a
@@ -1048,6 +1056,11 @@ type UpdateSettingsRequest struct {
 	IdleReclaim       *bool `json:"idleReclaim,omitempty"`
 	IdleFreezeSeconds *int  `json:"idleFreezeSeconds,omitempty"`
 	IdleStopSeconds   *int  `json:"idleStopSeconds,omitempty"`
+	// AutoCleanup turns "clean up finished agents" on or off, and
+	// AutoCleanupIdleSeconds sets how long an agent is idle first, from 60
+	// seconds to 30 days.
+	AutoCleanup            *bool `json:"autoCleanup,omitempty"`
+	AutoCleanupIdleSeconds *int  `json:"autoCleanupIdleSeconds,omitempty"`
 	// LeadRecheck turns "lead rechecks agents" on or off, and
 	// LeadRecheckMinutes is how often, from 5 to 1440.
 	LeadRecheck        *bool `json:"leadRecheck,omitempty"`
@@ -1605,6 +1618,33 @@ type RecreateRequest struct {
 	Home string `json:"home,omitempty"`
 	// Stopped leaves the new machine stopped, for an agent that wasn't running.
 	Stopped bool `json:"stopped,omitempty"`
+}
+
+// MoveRequest moves an agent to another machine, where it carries on from
+// where it was: its branch, its worktree with what is uncommitted and
+// untracked in it, its conversation and, for Claude Code, its session. What
+// ran in its machine — processes, Docker containers, its desktop — doesn't
+// come along. Its row, chat, pull request watch and review stay its own.
+type MoveRequest struct {
+	// To is where: "local" for this machine, or "pool:<name>".
+	To string `json:"to"`
+}
+
+// MoveResult is what a move job answers.
+type MoveResult struct {
+	Agent Agent `json:"agent"`
+	// From and To are the placements it moved between.
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Head is its branch's commit, and WIP the commit of its worktree on it,
+	// as they were moved.
+	Head string `json:"head"`
+	WIP  string `json:"wip"`
+	// SessionCarried says its AI tool's session came along and resumes;
+	// otherwise a new session is told the conversation.
+	SessionCarried bool `json:"sessionCarried"`
+	// Resumed says a turn the move cut short carries on there.
+	Resumed bool `json:"resumed"`
 }
 
 // MigrationCheckRequest asks the daemon to compare what it has with a copy of
@@ -2992,6 +3032,9 @@ const (
 	// AgentBox couldn't, or wouldn't any more, place again: it stays
 	// stopped. Summary says why.
 	AgentMachineLost = "machine_lost"
+	// AgentMoved is an agent moved to another machine with its work and
+	// conversation (MoveRequest). Summary says from where to where.
+	AgentMoved = "moved"
 )
 
 // How an agent's last turn left it (Agent.Outcome, AgentEvent.Outcome). A
@@ -4963,6 +5006,7 @@ const (
 	FeatureAgentDestroy        = "agent.destroy"
 	FeatureAgentRetire         = "agent.retire"
 	FeatureAgentFork           = "agent.fork"
+	FeatureAgentMove           = "agent.move"
 	FeatureGroupFanOut         = "group.fan_out"
 	FeatureGroupKeep           = "group.keep"
 	FeatureAgentSnapshot       = "agent.snapshot"
@@ -5019,6 +5063,7 @@ const (
 	FeatureMenuInfo            = "menu.agent.info"
 	FeatureMenuLifecycle       = "menu.agent.lifecycle"
 	FeatureMenuRetire          = "menu.agent.retire"
+	FeatureMenuMove            = "menu.agent.move"
 	FeatureMenuCopyBranch      = "menu.agent.copy_branch"
 	FeatureMenuOpenPullRequest = "menu.agent.open_pr"
 	FeatureMenuDestroy         = "menu.agent.destroy"
@@ -5075,7 +5120,7 @@ var AppFeatures = []string{
 	FeaturePullList, FeatureMemoryView, FeatureTokensView,
 	FeatureSettingsEnvironment, FeatureSettingsAccounts, FeatureSettingsLead, FeatureSettingsAgents,
 	FeatureSettingsGeneral, FeatureSettingsModels, FeatureSettingsResources, FeatureSettingsProject, FeatureSettingsSearch, FeatureSearchOpen,
-	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire,
+	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuMove,
 	FeatureMenuCopyBranch, FeatureMenuOpenPullRequest, FeatureMenuDestroy,
 }
 

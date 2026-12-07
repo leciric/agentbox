@@ -92,7 +92,7 @@ func TestStoppedWorktreeIsMeasuredOnce(t *testing.T) {
 			return nil
 		}},
 		{"the stopped machines' list", func() error { _, err := d.client.StoppedMachines(ctx, a.Project, true); return err }},
-		{"the cleanup pass", func() error { d.srv.removeFinishedIn(ctx, p, time.Now()); return nil }},
+		{"the cleanup pass", func() error { d.srv.removeFinishedIn(ctx, p, time.Now(), time.Hour); return nil }},
 	}
 	for round := range 2 {
 		for _, c := range callers {

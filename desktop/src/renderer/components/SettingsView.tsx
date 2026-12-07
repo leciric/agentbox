@@ -107,6 +107,7 @@ import { SecretsTab } from "./SecretsTab";
 import { PoolSettings } from "./PoolSettings";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
+import { AutoCleanup } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
@@ -124,6 +125,7 @@ import { setGroupIdle, useGroupIdle } from "../lib/groupIdle";
 import { chosenEditor, setPickedEditor, useEditors, usePickedEditor } from "../lib/editor";
 import { setReviewing, useReviewing } from "../lib/reviewAlert";
 import { setTopBarDetailed, useTopBarDetailed } from "../lib/topBarLayout";
+import { setNavHidden, showAllNav, useHiddenNav, type NavId } from "../lib/hiddenNav";
 import { setUiOffice, useUiOffice } from "../lib/uiOffice";
 import { pageStackModes, setPageStackMode, usePageStackMode } from "../lib/pageStackMode";
 import { useHatchConnected } from "./pages/usePages";
@@ -897,6 +899,7 @@ function InstalledSettings({
   const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const agents = useQuery({ queryKey: ["agents"], queryFn: api.agents });
   const topBarDetailed = useTopBarDetailed();
+  const hiddenNav = useHiddenNav();
   const uiOffice = useUiOffice();
   const reviewing = useReviewing();
   const groupIdle = useGroupIdle();
@@ -1079,6 +1082,13 @@ function InstalledSettings({
               keywords: t("settings.entry.reviewing.keywords"),
               modified: !reviewing,
               render: () => <ReviewingSetting />,
+            },
+            {
+              id: "hidden-nav",
+              label: t("settings.entry.hidden-nav.label"),
+              keywords: t("settings.entry.hidden-nav.keywords"),
+              modified: hiddenNav.length > 0,
+              render: () => <HiddenNavSetting />,
             },
             {
               id: "topbar-detailed",
@@ -1622,6 +1632,14 @@ function InstalledSettings({
               keywords: t("settings.entry.remove-stopped.keywords"),
               modified: changed((s) => s.removeStopped || s.removeStoppedDays !== 7),
               render: () => <RemoveStopped />,
+            },
+            {
+              id: "auto-cleanup",
+              description: t("settings.autoCleanup.description"),
+              label: t("settings.entry.auto-cleanup.label"),
+              keywords: t("settings.entry.auto-cleanup.keywords"),
+              modified: changed((s) => !s.autoCleanup || s.autoCleanupIdleSeconds !== 3600), // on, an hour, by default
+              render: () => <AutoCleanup />,
             },
           ],
         },
@@ -2638,6 +2656,59 @@ function EnvironmentSetting() {
         </div>
       }
     />
+  );
+}
+
+const hiddenNavLabel: Record<NavId, MessageKey> = {
+  "sidebar.work": "work.title",
+  "sidebar.media": "shell.nav.media",
+  "sidebar.jobs": "shell.nav.jobs",
+  "panel.desktop": "panel.view.desktop",
+  "panel.terminal": "panel.view.terminal",
+  "panel.files": "panel.view.files",
+  "panel.evidence": "panel.view.evidence",
+};
+
+const hiddenNavGroup: Record<string, MessageKey> = {
+  sidebar: "nav.group.sidebar",
+  panel: "nav.group.panel",
+};
+
+// HiddenNavSetting lists what was hidden with right-click → Hide, each with a
+// button to bring it back (lib/hiddenNav.ts, per computer).
+function HiddenNavSetting() {
+  const t = useT();
+  const hidden = useHiddenNav();
+  return (
+    <SettingRow
+      label={t("settings.entry.hidden-nav.label")}
+      description={t("settings.hiddenNav.description")}
+      control={
+        hidden.length > 0 ? (
+          <Button size="sm" variant="ghost" data-hidden-nav-show-all onClick={showAllNav}>
+            {t("settings.hiddenNav.showAll")}
+          </Button>
+        ) : (
+          <span className="text-sm text-subtle" data-hidden-nav-empty>
+            {t("settings.hiddenNav.none")}
+          </span>
+        )
+      }
+    >
+      {hidden.length > 0 && (
+        <ul className="mt-2 grid gap-1" data-hidden-nav-list>
+          {hidden.map((id) => (
+            <li key={id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-[13px]">
+              <span className="min-w-0 flex-1 truncate text-title">{t(hiddenNavLabel[id])}</span>
+              <span className="text-[11.5px] text-subtle">{t(hiddenNavGroup[id.split(".")[0]])}</span>
+              <Button size="sm" variant="ghost" data-hidden-nav-show={id} onClick={() => setNavHidden(id, false)}>
+                {t("settings.hiddenNav.show")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SettingRow>
   );
 }
 

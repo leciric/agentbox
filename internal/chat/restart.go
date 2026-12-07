@@ -145,6 +145,16 @@ func (m *Manager) ResumeReplaced(a state.Agent, why string) (bool, error) {
 	return m.resumeLostWith(a, prompt, notice)
 }
 
+// ResumeMoved carries on the turn of an agent that was moved to another
+// machine in the middle of it (agent.Manager.Move): the model is told in one
+// line where it is now and what didn't come along. to is where it runs now,
+// in words.
+func (m *Manager) ResumeMoved(a state.Agent, to string) (bool, error) {
+	prompt := "You were moved to another machine (" + to + ") in the middle of this turn. Your branch and your worktree, uncommitted changes and untracked files included, came along; running processes, Docker containers, anything outside the worktree, and the desktop didn't: start again what you need, and continue where you left off."
+	notice := "The agent moved to " + to + " in the middle of this turn. AgentBox resumed the turn there."
+	return m.resumeLostWith(a, prompt, notice)
+}
+
 // resumeLostWith is ResumeLost telling the model prompt, and the
 // conversation notice.
 func (m *Manager) resumeLostWith(a state.Agent, prompt, notice string) (bool, error) {

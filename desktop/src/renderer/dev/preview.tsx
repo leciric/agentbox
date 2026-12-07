@@ -51,6 +51,8 @@
 //                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
 //                           its agents are waiting on at its end
+//   ?orgskills=1            Settings → Skills with the Claude organization's
+//                           skills of the "work" account (orgSkillsFixture)
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
 //                           or Lima to install first, or the experimental vz
 //                           driver's VM, made and not finished (no Lima needed)
@@ -490,6 +492,7 @@ const topbar = params.get('topbar');
 const pulls = params.get('pulls') === '1' || params.get('pulls') === 'limited';
 const home = params.get('home') === '1';
 const review = params.get('review'); // "Ready to review" (dev/review.tsx)
+const fileview = params.get('fileview'); // 'image' | 'large': the Files panel's viewer on a picture
 const concept = params.get('concept'); // a mock concept (dev/concepts)
 const notify = params.get('notify'); // 'media' | 'viewer' | 'toast' | null
 const media = params.get('media'); // 'all' every project's Media, 'agent' agent-99's Media tab
@@ -760,6 +763,7 @@ const poolFixtures: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev', projects: fixtures.projects.map((p) => p.name) },
   { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
 ];
+const movesDone = new Map<string, number>();
 if (pool) {
   const like = fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!;
   const at = new Date().toISOString();
@@ -784,6 +788,28 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // The projects as seeded above, the pool's project on GitHub: the
+    // daemon's answer, which the move dialog reads afresh.
+    if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(fixtures.projects), contentType: 'application/json' };
+    // Continue on another machine: the move is a job that ends a few
+    // seconds later, with the agent where it was asked to go.
+    const move = /^\/v1\/agents\/([^/]+)\/([^/]+)\/move$/.exec(path);
+    if (move && method === 'POST') {
+      const ref = `${decodeURIComponent(move[1])}/${decodeURIComponent(move[2])}`;
+      const to = (body as { to?: string } | undefined)?.to ?? 'local';
+      const id = `job-move-${Date.now()}`;
+      movesDone.set(id, Date.now() + 3_000);
+      setTimeout(() => {
+        const a = fixtures.agents.find((x) => x.ref === ref);
+        if (a) Object.assign(a, to === 'local' ? { placement: '', worktree: `/home/user/.local/share/agentbox/worktrees/${ref}`, poolRunner: undefined } : { placement: to, worktree: '/workspace' });
+      }, 3_000);
+      return { status: 202, body: JSON.stringify({ id, kind: 'move', target: ref, status: 'running', startedAt: new Date().toISOString() }), contentType: 'application/json' };
+    }
+    const job = /^\/v1\/jobs\/(job-move-\d+)$/.exec(path);
+    if (job && method === 'GET') {
+      const done = Date.now() >= (movesDone.get(job[1]) ?? 0);
+      return { status: 200, body: JSON.stringify({ id: job[1], kind: 'move', status: done ? 'succeeded' : 'running', startedAt: new Date().toISOString() }), contentType: 'application/json' };
+    }
     // agentbox pool projects add|remove, which the app no longer sends.
     const served = /^\/v1\/pools\/([^/]+)\/projects\/([^/]+)$/.exec(path);
     const target = served && poolFixtures.find((p) => p.name === decodeURIComponent(served[1]));
@@ -805,6 +831,12 @@ if (!pool) {
 }
 if (pool) {
   queryClient.setQueryData(['pools'], poolFixtures);
+  // The project on GitHub, as a pool needs, in whichever project list the
+  // scenario seeded last.
+  const onGitHub = () =>
+    queryClient.setQueryData<T.Project[]>(['projects'], (ps) => ps?.map((p) => (p.name === PROJECT ? { ...p, placement: 'pool:team', githubRepo: p.githubRepo || 'acme/agentbox' } : p)));
+  onGitHub();
+  setTimeout(onGitHub, 1_500);
   // Signed in to the pool's hub, which serves the pool alone: the environment
   // switcher lists it as the pool's hub, not as an AgentBox to manage.
   queryClient.setQueryData(['hubs'], [{ url: 'https://hub.acme.dev', email: 'ada@acme.dev' }]);
@@ -1696,6 +1728,27 @@ function GitHubPreview() {
   );
 }
 
+// orgSkillsFixture is what ?orgskills=1 has the Claude organization of the
+// "work" account provision (GET /v1/org-skills).
+function orgSkillsFixture(): T.OrgSkill[] {
+  const at = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const skill = (name: string, description: string, body: string, userInvocable = true): T.OrgSkill => ({
+    name,
+    description,
+    accounts: ['work'],
+    userInvocable,
+    fileCount: 2,
+    size: 2400 + body.length,
+    updatedAt: at,
+    content: `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`,
+  });
+  return [
+    skill('brand-voice', 'Write in the company’s voice: product names, tone and the words we never use. Use for any customer-facing text.', '# Brand voice\n\nCheck every sentence against `glossary.md` before you hand text back.'),
+    skill('incident-report', 'Turn an incident’s timeline into the post-mortem template the on-call team files in Confluence.', '# Incident report\n\n1. Collect the timeline.\n2. Fill in `template.md`.'),
+    skill('security-checklist', 'The organization’s security review checklist, for any change touching auth, secrets or user data.', '# Security checklist\n\nGo through each item in order.', false),
+  ];
+}
+
 // settingsBridge answers what Settings polls and the dev bridge would answer
 // with a bare {}: the phone's LAN status, off and unpaired, and the lists of
 // skills, connectors and memories, empty.
@@ -1777,6 +1830,7 @@ function settingsBridge(): void {
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
   const share = params.get('share') === 'many' || params.get('share') === 'none' ? shareFixture(inner, queryClient, params.get('share') === 'none') : null;
   bridge.request = async (method, path, body) => {
+    if (method === 'GET' && /^\/v1\/org-skills(\?|$)/.test(path)) return answer(params.get('orgskills') ? orgSkillsFixture() : []);
     const shared = share && (await share(method, path, body));
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
@@ -1973,6 +2027,22 @@ if (phoneMode === 'frame') {
       <TooltipProvider delayDuration={250}>
         <App />
         {params.has('click') && <ClickOnLoad selectors={params.getAll('click')} />}
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+} else if (fileview) {
+  const { FileViewer } = await import('../components/files/FileViewer');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><defs><linearGradient id="g"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/><circle cx="600" cy="400" r="260" fill="#fff" fill-opacity=".35"/></svg>`;
+  api.readFile = async (_ref, path) =>
+    fileview === 'large'
+      ? { path, size: 24 << 20, image: 'image/png', tooLarge: true }
+      : { path, size: svg.length, image: 'image/svg+xml', data: btoa(svg) };
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider delayDuration={250}>
+        <div style={{ width: 420, height: 560, margin: 16, border: '1px solid var(--border)' }}>
+          <FileViewer chatRef={`${PROJECT}/agent-12`} root="/work" path="docs/hero.svg" nonce={0} onClose={() => {}} onReveal={() => {}} />
+        </div>
       </TooltipProvider>
     </QueryClientProvider>,
   );

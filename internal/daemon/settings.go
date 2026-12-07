@@ -334,6 +334,19 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if secs := req.AutoCleanupIdleSeconds; secs != nil {
+		if *secs < 60 || *secs > 30*24*60*60 {
+			return fmt.Errorf("cleanup waits 60 seconds to 30 days; %d seconds isn't", *secs)
+		}
+		if err := s.store.SetSetting(r.Context(), state.SettingAutoCleanupIdle, strconv.Itoa(*secs)); err != nil {
+			return err
+		}
+	}
+	if req.AutoCleanup != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingAutoCleanup, *req.AutoCleanup); err != nil {
+			return err
+		}
+	}
 	if req.IdleReclaim != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingIdleReclaim, *req.IdleReclaim); err != nil {
 			return err
@@ -804,6 +817,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	autoCleanup, autoCleanupIdle, err := s.store.AutoCleanup(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	removeStopped, removeStoppedDays, err := s.store.RemoveStopped(r.Context())
 	if err != nil {
 		return api.Settings{}, err
@@ -921,9 +938,11 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		RemoveStoppedDays: removeStoppedDays,
 		IdleTimeSeconds:   int(idleTime / time.Second),
 
-		IdleReclaim:       idleReclaim,
-		IdleFreezeSeconds: int(idleFreeze / time.Second),
-		IdleStopSeconds:   int(idleStop / time.Second),
+		IdleReclaim:            idleReclaim,
+		AutoCleanup:            autoCleanup,
+		AutoCleanupIdleSeconds: int(autoCleanupIdle / time.Second),
+		IdleFreezeSeconds:      int(idleFreeze / time.Second),
+		IdleStopSeconds:        int(idleStop / time.Second),
 
 		DockerPruneOnStop: dockerPrune,
 

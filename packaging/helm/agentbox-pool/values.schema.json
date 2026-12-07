@@ -11,6 +11,18 @@
     "hub": {
       "type": "object",
       "properties": {
+        "poolRetention": {
+          "type": "string",
+          "pattern": "^$|^0$|^[0-9]+d$|^([0-9]+(\\.[0-9]+)?(h|m|s))+$"
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "not": { "const": 8080 } }
+          }
+        },
         "auth": {
           "type": "object",
           "properties": {

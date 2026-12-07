@@ -376,7 +376,39 @@ const (
 	// DefaultIdleStopAfter.
 	SettingIdleFreezeAfter = "idle_freeze_after"
 	SettingIdleStopAfter   = "idle_stop_after"
+	// SettingAutoCleanup says whether the daemon removes finished agents on
+	// its own (daemon/cleanup.go): one whose pull request or branch was
+	// merged, or that finished having changed nothing, once it has been idle
+	// SettingAutoCleanupIdle, never one with work that is only in it. On until
+	// somebody turns it off (FlagOn). A removed agent can be restored.
+	SettingAutoCleanup = "auto_cleanup"
+	// SettingAutoCleanupIdle is SettingAutoCleanup's wait, as a count of
+	// seconds. Empty means DefaultAutoCleanupIdle.
+	SettingAutoCleanupIdle = "auto_cleanup_idle"
 )
+
+// DefaultAutoCleanupIdle is how long a finished agent stays idle before
+// automatic cleanup removes it, when nobody chose: an hour, the time idle
+// reclaim gives it before stopping its machine, so a merged agent goes
+// about when it would have stopped anyway. Restoring brings one back.
+const DefaultAutoCleanupIdle = time.Hour
+
+// AutoCleanup reads "clean up finished agents": on until somebody turns it
+// off, and how long an agent must be idle first.
+func (s *Store) AutoCleanup(ctx context.Context) (on bool, idle time.Duration, err error) {
+	if on, err = s.FlagOn(ctx, SettingAutoCleanup); err != nil {
+		return false, 0, err
+	}
+	raw, err := s.Setting(ctx, SettingAutoCleanupIdle)
+	if err != nil {
+		return false, 0, err
+	}
+	idle = DefaultAutoCleanupIdle
+	if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+		idle = time.Duration(secs) * time.Second
+	}
+	return on, idle, nil
+}
 
 // The stages of SettingBuiltWithBadgeOffer.
 const (

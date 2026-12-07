@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
-import { CircleX, CodeXml, GitBranch, GitPullRequest, Info, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
+import { ArrowRightLeft, CircleX, CodeXml, GitBranch, GitPullRequest, Info, Monitor, MessagesSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -14,6 +14,8 @@ import { AgentInfoCard } from './AgentInfoCard';
 import { DesktopPeek, useDesk } from './v2/DesktopPeek';
 import { ErrorBoundary } from './ErrorBoundary';
 import { DestroyAgentDialog } from './DestroyAgentDialog';
+import { MoveAgentDialog } from './MoveAgentDialog';
+import { usePools } from './Placement';
 import { errorMessage } from '../lib/utils';
 import { openInEditor, useEditor } from '../lib/editor';
 import { openPanelOn } from '../lib/rightPanel';
@@ -34,7 +36,8 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 // ContextMenuTrigger's cloned props instead of forwarding them to children.
 //
 // The menu is kept to six items: Open chat goes (a click on the row opens
-// it), and Stop, Info (the hover card's) and Copy branch go under More.
+// it), and Stop, Continue on another machine, Info (the hover card's) and
+// Copy branch go under More.
 export function AgentContextMenu({
   agent,
   pr,
@@ -54,6 +57,7 @@ export function AgentContextMenu({
   const queryClient = useQueryClient();
   const [destroying, setDestroying] = useState(false);
   const [showingInfo, setShowingInfo] = useState(false);
+  const [moving, setMoving] = useState(false);
 
   const invalidate = async () => {
     await queryClient.invalidateQueries({ queryKey: ['agents'] });
@@ -88,6 +92,10 @@ export function AgentContextMenu({
   // The code editor its worktree opens in (lib/editor.ts), when one is found.
   const editor = useEditor();
   const actions = lifecycleActions(agent.state, onPool(agent));
+  // Somewhere else to continue: a pool for an agent here, this machine for
+  // one on a pool. Only an agent that has its machine moves.
+  const pools = usePools();
+  const canMove = agent.state !== 'initializing' && agent.state !== 'incomplete' && agent.state !== 'missing' && (onPool(agent) || (pools.data?.length ?? 0) > 0);
   // Pause, Resume and Start are in the menu, and Stop under More: Retire,
   // beside it, stops the agent and frees its machine too.
   const shown = actions.filter((a) => a !== 'stop');
@@ -173,6 +181,11 @@ export function AgentContextMenu({
           <HandOver agent={agent} />
           <ContextMenuMore label={t('common.more')}>
             {actions.includes('stop') && stop}
+            {canMove && (
+              <ContextMenuItem icon={ArrowRightLeft} onSelect={counted(T.FeatureMenuMove, () => setMoving(true))} data-menu-move>
+                {t('agent.menu.move')}
+              </ContextMenuItem>
+            )}
             {info}
             {copyBranch}
           </ContextMenuMore>
@@ -193,6 +206,8 @@ export function AgentContextMenu({
         onOpenChange={setDestroying}
         onDestroyed={() => active && onSelect({ kind: 'project', project: agent.project })}
       />
+
+      {canMove && <MoveAgentDialog agent={agent} open={moving} onOpenChange={setMoving} />}
 
       <Dialog open={showingInfo} onOpenChange={setShowingInfo}>
         <DialogContent className="max-w-sm">

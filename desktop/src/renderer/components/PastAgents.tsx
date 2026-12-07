@@ -35,6 +35,7 @@ export function PastAgentView({ agentRef, onBack, onSelect }: { agentRef: string
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const openAt = useChatOpenAt(project, name);
   const [continuing, setContinuing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const a = past.data;
 
@@ -99,10 +100,16 @@ export function PastAgentView({ agentRef, onBack, onSelect }: { agentRef: string
             autoStart={false}
             openAt={openAt}
             onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })}
-            readOnly={{ onContinue: () => setContinuing(true), onDelete: () => setDeleting(true) }}
+            readOnly={{
+              onContinue: () => setContinuing(true),
+              onDelete: () => setDeleting(true),
+              onReopen: () => setRestoring(true),
+              reopenLabel: t('pastAgents.restore'),
+            }}
           />
         )}
       </div>
+      <RestoreDialog agent={restoring ? (a ?? null) : null} onClose={() => setRestoring(false)} onRestored={(ref) => onSelect({ kind: 'agent', ref })} />
       <ContinueDialog agent={continuing ? (a ?? null) : null} onClose={() => setContinuing(false)} onContinued={(ref) => onSelect({ kind: 'agent', ref })} />
       <DeletePastDialog
         agents={deleting && a ? [a] : null}
@@ -143,6 +150,71 @@ function DeletePastDialog({ agents, onClose, onDeleted }: { agents: T.ArchivedAg
         if (failed.length > 0) toast.error(t('pastAgents.deleteFailed', { count: failed.length }), { description: failed.map(([ref, err]) => `${ref}: ${err}`).join('\n') });
       }}
     />
+  );
+}
+
+// RestoreDialog brings a past agent back as it was — same name, its branch
+// with whatever work is found for it, and its chat — and follows the job the
+// way a new agent's is followed: the agent opens when it's back. When none of
+// its work is left anywhere, the job's error says so, where it looked.
+function RestoreDialog({ agent, onClose, onRestored }: { agent: T.ArchivedAgent | null; onClose: () => void; onRestored: (ref: string) => void }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const open = agent !== null;
+  const [job, setJob] = useState<T.Job | null>(null);
+  const [finished, setFinished] = useState<T.Job | null>(null);
+  const start = useMutation({ mutationFn: () => api.restoreArchived(agent!.ref), onSuccess: setJob });
+  useEffect(() => {
+    if (!open) return;
+    setJob(null);
+    setFinished(null);
+    start.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, agent?.ref]);
+
+  const onDone = async (done: T.Job) => {
+    setFinished(done);
+    if (done.status !== 'succeeded') return;
+    const restored = done.result as T.Agent;
+    await queryClient.invalidateQueries({ queryKey: ['agents'] });
+    void queryClient.invalidateQueries({ queryKey: pastAgentsKey });
+    void queryClient.invalidateQueries({ queryKey: workKey });
+    toast(t('pastAgents.restored', { agent: restored.title || restored.name }));
+    onClose();
+    onRestored(restored.ref);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-w-lg" data-past-restore-dialog>
+        <DialogHeader>
+          <DialogTitle>{t('pastAgents.restoreTitle', { name: agent?.title || agent?.name || '' })}</DialogTitle>
+          <DialogDescription>{t('pastAgents.restoreDescription')}</DialogDescription>
+        </DialogHeader>
+        {job ? (
+          <>
+            <JobProgress jobId={job.id} onDone={(done) => void onDone(done)} />
+            <DialogFooter>
+              <Button onClick={onClose}>{finished ? t('common.close') : t('project.newAgent.keepInBackground')}</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <p className="text-ui text-muted">{t('pastAgents.restoreSources')}</p>
+            {start.error && <Notice>{errorMessage(start.error)}</Notice>}
+            <DialogFooter>
+              <Button variant="ghost" onClick={onClose}>
+                {t('common.cancel')}
+              </Button>
+              <Button variant="primary" autoFocus disabled={start.isPending} onClick={() => start.mutate()} data-past-restore>
+                {start.isPending && <LoaderCircle className="animate-spin" />}
+                {t('pastAgents.restore')}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

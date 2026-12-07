@@ -5,6 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}AgentBox hub</title>
 {{template "style"}}
+{{if eq .Page "agents"}}<style>
+  .rp-filters { margin-bottom: 12px; }
+  .rp-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .rp-field input { padding: 4px 8px; }
+  .rp-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); background: var(--brand-wash); border-radius: 99px; padding: 1px 2px 1px 10px; max-width: 100%; }
+  .rp-chip b { color: var(--title); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rp-chip button { border: 0; background: transparent; padding: 0 7px; }
+  .rp-note { font-size: 12px; color: var(--faint); margin: -4px 0 12px; }
+  .rp-kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .rp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+  .rp-grid .rp-wide { grid-column: 1 / -1; }
+  .rp-grid .panel > .head .sub { color: var(--faint); font-size: 12px; }
+  .rp-chart { position: relative; min-height: 180px; }
+  .rp-chart svg { display: block; width: 100%; overflow: visible; }
+  .rp-chart text { fill: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+  .rp-chart .grid { stroke: var(--line); }
+  .rp-chart .axis { stroke: var(--line-strong); }
+  .rp-chart .hit { fill: transparent; cursor: pointer; }
+  .rp-chart .hit:hover, .rp-chart .hit.on { fill: var(--hover); }
+  .rp-chart .ref { stroke: var(--muted); stroke-dasharray: 4 4; }
+  .rp-chart .ref-name { fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
+  .rp-chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  .rp-chart .none { fill: var(--faint); font-size: 12px; }
+  .rp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .rp-legend i.line { height: 2px; border-radius: 0; vertical-align: 3px; }
+  .rp-legend i.dash { height: 0; border-top: 2px dashed var(--muted); background: none !important; vertical-align: 3px; }
+  .rp-foot { font-size: 12px; color: var(--faint); margin-top: 8px; }
+  .rp-tip { position: fixed; z-index: 50; pointer-events: none; background: var(--modal); border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: var(--shadow); min-width: 140px; max-width: 280px; }
+  .rp-tip b { display: block; color: var(--title); margin-bottom: 4px; font-weight: 600; }
+  .rp-tip div { display: flex; gap: 10px; justify-content: space-between; color: var(--muted); }
+  .rp-tip div span:last-child { color: var(--title); font-variant-numeric: tabular-nums; }
+  .rp-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .rp-repos { display: flex; flex-direction: column; gap: 4px; }
+  .rp-repo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 0; background: transparent; text-align: left; font-size: 12px; color: var(--text); width: 100%; }
+  .rp-repo:hover, .rp-repo.on { background: var(--hover); }
+  .rp-repo .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--title); }
+  .rp-repo .vl { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rp-repo .bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+  .rp-repo .bar i { display: block; height: 100%; border-radius: 4px; background: var(--c-info); }
+  .rp-repo.other { cursor: default; }
+  .rp-repo.other .bar i { background: var(--ghost); }
+  #rp-agents tr { cursor: pointer; }
+  :root { --c-released: var(--ok); --c-draining: var(--warn); --c-idle: var(--info); --c-vanished: var(--accent); --c-failed: var(--bad); --c-cancelled: var(--ghost); --c-running: var(--info); --c-info: var(--info); --c-accent: var(--accent); }
+  @media (max-width: 860px) { .rp-grid { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 640px) { .rp-field input { width: 132px; } .rp-filters select { flex: 1 1 140px; } }
+</style>{{end}}
 {{if eq .Page "pool"}}<style>
   .graph-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .graph-bar label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; cursor: pointer; }
@@ -127,7 +174,7 @@
         <section class="panel">
           <div class="head"><h2>Recent failures</h2><a class="btn sm" href="/hub/agents?tab=history&amp;status=failed">History</a></div>
           <div class="table-wrap"><table class="t cards"><tbody id="ov-failed"></tbody></table></div>
-          <div class="empty" id="ov-failed-empty" hidden>No agent failed in the last 30 days.</div>
+          <div class="empty" id="ov-failed-empty" hidden>No agent has failed.</div>
         </section>
         {{end}}
         <section class="panel">
@@ -141,12 +188,13 @@
 
   {{if eq .Page "agents"}}
     <div class="page-head">
-      <div><h1>Agents</h1><p>Agents on this hub's Kubernetes pool: what runs now, and what ran in the last 30 days. KEDA starts a runner pod for each one queued; the hub never calls Kubernetes itself.</p></div>
+      <div><h1>Agents</h1><p>Agents on this hub's Kubernetes pool: what runs now, what ran, and a report of their runs. KEDA starts a runner pod for each one queued; the hub never calls Kubernetes itself.</p></div>
       <a class="btn" href="/hub/pool">Graph view</a>
     </div>
     <nav class="tabs" aria-label="Agents">
       <a href="?tab=live" id="tab-live-link" data-tab="live">Live <span class="n" id="live-count">–</span></a>
       <a href="?tab=history" id="tab-history-link" data-tab="history">History <span class="n" id="history-count">–</span></a>
+      <a href="?tab=report" id="tab-report-link" data-tab="report">Report</a>
     </nav>
     <section id="tab-live" hidden>
       <div class="toolbar" style="margin-bottom: 12px">
@@ -168,6 +216,49 @@
         <div class="empty" id="history-empty" hidden></div>
         <div class="foot"><span id="history-range" class="grow"></span><button class="sm" id="history-prev">Newer</button><button class="sm" id="history-next">Older</button></div>
       </div>
+    </section>
+    <section id="tab-report" hidden>
+      <form class="toolbar rp-filters" id="rp-form" aria-label="Report filters">
+        <label class="rp-field"><span>From</span><input type="date" id="rp-from" required></label>
+        <label class="rp-field"><span>To</span><input type="date" id="rp-to" required></label>
+        <div class="seg" role="group" aria-label="Group by"><button type="button" data-group="day" class="on">Days</button><button type="button" data-group="week">Weeks</button></div>
+        <select id="rp-repo" aria-label="Repository"><option value="">Every repository</option></select>
+        <select id="rp-token" aria-label="Pool token"><option value="">Every token</option></select>
+        <select id="rp-status" aria-label="Outcome"><option value="">Every outcome</option><option value="released">Released</option><option value="cancelled">Cancelled</option><option value="failed">Failed</option></select>
+        <select id="rp-left" aria-label="Why the runner left"><option value="">Any reason to leave</option><option value="released">Released</option><option value="idle">Idle</option><option value="draining">Draining (spot)</option><option value="vanished">Vanished</option><option value="failed">Failed</option></select>
+        <select id="rp-node" aria-label="Node"><option value="">Every node</option></select>
+        <select id="rp-arch" aria-label="Architecture"><option value="">Every arch</option></select>
+        <select id="rp-version" aria-label="Runner version"><option value="">Every version</option></select>
+        <span class="rp-chip" id="rp-agent-chip" hidden>Agent <b id="rp-agent-name"></b><button type="button" class="sm" id="rp-agent-clear" aria-label="Show every agent">×</button></span>
+        <span class="grow"></span>
+        <button type="button" class="sm" id="rp-reset">Reset</button>
+      </form>
+      <p class="rp-note" id="rp-note" hidden></p>
+      <div class="stats rp-kpis" id="rp-kpis">
+        <div class="stat"><span class="k">Agents</span><span class="v" id="rk-agents">–</span><span class="s" id="rk-agents-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Run time</span><span class="v" id="rk-run">–</span><span class="s" id="rk-run-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Mean per agent</span><span class="v" id="rk-mean">–</span><span class="s" id="rk-mean-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Median per agent</span><span class="v" id="rk-median">–</span><span class="s" id="rk-median-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Queue wait, median</span><span class="v" id="rk-wait">–</span><span class="s" id="rk-wait-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Spot preemptions</span><span class="v" id="rk-pre">–</span><span class="s" id="rk-pre-sub">&nbsp;</span></div>
+        <div class="stat"><span class="k">Peak nodes</span><span class="v" id="rk-nodes">–</span><span class="s" id="rk-nodes-sub">&nbsp;</span></div>
+      </div>
+      <div class="rp-grid">
+        <section class="panel"><div class="head"><h2>Agents per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-agents"></div></div></section>
+        <section class="panel"><div class="head"><h2>Run hours per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-hours"></div></div></section>
+        <section class="panel rp-wide"><div class="head"><h2>Kubernetes nodes and runners at the same time</h2><span class="sub">hourly peak</span></div><div class="body"><div class="rp-chart" id="rc-nodes"></div><p class="rp-foot" id="rc-nodes-note"></p></div></section>
+        <section class="panel"><div class="head"><h2>How long runs lasted</h2></div><div class="body"><div class="rp-chart" id="rc-durations"></div></div></section>
+        <section class="panel"><div class="head"><h2>Why runners left</h2></div><div class="body"><div class="rp-chart" id="rc-left"></div></div></section>
+        <section class="panel"><div class="head"><h2>Hours by repository</h2></div><div class="body"><div id="rc-repos" class="rp-repos"></div></div></section>
+        <section class="panel"><div class="head"><h2>Queue wait per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-wait"></div></div></section>
+      </div>
+      <section class="panel" style="margin-top: 16px">
+        <div class="head"><h2>Per agent <span class="count" id="rp-agents-count"></span></h2><button type="button" class="sm" id="rp-csv">Export CSV</button></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Agent</th><th>Repository</th><th class="num">Runs</th><th class="num">Re-places</th><th class="num">Run time</th><th class="num">Mean / run</th><th class="num">Median / run</th><th class="num">Mean wait</th><th>Last seen</th></tr></thead><tbody id="rp-agents"></tbody></table></div>
+        <div class="empty" id="rp-agents-empty" hidden>No agent in this range.</div>
+        <div class="foot" id="rp-more-foot"><span class="grow">Every agent is in the CSV.</span><button type="button" class="sm" id="rp-more" hidden></button></div>
+      </section>
+      <div class="rp-tip" id="rp-tip" role="tooltip" hidden></div>
     </section>
   {{end}}
 
@@ -474,9 +565,12 @@
   function dur(ms) {
     const s = Math.max(0, ms / 1000);
     if (s < 60) return Math.round(s) + 's';
-    if (s < 3600) return Math.round(s / 60) + 'm';
-    if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.round((s % 3600) / 60) + 'm';
-    return Math.floor(s / 86400) + 'd ' + Math.round((s % 86400) / 3600) + 'h';
+    // Rounded to the unit shown first, so 9h 59m 50s is 10h 0m, not 9h 60m.
+    const m = Math.round(s / 60);
+    if (m < 60) return m + 'm';
+    if (m < 1440) return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
+    const h = Math.round(s / 3600);
+    return Math.floor(h / 24) + 'd ' + (h % 24) + 'h';
   }
   const full = (t) => t ? new Date(t).toLocaleString() : '';
   const short = (t) => t ? new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
@@ -747,6 +841,7 @@
   const agents = { tab: 'live', live: [], filter: '', status: '', q: '', offset: 0, limit: 50 };
   function agentsURL() {
     const q = new URLSearchParams();
+    if (agents.tab === 'report') { history.replaceState(null, '', location.pathname + '?' + reportQuery(true)); return; }
     if (agents.tab !== 'live') q.set('tab', agents.tab);
     if (agents.tab === 'history') {
       if (agents.status) q.set('status', agents.status);
@@ -758,13 +853,14 @@
   }
   function showTab(tab) {
     agents.tab = tab;
-    for (const t of ['live', 'history']) {
+    for (const t of ['live', 'history', 'report']) {
       $('tab-' + t).hidden = t !== tab;
       $('tab-' + t + '-link').classList.toggle('active', t === tab);
       if (t === tab) $('tab-' + t + '-link').setAttribute('aria-current', 'page'); else $('tab-' + t + '-link').removeAttribute('aria-current');
     }
     agentsURL();
     if (tab === 'history') loadHistory();
+    if (tab === 'report') loadReport();
   }
   function renderLive() {
     const words = agents.filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -805,9 +901,9 @@
       if (!agents.status && !agents.q) $('history-count').textContent = page.total;
       const filtered = agents.status || agents.q;
       fill($('history'), $('history-empty'), page.placements.flatMap(historyRow),
-        filtered ? 'No ended agent matches.' : 'No agent has ended yet. The hub keeps what ended for 30 days.');
+        filtered ? 'No ended agent matches.' : 'No agent has ended yet.' + (page.keptDays ? ` The hub keeps what ended for ${page.keptDays} days.` : ''));
       const first = page.total ? agents.offset + 1 : 0, last = agents.offset + page.placements.length;
-      $('history-range').textContent = page.total ? `${first}–${last} of ${page.total} · kept for 30 days` : '';
+      $('history-range').textContent = page.total ? `${first}–${last} of ${page.total}` + (page.keptDays ? ` · kept for ${page.keptDays} days` : '') : '';
       $('history-prev').disabled = agents.offset === 0;
       $('history-next').disabled = last >= page.total;
     } catch (err) { if (mine === historyRequest) errorRow($('history'), err, 8); }
@@ -829,9 +925,321 @@
     $('history-form').addEventListener('submit', (e) => e.preventDefault());
     $('history-prev').addEventListener('click', () => { agents.offset = Math.max(0, agents.offset - agents.limit); agentsURL(); loadHistory(); });
     $('history-next').addEventListener('click', () => { agents.offset += agents.limit; agentsURL(); loadHistory(); });
-    showTab(q.get('tab') === 'history' ? 'history' : 'live');
+    readReportURL(q);
+    initReport();
+    showTab(['history', 'report'].includes(q.get('tab')) ? q.get('tab') : 'live');
     if (agents.tab !== 'history') historyCount();
     every(5000, loadLive);
+  }
+
+  // ---- Report: the pool's runs over a range, from /v1/pool/report ----
+
+  const RP_KEYS = ['repo', 'agent', 'token', 'status', 'left', 'node', 'arch', 'version'];
+  const report = { from: '', to: '', group: 'day', repo: '', agent: '', token: '', status: '', left: '', node: '', arch: '', version: '', data: null, request: 0, shown: 50 };
+  const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  function reportDefaults() {
+    const to = new Date(), from = new Date(); from.setDate(from.getDate() - 29);
+    return { from: isoDay(from), to: isoDay(to) };
+  }
+  function reportQuery(forURL) {
+    const q = new URLSearchParams();
+    if (forURL) q.set('tab', 'report');
+    const def = reportDefaults();
+    if (!forURL || report.from !== def.from || report.to !== def.to) { q.set('from', report.from); q.set('to', report.to); }
+    if (report.group !== 'day' || !forURL) q.set('group', report.group);
+    for (const k of RP_KEYS) if (report[k]) q.set(k, report[k]);
+    if (!forURL) q.set('tz', String(-new Date().getTimezoneOffset()));
+    return q;
+  }
+  function readReportURL(q) {
+    const def = reportDefaults();
+    const date = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
+    report.from = date(q.get('from')) || def.from; report.to = date(q.get('to')) || def.to;
+    report.group = q.get('group') === 'week' ? 'week' : 'day';
+    for (const k of RP_KEYS) report[k] = q.get(k) || '';
+  }
+  // Sets filters, puts them in the URL and loads again.
+  function setReport(changes) {
+    Object.assign(report, changes);
+    history.replaceState(null, '', location.pathname + '?' + reportQuery(true));
+    loadReport();
+  }
+
+  // Numbers as people read them.
+  const hrs = (s) => { const h = s / 3600; return h >= 100 ? Math.round(h).toLocaleString() + ' h' : h >= 10 ? h.toFixed(1) + ' h' : h >= 1 ? h.toFixed(2).replace(/0$/, '') + ' h' : Math.round(s / 60) + ' min'; };
+  const secs = (s) => s ? dur(s * 1000) : '0s';
+  const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  function periodLabel(t, long) {
+    const d = new Date(t);
+    if (report.group === 'week') return (long ? 'Week of ' : '') + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return d.toLocaleDateString(undefined, long ? { weekday: 'short', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' });
+  }
+
+  // The tooltip, shared by every chart.
+  function tip(e, title, rows) {
+    const t = $('rp-tip');
+    t.replaceChildren(el('b', {}, title), ...rows.map(([name, value, color]) =>
+      el('div', {}, el('span', {}, color ? el('i', { style: `background: var(${color})` }) : null, name), el('span', {}, value))));
+    t.hidden = false;
+    const x = Math.min(e.clientX + 14, innerWidth - t.offsetWidth - 8), y = e.clientY + 14 + t.offsetHeight > innerHeight ? e.clientY - t.offsetHeight - 10 : e.clientY + 14;
+    t.style.left = Math.max(8, x) + 'px'; t.style.top = y + 'px';
+  }
+  const untip = () => { $('rp-tip').hidden = true; };
+
+  // A round step for 4 ticks over v, in the chart's unit: 1, 2, 2.5 or 5 ×
+  // 10^n (no 2.5 for whole numbers), and whole minutes and hours of seconds.
+  function niceStep(v, unit) {
+    const raw = Math.max(v, 1e-9) / 4;
+    if (unit === 'seconds') {
+      for (const m of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400]) if (raw <= m) return m;
+    }
+    if (unit === 'hours') return niceStep(v / 3600, 'number') * 3600;
+    const p = Math.pow(10, Math.floor(Math.log10(raw)));
+    for (const m of unit === 'count' ? [1, 2, 5, 10] : [1, 2, 2.5, 5, 10]) if (raw <= m * p) return unit === 'count' ? Math.max(1, m * p) : m * p;
+    return 10 * p;
+  }
+  const NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) e.setAttribute(k, v);
+    return e;
+  }
+  // chart draws columns (stacked when several series) and lines over them,
+  // one column per label, in the host's own width.
+  //   bars:  [{name, color (a CSS variable), values}]
+  //   lines: [{name, color, values, dash}]   refs: [{name, value}]
+  //   fmt: an axis value as text; title(i): a column's tooltip title;
+  //   pick(i): what clicking column i does.
+  function chart(host, o) {
+    const n = o.labels.length;
+    const width = Math.max(260, host.clientWidth || 600), height = o.height || 190;
+    const left = 44, right = 8, top = 8, bottom = 22;
+    const w = width - left - right, h = height - top - bottom;
+    const legend = div('rp-legend', ...(o.bars || []).filter((b) => !b.hideLegend).map((b) => el('span', {}, el('i', { style: `background: var(${b.color})` }), b.name)),
+      ...(o.lines || []).map((l) => el('span', {}, el('i', { class: l.dash ? 'dash' : 'line', style: `background: var(${l.color})` + (l.dash ? `; border-color: var(${l.color})` : '') }), l.name)),
+      ...(o.refs || []).filter((r) => r.value).map((r) => el('span', {}, el('i', { class: 'dash' }), r.name)));
+    const sums = Array.from({ length: n }, (_, i) => (o.bars || []).reduce((a, b) => a + (b.values[i] || 0), 0));
+    const tick = niceStep(Math.max(...sums, ...(o.lines || []).flatMap((l) => l.values), ...(o.refs || []).map((r) => r.value || 0), 0), o.unit), top_ = tick * 4;
+    const y = (v) => top + h - (v / top_) * h;
+    const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, height, role: 'img', 'aria-label': o.aria || '' });
+    for (let k = 0; k <= 4; k++) {
+      const v = (top_ / 4) * k;
+      svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(v), y2: y(v), class: k ? 'grid' : 'axis' }));
+      const t = svgEl('text', { x: left - 6, y: y(v) + 3.5, 'text-anchor': 'end' }); t.textContent = o.fmt(v); svg.append(t);
+    }
+    if (!n) { host.replaceChildren(svg); return; }
+    const step = w / n, gap = step > 6 ? Math.min(6, step * 0.25) : 0, bw = Math.max(1, step - gap);
+    // Bars: every series' rects in one path, stacked, with a 1px gap between segments.
+    for (const [si, b] of (o.bars || []).entries()) {
+      let d = '';
+      for (let i = 0; i < n; i++) {
+        const below = (o.bars || []).slice(0, si).reduce((a, s) => a + (s.values[i] || 0), 0);
+        const v = b.values[i] || 0;
+        if (!v) continue;
+        const y0 = y(below), y1 = y(below + v), x = left + i * step + gap / 2;
+        const hh = Math.max(1, y0 - y1 - (below && step > 3 ? 1 : 0));
+        d += `M${x},${y0 - (below && step > 3 ? 1 : 0)}h${bw}v${-hh}h${-bw}z`;
+      }
+      if (d) svg.append(svgEl('path', { d, style: `fill: var(${b.color})` }));
+    }
+    for (const r of o.refs || []) {
+      if (r.value) svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(r.value), y2: y(r.value), class: 'ref' }));
+    }
+    for (const l of o.lines || []) {
+      const pts = l.values.map((v, i) => `${left + i * step + step / 2},${y(v)}`);
+      svg.append(svgEl('polyline', { points: pts.join(' '), class: 'ln', style: `stroke: var(${l.color})` + (l.dash ? '; stroke-dasharray: 5 4' : '') }));
+      if (step >= 14) for (const p of pts) { const [cx, cy] = p.split(','); svg.append(svgEl('circle', { cx, cy, r: 3, style: `fill: var(${l.color}); stroke: var(--bg); stroke-width: 1.5` })); }
+    }
+    // The dashed lines' names, over everything, haloed by the surface.
+    for (const r of o.refs || []) {
+      if (!r.value) continue;
+      const t = svgEl('text', { x: width - right, y: y(r.value) - 4, 'text-anchor': 'end', class: 'ref-name' }); t.textContent = r.name; svg.append(t);
+    }
+    // X labels: as many as fit.
+    const every_ = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / (o.labelWidth || 52)))));
+    for (let i = 0; i < n; i += every_) {
+      const t = svgEl('text', { x: left + i * step + step / 2, y: height - 6, 'text-anchor': 'middle' }); t.textContent = o.labels[i]; svg.append(t);
+    }
+    // Hover and click targets, a column wide and the chart high.
+    for (let i = 0; i < n; i++) {
+      const hit = svgEl('rect', { x: left + i * step, y: top, width: Math.max(step, 1), height: h, class: 'hit' + (o.on === i ? ' on' : '') });
+      hit.addEventListener('mousemove', (e) => tip(e, o.title(i), [
+        ...(o.bars || []).filter((b) => !b.hideTip).map((b) => [b.name, (o.tipFmt || o.fmt)(b.values[i] || 0), b.color]),
+        ...(o.lines || []).map((l) => [l.name, (o.tipFmt || o.fmt)(l.values[i] || 0), l.color]),
+        ...(o.extra ? o.extra(i) : [])]));
+      hit.addEventListener('mouseleave', untip);
+      if (o.pick) { hit.addEventListener('click', () => { untip(); o.pick(i); }); } else hit.style.cursor = 'default';
+      svg.append(hit);
+    }
+    host.replaceChildren(legend, svg);
+  }
+
+  function renderReport() {
+    const r = report.data;
+    if (!r) return;
+    const t = r.totals;
+    $('rk-agents').textContent = t.agents.toLocaleString();
+    $('rk-agents-sub').textContent = `${plural(t.runs, 'run', 'runs')} · ${plural(t.placements, 'placement', 'placements')}`;
+    $('rk-run').textContent = hrs(t.runSeconds);
+    $('rk-run-sub').textContent = hrs(t.runSecondsPerDay) + ' a day';
+    $('rk-mean').textContent = hrs(t.meanAgent);
+    $('rk-mean-sub').textContent = hrs(t.meanRun) + ' per run';
+    $('rk-median').textContent = hrs(t.medianAgent);
+    $('rk-median-sub').textContent = 'p90 ' + hrs(t.p90Agent);
+    $('rk-wait').textContent = secs(t.waitMedian);
+    $('rk-wait-sub').textContent = 'p90 ' + secs(t.waitP90);
+    $('rk-pre').textContent = t.preemptions.toLocaleString();
+    $('rk-pre-sub').textContent = plural(t.replaces, 're-place', 're-places');
+    $('rk-nodes').textContent = t.peakNodes.toLocaleString();
+    $('rk-nodes-sub').textContent = `peak ${plural(t.peakRunners, 'runner', 'runners')}` + (r.maxRunners ? ` of ${r.maxRunners}` : '');
+    for (const e of document.querySelectorAll('.rp-per')) e.textContent = report.group;
+    const notes = [];
+    if (r.keptDays) notes.push(`The hub keeps ended agents for ${r.keptDays} days: a range further back misses what it forgot.`);
+    $('rp-note').textContent = notes.join(' '); $('rp-note').hidden = !notes.length;
+
+    const P = r.periods, labels = P.map((p) => periodLabel(p.start));
+    // Clicking a column narrows the page to its day or week.
+    const pickPeriod = (i) => {
+      const start = new Date(P[i].start), end = new Date(start);
+      end.setDate(end.getDate() + (report.group === 'week' ? 6 : 0));
+      setReport({ from: isoDay(start), to: isoDay(end), group: 'day' });
+    };
+    const base = { labels, title: (i) => periodLabel(P[i].start, true), pick: P.length > 1 ? pickPeriod : null };
+    const count = (v) => Math.round(v).toLocaleString();
+    chart($('rc-agents'), { ...base, fmt: count, unit: 'count', aria: 'Agents per ' + report.group + ', by outcome', bars: [
+      { name: 'Released', color: '--c-released', values: P.map((p) => p.agents.released) },
+      { name: 'Running', color: '--c-running', values: P.map((p) => p.agents.running) },
+      { name: 'Cancelled', color: '--c-cancelled', values: P.map((p) => p.agents.cancelled) },
+      { name: 'Failed', color: '--c-failed', values: P.map((p) => p.agents.failed) }],
+      extra: (i) => [['Agents', count(Object.values(P[i].agents).reduce((a, b) => a + b, 0))]] });
+    const hfmt = (s) => { const h = s / 3600; return Number.isInteger(h) ? h + 'h' : h < 1 ? Math.round(s / 60) + 'm' : +h.toFixed(1) + 'h'; };
+    chart($('rc-hours'), { ...base, fmt: hfmt, unit: 'hours', tipFmt: hrs, aria: 'Run hours per ' + report.group, bars: [
+      { name: 'Run time', color: '--c-info', values: P.map((p) => p.runSeconds) }],
+      lines: [{ name: 'Mean per agent', color: '--c-accent', values: P.map((p) => p.meanAgent) },
+        { name: 'Median per agent', color: '--c-released', values: P.map((p) => p.medianAgent), dash: true }] });
+    chart($('rc-left'), { ...base, fmt: count, unit: 'count', aria: 'Why runners left, per ' + report.group, bars: [
+      { name: 'Released', color: '--c-released', values: P.map((p) => p.left.released) },
+      { name: 'Draining (spot)', color: '--c-draining', values: P.map((p) => p.left.draining) },
+      { name: 'Idle', color: '--c-idle', values: P.map((p) => p.left.idle) },
+      { name: 'Vanished', color: '--c-vanished', values: P.map((p) => p.left.vanished) },
+      { name: 'Failed', color: '--c-failed', values: P.map((p) => p.left.failed) }] });
+    // An axis tick of seconds, exact: 1m 30s, not a rounded 2m.
+    const clock = (s) => !s ? '0' : s < 60 ? s + 's' : s < 3600 ? Math.floor(s / 60) + 'm' + (s % 60 ? ' ' + (s % 60) + 's' : '') : Math.floor(s / 3600) + 'h' + (s % 3600 ? ' ' + Math.round((s % 3600) / 60) + 'm' : '');
+    chart($('rc-wait'), { ...base, fmt: clock, tipFmt: secs, unit: 'seconds', aria: 'Queue wait per ' + report.group,
+      bars: [{ name: 'Median', color: '--c-info', values: P.map((p) => p.waitMedian) }],
+      lines: [{ name: '90th percentile', color: '--c-draining', values: P.map((p) => p.waitP90), dash: true }],
+      extra: (i) => [['Runs', count(P[i].waits)]] });
+
+    // Hours: the hourly peaks, labelled by day.
+    const H = r.hours, nodesSince = r.nodesSince ? new Date(r.nodesSince) : null;
+    chart($('rc-nodes'), { labels: H.map((x) => { const d = new Date(x.start); return d.getHours() === 0 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''; }),
+      labelWidth: 1, height: 200, fmt: count, unit: 'count', aria: 'Peak Kubernetes nodes and runners per hour',
+      title: (i) => new Date(H[i].start).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      bars: [{ name: 'Runners', color: '--c-info', values: H.map((x) => x.runners) }],
+      lines: [{ name: 'Nodes', color: '--c-accent', values: H.map((x) => x.nodes) }],
+      refs: [{ name: `Pool max, ${r.maxRunners} runners`, value: r.maxRunners }, { name: `${r.maxNodes} nodes at most`, value: r.maxNodes }],
+      pick: null });
+    // Labels every day only: the axis drew a label on each hour 0, sparse it out.
+    const xs = [...$('rc-nodes').querySelectorAll('svg > text[text-anchor="middle"]')].filter((t) => t.textContent);
+    const keep = Math.max(1, Math.ceil(xs.length / Math.max(1, Math.floor(($('rc-nodes').clientWidth || 600) / 60))));
+    xs.forEach((t, i) => { if (i % keep) t.remove(); });
+    $('rc-nodes-note').textContent = (nodesSince ? `Nodes are counted from ${nodesSince.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, when runners began reporting theirs, and only nodes with a runner on them: an empty node isn't seen. ` : 'No runner has reported its node yet: nodes show as 0. ')
+      + 'A runner counts from its claim to its end.';
+
+    const bins = ['5m', '15m', '30m', '1h', '2h', '4h', '8h', '24h'];
+    const binLabels = bins.map((b, i) => '≤' + b).concat('>24h');
+    chart($('rc-durations'), { labels: binLabels, labelWidth: 34, fmt: count, unit: 'count', aria: 'How long runs lasted',
+      title: (i) => i < bins.length ? `${i ? bins[i - 1] + ' to ' : 'Up to '}${bins[i]}` : 'Over 24h',
+      bars: [{ name: 'Runs', color: '--c-info', values: r.durations }] });
+
+    const max = Math.max(1, ...r.repos.map((x) => x.runSeconds), r.other ? r.other.runSeconds : 0);
+    const repoRow = (x, other) => el('button', { type: 'button', class: 'rp-repo' + (other ? ' other' : '') + (report.repo && report.repo === x.repo ? ' on' : ''), title: other ? undefined : 'Show only ' + repoName(x.repo),
+      onclick: other ? null : () => setReport({ repo: report.repo === x.repo ? '' : x.repo }) },
+      span('nm', other ? 'Every other repository' : repoName(x.repo)),
+      span('vl', `${hrs(x.runSeconds)} · ${plural(x.agents, 'agent', 'agents')}`),
+      el('span', { class: 'bar' }, el('i', { style: `width: ${(x.runSeconds / max) * 100}%` })));
+    $('rc-repos').replaceChildren(...r.repos.map((x) => repoRow(x)), ...(r.other ? [repoRow(r.other, true)] : []));
+    if (!r.repos.length) $('rc-repos').replaceChildren(el('p', { class: 'sub' }, 'No repository in this range.'));
+
+    $('rp-agents-count').textContent = r.agents.length || '';
+    $('rp-more').hidden = r.agents.length <= report.shown;
+    $('rp-more').textContent = `Show ${Math.min(50, r.agents.length - report.shown)} more of ${r.agents.length - report.shown}`;
+    fill($('rp-agents'), $('rp-agents-empty'), r.agents.slice(0, report.shown).map((a) => el('tr', { title: 'Show only ' + a.label, onclick: () => setReport({ agent: report.agent === a.label ? '' : a.label }) },
+      el('td', { class: 'first' }, el('div', {}, span('name', a.label), a.token ? span('sub', a.token) : null)),
+      el('td', { 'data-label': 'Repository' }, repoName(a.repo)),
+      el('td', { 'data-label': 'Runs', class: 'num' }, String(a.runs)),
+      el('td', { 'data-label': 'Re-places', class: 'num' }, String(a.replaces)),
+      el('td', { 'data-label': 'Run time', class: 'num' }, hrs(a.runSeconds)),
+      el('td', { 'data-label': 'Mean / run', class: 'num' }, a.runs ? secs(a.meanRun) : '—'),
+      el('td', { 'data-label': 'Median / run', class: 'num' }, a.runs ? secs(a.medianRun) : '—'),
+      el('td', { 'data-label': 'Mean wait', class: 'num' }, a.runs ? secs(a.meanWait) : '—'),
+      el('td', { 'data-label': 'Last seen', class: 'num' }, a.status === 'claimed' || a.status === 'queued' ? span('badge ok', a.status === 'queued' ? 'queued' : 'running') : time(a.lastSeen, when(a.lastSeen))))));
+  }
+
+  function reportOptions(o) {
+    const opts = (id, values, label, keep) => {
+      const sel = $(id), cur = keep;
+      const list = values.map((v) => typeof v === 'string' ? { value: v, text: label ? label(v) : v } : v);
+      if (cur && !list.some((x) => x.value === cur)) list.push({ value: cur, text: cur });
+      sel.replaceChildren(sel.options[0], ...list.map((x) => el('option', { value: x.value }, x.text)));
+      sel.value = cur;
+    };
+    opts('rp-repo', o.repos, repoName, report.repo);
+    opts('rp-token', o.tokens.map((t) => ({ value: t.id, text: t.label || 'revoked token ' + t.id.slice(-6) })), null, report.token);
+    opts('rp-node', o.nodes, null, report.node);
+    opts('rp-arch', o.arches, null, report.arch);
+    opts('rp-version', o.versions, null, report.version);
+  }
+  function syncReportForm() {
+    $('rp-from').value = report.from; $('rp-to').value = report.to;
+    $('rp-status').value = report.status; $('rp-left').value = report.left;
+    for (const b of document.querySelectorAll('[data-group]')) b.classList.toggle('on', b.dataset.group === report.group);
+    $('rp-agent-chip').hidden = !report.agent; $('rp-agent-name').textContent = report.agent;
+  }
+  async function loadReport() {
+    const mine = ++report.request;
+    syncReportForm();
+    try {
+      const data = await api('GET', '/v1/pool/report?' + reportQuery(false));
+      if (mine !== report.request) return;
+      report.data = data;
+      report.shown = 50;
+      reportOptions(data.options);
+      renderReport();
+    } catch (err) {
+      if (mine !== report.request) return;
+      $('rp-note').textContent = err.message; $('rp-note').hidden = false;
+    }
+  }
+  function reportCSV() {
+    const r = report.data;
+    if (!r) return;
+    const q = (v) => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+    const rows = [['agent', 'repository', 'token', 'placements', 'runs', 'replaces', 'run_seconds', 'mean_run_seconds', 'median_run_seconds', 'mean_wait_seconds', 'status', 'last_seen']]
+      .concat(r.agents.map((a) => [a.label, a.repo, a.token || '', a.placements, a.runs, a.replaces, Math.round(a.runSeconds), Math.round(a.meanRun), Math.round(a.medianRun), Math.round(a.meanWait), a.status, a.lastSeen]));
+    const blob = new Blob([rows.map((x) => x.map(q).join(',')).join('\n') + '\n'], { type: 'text/csv' });
+    const a = el('a', { href: URL.createObjectURL(blob), download: `pool-report-${report.from}-to-${report.to}.csv` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function initReport() {
+    const sel = { 'rp-repo': 'repo', 'rp-token': 'token', 'rp-status': 'status', 'rp-left': 'left', 'rp-node': 'node', 'rp-arch': 'arch', 'rp-version': 'version' };
+    for (const [id, key] of Object.entries(sel)) $(id).addEventListener('change', (e) => setReport({ [key]: e.target.value }));
+    for (const id of ['rp-from', 'rp-to']) $(id).addEventListener('change', () => {
+      let from = $('rp-from').value, to = $('rp-to').value;
+      if (!from || !to) return;
+      if (from > to) [from, to] = [to, from];
+      setReport({ from, to });
+    });
+    for (const b of document.querySelectorAll('[data-group]')) b.addEventListener('click', () => setReport({ group: b.dataset.group }));
+    $('rp-agent-clear').addEventListener('click', () => setReport({ agent: '' }));
+    $('rp-reset').addEventListener('click', () => setReport({ ...reportDefaults(), group: 'day', ...Object.fromEntries(RP_KEYS.map((k) => [k, ''])) }));
+    $('rp-form').addEventListener('submit', (e) => e.preventDefault());
+    $('rp-csv').addEventListener('click', reportCSV);
+    $('rp-more').addEventListener('click', () => { report.shown += 50; renderReport(); });
+    let resizing;
+    addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (agents.tab === 'report') renderReport(); }, 150); });
   }
 
   // ---- Secrets ----

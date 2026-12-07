@@ -44,10 +44,12 @@ const (
 	claimLease       = 5 * time.Minute
 	maxClaimAttempts = 3
 	// endedShown is how long the admin's queue still shows an ended
-	// placement, and endedKept how long the hub keeps it at all: a retry
-	// with its idempotency key answers it until then.
+	// placement. How long the hub keeps it at all is Server.PoolRetention.
 	endedShown = 24 * time.Hour
-	endedKept  = 30 * 24 * time.Hour
+	// MinPoolRetention is the shortest PoolRetention: a retry with a
+	// placement's idempotency key answers it while it is kept, and a
+	// daemon retries within minutes.
+	MinPoolRetention = 24 * time.Hour
 	// poolUpkeepEvery is how often, at most, upkeep runs. It runs when
 	// the pool is asked about (KEDA reads the pending count every 30
 	// seconds by default), so an idle hub does nothing.
@@ -82,6 +84,7 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodDelete+" "+hubapi.PathPoolQueue+"/{id}", s.adminEndPlacement)
 	h(http.MethodGet+" "+hubapi.PathPoolStats, s.poolStats)
 	h(http.MethodGet+" "+hubapi.PathPoolHistory, s.poolHistory)
+	h(http.MethodGet+" "+hubapi.PathPoolReport, s.poolReport)
 }
 
 // poolCredential is the pool token (hubapi.PoolTokenUser) or runner secret
@@ -394,8 +397,10 @@ func (s *Server) poolUpkeep(ctx context.Context) {
 		s.wakeClaims()
 	}
 	s.closeRunners(ctx, ids)
-	if err := s.Store.PrunePlacements(ctx, now.Add(-endedKept)); err != nil {
-		s.logf("forgetting old placements: %v", err)
+	if s.PoolRetention > 0 {
+		if err := s.Store.PrunePlacements(ctx, now.Add(-max(s.PoolRetention, MinPoolRetention))); err != nil {
+			s.logf("forgetting old placements: %v", err)
+		}
 	}
 }
 
@@ -735,41 +740,10 @@ func (s *Server) poolStats(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.poolAdmin(r); err != nil {
 		return err
 	}
-	s.poolUpkeep(r.Context())
-	now := time.Now()
-	c, err := s.Store.PoolCounts(r.Context(), now.Add(-hubapi.PoolWaitingAfter), now.Add(-endedShown))
+	stats, err := s.poolNow(r.Context())
 	if err != nil {
 		return err
 	}
-	// Connected is a claimed placement whose tunnel is up in this process.
-	s.poolMu.Lock()
-	running := min(len(s.runners), c.Claimed)
-	connected := make([]string, 0, len(s.runners))
-	for id := range s.runners {
-		connected = append(connected, id)
-	}
-	s.poolMu.Unlock()
-	claimedNodes, err := s.Store.ClaimedNodes(r.Context())
-	if err != nil {
-		return err
-	}
-	stats := hubapi.PoolStats{
-		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
-		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
-	}
-	perNode := map[string]int{}
-	for _, id := range connected {
-		if node := claimedNodes[id]; node != "" {
-			perNode[node]++
-		}
-	}
-	stats.Nodes = len(perNode)
-	for node, n := range perNode {
-		stats.NodeRunners = append(stats.NodeRunners, hubapi.PoolNodeRunners{Node: node, Runners: n})
-	}
-	slices.SortFunc(stats.NodeRunners, func(a, b hubapi.PoolNodeRunners) int {
-		return cmp.Or(cmp.Compare(b.Runners, a.Runners), strings.Compare(a.Node, b.Node))
-	})
 	if s.PoolCost != nil {
 		// A starting pod holds its node's room as a running one does.
 		stats.Cost = s.PoolCost.Estimate(stats.Running+stats.Starting, s.PoolMax)
@@ -801,7 +775,7 @@ func (s *Server) poolHistory(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := hubapi.PoolHistory{Placements: make([]hubapi.PoolQueueEntry, len(all)), Total: total}
+	out := hubapi.PoolHistory{Placements: make([]hubapi.PoolQueueEntry, len(all)), Total: total, KeptDays: s.keptDays()}
 	for i, p := range all {
 		if out.Placements[i], err = s.queueEntry(r.Context(), p); err != nil {
 			return err
@@ -840,4 +814,53 @@ func (s *Server) adminEndPlacement(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	return s.answerEnd(w, r, p, cmpOr(u.Email, u.Name))
+}
+
+// keptDays is PoolRetention in whole days (rounded up), 0 for ever.
+func (s *Server) keptDays() int {
+	if s.PoolRetention <= 0 {
+		return 0
+	}
+	d := max(s.PoolRetention, MinPoolRetention)
+	return int((d + 24*time.Hour - 1) / (24 * time.Hour))
+}
+
+// poolNow is the pool at a glance, without its cost.
+func (s *Server) poolNow(ctx context.Context) (hubapi.PoolStats, error) {
+	s.poolUpkeep(ctx)
+	now := time.Now()
+	c, err := s.Store.PoolCounts(ctx, now.Add(-hubapi.PoolWaitingAfter), now.Add(-endedShown))
+	if err != nil {
+		return hubapi.PoolStats{}, err
+	}
+	// Connected is a claimed placement whose tunnel is up in this process.
+	s.poolMu.Lock()
+	running := min(len(s.runners), c.Claimed)
+	connected := make([]string, 0, len(s.runners))
+	for id := range s.runners {
+		connected = append(connected, id)
+	}
+	s.poolMu.Unlock()
+	claimedNodes, err := s.Store.ClaimedNodes(ctx)
+	if err != nil {
+		return hubapi.PoolStats{}, err
+	}
+	stats := hubapi.PoolStats{
+		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
+		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
+	}
+	perNode := map[string]int{}
+	for _, id := range connected {
+		if node := claimedNodes[id]; node != "" {
+			perNode[node]++
+		}
+	}
+	stats.Nodes = len(perNode)
+	for node, n := range perNode {
+		stats.NodeRunners = append(stats.NodeRunners, hubapi.PoolNodeRunners{Node: node, Runners: n})
+	}
+	slices.SortFunc(stats.NodeRunners, func(a, b hubapi.PoolNodeRunners) int {
+		return cmp.Or(cmp.Compare(b.Runners, a.Runners), strings.Compare(a.Node, b.Node))
+	})
+	return stats, nil
 }
