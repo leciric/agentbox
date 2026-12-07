@@ -22,7 +22,6 @@ import (
 	"github.com/creack/pty"
 	"github.com/hashicorp/yamux"
 
-	"agentbox/hubapi"
 	"agentbox/internal/runnerapi"
 )
 
@@ -380,16 +379,13 @@ func (r *runner) serveListen(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusBadRequest, "path must be absolute")
 		return
 	}
-	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
-	if err != nil {
-		return
+	conn, config, err := r.acceptResumable(w, req)
+	if conn == nil || err != nil {
+		return // or a connection taken over by the stream it resumed
 	}
-	conn.SetReadLimit(-1)
-	ctx, cancel := context.WithCancel(req.Context())
-	defer cancel()
-	session, err := yamux.Client(websocket.NetConn(ctx, conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	session, err := yamux.Client(conn, config)
 	if err != nil {
-		_ = conn.CloseNow()
+		_ = conn.Close()
 		return
 	}
 	defer func() { _ = session.Close() }()

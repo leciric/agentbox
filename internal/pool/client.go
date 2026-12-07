@@ -353,18 +353,44 @@ func (c *Client) fileAnswer(resp *http.Response, path string) error {
 
 // dial opens a WebSocket to the runner's path.
 func (c *Client) dial(ctx context.Context, id, path string, q url.Values) (*websocket.Conn, error) {
-	conn, resp, err := websocket.Dial(ctx, hubapi.WebSocketURL(c.runnerURL(id, path, q)), &websocket.DialOptions{
-		HTTPClient: c.http(),
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.Pool.Token}},
-	})
-	if err != nil {
-		if resp != nil && resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, c.answer(resp)
+	conn, _, err := c.dialer(id, path, q)(ctx, http.Header{})
+	return conn, err
+}
+
+// dialer dials WebSockets to the runner's path, with header on the upgrade
+// request: what a resumable stream (hubapi.DialResumable) dials again with.
+func (c *Client) dialer(id, path string, q url.Values) hubapi.ResumeDialer {
+	return func(ctx context.Context, header http.Header) (*websocket.Conn, *http.Response, error) {
+		header.Set("Authorization", "Bearer "+c.Pool.Token)
+		conn, resp, err := websocket.Dial(ctx, hubapi.WebSocketURL(c.runnerURL(id, path, q)), &websocket.DialOptions{
+			HTTPClient: c.http(),
+			HTTPHeader: header,
+		})
+		if err != nil {
+			if resp != nil && resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusSwitchingProtocols {
+				return nil, resp, c.answer(resp)
+			}
+			return nil, resp, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
 		}
-		return nil, fmt.Errorf("the pool %s: %w", c.Pool.Name, err)
+		conn.SetReadLimit(-1)
+		return conn, resp, nil
 	}
-	conn.SetReadLimit(-1)
-	return conn, nil
+}
+
+// dialResumable opens a stream to the runner's path that, when its
+// connection through the hub drops (a hub replica going away), dials again
+// and carries on where it stopped (hubapi.DialResumable): a yamux session on
+// it, with config, sees no more than a pause. A runner from before that is
+// dialled as before, and its session ends with the connection.
+func (c *Client) dialResumable(ctx context.Context, id, path string, q url.Values) (net.Conn, *yamux.Config, error) {
+	conn, resumable, err := hubapi.DialResumable(ctx, c.dialer(id, path, q))
+	if err != nil {
+		return nil, nil, err
+	}
+	if resumable {
+		return conn, hubapi.ResumableTunnelConfig(), nil
+	}
+	return conn, hubapi.TunnelConfig(), nil
 }
 
 // Dial is a connection to port on the runner's pod's loopback address: the
@@ -386,13 +412,13 @@ func (c *Client) Dial(ctx context.Context, id string, port int) (net.Conn, error
 // the runner goes. It is how the agent's socket in the pod reaches the
 // daemon.
 func (c *Client) Listen(ctx context.Context, id, path string, dial func() (net.Conn, error)) error {
-	conn, err := c.dial(ctx, id, runnerapi.PathListen, url.Values{"path": {path}})
+	conn, config, err := c.dialResumable(ctx, id, runnerapi.PathListen, url.Values{"path": {path}})
 	if err != nil {
 		return err
 	}
-	session, err := yamux.Server(websocket.NetConn(ctx, conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	session, err := yamux.Server(conn, config)
 	if err != nil {
-		_ = conn.CloseNow()
+		_ = conn.Close()
 		return err
 	}
 	defer func() { _ = session.Close() }()

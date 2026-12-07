@@ -83,6 +83,10 @@ type Server struct {
 	publishMu sync.Mutex
 	// forwarding counts the requests being passed on to other replicas.
 	forwarding atomic.Int64
+	// resuming cuts each resumable stream being passed on to another
+	// replica: the drain ends them itself, for them to resume elsewhere.
+	resumingMu sync.Mutex
+	resuming   map[*context.CancelFunc]struct{}
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links

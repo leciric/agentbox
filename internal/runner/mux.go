@@ -22,16 +22,17 @@ import (
 // serveMux serves a daemon's mux (runnerapi.PathMux): every stream it opens
 // is a dial, a command or HTTP requests, for as long as its WebSocket lasts.
 func (r *runner) serveMux(w http.ResponseWriter, req *http.Request) {
-	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
-	if err != nil {
-		return
+	conn, config, err := r.acceptResumable(w, req)
+	if conn == nil || err != nil {
+		return // or a connection taken over by the stream it resumed
 	}
-	conn.SetReadLimit(-1)
-	ctx, cancel := context.WithCancel(req.Context())
+	// The session outlives this request's connection when it resumes on
+	// another: its commands end with it, not with the request.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(req.Context()))
 	defer cancel()
-	session, err := yamux.Server(websocket.NetConn(ctx, conn, websocket.MessageBinary), hubapi.TunnelConfig())
+	session, err := yamux.Server(conn, config)
 	if err != nil {
-		_ = conn.CloseNow()
+		_ = conn.Close()
 		return
 	}
 	defer func() { _ = session.Close() }()
@@ -49,6 +50,21 @@ func (r *runner) serveMux(w http.ResponseWriter, req *http.Request) {
 		}
 		go r.serveStream(ctx, stream, conns)
 	}
+}
+
+// acceptResumable accepts a daemon's WebSocket that resumes on another
+// connection when its own drops (hubapi.ResumeServer), with the yamux config
+// for a session on it. A request resuming a stream answers a nil conn once
+// it has carried that stream as far as it could.
+func (r *runner) acceptResumable(w http.ResponseWriter, req *http.Request) (net.Conn, *yamux.Config, error) {
+	conn, err := r.resumes.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if conn == nil || err != nil {
+		return nil, nil, err
+	}
+	if _, ok := conn.(*hubapi.ResumeConn); ok {
+		return conn, hubapi.ResumableTunnelConfig(), nil
+	}
+	return conn, hubapi.TunnelConfig(), nil
 }
 
 func (r *runner) serveStream(ctx context.Context, stream net.Conn, conns *streamListener) {
