@@ -14,11 +14,13 @@ import { t } from '../../shared/i18n/index.ts';
 export const localPlacement = 'local';
 const poolPrefix = 'pool:';
 
-export type PlaceKind = 'local' | 'pool';
+// 'agentbox' is another AgentBox paired with this one: only a move goes there
+// (MoveAgentDialog), and the agent is that AgentBox's from then on.
+export type PlaceKind = 'local' | 'pool' | 'agentbox';
 
 export interface Place {
   kind: PlaceKind;
-  // What a request sends: "local", or "pool:<name>".
+  // What a request sends: "local", "pool:<name>", or "agentbox:<id>".
   value: string;
   name: string;
   detail: string;
@@ -151,4 +153,17 @@ export function projectUsesPools(project: string, projects: T.Project[] | undefi
   if (poolOf(projects?.find((p) => p.name === project)?.placement)) return true;
   if ((Array.isArray(pools) ? pools : []).some((p) => (p.projects ?? []).includes(project))) return true;
   return (agents ?? []).some((a) => a.project === project && !!poolOf(a.placement));
+}
+
+// agentboxPlaces are the AgentBoxes this one pasted the link of (T.ShareRemote),
+// as places an agent can move to: the owner must also let it, which the move
+// says when it doesn't.
+export function agentboxPlaces(remotes: T.ShareRemote[]): Place[] {
+  return remotes.map((r) => ({
+    kind: 'agentbox',
+    value: 'agentbox:' + r.id,
+    name: t('placement.agentbox', { name: r.name }),
+    detail: t('placement.agentboxDetail'),
+    unavailable: r.error ? t('placement.agentboxAway') : undefined,
+  }));
 }

@@ -300,6 +300,7 @@ type Server struct {
 	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
 	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
 	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
+	arrivals     arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
 	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
 	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
 	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)

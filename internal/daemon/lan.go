@@ -645,6 +645,13 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 			s.shareSyncSecrets(w, r, addr)
 		case r.URL.Path == "/share/sync/push" && r.Method == http.MethodPost:
 			s.shareSyncPush(w, r, addr)
+		// A peer moving one of its agents here (movepeer.go).
+		case r.URL.Path == "/share/agents/check" && r.Method == http.MethodPost:
+			s.shareAgentCheck(w, r, addr)
+		case r.URL.Path == "/share/agents/arrive" && r.Method == http.MethodPost:
+			s.shareAgentArrive(w, r, addr)
+		case r.URL.Path == "/share/agents/arrived" && r.Method == http.MethodPost:
+			s.shareAgentArrived(w, r, addr)
 		// The two finding each other when an address changes
 		// (shareaddress.go).
 		case r.URL.Path == "/share/hello" && r.Method == http.MethodGet:

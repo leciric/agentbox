@@ -58,6 +58,7 @@ fn seed(fake: &Fake) -> ShareStatus {
                 own_machine: true,
                 machine: true,
                 sync: true,
+                agents: false,
                 usage: SharePeerUsage {
                     tokens: 1_840_000,
                     cost_usd: 4.2,

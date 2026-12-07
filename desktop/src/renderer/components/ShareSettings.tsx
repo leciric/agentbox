@@ -837,6 +837,20 @@ function PeerPermissions({
             : t("peers.sync.allowOff")
         }
       />
+      {/* Its agents moving here (internal/daemon/movepeer.go): they become
+          this AgentBox's, and run on its accounts. */}
+      <PeerSwitch
+        id={`share-agents-${p.id}`}
+        data="agents"
+        checked={p.agents}
+        onChange={(on) => update.mutate({ agents: on })}
+        label={t("peers.agents.allow")}
+        detail={
+          p.agents
+            ? t("peers.agents.allowOn", { name: p.name })
+            : t("peers.agents.allowOff")
+        }
+      />
     </div>
   );
 }
