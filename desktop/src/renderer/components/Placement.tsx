@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, LoaderCircle, Monitor, Plus, X } from 'lucide-react';
+import { Check, ChevronsUpDown, Cloud, Laptop, LoaderCircle, Monitor, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
@@ -17,7 +17,7 @@ import { SettingRow } from './ui/settings';
 // Pools (lib/placement.ts). The project's settings choose where its new agents
 // go, and the new agent dialog where one goes.
 
-const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, pool: Cloud };
+const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, pool: Cloud, agentbox: Laptop };
 
 // usePools lists the pools this machine can place agents on.
 export function usePools() {

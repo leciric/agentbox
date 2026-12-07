@@ -1997,6 +1997,20 @@ var migrations = []string{
 		WHEN source = 'repository' THEN 'agent'
 		WHEN project = '*' AND origin = '' THEN 'user'
 		ELSE 'lead' END`,
+	// May a paired AgentBox send this one its agents (internal/daemon/
+	// movepeer.go): off until the owner says so, as a moved agent becomes
+	// one of this machine's, running here on its AI accounts.
+	`ALTER TABLE share_peers ADD COLUMN agents INTEGER NOT NULL DEFAULT 0`,
+	// The agents that arrived from a paired AgentBox, by the id of the move
+	// that sent each: what the sender asks for when it didn't hear the answer
+	// to a move, so it retires its copy only when this one has it.
+	`CREATE TABLE agent_arrivals (
+		id         TEXT PRIMARY KEY,
+		peer_id    TEXT NOT NULL,
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		at         INTEGER NOT NULL
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2823,6 +2837,8 @@ var projectOwned = []string{
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
 	"pool_projects",
+	// Which agents arrived from a paired AgentBox: of no use once the project is gone.
+	"agent_arrivals",
 	// Members first: they point at their group.
 	"agent_group_members",
 	"agent_groups",

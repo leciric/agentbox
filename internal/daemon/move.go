@@ -34,10 +34,15 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if req.To == "" {
-		return fmt.Errorf("say where to move %s: \"local\" or \"pool:<name>\"", a.Ref())
+		return fmt.Errorf("say where to move %s: \"local\", \"pool:<name>\" or a paired AgentBox", a.Ref())
 	}
 	if err := s.diskRefusal("moving " + a.Ref()); err != nil {
 		return err
+	}
+	if c, err := s.moveTarget(req.To); err != nil {
+		return err
+	} else if c != nil {
+		return s.startMoveToPeer(w, r, a, c)
 	}
 	// What can be refused before its turn is ended is refused now.
 	if _, err := s.manager(nil).CheckMove(r.Context(), a, req.To); err != nil {

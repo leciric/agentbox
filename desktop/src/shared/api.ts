@@ -583,6 +583,8 @@ export interface MoveResult {
   wip: string;
   sessionCarried: boolean;
   resumed: boolean;
+  agentBox?: string;
+  ref?: string;
 }
 
 export interface UpdateAgentRequest {
@@ -3214,6 +3216,7 @@ export interface SharePeer {
   ownMachine: boolean;
   machine: boolean;
   sync: boolean;
+  agents: boolean;
   usage: SharePeerUsage;
 }
 
@@ -3229,6 +3232,7 @@ export interface UpdateSharePeerRequest {
   access?: string;
   ownMachine?: boolean;
   sync?: boolean;
+  agents?: boolean;
 }
 
 export interface SharePairing {

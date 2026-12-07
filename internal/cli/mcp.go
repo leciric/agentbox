@@ -1023,11 +1023,11 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		},
 		{
 			Name: "move_agent",
-			Description: "Move an agent between this machine and a pool when the user asks. It carries on there with its branch, " +
-				"uncommitted work and chat; processes, Docker and its desktop stay behind.",
+			Description: "Move an agent to this machine, a pool or a paired AgentBox when the user asks. It carries on there with its branch, " +
+				"uncommitted work and chat; processes and Docker stay behind.",
 			Schema: object([]string{"agent", "to"}, map[string]any{
 				"agent": agent,
-				"to":    str(`"local" or "pool:<name>"`),
+				"to":    str(`"local", "pool:<name>" or a paired AgentBox`),
 			}),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct{ Agent, To string }

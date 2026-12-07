@@ -67,6 +67,10 @@ type SharePeer struct {
 	// side): copy the data of the projects it reaches, merge its own into
 	// them, and add its own projects here.
 	Sync bool `json:"sync"`
+	// Agents lets it send this AgentBox its agents (MoveRequest.To naming
+	// this AgentBox, on its side): each moves into a project this AgentBox
+	// shares with it, and runs here from then on.
+	Agents bool `json:"agents"`
 	// Usage is what it spent here, on this machine and its AI accounts.
 	Usage SharePeerUsage `json:"usage"`
 }
@@ -114,6 +118,8 @@ type UpdateSharePeerRequest struct {
 	OwnMachine *bool `json:"ownMachine,omitempty"`
 	// Sync lets it sync with this AgentBox, or stops it.
 	Sync *bool `json:"sync,omitempty"`
+	// Agents lets it send its agents here, or stops it.
+	Agents *bool `json:"agents,omitempty"`
 }
 
 // SharePairing is POST /v1/share/pairings: a one-time link another
@@ -427,6 +433,53 @@ type SyncRemoteReport struct {
 // (/share/sync/push): the conflicts where its values win.
 type ShareSyncPush struct {
 	Take []string `json:"take,omitempty"`
+}
+
+// Moving an agent to a paired AgentBox (internal/daemon/movepeer.go): the
+// AgentBox that pasted the link sends it, through the other's share gateway.
+
+// ShareAgentCheck is what the sender asks first (/share/agents/check), and
+// again at the head of what it sends (/share/agents/arrive): may this agent
+// come, and into which project.
+type ShareAgentCheck struct {
+	// Move is the move's own id, which /share/agents/arrived is asked by.
+	Move string `json:"move,omitempty"`
+	// Origin is the project's GitHub repository on the sender, which the
+	// project here is found by; Project its name there, for messages.
+	Origin  string `json:"origin"`
+	Project string `json:"project"`
+	// Agent is its name there, which it keeps here when it is free.
+	Agent string `json:"agent"`
+	AI    string `json:"ai"`
+	// Base is the commit its branch started from: when this AgentBox has
+	// it, the sender's bundle starts there instead of carrying the whole
+	// history.
+	Base string `json:"base"`
+}
+
+// ShareAgentCheckReply is the receiver's answer to a ShareAgentCheck it
+// would take.
+type ShareAgentCheckReply struct {
+	// Project is the project it moves into here, and Agent the name it
+	// would have: "" when its own is taken here, and it takes the next
+	// agent-NN.
+	Project string `json:"project"`
+	Agent   string `json:"agent"`
+	// HasBase says this AgentBox has the commit the agent's branch started
+	// from.
+	HasBase bool `json:"hasBase"`
+}
+
+// ShareAgentArrived is the receiver's answer to a move that brought an agent
+// (/share/agents/arrive), and to /share/agents/arrived?move=<id> once it
+// has: where it is now.
+type ShareAgentArrived struct {
+	Project string `json:"project"`
+	Agent   string `json:"agent"`
+	// SessionCarried says its AI tool's session came along and resumes.
+	SessionCarried bool `json:"sessionCarried"`
+	// Resumed says the turn the move cut short carries on there.
+	Resumed bool `json:"resumed"`
 }
 
 // PlanSync starts the job that works out what syncing with paired
