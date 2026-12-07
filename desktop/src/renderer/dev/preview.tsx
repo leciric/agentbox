@@ -104,6 +104,8 @@
 //                           agent, and on a Codex agent (no meter)
 //   ?home=1                 the Home chat, whose Memory tab lists AgentBox-wide
 //                           memories (the filter box narrows them)
+//   ?whatsnew=1             the What's new dialog, open on the newest release
+//   ?whatsnew=1             the What's new dialog, open on the newest release
 //   ?pulls=1                a project's pull requests list, with a long
 //                           GitHub login on one row
 //   ?past=list              every project's past agents (dev/pastAgents.ts),
@@ -257,6 +259,7 @@ import type { Mood } from '../lib/agentStatus';
 import { Sidebar } from '../components/Sidebar';
 import { FreeResourcesDialog, type FreeRun } from '../components/ResourceControls';
 import { NewAgentDialog } from '../components/NewAgentDialog';
+import { WhatsNewDialog } from '../components/WhatsNewDialog';
 import { TopBar } from '../components/TopBar';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { VMSetup } from '../components/VMSetup';
@@ -321,6 +324,7 @@ const meters = params.get('meters'); // "cpu" | "disk" | "disk-unmeasured" | "po
 const power = params.get('power');
 const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
+const whatsNew = params.get('whatsnew') === '1';
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
 const loading = params.get('loading'); // 'hold' | 'refetch' | milliseconds | null
@@ -801,6 +805,7 @@ function Preview() {
   if (usage) return <UsagePreview />;
   if (notify) return <NotificationsPreview scenario={notify} />;
   if (review) return <ReviewPreview />;
+  if (whatsNew) return <WhatsNewDialog open onOpenChange={() => {}} version="preview" />;
   if (newAgent) return <NewAgentDialog project={PROJECT} onClose={() => {}} onCreated={() => {}} />;
 
   if (power) {

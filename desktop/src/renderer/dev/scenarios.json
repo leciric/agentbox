@@ -2096,5 +2096,12 @@
       "header [data-inbox]",
       "[data-review-row]"
     ]
+  },
+  {
+    "id": "whatsnew-dark",
+    "description": "The What's new dialog: one version's notes with older/newer controls — dark",
+    "query": "whatsnew=1&theme=dark",
+    "width": 900,
+    "height": 700
   }
 ]
