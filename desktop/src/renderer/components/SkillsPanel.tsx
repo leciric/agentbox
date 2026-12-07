@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   Bot,
+  Building2,
   Check,
   ChevronDown,
   Code2,
@@ -15,6 +16,7 @@ import {
   Glasses,
   Globe,
   LoaderCircle,
+  Lock,
   Pencil,
   Plus,
   Puzzle,
@@ -275,7 +277,122 @@ export function SkillsPanel({ project, embedded }: { project?: string; embedded?
         />
       )}
       {importing && <ImportDialog project={project} onClose={() => setImporting(false)} />}
+
+      <OrgSkills project={project} query={query} taken={all.map((s) => s.name)} />
     </div>
+  );
+}
+
+// OrgSkills are the skills the Claude organization of a stored Claude account
+// provisions (GET /v1/org-skills): agents and leads running Claude Code on
+// that account get them, so they are listed beside the stored ones, read-only,
+// since the organization manages them in claude.ai. An account with none, or
+// whose skills can't be fetched, shows nothing at all.
+function OrgSkills({ project, query, taken }: { project?: string; query: string; taken: string[] }) {
+  const t = useT();
+  const org = useQuery({ queryKey: ['orgSkills', project ?? ''], queryFn: () => api.orgSkills(project ? { project } : {}), staleTime: 60_000, retry: false });
+  const [open, setOpen] = useState<T.OrgSkill | null>(null);
+  const shown = useMemo(() => searchSkills(org.data ?? [], query), [org.data, query]);
+  const all = org.data ?? [];
+  if (all.length === 0) return null;
+  const accounts = [...new Set(all.flatMap((s) => s.accounts))];
+  return (
+    <section className="grid gap-3" aria-label={t('skills.org.title')} data-org-skills>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
+        <h3 className="flex items-center gap-2 text-[14px] font-semibold text-title">
+          <Building2 className="size-4 text-brand-300" /> {t('skills.org.title')}
+        </h3>
+        <p className="min-w-0 text-[12.5px] text-subtle">{t('skills.org.hint', { accounts: accounts.join(', ') })}</p>
+      </div>
+      {shown.length === 0 ? (
+        <p className="py-3 text-[13px] text-subtle">{t('skills.noMatch')}</p>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2" aria-label={t('skills.org.title')}>
+          {shown.map((skill) => (
+            <OrgSkillCard key={skill.name} skill={skill} shadowed={taken.includes(skill.name)} onOpen={() => setOpen(skill)} />
+          ))}
+        </ul>
+      )}
+      {open && <OrgSkillDialog skill={open} onClose={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+function OrgSkillCard({ skill, shadowed, onOpen }: { skill: T.OrgSkill; shadowed: boolean; onOpen: () => void }) {
+  const t = useT();
+  return (
+    <li
+      className="group relative flex min-w-0 cursor-pointer flex-col gap-3 rounded-2xl border border-line bg-surface p-4 transition-all hover:-translate-y-px hover:border-line-strong hover:shadow-[0_18px_40px_-24px_var(--ab-shadow-deep)]"
+      onClick={onOpen}
+      data-org-skill={skill.name}
+    >
+      <div className="flex min-w-0 items-start gap-3">
+        <SkillTile name={skill.name} dim={shadowed} />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[14px] font-semibold text-title">{skill.name}</h3>
+          <code className="font-mono text-[11.5px] text-subtle">${skill.name}</code>
+        </div>
+        <Tip label={t('skills.org.readOnly')}>
+          <span className="pt-0.5 text-faint">
+            <Lock className="size-4" aria-label={t('skills.org.readOnly')} />
+          </span>
+        </Tip>
+      </div>
+      <p className="line-clamp-2 min-h-[2.6em] text-[12.5px] leading-relaxed text-muted">{skill.description}</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-subtle">
+        <Badge variant="brand">
+          <Building2 /> {t('skills.org.badge')}
+        </Badge>
+        <span className="min-w-0 truncate">{skill.accounts.join(', ')}</span>
+        <span className="tabular-nums">
+          {t('skills.files', { count: skill.fileCount })} · {formatBytes(skill.size)}
+        </span>
+        {shadowed && (
+          <Tip label={t('skills.org.shadowedHint')}>
+            <Badge variant="warning" className="ml-auto">
+              {t('skills.org.shadowed')}
+            </Badge>
+          </Tip>
+        )}
+        {!skill.userInvocable && (
+          <Tip label={t('skills.modelOnlyHint')}>
+            <Badge variant="info">{t('skills.modelOnly')}</Badge>
+          </Tip>
+        )}
+      </div>
+    </li>
+  );
+}
+
+// OrgSkillDialog shows an org skill's SKILL.md, with nothing to change.
+function OrgSkillDialog({ skill, onClose }: { skill: T.OrgSkill; onClose: () => void }) {
+  const t = useT();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex h-[86vh] max-w-4xl flex-col gap-0 overflow-hidden p-0" data-org-skill-dialog={skill.name}>
+        <div className="relative flex shrink-0 items-start gap-4 border-b border-line px-6 py-5 pr-14">
+          <div aria-hidden className="pointer-events-none absolute -left-10 -top-20 size-56 rounded-full blur-3xl" style={{ background: `hsl(${skillHue(skill.name)} 80% 55% / 0.14)` }} />
+          <SkillTile name={skill.name} size="lg" />
+          <div className="relative min-w-0 flex-1">
+            <DialogTitle className="truncate">{skill.name}</DialogTitle>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-subtle">
+              <code className="font-mono text-faint">${skill.name}</code>
+              <Badge variant="brand">
+                <Building2 /> {t('skills.org.badge')}
+              </Badge>
+              <span>{skill.accounts.join(', ')}</span>
+              {skill.updatedAt && !skill.updatedAt.startsWith('0001') && <span>{t('skills.updated', { when: timeAgo(skill.updatedAt) })}</span>}
+            </div>
+            <DialogDescription className="mt-2 flex items-center gap-1.5 text-[12px]">
+              <Lock className="size-3.5" /> {t('skills.org.readOnly')}
+            </DialogDescription>
+          </div>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <SkillPreview content={skill.content} />
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

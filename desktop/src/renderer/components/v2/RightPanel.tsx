@@ -34,6 +34,8 @@ import { useSeeMedia } from '../../lib/notifications';
 import { isLeadRef, livePages, openPage } from '../../lib/pages';
 import { pastAgentsKey } from '../../lib/pastAgents';
 import { projectLabel } from '../../lib/projectName';
+import { panelNav, useHiddenNav } from '../../lib/hiddenNav';
+import { HideNavMenu } from '../HideNavMenu';
 import {
   chaptersOf,
   chatPanel,
@@ -610,9 +612,10 @@ function ProjectButtons({ project, chat, wide, onSelect }: { project: string; ch
 // Android has a green dot once its emulator has booted.
 function ViewSwitch({ chat, whose, views, view, named, booted }: { chat: string; whose: Whose; views: PanelView[]; view: PanelView | undefined; named: boolean; booted: boolean }) {
   const t = useT();
+  const hidden = useHiddenNav();
   return (
     <div role="radiogroup" aria-label={t('panel.switch')} className="flex shrink-0 items-center rounded-lg bg-surface p-0.5" data-panel-switch={named ? 'named' : 'icons'}>
-      {views.map((v) => {
+      {views.filter((v) => v === view || !hidden.includes(panelNav(v))).map((v) => {
         const Icon = viewIcon[v];
         const on = view === v;
         const label = t(viewLabel[v]);
@@ -633,13 +636,14 @@ function ViewSwitch({ chat, whose, views, view, named, booted }: { chat: string;
             {v === 'android' && booted && <span className={cn('size-1.5 shrink-0 rounded-full bg-emerald-400', !shown && 'absolute right-1 top-1')} aria-label={t('agent.view.running')} data-panel-android-booted />}
           </button>
         );
-        return shown ? (
+        const item = shown ? (
           button
         ) : (
           <Tip key={v} label={label}>
             <span className="flex shrink-0">{button}</span>
           </Tip>
         );
+        return <HideNavMenu key={v} id={panelNav(v)}>{item}</HideNavMenu>;
       })}
     </div>
   );

@@ -74,16 +74,10 @@ func (s *Server) stopIdleIn(ctx context.Context, project string, idleTime time.D
 		s.logf("auto-stop idle agents in %s: %v", project, err)
 		return 0
 	}
-	questions, err := s.store.Questions(ctx, project, true)
+	waiting, err := s.waitingAgents(ctx, project)
 	if err != nil {
 		s.logf("auto-stop idle agents in %s: %v", project, err)
 		return 0
-	}
-	waiting := make(map[string]bool, len(questions))
-	for _, q := range questions {
-		if q.Waiting() {
-			waiting[q.Agent] = true
-		}
 	}
 	stopped := 0
 	for _, st := range statuses {

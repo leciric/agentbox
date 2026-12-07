@@ -83,6 +83,7 @@ func (s *Server) chatRunners(w http.ResponseWriter, r *http.Request) error {
 		}
 		out.Runners = append(out.Runners, row)
 	}
+	lanRunnerReason(ctx, &out)
 	return writeJSON(w, http.StatusOK, out)
 }
 

@@ -288,6 +288,8 @@ export interface Settings {
   idleReclaim: boolean;
   idleFreezeSeconds: number;
   idleStopSeconds: number;
+  autoCleanup: boolean;
+  autoCleanupIdleSeconds: number;
   leadRecheck: boolean;
   leadRecheckMinutes: number;
   leadSleep: boolean;
@@ -370,6 +372,8 @@ export interface UpdateSettingsRequest {
   idleReclaim?: boolean;
   idleFreezeSeconds?: number;
   idleStopSeconds?: number;
+  autoCleanup?: boolean;
+  autoCleanupIdleSeconds?: number;
   leadRecheck?: boolean;
   leadRecheckMinutes?: number;
   leadSleep?: boolean;
@@ -1945,6 +1949,17 @@ export interface ImportSkillsRequest {
   project?: string;
 }
 
+export interface OrgSkill {
+  name: string;
+  description: string;
+  accounts: string[];
+  userInvocable: boolean;
+  fileCount: number;
+  size: number;
+  updatedAt: string;
+  content: string;
+}
+
 export interface BrowserCookies {
   imported: boolean;
   domains: string[];
@@ -3484,6 +3499,7 @@ export interface ChatItem {
   delivery?: string;
   woken?: boolean;
   hidden?: boolean;
+  lifecycle?: string;
   to?: string;
   author?: Person;
   streaming?: boolean;

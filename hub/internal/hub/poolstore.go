@@ -148,7 +148,50 @@ type PoolStore interface {
 	PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error)
 	// PrunePlacements deletes the placements that ended before a time.
 	PrunePlacements(ctx context.Context, endedBefore time.Time) error
+
+	// ReportPlacements are the placements f matches that were in the pool at
+	// some time in [f.From, f.To): queued before To, and not ended before
+	// From. Oldest first.
+	ReportPlacements(ctx context.Context, f PoolReportFilter) ([]QueuedPlacement, error)
+	// ReportOptions are the values the report's filters can take over the
+	// placements in [from, to), as ReportPlacements picks them unfiltered.
+	ReportOptions(ctx context.Context, from, to time.Time) (hubapi.PoolReportOptions, error)
+	// FirstNodeReport is when the first runner that reported its node
+	// claimed; zero when none has.
+	FirstNodeReport(ctx context.Context) (time.Time, error)
+	// PoolTotals adds up every placement kept, for the hub's metrics.
+	PoolTotals(ctx context.Context) (PoolTotals, error)
 }
+
+// PoolReportFilter narrows PoolStore.ReportPlacements: each field set must
+// match. Left is a hubapi.PoolLeft* or hubapi.PoolFailed (the placement
+// failed).
+type PoolReportFilter struct {
+	From, To                     time.Time
+	Repo, Label, TokenID, Status string
+	Left, Node, Arch, Version    string
+}
+
+// PoolTotals adds up the placements kept (PoolStore.PoolTotals). Waits are
+// those of the placements whose runner connected, in WaitBuckets.
+type PoolTotals struct {
+	// Ended counts the placements that ended, by status, and Left the
+	// runners that left, by why.
+	Ended map[string]int
+	Left  map[string]int
+	// Runs counts the placements whose runner connected and that ended,
+	// and RunSeconds their run time.
+	Runs       int
+	RunSeconds float64
+	// WaitCounts[i] is how many waited at most WaitBuckets[i] seconds;
+	// Waits how many in all, and WaitSeconds their waits added up.
+	WaitCounts  []int
+	Waits       int
+	WaitSeconds float64
+}
+
+// WaitBuckets are the hub's metrics' queue-wait histogram bounds, in seconds.
+var WaitBuckets = []float64{5, 15, 30, 60, 120, 300, 600, 1800, 3600}
 
 const poolTokenColumns = `id, kind, label, token_hash, created_by, created_at, last_used_at`
 
@@ -465,4 +508,150 @@ func (s *SQLStore) PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]Queu
 		out = append(out, q)
 	}
 	return out, total, rows.Err()
+}
+
+// reportWhere is the condition ReportPlacements and ReportOptions pick with.
+func reportWhere(f PoolReportFilter) (string, []any) {
+	where := `created_at < ? AND (ended_at = 0 OR ended_at >= ?)`
+	args := []any{millis(f.To), millis(f.From)}
+	for _, c := range []struct{ col, v string }{
+		{"repo", f.Repo}, {"label", f.Label}, {"token_id", f.TokenID}, {"status", f.Status},
+		{"runner_node", f.Node}, {"runner_arch", f.Arch}, {"runner_version", f.Version},
+	} {
+		if c.v != "" {
+			where += ` AND ` + c.col + ` = ?`
+			args = append(args, c.v)
+		}
+	}
+	switch f.Left {
+	case "":
+	case hubapi.PoolFailed:
+		where += ` AND status = 'failed'`
+	default:
+		where += ` AND left_reason = ?`
+		args = append(args, f.Left)
+	}
+	return where, args
+}
+
+func (s *SQLStore) ReportPlacements(ctx context.Context, f PoolReportFilter) ([]QueuedPlacement, error) {
+	where, args := reportWhere(f)
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+placementColumns+`,
+		(SELECT t.label FROM pool_tokens t WHERE t.id = pool_placements.token_id)
+		FROM pool_placements WHERE `+where+` ORDER BY created_at, seq`), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []QueuedPlacement{}
+	for rows.Next() {
+		var q QueuedPlacement
+		var label sql.NullString
+		if q.Placement, err = scanPlacement(rows, &label); err != nil {
+			return nil, err
+		}
+		q.TokenLabel = label.String
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) ReportOptions(ctx context.Context, from, to time.Time) (hubapi.PoolReportOptions, error) {
+	out := hubapi.PoolReportOptions{Repos: []string{}, Tokens: []hubapi.PoolReportTokenID{}, Nodes: []string{}, Arches: []string{}, Versions: []string{}}
+	where, args := reportWhere(PoolReportFilter{From: from, To: to})
+	for _, c := range []struct {
+		col string
+		dst *[]string
+	}{{"repo", &out.Repos}, {"runner_node", &out.Nodes}, {"runner_arch", &out.Arches}, {"runner_version", &out.Versions}} {
+		if err := s.distinct(ctx, `SELECT DISTINCT `+c.col+` FROM pool_placements WHERE `+where+` AND `+c.col+` <> '' ORDER BY `+c.col, args, c.dst); err != nil {
+			return out, err
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT DISTINCT p.token_id, COALESCE(t.label, '')
+		FROM pool_placements p LEFT JOIN pool_tokens t ON t.id = p.token_id
+		WHERE p.created_at < ? AND (p.ended_at = 0 OR p.ended_at >= ?) ORDER BY 2, 1`), args...)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var t hubapi.PoolReportTokenID
+		if err := rows.Scan(&t.ID, &t.Label); err != nil {
+			return out, err
+		}
+		out.Tokens = append(out.Tokens, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLStore) distinct(ctx context.Context, query string, args []any, dst *[]string) error {
+	rows, err := s.db.QueryContext(ctx, s.rebind(query), args...)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return err
+		}
+		*dst = append(*dst, v)
+	}
+	return rows.Err()
+}
+
+func (s *SQLStore) FirstNodeReport(ctx context.Context) (time.Time, error) {
+	var first sql.NullInt64
+	if err := s.queryRow(ctx, `SELECT MIN(claimed_at) FROM pool_placements WHERE runner_node <> '' AND claimed_at > 0`).Scan(&first); err != nil {
+		return time.Time{}, err
+	}
+	return fromMillis(first.Int64), nil
+}
+
+func (s *SQLStore) PoolTotals(ctx context.Context) (PoolTotals, error) {
+	t := PoolTotals{Ended: map[string]int{}, Left: map[string]int{}, WaitCounts: make([]int, len(WaitBuckets))}
+	for _, g := range []struct {
+		col string
+		dst map[string]int
+	}{{"status", t.Ended}, {"left_reason", t.Left}} {
+		rows, err := s.db.QueryContext(ctx, `SELECT `+g.col+`, COUNT(*) FROM pool_placements WHERE ended_at > 0 AND `+g.col+` <> '' GROUP BY `+g.col)
+		if err != nil {
+			return t, err
+		}
+		for rows.Next() {
+			var k string
+			var n int
+			if err := rows.Scan(&k, &n); err != nil {
+				_ = rows.Close()
+				return t, err
+			}
+			g.dst[k] = n
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return t, err
+		}
+	}
+	var runMillis sql.NullInt64
+	if err := s.queryRow(ctx, `SELECT COUNT(*), CAST(SUM(ended_at - connected_at) AS BIGINT) FROM pool_placements WHERE connected_at > 0 AND ended_at >= connected_at`).
+		Scan(&t.Runs, &runMillis); err != nil {
+		return t, err
+	}
+	t.RunSeconds = float64(runMillis.Int64) / 1000
+	// One pass for every bucket: SUM(CASE …) per bound.
+	q := `SELECT COUNT(*), CAST(SUM(connected_at - created_at) AS BIGINT)`
+	args := []any{}
+	for _, b := range WaitBuckets {
+		q += `, COALESCE(SUM(CASE WHEN connected_at - created_at <= ? THEN 1 ELSE 0 END), 0)`
+		args = append(args, int64(b*1000))
+	}
+	dest := []any{&t.Waits, &runMillis}
+	for i := range t.WaitCounts {
+		dest = append(dest, &t.WaitCounts[i])
+	}
+	if err := s.queryRow(ctx, q+` FROM pool_placements WHERE connected_at > 0`, args...).Scan(dest...); err != nil {
+		return t, err
+	}
+	t.WaitSeconds = float64(runMillis.Int64) / 1000
+	return t, nil
 }

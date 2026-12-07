@@ -30,6 +30,8 @@ import type { View } from '../../App';
 import { api } from '../../lib/api';
 import { usePrefetchMedia } from '../../lib/mediaPages';
 import { useT, type MessageKey } from '../../lib/i18n';
+import { useHiddenNav, type NavId } from '../../lib/hiddenNav';
+import { HideNavMenu } from '../HideNavMenu';
 import { activeProjects, filterCount, foldLeads, leadLine, leadBusy, liveOrder, projectRows, toggle, type AgentSt, type Filters, type ProjectRows, type Row } from '../../lib/leadFirst';
 import type { Tally } from '../../lib/agentCounts';
 import { useAgentCounts } from '../../lib/useAgentCounts';
@@ -98,6 +100,7 @@ const countKeys: { st: AgentSt; key: MessageKey }[] = [
 
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
+  const hiddenNav = useHiddenNav();
   const office = useUiOffice();
   const queryClient = useQueryClient();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
@@ -768,7 +771,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           if (id === 'update') return <UpdateCheck key={id} />;
           if (id === 'running') return runningButton;
           const place = footPlaces.find((p) => p.kind === id);
-          return place ? footButton(place) : null;
+          if (!place) return null;
+          const hideId: NavId | undefined = place.kind === 'settings' ? undefined : `sidebar.${place.kind}`;
+          if (hideId && hiddenNav.includes(hideId)) return null;
+          return hideId ? <HideNavMenu key={id} id={hideId}>{footButton(place)}</HideNavMenu> : footButton(place);
         })}
       </div>
     </aside>

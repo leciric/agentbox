@@ -399,6 +399,9 @@ func (s *Server) removeStopped(ctx context.Context, refs []string, now time.Time
 			continue
 		}
 		s.captureEvent(ctx, st.Project, st.Name, "agent_retired", map[string]any{"how": "auto", "branch": st.Branch, "reason": "stopped since " + f.StoppedSince.Format(time.DateOnly) + " and " + remove}, "")
+		s.noteLifecycle(ctx, st.Project, st.Name, api.ChatLifecycleRemoved, fmt.Sprintf(
+			"Its machine was removed: stopped since %s and %s. Its branch, chat and media are kept: restore it from Past agents, or with agentbox restore %s.",
+			f.StoppedSince.Format(time.DateOnly), remove, ref))
 		res.Removed = append(res.Removed, ref)
 	}
 	if len(res.Removed) > 0 {

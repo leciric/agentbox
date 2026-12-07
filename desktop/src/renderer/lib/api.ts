@@ -419,6 +419,11 @@ export const api = {
     await ensureVMRunning();
     return call<T.Job>('POST', `${archived(ref)}/continue`, req);
   },
+  // restoreArchived brings a past agent back as it was: its job's result is the agent.
+  restoreArchived: async (ref: string) => {
+    await ensureVMRunning();
+    return call<T.Job>('POST', `${archived(ref)}/restore`);
+  },
 
   // A chat is read a page at a time: the latest limit messages, the ones
   // before an item, everything from an item on, limit messages on each side
@@ -504,6 +509,15 @@ export const api = {
   // whether its agents get it (active).
   skills: (projectName?: string) => call<T.Skill[]>('GET', projectName ? `${project(projectName)}/skills` : '/v1/skills'),
   skill: (name: string) => call<T.SkillDetail>('GET', `/v1/skills/${encodeURIComponent(name)}`),
+  // orgSkills are the Claude organizations' skills: one account's ("" for the
+  // default), a project's accounts', or every stored account's.
+  orgSkills: (opts: { account?: string; project?: string }) => {
+    const q = new URLSearchParams();
+    if (opts.account !== undefined) q.set('account', opts.account);
+    if (opts.project) q.set('project', opts.project);
+    const qs = q.toString();
+    return call<T.OrgSkill[]>('GET', `/v1/org-skills${qs ? `?${qs}` : ''}`);
+  },
   saveSkill: (name: string, body: T.SaveSkillRequest) => call<T.Skill>('PUT', `/v1/skills/${encodeURIComponent(name)}`, body),
   setSkillEnabled: (name: string, enabled: boolean) =>
     call<T.Skill>('PATCH', `/v1/skills/${encodeURIComponent(name)}`, { enabled } satisfies T.UpdateSkillRequest),

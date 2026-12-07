@@ -691,7 +691,14 @@ func New(cfg Config) (*Server, error) {
 	s.homeHost.OnChange = s.homeHostChanged
 	s.events.observe = s.observeSessionStatus
 	s.chat = &chat.Manager{
-		Store:   store,
+		Store: store,
+		OrgSkills: func(a state.Agent) []string {
+			var names []string
+			for _, sk := range s.manager(nil).AgentOrgSkills(context.Background(), a) {
+				names = append(names, sk.Name)
+			}
+			return names
+		},
 		Launch:  s.launchChat,
 		Prepare: s.prepareChatModel,
 		Publish: func(ev api.ChatEvent) {
@@ -838,6 +845,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	}()
 	s.killReclaimWriters()
 	s.firstSweeps.Add(4)
+	// Before anything lists past agents or makes one.
+	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
@@ -1271,6 +1280,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/pulls/{number}/diff", s.pullFileDiff)
 	h("GET /v1/projects/{project}/pulls/image", s.pullRequestImage)
 	h("GET /v1/skills", s.listSkills)
+	h("GET /v1/org-skills", s.listOrgSkills)
 	h("POST /v1/skills/scan", s.scanSkills)
 	h("POST /v1/skills/import", s.importSkills)
 	h("GET /v1/skills/{name}", s.getSkill)
@@ -1325,6 +1335,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/archived-agents/{project}/{agent}", s.getArchived)
 	h("DELETE /v1/archived-agents/{project}/{agent}", s.deleteArchived)
 	h("POST /v1/archived-agents/{project}/{agent}/continue", s.continueArchived)
+	h("POST /v1/archived-agents/{project}/{agent}/restore", s.restoreArchived)
 	// Their files, read from their branch's commit (archivedfiles.go).
 	h("GET /v1/archived-agents/{project}/{agent}/files", s.archivedFiles)
 	h("GET /v1/archived-agents/{project}/{agent}/diff", s.archivedDiff)

@@ -530,6 +530,10 @@ pub struct Settings {
     pub idle_freeze_seconds: i64,
     #[serde(rename = "idleStopSeconds")]
     pub idle_stop_seconds: i64,
+    #[serde(rename = "autoCleanup")]
+    pub auto_cleanup: bool,
+    #[serde(rename = "autoCleanupIdleSeconds")]
+    pub auto_cleanup_idle_seconds: i64,
     #[serde(rename = "leadRecheck")]
     pub lead_recheck: bool,
     #[serde(rename = "leadRecheckMinutes")]
@@ -719,6 +723,13 @@ pub struct UpdateSettingsRequest {
     pub idle_freeze_seconds: Option<i64>,
     #[serde(rename = "idleStopSeconds", skip_serializing_if = "Option::is_none")]
     pub idle_stop_seconds: Option<i64>,
+    #[serde(rename = "autoCleanup", skip_serializing_if = "Option::is_none")]
+    pub auto_cleanup: Option<bool>,
+    #[serde(
+        rename = "autoCleanupIdleSeconds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_cleanup_idle_seconds: Option<i64>,
     #[serde(rename = "leadRecheck", skip_serializing_if = "Option::is_none")]
     pub lead_recheck: Option<bool>,
     #[serde(rename = "leadRecheckMinutes", skip_serializing_if = "Option::is_none")]
@@ -3271,6 +3282,23 @@ pub struct ImportSkillsRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct OrgSkill {
+    pub name: String,
+    pub description: String,
+    #[serde(deserialize_with = "nullable")]
+    pub accounts: Vec<String>,
+    #[serde(rename = "userInvocable")]
+    pub user_invocable: bool,
+    #[serde(rename = "fileCount")]
+    pub file_count: i64,
+    pub size: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserCookies {
     pub imported: bool,
     #[serde(deserialize_with = "nullable")]
@@ -5770,6 +5798,8 @@ pub struct ChatItem {
     pub woken: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub hidden: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub lifecycle: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]

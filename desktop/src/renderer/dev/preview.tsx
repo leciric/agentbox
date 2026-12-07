@@ -51,6 +51,8 @@
 //                           to run something on the user's computer
 //   ?chat=lead              the project's chat, with the credential requests
 //                           its agents are waiting on at its end
+//   ?orgskills=1            Settings → Skills with the Claude organization's
+//                           skills of the "work" account (orgSkillsFixture)
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
 //                           or Lima to install first, or the experimental vz
 //                           driver's VM, made and not finished (no Lima needed)
@@ -494,6 +496,7 @@ const topbar = params.get('topbar');
 const pulls = params.get('pulls') === '1' || params.get('pulls') === 'limited';
 const home = params.get('home') === '1';
 const review = params.get('review'); // "Ready to review" (dev/review.tsx)
+const fileview = params.get('fileview'); // 'image' | 'large': the Files panel's viewer on a picture
 const concept = params.get('concept'); // a mock concept (dev/concepts)
 const notify = params.get('notify'); // 'media' | 'viewer' | 'toast' | null
 const media = params.get('media'); // 'all' every project's Media, 'agent' agent-99's Media tab
@@ -1745,6 +1748,27 @@ function GitHubPreview() {
   );
 }
 
+// orgSkillsFixture is what ?orgskills=1 has the Claude organization of the
+// "work" account provision (GET /v1/org-skills).
+function orgSkillsFixture(): T.OrgSkill[] {
+  const at = new Date(Date.now() - 3 * 86400_000).toISOString();
+  const skill = (name: string, description: string, body: string, userInvocable = true): T.OrgSkill => ({
+    name,
+    description,
+    accounts: ['work'],
+    userInvocable,
+    fileCount: 2,
+    size: 2400 + body.length,
+    updatedAt: at,
+    content: `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`,
+  });
+  return [
+    skill('brand-voice', 'Write in the company’s voice: product names, tone and the words we never use. Use for any customer-facing text.', '# Brand voice\n\nCheck every sentence against `glossary.md` before you hand text back.'),
+    skill('incident-report', 'Turn an incident’s timeline into the post-mortem template the on-call team files in Confluence.', '# Incident report\n\n1. Collect the timeline.\n2. Fill in `template.md`.'),
+    skill('security-checklist', 'The organization’s security review checklist, for any change touching auth, secrets or user data.', '# Security checklist\n\nGo through each item in order.', false),
+  ];
+}
+
 // settingsBridge answers what Settings polls and the dev bridge would answer
 // with a bare {}: the phone's LAN status, off and unpaired, and the lists of
 // skills, connectors and memories, empty.
@@ -1826,6 +1850,7 @@ function settingsBridge(): void {
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
   const share = params.get('share') === 'many' || params.get('share') === 'none' ? shareFixture(inner, queryClient, params.get('share') === 'none') : null;
   bridge.request = async (method, path, body) => {
+    if (method === 'GET' && /^\/v1\/org-skills(\?|$)/.test(path)) return answer(params.get('orgskills') ? orgSkillsFixture() : []);
     const shared = share && (await share(method, path, body));
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
@@ -2022,6 +2047,22 @@ if (phoneMode === 'frame') {
       <TooltipProvider delayDuration={250}>
         <App />
         {params.has('click') && <ClickOnLoad selectors={params.getAll('click')} />}
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+} else if (fileview) {
+  const { FileViewer } = await import('../components/files/FileViewer');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><defs><linearGradient id="g"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/><circle cx="600" cy="400" r="260" fill="#fff" fill-opacity=".35"/></svg>`;
+  api.readFile = async (_ref, path) =>
+    fileview === 'large'
+      ? { path, size: 24 << 20, image: 'image/png', tooLarge: true }
+      : { path, size: svg.length, image: 'image/svg+xml', data: btoa(svg) };
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider delayDuration={250}>
+        <div style={{ width: 420, height: 560, margin: 16, border: '1px solid var(--border)' }}>
+          <FileViewer chatRef={`${PROJECT}/agent-12`} root="/work" path="docs/hero.svg" nonce={0} onClose={() => {}} onReveal={() => {}} />
+        </div>
       </TooltipProvider>
     </QueryClientProvider>,
   );

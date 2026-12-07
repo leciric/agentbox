@@ -555,6 +555,7 @@ func TestEveryRouteIsClassifiedForPeers(t *testing.T) {
 	globals := map[string]string{
 		"GET /v1/projects": "projects", "GET /v1/agents": "agents", "GET /v1/events": "events", "GET /v1/version": "version",
 		"PUT /v1/here": "here", "DELETE /v1/here/{client}": "here",
+		"POST /v1/paired-leads/ack": "paired-leads", "PUT /v1/paired-leads/projects": "paired-leads",
 	}
 	for _, pattern := range patterns {
 		method, path, ok := strings.Cut(pattern, " ")

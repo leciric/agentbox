@@ -6,6 +6,8 @@
 import { FolderTree, Images, Monitor, SquareTerminal, type LucideIcon } from 'lucide-react';
 import type * as T from '../../../shared/api';
 import { useT, type MessageKey } from '../../lib/i18n';
+import { panelNav, useHiddenNav } from '../../lib/hiddenNav';
+import { HideNavMenu } from '../HideNavMenu';
 import { chatPanel, fitsBeside, hasView, openPanelOn, panelTarget, machineBarViews, usePanel, viewOf, type PanelView } from '../../lib/rightPanel';
 import { cn } from '../../lib/utils';
 import { deskLine, DesktopPeek, DeskGlyph, useDesk, useDeskUp } from './DesktopPeek';
@@ -19,6 +21,7 @@ export function AgentMachineBar({ agent }: { agent: T.Agent }) {
   const desk = useDesk(agent);
   const up = useDeskUp(agent);
   const state = usePanel();
+  const hidden = useHiddenNav();
   const panel = chatPanel(state, agent.ref);
   const whose = { kind: 'agent', agent } as const;
   // Evidence, once there's something in it (lib/agentTabs.ts); the panel's + opens it before.
@@ -39,11 +42,11 @@ export function AgentMachineBar({ agent }: { agent: T.Agent }) {
         <span className="truncate pl-5 text-caption text-subtle">{t(deskLine(desk, up))}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1">
-        {machineBarViews.filter((v) => v !== 'evidence' || evidence || last === v).map((v) => {
+        {machineBarViews.filter((v) => (v !== 'evidence' || evidence || last === v) && (v === last || !hidden.includes(panelNav(v)))).map((v) => {
           const Icon = icon[v]!;
           return (
+            <HideNavMenu key={v} id={panelNav(v)}>
             <button
-              key={v}
               type="button"
               disabled={!hasView(whose, v)}
               onClick={() => openPanelOn(agent.ref, v, agent.ref)}
@@ -53,6 +56,7 @@ export function AgentMachineBar({ agent }: { agent: T.Agent }) {
               <Icon className="size-3.5" />
               <span className="hidden xl:inline">{t(label[v]!)}</span>
             </button>
+            </HideNavMenu>
           );
         })}
       </span>

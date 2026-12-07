@@ -8,7 +8,7 @@
 // under the player; TimelineWide fills the review, the steps as a strip of
 // cards under a large player.
 import { useQuery } from '@tanstack/react-query';
-import { FileCode, FileText, FlaskConical, GitPullRequest, ListTodo, MessageSquare, MonitorPlay, Pause, Play, Search, SquareTerminal, type LucideIcon } from 'lucide-react';
+import { ArchiveRestore, FileCode, FileText, FlaskConical, GitPullRequest, ListTodo, MessageSquare, MonitorPlay, Pause, Play, Search, SquareTerminal, type LucideIcon } from 'lucide-react';
 import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
@@ -44,6 +44,7 @@ export const kindIcon: Record<StepKind, LucideIcon> = {
   desktop: MonitorPlay,
   page: FileText,
   pr: GitPullRequest,
+  lifecycle: ArchiveRestore,
 };
 
 // One hue per kind of step, the same on the track, the list and the reel.
@@ -57,6 +58,7 @@ export const kindTone: Record<StepKind, string> = {
   desktop: 'bg-amber-400',
   page: 'bg-pink-400',
   pr: 'bg-brand-400',
+  lifecycle: 'bg-orange-400',
 };
 export const kindText: Record<StepKind, string> = {
   task: 'text-secondary',
@@ -68,6 +70,7 @@ export const kindText: Record<StepKind, string> = {
   desktop: 'text-amber-400',
   page: 'text-pink-400',
   pr: 'text-brand-400',
+  lifecycle: 'text-orange-400',
 };
 
 // useStepTitle says what a step did: the agent's or the user's own words
@@ -95,6 +98,8 @@ export function useStepTitle() {
           return s.title || t('timeline.title.page');
         case 'pr':
           return t('timeline.title.pr');
+        case 'lifecycle':
+          return s.status === 'restored' ? t('timeline.title.restored') : t('timeline.title.removed');
         default:
           return s.title || t('timeline.title.run');
       }

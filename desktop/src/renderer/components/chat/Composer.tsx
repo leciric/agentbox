@@ -3,6 +3,7 @@ import { noteTyping } from '../../lib/here';
 import {
   ArrowUp,
   Brain,
+  Building2,
   Check,
   ChevronDown,
   CircleAlert,
@@ -38,7 +39,7 @@ import type * as T from '../../../shared/api';
 import { ChatAsideAway, ChatOptionPlan } from '../../../shared/api';
 import { api, isHomeChat, isProjectChat, sessionOfRef } from '../../lib/api';
 import { chooseSession, topicFrom } from '../../lib/sessions';
-import { composerSkills, searchSkills, skillMentionAt } from '../../lib/skills';
+import { composerSkills, searchSkills, skillMentionAt, withOrgSkills, type ComposerSkill } from '../../lib/skills';
 import { SkillTile } from '../SkillsPanel';
 import { contextBadge, contextHint, currentPlan, forgetThread, formatTokens, isMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
 import { choiceName, currentFirst, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../../lib/modelChoices';
@@ -47,7 +48,7 @@ import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type M
 import { onComposerFocus, requestSessionFocus, takeComposerFocus } from '../../lib/newTask';
 import { composeEvent, draftAttachmentsLoaded, getDraft, getDraftAttachments, setDraft, setDraftAttachments } from '../../lib/drafts';
 import { formatTime, t as translate, useLanguage, useT } from '../../lib/i18n';
-import { useDictation } from '../../lib/useDictation';
+import { PhoneMode, useDictation } from '../../lib/useDictation';
 import { accountTools, roomiest } from '../../lib/leadRunner';
 import { useNow } from '../../lib/useNow';
 import { useReviewCardShown } from '../v2/ReviewV2';
@@ -415,7 +416,19 @@ export function Composer({
   // turns it into what the chat's AI tool runs (internal/chat/skills.go).
   const home = isHomeChat(agent.ref);
   const skillsQuery = useQuery({ queryKey: ['skills', home ? '' : agent.project], queryFn: () => api.skills(home ? undefined : agent.project), staleTime: 15_000 });
-  const skills = useMemo(() => composerSkills(skillsQuery.data, !home), [skillsQuery.data, home]);
+  // And, for Claude Code, its Claude organization's (Settings → Skills lists
+  // them too), which the daemon installs beside them.
+  const orgQuery = useQuery({
+    queryKey: ['orgSkills', 'account', agent.claudeAccount],
+    queryFn: () => api.orgSkills({ account: agent.claudeAccount }),
+    enabled: agent.ai === 'claude',
+    staleTime: 60_000,
+    retry: false,
+  });
+  const skills = useMemo(
+    () => withOrgSkills(composerSkills(skillsQuery.data, !home), agent.ai === 'claude' ? orgQuery.data : undefined),
+    [skillsQuery.data, home, orgQuery.data, agent.ai],
+  );
 
   // Typing "/" lists the chat's skills, then the tool's commands. Claude
   // Code lists skills among its commands too: those show once, as skills.
@@ -492,7 +505,7 @@ export function Composer({
     setText(item.kind === 'skill' ? `$${item.skill.name} ` : `/${item.command.name} `);
     area.current?.focus();
   };
-  const pickSkill = (skill: T.Skill) => {
+  const pickSkill = (skill: ComposerSkill) => {
     if (!dollar) return;
     const insert = `$${skill.name} `;
     pendingCursor.current = dollar.start + insert.length;
@@ -1312,6 +1325,10 @@ function SetupChip({
   pick: (option: T.ChatOption) => (value: string) => void;
 }) {
   const t = useT();
+  // On a phone the tools and accounts are the menu's first rows rather than a
+  // submenu: a submenu opens beside the menu, and at a phone's width that is
+  // off the screen's edge.
+  const phone = use(PhoneMode);
   const tool = runner?.tool ?? agent.ai;
   const toolName = aiLabel(tool);
   const current = model?.choices.find((c) => c.value === model.value);
@@ -1357,8 +1374,13 @@ function SetupChip({
           {chip}
         </button>
       </MenuTrigger>
-      <MenuContent align="start" side="top" className="w-64">
-        {runner && (
+      <MenuContent align="start" side="top" className={phone ? 'max-h-[75dvh] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto' : 'w-64'}>
+        {runner && phone && (
+          <div data-chat-setup-sub="tool">
+            <RunnerItems runner={runner} />
+          </div>
+        )}
+        {runner && !phone && (
           <MenuSub icon={toolIcon(tool)} label={t('chat.setup.tool')} value={runner.account ? `${toolName} · ${runner.account}` : toolName} className="max-h-[28rem] w-80 overflow-y-auto" data-chat-setup-sub="tool">
             <RunnerItems runner={runner} />
           </MenuSub>
@@ -1629,11 +1651,11 @@ function ContextMeter({ session }: { session?: T.ChatSession }) {
   );
 }
 
-type SlashItem = { kind: 'skill'; skill: T.Skill } | { kind: 'command'; command: T.ChatCommand };
+type SlashItem = { kind: 'skill'; skill: ComposerSkill } | { kind: 'command'; command: T.ChatCommand };
 
 // SkillOption is one skill in the composer's menus: its tile, $name and what
 // it's for.
-function SkillOption({ skill, active, onPick, onHover }: { skill: T.Skill; active: boolean; onPick: () => void; onHover: () => void }) {
+function SkillOption({ skill, active, onPick, onHover }: { skill: ComposerSkill; active: boolean; onPick: () => void; onHover: () => void }) {
   return (
     <button
       role="option"
@@ -1649,6 +1671,17 @@ function SkillOption({ skill, active, onPick, onHover }: { skill: T.Skill; activ
       <SkillTile name={skill.name} size="sm" />
       <span className="shrink-0 font-mono text-ui text-primary">${skill.name}</span>
       <span className="min-w-0 truncate text-caption text-subtle">{skill.description}</span>
+      {skill.org && <OrgMark />}
     </button>
+  );
+}
+
+// OrgMark says a skill in the menu is the Claude organization's.
+function OrgMark() {
+  const t = useT();
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-[11px] text-faint" title={t('skills.org.readOnly')}>
+      <Building2 className="size-3.5" /> {t('skills.org.badge')}
+    </span>
   );
 }
