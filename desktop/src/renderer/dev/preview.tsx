@@ -828,6 +828,12 @@ if (!pool) {
 }
 if (pool) {
   queryClient.setQueryData(['pools'], poolFixtures);
+  // The project on GitHub, as a pool needs, in whichever project list the
+  // scenario seeded last.
+  const onGitHub = () =>
+    queryClient.setQueryData<T.Project[]>(['projects'], (ps) => ps?.map((p) => (p.name === PROJECT ? { ...p, placement: 'pool:team', githubRepo: p.githubRepo || 'acme/agentbox' } : p)));
+  onGitHub();
+  setTimeout(onGitHub, 1_500);
   // Signed in to the pool's hub, which serves the pool alone: the environment
   // switcher lists it as the pool's hub, not as an AgentBox to manage.
   queryClient.setQueryData(['hubs'], [{ url: 'https://hub.acme.dev', email: 'ada@acme.dev' }]);

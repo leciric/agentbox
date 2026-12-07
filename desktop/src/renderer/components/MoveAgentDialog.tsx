@@ -25,12 +25,15 @@ export function MoveAgentDialog({ agent, open, onOpenChange }: { agent: T.Agent;
   const here = placementValue(agent.placement);
   // Between this machine and a pool: an agent on a pool can only come back here.
   const options = places(project, pools.data ?? []).filter((o) => o.value !== here && (here === 'local' || o.kind === 'local'));
-  const [to, setTo] = useState('');
+  // The place picked, else the first one it can go to: what loads after the
+  // dialog opens (the pools, the project) changes what is offered.
+  const [picked, setPicked] = useState('');
   useEffect(() => {
-    if (open) setTo(options.find((o) => !o.unavailable)?.value ?? '');
-  }, [open, options.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (open) setPicked('');
+  }, [open]);
+  const target = options.find((o) => o.value === picked) ?? options.find((o) => !o.unavailable) ?? options[0];
+  const to = target?.value ?? '';
   const name = agent.title || agent.name;
-  const target = options.find((o) => o.value === to);
 
   return (
     <ConfirmDialog
@@ -61,7 +64,7 @@ export function MoveAgentDialog({ agent, open, onOpenChange }: { agent: T.Agent;
             {t('agent.move.nowhere')}
           </p>
         ) : (
-          <PlacementPicker label={t('agent.move.to')} value={to || options[0].value} options={options} onChange={setTo} />
+          <PlacementPicker label={t('agent.move.to')} value={to} options={options} onChange={setPicked} />
         )}
         <div className="grid gap-2 rounded-xl border border-line bg-surface-faint p-3.5 text-sm" data-move-travels>
           <p className="flex items-start gap-2 text-secondary">
