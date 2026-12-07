@@ -30,10 +30,10 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
     slots: 4,
     ready: true,
     peers: [
-      { id: 'peer_ana', name: 'Ana’s MacBook', paired: ago(60 * 24 * 21), lastSeen: ago(1), online: true, lastAddr: '192.168.1.34', allProjects: false, projects: ['agentbox', 'pawly', 'design-system'], slots: -1, running: 2, access: 'full', ownMachine: true, machine: true, sync: false, usage: usage(4_820_000, 312) },
-      { id: 'peer_bob', name: 'Bob (build box)', paired: ago(60 * 24 * 9), lastSeen: ago(60 * 26), online: false, lastAddr: '10.0.0.12', allProjects: true, projects: [], slots: 8, running: 0, access: 'chat', ownMachine: false, machine: false, sync: true, usage: usage(1_200_000, 41) },
-      { id: 'peer_carol', name: 'Carol’s ThinkPad', paired: ago(60 * 24 * 2), lastSeen: ago(60 * 3), online: false, allProjects: false, projects: NAMES.filter((_, i) => i % 3 === 0), slots: 2, running: 1, access: 'full', ownMachine: false, machine: false, sync: false, usage: usage(310_000, 18) },
-      { id: 'peer_dev', name: 'CI runner', paired: ago(30), lastSeen: '', online: false, allProjects: false, projects: [], slots: 0, running: 0, access: 'view', ownMachine: false, machine: false, sync: false, usage: usage(0, 0) },
+      { id: 'peer_ana', name: 'Ana’s MacBook', paired: ago(60 * 24 * 21), lastSeen: ago(1), online: true, lastAddr: '192.168.1.34', allProjects: false, projects: ['agentbox', 'pawly', 'design-system'], slots: -1, running: 2, access: 'full', ownMachine: true, machine: true, sync: false, agents: false, usage: usage(4_820_000, 312) },
+      { id: 'peer_bob', name: 'Bob (build box)', paired: ago(60 * 24 * 9), lastSeen: ago(60 * 26), online: false, lastAddr: '10.0.0.12', allProjects: true, projects: [], slots: 8, running: 0, access: 'chat', ownMachine: false, machine: false, sync: true, agents: true, usage: usage(1_200_000, 41) },
+      { id: 'peer_carol', name: 'Carol’s ThinkPad', paired: ago(60 * 24 * 2), lastSeen: ago(60 * 3), online: false, allProjects: false, projects: NAMES.filter((_, i) => i % 3 === 0), slots: 2, running: 1, access: 'full', ownMachine: false, machine: false, sync: false, agents: false, usage: usage(310_000, 18) },
+      { id: 'peer_dev', name: 'CI runner', paired: ago(30), lastSeen: '', online: false, allProjects: false, projects: [], slots: 0, running: 0, access: 'view', ownMachine: false, machine: false, sync: false, agents: false, usage: usage(0, 0) },
     ],
     remotes: [
       { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: ago(60 * 24 * 20), projects: 3, leadProjects: [], machine: true },
@@ -79,7 +79,7 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
     if (method === 'POST' && path === '/v1/share/pairings') {
       // The daemon's share event, when the other AgentBox takes it.
       setTimeout(() => {
-        st = { ...st, peers: [{ id: 'peer_dana', name: 'Dana’s laptop', paired: new Date().toISOString(), lastSeen: new Date().toISOString(), online: true, allProjects: false, projects: [], slots: -1, running: 0, access: 'full', ownMachine: false, machine: false, sync: false, usage: usage(0, 0) }, ...st.peers] };
+        st = { ...st, peers: [{ id: 'peer_dana', name: 'Dana’s laptop', paired: new Date().toISOString(), lastSeen: new Date().toISOString(), online: true, allProjects: false, projects: [], slots: -1, running: 0, access: 'full', ownMachine: false, machine: false, sync: false, agents: false, usage: usage(0, 0) }, ...st.peers] };
         void queryClient.invalidateQueries({ queryKey: ['share'] });
       }, 8_000);
       const link = 'https://3fa9c0e1d2b4a5968778695a.agentbox.dev/#share=k7Q2mXp9Lr4vT8wZ';

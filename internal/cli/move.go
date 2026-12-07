@@ -19,18 +19,28 @@ its desktop don't.`
 func newMoveCmd(a *app) *cobra.Command {
 	var to string
 	cmd := &cobra.Command{
-		Use:   "move <project/agent> --to <local|pool:NAME>",
+		Use:   "move <project/agent> --to <local|pool:NAME|AGENTBOX>",
 		Short: "Move an agent to another machine, where it carries on from where it was",
-		Long: `Move an agent between this machine and a pool, where it carries on from where
-it was: a turn the move cuts short continues there.
+		Long: `Move an agent between this machine and a pool, or to another AgentBox paired
+with this one, where it carries on from where it was: a turn the move cuts
+short continues there.
 
-` + movedTravels,
+` + movedTravels + `
+
+To a paired AgentBox (one whose link this AgentBox pasted, in Settings → Share),
+name it as Settings → Share does, or by its ID. It must have turned on "May send
+agents here" for this AgentBox, and share the agent's project (the same GitHub
+repository) with it. The agent goes with its chat, timeline, checkpoints, pull
+request watch and review, runs there on that AgentBox's AI accounts and GitHub
+login, and is a past agent here. Only an agent on this machine goes; one on a
+pool moves here first.`,
 		Example: `  agentbox move pawly/agent-01 --to pool:aks
-  agentbox move pawly/agent-01 --to local`,
+  agentbox move pawly/agent-01 --to local
+  agentbox move pawly/agent-01 --to "Ana's laptop"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(to) == "" {
-				return fmt.Errorf("--to is required: local, or pool:<name>")
+				return fmt.Errorf("--to is required: local, pool:<name>, or a paired AgentBox")
 			}
 			c, err := a.client(cmd)
 			if err != nil {
@@ -52,14 +62,18 @@ it was: a turn the move cuts short continues there.
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&to, "to", "", `where: "local" for this machine, or "pool:<name>"`)
+	cmd.Flags().StringVar(&to, "to", "", `where: "local" for this machine, "pool:<name>", or a paired AgentBox by name or ID`)
 	return cmd
 }
 
 // describeMove says in a line or two how a move went.
 func describeMove(agent string, res api.MoveResult) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s moved from %s to %s, on %s with its work in progress.", agent, res.From, res.To, short(res.Head))
+	if res.AgentBox != "" {
+		fmt.Fprintf(&b, "%s moved to %s, where it is %s, on %s with its work in progress. It is a past agent here.", agent, res.AgentBox, res.Ref, short(res.Head))
+	} else {
+		fmt.Fprintf(&b, "%s moved from %s to %s, on %s with its work in progress.", agent, res.From, res.To, short(res.Head))
+	}
 	if res.SessionCarried {
 		b.WriteString(" Its session came along.")
 	} else {

@@ -36,6 +36,18 @@ func (r Repo) RemoteURL(remote string) string {
 	return out
 }
 
+// AddWorktreeOn creates a worktree at path on branch, which exists already,
+// locked with reason (see AddWorktree): the branch is checked out as it is,
+// not made again.
+func (r Repo) AddWorktreeOn(path, branch, reason string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	defer r.lockWorktrees()()
+	_, err := run(r.Root, "worktree", "add", "--quiet", "--lock", "--reason", reason, path, branch)
+	return err
+}
+
 // MoveBranch points branch at commit, only if it is still at from: a
 // fast-forward the caller has checked, which a branch moved meanwhile refuses.
 func (r Repo) MoveBranch(branch, commit, from string) error {

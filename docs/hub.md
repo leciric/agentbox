@@ -182,6 +182,28 @@ stopped, with its work there. Moving to a pool needs the agent's branch on GitHu
 worktree lacks; pull or push first if it has. An agent moves from one pool to another by way of your
 machine.
 
+#### To a paired AgentBox
+
+An agent on your machine can also move to another AgentBox paired with this one (Settings → Share),
+one whose link this AgentBox pasted: pick it in the same dialog, run
+`agentbox move <project/agent> --to "Ana's MacBook"` (its name or ID), or ask the project's chat. It
+becomes that AgentBox's agent, runs on its machine with its AI accounts and GitHub login, and is a
+past agent here, whose chat says where it went.
+
+The other AgentBox has to allow it first: there, in Settings → Share, turn on **May send agents
+here** for this one. It takes the agent only into a project it shares with this AgentBox whose GitHub
+repository is the agent's project's, and keeps the agent's name when it is free there (else it gets
+the next `agent-NN`).
+
+What comes along is what a move to a pool carries, and also its timeline, memory events, checkpoints,
+the pull request it watches and whether it merges when green, its review and review notes, and its
+reports, goal and task. Its git state goes in the move itself, not through GitHub, so the other
+AgentBox needs no access to this one's. Its secrets, its own connectors and its media stay here.
+
+Nothing here goes until the other AgentBox says it has the agent: if the move fails there, the agent
+stays here, stopped, with its work in its worktree. An agent on a pool moves to your machine first.
+Messages sent to it while it moves stay in its chat here.
+
 ## Tailscale instead of Cloudflare
 
 ```bash

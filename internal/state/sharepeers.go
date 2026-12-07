@@ -69,6 +69,10 @@ type SharePeer struct {
 	// the data of the projects it reaches, merge its own into them, and add
 	// its own projects here.
 	Sync bool
+	// Agents lets it send this machine its agents (internal/daemon/
+	// movepeer.go): an agent moves here, with its work and conversation, into
+	// a project this machine shares with it, and runs here from then on.
+	Agents bool
 }
 
 // What a peer may do in the projects it reaches, each level all the one
@@ -113,14 +117,14 @@ func (p SharePeer) Shares(slug string) bool {
 	return p.AllProjects || slices.Contains(p.Projects, slug)
 }
 
-const sharePeerSelect = `SELECT id, name, created_at, last_seen_at, last_addr, all_projects, projects, slots, own_machine, access, urls, sync FROM share_peers`
+const sharePeerSelect = `SELECT id, name, created_at, last_seen_at, last_addr, all_projects, projects, slots, own_machine, access, urls, sync, agents FROM share_peers`
 
 func scanSharePeer(row interface{ Scan(...any) error }) (SharePeer, error) {
 	var p SharePeer
 	var created, seen int64
-	var all, own, sync int
+	var all, own, sync, agents int
 	var projects, urls string
-	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &all, &projects, &p.Slots, &own, &p.Access, &urls, &sync); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &all, &projects, &p.Slots, &own, &p.Access, &urls, &sync, &agents); err != nil {
 		return SharePeer{}, err
 	}
 	p.Created = time.Unix(created, 0)
@@ -130,6 +134,7 @@ func scanSharePeer(row interface{ Scan(...any) error }) (SharePeer, error) {
 	p.AllProjects = all != 0
 	p.OwnMachine = own != 0
 	p.Sync = sync != 0
+	p.Agents = agents != 0
 	p.Projects = []string{}
 	for _, s := range strings.Split(projects, ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -256,6 +261,46 @@ func (s *Store) SetSharePeerSync(ctx context.Context, id string, on bool) (Share
 		return SharePeer{}, ErrNotFound
 	}
 	return s.SharePeer(ctx, id)
+}
+
+// SetSharePeerAgents says whether a peer may send this machine its agents,
+// and returns it as it now is.
+func (s *Store) SetSharePeerAgents(ctx context.Context, id string, on bool) (SharePeer, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE share_peers SET agents = ? WHERE id = ?`, boolInt(on), id)
+	if err != nil {
+		return SharePeer{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return SharePeer{}, ErrNotFound
+	}
+	return s.SharePeer(ctx, id)
+}
+
+// AgentArrival is an agent a paired AgentBox moved here.
+type AgentArrival struct {
+	ID, Peer, Project, Agent string
+	At                       time.Time
+}
+
+// AddAgentArrival records that the move id brought project/agent here from
+// the peer.
+func (s *Store) AddAgentArrival(ctx context.Context, a AgentArrival) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_arrivals (id, peer_id, project, agent, at) VALUES (?, ?, ?, ?, ?)`,
+		a.ID, a.Peer, a.Project, a.Agent, a.At.Unix())
+	return err
+}
+
+// AgentArrivalOf is the agent the peer's move id brought here; ErrNotFound
+// when it brought none.
+func (s *Store) AgentArrivalOf(ctx context.Context, peer, id string) (AgentArrival, error) {
+	a := AgentArrival{ID: id, Peer: peer}
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT project, agent, at FROM agent_arrivals WHERE id = ? AND peer_id = ?`, id, peer).Scan(&a.Project, &a.Agent, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	a.At = time.Unix(at, 0)
+	return a, err
 }
 
 // SetSharePeerOwnMachine says whether a peer may run agents on its own

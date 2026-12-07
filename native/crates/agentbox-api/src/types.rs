@@ -1099,6 +1099,10 @@ pub struct MoveResult {
     #[serde(rename = "sessionCarried")]
     pub session_carried: bool,
     pub resumed: bool,
+    #[serde(rename = "agentBox", skip_serializing_if = "is_empty")]
+    pub agent_box: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#ref: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5465,6 +5469,7 @@ pub struct SharePeer {
     pub own_machine: bool,
     pub machine: bool,
     pub sync: bool,
+    pub agents: bool,
     pub usage: SharePeerUsage,
 }
 
@@ -5492,6 +5497,8 @@ pub struct UpdateSharePeerRequest {
     pub own_machine: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

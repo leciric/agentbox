@@ -288,18 +288,6 @@ func (r Repo) AddWorktree(path, branch, commit, reason string) error {
 	return err
 }
 
-// AddWorktreeOn creates a worktree at path on branch, which exists already,
-// locked with reason (see AddWorktree): an agent's own branch given a
-// worktree again, as when it moves back to this machine.
-func (r Repo) AddWorktreeOn(path, branch, reason string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	defer r.lockWorktrees()()
-	_, err := run(r.Root, "worktree", "add", "--quiet", "--lock", "--reason", reason, path, branch)
-	return err
-}
-
 // AddWorktreeDetached creates a worktree at path with a detached HEAD at
 // commit, locked with reason (see AddWorktree). Nothing is committed there
 // and no branch is created, so several worktrees can stand on the same
