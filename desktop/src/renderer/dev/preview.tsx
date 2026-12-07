@@ -492,6 +492,7 @@ const topbar = params.get('topbar');
 const pulls = params.get('pulls') === '1' || params.get('pulls') === 'limited';
 const home = params.get('home') === '1';
 const review = params.get('review'); // "Ready to review" (dev/review.tsx)
+const fileview = params.get('fileview'); // 'image' | 'large': the Files panel's viewer on a picture
 const concept = params.get('concept'); // a mock concept (dev/concepts)
 const notify = params.get('notify'); // 'media' | 'viewer' | 'toast' | null
 const media = params.get('media'); // 'all' every project's Media, 'agent' agent-99's Media tab
@@ -2026,6 +2027,22 @@ if (phoneMode === 'frame') {
       <TooltipProvider delayDuration={250}>
         <App />
         {params.has('click') && <ClickOnLoad selectors={params.getAll('click')} />}
+      </TooltipProvider>
+    </QueryClientProvider>,
+  );
+} else if (fileview) {
+  const { FileViewer } = await import('../components/files/FileViewer');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800"><defs><linearGradient id="g"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect width="1200" height="800" fill="url(#g)"/><circle cx="600" cy="400" r="260" fill="#fff" fill-opacity=".35"/></svg>`;
+  api.readFile = async (_ref, path) =>
+    fileview === 'large'
+      ? { path, size: 24 << 20, image: 'image/png', tooLarge: true }
+      : { path, size: svg.length, image: 'image/svg+xml', data: btoa(svg) };
+  createRoot(document.getElementById('root')!).render(
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider delayDuration={250}>
+        <div style={{ width: 420, height: 560, margin: 16, border: '1px solid var(--border)' }}>
+          <FileViewer chatRef={`${PROJECT}/agent-12`} root="/work" path="docs/hero.svg" nonce={0} onClose={() => {}} onReveal={() => {}} />
+        </div>
       </TooltipProvider>
     </QueryClientProvider>,
   );

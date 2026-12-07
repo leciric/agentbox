@@ -13,6 +13,7 @@ import { cn, errorMessage } from '../../lib/utils';
 import { Markdown } from '../chat/Markdown';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../ui/menu';
 import { Tip } from '../ui/tooltip';
+import { ZoomableImage } from '../ZoomableImage';
 import { DataGrid, type GridCell } from './DataGrid';
 import { statusLetter, statusText } from './FileTree';
 import { PdfView } from './PdfView';
@@ -50,6 +51,7 @@ export function FileViewer({
 }) {
   const t = useT();
   const [full, setFull] = useState(false);
+  const [dims, setDims] = useState<{ path: string; w: number; h: number }>();
   useEffect(() => setFull(false), [path]);
   const file = useQuery({
     queryKey: ['file', chatRef, path, full],
@@ -112,7 +114,12 @@ export function FileViewer({
             </button>
           </MenuTrigger>
           <MenuContent align="end">
-            {data && <div className="px-2.5 pb-1 pt-1.5 text-caption tabular-nums text-faint">{formatSize(data.size)}</div>}
+            {data && (
+              <div className="px-2.5 pb-1 pt-1.5 text-caption tabular-nums text-faint">
+                {dims?.path === path && data.image ? `${dims.w} × ${dims.h} · ` : ''}
+                {formatSize(data.size)}
+              </div>
+            )}
             <MenuItem icon={Copy} onSelect={() => copy(line ? `${path}:${line}` : path)}>
               {t('files.viewer.copyRelative')}
             </MenuItem>
@@ -152,8 +159,12 @@ export function FileViewer({
         ) : data.binary && data.sqlite ? (
           <SqliteView chatRef={chatRef} path={path} fallback={(error) => <Note>{t('files.sqlite.unreadable', { error, size: formatSize(data.size) })}</Note>} />
         ) : data.image && data.data ? (
-          <div className="flex h-full items-center justify-center overflow-auto bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px] p-4">
-            <img src={`data:${data.image};base64,${data.data}`} alt={name} className="max-h-full max-w-full object-contain" data-file-image />
+          <div className="relative h-full bg-[repeating-conic-gradient(var(--ab-line-faint)_0_25%,transparent_0_50%)] bg-[length:16px_16px]" data-file-image>
+            <div className="pointer-events-none absolute left-3 top-3 z-10 rounded-md border border-line bg-surface/90 px-2 py-0.5 text-caption tabular-nums text-secondary shadow-sm backdrop-blur" data-file-image-info>
+              {dims?.path === path ? `${dims.w} × ${dims.h} · ` : ''}
+              {formatSize(data.size)}
+            </div>
+            <ZoomableImage key={path} src={`data:${data.image};base64,${data.data}`} alt={name} className="h-full" onSize={(w, h) => setDims({ path, w, h })} />
           </div>
         ) : data.binary ? (
           <Note>{t('files.viewer.binary', { size: formatSize(data.size) })}</Note>
