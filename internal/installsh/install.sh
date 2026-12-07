@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs AgentBox on Linux and on a Mac:
 #
-#   curl -fsSL https://downloads.useagentbox.dev/install.sh | sh
+#   curl -fsSL https://github.com/leciric/agentbox/releases/latest/download/install.sh | sh
 #
 # It checks this machine first and downloads nothing until every check
 # passes: 8 GB of memory and 30 GB free in your home folder; on Linux x86_64,
@@ -17,8 +17,9 @@
 #   sh install.sh --appimage   the AppImage, whatever the distribution
 #
 # AGENTBOX_CHANNEL=nightly installs the newest nightly instead of the newest
-# release, and DOWNLOADS_URL points it at another copy of the downloads.
-# (Windows: irm https://downloads.useagentbox.dev/install.ps1 | iex)
+# release. RELEASES_URL points it at another list of releases, and
+# DOWNLOADS_URL at another copy of their files (<url>/<tag>/<file>).
+# (Windows: irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1 | iex)
 #
 # All of it is one function, called on the last line: piped into sh, a
 # download cut off half-way runs nothing.
@@ -26,7 +27,10 @@ set -eu
 
 main() {
 
-downloads=${DOWNLOADS_URL:-https://downloads.useagentbox.dev}
+# The list of releases is on our own site (internal/update's
+# DefaultReleasesURL); their files are on GitHub.
+releases=${RELEASES_URL:-https://downloads.useagentbox.dev/releases.json}
+downloads=${DOWNLOADS_URL:-https://github.com/leciric/agentbox/releases/download}
 downloads=${downloads%/}
 channel=${AGENTBOX_CHANNEL:-stable}
 # Where /proc, /dev and /etc are: only the tests change it.
@@ -39,7 +43,7 @@ for arg in "$@"; do
     --check) check_only=yes ;;
     --appimage) force_appimage=yes ;;
     -h | --help)
-      sed -n '2,21p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'
+      sed -n '2,22p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -62,8 +66,8 @@ note() { notes="$notes
 os=$(uname -s)
 if [ "$os" != Linux ] && [ "$os" != Darwin ]; then
   say "This script installs AgentBox on Linux and on a Mac, and this is $os. Downloads for every system:"
-  say "  $downloads/index.html"
-  say "On Windows, in PowerShell: irm $downloads/install.ps1 | iex"
+  say "  https://github.com/leciric/agentbox/releases/latest"
+  say "On Windows, in PowerShell: irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1 | iex"
   exit 1
 fi
 
@@ -207,7 +211,7 @@ tmp=$(mktemp -d)
 chmod 755 "$tmp"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
-fetch "$downloads/releases.json" "$tmp/releases.json"
+fetch "$releases" "$tmp/releases.json"
 # releases.json is newest first, in GitHub's shape, one field a line. A
 # nightly is a prerelease whose tag says nightly.
 tag=$(awk -v want="$channel" '
@@ -219,7 +223,7 @@ tag=$(awk -v want="$channel" '
     t = ""
   }' "$tmp/releases.json")
 if [ -z "$tag" ]; then
-  say "Couldn't find a $channel release in $downloads/releases.json." >&2
+  say "Couldn't find a $channel release in $releases." >&2
   exit 1
 fi
 version=${tag#v}
@@ -231,13 +235,13 @@ case $kind in
 esac
 
 say "==> Downloading AgentBox $version ($asset)"
-fetch "$downloads/releases/$tag/SHA256SUMS" "$tmp/SHA256SUMS"
+fetch "$downloads/$tag/SHA256SUMS" "$tmp/SHA256SUMS"
 # A release's Mac files are summed apart, by the Mac that built them
 # (SHA256SUMS-mac); a nightly's are in SHA256SUMS with the rest.
 if [ "$kind" = mac ] && ! grep -q "$asset" "$tmp/SHA256SUMS"; then
-  fetch "$downloads/releases/$tag/SHA256SUMS-mac" "$tmp/SHA256SUMS"
+  fetch "$downloads/$tag/SHA256SUMS-mac" "$tmp/SHA256SUMS"
 fi
-fetch "$downloads/releases/$tag/$asset" "$tmp/$asset"
+fetch "$downloads/$tag/$asset" "$tmp/$asset"
 want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
 if command -v sha256sum >/dev/null 2>&1; then
   got=$(sha256sum "$tmp/$asset" | awk '{ print $1 }')

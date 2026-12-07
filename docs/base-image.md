@@ -13,8 +13,8 @@ Every agent's container starts life as a clone of a shared Incus snapshot, `agen
 `agentbox-base/ready`:
 
 - **With no optional component**, it downloads the image AgentBox publishes for that version from
-  `https://downloads.useagentbox.dev/images/`, or from the `image-<version>` release at
-  `https://github.com/leciric/agentbox/releases` when that fails, a few parts at a time, checks them
+  the `image-<version>` release at `https://github.com/leciric/agentbox/releases`, a few parts
+  at a time, checks them
   against the release's `SHA256SUMS`, joins them and imports the image into Incus. It is compressed
   with zstd, which Incus unpacks several times faster than gzip. A download that is interrupted
   (the connection drops, AgentBox restarts or the build is cancelled) carries on from where it got to

@@ -11,7 +11,8 @@ release is out. When one is, the app shows **Update available** in its sidebar a
 as the list of releases has it at that moment (the daemon reads it,
 `GET https://downloads.useagentbox.dev/releases.json`, with nothing added to it), so a
 release made since the last check isn't missed. Nothing is downloaded or installed until you
-click it. Clicking it downloads that release's build for your machine from `downloads.useagentbox.dev`, checks it,
+click it. Clicking it downloads that release's build for your machine from the release on GitHub
+(`github.com/leciric/agentbox/releases`, which sees the request as any download), checks it,
 puts it in place of the one you're running and restarts into it; the command-line tool and the
 daemon move to the new version too, the VM's included. The Mac's `.app`, the Windows installer's
 install and the portable `.exe` are checked against the release's `SHA256SUMS` (and a Mac app's

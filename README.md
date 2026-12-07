@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://downloads.useagentbox.dev/index.html"><img alt="Download" src="https://img.shields.io/badge/download-latest-blue"></a>
+  <a href="https://github.com/leciric/agentbox/releases/latest"><img alt="Download" src="https://img.shields.io/badge/download-latest-blue"></a>
   <a href="https://github.com/leciric/agentbox/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/leciric/agentbox/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Platform: Linux; macOS and Windows in alpha" src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%26%20Windows%20alpha-informational">
@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://useagentbox.dev"><strong>Website</strong></a> ·
-  <a href="https://downloads.useagentbox.dev/index.html"><strong>Download</strong></a> ·
+  <a href="https://github.com/leciric/agentbox/releases/latest"><strong>Download</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="#how-it-compares"><strong>How it compares</strong></a> ·
   <a href="docs/README.md"><strong>Docs</strong></a>
@@ -121,20 +121,20 @@ downloads anything, installs the latest release, checked against its `SHA256SUMS
 and on Windows opens it. On Linux and on a Mac:
 
 ```bash
-curl -fsSL https://downloads.useagentbox.dev/install.sh | sh
+curl -fsSL https://github.com/leciric/agentbox/releases/latest/download/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://downloads.useagentbox.dev/install.ps1 | iex
+irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1 | iex
 ```
 
 On Linux it installs the `.deb` on Debian and Ubuntu, the `.pacman` on Arch, and the AppImage
 anywhere else; on a Mac, AgentBox in Applications; on Windows, the installer, for your user alone.
 Neither the Mac's nor Windows' asks for a password, and a download made this way isn't held back
 by Gatekeeper or SmartScreen. `sh -s -- --check` after the pipe only checks. To install by hand
-instead, download from [downloads.useagentbox.dev](https://downloads.useagentbox.dev/index.html):
+instead, download from [GitHub releases](https://github.com/leciric/agentbox/releases/latest):
 
 | File | What |
 |---|---|
@@ -175,7 +175,7 @@ for agents.
 - An account for the AI tool you use: Claude Code, Codex, OpenCode, Cursor, Gemini CLI or GitHub Copilot CLI.
 - Remote environments go through a hub, a separate program that isn't open source; this
   repository carries only its side of the protocol, in [`hubapi/`](hubapi/).
-- Each [release](https://downloads.useagentbox.dev/index.html)'s notes list what it can't do yet
+- Each [release](https://github.com/leciric/agentbox/releases/latest)'s notes list what it can't do yet
   under **Known limitations**.
 
 ## Privacy

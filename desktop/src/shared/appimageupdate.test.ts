@@ -4,6 +4,15 @@ import { test } from 'node:test';
 import { isPrerelease, releaseFeed } from './appimageupdate.ts';
 
 test("a release's feed is the directory its assets download from", () => {
+  assert.equal(
+    releaseFeed('https://github.com/leciric/agentbox/releases/tag/v0.12.0'),
+    'https://github.com/leciric/agentbox/releases/download/v0.12.0/',
+  );
+  assert.equal(
+    releaseFeed('https://github.com/leciric/agentbox/releases/tag/v0.12.0-nightly.20261001.3?x=1#notes'),
+    'https://github.com/leciric/agentbox/releases/download/v0.12.0-nightly.20261001.3/',
+  );
+  // A daemon from before the move to GitHub reports R2's page.
   assert.equal(releaseFeed('https://downloads.useagentbox.dev/releases/v0.12.0/index.html'), 'https://downloads.useagentbox.dev/releases/v0.12.0/');
   assert.equal(
     releaseFeed('https://downloads.useagentbox.dev/releases/v0.12.0-nightly.20261001.3/index.html'),
@@ -19,8 +28,11 @@ test('anything but a release page has no feed', () => {
     'https://downloads.useagentbox.dev/releases.json',
     'https://downloads.useagentbox.dev/releases/index.html',
     'https://downloads.useagentbox.dev/releases/v1.0.0/',
-    // GitHub's release pages: the private repository serves them to nobody else.
-    'https://github.com/leciric/agentbox/releases/tag/v1.0.0',
+    'https://github.com/leciric/agentbox/releases',
+    'https://github.com/leciric/agentbox/releases/tag/',
+    'https://github.com/leciric/agentbox/releases/v1.0.0/index.html',
+    'http://github.com/leciric/agentbox/releases/tag/v1.0.0',
+    'https://github.com.example/leciric/agentbox/releases/tag/v1.0.0',
     'file:///releases/v1.0.0/index.html',
   ]) {
     assert.equal(releaseFeed(page), undefined, page);

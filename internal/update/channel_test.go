@@ -81,7 +81,7 @@ func TestLatestReleasePicksTheNewestReleaseOrNightly(t *testing.T) {
 			{"tag_name":"v0.12.0-nightly.20261001.9","draft":true},
 			{"tag_name":"image-99"},
 			{"tag_name":"v0.11.0-nightly.20260929.12","prerelease":true},
-			{"tag_name":"v0.11.0-nightly.20260930.2","prerelease":true,"assets":[
+			{"tag_name":"v0.11.0-nightly.20260930.2","prerelease":true,"html_url":"https://example.com/n2","assets":[
 				{"name":"AgentBox-0.11.0-nightly.20260930.2-mac-arm64.zip","browser_download_url":"https://example.com/n2.zip","size":42},
 				{"name":"SHA256SUMS","browser_download_url":"https://example.com/sums","size":7}]},
 			{"tag_name":"v0.10.1","prerelease":true},
@@ -96,7 +96,7 @@ func TestLatestReleasePicksTheNewestReleaseOrNightly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := srv.URL + "/releases/v0.11.0-nightly.20260930.2/index.html"; got.Version != "0.11.0-nightly.20260930.2" || got.URL != want {
+	if want := "https://example.com/n2"; got.Version != "0.11.0-nightly.20260930.2" || got.URL != want {
 		t.Errorf("LatestRelease(nightly) = %+v, want its page %s", got, want)
 	}
 	// With the files the app updates itself from.
@@ -105,25 +105,24 @@ func TestLatestReleasePicksTheNewestReleaseOrNightly(t *testing.T) {
 		t.Errorf("LatestRelease(nightly).Assets = %+v, want %+v", got.Assets, want)
 	}
 	// The stable channel's latest is the newest release that isn't a
-	// prerelease, however many nightlies came after it. Its page is the
-	// bucket's, never GitHub's, which the private repository closes to users.
+	// prerelease, however many nightlies came after it. With no html_url in
+	// the list, its page is GitHub's.
 	got, err = LatestRelease(context.Background(), list, ChannelStable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := srv.URL + "/releases/v0.10.0/index.html"; got.Version != "0.10.0" || got.URL != want || got.Assets != nil {
+	if want := "https://github.com/leciric/agentbox/releases/tag/v0.10.0"; got.Version != "0.10.0" || got.URL != want || got.Assets != nil {
 		t.Errorf("LatestRelease(stable) = %+v, want its page %s", got, want)
 	}
 }
 
-func TestReleasePageIsBesideTheList(t *testing.T) {
-	for _, tc := range []struct{ base, want string }{
-		{"", "https://downloads.useagentbox.dev/releases/v0.11.0/index.html"},
-		{"https://example.com/agentbox/releases.json?x=1", "https://example.com/agentbox/releases/v0.11.0/index.html"},
-		{"http://127.0.0.1:8080", "http://127.0.0.1:8080/releases/v0.11.0/index.html"},
-	} {
-		if got := ReleasePage(tc.base, "v0.11.0"); got != tc.want {
-			t.Errorf("ReleasePage(%q) = %q, want %q", tc.base, got, tc.want)
+func TestReleasePageIsGitHubs(t *testing.T) {
+	if got, want := ReleasePage("v0.11.0"), "https://github.com/leciric/agentbox/releases/tag/v0.11.0"; got != want {
+		t.Errorf("ReleasePage() = %q, want %q", got, want)
+	}
+	for _, listed := range []string{"", "javascript:alert(1)", "/relative", "file:///etc/passwd"} {
+		if got, want := page(listed, "v0.11.0"), ReleasePage("v0.11.0"); got != want {
+			t.Errorf("page(%q) = %q, want %q", listed, got, want)
 		}
 	}
 }

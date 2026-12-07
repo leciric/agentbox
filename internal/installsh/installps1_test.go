@@ -75,7 +75,7 @@ func runPS(t *testing.T, shell string, m pc, env []string, args ...string) (stri
 	} else {
 		cmd = exec.Command(shell, append([]string{"-NoLogo", "-NoProfile", "-NonInteractive", "-File", script}, args...)...)
 	}
-	cmd.Env = append(append(os.Environ(), "AGENTBOX_INSTALL_FAKE="+fake, "DOWNLOADS_URL=http://127.0.0.1:1", "NO_COLOR=1"), env...)
+	cmd.Env = append(append(os.Environ(), "AGENTBOX_INSTALL_FAKE="+fake, "RELEASES_URL=http://127.0.0.1:1/releases.json", "DOWNLOADS_URL=http://127.0.0.1:1", "NO_COLOR=1"), env...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -141,10 +141,10 @@ func TestPowerShellChecks(t *testing.T) {
 func TestPowerShellInstall(t *testing.T) {
 	sh := powershells(t)[0]
 	srv := server(t, nil)
-	url := "DOWNLOADS_URL=" + srv.URL
+	urls := withURL(nil, srv.URL)
 
 	t.Run("the app, piped into iex", func(t *testing.T) {
-		out, code, calls := runPS(t, sh, goodPC(), []string{url})
+		out, code, calls := runPS(t, sh, goodPC(), urls)
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
@@ -159,7 +159,7 @@ func TestPowerShellInstall(t *testing.T) {
 	})
 
 	t.Run("the nightly's native app, as a file's parameters", func(t *testing.T) {
-		out, code, calls := runPS(t, sh, goodPC(), []string{url}, "-Native", "-Channel", "nightly", "-NoOpen")
+		out, code, calls := runPS(t, sh, goodPC(), urls, "-Native", "-Channel", "nightly", "-NoOpen")
 		if code != 0 {
 			t.Fatalf("exit %d:\n%s", code, out)
 		}
@@ -172,7 +172,7 @@ func TestPowerShellInstall(t *testing.T) {
 	})
 
 	t.Run("a release with no native app", func(t *testing.T) {
-		out, code, calls := runPS(t, sh, goodPC(), []string{url, "AGENTBOX_INSTALL_NATIVE=1"})
+		out, code, calls := runPS(t, sh, goodPC(), append(urls, "AGENTBOX_INSTALL_NATIVE=1"))
 		if code != 1 || calls != "" || !strings.Contains(out, "has no native app for Windows") {
 			t.Errorf("exit %d, ran %q:\n%s", code, calls, out)
 		}
@@ -180,7 +180,7 @@ func TestPowerShellInstall(t *testing.T) {
 
 	t.Run("a download that doesn't match", func(t *testing.T) {
 		bad := server(t, map[string]string{"AgentBox-0.16.0-x64-setup.exe": strings.Repeat("0", 64)})
-		out, code, calls := runPS(t, sh, goodPC(), []string{"DOWNLOADS_URL=" + bad.URL})
+		out, code, calls := runPS(t, sh, goodPC(), withURL(nil, bad.URL))
 		if code != 1 || calls != "" || !strings.Contains(out, "doesn't match the release's SHA256SUMS") {
 			t.Errorf("exit %d, ran %q:\n%s", code, calls, out)
 		}
@@ -189,7 +189,7 @@ func TestPowerShellInstall(t *testing.T) {
 	t.Run("checks fail, nothing downloaded", func(t *testing.T) {
 		m := goodPC()
 		m.Build = 17763
-		out, code, calls := runPS(t, sh, m, []string{url})
+		out, code, calls := runPS(t, sh, m, urls)
 		if code != 1 || calls != "" || strings.Contains(out, "Downloading") {
 			t.Errorf("exit %d, ran %q:\n%s", code, calls, out)
 		}
@@ -205,7 +205,7 @@ func TestPowerShellCutOffRunsNothing(t *testing.T) {
 		script := filepath.Join(dir, "cut.ps1")
 		write(t, script, string(cut), 0o644)
 		cmd := exec.Command(shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Get-Content -Raw '"+script+"' | Invoke-Expression")
-		cmd.Env = append(os.Environ(), "DOWNLOADS_URL=http://127.0.0.1:1")
+		cmd.Env = append(os.Environ(), "RELEASES_URL=http://127.0.0.1:1/releases.json", "DOWNLOADS_URL=http://127.0.0.1:1")
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			t.Errorf("%s ran a cut-off script to the end: %s", shell, out)

@@ -457,14 +457,15 @@ jobs:
               gh release delete "$old" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
             done
 
-  # The repository is private, so its releases answer nobody but its
-  # collaborators: users download from the Cloudflare R2 bucket
-  # agentbox-releases (https://downloads.useagentbox.dev), and the app
-  # checks for updates there (internal/update's DefaultReleasesURL). Its own
-  # job, so that a rerun after a failure here leaves GitHub's release alone.
-  # One at a time with the other workflow's, since both rewrite releases.json.
+  # Users download the release's files from GitHub, but find it in
+  # releases.json on the Cloudflare R2 bucket behind
+  # https://downloads.useagentbox.dev, which every installation's update check
+  # and the install scripts read (internal/update's DefaultReleasesURL). Its
+  # own job, so that a rerun after a failure here leaves GitHub's release
+  # alone. One at a time with the other workflow's, since both rewrite
+  # releases.json.
   r2:
-    name: Copy to R2
+    name: List in releases.json
     needs: [resolve, publish]
     if: always() && needs.publish.result == 'success' && needs.resolve.outputs.publish == 'true'
     runs-on: ubuntu-24.04
@@ -481,5 +482,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Upload the release and rewrite releases.json
-        run: scripts/r2-publish.sh "$TAG"
+      - name: Rewrite releases.json
+        run: scripts/r2-releases-json.sh "$TAG"

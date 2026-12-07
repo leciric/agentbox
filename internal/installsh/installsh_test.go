@@ -130,7 +130,9 @@ func setup(t *testing.T, m machine) (env []string, home, calls string) {
 		"PATH=" + bin + ":/usr/bin:/bin",
 		"HOME=" + home,
 		"AGENTBOX_INSTALL_ROOT=" + root,
-		"DOWNLOADS_URL=http://127.0.0.1:1", // nothing is downloaded unless a test serves it
+		// Nothing is downloaded unless a test serves it.
+		"RELEASES_URL=http://127.0.0.1:1/releases.json",
+		"DOWNLOADS_URL=http://127.0.0.1:1",
 	}
 	return env, home, calls
 }
@@ -218,7 +220,7 @@ func TestChecks(t *testing.T) {
 	}
 }
 
-// releasesJSON is releases.json as scripts/r2-publish.sh writes it: newest
+// releasesJSON is releases.json as scripts/r2-releases-json.sh writes it: newest
 // first, one field a line.
 const releasesJSON = `[
   {
@@ -238,7 +240,8 @@ const releasesJSON = `[
 ]
 `
 
-// server serves releases.json, and each release's SHA256SUMS and assets,
+// server serves releases.json, as our site does, and each release's
+// SHA256SUMS and assets under /download/<tag>/, as GitHub does,
 // with the sums of sums (by default, the real ones).
 func server(t *testing.T, sums map[string]string) *httptest.Server {
 	files := map[string]string{}
@@ -252,7 +255,7 @@ func server(t *testing.T, sums map[string]string) *httptest.Server {
 		}
 		for _, name := range names {
 			body := "package " + name
-			files["/releases/"+tag+"/"+name] = body
+			files["/download/"+tag+"/"+name] = body
 			sum := sha256.Sum256([]byte(body))
 			s := hex.EncodeToString(sum[:])
 			if o, ok := sums[name]; ok {
@@ -265,7 +268,7 @@ func server(t *testing.T, sums map[string]string) *httptest.Server {
 		var mac strings.Builder
 		for _, name := range []string{"AgentBox-" + v + "-mac-arm64.zip", "AgentBox-" + v + "-mac-x64.zip"} {
 			body := "app " + name
-			files["/releases/"+tag+"/"+name] = body
+			files["/download/"+tag+"/"+name] = body
 			sum := sha256.Sum256([]byte(body))
 			s := hex.EncodeToString(sum[:])
 			if o, ok := sums[name]; ok {
@@ -277,9 +280,9 @@ func server(t *testing.T, sums map[string]string) *httptest.Server {
 				fmt.Fprintf(&mac, "%s  %s\n", s, name)
 			}
 		}
-		files["/releases/"+tag+"/SHA256SUMS"] = list.String()
+		files["/download/"+tag+"/SHA256SUMS"] = list.String()
 		if mac.Len() > 0 {
-			files["/releases/"+tag+"/SHA256SUMS-mac"] = mac.String()
+			files["/download/"+tag+"/SHA256SUMS-mac"] = mac.String()
 		}
 	}
 	files["/releases.json"] = releasesJSON
@@ -298,11 +301,11 @@ func server(t *testing.T, sums map[string]string) *httptest.Server {
 func withURL(env []string, url string) []string {
 	out := []string{}
 	for _, e := range env {
-		if !strings.HasPrefix(e, "DOWNLOADS_URL=") {
+		if !strings.HasPrefix(e, "DOWNLOADS_URL=") && !strings.HasPrefix(e, "RELEASES_URL=") {
 			out = append(out, e)
 		}
 	}
-	return append(out, "DOWNLOADS_URL="+url)
+	return append(out, "RELEASES_URL="+url+"/releases.json", "DOWNLOADS_URL="+url+"/download")
 }
 
 func TestInstall(t *testing.T) {

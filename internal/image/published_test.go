@@ -483,8 +483,8 @@ func TestImagesURLs(t *testing.T) {
 			t.Errorf("ImagesURLs() with AGENTBOX_IMAGES_URL=%q = %q, want %q", env, got, want)
 		}
 	}
-	// The CDN first, GitHub after.
-	if d := image.DefaultImagesURLs; len(d) != 2 || !strings.HasPrefix(d[0], "https://downloads.useagentbox.dev/") || !strings.HasPrefix(d[1], "https://github.com/") {
+	// GitHub's release downloads, where the app's releases are too.
+	if d := image.DefaultImagesURLs; len(d) != 1 || !strings.HasPrefix(d[0], "https://github.com/leciric/agentbox/releases/download") {
 		t.Errorf("DefaultImagesURLs = %q", d)
 	}
 }
