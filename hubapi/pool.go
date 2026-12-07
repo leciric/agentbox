@@ -339,6 +339,9 @@ type PoolHistory struct {
 	Placements []PoolQueueEntry `json:"placements"`
 	// Total is how many placements match the query, on every page.
 	Total int `json:"total"`
+	// KeptDays is how many days the hub keeps an ended placement, 0 for
+	// ever.
+	KeptDays int `json:"keptDays,omitempty"`
 }
 
 // The kinds of PoolToken.

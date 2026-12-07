@@ -67,7 +67,7 @@ func dataDir() string {
 func newServerCmd() *cobra.Command {
 	var listen, db, web, cfZone, publicURL string
 	var poolMax int
-	var poolCost string
+	var poolCost, poolRetention, metricsListen string
 	var ts tailscaleFlags
 	var openSignup bool
 	cmd := &cobra.Command{
@@ -135,6 +135,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 					return err
 				}
 			}
+			if s.PoolRetention, err = parseRetention(cmp.Or(poolRetention, os.Getenv("AGENTBOX_HUB_POOL_RETENTION"))); err != nil {
+				return err
+			}
 			if s.Cloudflare, s.Tailscale, err = transportConfig(ts, cfZone); err != nil {
 				return err
 			}
@@ -176,6 +179,16 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				}
 				printSetupLink(out, link, true)
 			}
+			if addr := cmp.Or(metricsListen, os.Getenv("AGENTBOX_HUB_METRICS_LISTEN")); addr != "" {
+				mln, err := net.Listen("tcp", addr)
+				if err != nil {
+					return fmt.Errorf("the metrics' address: %w", err)
+				}
+				msrv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: s.MetricsHandler()}
+				go func() { _ = msrv.Serve(mln) }()
+				defer func() { _ = msrv.Close() }()
+				_, _ = fmt.Fprintf(out, "Prometheus metrics on %s/metrics\n", addressOf(addr))
+			}
 			h := s.Handler()
 			ready.Store(&h)
 			if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -189,6 +202,8 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "the address to serve on")
 	cmd.Flags().StringVar(&poolCost, "pool-cost", "", "what the agent pool's machines cost, as JSON (the Helm chart's hub.cost), which the console estimates the pool's cost from (default: $AGENTBOX_HUB_POOL_COST; none: not shown)")
 	cmd.Flags().IntVar(&poolMax, "pool-max", 0, "the most runner pods the agent pool runs at once (KEDA's maxReplicaCount), which the console shows the pool against (default: $AGENTBOX_HUB_POOL_MAX; none: not shown)")
+	cmd.Flags().StringVar(&poolRetention, "pool-retention", "", "how long the hub keeps an agent pool placement after it ended, for the console's history and report, like 90d or 720h; at least 1d (default: $AGENTBOX_HUB_POOL_RETENTION; none or 0: for ever)")
+	cmd.Flags().StringVar(&metricsListen, "metrics-listen", "", "an address to serve the agent pool's Prometheus metrics on, at /metrics, apart from the hub's own, like 0.0.0.0:9090 (default: $AGENTBOX_HUB_METRICS_LISTEN; none: not served)")
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")
@@ -537,4 +552,29 @@ func readSecret(prompt string) (string, error) {
 	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	return string(b), err
+}
+
+// parseRetention reads --pool-retention: a Go duration (720h) or whole days
+// (90d); "" or 0 keeps placements for ever.
+func parseRetention(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "0" {
+		return 0, nil
+	}
+	var d time.Duration
+	var err error
+	if days, ok := strings.CutSuffix(v, "d"); ok {
+		var n int
+		n, err = strconv.Atoi(days)
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		d, err = time.ParseDuration(v)
+	}
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("the pool's retention is %q: a number of days (90d) or a duration (720h), or 0 for ever", v)
+	}
+	if d > 0 && d < hub.MinPoolRetention {
+		return 0, fmt.Errorf("the pool's retention is %q: at least 1d, so that a daemon's retry still finds its placement", v)
+	}
+	return d, nil
 }
