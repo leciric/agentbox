@@ -66,6 +66,19 @@ export function composerSkills(skills: readonly T.Skill[] | undefined, perProjec
   return (skills ?? []).filter((s) => (perProject ? s.active : s.enabled) && s.userInvocable);
 }
 
+// ComposerSkill is one skill the composer offers: a stored one, or one from
+// the chat's Claude organization (org).
+export type ComposerSkill = Pick<T.Skill, 'name' | 'description'> & { org?: boolean };
+
+// withOrgSkills adds the skills of the chat's Claude organization that a user
+// may invoke to its stored ones. A stored skill of the same name is the one
+// the agent has (internal/agent/orgskills.go), so it stays.
+export function withOrgSkills(stored: readonly T.Skill[], org: readonly T.OrgSkill[] | undefined): ComposerSkill[] {
+  const names = new Set(stored.map((s) => s.name));
+  const extra = (org ?? []).filter((s) => s.userInvocable && !names.has(s.name)).map((s) => ({ name: s.name, description: s.description, org: true }));
+  return [...stored, ...extra];
+}
+
 // skillMentionAt finds the $word the cursor is in, for the $ menu: a $ at the
 // start or after whitespace, and what's typed after it so far.
 export function skillMentionAt(text: string, cursor: number): { start: number; query: string } | undefined {

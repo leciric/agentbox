@@ -163,6 +163,25 @@ for another pod, and fails after three.
 The hub keeps runners' connections in memory, as it does environments': run one hub process, not
 several behind a load balancer.
 
+### Continue on another machine
+
+An agent moves between your machine and a pool, and carries on there from where it was: right-click it
+and choose **More → Continue on another machine…**, run `agentbox move <project/agent> --to pool:team`
+(or `--to local`), or ask the project's chat, which has `move_agent` for it. A turn it was in the
+middle of continues on the new machine.
+
+Its branch, its commits, its uncommitted changes and its untracked files come along, and so does its
+conversation; a Claude Code agent's session comes along too, so it resumes that session. Other AI
+tools start a new session there that is told the conversation so far. Running processes, Docker
+containers and images, ignored files such as `.env` and `node_modules`, anything else outside the
+worktree, and its desktop stay behind. It stays the same agent: its chat, timeline, checkpoints, pull
+request and review are its own wherever it runs.
+
+The new machine is checked before the old one goes: if the move fails, the agent stays where it was,
+stopped, with its work there. Moving to a pool needs the agent's branch on GitHub to have nothing its
+worktree lacks; pull or push first if it has. An agent moves from one pool to another by way of your
+machine.
+
 ## Tailscale instead of Cloudflare
 
 ```bash

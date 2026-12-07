@@ -463,7 +463,7 @@ func TestJobsAndSnapshotArgs(t *testing.T) {
 	for _, args := range [][]string{
 		{"snapshot"},
 		{"snapshot", "rm", "pawly/agent-01"},
-		{"restore", "pawly/agent-01"},
+		{"restore"},
 		{"fork"},
 		{"rollback", "pawly/agent-01"},
 		{"checkpoints"},
@@ -472,6 +472,12 @@ func TestJobsAndSnapshotArgs(t *testing.T) {
 		if _, err := run(t, "", args...); err == nil || !strings.Contains(err.Error(), "arg") {
 			t.Errorf("agentbox %s: got %v, want an argument error", strings.Join(args, " "), err)
 		}
+	}
+	if _, err := run(t, "", "restore", "pawly/agent-01"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("restore of an unknown past agent: got %v, want not found", err)
+	}
+	if _, err := run(t, "", "restore", "agent-01"); err == nil || !strings.Contains(err.Error(), "no past agent is named agent-01") {
+		t.Errorf("restore by a name no past agent has: got %v", err)
 	}
 	if _, err := run(t, "", "snapshot", "rm", "pawly/agent-01", "before"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("snapshot rm on an unknown agent: got %v, want not found", err)

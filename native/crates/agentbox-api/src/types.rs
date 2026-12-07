@@ -530,6 +530,10 @@ pub struct Settings {
     pub idle_freeze_seconds: i64,
     #[serde(rename = "idleStopSeconds")]
     pub idle_stop_seconds: i64,
+    #[serde(rename = "autoCleanup")]
+    pub auto_cleanup: bool,
+    #[serde(rename = "autoCleanupIdleSeconds")]
+    pub auto_cleanup_idle_seconds: i64,
     #[serde(rename = "leadRecheck")]
     pub lead_recheck: bool,
     #[serde(rename = "leadRecheckMinutes")]
@@ -719,6 +723,13 @@ pub struct UpdateSettingsRequest {
     pub idle_freeze_seconds: Option<i64>,
     #[serde(rename = "idleStopSeconds", skip_serializing_if = "Option::is_none")]
     pub idle_stop_seconds: Option<i64>,
+    #[serde(rename = "autoCleanup", skip_serializing_if = "Option::is_none")]
+    pub auto_cleanup: Option<bool>,
+    #[serde(
+        rename = "autoCleanupIdleSeconds",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auto_cleanup_idle_seconds: Option<i64>,
     #[serde(rename = "leadRecheck", skip_serializing_if = "Option::is_none")]
     pub lead_recheck: Option<bool>,
     #[serde(rename = "leadRecheckMinutes", skip_serializing_if = "Option::is_none")]
@@ -1069,6 +1080,25 @@ pub struct ForkRequest {
     pub snapshot: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub checkpoint: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoveRequest {
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoveResult {
+    pub agent: Agent,
+    pub from: String,
+    pub to: String,
+    pub head: String,
+    pub wip: String,
+    #[serde(rename = "sessionCarried")]
+    pub session_carried: bool,
+    pub resumed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3256,6 +3286,23 @@ pub struct ImportSkillsRequest {
     pub names: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub project: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OrgSkill {
+    pub name: String,
+    pub description: String,
+    #[serde(deserialize_with = "nullable")]
+    pub accounts: Vec<String>,
+    #[serde(rename = "userInvocable")]
+    pub user_invocable: bool,
+    #[serde(rename = "fileCount")]
+    pub file_count: i64,
+    pub size: i64,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5873,6 +5920,8 @@ pub struct ChatItem {
     pub woken: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub hidden: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub lifecycle: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub to: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -8539,6 +8588,7 @@ pub const FEATURE_MENU_OPEN_TERMINAL: &str = "menu.agent.open_terminal";
 pub const FEATURE_MENU_INFO: &str = "menu.agent.info";
 pub const FEATURE_MENU_LIFECYCLE: &str = "menu.agent.lifecycle";
 pub const FEATURE_MENU_RETIRE: &str = "menu.agent.retire";
+pub const FEATURE_MENU_MOVE: &str = "menu.agent.move";
 pub const FEATURE_MENU_COPY_BRANCH: &str = "menu.agent.copy_branch";
 pub const FEATURE_MENU_OPEN_PULL_REQUEST: &str = "menu.agent.open_pr";
 pub const FEATURE_MENU_DESTROY: &str = "menu.agent.destroy";

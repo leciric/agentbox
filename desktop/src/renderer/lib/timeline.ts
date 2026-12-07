@@ -14,8 +14,10 @@
 import type * as T from '../../shared/api';
 import { recordedFor, videoAt } from './recording.ts';
 
-export type StepKind = 'task' | 'read' | 'plan' | 'edit' | 'test' | 'run' | 'desktop' | 'page' | 'pr';
-export const stepKinds: StepKind[] = ['task', 'read', 'plan', 'edit', 'test', 'run', 'desktop', 'page', 'pr'];
+// lifecycle is something that happened to the agent itself: cleanup removed
+// it, or it was restored (step.status says which).
+export type StepKind = 'task' | 'read' | 'plan' | 'edit' | 'test' | 'run' | 'desktop' | 'page' | 'pr' | 'lifecycle';
+export const stepKinds: StepKind[] = ['task', 'read', 'plan', 'edit', 'test', 'run', 'desktop', 'page', 'pr', 'lifecycle'];
 export const kindOf = (s: T.TimelineStep): StepKind => (stepKinds.includes(s.kind as StepKind) ? (s.kind as StepKind) : 'run');
 
 // minStep is the least a step takes of the track, in seconds; spanOf is

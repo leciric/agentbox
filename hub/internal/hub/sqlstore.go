@@ -203,6 +203,8 @@ var migrations = []string{
 	// The Kubernetes node a placement's runner said it is on, "" when it
 	// said none (an older runner).
 	`ALTER TABLE pool_placements ADD COLUMN runner_node TEXT NOT NULL DEFAULT '';`,
+	// The admin's report of the pool's runs, over a range of time.
+	`CREATE INDEX pool_placements_created ON pool_placements(created_at);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

@@ -1422,6 +1422,13 @@ func (c *Client) Recreate(ctx context.Context, ref string, req RecreateRequest) 
 	return out, c.agentDo(ctx, http.MethodPost, ref, "/recreate", req, &out)
 }
 
+// Move starts a job that moves an agent to another machine (MoveRequest),
+// answering a MoveResult when it is done.
+func (c *Client) Move(ctx context.Context, ref string, req MoveRequest) (Job, error) {
+	var out Job
+	return out, c.agentDo(ctx, http.MethodPost, ref, "/move", req, &out)
+}
+
 // CheckMigration compares the daemon's state with the state.db it was made from.
 func (c *Client) CheckMigration(ctx context.Context, req MigrationCheckRequest) (MigrationCheck, error) {
 	var out MigrationCheck

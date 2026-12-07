@@ -298,6 +298,8 @@ type Server struct {
 	agentAPIs    map[string]*http.Server  // in-agent API servers, by instance
 	retired      map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
 	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
+	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
+	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
 	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
 	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
 	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
@@ -689,7 +691,14 @@ func New(cfg Config) (*Server, error) {
 	s.homeHost.OnChange = s.homeHostChanged
 	s.events.observe = s.observeSessionStatus
 	s.chat = &chat.Manager{
-		Store:   store,
+		Store: store,
+		OrgSkills: func(a state.Agent) []string {
+			var names []string
+			for _, sk := range s.manager(nil).AgentOrgSkills(context.Background(), a) {
+				names = append(names, sk.Name)
+			}
+			return names
+		},
 		Launch:  s.launchChat,
 		Prepare: s.prepareChatModel,
 		Publish: func(ev api.ChatEvent) {
@@ -836,6 +845,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	}()
 	s.killReclaimWriters()
 	s.firstSweeps.Add(4)
+	// Before anything lists past agents or makes one.
+	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
 	loops.Go(func() { s.sampleAgentResources(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
@@ -1274,6 +1285,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/pulls/{number}/diff", s.pullFileDiff)
 	h("GET /v1/projects/{project}/pulls/image", s.pullRequestImage)
 	h("GET /v1/skills", s.listSkills)
+	h("GET /v1/org-skills", s.listOrgSkills)
 	h("POST /v1/skills/scan", s.scanSkills)
 	h("POST /v1/skills/import", s.importSkills)
 	h("GET /v1/skills/{name}", s.getSkill)
@@ -1328,6 +1340,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/archived-agents/{project}/{agent}", s.getArchived)
 	h("DELETE /v1/archived-agents/{project}/{agent}", s.deleteArchived)
 	h("POST /v1/archived-agents/{project}/{agent}/continue", s.continueArchived)
+	h("POST /v1/archived-agents/{project}/{agent}/restore", s.restoreArchived)
 	// Their files, read from their branch's commit (archivedfiles.go).
 	h("GET /v1/archived-agents/{project}/{agent}/files", s.archivedFiles)
 	h("GET /v1/archived-agents/{project}/{agent}/diff", s.archivedDiff)
@@ -1374,6 +1387,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/checkpoints", s.listCheckpoints)
 	h("POST /v1/agents/{project}/{agent}/rollback", s.rollback)
 	h("POST /v1/agents/{project}/{agent}/recreate", s.recreate)
+	h("POST /v1/agents/{project}/{agent}/move", s.move)
 	h("POST /v1/migration/check", s.checkMigration)
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)

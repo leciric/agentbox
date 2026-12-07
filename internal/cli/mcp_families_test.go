@@ -112,6 +112,7 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 		{"list_secrets", "list_resources", `{"kind":"secrets"}`, "GET /v1/project/secrets"},
 		{"list_connectors", "list_resources", `{"kind":"connectors"}`, "GET /v1/project/connectors"},
 		{"list_issues", "list_resources", `{"kind":"issues"}`, "GET /v1/project/issues"},
+		{"move_agent", "move_agent", `{"agent":"agent-01","to":"pool:team"}`, "POST /v1/project/agents/agent-01/move"},
 		{"switch_agent_account", "switch_agent_account", `{"agent":"agent-01","account":"work"}`, "POST /v1/project/agents/agent-01/account"},
 		{"fulfil_credential", "questions", `{"action":"fulfil","id":"x"}`, "POST /v1/project/questions/x/fulfil"},
 		{"schedule_task", "schedules", `{"action":"create","task":"t","in":"2h"}`, "POST /v1/project/schedules"},
@@ -136,8 +137,8 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 			t.Errorf("%s, now %s(%s), called %v, want %s", tc.old, tc.tool, tc.args, got, tc.route)
 		}
 	}
-	if len(tools) != 23 {
-		t.Errorf("the lead has %d tools, want 23", len(tools))
+	if len(tools) != 24 {
+		t.Errorf("the lead has %d tools, want 24", len(tools))
 	}
 }
 
@@ -169,8 +170,9 @@ func TestLeadToolsBudget(t *testing.T) {
 	// tell_agent sets and clears a running agent's. 1 KiB more for todos, the
 	// user's todo list. 1 KiB more for appearance, the app's look, whose
 	// fields come back from its show rather than sitting in its schema. Half a
-	// KiB more for placement on create_agent and fan_out.
-	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9
+	// KiB more for placement on create_agent and fan_out. Half a KiB more for
+	// move_agent, which moves an agent between this machine and a pool.
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}
