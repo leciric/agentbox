@@ -829,7 +829,7 @@ function ReviewCarousel({
                     {media.isPending ? (
                       <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>
                     ) : proofCount(shownProof.proof) > 0 ? (
-                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} pins={!phone} />
+                      <ReviewProof ref={proofView} key={claim.id} project={item.project} proof={shownProof.proof} start={shownProof.at} focus={shownProof.focus} pins={!phone} />
                     ) : (
                       <GapStage claim={claim} onDiff={changesPane ? () => setPicked('diff') : undefined} />
                     )}

@@ -320,6 +320,45 @@ func (c *Client) MarkCase(ctx context.Context, ref string, req CaseMarkRequest) 
 	return c.do(ctx, http.MethodPut, path+"/case/marks", req, nil)
 }
 
+// claimsPath is where an agent's claims are: its own on the in-agent API
+// (ref ""), any agent's on the host's.
+func claimsPath(ref string) (string, error) {
+	if ref == "" {
+		return "/v1/self/claims", nil
+	}
+	path, err := AgentPath(ref)
+	return path + "/claims", err
+}
+
+// Claims are the claims an agent declared, oldest first.
+func (c *Client) Claims(ctx context.Context, ref string) ([]AgentClaim, error) {
+	path, err := claimsPath(ref)
+	if err != nil {
+		return nil, err
+	}
+	var out []AgentClaim
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// AddClaim declares a claim of an agent's, or rewrites the one of its ID.
+func (c *Client) AddClaim(ctx context.Context, ref string, req AddClaimRequest) (AgentClaim, error) {
+	path, err := claimsPath(ref)
+	if err != nil {
+		return AgentClaim{}, err
+	}
+	var out AgentClaim
+	return out, c.do(ctx, http.MethodPost, path, req, &out)
+}
+
+// RemoveClaim takes back a claim of an agent's.
+func (c *Client) RemoveClaim(ctx context.Context, ref, id string) error {
+	path, err := claimsPath(ref)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path+"/"+url.PathEscape(id), nil, nil)
+}
+
 // RequestCredential asks the user for a credential this agent lacks, from
 // inside it, and waits for the answer.
 func (c *Client) RequestCredential(ctx context.Context, req CredentialRequest) (Question, error) {

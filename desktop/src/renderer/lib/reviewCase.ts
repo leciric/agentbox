@@ -80,11 +80,16 @@ export function openingStop(stops: readonly Stop[], picked: Stop | undefined, ha
 
 // claimProof is the part of the proof a claim points at: the pairs either
 // half of which it names, and its recordings, screenshots and pages. at is
-// where in a recording it starts, the first evidence's that says.
-export function claimProof(proof: Proof, claim: Pick<T.CaseClaim, 'evidence'>): { proof: Proof; at?: number } {
+// where in a recording it starts, the first evidence's that says; focus is
+// the region of each picture that shows it, by media ID, where the agent
+// named one (--focus) or the reviewer did.
+export function claimProof(proof: Proof, claim: Pick<T.CaseClaim, 'evidence'>): { proof: Proof; at?: number; focus: Record<string, T.CaseRect> } {
   const ids = new Set((claim.evidence ?? []).map((e) => e.media));
   const at = (claim.evidence ?? []).find((e) => e.at !== undefined && e.at !== null)?.at;
+  const focus: Record<string, T.CaseRect> = {};
+  for (const e of claim.evidence ?? []) if (e.region && !focus[e.media]) focus[e.media] = e.region;
   return {
+    focus,
     proof: {
       pairs: (proof.pairs ?? []).filter((p: Pair) => ids.has(p.before.id) || ids.has(p.after.id)),
       recordings: proof.recordings.filter((r) => ids.has(r.media.id)),

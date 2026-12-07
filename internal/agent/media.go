@@ -68,6 +68,56 @@ type MediaMeta struct {
 	Side string `json:"side,omitempty"`
 	// Raw is an edited recording's original, unedited, as a file beside it.
 	Raw string `json:"raw,omitempty"`
+	// Claims are the IDs of the agent's claims the item is proof of, and
+	// Focus the part of a screenshot that shows them (api.MediaMeta).
+	Claims []string    `json:"claims,omitempty"`
+	Focus  *MediaFocus `json:"focus,omitempty"`
+}
+
+// MediaFocus is a region of a picture as fractions of its width and height,
+// 0 to 1 from its top left (api.CaseRect).
+type MediaFocus struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// claimID is what an agent's claim may be called: short, lower case, and not
+// c1, c2…, which are the finish reviewer's and the daemon's claims.
+var (
+	claimID       = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,39}$`)
+	reviewClaimID = regexp.MustCompile(`^c[0-9]+$`)
+)
+
+// CheckClaimID is why id can't name an agent's claim, or nil.
+func CheckClaimID(id string) error {
+	switch {
+	case !claimID.MatchString(id):
+		return fmt.Errorf("a claim's id is a short name in lower case, like tabs-wrap, not %q", id)
+	case reviewClaimID.MatchString(id):
+		return fmt.Errorf("%s, c2… are the reviewer's claims: call yours by what it is, like tabs-wrap", id)
+	}
+	return nil
+}
+
+// checkClaims is the claims an item is proof of, each once, or why one
+// can't be.
+func checkClaims(ids []string) ([]string, error) {
+	var out []string
+	for _, id := range ids {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if err := CheckClaimID(id); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) > 12 {
+		return nil, errors.New("one item is proof of at most 12 claims")
+	}
+	return out, nil
 }
 
 // MediaPair marks a screenshot, recording or file as the before or the after
@@ -234,6 +284,11 @@ type ScreenshotOptions struct {
 	Name     string
 	Source   string
 	MediaPair
+	// Claims are the agent's claims it is proof of. Focus is what in it
+	// shows them: a CSS selector on the browser's page, or "x,y,w,h" in the
+	// picture's pixels (parseFocusBox).
+	Claims []string
+	Focus  string
 }
 
 // Screenshot captures the agent's browser page, or its whole display.
@@ -257,15 +312,31 @@ func (m *Manager) Screenshot(ctx context.Context, a state.Agent, opts Screenshot
 	if err != nil {
 		return state.Media{}, err
 	}
+	claims, err := checkClaims(opts.Claims)
+	if err != nil {
+		return state.Media{}, err
+	}
+	focus := strings.TrimSpace(opts.Focus)
+	box, isBox, err := parseFocusBox(focus)
+	if err != nil {
+		return state.Media{}, err
+	}
+	if focus != "" && !isBox && target != "browser" {
+		return state.Media{}, fmt.Errorf("--focus %q is a CSS selector, which only a browser page has: on the %s, give the box in its pixels, as x,y,w,h", focus, target)
+	}
+	selector := ""
+	if !isBox {
+		selector = focus
+	}
 	p, err := m.startMedia(a, MediaScreenshot, cmpOr(name, target+" screenshot"), opts.Source)
 	if err != nil {
 		return state.Media{}, err
 	}
 	file := filepath.Join(p.dir, fileName(name, "screenshot", ".png"))
-	meta := MediaMeta{Target: target, Pair: pair.Pair, Side: pair.Side}
+	meta := MediaMeta{Target: target, Pair: pair.Pair, Side: pair.Side, Claims: claims}
 	switch target {
 	case "browser":
-		meta.URL, err = m.browserScreenshot(ctx, a, file, opts.FullPage)
+		meta.URL, meta.Focus, err = m.browserScreenshot(ctx, a, file, opts.FullPage, selector)
 	case "display":
 		err = m.displayScreenshot(ctx, a, file, p.item.ID)
 	case "android":
@@ -278,7 +349,56 @@ func (m *Manager) Screenshot(ctx context.Context, a state.Agent, opts Screenshot
 		return state.Media{}, err
 	}
 	meta.Width, meta.Height = pngSize(file)
+	if isBox {
+		if meta.Focus, err = boxFocus(box, meta.Width, meta.Height); err != nil {
+			p.discard()
+			return state.Media{}, err
+		}
+	}
 	return m.saveMedia(ctx, p, file, meta)
+}
+
+// parseFocusBox reads a --focus given as a box in a picture's pixels,
+// "x,y,w,h", with ok false for anything else (a CSS selector).
+func parseFocusBox(focus string) (box [4]float64, ok bool, err error) {
+	parts := strings.Split(focus, ",")
+	if len(parts) != 4 {
+		return box, false, nil
+	}
+	for i, part := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(part), 64)
+		if err != nil {
+			return box, false, nil // a selector with commas in it: "a, b, c, d"
+		}
+		box[i] = v
+	}
+	if box[0] < 0 || box[1] < 0 || box[2] <= 0 || box[3] <= 0 {
+		return box, true, fmt.Errorf("--focus %q: a box is x,y,width,height in pixels, with a width and a height", focus)
+	}
+	return box, true, nil
+}
+
+// boxFocus is a box in a width×height picture's pixels as a MediaFocus.
+func boxFocus(box [4]float64, width, height int) (*MediaFocus, error) {
+	if width <= 0 || height <= 0 {
+		return nil, errors.New("--focus: the picture's size couldn't be read")
+	}
+	f, ok := clipFocus(box[0]/float64(width), box[1]/float64(height), box[2]/float64(width), box[3]/float64(height))
+	if !ok {
+		return nil, fmt.Errorf("--focus: the box %g,%g,%g,%g is outside the %dx%d picture", box[0], box[1], box[2], box[3], width, height)
+	}
+	return f, nil
+}
+
+// clipFocus is a region, in fractions of a picture, cut to the picture, with
+// ok false when nothing of it is left.
+func clipFocus(x, y, w, h float64) (*MediaFocus, bool) {
+	x0, y0 := max(0, x), max(0, y)
+	x1, y1 := min(1, x+w), min(1, y+h)
+	if x1-x0 <= 0 || y1-y0 <= 0 {
+		return nil, false
+	}
+	return &MediaFocus{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, true
 }
 
 // iosScreenshot saves a PNG of the agent's iOS Simulator, which runs on the
@@ -294,20 +414,30 @@ func (m *Manager) iosScreenshot(ctx context.Context, a state.Agent, file string)
 	return os.WriteFile(file, png, 0o644)
 }
 
-func (m *Manager) browserScreenshot(ctx context.Context, a state.Agent, file string, fullPage bool) (string, error) {
+// browserScreenshot saves a PNG of the browser's page and says which page it
+// was; with a selector, also where that element is in the picture.
+func (m *Manager) browserScreenshot(ctx context.Context, a state.Agent, file string, fullPage bool, selector string) (string, *MediaFocus, error) {
 	status, err := m.BrowserStatus(ctx, a)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !status.Running || len(status.Pages) == 0 {
-		return "", fmt.Errorf("%s's browser isn't running: start it, or take a display screenshot", a.Ref())
+		return "", nil, fmt.Errorf("%s's browser isn't running: start it, or take a display screenshot", a.Ref())
 	}
 	page, ok := firstRealPage(status.Pages)
 	if !ok {
-		return "", fmt.Errorf("%s's browser has no page open, only about:blank, which would come out blank: to capture an app on the display, use --target display", a.Ref())
+		return "", nil, fmt.Errorf("%s's browser has no page open, only about:blank, which would come out blank: to capture an app on the display, use --target display", a.Ref())
 	}
+	var focus *MediaFocus
 	err = m.withPage(ctx, a, page, func(ctx context.Context, session *devtoolsSession) error {
 		params := map[string]any{"format": "png"}
+		var box *elementBox
+		if selector != "" {
+			var err error
+			if box, err = findElement(ctx, session, selector, !fullPage); err != nil {
+				return err
+			}
+		}
 		if fullPage {
 			var metrics struct {
 				CSSContentSize struct{ Width, Height float64 }
@@ -317,6 +447,15 @@ func (m *Manager) browserScreenshot(ctx context.Context, a state.Agent, file str
 			}
 			params["captureBeyondViewport"] = true
 			params["clip"] = map[string]any{"x": 0, "y": 0, "width": metrics.CSSContentSize.Width, "height": metrics.CSSContentSize.Height, "scale": 1}
+			if box != nil {
+				focus, ok = clipFocus((box.X+box.ScrollX)/metrics.CSSContentSize.Width, (box.Y+box.ScrollY)/metrics.CSSContentSize.Height,
+					box.W/metrics.CSSContentSize.Width, box.H/metrics.CSSContentSize.Height)
+			}
+		} else if box != nil {
+			focus, ok = clipFocus(box.X/box.ViewW, box.Y/box.ViewH, box.W/box.ViewW, box.H/box.ViewH)
+		}
+		if box != nil && !ok {
+			return fmt.Errorf("--focus %q: the element is outside the picture", selector)
 		}
 		var shot struct{ Data string }
 		if err := session.call(ctx, "Page.captureScreenshot", params, &shot); err != nil {
@@ -328,7 +467,61 @@ func (m *Manager) browserScreenshot(ctx context.Context, a state.Agent, file str
 		}
 		return os.WriteFile(file, content, 0o600)
 	})
-	return page.URL, err
+	return page.URL, focus, err
+}
+
+// elementBox is where an element is on a page, in CSS pixels: its box in the
+// viewport, how far the page is scrolled, and the viewport's size.
+type elementBox struct {
+	X, Y, W, H       float64
+	ScrollX, ScrollY float64
+	ViewW, ViewH     float64
+}
+
+// findElement is the box of the first element selector matches, at the
+// moment the picture is taken. With scroll, an element out of view is
+// scrolled into it first, as a screenshot of the viewport would otherwise
+// miss it.
+func findElement(ctx context.Context, session *devtoolsSession, selector string, scroll bool) (*elementBox, error) {
+	quoted, err := json.Marshal(selector)
+	if err != nil {
+		return nil, err
+	}
+	expr := fmt.Sprintf(`(() => {
+  let el;
+  try { el = document.querySelector(%s); } catch (e) { return {error: "bad"}; }
+  if (!el) return {error: "none"};
+  if (%t) el.scrollIntoView({block: "nearest", inline: "nearest"});
+  const r = el.getBoundingClientRect();
+  return {x: r.left, y: r.top, w: r.width, h: r.height, scrollX: window.scrollX, scrollY: window.scrollY,
+    viewW: document.documentElement.clientWidth || window.innerWidth, viewH: document.documentElement.clientHeight || window.innerHeight};
+})()`, quoted, scroll)
+	var res struct {
+		Result struct {
+			Value struct {
+				Error            string
+				X, Y, W, H       float64
+				ScrollX, ScrollY float64
+				ViewW, ViewH     float64
+			}
+		}
+		ExceptionDetails *struct{ Text string }
+	}
+	if err := session.call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true}, &res); err != nil {
+		return nil, err
+	}
+	v := res.Result.Value
+	switch {
+	case res.ExceptionDetails != nil || v.Error == "bad":
+		return nil, fmt.Errorf("--focus %q isn't a CSS selector the page can read", selector)
+	case v.Error == "none":
+		return nil, fmt.Errorf("--focus %q matches nothing on the page", selector)
+	case v.W <= 0 || v.H <= 0:
+		return nil, fmt.Errorf("--focus %q matches an element that isn't shown (it has no size)", selector)
+	case v.ViewW <= 0 || v.ViewH <= 0:
+		return nil, errors.New("--focus: the page's size couldn't be read")
+	}
+	return &elementBox{X: v.X, Y: v.Y, W: v.W, H: v.H, ScrollX: v.ScrollX, ScrollY: v.ScrollY, ViewW: v.ViewW, ViewH: v.ViewH}, nil
 }
 
 // firstRealPage returns the first page that isn't about:blank.
@@ -403,9 +596,10 @@ type recordingState struct {
 	NoEdit bool `json:"noEdit,omitempty"`
 	// Staged is a recording written straight into the agent's media, through
 	// the recordings device, rather than inside the agent and copied out.
-	Staged bool   `json:"staged,omitempty"`
-	Pair   string `json:"pair,omitempty"`
-	Side   string `json:"side,omitempty"`
+	Staged bool     `json:"staged,omitempty"`
+	Pair   string   `json:"pair,omitempty"`
+	Side   string   `json:"side,omitempty"`
+	Claims []string `json:"claims,omitempty"`
 }
 
 // StartRecording records until StopRecording, or until limit: the agent's
@@ -413,11 +607,15 @@ type recordingState struct {
 // (desktop.Record), or its Android emulator's screen, with the same binary's
 // devicestream.Record (android.sh record). The target
 // "auto", the default, takes the page when the browser is all there is to see.
-func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, input, name string, limit time.Duration, noTrim, wholeDisplay, noEdit bool, source string, pair MediaPair) (RecordingStatus, error) {
+func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, input, name string, limit time.Duration, noTrim, wholeDisplay, noEdit bool, source string, pair MediaPair, claims []string) (RecordingStatus, error) {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return RecordingStatus{}, err
 	}
-	pair, name, err := checkPair(pair, name)
+	claims, err := checkClaims(claims)
+	if err != nil {
+		return RecordingStatus{}, err
+	}
+	pair, name, err = checkPair(pair, name)
 	if err != nil {
 		return RecordingStatus{}, err
 	}
@@ -425,7 +623,7 @@ func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, inp
 		limit = DefaultRecordLimit
 	}
 	limit = min(limit, maxRecordLimit)
-	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.Pair, Side: pair.Side}
+	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.Pair, Side: pair.Side, Claims: claims}
 	if st.Input != RecordInputPlaywright && st.Input != RecordInputDesktop {
 		return RecordingStatus{}, fmt.Errorf("unknown recording input %q: use playwright or desktop", st.Input)
 	}
@@ -651,7 +849,7 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 	if err := json.Unmarshal([]byte(lines[0]), &st); err != nil {
 		return state.Media{}, fmt.Errorf("reading the recording's details: %w", err)
 	}
-	meta := MediaMeta{Target: cmpOr(st.Target, "display"), Pair: st.Pair, Side: st.Side}
+	meta := MediaMeta{Target: cmpOr(st.Target, "display"), Pair: st.Pair, Side: st.Side, Claims: st.Claims}
 	for _, line := range lines[1:] {
 		if c, ok := strings.CutPrefix(line, "cuts "); ok {
 			var cuts desktop.Cuts
@@ -760,6 +958,7 @@ type AddMediaOptions struct {
 	Name   string
 	Source string
 	MediaPair
+	Claims []string // the agent's claims it is proof of
 }
 
 // AddMedia copies a file or directory out of the agent: a report, a log, an image.
@@ -799,6 +998,10 @@ else echo file; stat -c %%s "$p"; fi`, shellQuote(path)))
 	if err != nil {
 		return state.Media{}, err
 	}
+	claims, err := checkClaims(opts.Claims)
+	if err != nil {
+		return state.Media{}, err
+	}
 	p, err := m.startMedia(a, kind, cmpOr(name, base), opts.Source)
 	if err != nil {
 		return state.Media{}, err
@@ -813,7 +1016,7 @@ else echo file; stat -c %%s "$p"; fi`, shellQuote(path)))
 		p.discard()
 		return state.Media{}, err
 	}
-	meta := MediaMeta{Pair: pair.Pair, Side: pair.Side}
+	meta := MediaMeta{Pair: pair.Pair, Side: pair.Side, Claims: claims}
 	switch {
 	case isDir && hasIndex:
 		meta.Entry = "index.html"

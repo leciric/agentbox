@@ -471,8 +471,28 @@ export function seedReview(queryClient: QueryClient): void {
 
 // agent15Case is agent-15's case as its finish reviewer wrote it, against
 // ?review=pairs's media: a pair it checked, a recording and a pair it only
-// saw, a claim nothing shows (a gap), and one about code it read.
+// saw, a claim nothing shows (a gap), and one about code it read. With
+// &claims=agent, agent-15 declared two of them itself (agentbox claim, L1),
+// as the daemon serves them: first, in its words, the counts one with the
+// --focus box of the pawly row it took the after with.
 function agent15Case(): T.ReviewCase {
+  const c = reviewerCase();
+  if (new URLSearchParams(location.search).get('claims') !== 'agent') return c;
+  const [counts, walk, menu, ptBR, code] = c.claims;
+  const pawlyRow = { x: 16 / 1920, y: 154 / 1080, w: 328 / 1920, h: 48 / 1080 };
+  return {
+    ...c,
+    claims: [
+      { ...counts, id: 'pawly-count', text: 'The sidebar’s pawly row counts 4 to review, inside its row at 1920', by: 'agent', evidence: [{ media: 'pr-counts-after', region: pawlyRow }, { media: 'pr-counts-before' }] },
+      { ...menu, id: 'menu-fits', text: 'The menu keeps every item when the window is 1440 wide', by: 'agent' },
+      walk,
+      ptBR,
+      code,
+    ],
+  };
+}
+
+function reviewerCase(): T.ReviewCase {
   return {
     finish: 'ev-agent-15',
     source: 'reviewer',
