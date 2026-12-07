@@ -47,7 +47,7 @@ import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type M
 import { onComposerFocus, requestSessionFocus, takeComposerFocus } from '../../lib/newTask';
 import { composeEvent, draftAttachmentsLoaded, getDraft, getDraftAttachments, setDraft, setDraftAttachments } from '../../lib/drafts';
 import { formatTime, t as translate, useLanguage, useT } from '../../lib/i18n';
-import { useDictation } from '../../lib/useDictation';
+import { PhoneMode, useDictation } from '../../lib/useDictation';
 import { accountTools, roomiest } from '../../lib/leadRunner';
 import { useNow } from '../../lib/useNow';
 import { useReviewCardShown } from '../v2/ReviewV2';
@@ -1312,6 +1312,10 @@ function SetupChip({
   pick: (option: T.ChatOption) => (value: string) => void;
 }) {
   const t = useT();
+  // On a phone the tools and accounts are the menu's first rows rather than a
+  // submenu: a submenu opens beside the menu, and at a phone's width that is
+  // off the screen's edge.
+  const phone = use(PhoneMode);
   const tool = runner?.tool ?? agent.ai;
   const toolName = aiLabel(tool);
   const current = model?.choices.find((c) => c.value === model.value);
@@ -1357,8 +1361,13 @@ function SetupChip({
           {chip}
         </button>
       </MenuTrigger>
-      <MenuContent align="start" side="top" className="w-64">
-        {runner && (
+      <MenuContent align="start" side="top" className={phone ? 'max-h-[75dvh] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto' : 'w-64'}>
+        {runner && phone && (
+          <div data-chat-setup-sub="tool">
+            <RunnerItems runner={runner} />
+          </div>
+        )}
+        {runner && !phone && (
           <MenuSub icon={toolIcon(tool)} label={t('chat.setup.tool')} value={runner.account ? `${toolName} · ${runner.account}` : toolName} className="max-h-[28rem] w-80 overflow-y-auto" data-chat-setup-sub="tool">
             <RunnerItems runner={runner} />
           </MenuSub>
