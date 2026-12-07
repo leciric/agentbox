@@ -184,5 +184,6 @@ export function pastRequest(method: string, path: string, body?: unknown): { sta
     past = past.filter((x) => x.ref !== ref);
     return { status: 204, body: '', contentType: '' };
   }
+  if (method === 'POST' && parts[2] === 'restore') return json(400, { error: 'the preview has no daemon to restore past agents with' });
   return json(400, { error: 'the preview does not continue past agents' });
 }
