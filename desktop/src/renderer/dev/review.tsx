@@ -11,7 +11,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { HomeProject as T_HOME } from '../../shared/api';
 import { resetProjectSeenForTest } from '../lib/attention';
-import { buildFixtures, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile, setMediaSteps } from './fixtures';
+import { buildFixtures, devAgentDiffs, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile, setMediaSteps } from './fixtures';
 import { setDraft } from '../lib/drafts';
 import { screen } from './notifications';
 import { seedPages } from './pages';
@@ -55,7 +55,7 @@ function items(): T.ReviewItem[] {
     // agent-15 and agent-17 recorded what they checked, notes marking each
     // check (evidence() below): the lead chat's evidence cards in v2.
     item('agent-15', 'Settings tabs no longer clip at 1024px', 'agentbox/settings-tabs-clip', 2 * min, {
-      pr: { ...pr, number: 371, title: 'fix: Settings’ section list fits at 1024px and in pt-BR', additions: 20, deletions: 4, headBranch: 'agentbox/settings-tabs-clip' },
+      pr: { ...pr, number: 371, title: 'fix: Settings’ section list fits at 1024px and in pt-BR', additions: 20, deletions: 4, headBranch: 'agentbox/settings-tabs-clip', checks: new URLSearchParams(location.search).get('checks') === 'run' ? 'pending' : new URLSearchParams(location.search).get('checks') === 'pass' ? 'passing' : 'failing' },
       summary:
         'The section list was a fixed 248px column with nowrap labels, so pt-BR’s longer names pushed the page past the window. It is now `minmax(180px, 248px)` and labels wrap.\n\nChecked dark and light, en-US and pt-BR, at 1024×640 and 800×600.',
       changes: { files: 2, insertions: 20, deletions: 4, dirty: false },
@@ -490,7 +490,7 @@ export function seedReview(queryClient: QueryClient): void {
     { id: 'rv-ci', agent: `${PROJECT}/agent-41`, agentName: 'agent-41', kind: 'screenshot', name: 'release-workflow', file: 'release-workflow.png', mime: 'image/png', size: 180_000, source: 'agent', meta: { width: 1280, height: 800 }, createdAt: ago(42 * min) },
   ] satisfies T.MediaItem[]);
   for (const agent of ['agent-98', 'agent-07', 'agent-03']) queryClient.setQueryData(['media', `${PROJECT}/${agent}`], []);
-  queryClient.setQueryData(['media', `${PROJECT}/agent-15`], new URLSearchParams(location.search).get('review') === 'pairs' ? pairs() : new URLSearchParams(location.search).get('review') === 'media' ? crowded() : new URLSearchParams(location.search).get('review') === 'lots' ? lots() :  evidence('agent-15', 'settings', 4 * min, 17, [
+  queryClient.setQueryData(['media', `${PROJECT}/agent-15`], new URLSearchParams(location.search).get('claims') === '0' ? [] : new URLSearchParams(location.search).get('review') === 'pairs' ? pairs() : new URLSearchParams(location.search).get('review') === 'media' ? crowded() : new URLSearchParams(location.search).get('review') === 'lots' ? lots() :  evidence('agent-15', 'settings', 4 * min, 17, [
     [0.3, 'General at 1024×640', 'Nothing past the right edge; the search box keeps its width.'],
     [5.2, 'Models in pt-BR', 'The longest labels wrap to two lines instead of clipping.'],
     [9.5, 'Resources, light theme', ''],
@@ -506,6 +506,19 @@ export function seedReview(queryClient: QueryClient): void {
   ]));
   void recording().then((url) => setMediaFile('rv-rec', url));
   devRequests.push(reviewRequest);
+  devAgentDiffs.set('agent-15', agent15Diff());
+}
+
+// agent15Diff is agent-15's worktree diff: its pull request's files, and
+// lib/zoom.ts, which no claim explains.
+function agent15Diff(): string {
+  const files: Record<string, string> = {
+    ...settingsDiff,
+    'desktop/src/renderer/lib/zoom.ts': ['@@ -19,7 +19,7 @@', '   export const MAX_ZOOM = 3;', '-  export const MIN_ZOOM = 0.8;', '+  export const MIN_ZOOM = 0.67;', '   export function clampZoom(z: number) {'].join('\n'),
+  };
+  return Object.entries(files)
+    .map(([path, patch]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patch}\n`)
+    .join('');
 }
 
 // agent15Case is agent-15's case as its finish reviewer wrote it, against
@@ -514,9 +527,21 @@ export function seedReview(queryClient: QueryClient): void {
 // &claims=agent, agent-15 declared two of them itself (agentbox claim, L1),
 // as the daemon serves them: first, in its words, the counts one with the
 // --focus box of the pawly row it took the after with.
+//
+// &claims=0, 1 or 20 are the deck's edge cases: no claims and no proof
+// (Nothing to walk), one claim and nothing else, and twenty, fifteen of
+// them checked (the fold).
 function agent15Case(): T.ReviewCase {
   const c = reviewerCase();
-  if (new URLSearchParams(location.search).get('claims') !== 'agent') return c;
+  const claims = new URLSearchParams(location.search).get('claims');
+  if (claims === '0') return { ...c, claims: [], gaps: [], unlinked: [] };
+  if (claims === '1') return { ...c, claims: [c.claims[2]], gaps: [], unlinked: [] };
+  if (claims === '20') {
+    const more = ['The list keeps a 248px column at 1920', 'The selected row keeps its contrast in light', 'The focus ring shows on wrapped labels', 'The pt-BR catalog misses no new key', 'No horizontal scroll at 800', 'Settings search still filters', '↑ ↓ still move between sections', '1366×768 wraps nothing new', 'The scroll position is kept on resize', 'Switching theme keeps the layout', 'At 80% zoom it fits', 'At 150% zoom it fits', 'The i18n test passes', 'Right-to-left is not affected', 'The menu keeps every item at 1280'];
+    const checked = more.map((text, i): T.CaseClaim => ({ id: `m${i}`, text, kind: 'code', status: 'checked', by: 'reviewer', reviewer: i % 2 ? 'SettingsView.test.tsx passes' : 'Read in SettingsView.tsx by the finish review' }));
+    return { ...c, claims: [...c.claims, ...checked] };
+  }
+  if (claims !== 'agent') return c;
   const [counts, walk, menu, ptBR, code] = c.claims;
   const pawlyRow = { x: 16 / 1920, y: 154 / 1080, w: 328 / 1920, h: 48 / 1080 };
   return {
@@ -787,12 +812,14 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
   const detailOf = method === 'GET' && /^\/v1\/projects\/[^/]+\/pulls\/(\d+)$/.exec(route);
   const listed = detailOf && [...waiting, ...decided].find((i) => i.pr?.number === Number(detailOf[1]))?.pr;
   if (listed && listed.number !== pr.number) {
+    // &checks=pass or run: agent-15's #371 green, or still running.
+    const checks = listed.number === 371 ? new URLSearchParams(location.search).get('checks') : null;
     const detail: T.PullRequestDetail = {
       ...listed,
       body: 'Waits for the signed Mac zip before publishing.',
       checkRuns: [
         { name: 'Go tests and coverage', status: 'completed', conclusion: 'success' },
-        { name: 'Windows', status: 'completed', conclusion: 'failure' },
+        checks === 'pass' ? { name: 'Windows', status: 'completed', conclusion: 'success' } : checks === 'run' ? { name: 'Windows', status: 'in_progress' } : { name: 'Windows', status: 'completed', conclusion: 'failure' },
       ],
       changedFiles: 2,
     };

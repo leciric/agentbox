@@ -1,12 +1,14 @@
+import { useQuery } from '@tanstack/react-query';
 import { CircleAlert, Minus, Pause, Play, Plus } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import type * as T from '../../shared/api';
+import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { mediaThumbUrl, mediaUrl } from '../lib/media';
 import { nextSpeed, setPlaybackSpeed, speedLabel, usePlaybackSpeed } from '../lib/playback';
 import { skippable, skipTo } from '../lib/recordingSteps';
 import { cn } from '../lib/utils';
-import { canPan, limits, panBy, percent, relate, resolve, transform, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
+import { canPan, limits, panBy, percent, relate, resolve, sizeOf, transform, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
 import { Kbd } from './ui/card';
 
 // The review's zoom (lib/zoom.ts): a viewport a picture or a recording is
@@ -69,8 +71,8 @@ export function Viewport({
   shared?: Shared;
   // onPort is the viewport's size, for the keys to zoom around its middle.
   onPort?: (port: Size) => void;
-  // onTap is a click that didn't drag.
-  onTap?: () => void;
+  // onTap is a click that didn't drag, where it landed in the viewport.
+  onTap?: (x: number, y: number) => void;
   // onDrag, given, takes a drag instead of panning: the fraction of the
   // picture's width under the pointer (the slider's divider).
   onDrag?: (x: number) => void;
@@ -170,7 +172,10 @@ export function Viewport({
       onPointerUp={(e) => {
         pointers.current.delete(e.pointerId);
         if (pointers.current.size) return;
-        if (gesture.current && !gesture.current.moved) onTap?.();
+        if (gesture.current && !gesture.current.moved) {
+          const b = el.current?.getBoundingClientRect();
+          onTap?.(b ? e.clientX - b.left : 0, b ? e.clientY - b.top : 0);
+        }
         gesture.current = null;
       }}
       onPointerCancel={(e) => {
@@ -536,3 +541,67 @@ export function IdleHatch({ idle, from, to }: { idle: readonly T.MediaSpan[]; fr
 // its steps titled over it.
 export const barHeight = 37;
 export const barHeightOf = (marks: readonly { title: string }[] = []) => (marks.length > 1 && marks.some((m) => m.title) ? barHeight + 20 : barHeight);
+
+// The zoom a piece of proof is shown at (lib/zoom.ts), kept by the proof
+// (ReviewProof) for the bar's Fit, and shared by a pair's before and after so
+// the switch shows the before at the same place and scale.
+export interface Zooming {
+  view: View;
+  onView: (v: View) => void;
+  onPort: (port: Size, pic: Size) => void;
+}
+
+// placeholderShape is the box a piece of proof whose size isn't known yet
+// waits in: a window's 16:10, as large as fits.
+export const placeholderShape: Size = { w: 1600, h: 1000 };
+
+// usePicSize is a screenshot's or a recording's size: as its file says once
+// it has loaded, and as recorded until then. The file wins: a phone recording
+// can be stored landscape and play portrait, rotated. Unknown (undefined)
+// while a piece recorded without a size loads, which the stage shows as a
+// placeholder rather than guess a shape and stretch it to it.
+export function usePicSize(item: T.MediaItem): Size | undefined {
+  const known = sizeOf(item.meta);
+  const [loaded, setLoaded] = useState<{ url: string; size: Size }>();
+  const url = mediaUrl(item);
+  const { kind } = item;
+  useEffect(() => {
+    if (!url) return;
+    const run = { live: true };
+    const found = (w: number, h: number) => run.live && w > 0 && h > 0 && setLoaded({ url, size: { w, h } });
+    if (kind === 'recording') {
+      const v = document.createElement('video');
+      v.preload = 'metadata';
+      v.muted = true;
+      v.onloadedmetadata = () => found(v.videoWidth, v.videoHeight);
+      v.src = url;
+      return () => {
+        run.live = false;
+        v.removeAttribute('src');
+        v.load();
+      };
+    }
+    const img = new Image();
+    img.onload = () => found(img.naturalWidth, img.naturalHeight);
+    img.src = url;
+    return () => {
+      run.live = false;
+    };
+  }, [url, kind]);
+  return (loaded?.url === url ? loaded.size : undefined) ?? known;
+}
+
+// A recording's steps and idle stretches, as the daemon cut it (GET
+// /v1/media/{id}/steps, worked out once and kept): undefined until they
+// come, and for good from a daemon that doesn't cut recordings, whose
+// chapters are then the agent's notes as before.
+export function useRecordingSteps(item: T.MediaItem | undefined): T.MediaSteps | undefined {
+  const q = useQuery({
+    queryKey: ['mediaSteps', item?.id],
+    queryFn: () => api.mediaSteps(item!.id),
+    enabled: item?.kind === 'recording',
+    staleTime: Infinity,
+    retry: false,
+  });
+  return q.data;
+}

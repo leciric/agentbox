@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, History, Images, MessageSquarePlus, MousePointerClick, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, TriangleAlert, X, type LucideIcon } from 'lucide-react';
+import { ChevronsUpDown, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleHelp, CircleMinus, CircleX, ExternalLink, FileDiff, FileQuestion, FlaskConical, GitPullRequest, History, Images, MousePointerClick, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion, ShieldX, ThumbsDown, ThumbsUp, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { useT, type MessageKey } from '../lib/i18n';
@@ -11,8 +11,6 @@ import { Markdown } from './chat/Markdown';
 import { pullDetailQuery } from './PullRequestModal';
 import { OutcomeBadge } from './ReadyToReview';
 import { Button } from './ui/button';
-import { Kbd } from './ui/card';
-import { NoteBox, NoteCard, useReviewNotesContext } from './ReviewNotes';
 
 // The review's case (S1 of the Case Review): one rail beside the stage, in
 // place of the header's summary line, the report strip, the old case column
@@ -158,22 +156,6 @@ export function CaseRail({ data, stops, at, onPick, inert, className, unfolded =
           </ul>
         </RailSection>
       )}
-      <p className="mt-auto flex flex-wrap items-center gap-1 text-caption text-faint max-md:hidden">
-        <Kbd>↑</Kbd>
-        <Kbd>↓</Kbd>
-        {t('review.case.walk')}
-        {claims.length > 0 && (
-          <>
-            <span className="mx-1">·</span>
-            <Kbd>Y</Kbd>
-            <Kbd>N</Kbd>
-            {t('review.claims.markKeys')}
-          </>
-        )}
-        <span className="mx-1">·</span>
-        <Kbd>F</Kbd>
-        {t('review.case.hideKey')}
-      </p>
     </aside>
   );
 }
@@ -241,8 +223,8 @@ function mediaValue(t: Tr, proof: Proof, other: boolean): string {
 }
 
 // How each standing of a claim shows: its icon, tone and name.
-export const standingIcon: Record<Standing, LucideIcon> = { yes: ThumbsUp, no: ThumbsDown, checked: CircleCheck, shown: Images, said: CircleHelp, failed: CircleX };
-export const standingTone: Record<Standing, Tone> = { yes: 'ok', no: 'bad', checked: 'ok', shown: 'none', said: 'warn', failed: 'bad' };
+const standingIcon: Record<Standing, LucideIcon> = { yes: ThumbsUp, no: ThumbsDown, checked: CircleCheck, shown: Images, said: CircleHelp, failed: CircleX };
+const standingTone: Record<Standing, Tone> = { yes: 'ok', no: 'bad', checked: 'ok', shown: 'none', said: 'warn', failed: 'bad' };
 const standingLabel: Record<Standing, MessageKey> = {
   yes: 'review.claims.yes',
   no: 'review.claims.no',
@@ -300,168 +282,6 @@ function ClaimRow({ claim, n, on, onPick, round }: { claim: T.CaseClaim; n: numb
         </span>
       </span>
     </button>
-  );
-}
-
-// ClaimCaption is under the stage while a claim is on it: the claim again,
-// how we know (and who said so), the reviewer's own words and the files
-// behind it; then the marks, Y and N, and its notes. N opens a note for
-// what's wrong, as Send back will want one.
-export function ClaimCaption({ claim, n, count, source, onMark, noting, onNoting, onTry, trying = false }: { claim: T.CaseClaim; n: number; count: number; source: string; onMark: (mark: 'y' | 'n' | '') => void; noting: boolean; onNoting: (on: boolean) => void; onTry?: () => void; trying?: boolean }) {
-  const t = useT();
-  const notes = useReviewNotesContext();
-  const standing = standingOf({ status: claim.status });
-  const Icon = standingIcon[standing];
-  const tone = standingTone[standing];
-  const mine = (notes?.notes ?? []).filter((x) => x.target === 'claim' && x.claim === claim.id && x.status === 'draft');
-  return (
-    <div className="grid min-w-0 shrink-0 gap-2 border-t border-line-faint bg-surface-faint px-5 py-3" data-review-claim-caption={claim.id}>
-      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="grid min-w-0 flex-1 basis-80 gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-subtle">
-            <span className="tabular-nums">{t('review.claims.position', { n, count })}</span>
-            <span aria-hidden className="text-faint">·</span>
-            <span className={cn('flex items-center gap-1', toneText[tone])} data-review-claim-status={claim.status}>
-              <Icon className="size-3.5" />
-              {t(howKey[standing] ?? 'review.claims.how.said')}
-            </span>
-            <span aria-hidden className="text-faint">·</span>
-            <span>{t(claim.by === 'agent' ? 'review.claims.byAgent' : claim.by === 'reviewer' || source === 'reviewer' ? 'review.claims.byReviewer' : 'review.claims.byInferred')}</span>
-          </div>
-          <p className="text-body font-medium text-title [overflow-wrap:anywhere]" data-review-claim-text>
-            {claim.text}
-          </p>
-          {claim.reviewer && (
-            <p className="text-ui text-secondary [overflow-wrap:anywhere]" data-review-claim-reviewer>
-              <span className="text-subtle">{t('review.claims.reviewerSaid')} </span>
-              {claim.reviewer}
-            </p>
-          )}
-          {(claim.files?.length ?? 0) > 0 && (
-            <p className="flex min-w-0 flex-wrap gap-1" data-review-claim-files>
-              {claim.files?.map((f) => (
-                <span key={f} className="max-w-full truncate rounded bg-surface-strong px-1.5 font-mono text-caption text-secondary" title={f}>
-                  {f}
-                </span>
-              ))}
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={t('review.claims.markLabel')}>
-          {onTry && (
-            <Button size="sm" variant={trying ? 'primary' : 'ghost'} aria-pressed={trying} onClick={onTry} title={t('review.try.tip')} data-review-try-it>
-              <MousePointerClick />
-              {t('review.try.button')}
-              <Kbd>T</Kbd>
-            </Button>
-          )}
-          <Button size="sm" variant={claim.mark === 'y' ? 'primary' : 'secondary'} aria-pressed={claim.mark === 'y'} onClick={() => onMark(claim.mark === 'y' ? '' : 'y')} data-review-mark-yes>
-            <Check />
-            {t('review.claims.right')}
-            <Kbd>Y</Kbd>
-          </Button>
-          <Button size="sm" variant={claim.mark === 'n' ? 'destructive' : 'secondary'} aria-pressed={claim.mark === 'n'} onClick={() => onMark(claim.mark === 'n' ? '' : 'n')} data-review-mark-no>
-            <X />
-            {t('review.claims.wrong')}
-            <Kbd>N</Kbd>
-          </Button>
-          {notes && (
-            <Button size="icon-sm" variant="ghost" onClick={() => onNoting(true)} aria-label={t('review.claims.note')} title={t('review.claims.note')} data-review-claim-note>
-              <MessageSquarePlus />
-            </Button>
-          )}
-        </div>
-      </div>
-      {notes && noting && (
-        <NoteBox
-          title={t('review.claims.noteTitle')}
-          saveLabel={t('review.notes.save')}
-          onSave={(body) => notes.addOn({ target: 'claim', claim: claim.id, claimText: claim.text }, body).then((ok) => (ok && onNoting(false), ok))}
-          onCancel={() => onNoting(false)}
-        />
-      )}
-      {mine.map((x) => (
-        <NoteCard key={x.id} note={x} />
-      ))}
-    </div>
-  );
-}
-
-const howKey: Partial<Record<Standing, MessageKey>> = {
-  checked: 'review.claims.how.checked',
-  shown: 'review.claims.how.shown',
-  said: 'review.claims.how.said',
-  failed: 'review.claims.how.failed',
-};
-
-// GapStage is a claim with nothing to show on the stage: what would prove
-// it, Ask for proof (a note for Send back), Try it (L4: see for yourself on
-// the agent's desktop, while its machine is kept), or its diff.
-export function GapStage({ claim, onDiff, onTry }: { claim: T.CaseClaim; onDiff?: () => void; onTry?: () => void }) {
-  const t = useT();
-  const notes = useReviewNotesContext();
-  const asked = (notes?.notes ?? []).some((x) => x.target === 'claim' && x.claim === claim.id && x.status === 'draft');
-  const code = claim.kind === 'code' || claim.kind === 'behaviour';
-  // Checked or failed with nothing to look at: a test or the reviewer read
-  // it in the code, which is what the stage says, with the files behind it;
-  // that isn't a gap.
-  if (claim.status === 'checked' || claim.status === 'failed') {
-    const failed = claim.status === 'failed';
-    return (
-      <div className="flex min-h-full items-center justify-center p-6" data-review-code-claim={claim.id}>
-        <div className="grid w-full max-w-xl gap-3 rounded-xl border border-line bg-surface p-5">
-          <div className={cn('flex items-center gap-2 text-body font-medium', failed ? 'text-rose-400' : 'text-emerald-400')}>
-            {failed ? <CircleX className="size-4" /> : <CircleCheck className="size-4" />}
-            {t(failed ? 'review.claims.codeFailed' : 'review.claims.codeChecked')}
-          </div>
-          {claim.reviewer && <p className="text-ui text-primary [overflow-wrap:anywhere]">{claim.reviewer}</p>}
-          {(claim.files?.length ?? 0) > 0 && (
-            <ul className="grid gap-0.5">
-              {claim.files?.map((f) => (
-                <li key={f} className="truncate font-mono text-caption text-secondary" title={f}>
-                  {f}
-                </li>
-              ))}
-            </ul>
-          )}
-          {onDiff && (
-            <Button size="sm" variant="secondary" className="w-fit" onClick={onDiff} data-review-gap-diff>
-              <FileDiff />
-              {t('review.claims.seeDiff')}
-            </Button>
-          )}
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="flex min-h-full items-center justify-center p-6" data-review-gap={claim.id}>
-      <div className="grid max-w-md justify-items-center gap-3 rounded-xl border border-dashed border-line-strong bg-surface-faint px-6 py-10 text-center">
-        <TriangleAlert className="size-7 text-amber-400" />
-        <div className="text-body font-medium text-title">{t('review.claims.gapTitle')}</div>
-        <p className="text-ui text-secondary">{t(code ? 'review.claims.gapCode' : 'review.claims.gapVisual')}</p>
-        <div className="flex flex-wrap justify-center gap-2">
-          {notes && (
-            <Button size="sm" variant="secondary" disabled={asked} onClick={() => void notes.addOn({ target: 'claim', claim: claim.id, claimText: claim.text }, t('review.claims.askBody'))} data-review-ask-proof>
-              <MessageSquarePlus />
-              {asked ? t('review.claims.asked') : t('review.claims.ask')}
-            </Button>
-          )}
-          {onTry && (
-            <Button size="sm" variant="secondary" onClick={onTry} title={t('review.try.tip')} data-review-gap-try>
-              <MousePointerClick />
-              {t('review.try.button')}
-            </Button>
-          )}
-          {onDiff && (
-            <Button size="sm" variant="ghost" onClick={onDiff} data-review-gap-diff>
-              <FileDiff />
-              {t('review.claims.seeDiff')}
-            </Button>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }
 
