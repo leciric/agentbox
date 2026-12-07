@@ -249,9 +249,11 @@ func (s Script) Run(ctx context.Context, opts RunOptions) (int, error) {
 				return i, ctx.Err()
 			}
 		}
+		began := time.Now()
 		if err := r.do(ctx, st); err != nil {
 			return i, &StepError{Index: i + 1, Step: st, Err: err}
 		}
+		logAction(ctx, began, stepWords(st))
 		if st.Do == "note" || i == len(s.Steps)-1 {
 			select {
 			case <-time.After(ChapterPause):

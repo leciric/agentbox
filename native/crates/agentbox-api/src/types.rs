@@ -2681,6 +2681,8 @@ pub struct NoteRequest {
     pub text: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub claims: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4729,6 +4731,35 @@ pub struct CaseRect {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaSteps {
+    #[serde(deserialize_with = "nullable")]
+    pub steps: Vec<MediaStep>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: String,
+    #[serde(deserialize_with = "nullable")]
+    pub idle: Vec<MediaSpan>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub duration: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaStep {
+    pub at: f64,
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaSpan {
+    pub from: f64,
+    pub to: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

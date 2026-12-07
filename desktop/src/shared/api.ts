@@ -1577,6 +1577,7 @@ export interface AddMediaRequest {
 export interface NoteRequest {
   text: string;
   name?: string;
+  claims?: string[];
 }
 
 export interface LogsRequest {
@@ -2825,6 +2826,24 @@ export interface CaseRect {
   y: number;
   w: number;
   h: number;
+}
+
+export interface MediaSteps {
+  steps: MediaStep[];
+  from?: string;
+  idle: MediaSpan[];
+  duration?: number;
+}
+
+export interface MediaStep {
+  at: number;
+  title: string;
+  detail?: string;
+}
+
+export interface MediaSpan {
+  from: number;
+  to: number;
 }
 
 export interface CaseMarkRequest {

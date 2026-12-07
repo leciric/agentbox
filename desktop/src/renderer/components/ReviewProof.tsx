@@ -4,11 +4,13 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { mediaThumbUrl, mediaUrl } from '../lib/media';
-import { chapterAt, gallery, readableName, shownKey, step, type Proof, type Shown, type Take } from '../lib/review';
+import { chapterAt, gallery, readableName, shownKey, step, type Chapter, type Proof, type Shown, type Take } from '../lib/review';
 import { cn } from '../lib/utils';
 import { box, percent, sizeOf, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
 import { PageIcon } from './pages/PageThumb';
-import { pairStart, placeholderShape, ReviewCompare, ReviewVideos, usePicSize, type CompareHandle, type PairState, type Zooming } from './ReviewCompare';
+import { pairStart, placeholderShape, ReviewCompare, usePicSize, type CompareHandle, type PairState, type Zooming } from './ReviewCompare';
+import { ReviewSteps, useRecordingSteps, type StepsHandle } from './ReviewSteps';
+import { chaptersOfSteps, stepStart } from '../lib/recordingSteps';
 import { barHeightOf, Clip, clock, Placeholder, useSize, Viewport, type ClipHandle } from './ReviewZoom';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
@@ -26,8 +28,9 @@ export { clock };
 // all of them, when there is more than one, the one on stage lit. A
 // recording's chapters are titled steps on its bar (ReviewZoom Clip). A
 // before/after pair is one piece: two screenshots compared on stage, opening
-// on Change (ReviewCompare), two recordings played each on its own
-// (ReviewVideos). ← → step through the gallery whatever the kind, Space
+// on Change (ReviewCompare), two recordings compared step by step, B
+// playing the other (ReviewSteps). A recording's steps and the stretches
+// it skips are the daemon's (L2: lib/recordingSteps.ts). ← → step through the gallery whatever the kind, Space
 // plays and pauses, or is held to see a pair's before; [ ] move through the
 // chapters, Q and H work a pair's comparison; + − zoom it and 0 fits it
 // again, as Ctrl or ⌘ and the wheel or a pinch do (ReviewZoom.tsx), the
@@ -43,6 +46,8 @@ export interface ProofHandle {
   chapter: (by: number) => void;
   compareMode: () => void;
   highlight: () => void;
+  // swap plays the other recording of a pair, from the same step (B).
+  swap: () => void;
   // zoom zooms the piece on show in (1) or out (-1) around its middle, or
   // fits it again (0).
   zoom: (by: 1 | -1 | 0) => void;
@@ -57,9 +62,10 @@ export interface ProofHandle {
 const reserve = { padding: 32, bar: 40, compare: 44 };
 
 // start is where a recording on stage first starts, the second a claim
-// points at; pins, whether notes can be pinned on the pictures (M3); focus,
+// points at (in startMedia, when it says which), moved back to the start of
+// its step once the steps come; pins, whether notes can be pinned on the pictures (M3); focus,
 // the region of each picture that shows the claim, outlined on it (L1).
-export function ReviewProof({ ref, project, proof, start, pins, focus }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; pins?: boolean; focus?: Record<string, T.CaseRect> }) {
+export function ReviewProof({ ref, project, proof, start, startMedia, pins, focus }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; startMedia?: string; pins?: boolean; focus?: Record<string, T.CaseRect> }) {
   const t = useT();
   const shown = gallery(proof);
   const [at, setAt] = useState(0);
@@ -72,15 +78,29 @@ export function ReviewProof({ ref, project, proof, start, pins, focus }: { ref?:
   const [frame, setFrame] = useState<{ port: Size; pic: Size }>();
   const player = useRef<ClipHandle>(null);
   const compare = useRef<CompareHandle>(null);
+  const stepsView = useRef<StepsHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const width = useSize(column).w;
   const bodyHeight = useParentHeight(root);
   const current = shown[Math.min(at, shown.length - 1)];
   const rec = current?.kind === 'recording' ? current.take : undefined;
-  const chapter = rec ? chapterAt(rec.chapters, time) : -1;
+  const steps = useRecordingSteps(rec?.media);
+  const chapters = rec ? chaptersOfSteps(rec, steps) : [];
+  const chapter = rec ? chapterAt(chapters, time) : -1;
   // The screenshots taken during the chapter playing are lit in the strip.
-  const lit = new Set(rec?.chapters[chapter]?.shots.map((s) => s.id));
+  const lit = new Set(chapters[chapter]?.shots.map((s) => s.id));
+  const recordingPair = current?.kind === 'pair' && current.pair.before.kind === 'recording';
+  // A claim's moment plays from the start of its step, once the steps have
+  // come: where it was placed until then is moved back to it, once.
+  const snapped = useRef(false);
+  useEffect(() => {
+    if (snapped.current || start === undefined || !rec || !steps?.steps.length || at !== 0) return;
+    snapped.current = true;
+    const from = stepStart(chapters, start);
+    if (from < start - 0.05) player.current?.seek(from);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the steps come
+  }, [steps]);
   // The picture on stage whose part the claim points at: a pair's after, or
   // its before when only that has one (both halves are in the compare).
   const focused = !focus || !current ? undefined : current.kind === 'screenshot' ? current.media.id : current.kind === 'pair' && current.pair.after.kind !== 'recording' ? [current.pair.after.id, current.pair.before.id].find((id) => focus[id]) : undefined;
@@ -102,12 +122,14 @@ export function ReviewProof({ ref, project, proof, start, pins, focus }: { ref?:
   };
   useImperativeHandle(ref, () => ({
     step: (by) => shown.length && pick(step(at, shown.length, by)),
-    hold: (down) => (current?.kind === 'pair' ? compare.current?.hold(down) : down && player.current?.toggle()),
+    hold: (down) => (recordingPair ? stepsView.current?.hold(down) : current?.kind === 'pair' ? compare.current?.hold(down) : down && player.current?.toggle()),
     chapter: (by) => {
-      if (!rec?.chapters.length) return;
-      const to = rec.chapters[step(Math.max(chapter, 0), rec.chapters.length, by)];
+      if (recordingPair) return stepsView.current?.step(by);
+      if (!chapters.length) return;
+      const to = chapters[step(Math.max(chapter, 0), chapters.length, by)];
       if (to) player.current?.seek(to.at);
     },
+    swap: () => stepsView.current?.swap(),
     compareMode: () => compare.current?.cycle(),
     highlight: () => compare.current?.highlight(),
     zoom,
@@ -157,6 +179,10 @@ export function ReviewProof({ ref, project, proof, start, pins, focus }: { ref?:
             onPair={setPair}
             player={player}
             compare={compare}
+            stepsView={stepsView}
+            chapters={chapters}
+            idle={steps?.idle}
+            start={start !== undefined ? { media: startMedia ?? '', at: start } : undefined}
             chapter={chapter}
             time={time}
             onTime={setTime}
@@ -258,6 +284,10 @@ function Stage({
   onPair,
   player,
   compare,
+  stepsView,
+  chapters,
+  idle,
+  start,
   chapter,
   time,
   onTime,
@@ -270,16 +300,23 @@ function Stage({
   onPair: (s: PairState) => void;
   player: Ref<ClipHandle>;
   compare: Ref<CompareHandle>;
+  stepsView: Ref<StepsHandle>;
+  chapters: Chapter[];
+  idle?: readonly T.MediaSpan[];
+  start?: { media: string; at: number };
   chapter: number;
   time: number;
   onTime: (seconds: number) => void;
 }) {
   const dark = !room;
   if (shown.kind === 'pair') {
-    if (shown.pair.before.kind === 'recording') return <ReviewVideos ref={compare} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} />;
+    if (shown.pair.before.kind === 'recording') {
+      const mine = start && (!start.media || start.media === shown.pair.before.id || start.media === shown.pair.after.id) ? { media: start.media || shown.pair.after.id, at: start.at } : undefined;
+      return <ReviewSteps ref={stepsView} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} start={mine} />;
+    }
     return <ReviewCompare ref={compare} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} state={pair} onState={onPair} />;
   }
-  if (shown.kind === 'recording') return <Recording ref={player} take={shown.take} room={room} zooming={zooming} chapter={chapter} time={time} onTime={onTime} />;
+  if (shown.kind === 'recording') return <Recording ref={player} take={shown.take} chapters={chapters} idle={idle} room={room} zooming={zooming} chapter={chapter} time={time} onTime={onTime} />;
   if (shown.kind === 'screenshot') return <Screenshot media={shown.media} room={room} zooming={zooming} />;
   const page = room ? pageBox(room) : undefined;
   return <PageFrame project={project} page={shown.page} className={cn('overflow-hidden rounded-xl border', room ? 'border-line-strong' : 'size-full min-h-0 border-white/10')} style={page} />;
@@ -316,12 +353,12 @@ function Screenshot({ media, room, zooming }: { media: T.MediaItem; room?: Size;
 // Recording is a recording, the chapter playing named over the picture, its
 // bar cut into its chapters. It goes on from where it was when it moves
 // with the stage.
-function Recording({ ref, take, room, zooming, chapter, time, onTime }: { ref: Ref<ClipHandle>; take: Take; room?: Size; zooming: Zooming; chapter: number; time: number; onTime: (seconds: number) => void }) {
+function Recording({ ref, take, chapters, idle, room, zooming, chapter, time, onTime }: { ref: Ref<ClipHandle>; take: Take; chapters: Chapter[]; idle?: readonly T.MediaSpan[]; room?: Size; zooming: Zooming; chapter: number; time: number; onTime: (seconds: number) => void }) {
   const t = useT();
   const pic = usePicSize(take.media);
-  const bar = barHeightOf(take.chapters);
+  const bar = barHeightOf(chapters);
   const size = room && box({ w: room.w, h: room.h - bar }, pic ?? placeholderShape);
-  const current = take.chapters[chapter];
+  const current = chapters[chapter];
   // Where it starts is where it was when this stage opened, not as it plays.
   const [startAt] = useState(time);
   if (!pic) return <Placeholder size={size && { w: size.w, h: size.h + bar }} dark={!room} />;
@@ -335,7 +372,8 @@ function Recording({ ref, take, room, zooming, chapter, time, onTime }: { ref: R
       onView={zooming.onView}
       onPort={(port) => zooming.onPort(port, pic)}
       dark={!room}
-      marks={take.chapters}
+      marks={chapters}
+      idle={idle}
       chapter={chapter}
       startAt={startAt}
       autoPlay
@@ -343,7 +381,7 @@ function Recording({ ref, take, room, zooming, chapter, time, onTime }: { ref: R
       over={() =>
         current && (
           <span className="pointer-events-none absolute left-3 top-3 max-w-[80%] truncate rounded-md bg-black/70 px-2 py-1 text-caption text-white">
-            <span className="tabular-nums text-white/60">{t('review.position', { n: chapter + 1, count: take.chapters.length })}</span> {current.title}
+            <span className="tabular-nums text-white/60">{t('review.position', { n: chapter + 1, count: chapters.length })}</span> {current.title}
           </span>
         )
       }

@@ -178,7 +178,9 @@ func withAgentClaims(c api.ReviewCase, claims []api.AgentClaim, items []state.Me
 					tests = api.CaseChecked
 				}
 			}
-			if has(it.ID) || len(cl.Evidence) >= maxCaseList {
+			// A note isn't proof to look at: it marks the step of a
+			// recording the claim starts at (below).
+			if it.Kind == agent.MediaNote || has(it.ID) || len(cl.Evidence) >= maxCaseList {
 				continue
 			}
 			e := api.CaseEvidence{Media: it.ID}
@@ -196,6 +198,7 @@ func withAgentClaims(c api.ReviewCase, claims []api.AgentClaim, items []state.Me
 				named[other] = true
 			}
 		}
+		cl.Evidence = claimSteps(cl.Evidence, ac.ID, sorted, metas, latest, named)
 		if cl.Kind == "" {
 			cl.Kind = kindOfEvidence(cl.Evidence, kinds)
 		}
@@ -284,4 +287,36 @@ func kindOfEvidence(evidence []api.CaseEvidence, kinds map[string]string) string
 		}
 	}
 	return kind
+}
+
+// claimSteps points a claim's recordings at its step (L2): a note or a
+// screenshot the claim names, made while a recording ran, is where in that
+// recording the claim's proof starts. A recording the claim already holds
+// starts there; one it doesn't is added at that moment for a note, which
+// is no proof to look at by itself. A screenshot is proof of its own, and
+// doesn't bring in the recording it was taken during.
+func claimSteps(evidence []api.CaseEvidence, id string, sorted []state.Media, metas map[string]agent.MediaMeta, latest map[string]string, named map[string]bool) []api.CaseEvidence {
+	for _, it := range sorted {
+		if (it.Kind != agent.MediaNote && it.Kind != agent.MediaScreenshot) || !slices.Contains(metas[it.ID].Claims, id) {
+			continue
+		}
+		for _, rec := range sorted {
+			if rec.Kind != agent.MediaRecording || latest[rec.Kind+":"+strings.ToLower(rec.Name)] != rec.ID {
+				continue
+			}
+			at, ok := during(rec, metas[rec.ID], it.CreatedAt)
+			if !ok {
+				continue
+			}
+			i := slices.IndexFunc(evidence, func(e api.CaseEvidence) bool { return e.Media == rec.ID })
+			switch {
+			case i >= 0 && evidence[i].At == nil:
+				evidence[i].At = &at
+			case i < 0 && it.Kind == agent.MediaNote && len(evidence) < maxCaseList:
+				evidence = append(evidence, api.CaseEvidence{Media: rec.ID, At: &at})
+				named[rec.ID] = true
+			}
+		}
+	}
+	return evidence
 }

@@ -11,7 +11,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { HomeProject as T_HOME } from '../../shared/api';
 import { resetProjectSeenForTest } from '../lib/attention';
-import { buildFixtures, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile } from './fixtures';
+import { buildFixtures, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile, setMediaSteps } from './fixtures';
 import { setDraft } from '../lib/drafts';
 import { screen } from './notifications';
 import { seedPages } from './pages';
@@ -172,6 +172,24 @@ function crowded(): T.MediaItem[] {
     setMediaFile(`agent-15-rec${i}`, new URL('./concepts/media/settings.webm', import.meta.url).href);
     items.push({ ...items[0], id: `agent-15-rec${i}`, name: `walkthrough-${i}-at-another-size`, createdAt: ago((4 + i) * min) });
   }
+  // The second, made with no notes, is cut by what agent-15 did on its
+  // display (L2), its still stretches as ffmpeg finds them in settings.webm.
+  setMediaSteps('agent-15-rec2', {
+    from: 'actions',
+    duration: 17.25,
+    idle: [
+      { from: 2.05, to: 5.4 },
+      { from: 5.75, to: 8.9 },
+      { from: 10.15, to: 13.15 },
+      { from: 13.95, to: 17.25 },
+    ],
+    steps: [
+      { at: 0, title: 'Open localhost:5173/settings' },
+      { at: 5.3, title: 'Click Models', detail: 'Press Ctrl+L' },
+      { at: 8.8, title: 'Click Resources' },
+      { at: 13, title: 'Resize to 800×600' },
+    ],
+  });
   return items;
 }
 
@@ -192,6 +210,24 @@ function pairs(): T.MediaItem[] {
     setMediaFile(id, video);
     return { ...base, id, kind: 'recording', name: `settings walkthrough (${side})`, mime: 'video/webm', meta: { duration: 17, pair: 'settings-walkthrough', side }, createdAt: ago(at) };
   };
+  // Their steps, as the daemon cuts them from what agent-15 did on its
+  // display (L2), and the stretches where settings.webm stands still, as
+  // ffmpeg's freezedetect finds them in it. The after did one step the
+  // before didn't, and left out one it did: the comparison lines the rest up.
+  const idle = [
+    { from: 2.05, to: 5.4 },
+    { from: 5.75, to: 8.9 },
+    { from: 10.15, to: 13.15 },
+    { from: 13.95, to: 17.25 },
+  ];
+  const step = (at: number, title: string, detail?: string) => ({ at, title, detail });
+  setMediaSteps('pr-walk-before', { from: 'actions', duration: 17.25, idle, steps: [step(0, 'Open Settings'), step(5.3, 'Resize to 1024×768'), step(8.8, 'Resize to 800×600'), step(13, 'Scroll the section list down')] });
+  setMediaSteps('pr-walk-after', {
+    from: 'actions',
+    duration: 17.25,
+    idle,
+    steps: [step(0, 'Open Settings'), step(5.3, 'Resize to 1024×768'), step(8.8, 'Resize to 800×600', 'Click Appearance'), step(13, 'Switch the language to pt-BR')],
+  });
   return [
     shot('pr-counts-before', 'counts-project-dark-1920-before', 30 * min, countsScreen(false, 1920, 1080), 1920, 1080),
     shot('pr-sidebar', 'sidebar-at-1024', 26 * min, new URL('./concepts/media/settings-2.webp', import.meta.url).href, 1280, 800),

@@ -69,6 +69,7 @@ func newDesktopGuardCmd() *cobra.Command {
 			g := &mcp.Guard{Command: args, Timeout: timeout, Name: name, Stderr: cmd.ErrOrStderr()}
 			if browser {
 				g.Before = func() { desktop.EnsureBrowser(cmd.Context(), g.Stderr) }
+				g.Call = desktop.LogPlaywrightCall
 			}
 			return g.Serve(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout())
 		},

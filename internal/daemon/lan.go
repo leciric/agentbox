@@ -1089,10 +1089,11 @@ var lanReads = []*regexp.Regexp{
 	// card of its finished work shows; a project's media and the counts on
 	// its filters, which the phone app's Media screen browses (read only:
 	// deleting, starring, recording and exporting stay the app's); and an
-	// item's file, with range requests so a video seeks.
+	// item's file, with range requests so a video seeks, and a recording's
+	// steps.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/(checkpoints|media)$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
-	regexp.MustCompile(`^/v1/media/[^/]+/(file|thumb)$`),
+	regexp.MustCompile(`^/v1/media/[^/]+/(file|thumb|steps)$`),
 	// The phone app's Usage screen, read only: the token ledger and its
 	// turns (the Tokens tab), each Claude account's last reported usage
 	// limits (named as the app names them, nothing of the credential), and

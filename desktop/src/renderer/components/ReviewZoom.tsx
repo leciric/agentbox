@@ -4,6 +4,7 @@ import type * as T from '../../shared/api';
 import { useT } from '../lib/i18n';
 import { mediaThumbUrl, mediaUrl } from '../lib/media';
 import { nextSpeed, setPlaybackSpeed, speedLabel, usePlaybackSpeed } from '../lib/playback';
+import { skippable, skipTo } from '../lib/recordingSteps';
 import { cn } from '../lib/utils';
 import { canPan, limits, panBy, percent, relate, resolve, transform, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
 import { Kbd } from './ui/card';
@@ -273,16 +274,24 @@ export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s
 
 export interface ClipHandle {
   toggle: () => void;
-  seek: (seconds: number) => void;
+  // seek goes to seconds into it and plays from there, or, with play
+  // false, stops there.
+  seek: (seconds: number, play?: boolean) => void;
+  pause: () => void;
+  playing: () => boolean;
 }
 
 // Clip is a recording in a viewport, playing muted, its poster the daemon's
 // thumbnail (a real frame, not a blank box), with a bar under it: play and
 // pause, a scrubber cut at marks (a recording's chapters), each segment
 // titled over it so the steps read at a glance and a click starts one, the
-// time, and the speed (1×, 1.5×, 2×, remembered: lib/playback.ts). A click
-// on the picture plays or pauses it. Given a size it is a box that size and
-// its bar (barHeightOf); without, it fills its parent.
+// time, and the speed (1×, 1.5×, 2×, remembered: lib/playback.ts). The
+// stretches where its screen stands still (idle, from the daemon) are
+// hatched on the bar and skipped as it plays, but for a moment at each end
+// (lib/recordingSteps.ts skippable). A click on the picture plays or
+// pauses it. Given a size it is a box that size and its bar (barHeightOf);
+// without, it fills its parent; with bare, it has no bar, and whoever shows
+// it drives it through its handle (ReviewSteps).
 export function Clip({
   ref,
   item,
@@ -294,10 +303,13 @@ export function Clip({
   onPort,
   dark,
   marks = [],
+  idle,
   chapter = -1,
   startAt = 0,
   autoPlay = false,
+  bare = false,
   onTime,
+  onPlaying,
   onUse,
   over,
 }: {
@@ -311,10 +323,13 @@ export function Clip({
   onPort?: (port: Size) => void;
   dark: boolean;
   marks?: readonly { at: number; title: string }[];
+  idle?: readonly T.MediaSpan[];
   chapter?: number;
   startAt?: number;
   autoPlay?: boolean;
+  bare?: boolean;
   onTime?: (seconds: number) => void;
+  onPlaying?: (playing: boolean) => void;
   // onUse is a press on it: the one Space plays is the one last used.
   onUse?: () => void;
   over?: (rect: Rect) => ReactNode;
@@ -330,17 +345,51 @@ export function Clip({
     if (video.current) video.current.playbackRate = speed;
   }, [speed]);
   const titled = marks.length > 1 && marks.some((m) => m.title);
-  const seek = (s: number) => {
+  const skips = skippable(idle);
+  const skipsKey = skips.map((s) => `${s.from}-${s.to}`).join(',');
+  const [skipped, setSkipped] = useState(0);
+  // While it plays, a frame inside an idle stretch jumps past it: checked
+  // every frame, since timeupdate comes only four times a second.
+  useEffect(() => {
     const v = video.current;
-    if (!v) return;
+    if (!playing || !v || !skips.length) return;
+    let frame = 0;
+    const check = () => {
+      const to = skipTo(skips, v.currentTime);
+      if (to !== undefined && !v.seeking) {
+        setSkipped(to - v.currentTime);
+        v.currentTime = to;
+      }
+      frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- skips is skipsKey
+  }, [playing, skipsKey]);
+  useEffect(() => {
+    if (!skipped) return;
+    const done = setTimeout(() => setSkipped(0), 1200);
+    return () => clearTimeout(done);
+  }, [skipped]);
+  // A seek asked for before the video is on the page (its viewport puts it
+  // there once measured) waits for it to load.
+  const pending = useRef<{ s: number; play: boolean }>(undefined);
+  const seek = (s: number, play = true) => {
+    const v = video.current;
+    setTime(s);
+    if (!v || v.readyState < 1) {
+      pending.current = { s, play };
+      return;
+    }
     v.currentTime = s;
-    void v.play().catch(() => {});
+    if (play) void v.play().catch(() => {});
+    else v.pause();
   };
   const toggle = () => {
     const v = video.current;
     if (v) void (v.paused ? v.play().catch(() => {}) : v.pause());
   };
-  useImperativeHandle(ref, () => ({ seek, toggle }));
+  useImperativeHandle(ref, () => ({ seek, toggle, pause: () => video.current?.pause(), playing: () => !!video.current && !video.current.paused }));
   // The scrubber's segments: one per chapter, or the whole recording.
   const starts = marks.length ? marks.map((c) => c.at) : [0];
   if (broken) {
@@ -372,7 +421,12 @@ export function Clip({
           onLoadedMetadata={(e) => {
             if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration);
             e.currentTarget.playbackRate = speed;
-            if (startAt) e.currentTarget.currentTime = startAt;
+            const asked = pending.current;
+            pending.current = undefined;
+            if (asked) {
+              e.currentTarget.currentTime = asked.s;
+              if (asked.play) void e.currentTarget.play().catch(() => {});
+            } else if (startAt) e.currentTarget.currentTime = startAt;
           }}
           onTimeUpdate={(e) => {
             setTime(e.currentTarget.currentTime);
@@ -380,64 +434,101 @@ export function Clip({
           }}
           onPlay={() => {
             setPlaying(true);
+            onPlaying?.(true);
             onUse?.();
           }}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false);
+            onPlaying?.(false);
+          }}
           onError={() => setBroken(true)}
           className="block size-full object-contain"
         />
+        {skipped > 0 && (
+          <span className="pointer-events-none absolute bottom-3 right-3 rounded-md bg-black/70 px-2 py-1 text-caption text-white/85" data-review-skipped>
+            {t('review.skippedIdle', { seconds: skipped.toFixed(1) })}
+          </span>
+        )}
       </Viewport>
-      <div className="flex shrink-0 items-end gap-3 px-3 py-2 text-white" data-review-player-bar>
-        <button type="button" onClick={toggle} aria-label={t(playing ? 'review.pause' : 'review.play')} title={`${t(playing ? 'review.pause' : 'review.play')} (Space)`} className="flex h-5 items-center text-white/85 hover:text-white">
-          {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
-        </button>
-        <div className="flex min-w-0 flex-1 items-end gap-1" data-review-steps={titled ? marks.length : undefined}>
-          {starts.map((start, i) => {
-            const end = starts[i + 1] ?? length;
-            const span = Math.max(end - start, 0.001);
-            const p = Math.max(0, Math.min(1, (time - start) / span));
-            const on = i === chapter && marks.length > 0;
-            return (
-              <button
-                key={`${start}-${i}`}
-                type="button"
-                title={marks[i]?.title}
-                aria-label={marks[i]?.title ?? t('review.play')}
-                aria-current={on || undefined}
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  // A click on a step's title starts the step; on its bar, where it lands.
-                  seek(titled && e.clientY < r.bottom - 12 ? start : start + ((e.clientX - r.left) / r.width) * span);
-                }}
-                className="group flex min-w-1 flex-col items-stretch gap-1"
-                style={{ flex: `${span} 1 0` }}
-                data-review-step={titled ? i + 1 : undefined}
-              >
-                {titled && <span className={cn('block truncate text-left text-micro leading-4', on ? 'text-white' : 'text-white/55 group-hover:text-white/85')}>{marks[i]?.title}</span>}
-                <span className="flex h-5 items-center">
-                  <span className={cn('block h-1 w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover:h-1.5', on && 'h-1.5')}>
-                    <span className="block h-full bg-white" style={{ width: `${p * 100}%` }} />
+      {!bare && (
+        <div className="flex shrink-0 items-end gap-3 px-3 py-2 text-white" data-review-player-bar data-review-idle={skips.length || undefined}>
+          <button type="button" onClick={toggle} aria-label={t(playing ? 'review.pause' : 'review.play')} title={`${t(playing ? 'review.pause' : 'review.play')} (Space)`} className="flex h-5 items-center text-white/85 hover:text-white">
+            {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
+          </button>
+          <div className="flex min-w-0 flex-1 items-end gap-1" data-review-steps={titled ? marks.length : undefined}>
+            {starts.map((start, i) => {
+              const end = starts[i + 1] ?? length;
+              const span = Math.max(end - start, 0.001);
+              const p = Math.max(0, Math.min(1, (time - start) / span));
+              const on = i === chapter && marks.length > 0;
+              return (
+                <button
+                  key={`${start}-${i}`}
+                  type="button"
+                  title={marks[i]?.title}
+                  aria-label={marks[i]?.title ?? t('review.play')}
+                  aria-current={on || undefined}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    // A click on a step's title starts the step; on its bar, where it lands.
+                    seek(titled && e.clientY < r.bottom - 12 ? start : start + ((e.clientX - r.left) / r.width) * span);
+                  }}
+                  className="group flex min-w-1 flex-col items-stretch gap-1"
+                  style={{ flex: `${span} 1 0` }}
+                  data-review-step={titled ? i + 1 : undefined}
+                >
+                  {titled && <span className={cn('block truncate text-left text-micro leading-4', on ? 'text-white' : 'text-white/55 group-hover:text-white/85')}>{marks[i]?.title}</span>}
+                  <span className="flex h-5 items-center">
+                    <span className={cn('relative block h-1 w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover:h-1.5', on && 'h-1.5')}>
+                      <span className="block h-full bg-white" style={{ width: `${p * 100}%` }} />
+                      <IdleHatch idle={skips} from={start} to={end} />
+                    </span>
                   </span>
-                </span>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
+          <span className="flex h-5 shrink-0 items-center text-caption tabular-nums text-white/70">
+            {clock(time)} / {clock(length)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPlaybackSpeed(nextSpeed(speed))}
+            className={cn('flex h-5 w-9 shrink-0 items-center justify-center rounded text-caption font-medium tabular-nums hover:bg-white/10', speed === 1 ? 'text-white/60' : 'text-white')}
+            aria-label={t('review.speed', { speed: speedLabel(speed) })}
+            title={t('review.speedTitle')}
+            data-review-speed={speed}
+          >
+            {speedLabel(speed)}
+          </button>
         </div>
-        <span className="flex h-5 shrink-0 items-center text-caption tabular-nums text-white/70">
-          {clock(time)} / {clock(length)}
-        </span>
-        <button
-          type="button"
-          onClick={() => setPlaybackSpeed(nextSpeed(speed))}
-          className={cn('flex h-5 w-9 shrink-0 items-center justify-center rounded text-caption font-medium tabular-nums hover:bg-white/10', speed === 1 ? 'text-white/60' : 'text-white')}
-          aria-label={t('review.speed', { speed: speedLabel(speed) })}
-          title={t('review.speedTitle')}
-          data-review-speed={speed}
-        >
-          {speedLabel(speed)}
-        </button>
-      </div>
+      )}
     </div>
+  );
+}
+
+// IdleHatch hatches the stretches of a bar's segment, from to to seconds,
+// that the player skips, so a reviewer sees where the recording stood still.
+export function IdleHatch({ idle, from, to }: { idle: readonly T.MediaSpan[]; from: number; to: number }) {
+  const span = to - from;
+  if (!(span > 0)) return null;
+  return (
+    <>
+      {idle
+        .filter((s) => s.to > from && s.from < to)
+        .map((s) => {
+          const left = (Math.max(s.from, from) - from) / span;
+          const width = (Math.min(s.to, to) - Math.max(s.from, from)) / span;
+          return (
+            <span
+              key={`${s.from}-${s.to}`}
+              className="pointer-events-none absolute inset-y-0 text-black/60"
+              style={{ left: `${left * 100}%`, width: `${width * 100}%`, backgroundImage: 'repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 4px)' }}
+              data-review-idle-span
+            />
+          );
+        })}
+    </>
   );
 }
 

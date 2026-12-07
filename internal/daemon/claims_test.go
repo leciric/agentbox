@@ -220,3 +220,36 @@ func TestClaimsEndpoints(t *testing.T) {
 		t.Errorf("rewriting one at the limit: %v", err)
 	}
 }
+
+// A claim's recording starts at its step (L2): a note naming the claim,
+// made while a recording ran, starts the recording it already holds there,
+// and brings in one it doesn't, at that moment; a screenshot naming it
+// starts a recording the claim holds, but brings in none.
+func TestAgentClaimStartsAtItsStep(t *testing.T) {
+	t0 := time.Now()
+	items := []state.Media{
+		{ID: "take", Kind: agent.MediaRecording, Name: "saving", Meta: `{"claims":["saves"],"duration":20,"recorded":30,"cuts":[{"from":2,"to":6}]}`, CreatedAt: t0},
+		{ID: "n1", Kind: agent.MediaNote, Name: "Blur the field", Meta: `{"claims":["saves"]}`, CreatedAt: t0.Add(10 * time.Second)},
+		{ID: "n2", Kind: agent.MediaNote, Name: "The menu", Meta: `{"claims":["menu"]}`, CreatedAt: t0.Add(12 * time.Second)},
+		{ID: "shot", Kind: agent.MediaScreenshot, Name: "export", Meta: `{"claims":["export"]}`, CreatedAt: t0.Add(14 * time.Second)},
+	}
+	claims := []api.AgentClaim{{ID: "saves", Text: "It saves on blur"}, {ID: "menu", Text: "The menu opens"}, {ID: "export", Text: "Export is there"}}
+	got := withAgentClaims(inferCase(items, nil), claims, items)
+	at := func(c api.CaseClaim, media string) float64 {
+		for _, e := range c.Evidence {
+			if e.Media == media && e.At != nil {
+				return *e.At
+			}
+		}
+		return -1
+	}
+	if a := at(got.Claims[0], "take"); a != 6 || len(got.Claims[0].Evidence) != 1 {
+		t.Errorf("saves: %+v, at %v; want the recording alone, at 6s of video (10s less the 4s cut)", got.Claims[0].Evidence, a)
+	}
+	if a := at(got.Claims[1], "take"); a != 8 || got.Claims[1].Status != api.CaseShown {
+		t.Errorf("menu: %+v; want the recording brought in at 8s, shown", got.Claims[1])
+	}
+	if ev := got.Claims[2].Evidence; len(ev) != 1 || ev[0].Media != "shot" {
+		t.Errorf("export: %+v; want the screenshot alone", ev)
+	}
+}

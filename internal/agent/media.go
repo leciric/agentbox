@@ -831,6 +831,7 @@ fi
 cat "$dir/recording.json"
 echo
 if [ -s "$dir/recording.cuts" ]; then printf 'cuts '; cat "$dir/recording.cuts"; echo; fi
+if [ -s "$dir/recording.actions" ]; then head -n 2000 "$dir/recording.actions" | sed 's/^/action /'; fi
 ffprobe -v error -show_entries stream=width,height:format=duration -of csv=p=0 "$out" || true`, agentStateDir)
 }
 
@@ -850,7 +851,13 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 		return state.Media{}, fmt.Errorf("reading the recording's details: %w", err)
 	}
 	meta := MediaMeta{Target: cmpOr(st.Target, "display"), Pair: st.Pair, Side: st.Side, Claims: st.Claims}
+	var actions strings.Builder
 	for _, line := range lines[1:] {
+		if a, ok := strings.CutPrefix(line, "action "); ok {
+			actions.WriteString(a)
+			actions.WriteByte('\n')
+			continue
+		}
 		if c, ok := strings.CutPrefix(line, "cuts "); ok {
 			var cuts desktop.Cuts
 			if json.Unmarshal([]byte(c), &cuts) == nil && len(cuts.Cuts) > 0 {
@@ -926,6 +933,14 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 		p.discard()
 		return state.Media{}, fmt.Errorf("keeping the recording: %w (it is still in the agent, at %s)", err, inAgent)
 	}
+	// What the agent did on its display while it recorded, beside the
+	// video, for the review to cut it into steps with
+	// (internal/daemon/media_steps.go).
+	if acts := desktop.ReadActions([]byte(actions.String())); len(acts) > 0 {
+		if b, err := json.Marshal(acts); err == nil {
+			_ = os.WriteFile(filepath.Join(p.dir, RecordingActionsName), b, 0o644)
+		}
+	}
 	item, err := m.saveMedia(ctx, p, file, meta)
 	if err != nil {
 		return state.Media{}, err
@@ -933,6 +948,11 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 	_, _ = m.Runtime.Exec(context.WithoutCancel(ctx), a.Instance, "sh", "-c", "rm -f "+remote+"/recording.* "+remote+"/input.*")
 	return item, nil
 }
+
+// RecordingActionsName is the file beside a recording, in its item's
+// directory, that lists what the agent did on its display while it
+// recorded: desktop.Actions, as JSON.
+const RecordingActionsName = ".actions.json"
 
 var errStagedNotFile = errors.New("the recording the agent left isn't a file")
 
@@ -1029,7 +1049,13 @@ else echo file; stat -c %%s "$p"; fi`, shellQuote(path)))
 }
 
 // AddNote keeps a short text, like a summary of what the agent did.
-func (m *Manager) AddNote(ctx context.Context, a state.Agent, text, name, source string) (state.Media, error) {
+// A note made while a recording runs starts a step of it; claims, the
+// agent's claims it is proof of, point those claims at that step.
+func (m *Manager) AddNote(ctx context.Context, a state.Agent, text, name, source string, claims ...string) (state.Media, error) {
+	claims, err := checkClaims(claims)
+	if err != nil {
+		return state.Media{}, err
+	}
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return state.Media{}, errors.New("the note is empty")
@@ -1046,7 +1072,7 @@ func (m *Manager) AddNote(ctx context.Context, a state.Agent, text, name, source
 		return state.Media{}, err
 	}
 	p.item.Text = text
-	item, err := m.saveMedia(ctx, p, "", MediaMeta{})
+	item, err := m.saveMedia(ctx, p, "", MediaMeta{Claims: claims})
 	_ = os.Remove(p.dir) // a note has no file
 	return item, err
 }
