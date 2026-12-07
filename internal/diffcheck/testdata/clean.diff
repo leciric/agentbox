@@ -1,0 +1,39 @@
+diff --git a/pkg/sum.go b/pkg/sum.go
+index 6742890..ff93444 100644
+--- a/pkg/sum.go
++++ b/pkg/sum.go
+@@ -7,3 +7,11 @@ func Sum(xs []int) int {
+ 	}
+ 	return t
+ }
++
++// Mean is the average of xs, 0 for none.
++func Mean(xs []int) int {
++	if len(xs) == 0 {
++		return 0
++	}
++	return Sum(xs) / len(xs)
++}
+diff --git a/pkg/sum_test.go b/pkg/sum_test.go
+index d32fcfc..c04dcef 100644
+--- a/pkg/sum_test.go
++++ b/pkg/sum_test.go
+@@ -4,7 +4,7 @@ import "testing"
+ 
+ func TestSum(t *testing.T) {
+ 	if got := Sum([]int{1, 2}); got != 3 {
+-		t.Fatalf("Sum = %d, want 3", got)
++		t.Fatalf("Sum = %d, want 3 (1+2)", got)
+ 	}
+ }
+ 
+@@ -19,3 +19,9 @@ func TestSumNegative(t *testing.T) {
+ 		t.Errorf("Sum = %d, want -3", got)
+ 	}
+ }
++
++func TestMean(t *testing.T) {
++	if got := Mean([]int{2, 4}); got != 3 {
++		t.Errorf("Mean = %d, want 3 (1+2)", got)
++	}
++}

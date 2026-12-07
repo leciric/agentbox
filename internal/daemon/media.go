@@ -98,7 +98,7 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 			if err := readJSON(r, &req); err != nil {
 				return err
 			}
-			status, err := m.StartRecording(ctx, a, req.Target, req.Input, req.Name, time.Duration(req.LimitSeconds)*time.Second, req.NoTrim, req.WholeDisplay, source)
+			status, err := m.StartRecording(ctx, a, req.Target, req.Input, req.Name, time.Duration(req.LimitSeconds)*time.Second, req.NoTrim, req.WholeDisplay, req.NoEdit, source, agent.MediaPair{Pair: req.Pair, Side: req.Side}, req.Claims)
 			if err != nil {
 				return err
 			}
@@ -130,17 +130,17 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 		case "screenshot":
 			var req api.ScreenshotRequest
 			if err = readJSON(r, &req); err == nil {
-				item, err = m.Screenshot(ctx, a, agent.ScreenshotOptions{Target: req.Target, FullPage: req.FullPage, Name: req.Name, Source: source})
+				item, err = m.Screenshot(ctx, a, agent.ScreenshotOptions{Target: req.Target, FullPage: req.FullPage, Name: req.Name, Source: source, MediaPair: agent.MediaPair{Pair: req.Pair, Side: req.Side}, Claims: req.Claims, Focus: req.Focus})
 			}
 		case "add":
 			var req api.AddMediaRequest
 			if err = readJSON(r, &req); err == nil {
-				item, err = m.AddMedia(ctx, a, agent.AddMediaOptions{Path: req.Path, Kind: req.Kind, Name: req.Name, Source: source})
+				item, err = m.AddMedia(ctx, a, agent.AddMediaOptions{Path: req.Path, Kind: req.Kind, Name: req.Name, Source: source, MediaPair: agent.MediaPair{Pair: req.Pair, Side: req.Side}, Claims: req.Claims})
 			}
 		case "note":
 			var req api.NoteRequest
 			if err = readJSON(r, &req); err == nil {
-				item, err = m.AddNote(ctx, a, req.Text, req.Name, source)
+				item, err = m.AddNote(ctx, a, req.Text, req.Name, source, req.Claims...)
 			}
 		case "logs":
 			var req api.LogsRequest
@@ -154,6 +154,7 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 		if err != nil {
 			return err
 		}
+		s.warmSteps(item)
 		// Labelled as the Media lists label it, so the app can put it
 		// straight into a list it's showing.
 		labelled := toAPIMedia(item, m.MediaPath(item))
@@ -220,11 +221,18 @@ func (s *Server) serveMediaFile(w http.ResponseWriter, r *http.Request, item sta
 		return err
 	}
 	file := root
+	var meta api.MediaMeta
+	_ = json.Unmarshal([]byte(item.Meta), &meta)
+	if r.URL.Query().Get("raw") != "" {
+		if meta.Raw == "" || strings.ContainsAny(meta.Raw, `/\`) {
+			return fmt.Errorf("media %s has no unedited original: %w", item.ID, state.ErrNotFound)
+		}
+		root = filepath.Join(filepath.Dir(root), meta.Raw)
+		file = root
+	}
 	if info.IsDir() {
 		rel := r.URL.Query().Get("path")
 		if rel == "" {
-			var meta api.MediaMeta
-			_ = json.Unmarshal([]byte(item.Meta), &meta)
 			rel = meta.Entry
 		}
 		if rel == "" {
@@ -276,8 +284,19 @@ func (s *Server) selfDeleteMedia(self func(*http.Request) (state.Agent, error)) 
 		if err != nil {
 			return err
 		}
-		if item.Project != a.Project || item.Agent != a.Name {
+		if item.Project != a.Project || item.Agent != a.Name || item.Superseded {
 			return fmt.Errorf("media %s: %w", item.ID, state.ErrNotFound)
+		}
+		if s.heldByRound(r.Context(), a, item.ID) {
+			// Round two compares with it (reviewround.go): out of the
+			// agent's media, but kept.
+			if err := s.store.SupersedeMedia(r.Context(), item.ID); err != nil {
+				return err
+			}
+			s.cases.moved(a.Ref())
+			s.events.publish(api.EventMedia, api.MediaItem{ID: item.ID, Agent: item.Ref(), Kind: item.Kind, Name: item.Name, Removed: true})
+			w.WriteHeader(http.StatusNoContent)
+			return nil
 		}
 		return s.removeMedia(w, r, item)
 	}
@@ -420,7 +439,7 @@ func (s *Server) mediaToDelete(ctx context.Context, project, agent string, req a
 				return failed != nil
 			}
 			// The same search as the list's, so "Delete all" takes what it showed.
-			item, err := labels.label(it)
+			item, err := labels.unplaced(it)
 			failed = err
 			return err != nil || !mediaMatches(item, terms)
 		})
