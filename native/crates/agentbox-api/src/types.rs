@@ -1073,6 +1073,25 @@ pub struct ForkRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MoveRequest {
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MoveResult {
+    pub agent: Agent,
+    pub from: String,
+    pub to: String,
+    pub head: String,
+    pub wip: String,
+    #[serde(rename = "sessionCarried")]
+    pub session_carried: bool,
+    pub resumed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct UpdateAgentRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -8410,6 +8429,7 @@ pub const FEATURE_MENU_OPEN_TERMINAL: &str = "menu.agent.open_terminal";
 pub const FEATURE_MENU_INFO: &str = "menu.agent.info";
 pub const FEATURE_MENU_LIFECYCLE: &str = "menu.agent.lifecycle";
 pub const FEATURE_MENU_RETIRE: &str = "menu.agent.retire";
+pub const FEATURE_MENU_MOVE: &str = "menu.agent.move";
 pub const FEATURE_MENU_COPY_BRANCH: &str = "menu.agent.copy_branch";
 pub const FEATURE_MENU_OPEN_PULL_REQUEST: &str = "menu.agent.open_pr";
 pub const FEATURE_MENU_DESTROY: &str = "menu.agent.destroy";

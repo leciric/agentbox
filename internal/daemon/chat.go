@@ -43,7 +43,7 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 		}
 		if p != nil {
 			proc := chat.StartRemote(p.Stdin, p.Stdout, p, stderr)
-			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved, auth
+			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
 			proc.ExitCause = func(waitErr error) string { return s.chatKilledWhy(a, waitErr) }
 			return proc, nil
 		}
@@ -67,7 +67,7 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 	}
 	// Its AI tool runs again: a turn that dies from here on is a failure.
 	s.agentBack(a.Ref())
-	proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved, auth
+	proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
 	return proc, nil
 }
 

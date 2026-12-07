@@ -1607,6 +1607,33 @@ type RecreateRequest struct {
 	Stopped bool `json:"stopped,omitempty"`
 }
 
+// MoveRequest moves an agent to another machine, where it carries on from
+// where it was: its branch, its worktree with what is uncommitted and
+// untracked in it, its conversation and, for Claude Code, its session. What
+// ran in its machine — processes, Docker containers, its desktop — doesn't
+// come along. Its row, chat, pull request watch and review stay its own.
+type MoveRequest struct {
+	// To is where: "local" for this machine, or "pool:<name>".
+	To string `json:"to"`
+}
+
+// MoveResult is what a move job answers.
+type MoveResult struct {
+	Agent Agent `json:"agent"`
+	// From and To are the placements it moved between.
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Head is its branch's commit, and WIP the commit of its worktree on it,
+	// as they were moved.
+	Head string `json:"head"`
+	WIP  string `json:"wip"`
+	// SessionCarried says its AI tool's session came along and resumes;
+	// otherwise a new session is told the conversation.
+	SessionCarried bool `json:"sessionCarried"`
+	// Resumed says a turn the move cut short carries on there.
+	Resumed bool `json:"resumed"`
+}
+
 // MigrationCheckRequest asks the daemon to compare what it has with a copy of
 // another installation's state.db it was made from (POST /v1/migration/check).
 type MigrationCheckRequest struct {
@@ -2992,6 +3019,9 @@ const (
 	// AgentBox couldn't, or wouldn't any more, place again: it stays
 	// stopped. Summary says why.
 	AgentMachineLost = "machine_lost"
+	// AgentMoved is an agent moved to another machine with its work and
+	// conversation (MoveRequest). Summary says from where to where.
+	AgentMoved = "moved"
 )
 
 // How an agent's last turn left it (Agent.Outcome, AgentEvent.Outcome). A
@@ -4807,6 +4837,7 @@ const (
 	FeatureAgentDestroy        = "agent.destroy"
 	FeatureAgentRetire         = "agent.retire"
 	FeatureAgentFork           = "agent.fork"
+	FeatureAgentMove           = "agent.move"
 	FeatureGroupFanOut         = "group.fan_out"
 	FeatureGroupKeep           = "group.keep"
 	FeatureAgentSnapshot       = "agent.snapshot"
@@ -4863,6 +4894,7 @@ const (
 	FeatureMenuInfo            = "menu.agent.info"
 	FeatureMenuLifecycle       = "menu.agent.lifecycle"
 	FeatureMenuRetire          = "menu.agent.retire"
+	FeatureMenuMove            = "menu.agent.move"
 	FeatureMenuCopyBranch      = "menu.agent.copy_branch"
 	FeatureMenuOpenPullRequest = "menu.agent.open_pr"
 	FeatureMenuDestroy         = "menu.agent.destroy"
@@ -4919,7 +4951,7 @@ var AppFeatures = []string{
 	FeaturePullList, FeatureMemoryView, FeatureTokensView,
 	FeatureSettingsEnvironment, FeatureSettingsAccounts, FeatureSettingsLead, FeatureSettingsAgents,
 	FeatureSettingsGeneral, FeatureSettingsModels, FeatureSettingsResources, FeatureSettingsProject, FeatureSettingsSearch, FeatureSearchOpen,
-	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire,
+	FeatureChatFind, FeatureMenuOpenChat, FeatureMenuOpenTerminal, FeatureMenuInfo, FeatureMenuLifecycle, FeatureMenuRetire, FeatureMenuMove,
 	FeatureMenuCopyBranch, FeatureMenuOpenPullRequest, FeatureMenuDestroy,
 }
 

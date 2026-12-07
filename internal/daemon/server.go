@@ -298,6 +298,8 @@ type Server struct {
 	agentAPIs    map[string]*http.Server  // in-agent API servers, by instance
 	retired      map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
 	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
+	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
+	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
 	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
 	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
 	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
@@ -1368,6 +1370,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/checkpoints", s.listCheckpoints)
 	h("POST /v1/agents/{project}/{agent}/rollback", s.rollback)
 	h("POST /v1/agents/{project}/{agent}/recreate", s.recreate)
+	h("POST /v1/agents/{project}/{agent}/move", s.move)
 	h("POST /v1/migration/check", s.checkMigration)
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)
