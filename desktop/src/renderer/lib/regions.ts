@@ -76,8 +76,13 @@ export function frameOn(port: Size, pic: Size, box: Box): View {
   const w = Math.min(pic.w, box.w + 2 * pad(box.w));
   const h = Math.min(pic.h, box.h + 2 * pad(box.h));
   if (w * h >= pic.w * pic.h * 0.5) return 'fit';
-  const fit = fitView(port, pic).scale;
-  const scale = Math.min(2, Math.max(fit, Math.min(port.w / w, port.h / h)));
-  if (scale < fit * 1.2) return 'fit';
-  return clamp({ scale, cx: box.x + box.w / 2, cy: box.y + box.h / 2 }, port, pic);
+  const fitted = fitView(port, pic);
+  const scale = Math.min(2, Math.max(fitted.scale, Math.min(port.w / w, port.h / h)));
+  const centred = clamp({ scale, cx: box.x + box.w / 2, cy: box.y + box.h / 2 }, port, pic);
+  if (scale >= fitted.scale * 1.2) return centred;
+  // Not worth zooming: fitted, unless fitting shows another part of a tall
+  // (or wide) picture than the change, which is then brought into view.
+  const half = { w: port.w / 2 / fitted.scale, h: port.h / 2 / fitted.scale };
+  const inView = box.x >= fitted.cx - half.w && box.x + box.w <= fitted.cx + half.w && box.y >= fitted.cy - half.h && box.y + box.h <= fitted.cy + half.h;
+  return inView ? 'fit' : centred;
 }

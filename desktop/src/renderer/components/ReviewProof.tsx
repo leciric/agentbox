@@ -412,7 +412,7 @@ function Still({ item }: { item: T.MediaItem }) {
   return (
     <>
       {poster ? (
-        <img src={mediaThumbUrl(item)} alt="" draggable={false} loading="lazy" className={cn(cls, 'opacity-80')} onError={() => setPoster(false)} data-review-still={fit} />
+        <img src={mediaThumbUrl(item)} alt="" draggable={false} loading="lazy" className={cn(cls, 'opacity-80')} onLoad={(e) => setLoaded({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })} onError={() => setPoster(false)} data-review-still={fit} />
       ) : (
         <video
           src={`${mediaUrl(item)}#t=0.1`}

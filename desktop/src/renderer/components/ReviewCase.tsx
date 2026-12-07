@@ -263,14 +263,19 @@ function CiPanel({ project, pr }: { project: string; pr: T.PullRequest }) {
   const runs = detail.data?.checkRuns ?? [];
   const c = ciCounts(runs);
   const counted = runs.length - c.skipped;
+  // A head with commit statuses but no check runs has only the pull
+  // request's aggregate state to say.
+  const aggregate = pr.checks === 'failing' ? 'review.case.ciFailing' : pr.checks === 'pending' ? 'review.case.ciPending' : pr.checks === 'passing' ? 'review.case.ciPassing' : undefined;
   const title = !runs.length
-    ? t('review.ci.none', { number: pr.number })
+    ? aggregate
+      ? t('review.ci.aggregate', { number: pr.number, state: t(aggregate) })
+      : t('review.ci.none', { number: pr.number })
     : c.failed
       ? t('review.ci.titleFailed', { count: c.failed, total: counted })
       : c.running
         ? t('review.ci.titleRunning', { count: c.running, total: counted })
         : t('review.ci.titlePassed', { count: c.passed, total: counted });
-  const tone: Tone = !runs.length ? 'none' : c.failed ? 'bad' : c.running ? 'warn' : 'ok';
+  const tone: Tone = !runs.length ? (pr.checks === 'failing' ? 'bad' : pr.checks === 'pending' ? 'warn' : pr.checks === 'passing' ? 'ok' : 'none') : c.failed ? 'bad' : c.running ? 'warn' : 'ok';
   return (
     <Card
       title={detail.isPending ? t('common.loading') : title}

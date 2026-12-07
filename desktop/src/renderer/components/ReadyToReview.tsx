@@ -276,12 +276,24 @@ function ReviewCarousel({
   // listed in full; opened elsewhere, the agent's own row of the project's
   // Work is read (found by its name), which has both.
   const listed = work?.task ? work : undefined;
+  // The search matches more than the name (agent-1 finds agent-10, and any
+  // task that mentions it), so it reads on, a few pages at most, until its
+  // own row turns up.
   const found = useQuery({
     queryKey: ['work', item.project, 'case', item.agent],
-    queryFn: () => api.workPage(new URLSearchParams({ q: item.agent, limit: '20' }), item.project),
+    queryFn: async () => {
+      let cursor = '';
+      for (let i = 0; i < 5; i++) {
+        const page = await api.workPage(new URLSearchParams({ q: item.agent, limit: '50', ...(cursor && { cursor }) }), item.project);
+        const mine = page.items.find((w) => w.item.ref === item.ref);
+        if (mine || !page.next) return mine ?? null;
+        cursor = page.next;
+      }
+      return null;
+    },
     enabled: !phone && !listed,
   });
-  const workItem = listed ?? found.data?.items.find((w) => w.item.ref === item.ref);
+  const workItem = listed ?? found.data ?? undefined;
   const reports = useQuery({
     queryKey: ['memory', item.project, 'reports', item.agent],
     queryFn: () => api.memoryReports(item.project, item.agent),
@@ -308,7 +320,15 @@ function ReviewCarousel({
   });
   const pr = (item.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item.pr;
   // Its check runs, for the rail's CI row and the CI stop.
+  // Read again whenever the project's pull requests are (the pulls event),
+  // so a rerun that fails doesn't leave the rail saying they passed.
   const detail = useQuery({ ...pullDetailQuery(item.project, pr?.number ?? 0), enabled: !!pr && !phone });
+  const pullsRead = pulls.dataUpdatedAt;
+  useEffect(() => {
+    if (pullsRead && pr) void queryClient.invalidateQueries({ queryKey: pullDetailQuery(item.project, pr.number).queryKey });
+    // Only a new read of the list says to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pullsRead]);
   const proof = proofOf(mediaItems, phone ? [] : pagesFor(pages.data, item.ref));
   const tests = testReports(mediaItems);
   const hasMedia = gallery(proof).length > 0;
@@ -477,7 +497,11 @@ function ReviewCarousel({
   // the checks run (when it's on in Settings); Approve where there's no
   // open pull request to merge; else Merge.
   const whenGreen = !phone && !!settings.data?.mergeWhenGreen && prOpen && pr?.checks === 'pending' && !mergeDisabled;
-  const primary: 'local' | 'green' | 'approve' | 'merge' = localMerge ? 'local' : whenGreen ? 'green' : !prOpen ? 'approve' : 'merge';
+  // A merge under way keeps Merge (disabled) where it is: the list already
+  // reads the pull request as merged, and Approve there would take a second
+  // click as a verdict on work whose merge may yet fail.
+  const merging = !!pr && merge.running.has(pr.number);
+  const primary: 'local' | 'green' | 'approve' | 'merge' = localMerge ? 'local' : merging ? 'merge' : whenGreen ? 'green' : !prOpen ? 'approve' : 'merge';
   const pressPrimary = () => (primary === 'local' || primary === 'merge' ? mergeKey() : primary === 'green' ? resolveAndGo() : reviewAndGo());
   const approveLabel = prOpen ? t('review.approveKeepPr') : t('review.approve');
   const approveHint = t('review.approveHint', { agent: item.agent });
@@ -677,7 +701,7 @@ function ReviewCarousel({
                   </>
                 )}
                 {onOpenChat && (
-                  <Button size="sm" variant="ghost" className="h-7 max-sm:px-2" onClick={() => onOpenChat(item, past)} data-review-chat>
+                  <Button size="sm" variant="ghost" className="h-7 max-sm:px-2" onClick={() => onOpenChat(item, past)} aria-label={t('review.chat')} data-review-chat>
                     <MessageSquare />
                     <span className="max-sm:hidden">{t('review.chat')}</span>
                   </Button>

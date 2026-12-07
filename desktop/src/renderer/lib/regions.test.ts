@@ -45,4 +45,9 @@ test('frameOn zooms on a small change, up to twice its pixels, and leaves a larg
   }
   assert.equal(frameOn(port, pic, { x: 0, y: 0, w: 1500, h: 800 }), 'fit');
   assert.equal(frameOn({ w: 0, h: 0 }, pic, { x: 0, y: 0, w: 10, h: 10 }), 'fit');
+  // A tall page whose fit shows its top: a change far down is brought into view.
+  const tall = frameOn({ w: 960, h: 540 }, { w: 960, h: 10000 }, { x: 0, y: 8000, w: 960, h: 16 });
+  assert.notEqual(tall, 'fit');
+  if (tall !== 'fit') assert.equal(tall.cy, 8008);
+  assert.equal(frameOn({ w: 960, h: 540 }, { w: 960, h: 10000 }, { x: 0, y: 100, w: 960, h: 16 }), 'fit');
 });
