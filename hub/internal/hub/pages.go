@@ -176,10 +176,7 @@ func (s *Server) renderPage(w http.ResponseWriter, status int, d pageData) {
 // page a browser waits on while it's approved.
 func (s *Server) qrImage(w http.ResponseWriter, r *http.Request) {
 	code := normalizeCode(r.URL.Query().Get("code"))
-	s.mu.Lock()
-	p := s.pairings[code]
-	s.mu.Unlock()
-	if p == nil {
+	if _, err := s.Store.Ephemeral(r.Context(), ephPairing, code, time.Now()); err != nil {
 		http.NotFound(w, r)
 		return
 	}

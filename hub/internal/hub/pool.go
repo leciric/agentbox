@@ -27,7 +27,8 @@ import (
 // tunnel with the one-time runner token the claim answered; the hub passes
 // the daemon's requests through to it. KEDA reads PathPoolPending and starts
 // the pods: the hub never calls Kubernetes. The queue is in the database;
-// the runners' tunnels are in this process, as environments' are.
+// a runner's tunnel is in the process that accepted it, as an environment's
+// is, and with several replicas the database says which (cluster.go).
 
 const (
 	// maxClaimWait is how long a claim is held open at most.
@@ -60,8 +61,8 @@ const (
 
 // poolRunner is a runner whose tunnel is up.
 type poolRunner struct {
-	session *yamux.Session
-	proxy   *httputil.ReverseProxy
+	heldTunnel
+	proxy *httputil.ReverseProxy
 	// active is when, in Unix milliseconds, its daemon last reached it, or
 	// its tunnel came up: the admin's "last activity".
 	active atomic.Int64
@@ -243,7 +244,14 @@ func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPla
 		out.QueuePosition = n
 		out.Waiting = time.Since(p.CreatedAt) > hubapi.PoolWaitingAfter
 	case hubapi.PoolClaimed:
-		if s.poolRunner(p.ID) != nil {
+		if s.runnerConnected(ctx, p.ID) {
+			if p.ConnectedAt.IsZero() {
+				// Read just before its tunnel came up: read it again, as
+				// the tunnel recorded it.
+				if again, err := s.Store.Placement(ctx, p.ID); err == nil {
+					out.ConnectedAt, out.Left, out.LeftAt = again.ConnectedAt, again.Left, again.LeftAt
+				}
+			}
 			out.Status = hubapi.PoolConnected
 			if out.Left == hubapi.PoolLeftVanished {
 				// It dialled again, as the database is about to say.
@@ -322,6 +330,10 @@ func (s *Server) endPlacement(ctx context.Context, id string) (Placement, error)
 	if run != nil {
 		_ = run.session.Close()
 	}
+	// And the one another replica holds: during a handover, both.
+	if err == nil && hubapi.PoolEnded(p.Status) {
+		s.closeRemote(ctx, tunnelRunner, id)
+	}
 	return p, err
 }
 
@@ -349,6 +361,16 @@ func (s *Server) poolRunner(id string) *poolRunner {
 	s.poolMu.Lock()
 	defer s.poolMu.Unlock()
 	return s.runners[id]
+}
+
+// runnerConnected reports whether the runner of placement id has its tunnel
+// up, here or on another replica.
+func (s *Server) runnerConnected(ctx context.Context, id string) bool {
+	if s.poolRunner(id) != nil {
+		return true
+	}
+	_, ok := s.remoteTunnel(ctx, tunnelRunner, id)
+	return ok
 }
 
 // queuedSignal is closed when a placement is next queued.
@@ -416,6 +438,16 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 	version, arch, node := maxLen(req.Version, 64), maxLen(req.Arch, 32), maxLen(req.Node, 253)
 	ctx := r.Context()
 	deadline := time.Now().Add(min(time.Duration(max(req.Wait, 0))*time.Second, maxClaimWait))
+	if s.draining.Load() {
+		// Going away: the runner asks again, of another replica, in a
+		// moment, by when the load balancer sends it there.
+		select {
+		case <-ctx.Done():
+		case <-time.After(min(time.Until(deadline), time.Second)):
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	for {
 		s.poolUpkeep(ctx)
 		// Taken before looking, so that a placement queued after the look
@@ -452,7 +484,8 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		left := time.Until(deadline)
-		if left <= 0 {
+		if left <= 0 || s.draining.Load() {
+			// Going away: the runner asks again, of another replica.
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		}
@@ -498,6 +531,9 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 	if hubapi.PoolEnded(p.Status) {
 		return httpError{http.StatusGone, "the placement has ended: push the work and exit"}
 	}
+	if s.draining.Load() {
+		return errDraining
+	}
 	// Runners aren't browsers, and authenticate with their token.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -509,8 +545,9 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 		_ = conn.CloseNow()
 		return nil
 	}
-	run := &poolRunner{session: session}
-	run.active.Store(time.Now().UnixMilli())
+	run := &poolRunner{}
+	run.init(tunnelRunner, p.ID, session)
+	run.active.Store(run.connected.UnixMilli())
 	run.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "runner", "runner"
@@ -536,6 +573,14 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	s.poolMu.Lock()
+	// Going away since it was let in: Drain has, or is about to, take the
+	// list of tunnels to hand over, and this one would miss it. It dials
+	// again, to another replica.
+	if s.draining.Load() {
+		s.poolMu.Unlock()
+		_ = session.Close()
+		return nil
+	}
 	// Ended or put back in the queue while the WebSocket was accepted:
 	// nothing to serve.
 	if err := s.Store.PlacementConnected(r.Context(), p.ID, time.Now()); err != nil {
@@ -552,6 +597,11 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 	if old != nil {
 		_ = old.session.Close()
 	}
+	s.holdTunnel(r.Context(), &run.heldTunnel, func() bool {
+		s.poolMu.Lock()
+		defer s.poolMu.Unlock()
+		return s.runners[p.ID] == run
+	})
 	s.logf("runner %s connected for %s (from %s)", p.Runner, p.ID, clientIP(r))
 
 	<-session.CloseChan()
@@ -563,7 +613,8 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 	closing := s.poolClosing
 	s.poolMu.Unlock()
 	s.logf("runner %s disconnected from %s", p.Runner, p.ID)
-	if current && !closing {
+	// Not when it dialled again since, here or on another replica.
+	if s.releaseTunnel(r.Context(), &run.heldTunnel, current) && !closing {
 		// Gone without a word, unless it said why (runnerLeaving), or its
 		// placement ended: the database keeps what it said over this.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
@@ -623,6 +674,9 @@ func (s *Server) runnerProxy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	run := s.poolRunner(p.ID)
+	if (run == nil || s.draining.Load()) && s.forward(w, r, tunnelRunner, p.ID) {
+		return nil
+	}
 	if run == nil {
 		why := "its runner isn't connected"
 		switch {
@@ -634,7 +688,8 @@ func (s *Server) runnerProxy(w http.ResponseWriter, r *http.Request) error {
 		return httpError{http.StatusServiceUnavailable, "the placement has no runner to reach: " + why}
 	}
 	run.active.Store(time.Now().UnixMilli())
-	run.proxy.ServeHTTP(w, r)
+	s.touchTunnel(r.Context(), &run.heldTunnel)
+	s.serveHeld(&run.heldTunnel, run.proxy, w, r)
 	return nil
 }
 
@@ -713,6 +768,9 @@ func (s *Server) deletePoolToken(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.closeRunners(r.Context(), ended)
+	for _, id := range ended {
+		s.closeRemote(r.Context(), tunnelRunner, id)
+	}
 	s.logf("%s revoked the %s token %s (%s), ending %d placements", cmpOr(u.Email, u.Name), t.Kind, t.ID, t.Label, len(ended))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -723,15 +781,19 @@ func (s *Server) queueEntry(ctx context.Context, q QueuedPlacement) (hubapi.Pool
 	view, err := s.placementView(ctx, q.Placement)
 	return hubapi.PoolQueueEntry{
 		PoolPlacement: view, TokenID: q.TokenID, Token: q.TokenLabel, Repo: q.Repo, Branch: q.Branch,
-		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch, LastActiveAt: s.lastActive(q.ID),
+		RunnerVersion: q.RunnerVersion, RunnerArch: q.RunnerArch, LastActiveAt: s.lastActive(ctx, q.ID),
 	}, err
 }
 
 // lastActive is when the runner of placement id was last reached, or its
-// tunnel came up; zero when it isn't connected to this process.
-func (s *Server) lastActive(id string) time.Time {
+// tunnel came up; zero when it isn't connected. Another replica's runner was
+// reached at most touchTunnelEvery before it says.
+func (s *Server) lastActive(ctx context.Context, id string) time.Time {
 	if run := s.poolRunner(id); run != nil {
 		return time.UnixMilli(run.active.Load())
+	}
+	if o, ok := s.remoteTunnel(ctx, tunnelRunner, id); ok {
+		return o.ActiveAt
 	}
 	return time.Time{}
 }
@@ -833,14 +895,28 @@ func (s *Server) poolNow(ctx context.Context) (hubapi.PoolStats, error) {
 	if err != nil {
 		return hubapi.PoolStats{}, err
 	}
-	// Connected is a claimed placement whose tunnel is up in this process.
+	// Connected is a claimed placement whose tunnel is up, in this process
+	// or another replica.
+	ids := map[string]bool{}
 	s.poolMu.Lock()
-	running := min(len(s.runners), c.Claimed)
-	connected := make([]string, 0, len(s.runners))
 	for id := range s.runners {
-		connected = append(connected, id)
+		ids[id] = true
 	}
 	s.poolMu.Unlock()
+	if s.Cluster != nil {
+		owners, err := s.Store.TunnelOwners(ctx, tunnelRunner, alive())
+		if err != nil {
+			return hubapi.PoolStats{}, err
+		}
+		for id := range owners {
+			ids[id] = true
+		}
+	}
+	connected := make([]string, 0, len(ids))
+	for id := range ids {
+		connected = append(connected, id)
+	}
+	running := min(len(connected), c.Claimed)
 	claimedNodes, err := s.Store.ClaimedNodes(ctx)
 	if err != nil {
 		return hubapi.PoolStats{}, err

@@ -94,3 +94,26 @@ dsn
 {{- fail "keda.enabled is true but there is no runner secret, so no runner pods (ScaledJob) would be installed. Set runnerSecret.existingSecret (or runnerSecret.value), or set keda.enabled=false to run the hub with no runners. On `helm upgrade`, keep earlier values with --reset-then-reuse-values." -}}
 {{- end -}}
 {{- end -}}
+
+{{/* The replicas' shared secret (cluster.go): the Secret named, or the chart's own. */}}
+{{- define "agentbox-pool.internalSecretName" -}}
+{{- default (printf "%s-hub-internal" (include "agentbox-pool.fullname" .)) .Values.hub.internalSecret.existingSecret -}}
+{{- end -}}
+
+{{- define "agentbox-pool.internalSecretKey" -}}
+{{- if .Values.hub.internalSecret.existingSecret -}}
+{{- .Values.hub.internalSecret.key -}}
+{{- else -}}
+secret
+{{- end -}}
+{{- end -}}
+
+{{/* The chart's own: the one the Secret already holds, or a new one. */}}
+{{- define "agentbox-pool.internalSecret" -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-hub-internal" (include "agentbox-pool.fullname" .)) -}}
+{{- if and $existing (hasKey $existing.data "secret") -}}
+{{- index $existing.data "secret" | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 48 -}}
+{{- end -}}
+{{- end -}}

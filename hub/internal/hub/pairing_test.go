@@ -230,9 +230,16 @@ func TestPairingDeniedOrExpired(t *testing.T) {
 	}
 
 	late := h.pair(hubapi.HubPairRequest{Kind: hubapi.PairDevice, Label: "slow"})
-	h.server.mu.Lock()
-	h.server.pairings[late.Code].expires = time.Now().Add(-time.Second)
-	h.server.mu.Unlock()
+	ctx := context.Background()
+	p, err := getEphemeral[pairing](ctx, h.store, ephPairing, late.Code, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired := p.v
+	expired.Expires = time.Now().Add(-time.Second)
+	if err := swapEphemeral(ctx, h.store, ephPairing, late.Code, p, expired); err != nil {
+		t.Fatal(err)
+	}
 	if resp := h.do("POST", hubapi.PathPairings+"/"+late.Code+"/approve", owner, nil); resp.StatusCode != 404 {
 		t.Errorf("approving an expired pairing: %d", resp.StatusCode)
 	}

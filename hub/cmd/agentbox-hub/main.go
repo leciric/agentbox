@@ -67,7 +67,8 @@ func dataDir() string {
 func newServerCmd() *cobra.Command {
 	var listen, db, web, cfZone, publicURL string
 	var poolMax int
-	var poolCost, poolRetention, metricsListen string
+	var poolCost, poolRetention, metricsListen, internalListen string
+	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
 	cmd := &cobra.Command{
@@ -108,6 +109,10 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			served := make(chan error, 1)
 			go func() { served <- srv.Serve(ln) }()
 			defer func() { _ = srv.Close() }()
+			cluster, err := clusterConfig(cmp.Or(internalListen, os.Getenv("AGENTBOX_HUB_INTERNAL_LISTEN")), hubDatabase(db))
+			if err != nil {
+				return err
+			}
 			store, err := openStoreRetry(ctx, db, out, dbWait, dbBackoff)
 			if err != nil {
 				return err
@@ -122,6 +127,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				files = os.DirFS(web)
 			}
 			s := &hub.Server{Store: store, Log: cmd.ErrOrStderr(), Web: files, Version: version, URL: publicURL}
+			if cluster != nil {
+				s.Cluster = cluster.Cluster
+			}
 			if poolMax == 0 {
 				if v := os.Getenv("AGENTBOX_HUB_POOL_MAX"); v != "" {
 					if poolMax, err = strconv.Atoi(v); err != nil || poolMax < 0 {
@@ -150,12 +158,61 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.Cloudflare != nil || s.Tailscale != nil {
 				go s.CleanTunnelsEvery(ctx, time.Hour)
 			}
+			if v := os.Getenv("AGENTBOX_HUB_DRAIN_TIMEOUT"); v != "" && !cmd.Flags().Changed("drain-timeout") {
+				if drainTimeout, err = time.ParseDuration(v); err != nil {
+					return fmt.Errorf("$AGENTBOX_HUB_DRAIN_TIMEOUT is %q: a duration, like 90s", v)
+				}
+			}
+			if v := os.Getenv("AGENTBOX_HUB_DRAIN_DELAY"); v != "" && !cmd.Flags().Changed("drain-delay") {
+				if drainDelay, err = time.ParseDuration(v); err != nil {
+					return fmt.Errorf("$AGENTBOX_HUB_DRAIN_DELAY is %q: a duration, like 5s", v)
+				}
+			}
+			s.DrainDelay = drainDelay
+			// The heartbeat goes on while the replica drains: the others
+			// still pass it requests for the tunnels it hasn't handed over.
+			clusterCtx, stopCluster := context.WithCancel(context.WithoutCancel(ctx))
+			defer stopCluster()
+			var isrv *http.Server
+			if cluster != nil {
+				if err := s.Register(ctx); err != nil {
+					return fmt.Errorf("recording this replica: %w", err)
+				}
+				go s.RunCluster(clusterCtx)
+				iln, err := net.Listen("tcp", cluster.Listen)
+				if err != nil {
+					return fmt.Errorf("the internal address: %w", err)
+				}
+				isrv = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: s.InternalHandler()}
+				go func() { _ = isrv.Serve(iln) }()
+				defer func() { _ = isrv.Close() }()
+				_, _ = fmt.Fprintf(out, "Replica %s of the hub, reached by the others at %s\n", cluster.ID, cluster.Address)
+			}
+			// SIGTERM: stop being ready, hand the tunnels over to the other
+			// replicas, finish what is in flight, then go.
+			drained := make(chan struct{})
 			go func() {
+				defer close(drained)
 				<-ctx.Done()
-				s.Close()
-				shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				start := time.Now()
+				_, _ = fmt.Fprintf(out, "Going away: draining for up to %s\n", drainTimeout)
+				drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
 				defer cancel()
-				_ = srv.Shutdown(shutdown)
+				// It goes on serving meanwhile, unready: a load balancer
+				// slow to notice still gets answers.
+				s.Drain(drain)
+				_ = srv.Shutdown(drain)
+				if isrv != nil {
+					_ = isrv.Shutdown(drain)
+				}
+				s.Close()
+				stopCluster()
+				bye, cancelBye := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancelBye()
+				if err := s.Deregister(bye); err != nil {
+					_, _ = fmt.Fprintf(out, "forgetting this replica: %v\n", err)
+				}
+				_, _ = fmt.Fprintf(out, "Drained in %s\n", time.Since(start).Round(time.Millisecond))
 			}()
 			_, _ = fmt.Fprintf(out, "AgentBox hub %s listening on http://%s, with its data in %s\n", version, listen, databaseKind(hubDatabase(db)))
 			switch {
@@ -194,6 +251,8 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
+			// Serve returns as Shutdown begins: wait for the drain.
+			<-drained
 			return nil
 		},
 	}
@@ -204,6 +263,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().IntVar(&poolMax, "pool-max", 0, "the most runner pods the agent pool runs at once (KEDA's maxReplicaCount), which the console shows the pool against (default: $AGENTBOX_HUB_POOL_MAX; none: not shown)")
 	cmd.Flags().StringVar(&poolRetention, "pool-retention", "", "how long the hub keeps an agent pool placement after it ended, for the console's history and report, like 90d or 720h; at least 1d (default: $AGENTBOX_HUB_POOL_RETENTION; none or 0: for ever)")
 	cmd.Flags().StringVar(&metricsListen, "metrics-listen", "", "an address to serve the agent pool's Prometheus metrics on, at /metrics, apart from the hub's own, like 0.0.0.0:9090 (default: $AGENTBOX_HUB_METRICS_LISTEN; none: not served)")
+	cmd.Flags().StringVar(&internalListen, "internal-listen", "", "run as one of several replicas on one Postgres database, serving the others on this address, like 0.0.0.0:8081: with $AGENTBOX_HUB_INTERNAL_SECRET (or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE), the same on each, $AGENTBOX_HUB_REPLICA_ID (default: the hostname) and $AGENTBOX_HUB_REPLICA_HOST, where the others reach this one, on the same port (default: the hostname; or all of it in $AGENTBOX_HUB_REPLICA_ADDRESS, host:port) (default: $AGENTBOX_HUB_INTERNAL_LISTEN; none: the only replica)")
+	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
+	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")
@@ -407,6 +469,46 @@ func secret(name, what string) (string, error) {
 		return "", fmt.Errorf("%s: %w", what, err)
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// replicaCluster is the hub's Cluster, and where it listens for the others.
+type replicaCluster struct {
+	*hub.Cluster
+	Listen string
+}
+
+// clusterConfig makes the hub one replica of several, when it is given an
+// internal address to listen on; nil otherwise.
+func clusterConfig(listen, dsn string) (*replicaCluster, error) {
+	if listen == "" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(dsn, "postgres") {
+		return nil, errors.New("several replicas of the hub (--internal-listen) share a Postgres database: SQLite is one process's")
+	}
+	sec, err := secret("AGENTBOX_HUB_INTERNAL_SECRET", "the replicas' shared secret")
+	if err != nil {
+		return nil, err
+	}
+	if len(sec) < 16 {
+		return nil, errors.New("several replicas of the hub (--internal-listen) need a shared secret of 16 characters or more in $AGENTBOX_HUB_INTERNAL_SECRET or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE")
+	}
+	host, _ := os.Hostname()
+	id := cmp.Or(strings.TrimSpace(os.Getenv("AGENTBOX_HUB_REPLICA_ID")), host)
+	if id == "" {
+		return nil, errors.New("set $AGENTBOX_HUB_REPLICA_ID: this replica's name, unique among them")
+	}
+	_, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return nil, fmt.Errorf("--internal-listen %q: %w", listen, err)
+	}
+	// Its pod's IP, as the downward API gives it: v4 or v6, joined here.
+	address := cmp.Or(strings.TrimSpace(os.Getenv("AGENTBOX_HUB_REPLICA_ADDRESS")),
+		net.JoinHostPort(cmp.Or(strings.TrimSpace(os.Getenv("AGENTBOX_HUB_REPLICA_HOST")), host), port))
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return nil, fmt.Errorf("$AGENTBOX_HUB_REPLICA_ADDRESS %q: host:port, where the other replicas reach this one: %w", address, err)
+	}
+	return &replicaCluster{Cluster: &hub.Cluster{ID: id, Address: address, Secret: sec}, Listen: listen}, nil
 }
 
 // entraConfig is the hub's Entra ID app registration, for Sign in with

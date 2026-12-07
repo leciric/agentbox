@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -64,19 +65,34 @@ type Server struct {
 	// for its history and report; 0 keeps it for ever. At least
 	// MinPoolRetention.
 	PoolRetention time.Duration
+	// Cluster makes this process one of several replicas on one Postgres
+	// database (cluster.go); nil: the only one.
+	Cluster *Cluster
+	// DrainDelay is how long Drain waits, unready but serving as before,
+	// before it hands the tunnels over: long enough for the load balancer
+	// to stop sending it anything new (Kubernetes takes a pod out of its
+	// Service's endpoints a moment after it is told to stop), so that the
+	// tunnels dialling again land on another replica. It stands in for a
+	// preStop sleep, which the hub's image has no shell for.
+	DrainDelay time.Duration
+
+	// draining is set once Drain began: the process is going away.
+	draining atomic.Bool
+	// publishMu orders the writes of this process's tunnel records
+	// (holdTunnel, restoreTunnels).
+	publishMu sync.Mutex
+	// forwarding counts the requests being passed on to other replicas.
+	forwarding atomic.Int64
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links
 	mu       sync.Mutex
 	tunnels  map[string]*tunnel // connected environments, by ID
+	// Failed sign-ins by address, per process: with several replicas, an
+	// address gets that many tries on each.
 	failures map[string][]time.Time
-	pairings map[string]*pairing // waiting, approved or denied, by code
-	// Sign-ins with Microsoft waiting for the browser to come back, by state.
-	entraFlows map[string]entraFlow
-	// Remote MCP (mcp.go): pairings' codes waiting to be typed, by code, and
-	// authorization codes waiting to be exchanged, by hash.
-	mcpCodes   map[string]mcpCode
-	oauthCodes map[string]oauthCode
+	// When expired pairings and codes were last deleted (ephemeral.go).
+	ephemeralPruned time.Time
 
 	// The agent pool (pool.go): the runners whose tunnel is up, by
 	// placement; a channel closed when a placement is queued, for the
@@ -91,9 +107,8 @@ type Server struct {
 }
 
 type tunnel struct {
-	session   *yamux.Session
-	proxy     *httputil.ReverseProxy
-	connected time.Time
+	heldTunnel
+	proxy *httputil.ReverseProxy
 }
 
 type httpError struct {
@@ -156,6 +171,10 @@ func (s *Server) Handler() http.Handler {
 	h(http.MethodGet+" "+hubapi.PathHealth, func(w http.ResponseWriter, r *http.Request) error {
 		return writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+	// Ready only while the database answers and the process isn't going
+	// away: what the load balancer sends requests by. /healthz is for being
+	// alive.
+	h(http.MethodGet+" "+hubapi.PathReady, s.ready)
 	h(http.MethodGet+" "+hubapi.PathInfo, s.info)
 	h(http.MethodPost+" "+hubapi.PathSetup, s.setup)
 	h(http.MethodPost+" "+hubapi.PathPair, s.startPairing)
@@ -418,13 +437,16 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, toAPIUser(u))
 }
 
-func (s *Server) toAPIEnvironment(e Environment) hubapi.HubEnvironment {
+func (s *Server) toAPIEnvironment(ctx context.Context, e Environment) hubapi.HubEnvironment {
 	out := hubapi.HubEnvironment{ID: e.ID, Name: e.Name, LastSeenAt: e.LastSeenAt, Version: e.Version, Hostname: e.Hostname, CreatedAt: e.CreatedAt}
 	s.mu.Lock()
-	if t := s.tunnels[e.ID]; t != nil {
-		out.Online, out.ConnectedAt = true, t.connected
-	}
+	t := s.tunnels[e.ID]
 	s.mu.Unlock()
+	if t != nil {
+		out.Online, out.ConnectedAt = true, t.connected
+	} else if o, ok := s.remoteTunnel(ctx, tunnelEnvironment, e.ID); ok {
+		out.Online, out.ConnectedAt = true, o.ConnectedAt
+	}
 	return out
 }
 
@@ -447,7 +469,7 @@ func (s *Server) listEnvironments(w http.ResponseWriter, r *http.Request) error 
 	}
 	out := make([]hubapi.HubEnvironment, 0, len(envs))
 	for _, e := range envs {
-		env := s.toAPIEnvironment(e)
+		env := s.toAPIEnvironment(r.Context(), e)
 		if t, ok := byID[e.ID]; ok && t.address() != "" {
 			env.Transport, env.Address = t.transport(), t.address()
 		}
@@ -469,7 +491,7 @@ func (s *Server) createEnvironment(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusCreated, hubapi.HubEnvironmentToken{Environment: s.toAPIEnvironment(e), Token: token})
+	return writeJSON(w, http.StatusCreated, hubapi.HubEnvironmentToken{Environment: s.toAPIEnvironment(r.Context(), e), Token: token})
 }
 
 // addEnvironment adds an environment, and its token. With another name taken,
@@ -518,12 +540,7 @@ func (s *Server) deleteEnvironment(w http.ResponseWriter, r *http.Request) error
 	if err := s.Store.DeleteEnvironment(r.Context(), e.ID); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	t := s.tunnels[e.ID]
-	s.mu.Unlock()
-	if t != nil {
-		_ = t.session.Close()
-	}
+	s.closeEnvironment(r.Context(), e.ID)
 	if s.Cloudflare != nil || s.Tailscale != nil {
 		// Its address goes with it, without keeping the user waiting on
 		// Cloudflare or Tailscale; CleanTunnels tries again if this fails.
@@ -552,6 +569,9 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 	if !strings.HasPrefix(token, environmentPrefix) {
 		return httpError{http.StatusUnauthorized, "connect with an environment token"}
 	}
+	if s.draining.Load() {
+		return errDraining
+	}
 	e, err := s.Store.EnvironmentByToken(r.Context(), hashToken(token))
 	if errors.Is(err, ErrNotFound) {
 		return httpError{http.StatusUnauthorized, "unknown environment token"}
@@ -569,7 +589,8 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 		_ = conn.CloseNow()
 		return nil
 	}
-	t := &tunnel{session: session, connected: time.Now()}
+	t := &tunnel{}
+	t.init(tunnelEnvironment, e.ID, session)
 	t.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "environment", "environment"
@@ -606,6 +627,13 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	s.mu.Lock()
+	// Going away since it was let in: Drain would miss it (see
+	// runnerConnect). It connects again, to another replica.
+	if s.draining.Load() {
+		s.mu.Unlock()
+		_ = session.Close()
+		return nil
+	}
 	if s.tunnels == nil {
 		s.tunnels = map[string]*tunnel{}
 	}
@@ -615,16 +643,23 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 	if old != nil {
 		_ = old.session.Close()
 	}
+	s.holdTunnel(r.Context(), &t.heldTunnel, func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.tunnels[e.ID] == t
+	})
 	version, hostname := r.Header.Get(hubapi.HeaderVersion), r.Header.Get(hubapi.HeaderHostname)
 	_ = s.Store.SeenEnvironment(r.Context(), e.ID, t.connected, version, hostname)
 	s.logf("environment %s connected (%s, AgentBox %s, from %s)", e.Name, hostname, version, clientIP(r))
 
 	<-session.CloseChan()
 	s.mu.Lock()
-	if s.tunnels[e.ID] == t {
+	current := s.tunnels[e.ID] == t
+	if current {
 		delete(s.tunnels, e.ID)
 	}
 	s.mu.Unlock()
+	s.releaseTunnel(r.Context(), &t.heldTunnel, current)
 	_ = s.Store.SeenEnvironment(context.WithoutCancel(r.Context()), e.ID, time.Now(), version, hostname)
 	s.logf("environment %s disconnected", e.Name)
 	return nil
@@ -636,9 +671,10 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	t := s.tunnels[e.ID]
-	s.mu.Unlock()
+	t := s.heldEnvironment(e.ID)
+	if (t == nil || s.draining.Load()) && s.forward(w, r, tunnelEnvironment, e.ID) {
+		return nil
+	}
 	if t == nil {
 		last := "never"
 		if !e.LastSeenAt.IsZero() {
@@ -646,8 +682,26 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) error {
 		}
 		return httpError{http.StatusServiceUnavailable, fmt.Sprintf("%s is offline (last connected: %s)", e.Name, last)}
 	}
-	t.proxy.ServeHTTP(w, r)
+	s.serveHeld(&t.heldTunnel, t.proxy, w, r)
 	return nil
+}
+
+// heldEnvironment is the tunnel of the environment id, when it is up in
+// this process.
+func (s *Server) heldEnvironment(id string) *tunnel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tunnels[id]
+}
+
+// closeEnvironment drops the tunnel of the environment id, in this process
+// or the replica holding it.
+func (s *Server) closeEnvironment(ctx context.Context, id string) {
+	if t := s.heldEnvironment(id); t != nil {
+		_ = t.session.Close()
+	}
+	// And the one another replica holds: during a handover, both.
+	s.closeRemote(ctx, tunnelEnvironment, id)
 }
 
 // peerKey carries, on a request peerProxy passes through, the environment
@@ -680,7 +734,7 @@ func (s *Server) listPeers(w http.ResponseWriter, r *http.Request) error {
 	out := make([]hubapi.HubEnvironment, 0, len(envs))
 	for _, e := range envs {
 		if e.ID != self.ID {
-			out = append(out, s.toAPIEnvironment(e))
+			out = append(out, s.toAPIEnvironment(r.Context(), e))
 		}
 	}
 	return writeJSON(w, http.StatusOK, out)
@@ -698,13 +752,14 @@ func (s *Server) peerProxy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil || e.OwnerID != self.OwnerID || e.ID == self.ID {
 		return httpError{http.StatusNotFound, "no such environment"}
 	}
-	s.mu.Lock()
-	t := s.tunnels[e.ID]
-	s.mu.Unlock()
+	t := s.heldEnvironment(e.ID)
+	if (t == nil || s.draining.Load()) && s.forward(w, r, tunnelEnvironment, e.ID) {
+		return nil
+	}
 	if t == nil {
 		return httpError{http.StatusServiceUnavailable, fmt.Sprintf("%s is offline", e.Name)}
 	}
-	t.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), peerKey{}, self)))
+	s.serveHeld(&t.heldTunnel, t.proxy, w, r.WithContext(context.WithValue(r.Context(), peerKey{}, self)))
 	return nil
 }
 

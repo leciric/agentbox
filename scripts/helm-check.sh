@@ -67,6 +67,28 @@ done
 
 # A runner pod's promises: no limits, no Kubernetes credentials, one runner per
 # pending placement (counted pending until it claims) and 40 at most, a deadline, and a NetworkPolicy.
+# The hub: replicas rolled without downtime on Postgres, one replaced on SQLite.
+hub=$(render --set runnerSecret.existingSecret=x -s templates/hub.yaml -s templates/hub-cluster.yaml)
+for want in '^  replicas: 2$' '^    type: RollingUpdate$' '^      maxUnavailable: 0$' '^      maxSurge: 1$' \
+  '^kind: PodDisruptionBudget$' '^  minAvailable: 1$' '^kind: NetworkPolicy$' '^  name: ci-agentbox-pool-hub-internal$' \
+  'path: /readyz' 'name: AGENTBOX_HUB_INTERNAL_LISTEN' 'fieldPath: status.podIP' 'name: internal$' \
+  'terminationGracePeriodSeconds: 120' 'podAntiAffinity:' 'topologySpreadConstraints:'; do
+  grep -qE -- "$want" <<<"$hub" || fail "the hub on Postgres lacks: $want"
+done
+hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/sqlite.yaml" -s templates/hub.yaml)
+for want in '^  replicas: 1$' '^    type: Recreate$'; do
+  grep -qE -- "$want" <<<"$hub" || fail "the hub on SQLite lacks: $want"
+done
+for unwanted in 'AGENTBOX_HUB_INTERNAL' 'RollingUpdate' 'podAntiAffinity'; do
+  if grep -q -- "$unwanted" <<<"$hub"; then fail "the hub on SQLite has $unwanted"; fi
+done
+if render --set runnerSecret.existingSecret=x -f "$chart/ci/sqlite.yaml" | grep -qE '^kind: PodDisruptionBudget|hub-internal'; then
+  fail 'a PodDisruptionBudget or replicas secret on SQLite'
+fi
+if render --set runnerSecret.existingSecret=x --set hub.replicas=1 | grep -q '^kind: PodDisruptionBudget'; then
+  fail 'a PodDisruptionBudget with one replica blocks every drain'
+fi
+
 runner=$(render --set runnerSecret.value=abx_q_ci -s templates/runner.yaml)
 has() { grep -qE -- "$1" <<<"$runner" || fail "the runner pods lack: $2"; }
 has '^kind: ScaledJob' 'a KEDA ScaledJob'

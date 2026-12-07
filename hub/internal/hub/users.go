@@ -130,12 +130,7 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	for _, e := range envs {
-		s.mu.Lock()
-		t := s.tunnels[e.ID]
-		s.mu.Unlock()
-		if t != nil {
-			_ = t.session.Close()
-		}
+		s.closeEnvironment(ctx, e.ID)
 	}
 	// Their environments' Cloudflare tunnels or tailnet nodes are removed by
 	// CleanTunnels, which finds them without an environment.

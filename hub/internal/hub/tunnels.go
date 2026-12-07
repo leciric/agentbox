@@ -155,6 +155,10 @@ func (s *Server) CleanTunnels(ctx context.Context, now time.Time) error {
 			continue
 		}
 		e, err := s.Store.Environment(ctx, t.EnvironmentID)
+		var online bool
+		if err == nil {
+			online, err = s.online(ctx, e.ID)
+		}
 		why := ""
 		switch {
 		case errors.Is(err, ErrNotFound):
@@ -162,7 +166,7 @@ func (s *Server) CleanTunnels(ctx context.Context, now time.Time) error {
 		case err != nil:
 			errs = append(errs, err)
 			continue
-		case s.online(e.ID):
+		case online:
 		case now.Sub(latest(e.LastSeenAt, t.RequestedAt, t.CreatedAt)) > idle:
 			why = "environment " + e.Name + " hasn't been seen since " + latest(e.LastSeenAt, t.RequestedAt).Format(time.DateOnly)
 		}
@@ -340,10 +344,19 @@ func (s *Server) CleanTunnelsEvery(ctx context.Context, interval time.Duration) 
 	}
 }
 
-func (s *Server) online(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.tunnels[id] != nil
+// online reports whether the environment id's tunnel may be up, here or
+// on another replica, for removing its address: a replica that missed its
+// heartbeats for a moment still counts, until it is forgotten
+// (replicaForgotten), and an error is no answer.
+func (s *Server) online(ctx context.Context, id string) (bool, error) {
+	if s.heldEnvironment(id) != nil || s.Cluster == nil {
+		return s.heldEnvironment(id) != nil, nil
+	}
+	_, err := s.Store.TunnelOwner(ctx, tunnelEnvironment, id, time.Now().Add(-replicaForgotten))
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func latest(times ...time.Time) time.Time {

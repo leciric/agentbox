@@ -205,6 +205,44 @@ var migrations = []string{
 	`ALTER TABLE pool_placements ADD COLUMN runner_node TEXT NOT NULL DEFAULT '';`,
 	// The admin's report of the pool's runs, over a range of time.
 	`CREATE INDEX pool_placements_created ON pool_placements(created_at);`,
+	// Several hub replicas on one database (cluster.go): each replica, and
+	// which of them holds each runner's and environment's tunnel, so that any
+	// replica passes a request on to the one that does; and what used to be
+	// kept in one process's memory for minutes (pairings, sign-ins with
+	// Microsoft, MCP pairing and authorization codes), so that a request
+	// landing on another replica, or on the next one, still finds it.
+	//
+	// Every migration from here on is additive (new tables, columns with a
+	// default, indexes): during a rolling upgrade the previous version runs
+	// beside this one on the same database, and must not trip on it.
+	`CREATE TABLE hub_replicas (
+		id TEXT PRIMARY KEY,
+		address TEXT NOT NULL,
+		version TEXT NOT NULL,
+		started_at BIGINT NOT NULL,
+		seen_at BIGINT NOT NULL,
+		draining INTEGER NOT NULL
+	);
+	CREATE TABLE hub_tunnels (
+		kind TEXT NOT NULL,
+		id TEXT NOT NULL,
+		replica TEXT NOT NULL,
+		conn TEXT NOT NULL,
+		connected_at BIGINT NOT NULL,
+		active_at BIGINT NOT NULL,
+		PRIMARY KEY (kind, id)
+	);
+	CREATE INDEX hub_tunnels_replica ON hub_tunnels(replica);
+	CREATE TABLE hub_ephemeral (
+		kind TEXT NOT NULL,
+		id TEXT NOT NULL,
+		tag TEXT NOT NULL,
+		value TEXT NOT NULL,
+		expires_at BIGINT NOT NULL,
+		PRIMARY KEY (kind, id)
+	);
+	CREATE INDEX hub_ephemeral_tag ON hub_ephemeral(kind, tag);
+	CREATE INDEX hub_ephemeral_expires ON hub_ephemeral(expires_at);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database
@@ -219,16 +257,35 @@ func (s *SQLStore) dialect(stmt string) string {
 	return strings.ReplaceAll(stmt, serialKey, "INTEGER PRIMARY KEY AUTOINCREMENT")
 }
 
+// migrateLock is the Postgres advisory lock replicas starting together take
+// while they migrate, so that one migrates and the others find it done.
+const migrateLock = 0x61627868 // "abxh"
+
 func (s *SQLStore) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if s.postgres {
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, migrateLock); err != nil {
+			return fmt.Errorf("waiting for another replica's migration: %w", err)
+		}
+		defer func() {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrateLock)
+		}()
+	}
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
 		return fmt.Errorf("creating schema_migrations: %w", err)
 	}
 	var applied int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations`).Scan(&applied); err != nil {
 		return err
 	}
+	// A newer version migrated further (a rolling upgrade, or a rollback):
+	// its migrations only added, so this one runs on it as it is.
 	for i := applied; i < len(migrations); i++ {
-		tx, err := s.db.BeginTx(ctx, nil)
+		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}

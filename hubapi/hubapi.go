@@ -97,8 +97,13 @@ const (
 	// out. A lead on one machine directs agents on another through them
 	// (PeerAPI). A hub that predates peers answers 404.
 	PathPeers = "/v1/environment/peers"
-	// PathHealth answers without a session, for a load balancer.
+	// PathHealth answers without a session while the hub's process is
+	// alive: a liveness probe.
 	PathHealth = "/healthz"
+	// PathReady answers 200 while the hub can serve (its database answers)
+	// and isn't going away, 503 otherwise: a readiness probe, which a load
+	// balancer sends requests by. A hub that predates it answers 404.
+	PathReady = "/readyz"
 )
 
 // A hub's own pages, for a browser: where a setup link and a pairing's

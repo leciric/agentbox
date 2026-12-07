@@ -53,17 +53,17 @@ type mcpKey struct{} // the pairing's ID, on a request passed to an environment
 
 // mcpCode is a pairing's code, waiting to be typed.
 type mcpCode struct {
-	pairingID string
-	expires   time.Time
+	PairingID string
+	Expires   time.Time
 }
 
 // oauthCode is an authorization code, waiting to be exchanged.
 type oauthCode struct {
-	pairingID   string
-	clientID    string
-	redirectURI string
-	challenge   string
-	expires     time.Time
+	PairingID   string
+	ClientID    string
+	RedirectURI string
+	Challenge   string
+	Expires     time.Time
 }
 
 var mcpAccessLevels = []string{hubapi.MCPAccessRead, hubapi.MCPAccessChat, hubapi.MCPAccessFull}
@@ -191,31 +191,22 @@ func (s *Server) createMCPPairing(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 	}
-	out.Code, out.CodeExpiresAt = s.newMCPCode(p.ID)
+	if out.Code, out.CodeExpiresAt, err = s.newMCPCode(r.Context(), p.ID); err != nil {
+		return err
+	}
 	s.logf("environment %s paired the app %q over MCP (%s)", e.Name, p.Label, p.Access)
 	return writeJSON(w, http.StatusCreated, out)
 }
 
 // newMCPCode makes a pairing's code, replacing the one it had.
-func (s *Server) newMCPCode(pairingID string) (string, time.Time) {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.mcpCodes == nil {
-		s.mcpCodes = map[string]mcpCode{}
+func (s *Server) newMCPCode(ctx context.Context, pairingID string) (string, time.Time, error) {
+	if err := s.Store.DeleteEphemeralTag(ctx, ephMCPCode, pairingID); err != nil {
+		return "", time.Time{}, err
 	}
-	for code, c := range s.mcpCodes {
-		if c.pairingID == pairingID || !now.Before(c.expires) {
-			delete(s.mcpCodes, code)
-		}
-	}
-	code := newCode()
-	for _, taken := s.mcpCodes[code]; taken; _, taken = s.mcpCodes[code] {
-		code = newCode()
-	}
-	expires := now.Add(mcpCodeLifetime)
-	s.mcpCodes[code] = mcpCode{pairingID: pairingID, expires: expires}
-	return code, expires
+	expires := time.Now().Add(mcpCodeLifetime)
+	c := mcpCode{PairingID: pairingID, Expires: expires}
+	code, err := s.putNewCode(ctx, ephMCPCode, pairingID, func(string) any { return c }, expires, newCode)
+	return code, expires, err
 }
 
 // ownMCPPairing is the pairing in the path, of the environment asking.
@@ -237,7 +228,9 @@ func (s *Server) renewMCPCode(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := s.toAPIMCPPairing(r, p)
-	out.Code, out.CodeExpiresAt = s.newMCPCode(p.ID)
+	if out.Code, out.CodeExpiresAt, err = s.newMCPCode(r.Context(), p.ID); err != nil {
+		return err
+	}
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -249,18 +242,11 @@ func (s *Server) deleteMCPPairing(w http.ResponseWriter, r *http.Request) error 
 	if err := s.Store.DeleteMCPPairing(r.Context(), e.ID, p.ID); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	for code, c := range s.mcpCodes {
-		if c.pairingID == p.ID {
-			delete(s.mcpCodes, code)
+	for _, kind := range []string{ephMCPCode, ephOAuthCode} {
+		if err := s.Store.DeleteEphemeralTag(r.Context(), kind, p.ID); err != nil {
+			s.logf("forgetting the codes of the app %q: %v", p.Label, err)
 		}
 	}
-	for hash, c := range s.oauthCodes {
-		if c.pairingID == p.ID {
-			delete(s.oauthCodes, hash)
-		}
-	}
-	s.mu.Unlock()
 	s.logf("environment %s revoked the app %q", e.Name, p.Label)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -299,13 +285,14 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) error {
 			s.logf("recording that an app called: %v", err)
 		}
 	}
-	s.mu.Lock()
-	tun := s.tunnels[p.EnvironmentID]
-	s.mu.Unlock()
+	tun := s.heldEnvironment(p.EnvironmentID)
+	if (tun == nil || s.draining.Load()) && s.forward(w, r, tunnelEnvironment, p.EnvironmentID) {
+		return nil
+	}
 	if tun == nil {
 		return httpError{http.StatusServiceUnavailable, "the machine this app is paired with is offline: AgentBox isn't running on it, or it lost its connection"}
 	}
-	tun.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), mcpKey{}, p.ID)))
+	s.serveHeld(&tun.heldTunnel, tun.proxy, w, r.WithContext(context.WithValue(r.Context(), mcpKey{}, p.ID)))
 	return nil
 }
 
@@ -417,22 +404,10 @@ func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) error {
 }
 
 // newOAuthCode makes the authorization code an app exchanges for its tokens.
-func (s *Server) newOAuthCode(c oauthCode) string {
+func (s *Server) newOAuthCode(ctx context.Context, c oauthCode) (string, error) {
 	code := newToken("abx_c_")
-	now := time.Now()
-	c.expires = now.Add(oauthCodeLifetime)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.oauthCodes == nil {
-		s.oauthCodes = map[string]oauthCode{}
-	}
-	for hash, old := range s.oauthCodes {
-		if !now.Before(old.expires) {
-			delete(s.oauthCodes, hash)
-		}
-	}
-	s.oauthCodes[hashToken(code)] = c
-	return code
+	c.Expires = time.Now().Add(oauthCodeLifetime)
+	return code, s.putEphemeral(ctx, ephOAuthCode, hashToken(code), c.PairingID, c, c.Expires)
 }
 
 // oauthToken is the token endpoint: an authorization code, with the PKCE
@@ -448,21 +423,23 @@ func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request) error {
 	switch form.Get("grant_type") {
 	case "authorization_code":
 		hash := hashToken(form.Get("code"))
-		s.mu.Lock()
-		c, ok := s.oauthCodes[hash]
-		delete(s.oauthCodes, hash) // one try, right or wrong
-		s.mu.Unlock()
-		if !ok || !time.Now().Before(c.expires) {
+		// One try, right or wrong.
+		taken, err := getEphemeral[oauthCode](r.Context(), s.Store, ephOAuthCode, hash, true)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		c, ok := taken.v, err == nil
+		if !ok || !time.Now().Before(c.Expires) {
 			return oauthError(w, http.StatusBadRequest, "invalid_grant", "the authorization code is wrong, used or expired")
 		}
-		if form.Get("client_id") != c.clientID || form.Get("redirect_uri") != c.redirectURI {
+		if form.Get("client_id") != c.ClientID || form.Get("redirect_uri") != c.RedirectURI {
 			return oauthError(w, http.StatusBadRequest, "invalid_grant", "the code was issued to another client or redirect URI")
 		}
 		sum := sha256.Sum256([]byte(form.Get("code_verifier")))
-		if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(c.challenge)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(c.Challenge)) != 1 {
 			return oauthError(w, http.StatusBadRequest, "invalid_grant", "the code verifier doesn't match the challenge")
 		}
-		pairingID, clientID = c.pairingID, c.clientID
+		pairingID, clientID = c.PairingID, c.ClientID
 	case "refresh_token":
 		token := form.Get("refresh_token")
 		if !strings.HasPrefix(token, hubapi.MCPRefreshPrefix) {
