@@ -20,6 +20,7 @@ export function fixtureGraph(path: string): T.Graph {
     project('payments-api', 'Payments API', 'pool:spot'),
     project('mobile', 'Mobile app'),
     project('docs', 'Docs'),
+    project(T.HomeProject, 'Home'),
     session('storefront', 'checkout', 'Checkout redesign'),
     agent('storefront', 'agent-41', 'Cart drawer', 'running'),
     agent('storefront', 'agent-42', 'Cart totals', 'running'),
@@ -46,6 +47,9 @@ export function fixtureGraph(path: string): T.Graph {
     edge(T.GraphMade, 'session:mobile/release', 'agent:mobile/agent-07'),
     edge(T.GraphMessages, 'project:payments-api', 'project:storefront', days >= 7 ? 14 : 3),
     edge(T.GraphMessages, 'project:mobile', 'project:payments-api', days >= 7 ? 5 : 1),
+    edge(T.GraphMessages, `project:${T.HomeProject}`, 'project:storefront', 9),
+    edge(T.GraphMessages, `project:${T.HomeProject}`, 'project:payments-api', 6),
+    edge(T.GraphMessages, `project:${T.HomeProject}`, 'project:mobile', 4),
   ];
   if (retired) {
     nodes.push(agent('storefront', 'agent-38', 'Cart API client', 'retired', 'local', { retired: true }));

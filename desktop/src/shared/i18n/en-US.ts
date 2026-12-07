@@ -2191,6 +2191,7 @@ export const enUS = {
   'dashboard.graph.intro': 'How your projects and agents connect: agents stacked on each other, fan-outs, the chat session that made each agent, and projects whose chats talked.',
   'dashboard.graph.retired': 'Retired agents',
   'dashboard.graph.emptyProjects': 'Projects with nothing in them',
+  'dashboard.graph.homeProject': 'Home project',
   'dashboard.graph.window': 'Time window',
   'dashboard.graph.days': '{count, plural, one {Last day} other {Last # days}}',
   'dashboard.graph.windowHint': 'Messages between projects, and retired agents, from this window',

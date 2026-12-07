@@ -56,6 +56,18 @@ test('visible leaves out empty projects unless asked for', () => {
   assert.ok(visible(talking, { emptyProjects: false }).nodes.some((n) => n.id === 'project:api'));
 });
 
+test('visible leaves Home and its edges out when home is false', () => {
+  const node = (id: string, project: string, kind: string): T.GraphNode => ({ id, project, kind, name: id }) as T.GraphNode;
+  const graph = {
+    nodes: [node('project:home', T.HomeProject, T.GraphProject), node('project:api', 'api', T.GraphProject), node('a1', 'api', T.GraphAgent)],
+    edges: [{ id: 'e1', kind: T.GraphMessages, source: 'project:home', target: 'project:api' }, { id: 'e2', kind: T.GraphStack, source: 'a1', target: 'project:api' }],
+  } as unknown as T.Graph;
+  assert.equal(visible(graph, { emptyProjects: true }).nodes.length, 3);
+  const shown = visible(graph, { emptyProjects: true, home: false });
+  assert.deepEqual(shown.nodes.map((n) => n.id), ['project:api', 'a1']);
+  assert.deepEqual(shown.edges.map((e) => e.id), ['e2']);
+});
+
 test('fromElk puts each project before what it holds, at positions ELK laid out', async () => {
   const laid = await new ELK().layout(toElk(graph));
   const { nodes, edges } = fromElk(graph, laid);

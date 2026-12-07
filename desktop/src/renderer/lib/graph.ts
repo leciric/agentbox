@@ -31,10 +31,16 @@ export const projectPadding = '[top=44,left=16,bottom=16,right=16]';
 
 // GraphFilter is what the dashboard shows of a graph: projects with nothing
 // in them and nothing joining them can be left out.
-export type GraphFilter = { emptyProjects: boolean };
+export type GraphFilter = { emptyProjects: boolean; home?: boolean };
 
 // visible is the graph without what the filter leaves out.
+// With home false, the Home project's nodes and every edge touching them go.
 export function visible(graph: T.Graph, filter: GraphFilter): T.Graph {
+  if (filter.home === false) {
+    const nodes = graph.nodes.filter((n) => n.project !== T.HomeProject);
+    const ids = new Set(nodes.map((n) => n.id));
+    graph = { ...graph, nodes, edges: graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
+  }
   if (filter.emptyProjects) return graph;
   const used = new Set<string>();
   for (const n of graph.nodes) if (n.kind !== T.GraphProject) used.add(n.project);
