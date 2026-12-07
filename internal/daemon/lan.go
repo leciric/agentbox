@@ -945,6 +945,20 @@ func fromPhone(ctx context.Context) bool {
 	return id != ""
 }
 
+// lanRunnerReason leaves out of a chat's runners, for a phone, why a tool
+// isn't signed in: that is the login check's own error, which can name the
+// computer's credential files and the commands that sign in, neither of which
+// a phone may use. The phone's picker says "not signed in" itself
+// (leadRunner.ts). Accounts are named, with their usage, and never more.
+func lanRunnerReason(ctx context.Context, out *api.LeadRunners) {
+	if !fromPhone(ctx) {
+		return
+	}
+	for i := range out.Runners {
+		out.Runners[i].Reason = ""
+	}
+}
+
 // auditPhone records a phone's write and what came of it.
 func (s *Server) auditPhone(ctx context.Context, p state.Phone, route lanRoute, line string, status int, addr string) {
 	if status == 0 {
@@ -1107,6 +1121,13 @@ var lanWrites = []struct {
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume|pause|stop)$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), ""},
+	// Choosing what a chat runs on, from its composer's picker: a lead's AI
+	// tool and account, or an agent's account of its own tool, among those
+	// already signed in on the computer (the daemon refuses any other).
+	// Signing in, adding or removing an account stay lanNever (/v1/auth,
+	// credentials), and phones aren't told why a tool isn't signed in
+	// (lanRunnerReason).
+	{state.PhoneScopeChat, regexp.MustCompile(`^PUT ` + lanChat + `/runner$`), ""},
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), ""},
 	// Dismissing a card or a question that was settled elsewhere, which
 	// marks its session as needing you until it is: what the user says
@@ -1316,7 +1337,7 @@ var lanRefused = []struct {
 		"POST /v1/archived-agents/{project}/{agent}/continue",
 		"POST /v1/archived-agents/{project}/{agent}/restore",
 	}},
-	{"Managing a project chat's sessions and a chat itself: renaming, ordering, grouping, closing, clearing, publishing and its runner", []string{
+	{"Managing a project chat's sessions and a chat itself: renaming, ordering, grouping, closing, clearing and publishing", []string{
 		"PATCH /v1/projects/{project}/sessions/{session}",
 		"PUT /v1/projects/{project}/sessions/order",
 		"POST /v1/projects/{project}/session-groups",
@@ -1333,13 +1354,10 @@ var lanRefused = []struct {
 		"POST /v1/projects/{project}/sessions/{session}/chat/rollover",
 		"POST /v1/projects/{project}/chat/publish",
 		"POST /v1/projects/{project}/sessions/{session}/chat/publish",
-		"PUT /v1/projects/{project}/chat/runner",
-		"PUT /v1/projects/{project}/sessions/{session}/chat/runner",
 		"DELETE /v1/projects/{project}/lead",
 		"DELETE /v1/projects/{project}/sessions/{session}/lead",
 		"DELETE /v1/agents/{project}/{agent}/chat",
 		"POST /v1/agents/{project}/{agent}/chat/publish",
-		"PUT /v1/agents/{project}/{agent}/chat/runner",
 	}},
 	{"Managing projects: their settings, base, notes, schedules, to-dos, issues, pages, terminals and desktops, and groups of agents", []string{
 		"POST /v1/projects/clone",
