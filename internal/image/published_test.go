@@ -484,7 +484,7 @@ func TestImagesURLs(t *testing.T) {
 		}
 	}
 	// The CDN first, GitHub after.
-	if d := image.DefaultImagesURLs; len(d) != 2 || !strings.HasPrefix(d[0], "https://downloads.agentbox.linting.dev/") || !strings.HasPrefix(d[1], "https://github.com/") {
+	if d := image.DefaultImagesURLs; len(d) != 2 || !strings.HasPrefix(d[0], "https://downloads.useagentbox.dev/") || !strings.HasPrefix(d[1], "https://github.com/") {
 		t.Errorf("DefaultImagesURLs = %q", d)
 	}
 }

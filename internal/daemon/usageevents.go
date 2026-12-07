@@ -20,7 +20,7 @@ import (
 
 // Anonymous usage events: what a count can't say, like how long a turn took
 // or how many tokens it spent, kept in state.db as they happen and sent with
-// the update check (sendUsage) to agentbox.linting.dev's /api/v1/events. Each
+// the update check (sendUsage) to useagentbox.dev's /api/v1/events. Each
 // is a name and fixed fields, every one a number, a yes or no, or a value from
 // a fixed list here: never a prompt, a path, a name, a branch, or anything
 // typed. The one exception is an error's reason, the error's own wording

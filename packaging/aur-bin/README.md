@@ -2,7 +2,7 @@
 
 A PKGBUILD that installs `agentbox-bin`, a real AUR submission: it downloads the
 `AgentBox-<version>-x86_64.AppImage` and `agentbox-<version>-linux-amd64` assets from a
-release at [downloads.agentbox.linting.dev](https://downloads.agentbox.linting.dev/index.html) and checks them against the
+release at [downloads.useagentbox.dev](https://downloads.useagentbox.dev/index.html) and checks them against the
 release's own `SHA256SUMS`, instead of building from source like [`../aur`](../aur).
 
 ## Build and install

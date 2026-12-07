@@ -195,7 +195,7 @@ Package: agentbox-native
 Version: ${version/-/\~}
 Architecture: $arch
 Maintainer: AgentBox <https://github.com/leciric/agentbox>
-Homepage: https://downloads.agentbox.linting.dev
+Homepage: https://downloads.useagentbox.dev
 Section: devel
 Priority: optional
 Depends: $depends
@@ -222,7 +222,7 @@ pkgname = agentbox-native
 pkgbase = agentbox-native
 pkgver = ${version/-/_}-1
 pkgdesc = AgentBox's native desktop app (experimental), a client of the same AgentBox daemon
-url = https://downloads.agentbox.linting.dev
+url = https://downloads.useagentbox.dev
 builddate = $(date +%s)
 packager = AgentBox <https://github.com/leciric/agentbox>
 size = $(du -sb "$pm/usr" | cut -f1)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies the base image release scripts/github-images.sh just published to
-# the Cloudflare R2 bucket behind https://downloads.agentbox.linting.dev, where
+# the Cloudflare R2 bucket behind https://downloads.useagentbox.dev, where
 # Setup looks first (internal/image/published.go's DefaultImagesURLs), GitHub's
 # release being its fallback:
 #
@@ -68,4 +68,4 @@ aws s3 ls "s3://$bucket/images/" | awk '{print $NF}' | while read -r entry; do
     *) echo "==> Deleting images/$entry"; aws s3 rm "s3://$bucket/images/$entry" --only-show-errors ;;
   esac
 done
-echo "Copied base image $version to https://downloads.agentbox.linting.dev/images/$tag/"
+echo "Copied base image $version to https://downloads.useagentbox.dev/images/$tag/"

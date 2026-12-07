@@ -24,7 +24,7 @@ before the VM (host mode) or under WSL you are on that machine itself, without r
   CLI. Run it before anything else, and again at the end to show the fix worked.
 - Read the daemon's log: `~/.local/share/agentbox/daemon.log` (`tail -n 200`, `grep -i error`).
 - Look at the disks (`df -h`, `du -sh ~/.local/share/agentbox/*`), the network (`curl -sSI
-  https://downloads.agentbox.linting.dev/images`, `curl -sSI https://api.github.com`), DNS,
+  https://downloads.useagentbox.dev/images`, `curl -sSI https://api.github.com`), DNS,
   proxies (`env | grep -i proxy`).
 - Incus: `incus info`, `incus storage list`, `incus image list`, `systemctl status incus`.
 - `agentbox image build` makes the base image; `agentbox jobs` follows it.

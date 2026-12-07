@@ -1,4 +1,4 @@
-// Package update asks agentbox.linting.dev whether a newer AgentBox has been
+// Package update asks useagentbox.dev whether a newer AgentBox has been
 // released. The same request is how active installations are counted, so it
 // carries exactly four things — a random ID made for the purpose, the version,
 // the OS and the architecture — and nothing else about the machine or its user.
@@ -29,7 +29,7 @@ import (
 )
 
 // DefaultURL is where the check goes unless AGENTBOX_UPDATE_URL says otherwise.
-const DefaultURL = "https://agentbox.linting.dev/api/v1/latest"
+const DefaultURL = "https://useagentbox.dev/api/v1/latest"
 
 // Endpoint is base, or DefaultURL when base is empty. Never DefaultURL in a
 // test binary: a test that forgot its fake server would count a made-up
@@ -55,7 +55,7 @@ const Interval = time.Hour
 const StartDelay = 15 * time.Second
 
 // Latest is the server's answer. Only GitHub's release list (LatestRelease)
-// says what files a release has; agentbox.linting.dev's answer has none.
+// says what files a release has; useagentbox.dev's answer has none.
 type Latest struct {
 	Version string  `json:"version"`
 	URL     string  `json:"url"`

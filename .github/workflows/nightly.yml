@@ -25,12 +25,12 @@ name: Nightly
 # Stable releasing is untouched: release.yml neither reads nor makes a nightly
 # tag. release-please finds its last release by the version in
 # .release-please-manifest.json, so a vX.Y.Z-nightly.* tag never matches one,
-# and agentbox.linting.dev's update check skips prereleases. A nightly is
+# and useagentbox.dev's update check skips prereleases. A nightly is
 # created with --prerelease --latest=false, so GitHub never shows it as the
 # latest release. Only the newest $KEEP nightlies are kept: older ones, their
 # releases and their tags, are deleted when a new one is published, so they
 # never crowd the stable releases out of the first page of GitHub's release
-# list that agentbox.linting.dev reads.
+# list that useagentbox.dev reads.
 
 on:
   pull_request:
@@ -459,7 +459,7 @@ jobs:
 
   # The repository is private, so its releases answer nobody but its
   # collaborators: users download from the Cloudflare R2 bucket
-  # agentbox-releases (https://downloads.agentbox.linting.dev), and the app
+  # agentbox-releases (https://downloads.useagentbox.dev), and the app
   # checks for updates there (internal/update's DefaultReleasesURL). Its own
   # job, so that a rerun after a failure here leaves GitHub's release alone.
   # One at a time with the other workflow's, since both rewrite releases.json.

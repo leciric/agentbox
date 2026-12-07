@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs AgentBox on Linux and on a Mac:
 #
-#   curl -fsSL https://downloads.agentbox.linting.dev/install.sh | sh
+#   curl -fsSL https://downloads.useagentbox.dev/install.sh | sh
 #
 # It checks this machine first and downloads nothing until every check
 # passes: 8 GB of memory and 30 GB free in your home folder; on Linux x86_64,
@@ -18,7 +18,7 @@
 #
 # AGENTBOX_CHANNEL=nightly installs the newest nightly instead of the newest
 # release, and DOWNLOADS_URL points it at another copy of the downloads.
-# (Windows: irm https://downloads.agentbox.linting.dev/install.ps1 | iex)
+# (Windows: irm https://downloads.useagentbox.dev/install.ps1 | iex)
 #
 # All of it is one function, called on the last line: piped into sh, a
 # download cut off half-way runs nothing.
@@ -26,7 +26,7 @@ set -eu
 
 main() {
 
-downloads=${DOWNLOADS_URL:-https://downloads.agentbox.linting.dev}
+downloads=${DOWNLOADS_URL:-https://downloads.useagentbox.dev}
 downloads=${downloads%/}
 channel=${AGENTBOX_CHANNEL:-stable}
 # Where /proc, /dev and /etc are: only the tests change it.

@@ -4,13 +4,13 @@ AgentBox is a desktop app with the `agentbox` command-line tool inside. One comm
 computer and installs it. On Linux and on a Mac:
 
 ```bash
-curl -fsSL https://downloads.agentbox.linting.dev/install.sh | sh
+curl -fsSL https://downloads.useagentbox.dev/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://downloads.agentbox.linting.dev/install.ps1 | iex
+irm https://downloads.useagentbox.dev/install.ps1 | iex
 ```
 
 Then open **AgentBox** (on a Mac and on Windows it opens by itself). Its **Setup** does the rest
@@ -73,20 +73,20 @@ Each runs only once it has downloaded completely: a connection cut half-way runs
 `install.sh`'s options go after `sh -s --`:
 
 ```bash
-curl -fsSL https://downloads.agentbox.linting.dev/install.sh | sh -s -- --check
+curl -fsSL https://downloads.useagentbox.dev/install.sh | sh -s -- --check
 ```
 
 To read the script before running it, download it first:
 
 ```bash
-curl -fsSLO https://downloads.agentbox.linting.dev/install.sh
+curl -fsSLO https://downloads.useagentbox.dev/install.sh
 less install.sh
 sh install.sh
 ```
 
 ### By hand
 
-Every release's files are on the [downloads page](https://downloads.agentbox.linting.dev/index.html):
+Every release's files are on the [downloads page](https://downloads.useagentbox.dev/index.html):
 
 | File | What |
 |---|---|
@@ -245,7 +245,7 @@ just talk to them there. Both are newer than the Linux build and ship unsigned f
 right-click AgentBox in Applications and choose **Open** the first time; on Windows, the installer
 and antivirus may need an exception. Download `AgentBox-<version>-mac-arm64.dmg` or
 `-mac-x64.dmg`, or `AgentBox-<version>-x64-setup.exe` (installer) or `-x64-portable.exe`, from the
-same [downloads](https://downloads.agentbox.linting.dev/index.html) page, or let
+same [downloads](https://downloads.useagentbox.dev/index.html) page, or let
 [the install script](#installing-agentbox) do it, which needs neither exception.
 
 On Windows, Setup first needs WSL 2. When it isn't installed, or Windows' Virtual Machine Platform

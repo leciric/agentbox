@@ -32,7 +32,7 @@ set -euo pipefail
 tag=${1:?usage: $0 <tag>}
 repo=${GITHUB_REPOSITORY:-leciric/agentbox}
 bucket=${R2_BUCKET:-agentbox-releases}
-public=${DOWNLOADS_URL:-https://downloads.agentbox.linting.dev}
+public=${DOWNLOADS_URL:-https://downloads.useagentbox.dev}
 nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
 
 : "${R2_ACCESS_KEY_ID:?R2_ACCESS_KEY_ID is not set}"

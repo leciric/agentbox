@@ -1,6 +1,6 @@
 # Installs AgentBox on Windows, in PowerShell:
 #
-#   irm https://downloads.agentbox.linting.dev/install.ps1 | iex
+#   irm https://downloads.useagentbox.dev/install.ps1 | iex
 #
 # It checks this computer first and downloads nothing until every check
 # passes: 64-bit Windows 10 version 2004 or later (or Windows 11), 8 GB of
@@ -21,7 +21,7 @@
 #   -Channel   $env:AGENTBOX_CHANNEL = 'nightly'    the newest nightly, not the newest release
 #   -NoOpen    $env:AGENTBOX_INSTALL_NO_OPEN = 1    don't open AgentBox afterwards
 #
-#   & ([scriptblock]::Create((irm https://downloads.agentbox.linting.dev/install.ps1))) -Check
+#   & ([scriptblock]::Create((irm https://downloads.useagentbox.dev/install.ps1))) -Check
 #
 # $env:DOWNLOADS_URL points it at another copy of the downloads. It runs in
 # Windows PowerShell 5.1, which every Windows has, and in PowerShell 7.
@@ -44,7 +44,7 @@ function Install-AgentBox {
     $ProgressPreference = 'SilentlyContinue'
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
-    $downloads = 'https://downloads.agentbox.linting.dev'
+    $downloads = 'https://downloads.useagentbox.dev'
     if ($env:DOWNLOADS_URL) { $downloads = $env:DOWNLOADS_URL.TrimEnd('/') }
     if (-not $Channel) { $Channel = $env:AGENTBOX_CHANNEL }
     if (-not $Channel) { $Channel = 'stable' }

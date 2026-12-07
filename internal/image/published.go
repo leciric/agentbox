@@ -52,7 +52,7 @@ import (
 // downloads, which need no authentication since the repository is public and
 // have every image the CDN has. Build adds /image-<version>/<asset>.
 var DefaultImagesURLs = []string{
-	"https://downloads.agentbox.linting.dev/images",
+	"https://downloads.useagentbox.dev/images",
 	"https://github.com/leciric/agentbox/releases/download",
 }
 

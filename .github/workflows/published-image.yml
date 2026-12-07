@@ -2,7 +2,7 @@
 # (internal/image/published.go), and publishes it as a GitHub release tagged
 # image-<version>: a prerelease, never latest, so app releases, release-please
 # and the app's update check don't see it. Its zstd archive is copied to the R2
-# bucket behind downloads.agentbox.linting.dev, which Setup tries first. Only what AgentBox may
+# bucket behind downloads.useagentbox.dev, which Setup tries first. Only what AgentBox may
 # redistribute is in it: Debian, provision.sh and the agent tools in tools.txt
 # but Claude Code, its ACP adapter and Cursor's SDK, which each machine installs
 # itself. Next to the image go its Debian packages with their exact versions and

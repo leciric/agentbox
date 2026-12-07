@@ -5134,7 +5134,7 @@ type RemotePairing struct {
 // "other", like turn.model.claude.opus_5_5 or agent.create.context.claude.1m. The daemon counts
 // the first group at its own chokepoints; the app counts the second, the ones
 // only it can see, through POST /v1/usage-stats/{feature}, which takes nothing
-// but a key on this list. The keys go to agentbox.linting.dev as they are, so
+// but a key on this list. The keys go to useagentbox.dev as they are, so
 // renaming one splits its history there: add a key rather than reuse one.
 const (
 	FeatureAgentCreateClaude   = "agent.create.claude"
@@ -5269,7 +5269,7 @@ var AppFeatures = []string{
 // sends AgentBox's developers from the app's "Report a problem" or `agentbox
 // report`, and what the app sends by itself about an uncaught error once
 // Settings.ErrorReports is on. The daemon assembles, redacts and sends every
-// one, to agentbox.linting.dev, so there is one redaction for all of it.
+// one, to useagentbox.dev, so there is one redaction for all of it.
 
 // The kinds of report.
 const (
