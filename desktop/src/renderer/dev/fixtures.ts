@@ -3416,6 +3416,10 @@ function devOutput(project: string, id: string): T.SessionOutput {
   return { project, session: id, agents: project === PROJECT ? (byId[id] ?? []) : [] };
 }
 
+// devAgentDiffs are agents' diffs a scenario gives them (dev/review.tsx's
+// agent-15), in place of devDiff's.
+export const devAgentDiffs = new Map<string, string>();
+
 const devDiff = (name: string) => `diff --git a/src/${name}.ts b/src/${name}.ts
 --- a/src/${name}.ts
 +++ b/src/${name}.ts
@@ -3479,7 +3483,7 @@ function sessionsRequest(method: string, path: string, body: unknown) {
   const output = /^\/v1\/projects\/([^/]+)\/sessions\/([^/]+)\/output$/.exec(path);
   if (output && method === 'GET') return json(devOutput(decodeURIComponent(output[1]), decodeURIComponent(output[2])));
   const diff = /^\/v1\/(?:archived-)?agents\/[^/]+\/([^/]+)\/diff$/.exec(path);
-  if (diff && method === 'GET') return { status: 200, body: devDiff(decodeURIComponent(diff[1])), contentType: 'text/plain' };
+  if (diff && method === 'GET') return { status: 200, body: devAgentDiffs.get(decodeURIComponent(diff[1])) ?? devDiff(decodeURIComponent(diff[1])), contentType: 'text/plain' };
   const act = /^\/v1\/projects\/([^/]+)\/sessions\/([^/]+)\/(snooze|close|reopen)$/.exec(path);
   if (act && method === 'POST') {
     const [project, id, verb] = [decodeURIComponent(act[1]), decodeURIComponent(act[2]), act[3]];

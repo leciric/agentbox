@@ -194,111 +194,6 @@ export const wrapWalk = (walk: Walk, remaining: readonly T.ReviewItem[]): Walk =
   order: remaining.map((i) => i.ref),
 });
 
-// ReviewAction is what a key does in the review. merge, reviewed and
-// requestChanges (Send back) are the verdicts (each goes on to the next agent
-// waiting); nextItem and previousItem move through the walk without one;
-// previousStop and nextStop walk the case's rail (lib/reviewCase.ts).
-export type ReviewAction =
-  | 'merge'
-  | 'requestChanges'
-  | 'reviewed'
-  | 'nextItem'
-  | 'previousItem'
-  | 'previousStop'
-  | 'nextStop'
-  | 'openPr'
-  | 'tryIt'
-  | 'toggleDiff'
-  | 'toggleRail'
-  | 'nextFile'
-  | 'previousFile'
-  | 'previousMedia'
-  | 'nextMedia'
-  | 'play'
-  | 'previousChapter'
-  | 'nextChapter'
-  | 'compareMode'
-  | 'swapRecording'
-  | 'highlight'
-  | 'zoomIn'
-  | 'zoomOut'
-  | 'zoomReset'
-  | 'markYes'
-  | 'markNo'
-  | 'pin'
-  | 'help';
-
-// The keys, as the review's ? overlay lists them: the verdicts, then the
-// proof, then the diff and the rest. Letters, as GitHub's and Gmail's are, so
-// a hand on the keys never leaves them; none fires while typing
-// (ReviewCarousel). keys is what the overlay shows, match the KeyboardEvent
-// keys that stand for it, when they differ.
-export const reviewKeys: readonly { keys: readonly string[]; match?: readonly string[]; action: ReviewAction }[] = [
-  { keys: ['M'], action: 'merge' },
-  // Y and N mark the claim on stage right or wrong (M2). N is the next agent
-  // everywhere else, so it's matched as that and turned into a mark while a
-  // claim is on stage (ReviewCarousel).
-  { keys: ['Y'], action: 'markYes' },
-  { keys: ['N'], match: [], action: 'markNo' },
-  { keys: ['C'], action: 'requestChanges' },
-  { keys: ['R'], action: 'reviewed' },
-  { keys: ['N'], action: 'nextItem' },
-  { keys: ['P'], action: 'previousItem' },
-  { keys: ['↑'], match: ['ArrowUp'], action: 'previousStop' },
-  { keys: ['↓'], match: ['ArrowDown'], action: 'nextStop' },
-  { keys: ['F'], action: 'toggleRail' },
-  { keys: ['←'], match: ['ArrowLeft'], action: 'previousMedia' },
-  { keys: ['→'], match: ['ArrowRight'], action: 'nextMedia' },
-  { keys: ['Space'], match: [' '], action: 'play' },
-  { keys: ['['], action: 'previousChapter' },
-  { keys: [']'], action: 'nextChapter' },
-  { keys: ['Q'], action: 'compareMode' },
-  { keys: ['H'], action: 'highlight' },
-  { keys: ['B'], action: 'swapRecording' },
-  { keys: ['+'], match: ['+', '='], action: 'zoomIn' },
-  { keys: ['−'], match: ['-', '_'], action: 'zoomOut' },
-  { keys: ['0'], action: 'zoomReset' },
-  { keys: ['A'], action: 'pin' },
-  { keys: ['D'], action: 'toggleDiff' },
-  { keys: ['J'], action: 'nextFile' },
-  { keys: ['K'], action: 'previousFile' },
-  { keys: ['O'], action: 'openPr' },
-  { keys: ['T'], action: 'tryIt' },
-  { keys: ['?'], action: 'help' },
-];
-
-const byKey = new Map(reviewKeys.flatMap((k) => (k.match ?? k.keys).map((key) => [key.toLowerCase(), k.action] as const)));
-
-// reviewShortcut is the action a key press stands for in the review, or
-// null: none with Ctrl, Alt or Cmd held, which belong to the app and the
-// system. Shift is allowed: ? is Shift+/ on most layouts.
-export function reviewShortcut(e: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }): ReviewAction | null {
-  if (e.ctrlKey || e.altKey || e.metaKey) return null;
-  return byKey.get(e.key.toLowerCase()) ?? null;
-}
-
-// proofKey is whether action works the proof's gallery, which only the
-// media on stage takes: in the diff, the arrows scroll. Q and H work a pair's
-// comparison, and sit away from the verdicts' M, C and R, so a slip of the
-// finger on them can't merge or ask for changes (review.test.ts).
-export const proofKey = (action: ReviewAction) =>
-  action === 'previousMedia' ||
-  action === 'nextMedia' ||
-  action === 'play' ||
-  action === 'previousChapter' ||
-  action === 'nextChapter' ||
-  action === 'compareMode' ||
-  action === 'swapRecording' ||
-  action === 'highlight' ||
-  action === 'zoomIn' ||
-  action === 'zoomOut' ||
-  action === 'zoomReset';
-
-// repeatable is whether holding a key down may act again: moving through
-// files and agents may, a verdict or a toggle may not.
-export const repeatable = (action: ReviewAction) =>
-  action === 'nextFile' || action === 'previousFile' || action === 'nextItem' || action === 'previousItem' || action === 'previousStop' || action === 'nextStop' || action === 'previousMedia' || action === 'nextMedia' || action === 'previousChapter' || action === 'nextChapter' || action === 'zoomIn' || action === 'zoomOut';
-
 // isTyping is whether a key press belongs to what has focus rather than to
 // the review: a field, an editable element, or a menu's typeahead.
 export function isTyping(target: { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null): boolean {
@@ -314,12 +209,6 @@ export function isTyping(target: { tagName?: string; isContentEditable?: boolean
 export function pressable(target: { tagName?: string; closest?: (selector: string) => unknown } | null): boolean {
   return !!target?.closest?.('button,a[href],summary,[role="button"],[role="tab"],[role="radio"],[role="checkbox"],[role="switch"]');
 }
-
-// seeking is whether a key press belongs to a player that has focus: a
-// recording pair's players take Space and the arrows to play and seek, as
-// players do, instead of the review stepping through its gallery.
-export const seeking = (action: ReviewAction, target: { tagName?: string } | null) =>
-  target?.tagName?.toUpperCase() === 'VIDEO' && (action === 'play' || action === 'previousMedia' || action === 'nextMedia');
 
 // firstLine is a summary cut to its first line, without Markdown's heading
 // and list marks, for the review's header.

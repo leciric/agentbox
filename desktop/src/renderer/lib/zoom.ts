@@ -159,3 +159,17 @@ export function relate(v: View, fromPort: Size, fromPic: Size, toPort: Size, toP
 
 // sizeOf is a media item's size, when it was recorded with one.
 export const sizeOf = (meta: { width?: number; height?: number }): Size | undefined => (meta.width && meta.height ? { w: meta.width, h: meta.height } : undefined);
+
+// clickZoom is how far a click on the stage zooms in from fitted.
+export const clickZoom = 2.5;
+
+// clickZoomed is the view after a click at (x, y) in the viewport: fitted
+// again when zoomed; else zoomed in clickZoom times, toward the part a claim
+// points at (focus, in fractions of the picture) when it names one, or
+// where the click landed.
+export function clickZoomed(v: View, port: Size, pic: Size, x: number, y: number, focus?: { x: number; y: number; w: number; h: number }): View {
+  if (v !== 'fit' || port.w <= 0 || port.h <= 0) return 'fit';
+  const fitted = fitView(port, pic);
+  if (focus) return clamp({ scale: fitted.scale * clickZoom, cx: (focus.x + focus.w / 2) * pic.w, cy: (focus.y + focus.h / 2) * pic.h }, port, pic);
+  return zoomAt(v, clickZoom, x, y, port, pic);
+}

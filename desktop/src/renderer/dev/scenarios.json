@@ -1424,13 +1424,246 @@
   },
   {
     "id": "window-1440-v2-request-dark",
-    "description": "At 1440×900, Request changes from the review: a box over the footer that says it goes to agent-41's chat, which restarts it, with Send and next — dark",
+    "description": "At 1440×900, agent-41's review on its closing card: no claims, so its one card is what it showed; past it, Send back first (its checks fail), Merge under More, and the note for everything open — dark",
     "query": "app=agent-41&theme=dark",
     "width": 1440,
     "height": 900,
     "click": [
       "[data-review-open]",
-      "[data-review-actions] [data-review-changes]"
+      "[data-review-next-card]",
+      "[data-review-everything]"
+    ]
+  },
+  {
+    "id": "deck-1440-dark",
+    "description": "The claim deck at 1440×900 on agent-15: one card, the claim large, its pair on the after with the Before / After switch, N and Y under it; the dots, CI failing and Details in the top bar — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-1024-light",
+    "description": "The claim deck at 1024×768 on agent-15's first card — light",
+    "query": "app=project&review=pairs&claims=agent&theme=light",
+    "width": 1024,
+    "height": 768,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-480-dark",
+    "description": "The claim deck at 480×800: the claim on top, the proof full width, two big N and Y, the dots as 1/6 — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 480,
+    "height": 800,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-before-dark",
+    "description": "The deck's pair switched to its before, in the same place at the same size, its label amber — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-side=before]"
+    ]
+  },
+  {
+    "id": "deck-nbox-dark",
+    "description": "N on a claim: the box over the bar with its three reasons, It doesn’t hold picked, and a line for the agent — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-mark-no]"
+    ]
+  },
+  {
+    "id": "deck-gap-dark",
+    "description": "A Not shown card: the claim only said, nothing shows it, Try it yourself, and Ask for proof / Trust it — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-next-card]",
+      "[data-review-next-card]"
+    ]
+  },
+  {
+    "id": "deck-unclaimed-dark",
+    "description": "A Not claimed card: lib/zoom.ts changed and no claim explains it, its hunk, and Ask why / Fine — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]"
+    ]
+  },
+  {
+    "id": "deck-fold-dark",
+    "description": "The fold: the claims tests and the review checked, one Y accepts both — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]"
+    ]
+  },
+  {
+    "id": "deck-end-dark",
+    "description": "The closing card with nothing marked: 6 not marked yet, Go to the first, what was asked and what's left open — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]",
+      "[data-review-next-card]"
+    ]
+  },
+  {
+    "id": "deck-end-pass-dark",
+    "description": "Every card held and the checks green: All 6 hold, Merge #371 the primary — dark",
+    "query": "app=project&review=pairs&claims=agent&checks=pass&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]"
+    ]
+  },
+  {
+    "id": "deck-end-480-dark",
+    "description": "The closing card at 480×800, checks failing: Send back first, Merge under More — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 480,
+    "height": 800,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]",
+      "[data-review-mark-yes]"
+    ]
+  },
+  {
+    "id": "deck-zero-dark",
+    "description": "No claims and no proof: Nothing to walk, what the agent said, Ask for proof, and Details beside it — dark",
+    "query": "app=project&review=pairs&claims=0&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-one-dark",
+    "description": "One claim: no dots, “1 claim”, and Y goes straight to the closing card — dark",
+    "query": "app=project&review=pairs&claims=1&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-20-dark",
+    "description": "Twenty claims, seventeen checked: six cards, the dots a segmented bar past twelve once the fold is opened — dark",
+    "query": "app=project&review=pairs&claims=20&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-round2-dark",
+    "description": "Round two: the banner (sent back 48m ago, answered 1 of 2, 2 kept), hollow kept dots, and Before / Round 1 / Now — dark",
+    "query": "app=project&review=pairs&claims=agent&round=2&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
+    "id": "deck-details-dark",
+    "description": "Details from the deck: today's rail and its stage in a drawer over the card, GitHub, Chat and Share at its foot — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-details-toggle]"
+    ]
+  },
+  {
+    "id": "deck-details-480-dark",
+    "description": "Details at 480×800: a sheet from the bottom, the rail first — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 480,
+    "height": 800,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-details-toggle]"
+    ]
+  },
+  {
+    "id": "deck-keys-dark",
+    "description": "The deck's keys (?): Y, N, ← →, B, 1–9, Space, T, D, Z, Enter, L — dark",
+    "query": "app=project&review=pairs&claims=agent&theme=dark",
+    "width": 1440,
+    "height": 900,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]",
+      "[data-review-keys]"
     ]
   },
   {

@@ -56,35 +56,6 @@ export function stopsOf(parts: CaseParts): Stop[] {
   return all.filter(([, on]) => on).map(([s]) => s);
 }
 
-// stepStop is the stop by places from at, stopping at either end; from a
-// stop that isn't offered, the first.
-export function stepStop(stops: readonly Stop[], at: Stop, by: number): Stop {
-  const i = stops.indexOf(at);
-  if (i < 0) return stops[0] ?? 'proof';
-  return stops[Math.min(stops.length - 1, Math.max(0, i + by))];
-}
-
-// openingStop is the stop the review opens on. Work back from a Send back
-// opens on what changed since (round). With claims, the first that
-// needs you: failed, then only said, then shown, unmarked; a case whose
-// every claim is checked (or marked) opens on its first, ready for a run of
-// Y. Without, the media when there is any, else the diff (work with nothing
-// to look at still has code to read), else the media, which says there's
-// none. Until the case and the media have loaded it is the media; a stop
-// picked by hand always wins while it's offered.
-export function openingStop(stops: readonly Stop[], picked: Stop | undefined, hasMedia: boolean, loaded: boolean, claims: readonly T.CaseClaim[] = []): Stop {
-  if (picked && stops.includes(picked)) return picked;
-  if (stops.includes('round')) return 'round';
-  if (claims.length) {
-    const open = claims.filter((c) => !c.mark);
-    const first = (status: string) => open.find((c) => c.status === status);
-    const c = first('failed') ?? first('said') ?? first('shown') ?? claims[0];
-    return claimStop(c.id);
-  }
-  if (!loaded || hasMedia) return 'proof';
-  return stops.includes('diff') ? 'diff' : 'proof';
-}
-
 // claimProof is the part of the proof a claim points at: the pairs either
 // half of which it names, and its recordings, screenshots and pages. at is
 // where in a recording it starts, the first evidence's that says, and
@@ -132,14 +103,6 @@ export function standingOf(c: Pick<T.CaseClaim, 'mark' | 'status'>): Standing {
   if (c.mark === 'y') return 'yes';
   if (c.mark === 'n') return 'no';
   return c.status === 'checked' || c.status === 'shown' || c.status === 'failed' ? c.status : 'said';
-}
-
-// The verdict the marks point to (S5's one primary, worked out, M2): with a
-// claim marked wrong or a note waiting to go, Send back; otherwise Merge,
-// saying how many claims weren't marked, so skipping is a visible choice.
-export function marksVerdict(claims: readonly Pick<T.CaseClaim, 'mark'>[], drafts: number): { sendBack: boolean; unmarked: number; wrong: number } {
-  const wrong = claims.filter((c) => c.mark === 'n').length;
-  return { sendBack: wrong > 0 || drafts > 0, unmarked: claims.filter((c) => !c.mark).length, wrong };
 }
 
 // withMark is the case with a claim's mark changed, as it's shown before the
@@ -239,13 +202,6 @@ export function findingsFirst(review: T.AdversarialReview): { finding: T.Adversa
   const rank = (s: string) => (s === 'high' ? 0 : s === 'medium' ? 1 : s === 'low' ? 2 : 3);
   const sorted = (list: readonly T.AdversarialFinding[] | undefined) => [...(list ?? [])].sort((a, b) => rank(a.severity) - rank(b.severity));
   return [...sorted(review.checks).map((finding) => ({ finding, check: true })), ...sorted(review.findings).map((finding) => ({ finding, check: false }))];
-}
-
-// walkedClaims is the claims the walk stops at: on round two a claim the user
-// marked y that nothing since touched (carried) stays marked and is folded
-// away, unless they open the fold; the rest are walked as ever.
-export function walkedClaims(claims: readonly T.CaseClaim[], unfolded: boolean): T.CaseClaim[] {
-  return unfolded ? [...claims] : claims.filter((c) => !c.carried);
 }
 
 // roundCounts is round two at a glance, for the rail's row: commits, notes

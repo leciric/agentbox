@@ -5,80 +5,99 @@ import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { mediaThumbUrl, mediaUrl } from '../lib/media';
 import { chapterAt, gallery, readableName, shownKey, step, type Chapter, type Proof, type Shown, type Take } from '../lib/review';
+import { holdMs } from '../lib/reviewDeck';
 import { cn } from '../lib/utils';
-import { box, percent, sizeOf, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
+import { box, clickZoomed, percent, sizeOf, type Size, type View } from '../lib/zoom';
 import { PageIcon } from './pages/PageThumb';
-import { pairStart, placeholderShape, ReviewCompare, usePicSize, type CompareHandle, type PairState, type Zooming } from './ReviewCompare';
-import { ReviewSteps, useRecordingSteps, type StepsHandle } from './ReviewSteps';
+import { BeforeAfter, RecordingPair, type PairSide, type RecordingPairHandle } from './ReviewBeforeAfter';
 import { chaptersOfSteps, stepStart } from '../lib/recordingSteps';
-import { barHeightOf, Clip, clock, Placeholder, useSize, Viewport, type ClipHandle } from './ReviewZoom';
+import { barHeightOf, Clip, clock, Placeholder, placeholderShape, usePicSize, useRecordingSteps, useSize, Viewport, type ClipHandle, type Zooming } from './ReviewZoom';
 import { Button } from './ui/button';
 import { Kbd } from './ui/card';
-import { FocusLayer } from './ReviewFocus';
 import { PinLayer, type PinTarget } from './ReviewPins';
 
 export { clock };
 
 // The review's proof, its media: everything the agent showed it checked, in
 // one gallery (lib/review.ts gallery). The stage takes all the room the
-// review leaves it (S3 of the Case Review): there is no second viewer to
-// open, so F hides the case's rail instead (ReviewCarousel). It shows one
-// piece, a recording, a screenshot or a page, in a box hugging it at the
-// largest size that fits (lib/zoom.ts box); a thin column beside it lists
-// all of them, when there is more than one, the one on stage lit. A
-// recording's chapters are titled steps on its bar (ReviewZoom Clip). A
-// before/after pair is one piece: two screenshots compared on stage, opening
-// on Change (ReviewCompare), two recordings compared step by step, B
-// playing the other (ReviewSteps). A recording's steps and the stretches
-// it skips are the daemon's (L2: lib/recordingSteps.ts). ← → step through the gallery whatever the kind, Space
-// plays and pauses, or is held to see a pair's before; [ ] move through the
-// chapters, Q and H work a pair's comparison; + − zoom it and 0 fits it
-// again, as Ctrl or ⌘ and the wheel or a pinch do (ReviewZoom.tsx), the
-// halves of a pair together (ProofHandle, the keys being the review's:
-// ReviewCarousel).
+// review leaves it. It shows one piece, a recording, a screenshot or a page,
+// in a box hugging it at the largest size that fits (lib/zoom.ts box). A
+// before/after pair is one piece, shown on its after, plain, with a switch to
+// the before in the same place (ReviewBeforeAfter); a pair of recordings is
+// one player. In the claim deck (deck), the stage is the card's: small chips
+// under it switch between a claim's pieces when it has several (1–9); in
+// Details it's a gallery, a thin column beside it listing every piece and a
+// bar under it saying where it is. A recording's chapters are titled steps
+// on its bar, the daemon's (lib/recordingSteps.ts). Ctrl or ⌘ and the wheel,
+// a pinch or a click zoom (ReviewZoom.tsx).
 
 // ProofHandle is what the review's keys do to the proof.
 export interface ProofHandle {
   step: (by: number) => void;
-  // hold is Space going down and up: a recording plays or pauses as it goes
-  // down; a pair shows its before while it's held.
+  // pick puts the nth piece on stage (1–9 in the deck).
+  pick: (n: number) => void;
+  // hold is Space going down: a recording plays or pauses.
   hold: (down: boolean) => void;
-  chapter: (by: number) => void;
-  compareMode: () => void;
-  highlight: () => void;
-  // swap plays the other recording of a pair, from the same step (B).
-  swap: () => void;
-  // zoom zooms the piece on show in (1) or out (-1) around its middle, or
-  // fits it again (0).
-  zoom: (by: 1 | -1 | 0) => void;
-  // pin starts or stops pinning a note on the picture on stage (A), or
-  // toggles it; false when there's nothing to pin on.
+  // flip is B going down and up: a pair shows its before, or its after
+  // again; let go after holdMs, it goes back (a peek).
+  flip: (down: boolean) => void;
+  // pin starts or stops pinning a note on the picture on stage, or toggles
+  // it; false when there's nothing to pin on.
   pin: (on?: boolean) => boolean;
   pinning: () => boolean;
 }
 
 // What the stage leaves the rest of the proof, down the review's body: its
-// padding and the bar under the stage; a pair its comparison's modes.
-const reserve = { padding: 32, bar: 40, compare: 44 };
+// padding and the bar (or the chips) under the stage.
+const reserve = { padding: 32, bar: 40 };
 
 // start is where a recording on stage first starts, the second a claim
 // points at (in startMedia, when it says which), moved back to the start of
-// its step once the steps come; pins, whether notes can be pinned on the pictures (M3); focus,
-// the region of each picture that shows the claim, outlined on it (L1).
-export function ReviewProof({ ref, project, proof, start, startMedia, pins, focus }: { ref?: Ref<ProofHandle>; project: string; proof: Proof; start?: number; startMedia?: string; pins?: boolean; focus?: Record<string, T.CaseRect> }) {
+// its step once the steps come; pins, whether notes can be pinned on the
+// pictures; focus, the region of each picture that shows the claim, where a
+// click zooms; earlier, on round two, round one's picture of a pair, by its
+// after's ID. deck is the card's stage; pinning, given, is whether a click
+// pins (the deck's N box), onPinned when one is.
+export function ReviewProof({
+  ref,
+  project,
+  proof,
+  start,
+  startMedia,
+  pins,
+  focus,
+  earlier,
+  deck = false,
+  pinning: pinningGiven,
+  onPinned,
+}: {
+  ref?: Ref<ProofHandle>;
+  project: string;
+  proof: Proof;
+  start?: number;
+  startMedia?: string;
+  pins?: boolean;
+  focus?: Record<string, T.CaseRect>;
+  earlier?: Record<string, T.MediaItem>;
+  deck?: boolean;
+  pinning?: boolean;
+  onPinned?: () => void;
+}) {
   const t = useT();
   const shown = gallery(proof);
   const [at, setAt] = useState(0);
   const [time, setTime] = useState(start ?? 0);
-  const [pinning, setPinning] = useState(false);
+  const [pinningOwn, setPinning] = useState(false);
+  const pinning = pinningGiven ?? pinningOwn;
   const [view, setView] = useState<View>('fit');
-  const [pair, setPair] = useState<PairState>(pairStart);
-  // frame is the viewport on show and the picture in it, for + − to zoom
-  // around its middle.
+  const [side, setSide] = useState<PairSide>('after');
+  // flipped is when B went down, and the side before it, for a hold to
+  // go back to.
+  const flipped = useRef<{ at: number; was: PairSide } | null>(null);
+  // frame is the viewport on show and the picture in it.
   const [frame, setFrame] = useState<{ port: Size; pic: Size }>();
   const player = useRef<ClipHandle>(null);
-  const compare = useRef<CompareHandle>(null);
-  const stepsView = useRef<StepsHandle>(null);
+  const pairPlayer = useRef<RecordingPairHandle>(null);
   const root = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const width = useSize(column).w;
@@ -90,7 +109,9 @@ export function ReviewProof({ ref, project, proof, start, startMedia, pins, focu
   const chapter = rec ? chapterAt(chapters, time) : -1;
   // The screenshots taken during the chapter playing are lit in the strip.
   const lit = new Set(chapters[chapter]?.shots.map((s) => s.id));
-  const recordingPair = current?.kind === 'pair' && current.pair.before.kind === 'recording';
+  const isPair = current?.kind === 'pair';
+  const recordingPair = isPair && current.pair.before.kind === 'recording';
+  const earlierOf = isPair && !recordingPair ? earlier?.[current.pair.after.id] : undefined;
   // A claim's moment plays from the start of its step, once the steps have
   // come: where it was placed until then is moved back to it, once.
   const snapped = useRef(false);
@@ -101,38 +122,38 @@ export function ReviewProof({ ref, project, proof, start, startMedia, pins, focu
     if (from < start - 0.05) player.current?.seek(from);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the steps come
   }, [steps]);
-  // The picture on stage whose part the claim points at: a pair's after, or
-  // its before when only that has one (both halves are in the compare).
-  const focused = !focus || !current ? undefined : current.kind === 'screenshot' ? current.media.id : current.kind === 'pair' && current.pair.after.kind !== 'recording' ? [current.pair.after.id, current.pair.before.id].find((id) => focus[id]) : undefined;
-  const target: PinTarget | undefined = !pins || !current ? undefined : current.kind === 'pair' ? { id: current.pair.after.id, kind: current.pair.after.kind === 'recording' ? 'recording' : 'screenshot' } : current.kind === 'recording' ? { id: current.take.media.id, kind: 'recording' } : current.kind === 'screenshot' ? { id: current.media.id, kind: 'screenshot' } : undefined;
+  // The picture on stage whose part the claim points at: a pair's after.
+  const focusOf = !focus || !current ? undefined : current.kind === 'screenshot' ? focus[current.media.id] : isPair ? (focus[current.pair.after.id] ?? focus[current.pair.before.id]) : undefined;
+  // What a pin goes on: the picture on show (a pair's side on show).
+  const pairShown = isPair ? (side === 'before' ? current.pair.before : side === 'earlier' && earlierOf ? earlierOf : current.pair.after) : undefined;
+  const target: PinTarget | undefined = !pins || !current ? undefined : pairShown ? { id: pairShown.id, kind: pairShown.kind === 'recording' ? 'recording' : 'screenshot' } : current.kind === 'recording' ? { id: current.take.media.id, kind: 'recording' } : current.kind === 'screenshot' ? { id: current.media.id, kind: 'screenshot' } : undefined;
   const pick = (n: number) => {
+    if (n < 0 || n >= shown.length) return;
     setPinning(false);
     setAt(n);
     setTime(0);
     setView('fit');
-    setPair(pairStart);
+    setSide('after');
     setFrame(undefined);
     // The strip follows the stage, for the keys.
     root.current?.querySelector(`[data-review-media="${n + 1}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
-  const zoom = (by: 1 | -1 | 0) => {
-    if (by === 0) return setView('fit');
-    if (!frame) return;
-    setView(zoomAt(view, by > 0 ? zoomStep : 1 / zoomStep, frame.port.w / 2, frame.port.h / 2, frame.port, frame.pic));
+  const flip = (down: boolean) => {
+    if (!isPair) return;
+    if (down) {
+      flipped.current = { at: performance.now(), was: side };
+      setSide(side === 'after' ? 'before' : 'after');
+      return;
+    }
+    const f = flipped.current;
+    flipped.current = null;
+    if (f && performance.now() - f.at > holdMs) setSide(f.was);
   };
   useImperativeHandle(ref, () => ({
     step: (by) => shown.length && pick(step(at, shown.length, by)),
-    hold: (down) => (recordingPair ? stepsView.current?.hold(down) : current?.kind === 'pair' ? compare.current?.hold(down) : down && player.current?.toggle()),
-    chapter: (by) => {
-      if (recordingPair) return stepsView.current?.step(by);
-      if (!chapters.length) return;
-      const to = chapters[step(Math.max(chapter, 0), chapters.length, by)];
-      if (to) player.current?.seek(to.at);
-    },
-    swap: () => stepsView.current?.swap(),
-    compareMode: () => compare.current?.cycle(),
-    highlight: () => compare.current?.highlight(),
-    zoom,
+    pick,
+    hold: (down) => down && (recordingPair ? pairPlayer.current?.toggle() : player.current?.toggle()),
+    flip,
     pin: (on) => {
       if (!target) return false;
       setPinning((was) => on ?? !was);
@@ -156,7 +177,8 @@ export function ReviewProof({ ref, project, proof, start, startMedia, pins, focu
   // The stage takes what the body has left, down to a floor that keeps a
   // picture worth looking at (the body scrolls under it).
   const room = Math.max(0, bodyHeight - reserve.padding);
-  const height = Math.max(220, room - reserve.bar - (current.kind === 'pair' && current.pair.before.kind !== 'recording' ? reserve.compare : 0));
+  const chips = deck && shown.length > 1;
+  const height = Math.max(220, room - (deck ? (chips ? reserve.bar : 0) : reserve.bar));
   const zooming: Zooming = {
     view,
     onView: setView,
@@ -165,35 +187,69 @@ export function ReviewProof({ ref, project, proof, start, startMedia, pins, focu
   const nav = { shown: current, n: at, count: shown.length, onStep: (by: number) => pick(step(at, shown.length, by)) };
 
   return (
-    <div ref={root} className="flex min-h-full min-w-0 max-w-full items-start gap-4 overflow-x-clip p-4" data-review-proof data-review-media-at={at + 1}>
+    <div ref={root} className={cn('flex min-h-full min-w-0 max-w-full items-start gap-4 overflow-x-clip', deck ? 'px-4 py-2' : 'p-4')} data-review-proof data-review-media-at={at + 1}>
       <div ref={column} className="grid min-w-0 flex-1 content-start justify-items-center gap-2">
         {width > 0 && (
-          <div className="relative grid max-w-full justify-items-center">
-          <Stage
-            key={shownKey(current)}
-            shown={current}
-            project={project}
-            room={{ w: width, h: height }}
-            zooming={zooming}
-            pair={pair}
-            onPair={setPair}
-            player={player}
-            compare={compare}
-            stepsView={stepsView}
-            chapters={chapters}
-            idle={steps?.idle}
-            start={start !== undefined ? { media: startMedia ?? '', at: start } : undefined}
-            chapter={chapter}
-            time={time}
-            onTime={setTime}
-          />
-          {focused && focus?.[focused] && <FocusLayer key={focused} id={focused} rect={focus[focused]} />}
-          {target && <PinLayer key={target.id} target={target} pinning={pinning} onDone={() => setPinning(false)} />}
+          <div className="relative grid w-full max-w-full justify-items-center">
+            <Stage
+              key={shownKey(current)}
+              shown={current}
+              project={project}
+              room={{ w: width, h: height }}
+              zooming={zooming}
+              side={side}
+              onSide={setSide}
+              earlier={earlierOf}
+              focus={focusOf}
+              player={player}
+              pairPlayer={pairPlayer}
+              chapters={chapters}
+              idle={steps?.idle}
+              start={start !== undefined ? { media: startMedia ?? '', at: start } : undefined}
+              chapter={chapter}
+              time={time}
+              onTime={setTime}
+            />
+            {target && (
+              <PinLayer
+                key={target.id}
+                target={target}
+                pinning={pinning}
+                onDone={() => {
+                  setPinning(false);
+                  onPinned?.();
+                }}
+              />
+            )}
           </div>
         )}
-        <StageBar {...nav} view={view} frame={frame} onFit={() => setView('fit')} pinning={target ? pinning : undefined} onPin={() => setPinning((p) => !p)} />
+        {deck ? chips && <Chips shown={shown} at={at} onPick={pick} /> : <StageBar {...nav} view={view} frame={frame} onFit={() => setView('fit')} pinning={target ? pinning : undefined} onPin={() => setPinning((p) => !p)} />}
       </div>
-      <Strip shown={shown} at={at} lit={lit} onPick={pick} height={room} />
+      {!deck && <Strip shown={shown} at={at} lit={lit} onPick={pick} height={room} />}
+    </div>
+  );
+}
+
+// Chips are a claim's pieces of proof, when it has more than one: one small
+// numbered button each (1–9), named by its tooltip, the one on stage pressed.
+function Chips({ shown, at, onPick }: { shown: Shown[]; at: number; onPick: (n: number) => void }) {
+  const t = useT();
+  return (
+    <div role="group" aria-label={t('review.media')} className="flex flex-wrap items-center justify-center gap-1.5" data-review-chips={shown.length}>
+      {shown.map((s, i) => (
+        <button
+          key={shownKey(s)}
+          type="button"
+          aria-pressed={i === at}
+          title={nameOf(s)}
+          onClick={() => onPick(i)}
+          className={cn('inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-caption tabular-nums transition-colors', i === at ? 'border-brand-400 bg-surface-raised text-title' : 'border-line text-secondary hover:border-line-heavy hover:text-primary')}
+          data-review-media={i + 1}
+        >
+          <KindIcon shown={s} className="size-3 shrink-0 text-subtle" />
+          {i + 1}
+        </button>
+      ))}
     </div>
   );
 }
@@ -280,11 +336,12 @@ function Stage({
   project,
   room,
   zooming,
-  pair,
-  onPair,
+  side,
+  onSide,
+  earlier,
+  focus,
   player,
-  compare,
-  stepsView,
+  pairPlayer,
   chapters,
   idle,
   start,
@@ -296,11 +353,12 @@ function Stage({
   project: string;
   room?: Size;
   zooming: Zooming;
-  pair: PairState;
-  onPair: (s: PairState) => void;
+  side: PairSide;
+  onSide: (s: PairSide) => void;
+  earlier?: T.MediaItem;
+  focus?: T.CaseRect;
   player: Ref<ClipHandle>;
-  compare: Ref<CompareHandle>;
-  stepsView: Ref<StepsHandle>;
+  pairPlayer: Ref<RecordingPairHandle>;
   chapters: Chapter[];
   idle?: readonly T.MediaSpan[];
   start?: { media: string; at: number };
@@ -312,12 +370,12 @@ function Stage({
   if (shown.kind === 'pair') {
     if (shown.pair.before.kind === 'recording') {
       const mine = start && (!start.media || start.media === shown.pair.before.id || start.media === shown.pair.after.id) ? { media: start.media || shown.pair.after.id, at: start.at } : undefined;
-      return <ReviewSteps ref={stepsView} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} start={mine} />;
+      return <RecordingPair ref={pairPlayer} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} side={side === 'before' ? 'before' : 'after'} onSide={onSide} start={mine} />;
     }
-    return <ReviewCompare ref={compare} pair={shown.pair} dark={dark} height={room?.h} zooming={zooming} state={pair} onState={onPair} />;
+    return <BeforeAfter pair={shown.pair} earlier={earlier} dark={dark} height={room?.h} zooming={zooming} side={side} onSide={onSide} focus={focus} />;
   }
   if (shown.kind === 'recording') return <Recording ref={player} take={shown.take} chapters={chapters} idle={idle} room={room} zooming={zooming} chapter={chapter} time={time} onTime={onTime} />;
-  if (shown.kind === 'screenshot') return <Screenshot media={shown.media} room={room} zooming={zooming} />;
+  if (shown.kind === 'screenshot') return <Screenshot media={shown.media} room={room} zooming={zooming} focus={focus} />;
   const page = room ? pageBox(room) : undefined;
   return <PageFrame project={project} page={shown.page} className={cn('overflow-hidden rounded-xl border', room ? 'border-line-strong' : 'size-full min-h-0 border-white/10')} style={page} />;
 }
@@ -330,8 +388,9 @@ const pageBox = (room: Size): CSSProperties => {
 
 // Screenshot is one picture. Until its size is known (recorded without one,
 // still loading) a placeholder stands in for it.
-function Screenshot({ media, room, zooming }: { media: T.MediaItem; room?: Size; zooming: Zooming }) {
+function Screenshot({ media, room, zooming, focus }: { media: T.MediaItem; room?: Size; zooming: Zooming; focus?: T.CaseRect }) {
   const pic = usePicSize(media);
+  const [port, setPort] = useState<Size>({ w: 0, h: 0 });
   if (!pic) return <Placeholder size={room && box(room, placeholderShape)} dark={!room} />;
   const size = room && box(room, pic);
   return (
@@ -339,7 +398,11 @@ function Screenshot({ media, room, zooming }: { media: T.MediaItem; room?: Size;
       pic={pic}
       view={zooming.view}
       onView={zooming.onView}
-      onPort={(port) => zooming.onPort(port, pic)}
+      onPort={(p) => {
+        setPort((was) => (was.w === p.w && was.h === p.h ? was : p));
+        zooming.onPort(p, pic);
+      }}
+      onTap={(x, y) => zooming.onView(clickZoomed(zooming.view, port, pic, x, y, focus))}
       className={cn('shrink-0 rounded-xl', room ? 'border border-line-strong bg-black' : 'size-full min-h-0')}
       style={size && { width: size.w, height: size.h }}
       data-review-stage="screenshot"

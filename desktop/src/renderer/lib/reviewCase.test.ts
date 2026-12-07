@@ -2,31 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, marksVerdict, openingStop, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stepStop, stopsOf, testReports, testTotals, tryOutside, tryUrl, walkedClaims } from './reviewCase.ts';
+import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stopsOf, testReports, testTotals, tryOutside, tryUrl } from './reviewCase.ts';
 
 const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
 
 test('the rail offers the media always, then what the case has, in order', () => {
   assert.deepEqual(stopsOf(none), ['proof']);
   assert.deepEqual(stopsOf({ ...none, adversarial: true, diff: true, ci: true, pr: true }), ['proof', 'diff', 'pr', 'ci', 'adversarial']);
-});
-
-test('↑ ↓ stop at the ends, and a stop not offered goes to the first', () => {
-  const stops = stopsOf({ ...none, diff: true, ci: true });
-  assert.equal(stepStop(stops, 'proof', 1), 'diff');
-  assert.equal(stepStop(stops, 'ci', 1), 'ci');
-  assert.equal(stepStop(stops, 'proof', -1), 'proof');
-  assert.equal(stepStop(stops, 'finish', 1), 'proof');
-});
-
-test('the review opens on the media, or the diff when there is none, or what was picked', () => {
-  const stops = stopsOf({ ...none, diff: true, ci: true });
-  assert.equal(openingStop(stops, undefined, true, true), 'proof');
-  assert.equal(openingStop(stops, undefined, false, true), 'diff');
-  assert.equal(openingStop(stops, undefined, false, false), 'proof');
-  assert.equal(openingStop(['proof'], undefined, false, true), 'proof');
-  assert.equal(openingStop(stops, 'ci', true, true), 'ci');
-  assert.equal(openingStop(stops, 'finish', true, true), 'proof');
 });
 
 const item = (id: string, at: string, tests?: T.TestCounts): T.MediaItem => ({ id, agent: 'p/a', kind: tests ? 'file' : 'screenshot', name: id, size: 1, source: 'agent', meta: tests ? { tests } : {}, createdAt: at });
@@ -79,18 +61,6 @@ test('the claims come first in the walk, then other evidence, the changes and th
   assert.equal(stopsOf({ media: true, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false, claims: ['c1'] })[1], 'proof');
 });
 
-test('the review opens on the first claim that needs you', () => {
-  const stops = ['claim:a', 'claim:b', 'claim:c', 'diff'] as const;
-  const claims = [claimOf('a', 'checked'), claimOf('b', 'shown'), claimOf('c', 'said')];
-  assert.equal(openingStop(stops, undefined, true, true, claims), 'claim:c');
-  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'checked'), claimOf('b', 'failed')]), 'claim:b');
-  // Marked ones are done with.
-  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'said', 'y'), claimOf('b', 'shown')]), 'claim:b');
-  // Every claim checked: the first, for a run of Y.
-  assert.equal(openingStop(stops, undefined, true, true, [claimOf('a', 'checked'), claimOf('b', 'checked')]), 'claim:a');
-  assert.equal(openingStop(stops, 'diff', true, true, claims), 'diff');
-});
-
 test('a claim shows the proof it points at; the rest is other evidence', () => {
   const m = (id: string, kind = 'screenshot') => ({ id, kind, name: id, meta: {}, createdAt: '2026-12-01T00:00:00Z' }) as T.MediaItem;
   const proof = {
@@ -114,10 +84,7 @@ test('a claim shows the proof it points at; the rest is other evidence', () => {
   assert.equal(proofCount(rest), 2);
 });
 
-test('marks decide the primary: a wrong claim or a note is Send back', () => {
-  assert.deepEqual(marksVerdict([claimOf('a', 'shown', 'y'), claimOf('b', 'said')], 0), { sendBack: false, unmarked: 1, wrong: 0 });
-  assert.deepEqual(marksVerdict([claimOf('a', 'shown', 'n')], 0), { sendBack: true, unmarked: 0, wrong: 1 });
-  assert.equal(marksVerdict([], 2).sendBack, true);
+test('a claim’s standing is its mark, else how we know', () => {
   assert.equal(standingOf({ status: 'shown', mark: 'n' }), 'no');
   assert.equal(standingOf({ status: 'weird' }), 'said');
 });
@@ -135,18 +102,10 @@ test('To review puts what needs a look first, the most reasons first', () => {
   assert.deepEqual(ready.map((x) => x.item.agent), ['ready-new', 'ready-old']);
 });
 
-test('round two opens first, folds carried claims and pairs round one with round two', () => {
+test('round two is first in the rail, and pairs round one with round two', () => {
   const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
   const stops = stopsOf({ ...none, diff: true, round: true, claims: ['a'] });
   assert.deepEqual(stops, ['round', 'claim:a', 'diff']);
-  assert.equal(openingStop(stops, undefined, true, true, [{ id: 'a', text: '', kind: '', status: 'failed', by: '' }]), 'round');
-  assert.equal(openingStop(stops, 'claim:a', true, true), 'claim:a');
-  const claims = [
-    { id: 'a', text: '', kind: '', status: 'shown', by: '', mark: 'y', was: 'y', carried: true },
-    { id: 'b', text: '', kind: '', status: 'shown', by: '', was: 'n' },
-  ];
-  assert.deepEqual(walkedClaims(claims, false).map((c) => c.id), ['b']);
-  assert.deepEqual(walkedClaims(claims, true).map((c) => c.id), ['a', 'b']);
   const item = (id: string) => ({ id, agent: 'p/a', kind: 'screenshot', name: id, size: 0, source: 'agent', meta: {}, createdAt: '' });
   const round = {
     round: 2,
