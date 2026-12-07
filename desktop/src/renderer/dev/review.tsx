@@ -225,6 +225,8 @@ function big(agent: string): T.MediaItem[] {
     shot('big-phone', 'phone-settings-scrolled-420x2000', 10 * min, 420, 2000, 150, true),
     shot('big-wide', 'dashboard-3840x1080', 8 * min, 3840, 1080, 330, true),
     shot('big-small', 'tooltip-crop-320x120', 6 * min, 320, 120, 90, true),
+    // Its test report, which the review's case reads its counts from.
+    { ...base, id: 'big-junit', kind: 'file', name: 'release-junit.xml', file: 'release-junit.xml', mime: 'application/xml', size: 24_000, meta: { tests: { passed: 214, failed: 0, skipped: 3 } }, createdAt: ago(5 * min) },
   ];
 }
 

@@ -65,7 +65,17 @@ function liveWork(): T.WorkItem[] {
     // (fixtures.ts): agent-41, which waits, and agent-98, which also asks a
     // question, so the counts (lib/agentCounts.ts) have it asking and its row
     // here says so, out of To review.
-    live('agent-41', 'Watch CI on the release branch', 'review', 30 * 60_000, {}, { pr: { ...pr(404, 'open', 'ci: watch the release branch'), checks: 'passing' } }),
+    live(
+      'agent-41',
+      'Watch CI on the release branch',
+      'review',
+      30 * 60_000,
+      {
+        task: 'The release workflow started building before the signed Mac zip was uploaded, so the v0.18 release went out without it. Make the release job wait for the zip, and show the release panel with every artefact listed, before and after.',
+        report: report('agent-41', 'done', 'The release job now **waits for the signed Mac zip** before it builds the checksums. The release panel lists every artefact, the zip included.\n\nChecked the panel at 1920×1080, on a phone and across two monitors; tests are in `release-junit.xml`.', ['The wait has no timeout yet', 'Windows still fails on a flaky test, unrelated']),
+      },
+      { pr: { ...pr(404, 'open', 'ci: watch the release branch'), checks: 'passing' }, changes: { files: 3, insertions: 41, deletions: 6, dirty: false } },
+    ),
     live('agent-98', 'Question agent', 'review', 40 * 60_000),
     // A stack: agent-22 was made from agent-21's branch, and is listed first,
     // having finished later.

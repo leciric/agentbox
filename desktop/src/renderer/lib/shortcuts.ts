@@ -186,6 +186,8 @@ export const sheet: { title: MessageKey; rows: { keys: string[]; label: MessageK
     title: 'keys.group.review',
     rows: [
       { keys: ['←', '→'], label: 'keys.reviewSlides' },
+      { keys: ['↑', '↓'], label: 'keys.reviewCase' },
+      { keys: ['F'], label: 'keys.reviewRail' },
       { keys: ['N'], label: 'keys.reviewNext' },
       { keys: ['P'], label: 'keys.reviewPrevious' },
       { keys: ['C'], label: 'keys.reviewChanges' },

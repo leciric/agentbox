@@ -74,7 +74,7 @@ export const kindLabels: Record<Exclude<FileKind, 'code'>, MessageKey> = {
 // (pullDetailTTL): what was read when the pointer reached the row is what the
 // click shows, with nothing read again.
 const pullStale = 30_000;
-const pullDetailQuery = (project: string, number: number) => ({
+export const pullDetailQuery = (project: string, number: number) => ({
   queryKey: ['pull', project, number],
   queryFn: () => api.pullRequestDetail(project, number),
   staleTime: pullStale,

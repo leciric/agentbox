@@ -1,19 +1,15 @@
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { PrNumberLink } from '../PrNumberLink';
 import { Check, CircleAlert, CircleCheck, GitMerge, GitPullRequest, Play, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
 import { AdversarialChip } from '../AdversarialReview';
 import { useT } from '../../lib/i18n';
-import { refreshInbox } from '../../lib/inboxPages';
 import { mediaUrl } from '../../lib/media';
 import { pagesFor } from '../../lib/pages';
-import { chapterAt, latestAdversarial, latestReview, mergeBlock, proofOf, readableName } from '../../lib/review';
+import { chapterAt, latestAdversarial, latestReview, proofOf, readableName } from '../../lib/review';
 import { cn } from '../../lib/utils';
-import { usePullMerge } from '../PullRequestsPanel';
-import { markItemReviewed } from '../ReadyToReview';
 import { PageIcon } from '../pages/PageThumb';
 import { useProjectPages } from '../pages/usePages';
 import { clock } from '../ReviewProof';
@@ -27,11 +23,12 @@ import { usePhoneReview } from '../../lib/phoneReview';
 // What an agent finished with, in its lead's chat, where the lead tells of it
 // (api.ChatItem.Finished on the notice the daemon writes the lead): its latest
 // recording playing muted, the check it's on named over it; what it checked;
-// three screenshots; its pull request with its checks; and Review proof and
-// Merge. Review proof, the video or a screenshot opens the review on the
-// agent (ReviewV2), Proof first. Merge asks first, as the Pull requests list
-// does, and marks the agent reviewed. With reviewing off or nothing to
-// show, there's no card, as there was no notice.
+// three screenshots; its pull request with its checks; and Review proof.
+// Review proof, the video or a screenshot opens the review on the agent
+// (ReviewV2), its media first. There's no Merge here: one click from the
+// chat let work through unseen, so merging is the review's (S5 of the Case
+// Review). With reviewing off or nothing to show, there's no card, as there
+// was no notice.
 //
 // An agent that finishes again has a notice for each time, and every card draws
 // its current state, so only the notice that is its latest (`latest`, from
@@ -102,7 +99,6 @@ function SupersededFinish({ agentRef }: { agentRef: string }) {
 
 function EvidenceCard({ agentRef }: { agentRef: string }) {
   const t = useT();
-  const queryClient = useQueryClient();
   const open = useOpenReview();
   // On the phone: no finish review (its project's agent events) or pages,
   // which the daemon keeps from it, and Merge only where it may merge.
@@ -119,15 +115,6 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   const checked = latestReview(events.data, agentRef);
   const adversarial = latestAdversarial(events.data, agentRef);
   const pr = (item?.pr && pulls.data?.pullRequests.find((p) => p.number === item.pr?.number)) || item?.pr;
-  const merge = usePullMerge(
-    project,
-    (merged) => {
-      toast.success(t('review.merged', { number: merged.number, agent: name, base: merged.baseBranch || pr?.baseBranch || '' }), { description: merged.title });
-      if (item && !item.verdict) void markItemReviewed(queryClient, item, t, true);
-      refreshInbox(queryClient);
-    },
-    { quiet: true, confirmed: !!phone },
-  );
   const [time, setTime] = useState(0);
   const proof = proofOf(media.data ?? [], phone ? [] : pagesFor(pages.data, agentRef));
   const rec = proof.recordings[0];
@@ -138,8 +125,6 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   const length = rec?.media.meta.duration;
   const shots = proof.screenshots.slice(0, 3);
   const more = proof.screenshots.length - shots.length;
-  const blocked = pr ? mergeBlock(pr, pulls.data) : null;
-  const canMerge = !!pr && pr.state === 'open' && !blocked && !merge.running.has(pr.number);
   const title = item?.title || rec?.media.agentTitle || name;
   const review_ = () => item && open({ item });
   const changes = item?.changes;
@@ -258,28 +243,18 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
             </button>
           )}
         </div>
-        {item && (
-          <Button size="sm" className="ml-auto" onClick={review_} data-evidence-review>
-            {t('evidence.review')}
-          </Button>
-        )}
-        {pr?.state === 'merged' ? (
-          <span className="inline-flex h-8 items-center gap-1.5 px-2 text-ui text-violet-300" data-evidence-merged>
+        {pr?.state === 'merged' && (
+          <span className="ml-auto inline-flex h-8 items-center gap-1.5 px-2 text-ui text-violet-300" data-evidence-merged>
             <GitMerge className="size-4" />
             {t('evidence.merged')}
           </span>
-        ) : (
-          pr &&
-          pr.state === 'open' &&
-          (!phone || phone.merge) && (
-            <Button size="sm" variant="primary" disabled={!canMerge} onClick={() => merge.request(pr)} data-evidence-merge>
-              <GitMerge />
-              {t('evidence.merge')}
-            </Button>
-          )
+        )}
+        {item && (
+          <Button size="sm" variant={pr?.state === 'merged' ? 'secondary' : 'primary'} className={cn(pr?.state !== 'merged' && 'ml-auto')} onClick={review_} data-evidence-review>
+            {t('evidence.review')}
+          </Button>
         )}
       </div>
-      {merge.dialog}
     </div>
   );
 }

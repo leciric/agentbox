@@ -2,7 +2,8 @@ import { CircleAlert, Minus, Pause, Play, Plus } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import type * as T from '../../shared/api';
 import { useT } from '../lib/i18n';
-import { mediaUrl } from '../lib/media';
+import { mediaThumbUrl, mediaUrl } from '../lib/media';
+import { nextSpeed, setPlaybackSpeed, speedLabel, usePlaybackSpeed } from '../lib/playback';
 import { cn } from '../lib/utils';
 import { canPan, limits, panBy, percent, relate, resolve, transform, zoomAt, zoomStep, type Size, type View } from '../lib/zoom';
 import { Kbd } from './ui/card';
@@ -275,10 +276,13 @@ export interface ClipHandle {
   seek: (seconds: number) => void;
 }
 
-// Clip is a recording in a viewport, playing muted, with a bar under it: play
-// and pause, a scrubber cut at marks (a recording's chapters, titled), and
-// the time. A click on the picture plays or pauses it. Given a size it is a
-// box that size and its bar; without, it fills its parent.
+// Clip is a recording in a viewport, playing muted, its poster the daemon's
+// thumbnail (a real frame, not a blank box), with a bar under it: play and
+// pause, a scrubber cut at marks (a recording's chapters), each segment
+// titled over it so the steps read at a glance and a click starts one, the
+// time, and the speed (1×, 1.5×, 2×, remembered: lib/playback.ts). A click
+// on the picture plays or pauses it. Given a size it is a box that size and
+// its bar (barHeightOf); without, it fills its parent.
 export function Clip({
   ref,
   item,
@@ -321,6 +325,11 @@ export function Clip({
   const [length, setLength] = useState(item.meta.duration ?? 0);
   const [playing, setPlaying] = useState(false);
   const [broken, setBroken] = useState(false);
+  const speed = usePlaybackSpeed();
+  useEffect(() => {
+    if (video.current) video.current.playbackRate = speed;
+  }, [speed]);
+  const titled = marks.length > 1 && marks.some((m) => m.title);
   const seek = (s: number) => {
     const v = video.current;
     if (!v) return;
@@ -354,12 +363,14 @@ export function Clip({
         <video
           ref={video}
           src={mediaUrl(item)}
+          poster={mediaThumbUrl(item)}
           autoPlay={autoPlay}
           muted
           playsInline
           preload="metadata"
           onLoadedMetadata={(e) => {
             if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration);
+            e.currentTarget.playbackRate = speed;
             if (startAt) e.currentTarget.currentTime = startAt;
           }}
           onTimeUpdate={(e) => {
@@ -375,42 +386,61 @@ export function Clip({
           className="block size-full object-contain"
         />
       </Viewport>
-      <div className="flex shrink-0 items-center gap-3 px-3 py-2 text-white">
-        <button type="button" onClick={toggle} aria-label={t(playing ? 'review.pause' : 'review.play')} title={`${t(playing ? 'review.pause' : 'review.play')} (Space)`} className="text-white/85 hover:text-white">
+      <div className="flex shrink-0 items-end gap-3 px-3 py-2 text-white" data-review-player-bar>
+        <button type="button" onClick={toggle} aria-label={t(playing ? 'review.pause' : 'review.play')} title={`${t(playing ? 'review.pause' : 'review.play')} (Space)`} className="flex h-5 items-center text-white/85 hover:text-white">
           {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
         </button>
-        <div className="flex h-5 min-w-0 flex-1 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-end gap-1" data-review-steps={titled ? marks.length : undefined}>
           {starts.map((start, i) => {
             const end = starts[i + 1] ?? length;
             const span = Math.max(end - start, 0.001);
             const p = Math.max(0, Math.min(1, (time - start) / span));
+            const on = i === chapter && marks.length > 0;
             return (
               <button
                 key={`${start}-${i}`}
                 type="button"
                 title={marks[i]?.title}
                 aria-label={marks[i]?.title ?? t('review.play')}
+                aria-current={on || undefined}
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
-                  seek(start + ((e.clientX - r.left) / r.width) * span);
+                  // A click on a step's title starts the step; on its bar, where it lands.
+                  seek(titled && e.clientY < r.bottom - 12 ? start : start + ((e.clientX - r.left) / r.width) * span);
                 }}
-                className="group flex h-full min-w-1 items-center"
+                className="group flex min-w-1 flex-col items-stretch gap-1"
                 style={{ flex: `${span} 1 0` }}
+                data-review-step={titled ? i + 1 : undefined}
               >
-                <span className={cn('block h-1 w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover:h-1.5', i === chapter && marks.length > 0 && 'h-1.5')}>
-                  <span className="block h-full bg-white" style={{ width: `${p * 100}%` }} />
+                {titled && <span className={cn('block truncate text-left text-micro leading-4', on ? 'text-white' : 'text-white/55 group-hover:text-white/85')}>{marks[i]?.title}</span>}
+                <span className="flex h-5 items-center">
+                  <span className={cn('block h-1 w-full overflow-hidden rounded-full bg-white/25 transition-[height] group-hover:h-1.5', on && 'h-1.5')}>
+                    <span className="block h-full bg-white" style={{ width: `${p * 100}%` }} />
+                  </span>
                 </span>
               </button>
             );
           })}
         </div>
-        <span className="shrink-0 text-caption tabular-nums text-white/70">
+        <span className="flex h-5 shrink-0 items-center text-caption tabular-nums text-white/70">
           {clock(time)} / {clock(length)}
         </span>
+        <button
+          type="button"
+          onClick={() => setPlaybackSpeed(nextSpeed(speed))}
+          className={cn('flex h-5 w-9 shrink-0 items-center justify-center rounded text-caption font-medium tabular-nums hover:bg-white/10', speed === 1 ? 'text-white/60' : 'text-white')}
+          aria-label={t('review.speed', { speed: speedLabel(speed) })}
+          title={t('review.speedTitle')}
+          data-review-speed={speed}
+        >
+          {speedLabel(speed)}
+        </button>
       </div>
     </div>
   );
 }
 
-// barHeight is a clip's bar, which its room leaves for it.
+// barHeight is a clip's bar, which its room leaves for it; barHeightOf, with
+// its steps titled over it.
 export const barHeight = 37;
+export const barHeightOf = (marks: readonly { title: string }[] = []) => (marks.length > 1 && marks.some((m) => m.title) ? barHeight + 20 : barHeight);
