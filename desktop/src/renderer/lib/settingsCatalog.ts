@@ -48,6 +48,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'general', group: 'settings.group.appearance.title', id: 'environment', label: 'settings.entry.environment.label', keywords: 'settings.entry.environment.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'editor', label: 'settings.entry.editor.label', keywords: 'settings.entry.editor.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'reviewing', label: 'settings.entry.reviewing.label', keywords: 'settings.entry.reviewing.keywords' },
+  { section: 'general', group: 'settings.group.working.title', id: 'hidden-nav', label: 'settings.entry.hidden-nav.label', keywords: 'settings.entry.hidden-nav.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'topbar-detailed', label: 'settings.entry.topbar-detailed.label', keywords: 'settings.entry.topbar-detailed.keywords' },
   { section: 'general', group: 'settings.group.working.title', id: 'pages-stack', label: 'settings.entry.pages-stack.label', keywords: 'settings.entry.pages-stack.keywords' },
   { section: 'general', group: 'settings.group.pools.title', id: 'pools', label: 'settings.entry.pools.label', keywords: 'settings.entry.pools.keywords' },
