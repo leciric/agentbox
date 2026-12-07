@@ -123,7 +123,7 @@ export function ReviewCompare({
     // Framing waits for the difference and the stage; it runs once a pair.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, ready, afterPort.w, afterPort.h, !!known]);
-  const label = (s: Side) => t(s === 'before' ? 'review.compare.before' : 'review.compare.after');
+  const label = (s: Side) => pair.sides?.[s] ?? t(s === 'before' ? 'review.compare.before' : 'review.compare.after');
   const hint = t(mode === 'side' ? 'review.compare.sideHint' : 'review.compare.sliderHint', { mod: modKey() });
   // Side by side, each half is boxed to its own picture (a 4:3 before
   // beside a 16:9 after); Change and the slider lay both in the after's box.
@@ -248,7 +248,7 @@ export function ReviewCompare({
               over={(r) => (
                 <>
                   {state.side === 'after' && <Outlines rect={r} pic={pic} regions={regions} />}
-                  <Label rect={r}>{state.side === 'before' ? t('review.compare.beforeHeld') : label('after')}</Label>
+                  <Label rect={r}>{state.side === 'before' ? (pair.sides ? label('before') : t('review.compare.beforeHeld')) : label('after')}</Label>
                 </>
               )}
               data-review-frame="change"

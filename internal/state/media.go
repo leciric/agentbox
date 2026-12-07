@@ -30,6 +30,9 @@ type Media struct {
 	// Favorite items are never removed automatically: ExpiredMedia skips
 	// them, and so does DeleteAgentMedia. Deleting one by hand still works.
 	Favorite bool
+	// Superseded is an item its agent deleted that a round of its review
+	// saw (SupersedeMedia): out of its media, kept for round two.
+	Superseded bool
 }
 
 func (m Media) Ref() string { return m.Project + "/" + m.Agent }
@@ -70,7 +73,7 @@ func (s *Store) MediaItem(ctx context.Context, id string) (Media, error) {
 		return Media{}, err
 	}
 	if len(items) == 0 {
-		return Media{}, fmt.Errorf("media %s: %w", id, ErrNotFound)
+		return s.supersededItem(ctx, id)
 	}
 	return items[0], nil
 }
@@ -79,6 +82,12 @@ func (s *Store) DeleteMedia(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM media WHERE id = ?`, id)
 	if err != nil {
 		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// One a round of its review kept (SupersedeMedia).
+		if res, err = s.db.ExecContext(ctx, `DELETE FROM superseded_media WHERE id = ?`, id); err != nil {
+			return err
+		}
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("media %s: %w", id, ErrNotFound)

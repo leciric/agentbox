@@ -573,6 +573,86 @@ function reviewerCase(): T.ReviewCase {
   };
 }
 
+// &round=2 (with ?review=pairs): agent-15 came back from a Send back (L3).
+// In round one the user marked the counts and the grid right, and the menu
+// and pt-BR wrong, with a note on each; the agent answered one, fixed the
+// menu (its new after against the one turned down) and committed twice.
+// Nothing since touched the counts or the grid, so their right is kept.
+const roundOn = () => new URLSearchParams(location.search).get('round') === '2' && new URLSearchParams(location.search).get('review') === 'pairs';
+
+function withRound(c: T.ReviewCase): T.ReviewCase {
+  if (!roundOn()) return c;
+  const was: Record<string, 'y' | 'n'> = { c1: 'y', 'pawly-count': 'y', c5: 'y', c3: 'n', 'menu-fits': 'n', c4: 'n' };
+  return { ...c, claims: c.claims.map((x) => (was[x.id] === 'y' ? { ...x, mark: 'y', was: 'y', carried: true } : was[x.id] ? { ...x, was: was[x.id] } : x)) };
+}
+
+function agent15Round(): T.ReviewRound {
+  const base = { agent: `${PROJECT}/agent-15`, agentName: 'agent-15', source: 'agent', size: 200_000, mime: 'image/png' };
+  setMediaFile('r1-menu-after', countsScreen(false, 1440, 900));
+  const before: T.MediaItem = { ...base, id: 'r1-menu-after', kind: 'screenshot', name: 'menu at 1440', file: 'menu at 1440.png', meta: { width: 1440, height: 900, pair: 'menu', side: 'after' }, createdAt: ago(55 * min) };
+  const after: T.MediaItem = { ...base, id: 'pr-menu-after', kind: 'screenshot', name: 'menu at 1440', file: 'menu at 1440.png', meta: { width: 1440, height: 900, pair: 'menu', side: 'after' }, createdAt: ago(6 * min) };
+  const sent = ago(48 * min);
+  return {
+    round: 2,
+    since: sent,
+    asked: 'menu at 1440 — The last two items are still cut off · "pt-BR’s longer labels wrap" — No pt-BR frame shows it',
+    tip: '4be1c07',
+    commits: [
+      { sha: 'a91f3e2d0c', subject: 'fix: the menu measures its items before it decides to overflow' },
+      { sha: '7c02d45b19', subject: 'test: menu overflow at 1440 and 1280' },
+    ],
+    files: ['desktop/src/renderer/components/Menu.tsx', 'desktop/src/renderer/components/Menu.test.tsx'],
+    insertions: 38,
+    deletions: 9,
+    notes: [
+      {
+        id: 901,
+        target: 'media',
+        media: 'r1-menu-after',
+        rect: { x: 0.7, y: 0.05, w: 0.28, h: 0.4 },
+        path: '',
+        side: '',
+        start: 0,
+        end: 0,
+        code: '',
+        body: 'The last two items are still cut off.',
+        status: 'resolved',
+        createdAt: sent,
+        sentAt: sent,
+        answer: 'The menu measured its items before the font loaded. It measures again once fonts are ready; the new after shows all six at 1440, and a test covers 1440 and 1280.',
+        answeredAt: ago(9 * min),
+      },
+      { id: 902, target: 'claim', claim: 'c4', claimText: 'pt-BR’s longer labels wrap to two lines instead of clipping', path: '', side: '', start: 0, end: 0, code: '', body: 'No pt-BR frame shows it.', status: 'pending', createdAt: sent, sentAt: sent },
+    ],
+    evidence: [{ name: 'menu', kind: 'screenshot', before, after }],
+    same: 2,
+  };
+}
+
+const sinceDiff = `diff --git a/desktop/src/renderer/components/Menu.tsx b/desktop/src/renderer/components/Menu.tsx
+--- a/desktop/src/renderer/components/Menu.tsx
++++ b/desktop/src/renderer/components/Menu.tsx
+@@ -40,9 +40,14 @@ export function Menu({ items }: { items: MenuItem[] }) {
+   const bar = useRef<HTMLDivElement>(null);
+-  const [fits, setFits] = useState(() => measure(bar.current, items));
++  const [fits, setFits] = useState(items.length);
++  useLayoutEffect(() => {
++    // Fonts change every width: measure once they're in.
++    void document.fonts.ready.then(() => setFits(measure(bar.current, items)));
++  }, [items]);
+   return (
+`;
+
+function roundRequest(method: string, route: string, query?: string): { status: number; body: string; contentType: string } | undefined {
+  if (method !== 'GET') return undefined;
+  if (/^\/v1\/agents\/[^/]+\/[^/]+\/round$/.test(route)) {
+    if (route.endsWith('/agent-15/round') && roundOn()) return { status: 200, body: JSON.stringify(agent15Round()), contentType: 'application/json' };
+    return { status: 204, body: '', contentType: 'application/json' };
+  }
+  if (route.endsWith('/agent-15/diff') && query === 'since=verdict') return { status: 200, body: sinceDiff, contentType: 'text/plain' };
+  return undefined;
+}
+
 const cases = new Map<string, T.ReviewCase>();
 
 // caseRequest answers GET .../case and PUT .../case/marks: agent-15's case
@@ -583,7 +663,7 @@ function caseRequest(method: string, route: string, body: unknown): { status: nu
   if (!m) return undefined;
   const [, agent, marks] = m;
   const json = (status: number, v: unknown) => ({ status, body: v === undefined ? '' : JSON.stringify(v), contentType: 'application/json' });
-  if (!cases.has(agent)) cases.set(agent, agent === 'agent-15' && new URLSearchParams(location.search).get('review') === 'pairs' ? agent15Case() : { source: 'inferred', claims: [] });
+  if (!cases.has(agent)) cases.set(agent, agent === 'agent-15' && new URLSearchParams(location.search).get('review') === 'pairs' ? withRound(agent15Case()) : { source: 'inferred', claims: [] });
   const c = cases.get(agent)!;
   if (method === 'GET' && !marks) return json(200, c);
   if (method === 'PUT' && marks) {
@@ -635,7 +715,7 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
   // The top bar re-reads the Claude limits every 30s, past what was seeded.
   if (method === 'GET' && path === '/v1/limits') return { status: 200, body: '[]', contentType: 'application/json' };
   const [route, query] = path.split('?');
-  const noted = notesRequest(method, route, body) ?? caseRequest(method, route, body);
+  const noted = roundRequest(method, route, query) ?? notesRequest(method, route, body) ?? caseRequest(method, route, body);
   if (noted) return noted;
   // The composer's AI tool picker (#297), which no other fixture answers.
   if (method === 'GET' && route === `/v1/projects/${PROJECT}/chat/runners`) {

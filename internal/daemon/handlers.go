@@ -1773,6 +1773,13 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	switch since := r.URL.Query().Get("since"); since {
+	case "":
+	case "verdict":
+		return s.sinceDiff(w, r, a)
+	default:
+		return fmt.Errorf("since must be %q", "verdict")
+	}
 	stat, _ := strconv.ParseBool(r.URL.Query().Get("stat"))
 	text, err := s.manager(nil).Diff(a, prBase(s.cachedPR(r.Context(), a)), stat)
 	if err != nil {

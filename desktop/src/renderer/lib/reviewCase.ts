@@ -8,12 +8,13 @@ import type * as T from '../../shared/api';
 import type { Pair } from '../../shared/pairs';
 import type { Proof } from './review';
 
-// A stop is what the stage shows: a claim and its proof, the agent's other
+// A stop is what the stage shows: what changed since the user's verdict, on
+// work that came back from a Send back (L3), a claim and its proof, the agent's other
 // media (what no claim points at), its diff, its pull request's
 // description, or one of the checks: CI, the test reports it kept, the
 // finish review and the adversarial review.
 export type ClaimStop = `claim:${string}`;
-export type Stop = ClaimStop | 'proof' | 'diff' | 'pr' | 'ci' | 'tests' | 'finish' | 'adversarial';
+export type Stop = ClaimStop | 'round' | 'proof' | 'diff' | 'pr' | 'ci' | 'tests' | 'finish' | 'adversarial';
 
 export const claimStop = (id: string): ClaimStop => `claim:${id}`;
 export const isClaimStop = (s: Stop): s is ClaimStop => s.startsWith('claim:');
@@ -30,15 +31,19 @@ export interface CaseParts {
   adversarial: boolean;
   // claims are the case's claims' IDs, in its order.
   claims?: readonly string[];
+  // round is the work having come back from a Send back (T.ReviewRound).
+  round?: boolean;
 }
 
-// stopsOf is the stops in the rail's order: the claims, then the evidence
+// stopsOf is the stops in the rail's order: what changed since the verdict,
+// on round two, then the claims, then the evidence
 // no claim points at (media, then the changes and the pull request), then
 // the checks. The media is a stop whenever there is any, and with no claims
 // always, where the stage says there's none.
 export function stopsOf(parts: CaseParts): Stop[] {
   const claims = parts.claims ?? [];
   const all: [Stop, boolean][] = [
+    ['round', !!parts.round],
     ...claims.map((id): [Stop, boolean] => [claimStop(id), true]),
     ['proof', parts.media || claims.length === 0],
     ['diff', parts.diff],
@@ -59,7 +64,8 @@ export function stepStop(stops: readonly Stop[], at: Stop, by: number): Stop {
   return stops[Math.min(stops.length - 1, Math.max(0, i + by))];
 }
 
-// openingStop is the stop the review opens on. With claims, the first that
+// openingStop is the stop the review opens on. Work back from a Send back
+// opens on what changed since (round). With claims, the first that
 // needs you: failed, then only said, then shown, unmarked; a case whose
 // every claim is checked (or marked) opens on its first, ready for a run of
 // Y. Without, the media when there is any, else the diff (work with nothing
@@ -68,6 +74,7 @@ export function stepStop(stops: readonly Stop[], at: Stop, by: number): Stop {
 // picked by hand always wins while it's offered.
 export function openingStop(stops: readonly Stop[], picked: Stop | undefined, hasMedia: boolean, loaded: boolean, claims: readonly T.CaseClaim[] = []): Stop {
   if (picked && stops.includes(picked)) return picked;
+  if (stops.includes('round')) return 'round';
   if (claims.length) {
     const open = claims.filter((c) => !c.mark);
     const first = (status: string) => open.find((c) => c.status === status);
@@ -232,4 +239,29 @@ export function findingsFirst(review: T.AdversarialReview): { finding: T.Adversa
   const rank = (s: string) => (s === 'high' ? 0 : s === 'medium' ? 1 : s === 'low' ? 2 : 3);
   const sorted = (list: readonly T.AdversarialFinding[] | undefined) => [...(list ?? [])].sort((a, b) => rank(a.severity) - rank(b.severity));
   return [...sorted(review.checks).map((finding) => ({ finding, check: true })), ...sorted(review.findings).map((finding) => ({ finding, check: false }))];
+}
+
+// walkedClaims is the claims the walk stops at: on round two a claim the user
+// marked y that nothing since touched (carried) stays marked and is folded
+// away, unless they open the fold; the rest are walked as ever.
+export function walkedClaims(claims: readonly T.CaseClaim[], unfolded: boolean): T.CaseClaim[] {
+  return unfolded ? [...claims] : claims.filter((c) => !c.carried);
+}
+
+// roundCounts is round two at a glance, for the rail's row: commits, notes
+// answered of those sent, and proof that changed.
+export function roundCounts(r: T.ReviewRound): { commits: number; notes: number; answered: number; evidence: number } {
+  return { commits: r.commits.length, notes: r.notes.length, answered: r.notes.filter((n) => !!n.answer).length, evidence: r.evidence.length };
+}
+
+// roundPairs is round two's proof as pairs to compare: round one's after (as
+// the before) against round two's, for each piece that changed. Proof new in
+// round two, or gone from it, has nothing to compare with and is left to
+// roundAlone.
+export function roundPairs(r: T.ReviewRound): Pair[] {
+  return r.evidence.filter((e) => e.before && e.after).map((e) => ({ key: `round:${e.name}`, name: e.name, before: e.before!, after: e.after! }));
+}
+
+export function roundAlone(r: T.ReviewRound): { added: T.MediaItem[]; gone: T.MediaItem[] } {
+  return { added: r.evidence.filter((e) => !e.before && e.after).map((e) => e.after!), gone: r.evidence.filter((e) => e.before && !e.after).map((e) => e.before!) };
 }

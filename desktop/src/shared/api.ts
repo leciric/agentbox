@@ -2770,6 +2770,8 @@ export interface ReviewNote {
   createdAt: string;
   sentAt?: string;
   resolvedAt?: string;
+  answer?: string;
+  answeredAt?: string;
 }
 
 export interface AddReviewNoteRequest {
@@ -2813,6 +2815,8 @@ export interface CaseClaim {
   files?: string[];
   reviewer?: string;
   mark?: string;
+  was?: string;
+  carried?: boolean;
 }
 
 export interface CaseEvidence {
@@ -2850,6 +2854,37 @@ export interface CaseMarkRequest {
   finish: string;
   claim: string;
   mark: string;
+}
+
+export interface ReviewRound {
+  round: number;
+  since: string;
+  asked?: string;
+  tip?: string;
+  commits: RoundCommit[];
+  rewritten?: boolean;
+  files: string[];
+  insertions: number;
+  deletions: number;
+  notes: ReviewNote[];
+  evidence: RoundEvidence[];
+  same: number;
+}
+
+export interface RoundCommit {
+  sha: string;
+  subject: string;
+}
+
+export interface RoundEvidence {
+  name: string;
+  kind: string;
+  before?: MediaItem;
+  after?: MediaItem;
+}
+
+export interface AnswerNoteRequest {
+  answer: string;
 }
 
 export interface CaseGlance {

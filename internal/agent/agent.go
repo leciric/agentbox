@@ -2894,6 +2894,47 @@ func (m *Manager) Diff(a state.Agent, onto []string, stat bool, paths ...string)
 	return gitrepo.DiffWorktree(a.Worktree, gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, onto...), stat, paths...)
 }
 
+// Since is what a's work changed after base, a commit its branch was at
+// (round two of a review, L3): the diff from base to its work now (its
+// worktree, or a pool agent's pushed branch), the files with their counts,
+// and the commits since, newest first, at most limit. ancestor is false when
+// base isn't in the branch any more, rebased or forced away, so the commits
+// are those base doesn't have and the diff is tree against tree.
+func (m *Manager) Since(a state.Agent, base string, limit int, withDiff bool) (diff string, files []gitrepo.FileStat, commits []gitrepo.Commit, ancestor bool, err error) {
+	dir, rev := a.Worktree, "HEAD"
+	if _, ok := PoolOf(a); ok {
+		p, err := m.Store.Project(context.Background(), a.Project)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+		dir, rev = p.Root, "refs/heads/"+a.Branch
+		if a.Branch == "" || !(gitrepo.Repo{Root: p.Root}).BranchExists(a.Branch) {
+			return "", nil, nil, false, fmt.Errorf("%s has no branch %q here", a.Ref(), a.Branch)
+		}
+	}
+	if !gitrepo.HasCommit(dir, base) {
+		return "", nil, nil, false, fmt.Errorf("the commit %s was at is gone", a.Branch)
+	}
+	if rev == "HEAD" {
+		files, err = gitrepo.NumstatWorktree(dir, base)
+		if err == nil && withDiff {
+			diff, err = gitrepo.DiffWorktree(dir, base, false)
+		}
+	} else {
+		files, err = gitrepo.NumstatRevs(dir, base, rev)
+		if err == nil && withDiff {
+			diff, err = gitrepo.DiffRevs(dir, base, rev, false)
+		}
+	}
+	if err != nil {
+		return "", nil, nil, false, err
+	}
+	if commits, err = gitrepo.LogSince(dir, base, rev, limit); err != nil {
+		return "", nil, nil, false, err
+	}
+	return diff, files, commits, (gitrepo.Repo{Root: dir}).IsAncestor(base, rev), nil
+}
+
 func (m *Manager) logf(format string, args ...any) {
 	if m.Log != nil {
 		_, _ = fmt.Fprintf(m.Log, "==> "+format+"\n", args...)

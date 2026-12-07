@@ -716,3 +716,61 @@ func BranchCommits(root, branch string, limit int, not ...string) (tip string, o
 	}
 	return tip, nil, err
 }
+
+// NumstatRevs is NumstatWorktree for rev, a commit of the repository at dir,
+// rather than a worktree's files: a pool agent's branch.
+func NumstatRevs(dir, base, rev string) ([]FileStat, error) {
+	out, err := output(dir, nil, "diff", "--numstat", "-z", "--no-renames", base, rev)
+	if err != nil {
+		return nil, err
+	}
+	var files []FileStat
+	for _, rec := range strings.Split(out, "\x00") {
+		fields := strings.SplitN(rec, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		f := FileStat{Path: fields[2]}
+		if fields[0] == "-" {
+			f.Binary = true
+		} else {
+			f.Added, _ = strconv.Atoi(fields[0])
+			f.Removed, _ = strconv.Atoi(fields[1])
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// Commit is a commit by its hash and the first line of its message.
+type Commit struct {
+	SHA, Subject string
+}
+
+// LogSince is the commits rev has that base doesn't, newest first, at most
+// limit, in the repository or worktree at dir.
+func LogSince(dir, base, rev string, limit int) ([]Commit, error) {
+	if strings.HasPrefix(base, "-") || strings.HasPrefix(rev, "-") {
+		return nil, fmt.Errorf("bad revision %q..%q", base, rev)
+	}
+	out, err := run(dir, "log", fmt.Sprintf("--max-count=%d", limit), "--format=%H%x1f%s", base+".."+rev, "--")
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	for _, line := range strings.Split(out, "\n") {
+		if sha, subject, ok := strings.Cut(line, "\x1f"); ok {
+			commits = append(commits, Commit{SHA: sha, Subject: subject})
+		}
+	}
+	return commits, nil
+}
+
+// HasCommit says whether the repository at dir has commit.
+func HasCommit(dir, commit string) bool {
+	if commit == "" || strings.HasPrefix(commit, "-") {
+		return false
+	}
+	_, err := run(dir, "cat-file", "-e", commit+"^{commit}")
+	return err == nil
+}

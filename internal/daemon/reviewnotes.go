@@ -262,6 +262,9 @@ func toAPIReviewNote(n state.ReviewNote, worktree string) api.ReviewNote {
 	if !n.ResolvedAt.IsZero() {
 		out.ResolvedAt = &n.ResolvedAt
 	}
+	if !n.AnsweredAt.IsZero() {
+		out.Answer, out.AnsweredAt = n.Answer, &n.AnsweredAt
+	}
 	return out
 }
 
@@ -360,7 +363,7 @@ func notesText(notes []state.ReviewNote) string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "%d. %s\n", i+1, noteLines(n))
+		fmt.Fprintf(&b, "Note %d: %s\n", n.ID, noteLines(n))
 		if code := strings.TrimRight(n.Code, "\n"); code != "" {
 			fence := "```"
 			for strings.Contains(code, fence) {
@@ -448,7 +451,7 @@ func mediaNotesText(notes []state.ReviewNote, media map[string]state.Media, pict
 		} else if p.why != "" {
 			where = append(where, "no picture attached ("+p.why+")")
 		}
-		fmt.Fprintf(&b, "%d. %s\n\n%s", i+1, strings.Join(where, ", "), n.Body)
+		fmt.Fprintf(&b, "Note %d: %s\n\n%s", n.ID, strings.Join(where, ", "), n.Body)
 	}
 	return b.String()
 }
@@ -461,7 +464,7 @@ func claimNotesText(notes []state.ReviewNote) string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "%d. On your claim \"%s\":\n\n%s", i+1, n.ClaimText, n.Body)
+		fmt.Fprintf(&b, "Note %d: on your claim \"%s\":\n\n%s", n.ID, n.ClaimText, n.Body)
 	}
 	return b.String()
 }

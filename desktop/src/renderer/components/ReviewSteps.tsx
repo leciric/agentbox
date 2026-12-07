@@ -195,7 +195,7 @@ export function ReviewSteps({ ref, pair, dark, height, zooming, start }: { ref?:
                   }}
                   over={(r) => (
                     <Label rect={r}>
-                      {t(s === 'before' ? 'review.compare.before' : 'review.compare.after')}
+                      {pair.sides?.[s] ?? t(s === 'before' ? 'review.compare.before' : 'review.compare.after')}
                       {mine === undefined && chapters[s].length > 0 ? <span className="text-white/60"> · {t('review.steps.noSuchStep')}</span> : null}
                     </Label>
                   )}

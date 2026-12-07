@@ -38,6 +38,10 @@ type ReviewNote struct {
 	SentAt     time.Time // zero while a draft
 	SentHash   string    // the file's content hash when it was sent
 	ResolvedAt time.Time
+	// Answer is what the agent said it did about the note, once sent
+	// (agentbox review answer), at AnsweredAt.
+	Answer     string
+	AnsweredAt time.Time
 }
 
 // AddReviewNote keeps a new draft note and returns it with its ID.
@@ -75,7 +79,7 @@ func (s *Store) AddReviewNote(ctx context.Context, n ReviewNote) (ReviewNote, er
 // written.
 func (s *Store) ReviewNotes(ctx context.Context, project, agent string) ([]ReviewNote, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, target, media_id, rect, at_seconds, claim, claim_text, path, side, start_line, end_line, code, body, created_at, sent_at, sent_hash, resolved_at
+		`SELECT id, target, media_id, rect, at_seconds, claim, claim_text, path, side, start_line, end_line, code, body, created_at, sent_at, sent_hash, resolved_at, answer, answered_at
 		FROM review_notes WHERE project = ? AND agent = ? ORDER BY id`, project, agent)
 	if err != nil {
 		return nil, err
@@ -84,11 +88,11 @@ func (s *Store) ReviewNotes(ctx context.Context, project, agent string) ([]Revie
 	out := []ReviewNote{}
 	for rows.Next() {
 		n := ReviewNote{Project: project, Agent: agent}
-		var created, sent, resolved int64
+		var created, sent, resolved, answered int64
 		var rect string
 		var at float64
 		if err := rows.Scan(&n.ID, &n.Target, &n.Media, &rect, &at, &n.Claim, &n.ClaimText,
-			&n.Path, &n.Side, &n.Start, &n.End, &n.Code, &n.Body, &created, &sent, &n.SentHash, &resolved); err != nil {
+			&n.Path, &n.Side, &n.Start, &n.End, &n.Code, &n.Body, &created, &sent, &n.SentHash, &resolved, &n.Answer, &answered); err != nil {
 			return nil, err
 		}
 		if rect != "" {
@@ -103,6 +107,7 @@ func (s *Store) ReviewNotes(ctx context.Context, project, agent string) ([]Revie
 		n.CreatedAt = time.UnixMilli(created)
 		n.SentAt = milliTime(sent)
 		n.ResolvedAt = milliTime(resolved)
+		n.AnsweredAt = milliTime(answered)
 		out = append(out, n)
 	}
 	return out, rows.Err()

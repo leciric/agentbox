@@ -284,8 +284,19 @@ func (s *Server) selfDeleteMedia(self func(*http.Request) (state.Agent, error)) 
 		if err != nil {
 			return err
 		}
-		if item.Project != a.Project || item.Agent != a.Name {
+		if item.Project != a.Project || item.Agent != a.Name || item.Superseded {
 			return fmt.Errorf("media %s: %w", item.ID, state.ErrNotFound)
+		}
+		if s.heldByRound(r.Context(), a, item.ID) {
+			// Round two compares with it (reviewround.go): out of the
+			// agent's media, but kept.
+			if err := s.store.SupersedeMedia(r.Context(), item.ID); err != nil {
+				return err
+			}
+			s.cases.moved(a.Ref())
+			s.events.publish(api.EventMedia, api.MediaItem{ID: item.ID, Agent: item.Ref(), Kind: item.Kind, Name: item.Name, Removed: true})
+			w.WriteHeader(http.StatusNoContent)
+			return nil
 		}
 		return s.removeMedia(w, r, item)
 	}
