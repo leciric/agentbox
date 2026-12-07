@@ -1328,6 +1328,17 @@ export interface ImportSkillsRequest {
   project?: string;
 }
 
+export interface OrgSkill {
+  name: string;
+  description: string;
+  accounts: string[];
+  userInvocable: boolean;
+  fileCount: number;
+  size: number;
+  updatedAt: string;
+  content: string;
+}
+
 export interface BrowserCookies {
   imported: boolean;
   domains: string[];

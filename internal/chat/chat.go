@@ -85,6 +85,10 @@ type Manager struct {
 	// its prompt cache expires (cachecard.go in the daemon). Off the lock, in
 	// a goroutine of its own.
 	LeadIdle func(a state.Agent)
+	// OrgSkills, when set, names the skills an agent has from its Claude
+	// organization, installed beside the stored ones, so a mention of one
+	// is turned into what its tool runs too.
+	OrgSkills func(a state.Agent) []string
 	// Idle, when set, is called after a turn ends with nothing following it:
 	// no notice or message that waited started another. The daemon compacts a
 	// lead's full chat then (D73), while nobody is waiting on it. Off the

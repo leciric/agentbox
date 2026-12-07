@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   ArrowUp,
   Brain,
+  Building2,
   Check,
   ChevronDown,
   CircleAlert,
@@ -34,7 +35,7 @@ import { Fragment, use, useEffect, useLayoutEffect, useMemo, useRef, useState, t
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
-import { composerSkills, searchSkills, skillMentionAt } from '../../lib/skills';
+import { composerSkills, searchSkills, skillMentionAt, withOrgSkills, type ComposerSkill } from '../../lib/skills';
 import { SkillTile } from '../SkillsPanel';
 import { contextBadge, contextHint, currentPlan, formatTokens, isMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
 import { choiceName, currentFirst, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../../lib/modelChoices';
@@ -286,7 +287,19 @@ export function Composer({
   // turns it into what the chat's AI tool runs (internal/chat/skills.go).
   const home = isHomeChat(agent.ref);
   const skillsQuery = useQuery({ queryKey: ['skills', home ? '' : agent.project], queryFn: () => api.skills(home ? undefined : agent.project), staleTime: 15_000 });
-  const skills = useMemo(() => composerSkills(skillsQuery.data, !home), [skillsQuery.data, home]);
+  // And, for Claude Code, its Claude organization's (Settings → Skills lists
+  // them too), which the daemon installs beside them.
+  const orgQuery = useQuery({
+    queryKey: ['orgSkills', 'account', agent.claudeAccount],
+    queryFn: () => api.orgSkills({ account: agent.claudeAccount }),
+    enabled: agent.ai === 'claude',
+    staleTime: 60_000,
+    retry: false,
+  });
+  const skills = useMemo(
+    () => withOrgSkills(composerSkills(skillsQuery.data, !home), agent.ai === 'claude' ? orgQuery.data : undefined),
+    [skillsQuery.data, home, orgQuery.data, agent.ai],
+  );
 
   // Typing "/" lists the chat's skills, then the tool's commands. Claude
   // Code lists skills among its commands too: those show once, as skills.
@@ -356,7 +369,7 @@ export function Composer({
     setText(item.kind === 'skill' ? `$${item.skill.name} ` : `/${item.command.name} `);
     area.current?.focus();
   };
-  const pickSkill = (skill: T.Skill) => {
+  const pickSkill = (skill: ComposerSkill) => {
     if (!dollar) return;
     const insert = `$${skill.name} `;
     pendingCursor.current = dollar.start + insert.length;
@@ -1358,11 +1371,11 @@ function ContextMeter({ session }: { session?: T.ChatSession }) {
   );
 }
 
-type SlashItem = { kind: 'skill'; skill: T.Skill } | { kind: 'command'; command: T.ChatCommand };
+type SlashItem = { kind: 'skill'; skill: ComposerSkill } | { kind: 'command'; command: T.ChatCommand };
 
 // SkillOption is one skill in the composer's menus: its tile, $name and what
 // it's for.
-function SkillOption({ skill, active, onPick, onHover }: { skill: T.Skill; active: boolean; onPick: () => void; onHover: () => void }) {
+function SkillOption({ skill, active, onPick, onHover }: { skill: ComposerSkill; active: boolean; onPick: () => void; onHover: () => void }) {
   return (
     <button
       role="option"
@@ -1377,7 +1390,18 @@ function SkillOption({ skill, active, onPick, onHover }: { skill: T.Skill; activ
     >
       <SkillTile name={skill.name} size="sm" />
       <span className="shrink-0 font-mono text-[12.5px] text-primary">${skill.name}</span>
-      <span className="min-w-0 truncate text-[12px] text-subtle">{skill.description}</span>
+      <span className="min-w-0 flex-1 truncate text-[12px] text-subtle">{skill.description}</span>
+      {skill.org && <OrgMark />}
     </button>
+  );
+}
+
+// OrgMark says a skill in the menu is the Claude organization's.
+function OrgMark() {
+  const t = useT();
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-[11px] text-faint" title={t('skills.org.readOnly')}>
+      <Building2 className="size-3.5" /> {t('skills.org.badge')}
+    </span>
   );
 }

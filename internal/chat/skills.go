@@ -103,7 +103,8 @@ func skillPrompt(tool, text string, known map[string]bool) []string {
 }
 
 // skillNames is the skills installed for a chat's agent, by name: what a
-// mention may name. A store that can't be read leaves mentions as typed.
+// mention may name, its Claude organization's included (OrgSkills). A store
+// that can't be read leaves mentions as typed.
 func (m *Manager) skillNames(a state.Agent) map[string]bool {
 	project := a.Project
 	if a.IsHome() {
@@ -117,6 +118,11 @@ func (m *Manager) skillNames(a state.Agent) map[string]bool {
 	for _, sk := range all {
 		if sk.EnabledFor(project) {
 			out[sk.Name] = true
+		}
+	}
+	if m.OrgSkills != nil {
+		for _, n := range m.OrgSkills(a) {
+			out[n] = true
 		}
 	}
 	return out

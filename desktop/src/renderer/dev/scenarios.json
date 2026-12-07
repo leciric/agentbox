@@ -491,6 +491,13 @@
     "height": 1300
   },
   {
+    "id": "settings-skills-org-dark",
+    "description": "Settings open at Skills with the Claude organization's skills of the work account below the empty list — dark",
+    "query": "settings=skills&orgskills=1&theme=dark",
+    "width": 1280,
+    "height": 1300
+  },
+  {
     "id": "settings-connectors-whole-dark",
     "description": "Settings open at Connectors, tall enough to show every row of the section, to read its labels and descriptions — dark",
     "query": "settings=connectors&theme=dark",
