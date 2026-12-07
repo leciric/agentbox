@@ -55,6 +55,8 @@
 //   ?chat=rich              a project chat's answer with each kind of rich block
 //                           (lib/rich.ts); &narrow=1 in a 340px column; &wide=1 in the
 //                           chat's scroller (&files=1 beside a 340px panel)
+//   ?chat=stream            a long reply streamed into a chat in the daemon's
+//                           50ms batches (dev/stream.tsx), on "Stream a reply"
 //   ?chat=compaction        a project chat's timeline with compaction cards,
 //                           done, failed and running with a held message
 //   ?wsl=create|nowsl       Windows' first screen before setup: the distro to
@@ -272,6 +274,7 @@ import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
 import type { AgentPlaceName, ProjectPlaceName } from '../lib/tabs';
 import { Markdown } from '../components/chat/Markdown';
+import { seedStreamChat, StreamPreview, streamRef } from './stream';
 import { agent12Chat, asleepChat, buildFixtures, claudeLimits, dropDevAgent, compactionThread, richChat, richStreamText, freeRun, leadChat, installDevBridge, PROJECT, pullRequests,  seedDefaults, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedSignedOut, seedNightly, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { seedPastAgents } from './pastAgents';
@@ -446,6 +449,7 @@ if (chat === 'lead') {
 }
 // Before the first render, so the chat reads it rather than the dev bridge.
 if (chat === 'stopped' || chat === 'paused') queryClient.setQueryData(['chat', asleepRef], asleepChat(asleepRef));
+if (chat === 'stream') seedStreamChat(queryClient);
 const artifacts = params.get('pages');
 if (artifacts) {
   seedPages(queryClient);
@@ -977,6 +981,8 @@ function Preview() {
           <div style={{ maxWidth: 720 }} data-rich-preview>
             <Markdown rich streaming={params.get('done') ? false : true} text={richStreamText(params.get('tall') ? 'tall' : 'open')} />
           </div>
+        ) : chat === 'stream' ? (
+          <StreamPreview queryClient={queryClient} agent={fixtures.agents.find((a) => a.ref === streamRef)!} />
         ) : chat === 'compaction' ? (
           <div style={{ maxWidth: 720 }}>
             <Timeline agent={{ ...fixtures.agents[0], ref: `${PROJECT}/lead`, name: 'lead' }} thread={compactionThread()} />
