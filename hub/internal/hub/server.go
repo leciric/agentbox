@@ -60,6 +60,10 @@ type Server struct {
 	// PoolCost is what the pool's machines cost, which the console
 	// estimates the pool's cost from; nil shows no cost.
 	PoolCost *PoolCost
+	// PoolRetention is how long the hub keeps a placement after it ended,
+	// for its history and report; 0 keeps it for ever. At least
+	// MinPoolRetention.
+	PoolRetention time.Duration
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links

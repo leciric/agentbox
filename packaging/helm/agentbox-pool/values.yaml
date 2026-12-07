@@ -84,6 +84,20 @@ hub:
         existingSecret: ""
         key: client-secret
 
+  # How long the hub keeps an agent's placement after it ended, for the
+  # console's History and Report: whole days (90d) or a duration (720h), at
+  # least 1d. "" keeps every one for ever (AGENTBOX_HUB_POOL_RETENTION).
+  poolRetention: ""
+
+  # Prometheus metrics of the agent pool (run counts, run time, queue wait,
+  # runners and nodes now) at :<port>/metrics, on a port of their own that
+  # the Service, Ingress and HTTPRoute don't expose. The pod gets the
+  # prometheus.io/scrape annotations; with the Prometheus Operator, point a
+  # PodMonitor at the port named "metrics".
+  metrics:
+    enabled: false
+    port: 9090
+
   # Appended to the hub's command line (it starts with --listen 0.0.0.0:8080),
   # and to its environment.
   extraArgs: []
