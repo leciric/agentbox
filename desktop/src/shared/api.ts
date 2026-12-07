@@ -288,6 +288,8 @@ export interface Settings {
   idleReclaim: boolean;
   idleFreezeSeconds: number;
   idleStopSeconds: number;
+  autoCleanup: boolean;
+  autoCleanupIdleSeconds: number;
   leadRecheck: boolean;
   leadRecheckMinutes: number;
   leadSleep: boolean;
@@ -370,6 +372,8 @@ export interface UpdateSettingsRequest {
   idleReclaim?: boolean;
   idleFreezeSeconds?: number;
   idleStopSeconds?: number;
+  autoCleanup?: boolean;
+  autoCleanupIdleSeconds?: number;
   leadRecheck?: boolean;
   leadRecheckMinutes?: number;
   leadSleep?: boolean;
@@ -3480,6 +3484,7 @@ export interface ChatItem {
   delivery?: string;
   woken?: boolean;
   hidden?: boolean;
+  lifecycle?: string;
   to?: string;
   author?: Person;
   streaming?: boolean;

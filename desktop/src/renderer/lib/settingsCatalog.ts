@@ -96,6 +96,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'agents', group: 'settings.group.recheck.title', id: 'lead-recheck', label: 'settings.entry.lead-recheck.label', keywords: 'settings.entry.lead-recheck.keywords' },
   { section: 'agents', group: 'settings.group.lifecycle.title', id: 'auto-stop', label: 'settings.entry.auto-stop.label', keywords: 'settings.entry.auto-stop.keywords' },
   { section: 'agents', group: 'settings.group.lifecycle.title', id: 'remove-stopped', label: 'settings.entry.remove-stopped.label', keywords: 'settings.entry.remove-stopped.keywords' },
+  { section: 'agents', group: 'settings.group.lifecycle.title', id: 'auto-cleanup', label: 'settings.entry.auto-cleanup.label', keywords: 'settings.entry.auto-cleanup.keywords' },
   { section: 'agents', group: 'settings.group.machines.title', id: 'agent-gpu', label: 'settings.entry.agent-gpu.label', keywords: 'settings.entry.agent-gpu.keywords' },
   { section: 'skills', group: 'settings.group.skills.title', id: 'skills', label: 'settings.section.skills.title', keywords: 'settings.entry.skills.keywords' },
   { section: 'connectors', group: 'settings.group.connectors.title', id: 'connectors', label: 'settings.section.connectors.title', keywords: 'settings.entry.connectors.keywords' },

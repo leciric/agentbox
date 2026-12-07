@@ -211,7 +211,9 @@ type ArchivedQuery struct {
 
 // ArchivedAgents lists archived agents, the most recently archived first.
 func (s *Store) ArchivedAgents(ctx context.Context, q ArchivedQuery) ([]ArchivedAgent, error) {
-	where := []string{"1"}
+	// A past agent being restored is held aside (restore.go) until it is
+	// either live again or back here.
+	where := []string{"name NOT LIKE '%" + restoringSuffix + "'"}
 	var args []any
 	if q.Project != "" {
 		where = append(where, "project = ?")

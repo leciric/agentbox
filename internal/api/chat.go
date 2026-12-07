@@ -177,6 +177,10 @@ type ChatItem struct {
 	// timeline and shows the AgentEvent recorded beside them instead; the
 	// lead's own answer, an ordinary assistant message, is what stays.
 	Hidden bool `json:"hidden,omitempty"`
+	// Lifecycle, on a notice, marks something that happened to the agent
+	// itself rather than in its conversation: one of the ChatLifecycle*
+	// constants. The timeline shows it as a step of its own.
+	Lifecycle string `json:"lifecycle,omitempty"`
 	// To, on a notice in a project's chat, is the agent the user wrote Text to
 	// from its composer (ChatMessageRequest.To): the app shows it as the
 	// user's message to that agent, and the lead reads it as "User told
@@ -981,3 +985,13 @@ type LeadRunnerRequest struct {
 	Tool    string `json:"tool"`
 	Account string `json:"account,omitempty"`
 }
+
+// The ChatItem.Lifecycle of a notice.
+const (
+	// ChatLifecycleRemoved is automatic cleanup removing the agent, which
+	// says why.
+	ChatLifecycleRemoved = "removed"
+	// ChatLifecycleRestored is the agent brought back from Past agents,
+	// with where its work was found.
+	ChatLifecycleRestored = "restored"
+)

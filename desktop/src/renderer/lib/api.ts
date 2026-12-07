@@ -419,6 +419,11 @@ export const api = {
     await ensureVMRunning();
     return call<T.Job>('POST', `${archived(ref)}/continue`, req);
   },
+  // restoreArchived brings a past agent back as it was: its job's result is the agent.
+  restoreArchived: async (ref: string) => {
+    await ensureVMRunning();
+    return call<T.Job>('POST', `${archived(ref)}/restore`);
+  },
 
   // A chat is read a page at a time: the latest limit messages, the ones
   // before an item, everything from an item on, limit messages on each side
