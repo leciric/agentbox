@@ -47,9 +47,8 @@ func TestRoundTwoShowsWhatChangedSinceTheVerdict(t *testing.T) {
 		}
 	}
 	t0 := time.Now().Add(-time.Hour)
-	tip := commit("tabs.go", "package app\n", "feat: tabs")
-	commit("save.go", "package app\n", "feat: save")
-	tip = testutil.Git(t, a.Worktree, "rev-parse", "HEAD")
+	commit("tabs.go", "package app\n", "feat: tabs")
+	tip := commit("save.go", "package app\n", "feat: save")
 	addMedia("tabs-b", "tabs-before", t0)
 	addMedia("tabs-a1", "tabs-after", t0.Add(time.Second))
 	addMedia("save-a", "save-after", t0.Add(2*time.Second))
