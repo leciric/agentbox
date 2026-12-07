@@ -299,6 +299,8 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     // The Usage screen: the project's ledger, two accounts' limits (the VM's
     // memory and CPU are seedMeterUsage's, answered by the dev bridge).
     if (method === 'GET' && route === '/v1/tokens') return answer(projectTokenReport());
+    // The composer's Claude organization skills, none here.
+    if (method === 'GET' && route === '/v1/org-skills') return answer([]);
     if (method === 'GET' && route === '/v1/limits') return answer(path.includes('tool=codex') ? [] : claudeLimits(true));
     // The review's agents' media, as dev/review.tsx seeded it, and their
     // pull requests (its bridge, below).

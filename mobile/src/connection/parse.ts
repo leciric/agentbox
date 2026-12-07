@@ -220,6 +220,27 @@ export function reviewPage(v: unknown): T.ReviewPage {
   return { ...(o as unknown as T.ReviewPage), items, total: typeof o.total === 'number' && Number.isFinite(o.total) ? o.total : items.length };
 }
 
+const caseClaim = (o: Obj): T.CaseClaim | undefined =>
+  keyed(o, 'id')
+    ? {
+        ...(o as unknown as T.CaseClaim),
+        text: str(o.text),
+        kind: str(o.kind),
+        status: str(o.status),
+        by: str(o.by),
+        mark: optStr(o.mark),
+        evidence: list(o.evidence, (e) => (keyed(e, 'media') ? ({ ...(e as unknown as T.CaseEvidence), media: str(e.media) }) : undefined)),
+        files: strs(o.files),
+      }
+    : undefined;
+
+// reviewCase is an agent's case: claims without an id dropped, and none at
+// all from a daemon that has no case to give.
+export function reviewCase(v: unknown): T.ReviewCase {
+  const o = isObj(v) ? v : {};
+  return { ...(o as unknown as T.ReviewCase), finish: optStr(o.finish), source: str(o.source), claims: list(o.claims, caseClaim), gaps: strs(o.gaps) ?? [] };
+}
+
 export function mediaItem(o: Obj): T.MediaItem | undefined {
   if (!keyed(o, 'id')) return undefined;
   return { ...(o as unknown as T.MediaItem), kind: str(o.kind), name: str(o.name), removed: o.removed === true };

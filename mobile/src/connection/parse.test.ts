@@ -184,3 +184,12 @@ test('who is in the projects, as GET /v1/here and EventHere say it', () => {
   assert.equal(P.hereEvent({ people: [] }), undefined);
   assert.equal(P.hereEvent('here'), undefined);
 });
+
+test('a case keeps its claims with an id, and is empty from a daemon without one', () => {
+  const c = P.reviewCase({ finish: 'f1', source: 'reviewer', claims: [{ id: 'c1', text: 'Tabs wrap', status: 'shown', evidence: [{ media: 'm1' }, { at: 2 }], mark: 'y' }, { text: 'no id' }], gaps: null });
+  assert.equal(c.claims.length, 1);
+  assert.deepEqual(c.claims[0].evidence, [{ media: 'm1' }]);
+  assert.equal(c.claims[0].mark, 'y');
+  assert.deepEqual(c.gaps, []);
+  assert.deepEqual(P.reviewCase(null).claims, []);
+});

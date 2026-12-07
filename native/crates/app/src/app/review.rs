@@ -17,7 +17,7 @@ use std::rc::Rc;
 use agentbox_api::{
     Client, MediaItem, MergeAgentRequest, MergeAgentResult, MergePullRequestRequest,
     MergeWhenGreen, MergeWhenGreenRequest, ProjectPullRequests, PullRequest, RequestChangesRequest,
-    ReviewRequest, Settings, WorkItem,
+    ReviewCase, ReviewRequest, Settings, WorkItem,
 };
 use agentbox_i18n::{t, tv};
 use gpui::prelude::FluentBuilder as _;
@@ -224,6 +224,8 @@ pub struct ReviewView {
     expanded: bool,
     /// The agent's Hatch pages, part of its proof.
     pages: Option<Vec<agentbox_api::Artifact>>,
+    /// The agent's case; None until read, or when it has none.
+    case: Option<ReviewCase>,
     pane: Option<Pane>,
     diff: Option<Result<Entity<DiffView>, String>>,
     /// The diff's notes as Request changes lists them.
@@ -311,6 +313,7 @@ impl ReviewView {
             pan: ScrollHandle::new(),
             expanded: false,
             pages: None,
+            case: None,
             pane: None,
             diff: None,
             notes_list: None,
@@ -360,6 +363,8 @@ impl ReviewView {
         self.set_zoom_quiet(1.);
         self.expanded = false;
         self.pages = None;
+        self.case = None;
+        self.load_case(cx);
         let i = &self.item.item;
         {
             let client = self.client.clone();
@@ -2729,7 +2734,182 @@ impl ReviewView {
         }
     }
 
-    fn render_details(&self) -> AnyElement {
+    /// load_case reads the agent's case; a 404 or no claims shows nothing.
+    fn load_case(&mut self, cx: &mut Context<Self>) {
+        if self.item.past {
+            return;
+        }
+        let i = &self.item.item;
+        let path = format!("/v1/agents/{}/{}/case", i.project, i.agent);
+        let r#ref = i.r#ref.clone();
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let case = client.get::<ReviewCase>(&path).await.ok();
+            this.update(cx, |this, cx| {
+                if this.item.item.r#ref != r#ref {
+                    return;
+                }
+                this.case = case.filter(|c| !c.claims.is_empty());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// mark_claim presses Right or Wrong on a claim (the active one again
+    /// clears it), then reads the case again.
+    fn mark_claim(&mut self, claim: &str, pressed: &str, cx: &mut Context<Self>) {
+        let Some(case) = &self.case else { return };
+        let current = case
+            .claims
+            .iter()
+            .find(|c| c.id == claim)
+            .map(|c| c.mark.as_str())
+            .unwrap_or("");
+        let body = serde_json::json!({
+            "finish": case.finish,
+            "claim": claim,
+            "mark": next_mark(current, pressed),
+        });
+        let i = &self.item.item;
+        let path = format!("/v1/agents/{}/{}/case/marks", i.project, i.agent);
+        let client = self.client.clone();
+        cx.spawn(async move |this, cx| {
+            let res = client
+                .raw(
+                    agentbox_api::client::Method::PUT,
+                    &path,
+                    Some(body.to_string().into_bytes()),
+                )
+                .await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(_) => this.load_case(cx),
+                    Err(e) => toasts::error(
+                        cx,
+                        tv(
+                            "review.claims.markFailed",
+                            &[("error", (&e.to_string()).into())],
+                        ),
+                    ),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// render_claims is the Claims section of the details: each claim with
+    /// its status, author, the reviewer's words and Right / Wrong, then the
+    /// gaps and the files no claim explains.
+    fn render_claims(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let case = self.case.as_ref()?;
+        let caption = |text: String| {
+            div()
+                .text_size(theme::text::CAPTION)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::muted())
+                .child(text)
+        };
+        let mut list = v_flex().gap_2();
+        for c in &case.claims {
+            let color = match c.status.as_str() {
+                "checked" => theme::emerald(400),
+                "failed" => theme::rose(400),
+                "shown" => theme::amber(400),
+                _ => theme::subtle(),
+            };
+            let by = match c.by.as_str() {
+                "agent" => "review.claims.byAgent",
+                "reviewer" => "review.claims.byReviewer",
+                _ => "review.claims.byInferred",
+            };
+            let (id, mark) = (c.id.clone(), c.mark.clone());
+            let button = |key: &'static str, label: String, value: &'static str, cx: &mut Context<Self>| {
+                let (id, active) = (id.clone(), mark == value);
+                controls::button(
+                    SharedString::from(format!("claim-{key}-{id}")),
+                    label,
+                    if active { Btn::Primary } else { Btn::Secondary },
+                    false,
+                    cx.listener(move |this, _, _, cx| this.mark_claim(&id, value, cx)),
+                )
+            };
+            list = list.child(
+                v_flex()
+                    .gap_1p5()
+                    .p_3()
+                    .rounded(theme::radius::XL)
+                    .border_1()
+                    .border_color(theme::line())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_start()
+                            .child(controls::badge(claim_status(&c.status), color))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(theme::text::UI)
+                                    .text_color(theme::primary())
+                                    .child(c.text.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::text::CAPTION)
+                            .text_color(theme::subtle())
+                            .child(t(by)),
+                    )
+                    .when(!c.reviewer.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_size(theme::text::UI)
+                                .text_color(theme::secondary())
+                                .child(format!("{} {}", t("review.claims.reviewerSaid"), c.reviewer)),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(button("y", t("review.claims.right"), "y", cx))
+                            .child(button("n", t("review.claims.wrong"), "n", cx)),
+                    ),
+            );
+        }
+        let files = |title: String, items: &[String]| {
+            v_flex().gap_1().child(caption(title)).children(items.iter().map(|f| {
+                div()
+                    .text_size(theme::text::UI)
+                    .text_color(theme::muted())
+                    .child(f.clone())
+            }))
+        };
+        Some(
+            v_flex()
+                .gap_2()
+                .child(caption(t("review.claims.title")))
+                .child(list)
+                .when(!case.gaps.is_empty(), |el| {
+                    el.child(files(t("review.claims.gaps"), &case.gaps))
+                })
+                .when(!case.unlinked.is_empty(), |el| {
+                    el.child(files(
+                        tv(
+                            "review.claims.unlinked",
+                            &[("count", case.unlinked.len().into())],
+                        ),
+                        &case.unlinked,
+                    ))
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn render_details(&self, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.item.item;
         div()
             .id("review-details")
@@ -2784,6 +2964,7 @@ impl ReviewView {
                                     .into_any_element()
                             }),
                     )
+                    .children(self.render_claims(cx))
                     .when_some(self.pr(), |el, pr| {
                         el.child(
                             h_flex()
@@ -3079,7 +3260,7 @@ impl Render for ReviewView {
         let body = match pane {
             Pane::Proof => self.render_proof(cx),
             Pane::Diff => self.render_diff(),
-            Pane::Details => self.render_details(),
+            Pane::Details => self.render_details(cx),
         };
         div()
             .id("review")
@@ -3174,4 +3355,37 @@ fn wait_text(mark: &MergeWhenGreen) -> Option<String> {
     } else {
         word
     })
+}
+
+/// next_mark is the mark a press leaves: the active one pressed again clears.
+fn next_mark(current: &str, pressed: &str) -> &'static str {
+    match (current == pressed, pressed) {
+        (true, _) => "",
+        (_, "y") => "y",
+        (_, "n") => "n",
+        _ => "",
+    }
+}
+
+/// claim_status is a claim's status in words.
+fn claim_status(status: &str) -> String {
+    t(match status {
+        "checked" => "review.claims.checked",
+        "shown" => "review.claims.shown",
+        "failed" => "review.claims.failed",
+        _ => "review.claims.said",
+    })
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::next_mark;
+
+    #[test]
+    fn pressing_the_active_mark_clears_it() {
+        assert_eq!(next_mark("", "y"), "y");
+        assert_eq!(next_mark("y", "y"), "");
+        assert_eq!(next_mark("y", "n"), "n");
+        assert_eq!(next_mark("n", "n"), "");
+    }
 }
