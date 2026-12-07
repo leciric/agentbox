@@ -184,6 +184,8 @@
 //                           agent, and on a Codex agent (no meter)
 //   ?home=1                 the Home chat, whose Memory tab lists AgentBox-wide
 //                           memories (the filter box narrows them)
+//   ?whatsnew=1             the What's new dialog, open on the newest release
+//   ?whatsnew=1             the What's new dialog, open on the newest release
 //   ?pulls=1                a project's pull requests list, with a long
 //                           GitHub login on one row
 //   ?pulls=limited          the same, read before the account's GitHub rate
@@ -406,6 +408,7 @@ import { AgentAvatar, aiLabel } from '../components/state';
 import type { Mood } from '../lib/agentStatus';
 import { FreeResourcesDialog, type FreeRun } from '../components/ResourceControls';
 import { NewAgentDialog } from '../components/NewAgentDialog';
+import { WhatsNewDialog } from '../components/WhatsNewDialog';
 import { TopBar } from '../components/TopBar';
 import { SidebarV2 } from '../components/v2/SidebarV2';
 import { HomeStatusV2 } from '../components/v2/PagesV2';
@@ -508,6 +511,7 @@ const podAgent = params.get('pod') === '1'; // agent-99 as a pool agent (dev/pod
 const power = params.get('power');
 const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
+const whatsNew = params.get('whatsnew') === '1';
 const moveAgent = params.get('move') === '1';
 const pool = params.get('pool') === '1';
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
@@ -1395,6 +1399,7 @@ function Preview() {
   if (github) return <GitHubPreview />;
   if (usage) return <UsagePreview />;
   if (notify) return <NotificationsPreview scenario={notify} />;
+  if (whatsNew) return <WhatsNewDialog open onOpenChange={() => {}} version="preview" />;
   if (newAgent) return <NewAgentDialog project={PROJECT} onClose={() => {}} onCreated={() => {}} />;
   if (moveAgent) return <MoveAgentDialog agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} open onOpenChange={() => {}} />;
 

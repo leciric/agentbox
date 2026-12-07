@@ -2175,6 +2175,13 @@
     ]
   },
   {
+    "id": "whatsnew-dark",
+    "description": "The What's new dialog: one version's notes with older/newer controls — dark",
+    "query": "whatsnew=1&theme=dark",
+    "width": 900,
+    "height": 700
+  },
+  {
     "id": "lead-panel-v2-1280",
     "description": "the lead's right panel header: its four tabs, Today and Settings beside the ⋯, at 1280px wide — dark",
     "query": "app=project&theme=dark",

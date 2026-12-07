@@ -156,6 +156,8 @@ export const enUS = {
   'shell.whatsNew.title': 'What\'s new',
   'shell.whatsNew.version': 'AgentBox {version}',
   'shell.whatsNew.empty': 'Nothing to show yet.',
+  'shell.whatsNew.older': 'Older',
+  'shell.whatsNew.newer': 'Newer',
   // feature dots (components/FeatureDot.tsx, lib/featureDots.ts)
   'featureDots.label': 'New',
   'featureDots.whatsNew': '{count, plural, one {# new feature is marked with a dot where it lives, until you first use it:} other {# new features are marked with a dot where they live, until you first use them:}}',
@@ -1430,7 +1432,7 @@ export const enUS = {
   'settings.openCodeV2.details': 'Existing agents pick it up when their tool next starts. A chat switched between versions starts a new session, because the two don\'t read each other\'s sessions. Accounts carry over: agentbox auth opencode signs in with whichever version is selected.',
   'settings.reportProblem.description': 'Tell AgentBox\'s developers what went wrong, with the logs that help them find out why. You see all of it before it\'s sent.',
   'settings.reportProblem.button': 'Report…',
-  'settings.whatsNew.description': 'What changed in this version of AgentBox, and the ones before it.',
+  'settings.whatsNew.description': 'What changed in this version of AgentBox.',
   'settings.whatsNew.show': 'Show',
   'settings.appearance.follow': 'Follow desktop',
   'settings.appearance.light': 'Light',

@@ -157,6 +157,8 @@ export const ptBR: Messages = {
   'shell.whatsNew.title': 'Novidades',
   'shell.whatsNew.version': 'AgentBox {version}',
   'shell.whatsNew.empty': 'Nada para mostrar ainda.',
+  'shell.whatsNew.older': 'Anterior',
+  'shell.whatsNew.newer': 'Mais recente',
   // feature dots (components/FeatureDot.tsx, lib/featureDots.ts)
   'featureDots.label': 'Novo',
   'featureDots.whatsNew': '{count, plural, one {# novidade está marcada com um ponto onde fica, até você usá-la pela primeira vez:} other {# novidades estão marcadas com um ponto onde ficam, até você usá-las pela primeira vez:}}',
@@ -1431,7 +1433,7 @@ export const ptBR: Messages = {
   'settings.openCodeV2.details': 'Agentes que já existem passam a usá-lo quando a ferramenta iniciar de novo. Um chat trocado entre as versões começa uma sessão nova, porque as duas não leem as sessões uma da outra. As contas continuam valendo: agentbox auth opencode entra pela versão selecionada.',
   'settings.reportProblem.description': 'Conte aos desenvolvedores do AgentBox o que deu errado, com os logs que ajudam a descobrir o motivo. Você vê tudo antes de enviar.',
   'settings.reportProblem.button': 'Relatar…',
-  'settings.whatsNew.description': 'O que mudou nesta versão do AgentBox e nas anteriores.',
+  'settings.whatsNew.description': 'O que mudou nesta versão do AgentBox.',
   'settings.whatsNew.show': 'Mostrar',
   'settings.appearance.follow': 'Seguir o sistema',
   'settings.appearance.light': 'Claro',
