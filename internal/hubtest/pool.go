@@ -388,8 +388,10 @@ func (h *Hub) runnerLeaving(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
-		fail(w, http.StatusBadRequest, "a runner leaves draining or idle")
+	switch req.Reason {
+	case hubapi.PoolLeftDraining, hubapi.PoolLeftIdle, hubapi.PoolLeftReleased:
+	default:
+		fail(w, http.StatusBadRequest, "a runner leaves draining, idle or released")
 		return
 	}
 	h.mu.Lock()
