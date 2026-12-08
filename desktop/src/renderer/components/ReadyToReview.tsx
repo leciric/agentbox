@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
-import { Archive, Ban, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
+import { Archive, Check, ChevronLeft, Clock, ExternalLink, GitBranch, GitMerge, GitPullRequest, History, LoaderCircle, MessageSquare, MessageSquareText, MousePointerClick, PanelRight, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -183,7 +183,7 @@ export function markItemReviewed(queryClient: QueryClient, item: T.ReviewItem, t
 
 // dropFromList takes an agent off the lists on screen at once, before the
 // daemon's answer refreshes them.
-function dropFromList(queryClient: QueryClient, ref: string) {
+export function dropFromList(queryClient: QueryClient, ref: string) {
   queryClient.setQueriesData<T.ReviewPage | InfiniteData<T.ReviewPage, string>>({ queryKey: ['review'] }, (data) => withoutAgent(data, ref));
 }
 
@@ -562,26 +562,6 @@ function ReviewCarousel({
     void markItemReviewed(queryClient, item, t, false, 'dismissed');
     onNext();
   };
-  // Decline refuses the work outright, and asks first, inline: a pull request
-  // closed and a machine stopped aren't undone by a click. The reason is
-  // optional; with a pull request it's commented on it. The agent's branch
-  // stays.
-  const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState('');
-  const decline = useMutation({
-    mutationFn: () => api.decline(item.ref, { reason: reason.trim(), fingerprint: item.fingerprint }),
-    onSuccess: () => {
-      dropFromList(queryClient, item.ref);
-      toast(t('review.declined', { agent: item.agent }));
-      refreshInbox(queryClient);
-      onNext();
-    },
-    onError: (err) => toast.error(t('review.declineFailed', { error: errorMessage(err) })),
-  });
-  const closeDecline = () => {
-    setDeclining(false);
-    setReason('');
-  };
   // Merge when green (Settings, off by default): reviewed now, and merged by
   // the daemon with the method picked here once the checks pass.
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
@@ -925,17 +905,7 @@ function ReviewCarousel({
       left={left}
       onGo={(i) => go(i)}
       primary={primaryButton}
-      more={
-        <>
-          {moreMenu}
-          {awaiting && decides && (!phone || phone.verdicts) && (
-            <Button size="sm" variant="danger" className="h-9" aria-expanded={declining} onClick={() => setDeclining(true)} data-review-decline>
-              <Ban />
-              {t('review.decline')}
-            </Button>
-          )}
-        </>
-      }
+      more={moreMenu}
       why={why}
       next={next ? t('review.deck.nextAgent', { agent: next.title || next.agent, count: toLook(next.case) }) : undefined}
       extra={
@@ -945,41 +915,6 @@ function ReviewCarousel({
               {t('review.deck.nothingBody', { agent: item.agent })}
               {said0 && <span className="text-primary"> “{said0.length > 240 ? `${said0.slice(0, 239)}…` : said0}”</span>}
             </p>
-          )}
-          {declining && (
-            <div className="grid gap-2 rounded-xl border border-rose-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.decline')} data-review-decline-box>
-              <div className="text-[13px] font-medium text-primary">{t('review.declineTitle', { agent: item.agent })}</div>
-              <div className="text-[12px] text-muted">{pr && prOpen ? t('review.declineBodyPr', { number: pr.number }) : t('review.declineBody')}</div>
-              <textarea
-                autoFocus
-                rows={2}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !decline.isPending) {
-                    e.preventDefault();
-                    decline.mutate();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    closeDecline();
-                  }
-                }}
-                placeholder={t('review.declineReason')}
-                aria-label={t('review.declineReason')}
-                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-[13px] text-primary outline-none ring-1 ring-line focus:ring-rose-400"
-                data-review-decline-reason
-              />
-              <div className="flex justify-end gap-2">
-                <Button size="sm" variant="ghost" disabled={decline.isPending} onClick={closeDecline} data-review-decline-cancel>
-                  {t('common.cancel')}
-                </Button>
-                <Button size="sm" variant="destructive" disabled={decline.isPending} onClick={() => decline.mutate()} data-review-decline-confirm>
-                  {decline.isPending ? <LoaderCircle className="animate-spin" /> : <Ban />}
-                  {t('review.declineConfirm')}
-                </Button>
-              </div>
-            </div>
           )}
           {awaiting && decides && (!phone || phone.verdicts) && primary !== 'first' && (
             <div className="grid gap-1.5">
@@ -1079,7 +1014,6 @@ function ReviewCarousel({
             focusDeck();
           };
           if (help) return close(() => setHelp(false));
-          if (declining) return close(closeDecline);
           // With control on, Esc is the agent's desktop's; else it leaves Try it.
           if (trying) {
             event.preventDefault();

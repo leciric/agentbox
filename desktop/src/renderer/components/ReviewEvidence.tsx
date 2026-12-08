@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, GitMerge, LoaderCircle, Play, Undo2 } from 'lucide-react';
+import { Ban, Clock, GitMerge, LoaderCircle, Play, Undo2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -19,7 +19,7 @@ import { clickZoomed, type Size, type View } from '../lib/zoom';
 import { cancelMergeWhenGreen, MergeWhenGreenNote } from './MergeWhenGreen';
 import { pullDetailQuery } from './PullRequestModal';
 import { usePullMerge } from './PullRequestsPanel';
-import { AgentDiff, markItemReviewed } from './ReadyToReview';
+import { AgentDiff, dropFromList, markItemReviewed } from './ReadyToReview';
 import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
 import { PageFrame } from './ReviewProof';
@@ -166,6 +166,21 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         action: { label: t('common.copy'), onClick: () => window.agentbox.copyText(text) },
       }),
   });
+  // Decline refuses the work outright: asked inline first, with an optional
+  // reason. The daemon closes its pull request (the reason as a comment),
+  // marks the review declined and stops the agent; its branch stays.
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState('');
+  const decline = useMutation({
+    mutationFn: () => api.decline(item.ref, { reason: reason.trim(), fingerprint: item.fingerprint }),
+    onSuccess: () => {
+      dropFromList(queryClient, item.ref);
+      toast(t('review.declined', { agent: item.agent }));
+      refreshInbox(queryClient);
+      onNext();
+    },
+    onError: (err) => toast.error(t('review.declineFailed', { error: errorMessage(err) })),
+  });
   const sendAsk = () => {
     const text = [ask.trim(), checksLine].filter(Boolean).join('\n\n');
     if (text && !send.isPending && !deciding) send.mutate(text);
@@ -185,6 +200,11 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         }}
         // Esc closes the Ask for changes box first, then the review.
         onEscapeKeyDown={(event) => {
+          if (declining) {
+            event.preventDefault();
+            if (!decline.isPending) setDeclining(false);
+            return;
+          }
           if (!asking) return;
           event.preventDefault();
           setAsking(false);
@@ -245,6 +265,28 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         </div>
 
         <footer className="grid shrink-0 gap-2 border-t border-line-faint px-4 py-3 sm:px-6" data-review-footer>
+          {declining && awaiting && (
+            <div className="grid gap-2 rounded-xl border border-rose-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.decline')} data-review-decline-box>
+              <div className="text-body font-medium text-primary">{t('review.declineTitle', { agent: item.agent })}</div>
+              <div className="text-ui text-muted">{pr && prOpen ? t('review.declineBodyPr', { number: pr.number }) : t('review.declineBody')}</div>
+              <textarea
+                autoFocus
+                rows={2}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !decline.isPending) {
+                    e.preventDefault();
+                    decline.mutate();
+                  }
+                }}
+                placeholder={t('review.declineReason')}
+                aria-label={t('review.declineReason')}
+                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-body text-primary outline-none ring-1 ring-line focus:ring-rose-400"
+                data-review-decline-reason
+              />
+            </div>
+          )}
           {asking && awaiting && (
             <textarea
               autoFocus
@@ -274,7 +316,17 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                   {asking ? (checksLine ? t('review.evidence.askChecks') : '') : mergeDisabled ? mergeWhy : whenGreen ? t('review.mergeWhenGreen.why') : localMerge ? mergeWhy : ''}
                 </span>
                 <MergeWhenGreenNote item={item} />
-                {asking ? (
+                {declining ? (
+                  <>
+                    <Button variant="ghost" disabled={decline.isPending} onClick={() => setDeclining(false)} data-review-decline-cancel>
+                      {t('common.cancel')}
+                    </Button>
+                    <Button variant="destructive" disabled={decline.isPending} onClick={() => decline.mutate()} data-review-decline-confirm>
+                      {decline.isPending ? <LoaderCircle className="animate-spin" /> : <Ban />}
+                      {t('review.declineConfirm')}
+                    </Button>
+                  </>
+                ) : asking ? (
                   <>
                     <Button variant="ghost" onClick={() => setAsking(false)}>
                       {t('common.cancel')}
@@ -286,6 +338,10 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                   </>
                 ) : (
                   <>
+                    <Button variant="danger" disabled={deciding} onClick={() => setDeclining(true)} data-review-decline>
+                      <Ban />
+                      {t('review.decline')}
+                    </Button>
                     <Button variant="secondary" disabled={deciding} onClick={() => setAsking(true)} data-review-ask>
                       <Undo2 />
                       {t('review.evidence.ask')}
