@@ -1424,7 +1424,7 @@
   },
   {
     "id": "evidence-1440-dark",
-    "description": "The review at 1440×900 on agent-15: agent · title, its PR and checks; what it did in a sentence; a grid of evidence tiles (recordings, before/after pairs, screenshots, tests, the diff, a measurement); Merge and Ask for changes — dark",
+    "description": "The review at 1440×900 on agent-15, a centred modal over a scrim: agent · title, its PR and checks and what it did in a sentence pinned at the top; the body scrolls; a grid of evidence tiles (recordings, before/after pairs, screenshots, tests, the diff, a measurement); Merge and Ask for changes — dark",
     "query": "app=project&review=pairs&claims=agent&theme=dark",
     "width": 1440,
     "height": 900,
@@ -1445,8 +1445,19 @@
     ]
   },
   {
+    "id": "evidence-800-light",
+    "description": "The review as a modal at 800×600: title and sentence stay visible, the tiles scroll inside — light",
+    "query": "app=project&review=pairs&claims=agent&theme=light",
+    "width": 800,
+    "height": 600,
+    "click": [
+      "[data-v2-review-banner-open]",
+      "[data-work-row$=\"agent-15\"]"
+    ]
+  },
+  {
     "id": "evidence-480-dark",
-    "description": "Same at 480 wide: the grid down to two columns, the footer wrapping — dark",
+    "description": "Same at 480 wide: the modal takes the full width; the grid down to two columns, the footer wrapping — dark",
     "query": "app=project&review=pairs&claims=agent&theme=dark",
     "width": 480,
     "height": 800,
