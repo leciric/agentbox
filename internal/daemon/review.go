@@ -230,6 +230,11 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 		changes[pooled[i].Name] = c
 	}
 	marks := s.mergeMarks(ctx, p.Name)
+	// Each review's title and description, made once (reviewheadline.go).
+	headlines, headlinesErr := s.store.ReviewHeadlines(ctx, p.Name)
+	if headlinesErr != nil {
+		s.logf("reading %s's review titles: %v", p.Name, headlinesErr)
+	}
 	out := make([]liveEntry, 0, len(kept))
 	for _, a := range kept {
 		ev, finished := finishes[a.Name]
@@ -295,6 +300,13 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 			// given up or cancelled (mergewhengreen.go).
 			at := m.At
 			e.item.Verdict, e.item.ReviewedAt = api.ReviewReviewed, &at
+		}
+		if h, ok := headlines[a.Name]; ok {
+			e.item.Headline = headlineOf(h)
+		} else if headlinesErr == nil && e.finished && e.item.Verdict == "" && !e.ended {
+			// An open review from before headlines, or one whose making
+			// failed: made now, and shown from the next read.
+			s.backfillHeadline(a, e.item)
 		}
 		out = append(out, e)
 	}

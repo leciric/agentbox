@@ -94,6 +94,13 @@ func (c *Client) TellAgent(ctx context.Context, agent, message string) (TellResu
 	return out, c.do(ctx, http.MethodPost, path, ChatMessageRequest{Text: message}, &out)
 }
 
+// SetAgentHeadline replaces the title and description one of the project's
+// agents' review shows, for its lead.
+func (c *Client) SetAgentHeadline(ctx context.Context, agent string, req SetReviewHeadlineRequest) (ReviewHeadline, error) {
+	var out ReviewHeadline
+	return out, c.do(ctx, http.MethodPut, c.leadPath("/agents/"+url.PathEscape(agent)+"/headline"), req, &out)
+}
+
 // SetAgentGoal sets or changes one of the project's agents' goal, for its
 // lead, and sends it to work towards it.
 func (c *Client) SetAgentGoal(ctx context.Context, agent string, spec GoalSpec) (GoalResult, error) {

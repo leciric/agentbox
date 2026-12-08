@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"agentbox/internal/api"
 )
 
 // newReviewCmd is agentbox review: an agent's side of its review. When the
@@ -43,5 +45,50 @@ func newReviewCmd(a *app) *cobra.Command {
 			return nil
 		},
 	})
+	cmd.AddCommand(newReviewHeadlineCmd(a))
+	return cmd
+}
+
+// newReviewHeadlineCmd is agentbox review headline: replacing the title and
+// description the review opens on, which AgentBox makes once and keeps, when
+// the work really changed since.
+func newReviewHeadlineCmd(a *app) *cobra.Command {
+	var title, description string
+	var bullets []string
+	cmd := &cobra.Command{
+		Use:   "headline [agent] --title <title> --description <sentence>",
+		Short: "Replace the title and description the review opens on, when the work really changed",
+		Long: `AgentBox writes the review's title and description once, when the work first comes up for
+review, and keeps them through later pushes and finishes. Replace them when what the work
+does has really changed. The title is a short plain phrase (about 70 characters at most, no
+trailing period); the description one plain sentence saying what changed for the user, with up
+to three short --bullet lines only when one sentence isn't enough. Inside an agent, leave out
+the agent: it sets its own.`,
+		Example: `  agentbox review headline --title "Settings tabs wrap on small windows" \
+    --description "Settings' tabs now wrap onto two rows instead of scrolling off at 800x600."`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ref := optionalRef(args)
+			c, err := a.scopedClient(cmd, ref)
+			if err != nil {
+				return err
+			}
+			h, err := c.SetReviewHeadline(cmd.Context(), ref, api.SetReviewHeadlineRequest{Title: title, Description: description, Bullets: bullets})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			_, _ = fmt.Fprintf(out, "The review now reads:\n  %s\n  %s\n", h.Title, h.Description)
+			for _, b := range h.Bullets {
+				_, _ = fmt.Fprintf(out, "  - %s\n", b)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&title, "title", "", "a short plain phrase naming the change")
+	cmd.Flags().StringVar(&description, "description", "", "one plain sentence saying what changed for the user")
+	cmd.Flags().StringArrayVar(&bullets, "bullet", nil, "a short bullet under the sentence (at most 3, only when needed)")
+	_ = cmd.MarkFlagRequired("title")
+	_ = cmd.MarkFlagRequired("description")
 	return cmd
 }

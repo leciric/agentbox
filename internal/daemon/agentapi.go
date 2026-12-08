@@ -146,6 +146,9 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	handle("GET /v1/self/claims", s.claims("list", self))
 	handle("POST /v1/self/claims", s.claims("add", self))
 	handle("DELETE /v1/self/claims/{id}", s.claims("remove", self))
+	// The title and description its review opens on, when its work changed
+	// (reviewheadline.go).
+	handle("PUT /v1/self/headline", s.setHeadline(state.HeadlineAgent, self))
 	// What it did about each note the user sent it back with (reviewround.go).
 	handle("POST /v1/self/review-notes/{id}/answer", s.answerNote(self))
 	// Its project's memory: it reads all of it, and appends what it found,

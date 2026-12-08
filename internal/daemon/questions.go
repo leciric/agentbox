@@ -650,6 +650,8 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	s.setOutcome(a, ev.Outcome, "")
 	ev = s.record(ctx, ev)
 	s.captureAgentFinished(ctx, a, changes, pr, ev.Summary)
+	// The review's title and description, made once (reviewheadline.go).
+	s.headlineAtFinish(a, ev)
 	if pr != nil {
 		s.setupStep(ctx, setupFirstPR)
 	}

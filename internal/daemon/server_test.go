@@ -205,6 +205,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	}
 	// And a finish's review would too: off unless the test is about it.
 	srv.askReview = nil
+	srv.askHeadline = nil // and so would a review's title
 	// Memory (pressure.go) reads this machine's pressure and writes cgroups:
 	// a test does neither, and steps the pressure loop itself.
 	srv.pressureEvery = 0

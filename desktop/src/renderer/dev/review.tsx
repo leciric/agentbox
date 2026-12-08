@@ -88,6 +88,14 @@ function items(): T.ReviewItem[] {
       summary: 'The release build started before the signed Mac zip was uploaded. It now waits for it. The Windows job still fails on a flaky test, so checks are red.',
       changes: { files: 2, insertions: 12, deletions: 3, dirty: false },
       case: glances['agent-41'],
+      // The review's headline, made once by the cheap model (reviewheadline.go).
+      headline: {
+        title: 'Release waits for the signed Mac zip',
+        description: 'The release build no longer starts before the signed Mac zip is uploaded.',
+        bullets: ['Windows checks still fail on a flaky test'],
+        source: 'model',
+        at: new Date().toISOString(),
+      },
     }),
     item('agent-98', 'Speed up the daemon’s startup', 'agentbox/agent-98-startup-is-slow-on-a-cold-cache-with-many-projects', 3 * 60 * min),
   ];
