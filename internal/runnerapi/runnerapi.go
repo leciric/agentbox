@@ -122,6 +122,9 @@ type Info struct {
 	Restored bool `json:"restored,omitempty"`
 	// IdleSince is when the runner last saw a request or a byte on a stream.
 	IdleSince string `json:"idleSince,omitempty"`
+	// Detach says the runner runs detached commands (ExecRequest.Detach,
+	// MuxAttach): one older than them doesn't.
+	Detach bool `json:"detach,omitempty"`
 }
 
 // Setup is what a runner needs before it can work: what to clone, who the

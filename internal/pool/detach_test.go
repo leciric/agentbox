@@ -102,6 +102,9 @@ read x; echo "first daemon said $x"
 i=0; while [ $i -lt 2000 ]; do echo "away $i"; i=$((i+1)); done
 read y; echo "second daemon said $y"; echo >&2 "a word on stderr"
 exit 3`
+	if info, err := c.Info(ctx, id); err != nil || !info.Detach {
+		t.Fatalf("the runner says it runs detached commands: %v, %v", info.Detach, err)
+	}
 	d, err := c.StartDetached(ctx, id, runnerapi.ExecRequest{Command: []string{"bash", "-c", script}}, io.Discard)
 	if err != nil {
 		t.Fatal(err)

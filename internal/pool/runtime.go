@@ -800,6 +800,10 @@ func (r *Runtime) UserStart(name, user, command string, stderr io.Writer) (*agen
 	return &agentrt.Proc{Stdin: inW, Stdout: outR, Running: p}, nil
 }
 
+// ErrNotDetachable is UserStartDetached on a runner older than detached
+// commands: its chat runs the old way, dying with the daemon's stream.
+var ErrNotDetachable = errors.New("the runner is older than detached commands")
+
 // UserStartDetached runs command as UserStart does, detached
 // (runnerapi.ExecRequest.Detach): a pool agent's chat, which outlives the
 // daemon's connection to it.
@@ -810,6 +814,15 @@ func (r *Runtime) UserStartDetached(name, user, command string, stderr io.Writer
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	// A runner older than detached commands would run it attached, and
+	// never say it started: asked first, and run the old way.
+	info, err := c.Info(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Detach {
+		return nil, ErrNotDetachable
+	}
 	return c.StartDetached(ctx, id, runnerapi.ExecRequest{Command: []string{command}, User: user}, stderr)
 }
 

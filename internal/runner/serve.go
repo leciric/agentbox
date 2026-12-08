@@ -110,6 +110,7 @@ func (r *runner) info() runnerapi.Info {
 		Workspace: r.cfg.Workspace,
 		Branch:    r.claim.Request.Branch,
 		Ready:     r.setup != nil,
+		Detach:    true,
 		Head:      r.head,
 		Restored:  r.restored,
 		IdleSince: time.Unix(0, r.lastActive.Load()).UTC().Format(time.RFC3339),

@@ -46,6 +46,10 @@ func firstRequestID() int64 { return time.Now().UnixMilli() * 1000 }
 func (s *Server) launchPoolChat(ctx context.Context, m *agent.Manager, a state.Agent, status func(string)) (*chat.Process, error) {
 	stderr := chat.NewTail()
 	d, err := m.ChatStartDetached(ctx, a, status, stderr)
+	if errors.Is(err, pool.ErrNotDetachable) {
+		s.logf("chat %s: its runner is older than detached chats: it stops with AgentBox", a.Ref())
+		return nil, nil
+	}
 	if d == nil || err != nil {
 		return nil, err
 	}
