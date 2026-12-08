@@ -487,7 +487,7 @@ function useNear(ref: RefObject<HTMLElement | null>, enabled: boolean): boolean 
 
 // VideoStill is a recording's frame at 0.5 s, loaded once the tile is near the
 // screen (lib/videoStills.ts says why it isn't a <video>).
-function VideoStill({ item }: { item: T.MediaItem }) {
+export function VideoStill({ item }: { item: T.MediaItem }) {
   const t = useT();
   const id = item.id;
   const ref = useRef<HTMLDivElement>(null);
