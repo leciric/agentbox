@@ -363,6 +363,21 @@ func claimsPath(ref string) (string, error) {
 	return path + "/claims", err
 }
 
+// SetReviewHeadline replaces the title and description an agent's review
+// shows: ref's, or with ref "" the calling agent's own.
+func (c *Client) SetReviewHeadline(ctx context.Context, ref string, req SetReviewHeadlineRequest) (ReviewHeadline, error) {
+	path := "/v1/self/headline"
+	if ref != "" {
+		p, err := AgentPath(ref)
+		if err != nil {
+			return ReviewHeadline{}, err
+		}
+		path = p + "/headline"
+	}
+	var out ReviewHeadline
+	return out, c.do(ctx, http.MethodPut, path, req, &out)
+}
+
 // Claims are the claims an agent declared, oldest first.
 func (c *Client) Claims(ctx context.Context, ref string) ([]AgentClaim, error) {
 	path, err := claimsPath(ref)

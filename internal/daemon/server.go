@@ -204,6 +204,10 @@ type Server struct {
 	// reason, and for one more: the real one starts an AI tool, which a test
 	// must never do by forgetting to say otherwise.
 	askAside func(ctx context.Context, a state.Agent, model, ask string) (answer, ranOn string, err error)
+	// askHeadline is askAside for a review's title and description, booked
+	// as review (reviewheadline.go); nil makes none, which is what a test
+	// that isn't about them wants.
+	askHeadline func(ctx context.Context, a state.Agent, model, ask string) (string, error)
 	// askReview is the review of an agent's finished work (finishreview.go):
 	// a prompt with images in a session of its own, on the review's model.
 	// Nil skips the review, which is what a test's daemon does unless it is
@@ -380,6 +384,7 @@ type Server struct {
 	outcomes     map[string]agentOutcome // how each agent's last turn left it, by ref (outcome.go)
 	outcomesRead map[string]bool         // projects whose outcomes have been read from their events since the daemon started
 	naming       map[string]bool         // untitled chat sessions being named now, by their lead's ref (sessionname.go)
+	headlining   map[string]time.Time    // review headlines being made, or whose making failed, by agent ref: when (reviewheadline.go)
 	// skillsMu runs one installation of skills at a time (skills.go).
 	skillsMu sync.Mutex
 	// skillsSynced, when set (tests), is told each time one has ended.
@@ -738,6 +743,10 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
+	s.askHeadline = func(ctx context.Context, a state.Agent, model, ask string) (string, error) {
+		answer, _, err := s.chat.AskAsideWith(ctx, a, model, []acp.ContentBlock{{Type: "text", Text: ask}}, state.TokensReview)
+		return answer, err
+	}
 	s.askReview = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, error) {
 		return s.chat.AskAsideWith(ctx, a, model, prompt, state.TokensReview)
 	}
@@ -1275,6 +1284,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/claims", s.claims("list", s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/claims", s.claims("add", s.agentFromPath))
 	h("DELETE /v1/agents/{project}/{agent}/claims/{id}", s.claims("remove", s.agentFromPath))
+	h("PUT /v1/agents/{project}/{agent}/headline", s.setHeadline(state.HeadlineLead, s.agentFromPath))
 	h("GET /v1/projects/{project}/questions", s.projectQuestions)
 	h("POST /v1/projects/{project}/questions/{id}/answer", s.answerAsUser)
 	h("POST /v1/projects/{project}/questions/{id}/dismiss", s.dismissQuestion)

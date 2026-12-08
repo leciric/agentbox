@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { diffGlance, measureOf, sayOf, testExcerpt, tilesOf } from './evidence.ts';
+import { diffGlance, measureOf, saidOf, sayOf, testExcerpt, tilesOf } from './evidence.ts';
 import { proofOf } from './review.ts';
 import { testReports } from './reviewCase.ts';
 
@@ -14,6 +14,14 @@ test('the headline is the summary’s first sentence, the rest of its paragraph 
   assert.deepEqual(sayOf('Cut cold start from 1.2 s to 300 ms'), { head: 'Cut cold start from 1.2 s to 300 ms' });
   assert.deepEqual(sayOf('One line.\n\nSecond paragraph.'), { head: 'One line.', detail: 'Second paragraph.' });
   assert.deepEqual(sayOf(''), { head: '' });
+});
+
+test('the review opens on its headline when it has one, else on the summary', () => {
+  const headline: T.ReviewHeadline = { title: 'Settings tabs wrap', description: 'Settings’ tabs wrap onto two rows on small windows.', bullets: ['Arrows are gone', ' '], source: 'model', at: at(0) };
+  assert.deepEqual(saidOf(headline, 'Wrapped the tabs. Checked at 800x600.'), { head: 'Settings tabs wrap', detail: 'Settings’ tabs wrap onto two rows on small windows.', bullets: ['Arrows are gone'] });
+  assert.deepEqual(saidOf({ ...headline, bullets: undefined }, ''), { head: 'Settings tabs wrap', detail: 'Settings’ tabs wrap onto two rows on small windows.' });
+  assert.deepEqual(saidOf(undefined, 'Wrapped the tabs. Checked at 800x600.'), { head: 'Wrapped the tabs.', detail: 'Checked at 800x600.' });
+  assert.deepEqual(saidOf({ ...headline, title: ' ' }, 'Wrapped the tabs.'), { head: 'Wrapped the tabs.' });
 });
 
 test('a note that opens with a number is a measurement', () => {

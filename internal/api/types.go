@@ -3115,6 +3115,34 @@ type ReviewItem struct {
 	MergeWhenGreen *MergeWhenGreen `json:"mergeWhenGreen,omitempty"`
 	// Case is its case at a glance, on finished work (CaseGlance).
 	Case *CaseGlance `json:"case,omitempty"`
+	// Headline is the review's title and description, made once when the
+	// work first came up for review and kept since; nil until it is made,
+	// when the review falls back to the summary.
+	Headline *ReviewHeadline `json:"headline,omitempty"`
+}
+
+// ReviewHeadline is what the review says an agent's work is: a short title,
+// one plain sentence of what changed for the user, and at most three short
+// bullets when one sentence isn't enough. The tool's cheap model makes it
+// from the task, the diff and the agent's summary when the work first comes
+// up for review; it isn't made again when the work moves. The agent (PUT
+// /v1/self/headline) or the lead (PUT /v1/agents/{project}/{agent}/headline)
+// replaces it when the work really changed.
+type ReviewHeadline struct {
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Bullets     []string `json:"bullets,omitempty"`
+	// Source is who made it: "model", "agent" or "lead".
+	Source string    `json:"source"`
+	At     time.Time `json:"at"`
+}
+
+// SetReviewHeadlineRequest is PUT .../headline: the review's new title and
+// description, which replace the ones it has.
+type SetReviewHeadlineRequest struct {
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Bullets     []string `json:"bullets,omitempty"`
 }
 
 // ReviewPage is GET /v1/review with ?limit= (and the same under a project),

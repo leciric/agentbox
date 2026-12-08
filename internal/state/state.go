@@ -2123,6 +2123,18 @@ var migrations = []string{
 	)`,
 	`CREATE INDEX hook_runs_agent ON hook_runs (project, agent, event)`,
 	`CREATE INDEX hook_runs_hook ON hook_runs (hook, id)`,
+	// An agent's review title and description (reviewheadlines.go): made
+	// once, by the cheap model or by whoever set them.
+	`CREATE TABLE review_headlines (
+		project     TEXT NOT NULL,
+		agent       TEXT NOT NULL,
+		title       TEXT NOT NULL,
+		description TEXT NOT NULL,
+		bullets     TEXT NOT NULL DEFAULT '[]',
+		source      TEXT NOT NULL,
+		at          INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2974,6 +2986,7 @@ var projectOwned = []string{
 	"agent_reviews",
 	"review_notes",
 	"review_cases",
+	"review_headlines",
 	"review_marks",
 	"review_rounds",
 	// Its files are in the agent's media directory, which goes with it.
@@ -4004,6 +4017,9 @@ func (s *Store) RemoveAgent(ctx context.Context, project, name string) error {
 		return err
 	}
 	if err := s.removeReviewCase(ctx, project, name); err != nil {
+		return err
+	}
+	if err := s.removeReviewHeadline(ctx, project, name); err != nil {
 		return err
 	}
 	if err := s.removeReviewRounds(ctx, project, name); err != nil {

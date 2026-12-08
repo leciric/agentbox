@@ -830,16 +830,32 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"goal_checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "as create_agent's"},
 				"goal_budget": map[string]any{"type": "integer", "description": "as create_agent's"},
 				"clear_goal":  map[string]any{"type": "boolean", "description": "clear its goal"},
+				"review_title": str("replace its review's title, written once at its first finish, when its work really changed: " +
+					"a short phrase; with review_description, one sentence of what changed for the user"),
+				"review_description": str("see review_title"),
+				"review_bullets":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "at most 3, only if needed"},
 			}),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
-					Agent, Message string
+					Agent, Message    string
+					ReviewTitle       string   `json:"review_title"`
+					ReviewDescription string   `json:"review_description"`
+					ReviewBullets     []string `json:"review_bullets"`
 					goalArgs
 				}
 				if err := decodeArgs(args, &in); err != nil {
 					return "", err
 				}
 				on, name := agentOn(c, args, in.Agent)
+				if in.ReviewTitle != "" || in.ReviewDescription != "" {
+					h, err := on.SetAgentHeadline(ctx, name, api.SetReviewHeadlineRequest{Title: in.ReviewTitle, Description: in.ReviewDescription, Bullets: in.ReviewBullets})
+					if err != nil {
+						return "", err
+					}
+					if strings.TrimSpace(in.Message) == "" && in.Goal == "" && !in.ClearGoal {
+						return fmt.Sprintf("%s's review now opens on %q: %s", in.Agent, h.Title, h.Description), nil
+					}
+				}
 				if in.Goal != "" || in.ClearGoal {
 					return runSetGoal(in.goalArgs, in.Agent,
 						func(spec api.GoalSpec) (api.GoalResult, error) { return on.SetAgentGoal(ctx, name, spec) },

@@ -4591,6 +4591,28 @@ pub struct ReviewItem {
     pub merge_when_green: Option<MergeWhenGreen>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub case: Option<CaseGlance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub headline: Option<ReviewHeadline>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewHeadline {
+    pub title: String,
+    pub description: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub bullets: Vec<String>,
+    pub source: String,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SetReviewHeadlineRequest {
+    pub title: String,
+    pub description: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub bullets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -2740,6 +2740,21 @@ export interface ReviewItem {
   machineKept?: boolean;
   mergeWhenGreen?: MergeWhenGreen;
   case?: CaseGlance;
+  headline?: ReviewHeadline;
+}
+
+export interface ReviewHeadline {
+  title: string;
+  description: string;
+  bullets?: string[];
+  source: string;
+  at: string;
+}
+
+export interface SetReviewHeadlineRequest {
+  title: string;
+  description: string;
+  bullets?: string[];
 }
 
 export interface ReviewRequest {

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { diffGlance, sayOf, testExcerpt, tilesOf, type Tile, type TileKind } from '../lib/evidence';
+import { diffGlance, saidOf, testExcerpt, tilesOf, type Tile, type TileKind } from '../lib/evidence';
 import { useT, type MessageKey } from '../lib/i18n';
 import { refreshInbox } from '../lib/inboxPages';
 import { clock, mediaThumbUrl, mediaUrl } from '../lib/media';
@@ -33,8 +33,9 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 
 // EvidenceReview is one agent's finished work on the desktop, on one page:
 // who and what (agent · title, its pull request and whether its checks
-// pass), what it did in a sentence (its summary's first, lib/evidence.ts
-// sayOf), and a grid of tiles, one per piece of proof it attached:
+// pass), what it did: the review's headline, made once (a title, a sentence
+// and maybe a few bullets), else its summary's first sentence (lib/evidence.ts
+// saidOf), and a grid of tiles, one per piece of proof it attached:
 // recordings, screenshots, test runs, the diff, measurements and pages. A
 // tile opens full size in a lightbox (Left and Right step through the recordings and screenshots; Esc or a click outside closes it).
 // Under it, two verdicts: Merge, and Ask for changes. The claims, their marks
@@ -63,7 +64,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
   const reports = useQuery({ queryKey: ['memory', item.project, 'reports', item.agent], queryFn: () => api.memoryReports(item.project, item.agent), enabled: !item.summary && !work?.report?.summary });
   const caseQuery = useQuery({ queryKey: ['reviewCase', item.ref], queryFn: () => api.reviewCase(item.ref), enabled: !past, retry: false });
   const summary = item.summary || work?.report?.summary || reports.data?.[0]?.summary || caseQuery.data?.claims[0]?.text || '';
-  const said = sayOf(summary);
+  const said = saidOf(item.headline, summary);
 
   // The pull request as the project's list has it now, its check runs, and
   // the finish and adversarial reviews: the header's one checks badge.
@@ -243,6 +244,13 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                 <p className="line-clamp-2 text-body text-muted [overflow-wrap:anywhere]" data-review-detail>
                   {said.detail}
                 </p>
+              )}
+              {said.bullets && (
+                <ul className="grid list-disc gap-0.5 pl-5 text-body text-muted marker:text-faint [overflow-wrap:anywhere]" data-review-bullets={said.bullets.length}>
+                  {said.bullets.map((b, i) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
               )}
             </section>
         </div>

@@ -100,6 +100,17 @@ export function sayOf(summary: string): { head: string; detail?: string } {
   return rest ? { head, detail: rest } : { head };
 }
 
+// saidOf is what the review opens on: the headline the daemon made once
+// for the work (a title, one sentence and at most a few bullets), or, until
+// there is one, what the agent says it did (sayOf).
+export function saidOf(headline: T.ReviewHeadline | undefined, summary: string): { head: string; detail?: string; bullets?: string[] } {
+  const title = headline?.title.trim();
+  if (!title) return sayOf(summary);
+  const detail = headline?.description.trim();
+  const bullets = (headline?.bullets ?? []).map((b) => b.trim()).filter(Boolean);
+  return { head: title, ...(detail ? { detail } : {}), ...(bullets.length ? { bullets } : {}) };
+}
+
 // A diff's size and a few of its lines, for the diff's tile.
 export interface DiffGlance {
   files: number;
