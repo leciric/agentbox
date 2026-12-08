@@ -85,7 +85,7 @@ function Labelled({ label, children }: { label: string; children: string }) {
   return (
     <div className="mt-2 min-w-0">
       <div className="text-[11px] uppercase tracking-wide text-tertiary">{label}</div>
-      <pre className="mt-0.5 max-h-24 min-w-0 overflow-y-auto whitespace-pre-wrap break-all rounded bg-surface px-2 py-1.5 font-mono text-[11.5px] text-secondary">
+      <pre className="mt-0.5 max-h-24 min-w-0 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded bg-surface px-2 py-1.5 font-mono text-[11.5px] text-secondary">
         {children}
       </pre>
     </div>
