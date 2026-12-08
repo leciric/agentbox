@@ -198,7 +198,11 @@ jobs:
           } >>"$GITHUB_OUTPUT"
           echo "### AgentBox $version" >>"$GITHUB_STEP_SUMMARY"
 
-  # The same Linux build as release.yml's, through the same script.
+  # The same Linux build as release.yml's, through the same script, and as
+  # fast: each build job here compiles its Go while npm installs
+  # (scripts/release-prepare.sh), restores Go's caches, and saves them only
+  # on main, where the next run can read them. A labeled release PR's run
+  # can't share what it would save with anything after the PR.
   linux:
     name: Linux build
     needs: resolve
@@ -218,13 +222,15 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-linux-${{ hashFiles('go.sum') }}-
+            release-go-linux-
 
       - uses: actions/cache@v6
         with:
@@ -235,14 +241,22 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      - name: Install what electron-builder wants
+      # fpm makes the .pacman's .MTREE with bsdtar. Most runner images have
+      # it; apt is the slow, sometimes hanging way, so only when one doesn't.
+      - name: Install bsdtar, unless the runner has it
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools
+          if command -v bsdtar; then exit 0; fi
+          apt() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; }
+          apt install -y --no-install-recommends libarchive-tools || { apt update && apt install -y --no-install-recommends libarchive-tools; }
 
-      - run: npm --prefix desktop ci
+      - run: scripts/release-prepare.sh linux
 
+      # Ubuntu's xz compresses the .deb on one thread unless told otherwise
+      # (newer xz uses them all by default): a minute and a half of the
+      # build, alone. The .deb's contents are the same either way.
       - name: Build the Linux nightly
+        env:
+          XZ_DEFAULTS: -T0
         run: scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --linux
 
       - uses: actions/upload-artifact@v7
@@ -251,12 +265,26 @@ jobs:
           path: desktop/dist/release/${{ needs.resolve.outputs.tag }}/
           if-no-files-found: error
 
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+
+  # The installer and the portable .exe, each a job of its own, alongside
+  # each other: each spends most of its time compressing the app on one core.
+  # Neither needs wine (desktop/scripts/nsis-no-wine.cjs).
   windows:
-    name: Windows build
+    name: Windows build (${{ matrix.part }})
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      matrix:
+        part: [setup, portable]
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
@@ -270,13 +298,15 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-windows-${{ hashFiles('go.sum') }}-
+            release-go-windows-
 
       - uses: actions/cache@v6
         with:
@@ -287,31 +317,41 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      - name: Install what electron-builder wants
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools wine wine32:i386 wine64
-
-      - run: npm --prefix desktop ci
+      - run: scripts/release-prepare.sh windows
 
       - name: Build the Windows nightly
-        run: scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --windows
+        run: scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --windows-${{ matrix.part }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nightly-windows
+          name: nightly-windows-${{ matrix.part }}
           path: desktop/dist/release/${{ needs.resolve.outputs.tag }}/
           if-no-files-found: error
 
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && matrix.part == 'setup'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+
   # As release.yml's: signed and notarized with the repository's Apple
-  # secrets when it has them, ad hoc signed when it doesn't.
+  # secrets when it has them, ad hoc signed when it doesn't. One job an
+  # architecture, alongside each other, each with its own command-line tool.
   macos:
-    name: Mac app
+    name: Mac app (${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     runs-on: macos-15
     timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            goarch: arm64
+          - arch: x64
+            goarch: amd64
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
@@ -337,7 +377,23 @@ jobs:
         with:
           install_args: go node
 
-      - run: npm --prefix desktop ci
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
+            release-go-mac-${{ matrix.arch }}-
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: release-npm-${{ runner.os }}-
+
+      - run: scripts/release-prepare.sh mac-${{ matrix.goarch }}
 
       # The Mac app doesn't go through release-build.sh, so the nightly's
       # version is stamped into desktop/package.json for it first.
@@ -348,7 +404,7 @@ jobs:
             echo "::warning::No signing certificate: building an ad hoc signed, unnotarized app"
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
-          npm --prefix desktop run dist -- --mac --arm64 --x64
+          npm --prefix desktop run dist -- --mac --${{ matrix.arch }}
 
       - name: Build the command-line tool for a Mac
         run: |
@@ -370,7 +426,7 @@ jobs:
           else
             echo "::warning::No signing certificate: the command-line tool is signed ad hoc, and not notarized"
           fi
-          scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --mac-cli
+          scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --mac-cli --arch ${{ matrix.goarch }}
           if [ -n "${MAC_SIGN_IDENTITY:-}" ] && [ -n "$APPLE_ID" ]; then
             for f in desktop/dist/release/"$TAG"/agentbox-*-darwin-*; do
               ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
@@ -383,17 +439,24 @@ jobs:
       - name: Collect it
         run: |
           mkdir -p mac
-          cp desktop/dist/AgentBox-"$VERSION"-mac-*.dmg desktop/dist/AgentBox-"$VERSION"-mac-*.zip mac/
-          cp desktop/dist/release/"$TAG"/agentbox-"$VERSION"-darwin-* mac/
+          cp desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.dmg desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.zip mac/
+          cp desktop/dist/release/"$TAG"/agentbox-"$VERSION"-darwin-${{ matrix.goarch }} mac/
           cd mac
-          shasum -a 256 -- * >SHA256SUMS-mac
-          cat SHA256SUMS-mac
+          shasum -a 256 -- *
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nightly-mac
+          name: nightly-mac-${{ matrix.arch }}
           path: mac/
           if-no-files-found: error
+
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request'
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
 
   # Once every build has succeeded: SHA256SUMS over the lot, and — unless this
   # is a dry run — the prerelease, tagged at the commit it was built from,

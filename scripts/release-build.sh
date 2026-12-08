@@ -18,7 +18,7 @@
 # this ever runs: there is no local equivalent of this script that also tags
 # and pushes, since release-please owns both.
 #
-#   scripts/release-build.sh --tag v0.7.1 [--check | --linux | --windows | --mac-cli]
+#   scripts/release-build.sh --tag v0.7.1 [--check | --linux | --windows[-setup|-portable] | --mac-cli [--arch arm64|amd64]]
 #   scripts/release-build.sh --nightly 20260929.12 --tag v0.8.0-nightly.20260929.12 [--release X.Y.Z] [--check | --stamp | --linux | ...]
 #
 # --tag is the tag the caller means to publish: the build refuses to produce
@@ -42,8 +42,9 @@
 # With no part given, it checks and builds everything but the Mac's (Linux
 # then Windows) and writes SHA256SUMS over the lot. The release workflow
 # instead runs the parts as separate jobs, in parallel: --check once, then
-# --linux and --windows alongside each other and the Mac app and its
-# command-line tool (--mac-cli), each part writing only what
+# --linux, --windows-setup and --windows-portable alongside each other and,
+# for each architecture, the Mac app and its command-line tool (--mac-cli
+# --arch), each part writing only what
 # it built to desktop/dist/release/, without a checksum file — the workflow's
 # publish job sums the merged result once every part has finished.
 set -euo pipefail
@@ -54,16 +55,19 @@ want=
 nightly=
 release_arg=
 part=all
+arch=
 while [ $# -gt 0 ]; do
   case $1 in
     --tag) want=${2:-}; [ -n "$want" ] || { echo "--tag needs a tag" >&2; exit 2; }; shift 2 ;;
     --nightly) nightly=${2:-}; [[ $nightly =~ ^[0-9]{8}\.[1-9][0-9]*$ ]] || { echo "--nightly needs <YYYYMMDD>.<run>, not \"$nightly\"" >&2; exit 2; }; shift 2 ;;
     --release) release_arg=${2:-}; [ -z "$release_arg" ] || [[ $release_arg =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "--release needs X.Y.Z, not \"$release_arg\"" >&2; exit 2; }; shift 2 ;;
-    --check|--stamp|--linux|--windows|--mac-cli) part=${1#--}; shift ;;
-    *) echo "usage: scripts/release-build.sh [--nightly <YYYYMMDD>.<run> [--release X.Y.Z]] [--tag v<version>] [--check | --stamp | --linux | --windows | --mac-cli]" >&2; exit 2 ;;
+    --arch) arch=${2:-}; [[ $arch =~ ^(arm64|amd64)$ ]] || { echo "--arch is arm64 or amd64, not \"$arch\"" >&2; exit 2; }; shift 2 ;;
+    --check|--stamp|--linux|--windows|--windows-setup|--windows-portable|--mac-cli) part=${1#--}; shift ;;
+    *) echo "usage: scripts/release-build.sh [--nightly <YYYYMMDD>.<run> [--release X.Y.Z]] [--tag v<version>] [--check | --stamp | --linux | --windows[-setup|-portable] | --mac-cli [--arch arm64|amd64]]" >&2; exit 2 ;;
   esac
 done
 [ -z "$release_arg" ] || [ -n "$nightly" ] || { echo "--release is for a nightly: give --nightly too" >&2; exit 2; }
+[ -z "$arch" ] || [ "$part" = mac-cli ] || { echo "--arch is for --mac-cli" >&2; exit 2; }
 [ -n "$nightly" ] || [ "$part" != stamp ] || { echo "--stamp is for a nightly: give --nightly too" >&2; exit 2; }
 
 version=$(node -p "require('$root/desktop/package.json').version")
@@ -146,27 +150,37 @@ build_linux() {
   "$out/agentbox-$version-linux-amd64" --version | grep -qx "agentbox version $version" || { echo "the binary isn't version $version" >&2; exit 1; }
 }
 
-# build_mac_cli builds the macOS agentbox for Apple silicon and Intel, with
-# cgo, and signs each with the Virtualization entitlement: with
+# build_mac_cli builds the macOS agentbox for Apple silicon and Intel (or
+# only --arch's), with cgo, and signs each with the Virtualization entitlement: with
 # MAC_SIGN_IDENTITY's certificate when it's set, ad hoc when it isn't.
 build_mac_cli() {
   echo "==> Building AgentBox $version's command-line tool (macOS)"
   [ "$(uname -s)" = Darwin ] || { echo "the macOS agentbox is built on a Mac: it needs cgo and the macOS SDK" >&2; exit 1; }
   mkdir -p "$out"
-  for arch in arm64 amd64; do
-    (cd "$root" && CGO_ENABLED=1 GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "$out/agentbox-$version-darwin-$arch" ./cmd/agentbox)
+  for a in ${arch:-arm64 amd64}; do
+    (cd "$root" && CGO_ENABLED=1 GOOS=darwin GOARCH=$a go build -trimpath -ldflags "$ldflags" -o "$out/agentbox-$version-darwin-$a" ./cmd/agentbox)
   done
   "$root/scripts/mac-sign.sh" ${MAC_SIGN_IDENTITY:+--identity "$MAC_SIGN_IDENTITY"} "$out"/agentbox-"$version"-darwin-*
+  # A Mac on Apple silicon runs the Intel binary too, through Rosetta.
   here=$(uname -m); [ "$here" = x86_64 ] && here=amd64
+  [ -e "$out/agentbox-$version-darwin-$here" ] || here=$arch
   "$out/agentbox-$version-darwin-$here" --version | grep -qx "agentbox version $version" || { echo "the binary isn't version $version" >&2; exit 1; }
 }
 
+# build_windows builds the installer (setup) and the portable .exe, or only
+# the one it's given.
 build_windows() {
-  echo "==> Building AgentBox $version (Windows)"
-  npm --prefix "$root/desktop" run dist -- --win
+  echo "==> Building AgentBox $version (Windows${1:+, $1})"
+  local target=
+  case ${1:-} in
+    setup) target=nsis ;;
+    portable) target=portable ;;
+  esac
+  # shellcheck disable=SC2086 # none, or one word
+  npm --prefix "$root/desktop" run dist -- --win $target
   mkdir -p "$out"
-  cp "$root/desktop/dist/AgentBox-$version-x64-setup.exe" "$out/"
-  cp "$root/desktop/dist/AgentBox-$version-x64-portable.exe" "$out/"
+  [ "${1:-}" = portable ] || cp "$root/desktop/dist/AgentBox-$version-x64-setup.exe" "$out/"
+  [ "${1:-}" = setup ] || cp "$root/desktop/dist/AgentBox-$version-x64-portable.exe" "$out/"
 }
 
 case $part in
@@ -174,6 +188,8 @@ case $part in
   stamp) stamp; echo "==> desktop/package.json is $version" ;;
   linux) stamp_for_build; rm -rf "$out"; mkdir -p "$out"; build_linux ;;
   windows) stamp_for_build; rm -rf "$out"; mkdir -p "$out"; build_windows ;;
+  windows-setup) stamp_for_build; rm -rf "$out"; mkdir -p "$out"; build_windows setup ;;
+  windows-portable) stamp_for_build; rm -rf "$out"; mkdir -p "$out"; build_windows portable ;;
   mac-cli) stamp_for_build; rm -rf "$out"; mkdir -p "$out"; build_mac_cli ;;
   all)
     check
