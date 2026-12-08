@@ -157,6 +157,11 @@ jobs:
   # The AppImage, the .deb, the .pacman and the command-line tool for Linux
   # (amd64, arm64) — all plain cross-compiles, so they don't need to wait on
   # the Mac job, which builds the macOS command-line tool (it needs cgo).
+  # Each build job compiles its Go while npm installs
+  # (scripts/release-prepare.sh) and restores Go's caches, which a release
+  # (on main) saves for the next one and for nightly.yml's, whose builds are
+  # these: one per go.sum and mise.toml, since one a few commits old still has
+  # every dependency compiled, and CI's own caches fill the repository's quota.
   linux:
     name: Linux build
     needs: [release, checks]
@@ -174,13 +179,14 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-linux-
 
       - uses: actions/cache@v6
         with:
@@ -191,16 +197,27 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      # bsdtar: electron-builder prefers it for unpacking the Electron
-      # distribution, and fpm needs it to make the .pacman.
-      - name: Install what electron-builder wants
+      # fpm makes the .pacman's .MTREE with bsdtar, which the runner image
+      # doesn't have. apt installs it alongside the rest, from the image's
+      # package lists (an apt-get update took minutes, and has hung), and
+      # under a timeout.
+      - name: Install bsdtar and the app's packages, and compile Go meanwhile
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools
+          install_bsdtar() {
+            command -v bsdtar && return
+            apt() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; }
+            apt install -y --no-install-recommends libarchive-tools || { apt update && apt install -y --no-install-recommends libarchive-tools; }
+          }
+          install_bsdtar >"$RUNNER_TEMP/bsdtar.log" 2>&1 &
+          scripts/release-prepare.sh linux
+          wait "$!" || { cat "$RUNNER_TEMP/bsdtar.log"; exit 1; }
 
-      - run: npm --prefix desktop ci
-
+      # Ubuntu's xz compresses the .deb on one thread unless told otherwise
+      # (newer xz uses them all by default): a minute and a half of the
+      # build, alone. The .deb's contents are the same either way.
       - name: Build the Linux release
+        env:
+          XZ_DEFAULTS: -T0
         run: scripts/release-build.sh --tag "$TAG" --linux
 
       - uses: actions/upload-artifact@v7
@@ -209,15 +226,26 @@ jobs:
           path: desktop/dist/release/${{ needs.release.outputs.tag_name }}/
           if-no-files-found: error
 
-  # The Windows installer and portable .exe. electron-builder makes these on
-  # Linux, through wine, so this doesn't need a Windows runner — only wine,
-  # which the Linux job above no longer has to install.
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+
+  # The installer and the portable .exe, each a job of its own, alongside
+  # each other: each spends most of its time compressing the app on one core.
+  # Neither needs wine (desktop/scripts/nsis-no-wine.cjs).
   windows:
-    name: Windows build
+    name: Windows build (${{ matrix.part }})
     needs: [release, checks]
     if: always() && needs.checks.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      matrix:
+        part: [setup, portable]
     env:
       TAG: ${{ needs.release.outputs.tag_name }}
     steps:
@@ -229,13 +257,14 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-windows-
 
       - uses: actions/cache@v6
         with:
@@ -246,42 +275,47 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      # bsdtar, which electron-builder prefers for unpacking the Electron
-      # distribution and warns about when it's missing. It brings its own 7z
-      # and AppImage runtime, unused here. Wine runs the 32-bit NSIS installer
-      # electron-builder makes to get the uninstaller out of it, so it needs
-      # wine32 too.
-      - name: Install what electron-builder wants
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools wine wine32:i386 wine64
-
-      - run: npm --prefix desktop ci
+      - run: scripts/release-prepare.sh windows
 
       - name: Build the Windows release
-        run: scripts/release-build.sh --tag "$TAG" --windows
+        run: scripts/release-build.sh --tag "$TAG" --windows-${{ matrix.part }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: windows-${{ matrix.part }}
           path: desktop/dist/release/${{ needs.release.outputs.tag_name }}/
           if-no-files-found: error
 
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' && matrix.part == 'setup'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+
   # The Mac app, built on a Mac (electron-builder makes .dmg files only there),
-  # for Apple silicon and Intel, from the tag release-please made. It's signed
-  # and notarized when the repository has Apple's credentials as secrets;
-  # without them, it's ad hoc signed instead of left unsigned (see
-  # desktop/scripts/dist.mjs) and shipped anyway, since an unsigned Mac app
-  # doesn't even launch on Apple silicon. The macOS command-line tool is built
-  # here too, with cgo, and signed the same way with the Virtualization
-  # entitlement the experimental vz driver needs (scripts/mac-sign.sh).
+  # for Apple silicon and Intel, from the tag release-please made: one job an
+  # architecture, alongside each other. It's signed and notarized when the
+  # repository has Apple's credentials as secrets; without them, it's ad hoc
+  # signed instead of left unsigned (see desktop/scripts/dist.mjs) and shipped
+  # anyway, since an unsigned Mac app doesn't even launch on Apple silicon.
+  # The macOS command-line tool is built here too, with cgo, and signed the
+  # same way with the Virtualization entitlement the experimental vz driver
+  # needs (scripts/mac-sign.sh).
   macos:
-    name: Mac app
+    name: Mac app (${{ matrix.arch }})
     needs: [release, checks]
     if: always() && needs.checks.result == 'success'
     runs-on: macos-15
     timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            goarch: arm64
+          - arch: x64
+            goarch: amd64
     env:
       TAG: ${{ needs.release.outputs.tag_name }}
       CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
@@ -298,7 +332,22 @@ jobs:
         with:
           install_args: go node
 
-      - run: npm --prefix desktop ci
+      - uses: actions/cache/restore@v6
+        id: go-cache
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-mac-${{ matrix.arch }}-
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: release-npm-${{ runner.os }}-
+
+      - run: scripts/release-prepare.sh mac-${{ matrix.goarch }}
 
       - name: Build the Mac app
         run: |
@@ -306,7 +355,7 @@ jobs:
             echo "::warning::No signing certificate: building an ad hoc signed, unnotarized app"
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
-          npm --prefix desktop run dist -- --mac --arm64 --x64
+          npm --prefix desktop run dist -- --mac --${{ matrix.arch }}
 
       # With the app's certificate, in a keychain of this job's own, when the
       # repository has it: Developer ID, the hardened runtime and a timestamp,
@@ -323,6 +372,7 @@ jobs:
             security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
             rm -f "$RUNNER_TEMP/cert.p12"
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+            # shellcheck disable=SC2046 # one keychain path a word
             security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
             MAC_SIGN_IDENTITY=$(security find-identity -v -p codesigning "$keychain" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
             [ -n "$MAC_SIGN_IDENTITY" ] || { echo "::error::the certificate has no Developer ID Application identity"; exit 1; }
@@ -330,7 +380,7 @@ jobs:
           else
             echo "::warning::No signing certificate: the command-line tool is signed ad hoc, and not notarized"
           fi
-          scripts/release-build.sh --tag "$TAG" --mac-cli
+          scripts/release-build.sh --tag "$TAG" --mac-cli --arch ${{ matrix.goarch }}
           if [ -n "${MAC_SIGN_IDENTITY:-}" ] && [ -n "$APPLE_ID" ]; then
             for f in desktop/dist/release/"$TAG"/agentbox-*-darwin-*; do
               ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
@@ -339,21 +389,29 @@ jobs:
             done
           fi
 
+      # The Mac's SHA256SUMS-mac is written by publish, over both.
       - name: Collect it
         run: |
-          version=$(node -p "require('./desktop/package.json').version")
+          VERSION=$(node -p "require('./desktop/package.json').version")
           mkdir -p mac
-          cp desktop/dist/AgentBox-"$version"-mac-*.dmg desktop/dist/AgentBox-"$version"-mac-*.zip mac/
-          cp desktop/dist/release/"$TAG"/agentbox-"$version"-darwin-* mac/
+          cp desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.dmg desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.zip mac/
+          cp desktop/dist/release/"$TAG"/agentbox-"$VERSION"-darwin-${{ matrix.goarch }} mac/
           cd mac
-          shasum -a 256 * >SHA256SUMS-mac
-          cat SHA256SUMS-mac
+          shasum -a 256 -- *
 
       - uses: actions/upload-artifact@v7
         with:
-          name: mac
+          name: mac-${{ matrix.arch }}
           path: mac/
           if-no-files-found: error
+
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # Everything at once: once linux, windows and macos have all succeeded,
   # upload their assets to the draft release release-please made and take it
@@ -390,7 +448,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: windows
+          pattern: windows-*
           path: out
           merge-multiple: true
 
@@ -399,9 +457,19 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: mac
-          path: out
+          pattern: mac-*
+          path: mac
           merge-multiple: true
+
+      # Over both architectures' Mac jobs, in the order a Mac's shasum listed
+      # them when one job built both: the command-line tools, then the app.
+      - name: Sum the Mac assets
+        run: |
+          [ -d mac ] || exit 0
+          cd mac
+          sha256sum agentbox-* AgentBox-* >SHA256SUMS-mac
+          cat SHA256SUMS-mac
+          mv -- * ../out/
 
       # The install scripts, which GitHub serves from the latest stable
       # release at releases/latest/download/install.sh and install.ps1
