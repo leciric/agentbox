@@ -24,6 +24,7 @@ import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
 import { PageFrame } from './ReviewProof';
 import { Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
+import { VideoStill } from './media/MediaParts';
 import { PageIcon } from './pages/PageThumb';
 import { useProjectPages } from './pages/usePages';
 import { AIIcon } from './state';
@@ -371,7 +372,7 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
     const duration = tile.media.meta.duration;
     return (
       <>
-        <img src={mediaThumbUrl(tile.media)} alt="" draggable={false} className="size-full object-cover object-top" />
+        <VideoStill item={tile.media} />
         <span className="absolute inset-0 flex items-center justify-center">
           <span className="flex size-10 items-center justify-center rounded-full bg-black/60 text-white transition-transform group-hover:scale-110">
             <Play className="size-4 translate-x-px fill-current" />
