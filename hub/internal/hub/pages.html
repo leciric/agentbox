@@ -29,6 +29,16 @@
   .rp-chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; }
   .rp-chart .none { fill: var(--faint); font-size: 12px; }
   .rp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .rp-legend .rp-key { border: 0; background: none; padding: 1px 2px; margin: 0; font: inherit; color: inherit; cursor: pointer; border-radius: 4px; }
+  .rp-legend .rp-key:hover { background: var(--hover); color: var(--title); }
+  .rp-legend .rp-key.off { opacity: .45; text-decoration: line-through; }
+  .rp-chart svg.brushable { cursor: crosshair; touch-action: pan-y; user-select: none; }
+  .rp-chart svg.brushable .hit { cursor: crosshair; }
+  .rp-chart .brush { fill: var(--brand-wash); stroke: var(--accent); stroke-width: 1; pointer-events: none; }
+  .rp-quick button { padding-inline: 9px; }
+  .rp-load { margin-top: 12px; }
+  .rp-load tr { cursor: pointer; }
+  .rp-load .hot { color: var(--bad); font-weight: 600; }
   .rp-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   .rp-legend i.line { height: 2px; border-radius: 0; vertical-align: 3px; }
   .rp-legend i.dash { height: 0; border-top: 2px dashed var(--muted); background: none !important; vertical-align: 3px; }
@@ -48,7 +58,8 @@
   .rp-repo.other { cursor: default; }
   .rp-repo.other .bar i { background: var(--ghost); }
   #rp-agents tr { cursor: pointer; }
-  :root { --c-released: var(--ok); --c-draining: var(--warn); --c-idle: var(--info); --c-vanished: var(--accent); --c-failed: var(--bad); --c-cancelled: var(--ghost); --c-running: var(--info); --c-info: var(--info); --c-accent: var(--accent); }
+  :root { --c-released: var(--ok); --c-draining: var(--warn); --c-idle: var(--info); --c-vanished: var(--accent); --c-failed: var(--bad); --c-cancelled: var(--ghost); --c-running: var(--info); --c-info: var(--info); --c-accent: var(--accent);
+    --c-n1: var(--info); --c-n2: var(--warn); --c-n3: var(--ok); --c-n4: var(--accent); --c-n5: var(--bad); --c-n6: var(--muted); }
   @media (max-width: 860px) { .rp-grid { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 640px) { .rp-field input { width: 132px; } .rp-filters select { flex: 1 1 140px; } }
 </style>{{end}}
@@ -221,6 +232,8 @@
       <form class="toolbar rp-filters" id="rp-form" aria-label="Report filters">
         <label class="rp-field"><span>From</span><input type="date" id="rp-from" required></label>
         <label class="rp-field"><span>To</span><input type="date" id="rp-to" required></label>
+        <div class="seg rp-quick" role="group" aria-label="Range"><button type="button" data-range="today">Today</button><button type="button" data-range="yesterday">Yesterday</button><button type="button" data-range="7">7 days</button><button type="button" data-range="15">15 days</button><button type="button" data-range="30">30 days</button><button type="button" data-range="90">90 days</button></div>
+        <button type="button" class="sm" id="rp-unzoom" hidden title="Back to the range before the last drag or click on a chart (or double-click a chart)">Reset zoom</button>
         <div class="seg" role="group" aria-label="Group by"><button type="button" data-group="day" class="on">Days</button><button type="button" data-group="week">Weeks</button></div>
         <select id="rp-repo" aria-label="Repository"><option value="">Every repository</option></select>
         <select id="rp-token" aria-label="Pool token"><option value="">Every token</option></select>
@@ -247,6 +260,11 @@
         <section class="panel"><div class="head"><h2>Agents per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-agents"></div></div></section>
         <section class="panel"><div class="head"><h2>Run hours per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-hours"></div></div></section>
         <section class="panel rp-wide"><div class="head"><h2>Kubernetes nodes and runners at the same time</h2><span class="sub">hourly peak</span></div><div class="body"><div class="rp-chart" id="rc-nodes"></div><p class="rp-foot" id="rc-nodes-note"></p></div></section>
+        <section class="panel rp-wide"><div class="head"><h2>Node load</h2><span class="sub" id="rc-load-sub"></span><div class="seg" role="group" aria-label="Node load measure"><button type="button" data-load="cpu" class="on">CPU</button><button type="button" data-load="memory">Memory</button></div></div>
+          <div class="body"><div class="rp-chart" id="rc-load"></div>
+            <div class="table-wrap"><table class="t cards rp-load"><thead><tr><th>Busiest nodes</th><th class="num">Peak CPU</th><th class="num">Mean CPU</th><th class="num">Peak memory</th><th class="num">Mean memory</th><th class="num">Runners</th><th class="num">Runners use</th></tr></thead><tbody id="rp-load"></tbody></table></div>
+            <div class="empty" id="rp-load-empty" hidden></div>
+            <p class="rp-foot" id="rc-load-note"></p></div></section>
         <section class="panel"><div class="head"><h2>How long runs lasted</h2></div><div class="body"><div class="rp-chart" id="rc-durations"></div></div></section>
         <section class="panel"><div class="head"><h2>Why runners left</h2></div><div class="body"><div class="rp-chart" id="rc-left"></div></div></section>
         <section class="panel"><div class="head"><h2>Hours by repository</h2></div><div class="body"><div id="rc-repos" class="rp-repos"></div></div></section>
@@ -935,12 +953,31 @@
   // ---- Report: the pool's runs over a range, from /v1/pool/report ----
 
   const RP_KEYS = ['repo', 'agent', 'token', 'status', 'left', 'node', 'arch', 'version'];
-  const report = { from: '', to: '', group: 'day', repo: '', agent: '', token: '', status: '', left: '', node: '', arch: '', version: '', data: null, request: 0, shown: 50 };
+  const report = { from: '', to: '', group: 'day', repo: '', agent: '', token: '', status: '', left: '', node: '', arch: '', version: '', data: null, request: 0, shown: 50,
+    hidden: {}, zooms: [], load: 'cpu' };
   const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const dayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   function reportDefaults() {
     const to = new Date(), from = new Date(); from.setDate(from.getDate() - 29);
     return { from: isoDay(from), to: isoDay(to) };
+  }
+  // The range shortcuts, as from and to dates ending today.
+  function quickRange(key) {
+    const to = new Date(), from = new Date();
+    if (key === 'yesterday') { to.setDate(to.getDate() - 1); from.setDate(from.getDate() - 1); }
+    else if (key !== 'today') from.setDate(from.getDate() - (Number(key) - 1));
+    return { from: isoDay(from), to: isoDay(to) };
+  }
+  // Zooming (a drag across a chart, or a click on a column) keeps the range
+  // it left, which Reset zoom or a double-click on a chart goes back to.
+  function zoomTo(changes) {
+    if (changes.from === report.from && changes.to === report.to && (changes.group || report.group) === report.group) return;
+    report.zooms.push({ from: report.from, to: report.to, group: report.group });
+    setReport(changes);
+  }
+  function unzoom() {
+    const prev = report.zooms.pop();
+    if (prev) setReport(prev);
   }
   function reportQuery(forURL) {
     const q = new URLSearchParams();
@@ -1008,19 +1045,30 @@
   // chart draws columns (stacked when several series) and lines over them,
   // one column per label, in the host's own width.
   //   bars:  [{name, color (a CSS variable), values}]
-  //   lines: [{name, color, values, dash}]   refs: [{name, value}]
+  //   lines: [{name, color, values (null: no point), dash}]   refs: [{name, value}]
+  //   Any series may have key (what its legend toggle is kept under, when
+  //   its name changes) and off (hidden until its legend entry is clicked).
   //   fmt: an axis value as text; title(i): a column's tooltip title;
-  //   pick(i): what clicking column i does.
+  //   pick(i): what clicking column i does; brush(i, j): what dragging
+  //   across columns i to j does; max: a fixed top of the axis.
   function chart(host, o) {
     const n = o.labels.length;
     const width = Math.max(260, host.clientWidth || 600), height = o.height || 190;
     const left = 44, right = 8, top = 8, bottom = 22;
     const w = width - left - right, h = height - top - bottom;
-    const legend = div('rp-legend', ...(o.bars || []).filter((b) => !b.hideLegend).map((b) => el('span', {}, el('i', { style: `background: var(${b.color})` }), b.name)),
-      ...(o.lines || []).map((l) => el('span', {}, el('i', { class: l.dash ? 'dash' : 'line', style: `background: var(${l.color})` + (l.dash ? `; border-color: var(${l.color})` : '') }), l.name)),
-      ...(o.refs || []).filter((r) => r.value).map((r) => el('span', {}, el('i', { class: 'dash' }), r.name)));
-    const sums = Array.from({ length: n }, (_, i) => (o.bars || []).reduce((a, b) => a + (b.values[i] || 0), 0));
-    const tick = niceStep(Math.max(...sums, ...(o.lines || []).flatMap((l) => l.values), ...(o.refs || []).map((r) => r.value || 0), 0), o.unit), top_ = tick * 4;
+    // Legend toggles: kept per chart and series, across loads.
+    const keyOf = (s) => host.id + ':' + (s.key || s.name);
+    const shown = (s) => !(report.hidden[keyOf(s)] ?? !!s.off);
+    const toggle = (s) => { report.hidden[keyOf(s)] = shown(s); chart(host, o); };
+    const legendKey = (s, icon) => el('button', { type: 'button', class: 'rp-key' + (shown(s) ? '' : ' off'), 'aria-pressed': String(shown(s)),
+      title: (shown(s) ? 'Hide ' : 'Show ') + s.name, onclick: () => toggle(s) }, icon, s.name);
+    const legend = div('rp-legend', ...(o.bars || []).filter((b) => !b.hideLegend).map((b) => legendKey(b, el('i', { style: `background: var(${b.color})` }))),
+      ...(o.lines || []).map((l) => legendKey(l, el('i', { class: l.dash ? 'dash' : 'line', style: `background: var(${l.color})` + (l.dash ? `; border-color: var(${l.color})` : '') }))),
+      ...(o.refs || []).filter((r) => r.value).map((r) => legendKey(r, el('i', { class: 'dash' }))));
+    const bars = (o.bars || []).filter(shown), lines = (o.lines || []).filter(shown), refs = (o.refs || []).filter((r) => r.value && shown(r));
+    // The axis fits what is shown.
+    const sums = Array.from({ length: n }, (_, i) => bars.reduce((a, b) => a + (b.values[i] || 0), 0));
+    const tick = o.max ? o.max / 4 : niceStep(Math.max(...sums, ...lines.flatMap((l) => l.values.map((v) => v || 0)), ...refs.map((r) => r.value), 0), o.unit), top_ = tick * 4;
     const y = (v) => top + h - (v / top_) * h;
     const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, height, role: 'img', 'aria-label': o.aria || '' });
     for (let k = 0; k <= 4; k++) {
@@ -1028,13 +1076,13 @@
       svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(v), y2: y(v), class: k ? 'grid' : 'axis' }));
       const t = svgEl('text', { x: left - 6, y: y(v) + 3.5, 'text-anchor': 'end' }); t.textContent = o.fmt(v); svg.append(t);
     }
-    if (!n) { host.replaceChildren(svg); return; }
-    const step = w / n, gap = step > 6 ? Math.min(6, step * 0.25) : 0, bw = Math.max(1, step - gap);
+    if (!n) { host.replaceChildren(legend, svg); return; }
+    const step = w / n, gap = o.lines && !o.bars ? 0 : step > 6 ? Math.min(6, step * 0.25) : 0, bw = Math.max(1, step - gap);
     // Bars: every series' rects in one path, stacked, with a 1px gap between segments.
-    for (const [si, b] of (o.bars || []).entries()) {
+    for (const [si, b] of bars.entries()) {
       let d = '';
       for (let i = 0; i < n; i++) {
-        const below = (o.bars || []).slice(0, si).reduce((a, s) => a + (s.values[i] || 0), 0);
+        const below = bars.slice(0, si).reduce((a, s) => a + (s.values[i] || 0), 0);
         const v = b.values[i] || 0;
         if (!v) continue;
         const y0 = y(below), y1 = y(below + v), x = left + i * step + gap / 2;
@@ -1043,36 +1091,113 @@
       }
       if (d) svg.append(svgEl('path', { d, style: `fill: var(${b.color})` }));
     }
-    for (const r of o.refs || []) {
-      if (r.value) svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(r.value), y2: y(r.value), class: 'ref' }));
-    }
-    for (const l of o.lines || []) {
-      const pts = l.values.map((v, i) => `${left + i * step + step / 2},${y(v)}`);
-      svg.append(svgEl('polyline', { points: pts.join(' '), class: 'ln', style: `stroke: var(${l.color})` + (l.dash ? '; stroke-dasharray: 5 4' : '') }));
-      if (step >= 14) for (const p of pts) { const [cx, cy] = p.split(','); svg.append(svgEl('circle', { cx, cy, r: 3, style: `fill: var(${l.color}); stroke: var(--bg); stroke-width: 1.5` })); }
+    for (const r of refs) svg.append(svgEl('line', { x1: left, x2: width - right, y1: y(r.value), y2: y(r.value), class: 'ref' }));
+    for (const l of lines) {
+      // A null is no sample: the line breaks there rather than dropping to 0.
+      let d = '', pen = 'M';
+      const pts = [];
+      l.values.forEach((v, i) => {
+        if (v === null || v === undefined) { pen = 'M'; return; }
+        const p = [left + i * step + step / 2, y(v)];
+        d += `${pen}${p[0]},${p[1]}`; pen = 'L'; pts.push(p);
+      });
+      svg.append(svgEl('path', { d, class: 'ln', style: `stroke: var(${l.color})` + (l.dash ? '; stroke-dasharray: 5 4' : '') }));
+      if (step >= 14) for (const [cx, cy] of pts) svg.append(svgEl('circle', { cx, cy, r: 3, style: `fill: var(${l.color}); stroke: var(--bg); stroke-width: 1.5` }));
     }
     // The dashed lines' names, over everything, haloed by the surface.
-    for (const r of o.refs || []) {
-      if (!r.value) continue;
+    for (const r of refs) {
       const t = svgEl('text', { x: width - right, y: y(r.value) - 4, 'text-anchor': 'end', class: 'ref-name' }); t.textContent = r.name; svg.append(t);
     }
     // X labels: as many as fit.
     const every_ = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(w / (o.labelWidth || 52)))));
     for (let i = 0; i < n; i += every_) {
+      if (!o.labels[i]) continue;
       const t = svgEl('text', { x: left + i * step + step / 2, y: height - 6, 'text-anchor': 'middle' }); t.textContent = o.labels[i]; svg.append(t);
     }
+    // Dragging across columns sets the range to them: the brush.
+    const band = svgEl('rect', { y: top, height: h, class: 'brush', visibility: 'hidden' });
+    let from = -1, to = -1, dragged = false;
+    const colAt = (e) => { const b = svg.getBoundingClientRect(); return Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - b.left) * (width / b.width) - left) / step))); };
+    const drawBand = () => { const a = Math.min(from, to), z = Math.max(from, to); band.setAttribute('x', left + a * step); band.setAttribute('width', (z - a + 1) * step); band.setAttribute('visibility', 'visible'); };
+    if (o.brush) {
+      svg.classList.add('brushable');
+      svg.addEventListener('pointerdown', (e) => { if (e.button) return; from = to = colAt(e); dragged = false; svg.setPointerCapture(e.pointerId); e.preventDefault(); });
+      svg.addEventListener('pointermove', (e) => { if (from < 0) return; to = colAt(e); if (to !== from) { dragged = true; untip(); drawBand(); } });
+      const end = () => {
+        if (from < 0) return;
+        const a = Math.min(from, to), z = Math.max(from, to);
+        from = to = -1; band.setAttribute('visibility', 'hidden');
+        if (dragged) o.brush(a, z);
+      };
+      svg.addEventListener('pointerup', end);
+      svg.addEventListener('pointercancel', () => { from = to = -1; dragged = false; band.setAttribute('visibility', 'hidden'); });
+    }
+    if (o.unzoom) svg.addEventListener('dblclick', (e) => { e.preventDefault(); untip(); o.unzoom(); });
     // Hover and click targets, a column wide and the chart high.
     for (let i = 0; i < n; i++) {
       const hit = svgEl('rect', { x: left + i * step, y: top, width: Math.max(step, 1), height: h, class: 'hit' + (o.on === i ? ' on' : '') });
-      hit.addEventListener('mousemove', (e) => tip(e, o.title(i), [
-        ...(o.bars || []).filter((b) => !b.hideTip).map((b) => [b.name, (o.tipFmt || o.fmt)(b.values[i] || 0), b.color]),
-        ...(o.lines || []).map((l) => [l.name, (o.tipFmt || o.fmt)(l.values[i] || 0), l.color]),
-        ...(o.extra ? o.extra(i) : [])]));
+      hit.addEventListener('mousemove', (e) => { if (from >= 0 && dragged) return; tip(e, o.title(i), [
+        ...bars.filter((b) => !b.hideTip).map((b) => [b.name, (o.tipFmt || o.fmt)(b.values[i] || 0), b.color]),
+        ...lines.filter((l) => l.values[i] !== null && l.values[i] !== undefined).map((l) => [l.name, (o.tipFmt || o.fmt)(l.values[i]), l.color]),
+        ...(o.extra ? o.extra(i) : [])]); });
       hit.addEventListener('mouseleave', untip);
-      if (o.pick) { hit.addEventListener('click', () => { untip(); o.pick(i); }); } else hit.style.cursor = 'default';
+      // A drag ends in a click too: only a click that didn't drag picks.
+      if (o.pick) { hit.addEventListener('click', () => { if (dragged) { dragged = false; return; } untip(); o.pick(i); }); } else if (!o.brush) hit.style.cursor = 'default';
       svg.append(hit);
     }
+    svg.append(band);
     host.replaceChildren(legend, svg);
+  }
+
+  // Labels every day only: a time axis draws a label at each day's start,
+  // and this sparses them out to what fits.
+  function sparseLabels(host) {
+    const xs = [...host.querySelectorAll('svg > text[text-anchor="middle"]')].filter((t) => t.textContent);
+    const keep = Math.max(1, Math.ceil(xs.length / Math.max(1, Math.floor((host.clientWidth || 600) / 60))));
+    xs.forEach((t, i) => { if (i % keep) t.remove(); });
+  }
+  const pct = (v) => (v >= 10 || !v ? Math.round(v) : v.toFixed(1)) + '%';
+  const gib = (b) => { const g = b / (1 << 30); return (g >= 10 ? Math.round(g) : +g.toFixed(1)) + ' GiB'; };
+  const NODE_COLORS = ['--c-n1', '--c-n2', '--c-n3', '--c-n4', '--c-n5', '--c-n6'];
+  // The nodes' load: a line per node (the busiest few) over the range, each
+  // point its step's highest minute, and a table of the busiest.
+  function renderNodeLoad(r, unzoom) {
+    const L = r.nodeLoad || { step: 3600, nodes: [] }, step = L.step * 1000, from = new Date(r.from).getTime(), to = new Date(r.to).getTime();
+    const n = Math.max(0, Math.ceil((to - from) / step)), metric = report.load;
+    const starts = Array.from({ length: n }, (_, i) => new Date(from + i * step));
+    const short = step < 3600 * 1000 * 6 && to - from <= 2 * 86400 * 1000;
+    const labels = starts.map((d) => short ? (d.getMinutes() === 0 && d.getHours() % 3 === 0 ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '')
+      : d.getHours() === 0 && d.getMinutes() === 0 ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '');
+    const shownNodes = L.nodes.slice(0, NODE_COLORS.length);
+    const lines = shownNodes.map((x, k) => {
+      const values = new Array(n).fill(null);
+      for (const p of x.points) { const i = Math.round((new Date(p.start).getTime() - from) / step); if (i >= 0 && i < n) values[i] = metric === 'cpu' ? p.cpu : p.memory; }
+      return { name: x.node, key: 'node:' + x.node, color: NODE_COLORS[k], values };
+    });
+    const stepName = L.step >= 3600 ? (L.step / 3600 === 1 ? 'hourly' : `${L.step / 3600}-hourly`) : `every ${L.step / 60} minutes`;
+    $('rc-load-sub').textContent = `${metric === 'cpu' ? 'CPU' : 'memory'} in use, ${stepName} peak`;
+    for (const b of document.querySelectorAll('[data-load]')) b.classList.toggle('on', b.dataset.load === metric);
+    chart($('rc-load'), { labels, labelWidth: 1, height: 220, max: 100, fmt: (v) => Math.round(v) + '%', tipFmt: pct, unit: 'number',
+      aria: `Peak ${metric === 'cpu' ? 'CPU' : 'memory'} per node, ${stepName}`,
+      title: (i) => starts[i].toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      lines, pick: null, brush: n > 1 ? (i, j) => zoomTo({ from: isoDay(starts[i]), to: isoDay(starts[j]) }) : null, unzoom });
+    sparseLabels($('rc-load'));
+    const since = L.since ? new Date(L.since) : null;
+    $('rp-load-empty').textContent = since ? 'No runner reported its node\'s load in this range.' : 'No runner has reported its node\'s load yet: runners from this version on send it every minute.';
+    const at = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const hot = (v) => el('b', { class: v >= 90 ? 'hot' : '' }, pct(v));
+    fill($('rp-load'), $('rp-load-empty'), L.nodes.slice(0, 8).map((x) => el('tr', { title: 'Show only ' + x.node, onclick: () => setReport({ node: report.node === x.node ? '' : x.node }) },
+      el('td', { class: 'first' }, el('div', {}, span('name', x.node), span('sub', [x.cores ? x.cores + ' cores' : '', x.memoryBytes ? gib(x.memoryBytes) : ''].filter(Boolean).join(' · ') || ' '))),
+      el('td', { 'data-label': 'Peak CPU', class: 'num', title: at(x.peakCPUAt) }, hot(x.peakCPU)),
+      el('td', { 'data-label': 'Mean CPU', class: 'num' }, pct(x.meanCPU)),
+      el('td', { 'data-label': 'Peak memory', class: 'num', title: at(x.peakMemoryAt) }, hot(x.peakMemory)),
+      el('td', { 'data-label': 'Mean memory', class: 'num' }, pct(x.meanMemory)),
+      el('td', { 'data-label': 'Runners', class: 'num', title: 'The most runners on it in one minute' }, String(x.peakRunners)),
+      el('td', { 'data-label': 'Runners use', class: 'num', title: 'Their pods\' own use, added up, on average' }, `${+(x.meanPodCPU / 100).toFixed(1)} cores · ${gib(x.meanPodMemory)}`))));
+    $('rc-load-note').textContent = 'As the runners report it, a sample a minute: a node with no runner on it isn\'t seen, and ' +
+      (since ? `nothing is known before ${since.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, when the first runner reported. ` : 'none has reported yet. ') +
+      'Only the node filter narrows it. A gap in a line is a step with no runner on the node; hover a peak for when it was.' +
+      (L.nodes.length > NODE_COLORS.length ? ` The chart shows the ${NODE_COLORS.length} with the highest peak CPU of ${L.nodes.length}.` : '');
   }
 
   function renderReport() {
@@ -1103,9 +1228,16 @@
     const pickPeriod = (i) => {
       const start = new Date(P[i].start), end = new Date(start);
       end.setDate(end.getDate() + (report.group === 'week' ? 6 : 0));
-      setReport({ from: isoDay(start), to: isoDay(end), group: 'day' });
+      zoomTo({ from: isoDay(start), to: isoDay(end), group: 'day' });
     };
-    const base = { labels, title: (i) => periodLabel(P[i].start, true), pick: P.length > 1 ? pickPeriod : null };
+    // Dragging across columns narrows the page to their days.
+    const brushPeriods = (i, j) => {
+      const end = new Date(P[j].start);
+      end.setDate(end.getDate() + (report.group === 'week' ? 6 : 0));
+      zoomTo({ from: isoDay(new Date(P[i].start)), to: isoDay(end) });
+    };
+    const zoom = { brush: P.length > 1 ? brushPeriods : null, unzoom: report.zooms.length ? unzoom : null };
+    const base = { labels, title: (i) => periodLabel(P[i].start, true), pick: P.length > 1 ? pickPeriod : null, ...zoom };
     const count = (v) => Math.round(v).toLocaleString();
     chart($('rc-agents'), { ...base, fmt: count, unit: 'count', aria: 'Agents per ' + report.group + ', by outcome', bars: [
       { name: 'Released', color: '--c-released', values: P.map((p) => p.agents.released) },
@@ -1138,14 +1270,13 @@
       title: (i) => new Date(H[i].start).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
       bars: [{ name: 'Runners', color: '--c-info', values: H.map((x) => x.runners) }],
       lines: [{ name: 'Nodes', color: '--c-accent', values: H.map((x) => x.nodes) }],
-      refs: [{ name: `Pool max, ${r.maxRunners} runners`, value: r.maxRunners }, { name: `${r.maxNodes} nodes at most`, value: r.maxNodes }],
-      pick: null });
-    // Labels every day only: the axis drew a label on each hour 0, sparse it out.
-    const xs = [...$('rc-nodes').querySelectorAll('svg > text[text-anchor="middle"]')].filter((t) => t.textContent);
-    const keep = Math.max(1, Math.ceil(xs.length / Math.max(1, Math.floor(($('rc-nodes').clientWidth || 600) / 60))));
-    xs.forEach((t, i) => { if (i % keep) t.remove(); });
+      // Pool max (KEDA's most pods) dwarfs what runs: hidden until asked for.
+      refs: [{ name: `Pool max, ${r.maxRunners} runners`, key: 'pool-max', value: r.maxRunners, off: true }, { name: `${r.maxNodes} nodes at most`, key: 'max-nodes', value: r.maxNodes }],
+      pick: null, brush: H.length > 1 ? (i, j) => zoomTo({ from: isoDay(new Date(H[i].start)), to: isoDay(new Date(H[j].start)) }) : null, unzoom: zoom.unzoom });
+    sparseLabels($('rc-nodes'));
     $('rc-nodes-note').textContent = (nodesSince ? `Nodes are counted from ${nodesSince.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, when runners began reporting theirs, and only nodes with a runner on them: an empty node isn't seen. ` : 'No runner has reported its node yet: nodes show as 0. ')
       + 'A runner counts from its claim to its end.';
+    renderNodeLoad(r, zoom.unzoom);
 
     const bins = ['5m', '15m', '30m', '1h', '2h', '4h', '8h', '24h'];
     const binLabels = bins.map((b, i) => '≤' + b).concat('>24h');
@@ -1195,6 +1326,8 @@
     $('rp-from').value = report.from; $('rp-to').value = report.to;
     $('rp-status').value = report.status; $('rp-left').value = report.left;
     for (const b of document.querySelectorAll('[data-group]')) b.classList.toggle('on', b.dataset.group === report.group);
+    for (const b of document.querySelectorAll('[data-range]')) { const q = quickRange(b.dataset.range); b.classList.toggle('on', q.from === report.from && q.to === report.to); }
+    $('rp-unzoom').hidden = !report.zooms.length;
     $('rp-agent-chip').hidden = !report.agent; $('rp-agent-name').textContent = report.agent;
   }
   async function loadReport() {
@@ -1230,11 +1363,15 @@
       let from = $('rp-from').value, to = $('rp-to').value;
       if (!from || !to) return;
       if (from > to) [from, to] = [to, from];
+      report.zooms = [];
       setReport({ from, to });
     });
     for (const b of document.querySelectorAll('[data-group]')) b.addEventListener('click', () => setReport({ group: b.dataset.group }));
+    for (const b of document.querySelectorAll('[data-range]')) b.addEventListener('click', () => { report.zooms = []; setReport(quickRange(b.dataset.range)); });
+    for (const b of document.querySelectorAll('[data-load]')) b.addEventListener('click', () => { report.load = b.dataset.load; if (report.data) renderNodeLoad(report.data, report.zooms.length ? unzoom : null); });
+    $('rp-unzoom').addEventListener('click', unzoom);
     $('rp-agent-clear').addEventListener('click', () => setReport({ agent: '' }));
-    $('rp-reset').addEventListener('click', () => setReport({ ...reportDefaults(), group: 'day', ...Object.fromEntries(RP_KEYS.map((k) => [k, ''])) }));
+    $('rp-reset').addEventListener('click', () => (report.zooms = [], setReport({ ...reportDefaults(), group: 'day', ...Object.fromEntries(RP_KEYS.map((k) => [k, ''])) })));
     $('rp-form').addEventListener('submit', (e) => e.preventDefault());
     $('rp-csv').addEventListener('click', reportCSV);
     $('rp-more').addEventListener('click', () => { report.shown += 50; renderReport(); });
