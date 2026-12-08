@@ -255,7 +255,7 @@ func TestLeadFeatures(t *testing.T) {
 	}
 
 	out := run(`{"kind":"features","query":"can AgentBox record a video of the change?"}`)
-	if !strings.HasPrefix(out, "- Recordings and screenshots as proof: ") || !strings.Contains(out, "Command: agentbox media.") {
+	if !strings.HasPrefix(out, "- Recordings and screenshots as proof: ") || !strings.Contains(out, "Command: agentbox media, agentbox claim.") {
 		t.Errorf("features for a recording:\n%s", out)
 	}
 	if out := run(`{"kind":"features","query":"zxqv"}`); !strings.HasPrefix(out, "No feature matches.") {
