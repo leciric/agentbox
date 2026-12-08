@@ -4045,6 +4045,8 @@ pub struct ProjectIssues {
 #[serde(default)]
 pub struct MergePullRequestRequest {
     pub method: String,
+    #[serde(rename = "headSha", skip_serializing_if = "is_empty")]
+    pub head_sha: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub confirmed: bool,
 }

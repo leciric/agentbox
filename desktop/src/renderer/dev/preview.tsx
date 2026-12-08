@@ -193,6 +193,10 @@
 //   ?pulls=limited          the same, read before the account's GitHub rate
 //                           limit ran out, under the sentence saying when
 //                           AgentBox reads GitHub again
+//   &mergeMs=1000           how long the fake daemon takes to merge (default
+//                           5000), and &detailMs=420 to read a merged pull
+//                           request's detail again: Merge timed against the
+//                           daemon's answers (internal/daemon TestMergeTiming)
 //   ?past=list              the Work page alone: live and past agents' work
 //                           (dev/pastAgents.ts), which the filters and the
 //                           search narrow; a click opens one's review

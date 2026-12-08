@@ -320,7 +320,10 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
   const methods = queryClient.getQueryData<T.ProjectPullRequests>(['pulls', project])?.mergeMethods;
 
   const merge = useMutation({
-    mutationFn: ({ number, method, asked }: { number: number; method: string; asked?: boolean }) => api.mergePullRequest(project, number, method, confirmed && asked ? true : undefined),
+    // headSha is the head shown: GitHub merges only that, so a push since
+    // can't slip in, and the daemon needn't re-read the pull request first.
+    mutationFn: ({ number, method, headSha, asked }: { number: number; method: string; headSha?: string; asked?: boolean }) =>
+      api.mergePullRequest(project, number, method, confirmed && asked ? true : undefined, headSha),
     // Shown merged the moment it's confirmed, wherever the project's list is
     // read (the row, the modal, the review), and put back as it was if
     // GitHub refuses, with why beside it.
@@ -334,16 +337,17 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
       queryClient.setQueryData<T.PullRequestDetail>(['pull', project, number], (d) => d && { ...d, state: 'merged' });
       return { listed, detail };
     },
-    onSuccess: async (pr) => {
+    onSuccess: (pr) => {
       if (!quiet) toast(t('memory.pulls.merged', { number: pr.number }), { description: pr.title });
       onMergedRef.current?.(pr);
-      // The daemon marks it merged in the list it has and re-reads GitHub
-      // behind it; the row shown merged stays until that answer replaces it.
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['pulls', project] }),
-        queryClient.invalidateQueries({ queryKey: ['fleet', project] }),
-        queryClient.invalidateQueries({ queryKey: ['pull', project, pr.number] }),
-      ]);
+      // GitHub's 200 is the news: the merge is done the moment it comes, and
+      // the review goes on then. The refetches run behind it, not awaited —
+      // the detail's re-reads GitHub, half a second the merge needn't wait
+      // on. The daemon marks it merged in the list it has, so the row shown
+      // merged stays when that answer replaces it.
+      void queryClient.invalidateQueries({ queryKey: ['pulls', project] });
+      void queryClient.invalidateQueries({ queryKey: ['fleet', project] });
+      void queryClient.invalidateQueries({ queryKey: ['pull', project, pr.number] });
     },
     onError: (err, { number }, before) => {
       setFailed((f) => ({ ...f, [number]: errorMessage(err) }));
@@ -370,7 +374,7 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
   // mergeWith merges pr by method with no confirmation of its own, for a
   // caller that has asked already (the review's inline question); done runs
   // when GitHub took it.
-  const mergeWith = (pr: T.PullRequest, method: string, done?: () => void) => merge.mutate({ number: pr.number, method }, { onSuccess: done });
+  const mergeWith = (pr: T.PullRequest, method: string, done?: () => void) => merge.mutate({ number: pr.number, method, headSha: pr.headSha }, { onSuccess: done });
   const dialog = (
       <ConfirmDialog
         open={merging !== null}
@@ -391,7 +395,7 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
         }
         confirmLabel={t('memory.pulls.merge')}
         onConfirm={async () => {
-          if (merging) merge.mutate({ number: merging.number, method, asked: true }, { onSuccess: done.current });
+          if (merging) merge.mutate({ number: merging.number, method, headSha: merging.headSha, asked: true }, { onSuccess: done.current });
         }}
       >
         <label className="grid gap-1.5 text-ui text-tertiary">

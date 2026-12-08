@@ -952,9 +952,8 @@ func toAPILabels(labels []github.Label) []api.Label {
 	return out
 }
 
-// mergePullRequest merges one of a project repository's pull requests. It
-// always re-reads the pull request first, so a stale UI can't merge a draft,
-// or one that has since been closed or already merged.
+// mergePullRequest merges one of a project repository's pull requests, only
+// at the head the view showed when it says which (MergePullRequestRequest).
 func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) error {
 	ctx := github.WithCaller(r.Context(), "merge")
 	project := r.PathValue("project")
@@ -982,7 +981,7 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return noGitHubToken(err)
 	}
-	out, err := s.mergePR(ctx, p, client, repo, number, method)
+	out, err := s.mergePR(ctx, p, client, repo, number, method, req.HeadSHA)
 	if err != nil {
 		return err
 	}
@@ -990,27 +989,31 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) error 
 }
 
 // mergePR merges a pull request, for the app's Merge and for a merge when
-// green (mergewhengreen.go) alike. It re-reads the pull request first, so a
-// stale view can't merge a draft, or one that has since been closed or
-// already merged.
-func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Client, repo github.Repo, number int, method github.MergeMethod) (api.PullRequest, error) {
-	pr, err := client.PullRequestByNumber(ctx, repo, number)
-	if err != nil {
-		return api.PullRequest{}, err
-	}
-	switch {
-	case pr.Draft:
-		return api.PullRequest{}, fmt.Errorf("pull request #%d is a draft: mark it ready for review before merging", number)
-	case pr.State != "open":
-		return api.PullRequest{}, fmt.Errorf("pull request #%d is %s: nothing to merge", number, pr.State)
-	}
-
-	if err := client.Merge(ctx, repo, number, method); err != nil {
+// green (mergewhengreen.go) alike, at headSHA when it is given.
+//
+// It asks GitHub to merge straight away rather than re-reading the pull
+// request first: that read, with its check runs, was two round trips (about
+// 0.75s) before the merge even started, and GitHub refuses a draft, a closed
+// or an already merged pull request itself, and with headSHA one that moved
+// since the user looked. Only a refusal is read further (mergeRefusal), so
+// it says what it always said. What the answer and afterMerge need of the
+// pull request comes from the list cache, or a read after the answer.
+func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Client, repo github.Repo, number int, method github.MergeMethod, headSHA string) (api.PullRequest, error) {
+	if err := client.Merge(ctx, repo, number, method, headSHA); err != nil {
+		if why := mergeRefusal(ctx, client, repo, number, err); why != nil {
+			return api.PullRequest{}, why
+		}
 		s.recordErr(errPRMergeFailed, "", err, repo.Owner, repo.Name)
 		return api.PullRequest{}, err
 	}
-	pr.State = "merged"
-	out := toAPIPullRequests([]github.PullRequest{*pr})[0]
+	out := api.PullRequest{Number: number, HeadSHA: headSHA}
+	if listed := s.listedPull(repo, number); listed != nil {
+		out = *listed
+		if headSHA != "" {
+			out.HeadSHA = headSHA
+		}
+	}
+	out.State = "merged"
 	s.pulls.merged(repo.String(), number)
 	s.pullDetails.drop(pullFilesKey(repo, number))
 	s.countFeature(api.FeaturePullMerge)
@@ -1023,9 +1026,79 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Cli
 	// its chat and deletes its machine and worktree, seconds on a shared home
 	// with a big node_modules — runs after the answer, under the daemon's
 	// context rather than the request's, which ends with it.
-	s.mergeFrees.Go(func() { s.afterMerge(s.background(), p, repo, *pr, string(method), out) })
+	s.mergeFrees.Go(func() {
+		ctx := s.background()
+		pr, ok := mergedPR(out)
+		if !ok {
+			// Not in the list cache (yet): GitHub says where it was from.
+			read, err := client.PullRequestByNumber(github.WithCaller(ctx, "merge"), repo, number)
+			if err != nil {
+				s.logf("%s: #%d merged; reading it to free its agent: %v", p.Name, number, err)
+				return
+			}
+			pr = *read
+			pr.State = "merged"
+			if headSHA != "" {
+				pr.HeadSHA = headSHA
+			}
+			out = toAPIPullRequests([]github.PullRequest{pr})[0]
+		}
+		s.afterMerge(ctx, p, repo, pr, string(method), out)
+	})
 	return out, nil
 }
+
+// mergedPR is what afterMerge needs of a merged pull request, from the list
+// cache's row for it; false when that has no branch to say whose it was.
+func mergedPR(out api.PullRequest) (github.PullRequest, bool) {
+	if out.HeadBranch == "" {
+		return github.PullRequest{}, false
+	}
+	return github.PullRequest{
+		Number: out.Number, Title: out.Title, State: out.State, URL: out.URL, Draft: out.Draft,
+		BaseBranch: out.BaseBranch, HeadBranch: out.HeadBranch, Fork: out.Fork, HeadSHA: out.HeadSHA,
+	}, true
+}
+
+// mergeRefusal is why GitHub refused a merge in the words AgentBox has always
+// used, when the pull request is a draft or no longer open: GitHub's own
+// "Pull Request is not mergeable" says neither. It reads the pull request
+// only for a refusal that could mean that (405, 409, 422), and answers nil
+// for any other, whose own message says it best. The error still unwraps to
+// GitHub's, which merge when green reads.
+func mergeRefusal(ctx context.Context, client github.Client, repo github.Repo, number int, err error) error {
+	var refused *github.StatusError
+	if !errors.As(err, &refused) {
+		return nil
+	}
+	switch refused.Code {
+	case http.StatusMethodNotAllowed, http.StatusConflict, http.StatusUnprocessableEntity:
+	default:
+		return nil
+	}
+	pr, rerr := client.PullRequestByNumber(ctx, repo, number)
+	switch {
+	case rerr != nil:
+		return nil
+	case pr.State != "open":
+		return &mergeRefused{fmt.Sprintf("pull request #%d is %s: nothing to merge", number, pr.State), err}
+	case pr.Draft:
+		return &mergeRefused{fmt.Sprintf("pull request #%d is a draft: mark it ready for review before merging", number), err}
+	case refused.Code == http.StatusConflict:
+		return &mergeRefused{fmt.Sprintf("pull request #%d has new commits since you looked: review them and merge again", number), err}
+	}
+	return nil
+}
+
+// mergeRefused is a refused merge said AgentBox's way, unwrapping to
+// GitHub's answer.
+type mergeRefused struct {
+	msg string
+	err error
+}
+
+func (e *mergeRefused) Error() string { return e.msg }
+func (e *mergeRefused) Unwrap() error { return e.err }
 
 // afterMerge records a merge made through the app and frees the agent whose
 // pull request it was.

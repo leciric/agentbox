@@ -2754,6 +2754,25 @@ function filesRequest(method: string, path: string) {
 // answered after a few seconds, longer than GitHub's own, so what the app
 // shows while it waits can be seen. The list read after it has it merged.
 const devMerged = new Set<number>();
+// devPullDelay is devDelay for a scenario's own pull requests (the review's,
+// dev/review.tsx), which pullsRequest doesn't list.
+const devMergedElsewhere = new Set<string>();
+async function devPullDelay(method: string, path: string) {
+  const at = /^\/v1\/projects\/[^/]+\/pulls\/(\d+)(\/merge)?$/.exec(path);
+  if (!at) return;
+  if (method === 'POST' && at[2]) {
+    await new Promise((done) => setTimeout(done, devDelay('mergeMs', 0)));
+    devMergedElsewhere.add(at[1]);
+  } else if (method === 'GET' && !at[2] && devMergedElsewhere.has(at[1])) await new Promise((done) => setTimeout(done, devDelay('detailMs', 0)));
+}
+
+// devDelay is how long the fake daemon takes to answer, from ?mergeMs= (the
+// merge) and ?detailMs= (a merged pull request's detail), to time Merge in
+// the app against the daemon's measured answers (TestMergeTiming).
+function devDelay(name: string, otherwise: number): number {
+  const ms = Number(new URLSearchParams(location.search).get(name));
+  return Number.isFinite(ms) && ms > 0 ? ms : otherwise;
+}
 async function pullsRequest(method: string, path: string) {
   const query = new URLSearchParams(location.search);
   if (query.get('pulls') !== '1' && query.get('pulls') !== 'limited' && query.get('app') !== 'pulls') return undefined;
@@ -2776,12 +2795,14 @@ async function pullsRequest(method: string, path: string) {
   const row = at && list.pullRequests.find((p) => p.number === Number(at[1]));
   if (!at || !row) return undefined;
   if (method === 'POST' && at[2] === '/merge') {
-    await new Promise((done) => setTimeout(done, 5000));
+    await new Promise((done) => setTimeout(done, devDelay('mergeMs', 5000)));
     devMerged.add(row.number);
     return json({ ...row, state: 'merged' });
   }
   if (method !== 'GET') return undefined;
   if (at[2] === '/files') return json({ files: [], truncated: false } satisfies T.PullRequestFiles);
+  // A merged one's detail is read from GitHub again: the daemon drops it.
+  if (devMerged.has(row.number)) await new Promise((done) => setTimeout(done, devDelay('detailMs', 0)));
   return json({ ...row, body: 'What it changes, and how it was checked.', changedFiles: 0, checkRuns: [] } satisfies T.PullRequestDetail);
 }
 
@@ -2942,6 +2963,7 @@ export function installDevBridge(): void {
       if (recap) return recap;
       const answer = await pullsRequest(method, path);
       if (answer) return answer;
+      await devPullDelay(method, path);
       for (const answer of devRequests) {
         const res = answer(method, path, body);
         if (res) return res;

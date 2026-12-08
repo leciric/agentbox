@@ -524,12 +524,15 @@ func (m MergeMethod) Valid() bool {
 
 // Merge merges a pull request. GitHub explains why when it refuses: a merge
 // conflict, a required check that hasn't passed, a missing review, a
-// protected branch, or a token without write access.
-func (c Client) Merge(ctx context.Context, repo Repo, number int, method MergeMethod) error {
+// protected branch, or a token without write access. GitHub also refuses a
+// draft, or one closed or merged already (405), and, with sha, one whose head
+// is no longer sha (409): what the user saw is what is merged.
+func (c Client) Merge(ctx context.Context, repo Repo, number int, method MergeMethod, sha string) error {
 	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/merge", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number)
 	body := struct {
 		MergeMethod string `json:"merge_method,omitempty"`
-	}{MergeMethod: string(method)}
+		SHA         string `json:"sha,omitempty"`
+	}{MergeMethod: string(method), SHA: sha}
 	return c.do(ctx, http.MethodPut, path, body, nil)
 }
 

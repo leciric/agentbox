@@ -2513,6 +2513,9 @@ type ProjectIssues struct {
 // "merge", "squash" or "rebase".
 type MergePullRequestRequest struct {
 	Method string `json:"method"`
+	// HeadSHA is the head commit the user saw, when the view knows it: GitHub
+	// merges only that, and refuses when the branch has moved since.
+	HeadSHA string `json:"headSha,omitempty"`
 	// Confirmed says the user confirmed this merge on the phone it came
 	// from: a phone's merge without it is refused. The app needn't set it.
 	Confirmed bool `json:"confirmed,omitempty"`

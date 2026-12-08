@@ -2414,6 +2414,7 @@ export interface ProjectIssues {
 
 export interface MergePullRequestRequest {
   method: string;
+  headSha?: string;
   confirmed?: boolean;
 }
 

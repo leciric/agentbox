@@ -675,9 +675,15 @@ func (c *Client) ProjectIssues(ctx context.Context, project string) (ProjectIssu
 // MergePullRequest merges one of a project repository's pull requests with
 // the given method: "merge", "squash" or "rebase".
 func (c *Client) MergePullRequest(ctx context.Context, project string, number int, method string) (PullRequest, error) {
+	return c.MergePullRequestAt(ctx, project, number, method, "")
+}
+
+// MergePullRequestAt is MergePullRequest merging only headSHA, the head the
+// caller saw.
+func (c *Client) MergePullRequestAt(ctx context.Context, project string, number int, method, headSHA string) (PullRequest, error) {
 	var out PullRequest
 	path := "/v1/projects/" + url.PathEscape(project) + "/pulls/" + strconv.Itoa(number) + "/merge"
-	return out, c.do(ctx, http.MethodPost, path, MergePullRequestRequest{Method: method}, &out)
+	return out, c.do(ctx, http.MethodPost, path, MergePullRequestRequest{Method: method, HeadSHA: headSHA}, &out)
 }
 
 // MergeWhenGreen resolves an agent's work and has the daemon merge its pull
