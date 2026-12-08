@@ -103,7 +103,7 @@
     <a class="brandmark" href="/hub/">{{template "logo"}}<span>AgentBox hub<small>{{.Host}}</small></span></a>
     <nav class="nav" aria-label="Hub">
       <a href="/hub/" {{if eq .Nav "home"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>Overview</a>
-      {{if .Owner}}
+      {{if .Admin}}
       <div class="label">Agent pool</div>
       <a href="/hub/agents" {{if eq .Nav "agents"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="8" rx="2"/><path d="M8 2v2.5M6 8.5v.5M10 8.5v.5"/></svg>Agents<span class="n live" id="nav-live"></span></a>
       <a href="/hub/pool" {{if eq .Nav "pool"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="3.5" cy="8" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><circle cx="12.5" cy="12.5" r="1.8"/><path d="M5.2 7.3 10.8 4.2M5.2 8.7l5.6 3.1"/></svg>Graph</a>
@@ -112,11 +112,11 @@
       <div class="label">Hub</div>
       <a href="/hub/environments" {{if eq .Nav "environments"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2"/><rect x="2" y="9" width="12" height="4.5" rx="1.2"/><path d="M4.5 4.75h.01M4.5 11.25h.01"/></svg>Environments</a>
       <a href="/hub/devices" {{if eq .Nav "devices"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="3" width="9.5" height="7" rx="1.2"/><path d="M4 13h4.5"/><rect x="11.5" y="6" width="3" height="7.5" rx=".8"/></svg>Devices</a>
-      {{if .Owner}}<a href="/hub/users" {{if eq .Nav "users"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c.6-2.4 2.3-3.7 4.5-3.7s3.9 1.3 4.5 3.7M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12.2 10.2c1.1.5 1.9 1.6 2.3 3.3"/></svg>Users</a>{{end}}
+      {{if .Admin}}<a href="/hub/users" {{if eq .Nav "users"}}class="active" aria-current="page"{{end}}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c.6-2.4 2.3-3.7 4.5-3.7s3.9 1.3 4.5 3.7M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12.2 10.2c1.1.5 1.9 1.6 2.3 3.3"/></svg>Users</a>{{end}}
     </nav>
     <div class="me">
       <span class="avatar" aria-hidden="true">{{.Initial}}</span>
-      <div class="who"><b title="{{.User}}">{{.User}}</b><span>{{if .Owner}}Owner{{else}}Member{{end}}{{if .Version}} · {{.Version}}{{end}}</span></div>
+      <div class="who"><b title="{{.User}}">{{.User}}</b><span>{{if .Owner}}Owner{{else if .Admin}}Admin{{else}}Member{{end}}{{if .Version}} · {{.Version}}{{end}}</span></div>
       <button id="signout" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6M10.5 11 13.5 8l-3-3M13.5 8H6"/></svg></button>
     </div>
   </aside>
@@ -124,11 +124,11 @@
   <main class="page">
   {{if eq .Page "home"}}
     <div class="page-head">
-      <div><h1>Overview</h1><p>{{if .Owner}}The agent pool, the environments and the devices of this hub, at a glance.{{else}}The environments and devices of your account on this hub.{{end}}</p></div>
+      <div><h1>Overview</h1><p>{{if .Admin}}The agent pool, the environments and the devices of this hub, at a glance.{{else}}The environments and devices of your account on this hub.{{end}}</p></div>
       <a class="btn primary" href="/hub/approve">Approve a device</a>
     </div>
     <div class="stats">
-      {{if .Owner}}
+      {{if .Admin}}
       <a class="stat" href="/hub/agents"><span class="k">Running agents</span><span class="v" id="st-running">–</span><span class="meter" id="st-meter" hidden><i id="m-run"></i><i class="start" id="m-start"></i></span><span class="s" id="st-running-sub">&nbsp;</span></a>
       <a class="stat" href="/hub/agents"><span class="k">Queued</span><span class="v" id="st-queued">–</span><span class="s" id="st-queued-sub">&nbsp;</span></a>
       <a class="stat" href="/hub/agents"><span class="k">Runner pods</span><span class="v" id="st-runners">–</span><span class="s" id="st-runners-sub">&nbsp;</span></a>
@@ -138,7 +138,7 @@
       <a class="stat" href="/hub/devices"><span class="k">Devices</span><span class="v" id="st-devices">–</span><span class="s" id="st-devices-sub">&nbsp;</span></a>
     </div>
     <div class="stack" style="margin-top: 16px">
-      {{if .Owner}}
+      {{if .Admin}}
       <section class="panel" id="pool-panel" aria-labelledby="pool-panel-title">
         <div class="head"><h2 id="pool-panel-title">Pool <span class="badge plain" id="pc-badge" hidden>Estimate</span></h2><span class="live" id="pc-updated">Live</span></div>
         <div class="body pool-cost">
@@ -170,7 +170,7 @@
       </section>
       {{end}}
       <div class="cols">
-        {{if .Owner}}
+        {{if .Admin}}
         <section class="panel">
           <div class="head"><h2>Recent failures</h2><a class="btn sm" href="/hub/agents?tab=history&amp;status=failed">History</a></div>
           <div class="table-wrap"><table class="t cards"><tbody id="ov-failed"></tbody></table></div>
@@ -519,7 +519,7 @@
   const signedIn = document.body.dataset.signedIn === 'true';
   const next = {{.Next}};
   const hubURL = {{.URL}};
-  const owner = {{.Owner}};
+  const admin = {{.Admin}};
   const entra = {{.Entra}};
 
   async function api(method, path, body) {
@@ -1563,8 +1563,8 @@
   if (signedIn) {
     if (page === 'home') {
       every(10000, loadOverviewHub);
-      if (owner) { every(5000, loadOverviewPool); every(30000, loadOverviewFailures); }
-    } else if (owner && page !== 'agents') {
+      if (admin) { every(5000, loadOverviewPool); every(30000, loadOverviewFailures); }
+    } else if (admin && page !== 'agents') {
       api('GET', '/v1/pool/stats').then(navLive, () => {});
     }
     if (page === 'agents') initAgents();

@@ -126,6 +126,16 @@ never makes an account. See the hub's README for the details.
 The key in the Secret is `client-secret` unless `hub.auth.entra.clientSecret.key`
 says otherwise. See `ci/entra.yaml`.
 
+### Everyone an admin
+
+On a team's hub, `hub.auth.everyoneAdmin: true` (off by default) gives every
+signed-in user, that is everyone the owner added on the **Users** page, the
+owner's rights: the agent pool's Agents, Graph and Secrets pages (its tokens,
+queue, history and report) and adding and removing users. Two things stay the
+owner's alone: nobody can remove the owner, and the setup link
+(`agentbox-hub link`) only ever signs the owner in. Each user's own
+environments, devices and Microsoft account stay theirs.
+
 ## Docker in runner pods
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker

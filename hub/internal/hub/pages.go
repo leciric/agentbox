@@ -37,9 +37,10 @@ type pageData struct {
 	Next      string // connect: where to go once this browser is approved
 	User      string
 	Version   string
-	// Owner is set for the hub's owner, who manages its agent pool and its
-	// users; URL is the hub's address, for the commands the secrets page
-	// shows.
+	// Admin is set for the hub's admins (Server.admin), who manage its
+	// agent pool and its users; Owner for the hub's owner, one of them. URL
+	// is the hub's address, for the commands the secrets page shows.
+	Admin bool
 	Owner bool
 	URL   string
 	// Entra is set when the hub signs in with Microsoft; EntraLinked when
@@ -98,10 +99,10 @@ func (d pageData) Nav() string {
 	return d.Page
 }
 
-// ownerPages are the hub's owner's alone; consolePages need a signed-in
+// adminPages are the hub's admins' alone; consolePages need a signed-in
 // browser.
 var (
-	ownerPages   = map[string]bool{"agents": true, "pool": true, "secrets": true, "users": true}
+	adminPages   = map[string]bool{"agents": true, "pool": true, "secrets": true, "users": true}
 	consolePages = map[string]bool{"agents": true, "pool": true, "secrets": true, "users": true, "devices": true, "environments": true}
 )
 
@@ -114,7 +115,7 @@ func (s *Server) pages(mux *http.ServeMux) {
 				// The home page tells them how to sign in.
 				http.Redirect(w, r, "/hub/", http.StatusSeeOther)
 				return
-			case ownerPages[name] && !d.Owner:
+			case adminPages[name] && !d.Admin:
 				http.NotFound(w, r)
 				return
 			}
@@ -142,8 +143,9 @@ func (s *Server) pageData(r *http.Request, name string) pageData {
 	}
 	if u, _, err := s.authenticate(r); err == nil {
 		d.SignedIn, d.User = true, cmpOr(u.Email, u.Name)
-		owner, err := s.Store.Owner(ctx)
-		d.Owner = err == nil && owner.ID == u.ID
+		if owner, err := s.Store.Owner(ctx); err == nil {
+			d.Owner, d.Admin = owner.ID == u.ID, s.isAdmin(u, owner)
+		}
 		if d.Entra {
 			if l, err := s.Store.EntraLinkOf(ctx, u.ID); err == nil {
 				d.EntraLinked, d.EntraUser = true, l.Username

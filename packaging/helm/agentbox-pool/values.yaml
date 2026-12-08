@@ -141,6 +141,12 @@ hub:
       clientSecret:
         existingSecret: ""
         key: client-secret
+    # A team's hub: every signed-in user (each one the owner added by email)
+    # gets the owner's rights, managing the agent pool (its tokens, agents,
+    # graph, history and report) and adding and removing users. Only the
+    # owner can't be removed and is signed in by a setup link. Off: only the
+    # owner (AGENTBOX_HUB_EVERYONE_ADMIN).
+    everyoneAdmin: false
 
   # How long the hub keeps an agent's placement after it ended, for the
   # console's History and Report: whole days (90d) or a duration (720h), at

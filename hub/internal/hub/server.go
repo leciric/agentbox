@@ -55,6 +55,11 @@ type Server struct {
 	// Entra signs users in with their Microsoft account (entra.go); nil
 	// offers no such button.
 	Entra *Entra
+	// EveryoneAdmin gives every signed-in user the owner's rights, for a
+	// team's hub (admin in users.go): the agent pool, its graph and history,
+	// and its users. The owner alone still recovers the hub with a setup
+	// link and can't be removed. Off, only the owner is its admin.
+	EveryoneAdmin bool
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int

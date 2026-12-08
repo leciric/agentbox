@@ -705,21 +705,11 @@ func (s *Server) closePool() {
 	}
 }
 
-// poolAdmin is the signed-in user, when they are the hub's owner: only they
-// manage its pool.
+// poolAdmin is the signed-in user, when they are one of the hub's admins
+// (admin): only they manage its pool.
 func (s *Server) poolAdmin(r *http.Request) (User, error) {
-	u, _, err := s.authenticate(r)
-	if err != nil {
-		return User{}, err
-	}
-	owner, err := s.Store.Owner(r.Context())
-	if err != nil {
-		return User{}, err
-	}
-	if u.ID != owner.ID {
-		return User{}, httpError{http.StatusForbidden, "only the hub's owner manages its agent pool"}
-	}
-	return u, nil
+	u, _, err := s.admin(r, "manages its agent pool")
+	return u, err
 }
 
 func toAPIPoolToken(t PoolToken) hubapi.PoolToken {

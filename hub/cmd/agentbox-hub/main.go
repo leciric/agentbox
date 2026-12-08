@@ -68,6 +68,7 @@ func newServerCmd() *cobra.Command {
 	var listen, db, web, cfZone, publicURL string
 	var poolMax int
 	var poolCost, poolRetention, metricsListen, internalListen string
+	var everyoneAdmin bool
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
@@ -151,6 +152,14 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			if s.Entra, err = entraConfig(); err != nil {
 				return err
+			}
+			if v := os.Getenv("AGENTBOX_HUB_EVERYONE_ADMIN"); v != "" && !cmd.Flags().Changed("everyone-admin") {
+				if everyoneAdmin, err = strconv.ParseBool(v); err != nil {
+					return fmt.Errorf("$AGENTBOX_HUB_EVERYONE_ADMIN is %q: true or false", v)
+				}
+			}
+			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
+				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
 			}
 			if s.Entra != nil && publicURL == "" {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
@@ -266,6 +275,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&internalListen, "internal-listen", "", "run as one of several replicas on one Postgres database, serving the others on this address, like 0.0.0.0:8081: with $AGENTBOX_HUB_INTERNAL_SECRET (or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE), the same on each, $AGENTBOX_HUB_REPLICA_ID (default: the hostname) and $AGENTBOX_HUB_REPLICA_HOST, where the others reach this one, on the same port (default: the hostname; or all of it in $AGENTBOX_HUB_REPLICA_ADDRESS, host:port) (default: $AGENTBOX_HUB_INTERNAL_LISTEN; none: the only replica)")
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
+	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")

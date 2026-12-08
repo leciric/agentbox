@@ -36,6 +36,7 @@
         "auth": {
           "type": "object",
           "properties": {
+            "everyoneAdmin": { "type": "boolean" },
             "entra": {
               "type": "object",
               "additionalProperties": false,
