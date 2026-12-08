@@ -176,7 +176,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
   return (
     <>
       <DialogContent
-        className="inset-0 left-0 top-0 flex h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 animate-fade-in flex-col gap-0 overflow-hidden rounded-none border-0 bg-chat p-0 shadow-none"
+        className="flex h-[min(52rem,calc(100vh-2rem))] max-h-none w-[min(72rem,calc(100vw-2rem))] max-w-none flex-col gap-0 overflow-hidden p-0 shadow-modal max-[520px]:h-full max-[520px]:w-full max-[520px]:rounded-none max-[520px]:border-0"
         data-review-carousel={item.ref}
         data-review-evidence
         onOpenAutoFocus={(event) => {
@@ -190,8 +190,10 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
           setAsking(false);
         }}
       >
-        {/* The dialog's own close (×, Esc) sits at the top right, past the bar. */}
-        <header className="flex min-w-0 shrink-0 items-center gap-3 border-b border-line-faint py-2.5 pl-4 pr-12" data-review-top>
+        {/* The title and the sentence stay put at the top; only the tiles scroll.
+            The dialog's own close (×, Esc) sits at the top right, past the bar. */}
+        <div className="shrink-0 border-b border-line-faint">
+        <header className="flex min-w-0 items-center gap-3 py-2.5 pl-4 pr-12 sm:pl-6" data-review-top>
           <AIIcon ai={item.ai || 'claude'} className="size-4 shrink-0 max-sm:hidden" />
           <DialogTitle className="min-w-0 flex-1 truncate text-ui font-medium text-secondary" title={`${item.agent} · ${title}`}>
             <span className="font-mono text-subtle">{item.agent}</span>
@@ -210,10 +212,8 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
           <ChecksBadge checks={checks} onOpen={() => setOpen('checks')} />
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto grid w-full max-w-6xl content-start gap-6 px-4 py-6 sm:px-8 sm:py-8">
-            <section className="grid gap-2" data-review-said>
-              <p className="text-display font-semibold leading-snug text-title [overflow-wrap:anywhere]" data-review-headline>
+        <section className="grid gap-1.5 px-4 pb-4 pt-1 sm:px-6" data-review-said>
+              <p className="text-heading font-semibold sm:text-display leading-snug text-title [overflow-wrap:anywhere]" data-review-headline>
                 {said.head || t('review.noSummary')}
               </p>
               {said.detail && (
@@ -222,6 +222,10 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                 </p>
               )}
             </section>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="grid w-full content-start gap-6 px-4 py-5 sm:px-6">
             {loading ? (
               <p className="text-ui text-subtle">{t('common.loading')}</p>
             ) : tiles.length ? (
@@ -240,7 +244,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
           </div>
         </div>
 
-        <footer className="grid shrink-0 gap-2 border-t border-line-faint px-4 py-3 sm:px-8" data-review-footer>
+        <footer className="grid shrink-0 gap-2 border-t border-line-faint px-4 py-3 sm:px-6" data-review-footer>
           {asking && awaiting && (
             <textarea
               autoFocus
