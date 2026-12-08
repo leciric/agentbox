@@ -365,6 +365,10 @@ type CreateOptions struct {
 	// and branch it was queued with. The daemon starts every one of them as
 	// it starts (leftoverqueue.go).
 	Queued bool
+	// BeforeCreate runs once the agent's name and branch are chosen and
+	// before anything is made for it: the project's before_create hooks
+	// (internal/daemon/hooks.go). An error refuses the create.
+	BeforeCreate func(context.Context, state.Agent) error
 }
 
 // Create builds an agent from the project's saved base, or from the base image.
@@ -492,6 +496,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		connectors:    opts.Connectors,
 		task:          opts.Task,
 		queued:        queued,
+		beforeCreate:  opts.BeforeCreate,
 	})
 }
 
@@ -569,6 +574,7 @@ type plan struct {
 	connectors    []string     // see CreateOptions.Connectors
 	task          string       // what it is about to be asked to do; see CreateOptions.Task
 	queued        *state.Agent // the queued agent this makes, when it isn't a new one
+	beforeCreate  func(context.Context, state.Agent) error
 }
 
 // build creates an agent step by step. If a step fails, or ctx is cancelled,
@@ -615,6 +621,11 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 	}
 	if _, err := os.Stat(a.Worktree); err == nil {
 		return state.Agent{}, fmt.Errorf("%s already exists: remove it or choose another --name", a.Worktree)
+	}
+	if pl.beforeCreate != nil {
+		if err := pl.beforeCreate(ctx, a); err != nil {
+			return state.Agent{}, fmt.Errorf("creating %s: %w", a.Ref(), err)
+		}
 	}
 
 	// Undo steps run even when ctx was cancelled (Ctrl-C).

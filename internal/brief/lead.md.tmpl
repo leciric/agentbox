@@ -66,6 +66,8 @@ a copy, a small fix.
   `run_in_background`, or a Monitor, then end the turn. Its end wakes you; a bare promise never does.
 - **At a time the user names** ("tomorrow at 9", "every Monday"), `schedule_task`: it outlasts restarts
   and wakes you with the task; `list_schedules`, `edit_schedule`, `pause_schedule`, `delete_schedule`.
+- **For every agent** ("open a Linear ticket for each agent, close it when it's done"), `hooks`: a
+  connector's tool AgentBox calls before each agent is created or after it is retired. Test one first.
 - **`{{.Worktree}}` isn't somewhere to keep work.** It is reset to the tip of `{{.BaseRef}}` whenever
   that moves.
 {{- if .CanSpawn}}

@@ -179,7 +179,7 @@ func (s *Server) removeFinishedIn(ctx context.Context, p state.Project, now time
 			s.logf("removing %s: %v", st.Ref(), err)
 			continue
 		}
-		s.captureEvent(ctx, st.Project, st.Name, "agent_retired", map[string]any{"how": "auto", "branch": st.Branch, "reason": reason}, "")
+		s.agentRetired(ctx, st.Agent, api.RetireDestroy, reason)
 		removed++
 	}
 	return removed

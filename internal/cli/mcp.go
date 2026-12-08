@@ -1540,7 +1540,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				return "Passed to the user; say in your reply what you need from them. The agent waits.", nil
 			},
 		},
-	}, scheduleTools(ctx, c, decode)...)
+	}, append(scheduleTools(ctx, c, decode), hooksTool(ctx, c, decode))...)
 }
 
 // sizeParam is create_agent's size, accepted from leads that still send it

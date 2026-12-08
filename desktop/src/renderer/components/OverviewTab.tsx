@@ -23,6 +23,8 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
   const events = useQuery({ queryKey: ['agentEvents', agent.project], queryFn: () => api.agentEvents(agent.project) });
   const idleStop = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'idle_stopped');
   const dockerPruned = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'docker_pruned');
+  // The project's lifecycle hooks that failed for this agent (internal/daemon/hooks.go).
+  const hookFailures = events.data?.filter((ev) => ev.ref === agent.ref && ev.kind === 'hook_failed') ?? [];
   const mine = usage.data?.agents?.find((a) => a.ref === agent.ref);
   const cpu = mine?.cpu ?? 0;
   const cores = usage.data?.host.cores ?? 0;
@@ -44,6 +46,17 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
                   </span>
                 )}
               </Row>
+              {hookFailures.length > 0 && (
+                <Row label={t('agent.overview.hooks')}>
+                  <span data-hook-failures className="grid min-w-0 gap-0.5 text-sm text-rose-300">
+                    {hookFailures.map((ev) => (
+                      <span key={ev.id} className="break-words">
+                        {ev.summary}
+                      </span>
+                    ))}
+                  </span>
+                </Row>
+              )}
               <Row label={t('agent.overview.ip')} mono>
                 {agent.ip || '—'}
               </Row>

@@ -1309,6 +1309,42 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// Agent lifecycle hooks (hooks.go): a connector's tool called before an
+	// agent is created or after it is retired, and what each call did. A
+	// before_create run is also what that agent's after_retire hooks read.
+	`CREATE TABLE hooks (
+		id         TEXT PRIMARY KEY,
+		project    TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		event      TEXT NOT NULL,
+		connector  TEXT NOT NULL,
+		tool       TEXT NOT NULL,
+		arguments  TEXT NOT NULL DEFAULT '{}',
+		required   INTEGER NOT NULL DEFAULT 0,
+		timeout_s  INTEGER NOT NULL DEFAULT 0,
+		created_by TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		UNIQUE (project, name)
+	)`,
+	`CREATE TABLE hook_runs (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		project     TEXT NOT NULL,
+		hook        TEXT NOT NULL,
+		hook_name   TEXT NOT NULL,
+		event       TEXT NOT NULL,
+		agent       TEXT NOT NULL DEFAULT '',
+		test        INTEGER NOT NULL DEFAULT 0,
+		ok          INTEGER NOT NULL,
+		error       TEXT NOT NULL DEFAULT '',
+		arguments   TEXT NOT NULL DEFAULT '',
+		result      TEXT NOT NULL DEFAULT '',
+		result_json TEXT NOT NULL DEFAULT '',
+		at          INTEGER NOT NULL,
+		duration_ms INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE INDEX hook_runs_agent ON hook_runs (project, agent, event)`,
+	`CREATE INDEX hook_runs_hook ON hook_runs (hook, id)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -1971,6 +2007,9 @@ var projectOwned = []string{
 	// Its scheduled tasks and what they did (schedules.go).
 	"schedules",
 	"schedule_runs",
+	// Its agent lifecycle hooks and their runs (hooks.go).
+	"hooks",
+	"hook_runs",
 }
 
 // peerOwned is the tables that also name a project as peer: the other side

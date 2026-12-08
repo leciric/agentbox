@@ -157,6 +157,10 @@ type Server struct {
 	pageLinks pageLinks
 	// hatchHost is the host:port a test's Hatch is at; "" for Hatch's own.
 	hatchHost string
+	// hookCall replaces the connectors' CallTool for lifecycle hooks, in a
+	// test (hooks.go); hookRuns counts after_retire hooks still running.
+	hookCall hookToolCall
+	hookRuns sync.WaitGroup
 
 	// firstSweeps is done once the sweeps Run starts have each made their
 	// first pass, and dropOldLimits its one, the ones at startup: what a test waits for, so that pass
@@ -737,6 +741,8 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/projects/{project}/brief", s.brief)
 	// Scheduled tasks (schedules.go).
 	s.scheduleRoutes("/v1/projects/{project}", "user", h)
+	// Agent lifecycle hooks (hooks.go).
+	s.hookRoutes("/v1/projects/{project}", "user", h)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
 	h("GET /v1/projects/{project}/chat", s.getChat(s.leadFromPath))

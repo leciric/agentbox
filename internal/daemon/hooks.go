@@ -1,0 +1,555 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"agentbox/internal/api"
+	"agentbox/internal/connectors"
+	"agentbox/internal/hooks"
+	"agentbox/internal/memory"
+	"agentbox/internal/state"
+)
+
+// Agent lifecycle hooks: the project's lead asks for a call to one of the
+// project's connectors' tools before each agent is created (before_create:
+// open a ticket) or after it is retired (after_retire: close it), with
+// arguments rendered from the agent's facts (internal/hooks).
+//
+// before_create runs inside the create job, once the agent's name and branch
+// are chosen and before anything is made for it (agent.CreateOptions
+// .BeforeCreate), so every way of making an agent — the lead's create_agent
+// and fan_out, the app, the command line, a schedule — runs them. after_retire
+// runs from agentRetired, which every retiring that stops or destroys an
+// agent goes through, in the background: nothing waits on it.
+//
+// A failed hook is recorded, shown on the agent (an AgentHookFailed event)
+// and told to the lead in a line; the agent carries on. Only a before_create
+// hook marked required refuses the create, with its error.
+//
+// Each before_create run is kept per agent (hook_runs), and is what that
+// agent's after_retire hooks read as before.<hook>.
+
+const (
+	defaultHookTimeout = 30 * time.Second
+	maxHookTimeout     = 5 * time.Minute
+	// maxHookResult is how much of a tool's result is kept.
+	maxHookResult = 64 << 10
+)
+
+// hookToolCall calls a connector's tool; the daemon's own is the connector
+// service's CallTool, with the project's credentials. A test replaces it.
+type hookToolCall func(ctx context.Context, c state.Connector, tool string, args json.RawMessage) (connectors.ToolResult, error)
+
+func (s *Server) callHookTool(ctx context.Context, c state.Connector, tool string, args json.RawMessage) (connectors.ToolResult, error) {
+	if s.hookCall != nil {
+		return s.hookCall(ctx, c, tool, args)
+	}
+	return s.connectors.CallTool(ctx, c, "", tool, args)
+}
+
+// hookConnector is the project's connector of that name, as its agents get
+// it: its own, or an AgentBox-wide one.
+func (s *Server) hookConnector(ctx context.Context, project, name string) (state.Connector, error) {
+	found, err := s.store.ProjectConnectors(ctx, project)
+	if err != nil {
+		return state.Connector{}, err
+	}
+	var names []string
+	for _, c := range found {
+		if c.Name == name {
+			if !c.Enabled {
+				return state.Connector{}, fmt.Errorf("the connector %s is turned off in this project", name)
+			}
+			return c, nil
+		}
+		names = append(names, c.Name)
+	}
+	if len(names) == 0 {
+		return state.Connector{}, fmt.Errorf("this project has no connector %s, and no connectors at all", name)
+	}
+	return state.Connector{}, fmt.Errorf("this project has no connector %s: it has %s", name, strings.Join(names, ", "))
+}
+
+// runHook renders a hook's arguments from f and, unless dry, calls its tool.
+// The run it returns isn't stored.
+func (s *Server) runHook(ctx context.Context, h state.Hook, f hooks.Facts, dry bool) state.HookRun {
+	run := state.HookRun{Project: h.Project, Hook: h.ID, HookName: h.Name, Event: h.Event, Agent: f.Agent, At: time.Now()}
+	defer func() { run.Duration = time.Since(run.At) }()
+	args, err := hooks.Render(h.Arguments, f)
+	if err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	run.Arguments = string(args)
+	if dry {
+		run.OK = true
+		return run
+	}
+	c, err := s.hookConnector(ctx, h.Project, h.Connector)
+	if err != nil {
+		run.Error = err.Error()
+		return run
+	}
+	timeout := h.Timeout
+	if timeout <= 0 {
+		timeout = defaultHookTimeout
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, err := s.callHookTool(callCtx, c, h.Tool, args)
+	switch {
+	case errors.Is(callCtx.Err(), context.DeadlineExceeded):
+		run.Error = fmt.Sprintf("%s's %s took longer than %s", h.Connector, h.Tool, timeout)
+		return run
+	case err != nil:
+		run.Error = err.Error()
+		return run
+	}
+	text := res.Text()
+	if len(text) > maxHookResult {
+		text = text[:maxHookResult]
+	}
+	run.Result = text
+	if j := hooks.ResultJSON(res.StructuredContent, text); len(j) <= maxHookResult {
+		run.ResultJSON = string(j)
+	}
+	if res.IsError {
+		run.Error = strings.TrimSpace(text)
+		if run.Error == "" {
+			run.Error = h.Tool + " answered with an error"
+		}
+		return run
+	}
+	run.OK = true
+	return run
+}
+
+// keepHookRun stores a run, and when it failed for an agent says so where
+// the agent is shown and to the lead, in a line.
+func (s *Server) keepHookRun(ctx context.Context, run state.HookRun, a state.Agent, carriesOn string) {
+	if _, err := s.store.AddHookRun(ctx, run); err != nil {
+		s.logf("hooks: keeping %s's run for %s: %v", run.HookName, a.Ref(), err)
+	}
+	s.events.publish(api.EventHooks, api.ScheduleChange{Project: run.Project})
+	if run.OK || run.Test {
+		return
+	}
+	s.logf("hooks: %s (%s) failed for %s: %s", run.HookName, run.Event, a.Ref(), run.Error)
+	s.record(ctx, api.AgentEvent{
+		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title, Kind: api.AgentHookFailed,
+		Summary: fmt.Sprintf("Hook %s (%s) failed: %s", run.HookName, run.Event, oneLine(run.Error)), At: time.Now(),
+	})
+	s.tellLead(ctx, a.Project, fmt.Sprintf("The %s hook %s failed for %s (%s): %s. %s",
+		run.Event, run.HookName, a.Name, a.Title, oneLine(run.Error), carriesOn), false)
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return s
+}
+
+// beforeCreate is the project's before_create hooks for one create, for
+// agent.CreateOptions.BeforeCreate: run in order, each kept for the agent; a
+// required one's failure refuses the create.
+func (s *Server) beforeCreate(req api.CreateAgentRequest) func(context.Context, state.Agent) error {
+	return func(ctx context.Context, a state.Agent) error {
+		list, err := s.store.Hooks(ctx, a.Project, state.HookBeforeCreate)
+		if err != nil || len(list) == 0 {
+			return err
+		}
+		f := hooks.Facts{
+			Project: a.Project, Agent: a.Name, Title: a.Title, Task: strings.TrimSpace(req.Task), Branch: a.Branch,
+			AI: a.AI, Event: hooks.BeforeCreate,
+		}
+		if req.Model != nil {
+			f.Model = *req.Model
+		}
+		for _, h := range list {
+			run := s.runHook(ctx, h, f, false)
+			if !run.OK && h.Required {
+				// Kept, for the hook's last run, but not shown on an agent
+				// that now won't be made: the create's own error says it.
+				if _, err := s.store.AddHookRun(context.WithoutCancel(ctx), run); err != nil {
+					s.logf("hooks: keeping %s's run for %s: %v", h.Name, a.Ref(), err)
+				}
+				s.events.publish(api.EventHooks, api.ScheduleChange{Project: a.Project})
+				return fmt.Errorf("the required before_create hook %s failed: %s", h.Name, run.Error)
+			}
+			s.keepHookRun(context.WithoutCancel(ctx), run, a, "The agent was created anyway.")
+		}
+		return nil
+	}
+}
+
+// agentRetired records an agent being retired — how (stop or destroy) and
+// why — and runs the project's after_retire hooks for it in the background.
+// Pausing isn't retiring: the agent carries on where it was.
+func (s *Server) agentRetired(ctx context.Context, a state.Agent, how, reason string) {
+	payload := map[string]any{"how": how, "branch": a.Branch}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", payload, "")
+	if how == api.RetirePause || a.IsLead() || a.Status == state.AgentQueued {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.hookRuns.Add(1)
+	go func() {
+		defer s.hookRuns.Done()
+		s.afterRetire(ctx, a, how, reason)
+	}()
+}
+
+// afterRetire runs the project's after_retire hooks for a retired agent,
+// each at most once: an agent stopped and later destroyed has them run when
+// it is stopped.
+func (s *Server) afterRetire(ctx context.Context, a state.Agent, how, reason string) {
+	list, err := s.store.Hooks(ctx, a.Project, state.HookAfterRetire)
+	if err != nil || len(list) == 0 {
+		return
+	}
+	ran, err := s.store.AgentHookRuns(ctx, a.Project, a.Name, state.HookAfterRetire)
+	if err != nil {
+		s.logf("hooks: %s: %v", a.Ref(), err)
+		return
+	}
+	list = slices.DeleteFunc(list, func(h state.Hook) bool {
+		return slices.ContainsFunc(ran, func(r state.HookRun) bool { return r.Hook == h.ID })
+	})
+	if len(list) == 0 {
+		return
+	}
+	f := s.retiredFacts(ctx, a, how, reason)
+	for _, h := range list {
+		s.keepHookRun(ctx, s.runHook(ctx, h, f, false), a, "")
+	}
+}
+
+// retiredFacts are what after_retire hooks know of an agent: its own, the
+// task and model it was made with, its pull request, and what its
+// before_create hooks returned.
+func (s *Server) retiredFacts(ctx context.Context, a state.Agent, how, reason string) hooks.Facts {
+	f := hooks.Facts{
+		Project: a.Project, Agent: a.Name, Title: a.Title, Branch: a.Branch, AI: a.AI,
+		Event: hooks.AfterRetire, How: how, Reason: reason,
+	}
+	var pr state.ArchivedPR
+	if arch, err := s.store.ArchivedAgentByName(ctx, a.Project, a.Name); err == nil {
+		f.Task, pr = arch.Task, arch.PR
+	}
+	if events, err := s.memory().Events(ctx, a.Project, memory.EventFilter{Agent: a.Name, Types: []string{"agent_created"}, Limit: 1}); err == nil && len(events) > 0 {
+		var created struct{ Task, Model string }
+		if json.Unmarshal(events[0].Payload, &created) == nil {
+			if f.Task == "" {
+				f.Task = created.Task
+			}
+			f.Model = created.Model
+		}
+	}
+	if pr.Number == 0 && a.Branch != "" {
+		lookup, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if found := s.prFor(lookup, a); found != nil {
+			pr = archivedPR(found)
+		}
+		cancel()
+	}
+	if pr.Number != 0 {
+		f.PR = &hooks.PR{URL: pr.URL, Number: pr.Number, Title: pr.Title, State: pr.State}
+	}
+	f.Before = s.beforeResults(ctx, a.Project, a.Name)
+	return f
+}
+
+// beforeResults is what an agent's before_create hooks returned, by hook
+// name.
+func (s *Server) beforeResults(ctx context.Context, project, agent string) map[string]hooks.Result {
+	runs, err := s.store.AgentHookRuns(ctx, project, agent, state.HookBeforeCreate)
+	if err != nil {
+		return nil
+	}
+	out := map[string]hooks.Result{}
+	for _, r := range runs {
+		out[r.HookName] = hooks.Result{OK: r.OK, Error: r.Error, Text: r.Result, JSON: json.RawMessage(r.ResultJSON)}
+	}
+	return out
+}
+
+// The routes, the same for the user under /v1/projects/{project} and the
+// lead under /v1/project.
+func (s *Server) hookRoutes(prefix, createdBy string, handle func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
+	handle("GET "+prefix+"/hooks", s.listHooks)
+	handle("POST "+prefix+"/hooks", s.addHook(createdBy))
+	handle("PATCH "+prefix+"/hooks/{id}", s.updateHook)
+	handle("DELETE "+prefix+"/hooks/{id}", s.removeHook)
+	handle("POST "+prefix+"/hooks/{id}/test", s.testHook)
+}
+
+func (s *Server) listHooks(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	p, err := s.store.Project(ctx, r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	list, err := s.store.Hooks(ctx, p.Name, "")
+	if err != nil {
+		return err
+	}
+	last, err := s.store.LastHookRuns(ctx, p.Name)
+	if err != nil {
+		return err
+	}
+	runs, failed, err := s.store.HookRunCounts(ctx, p.Name)
+	if err != nil {
+		return err
+	}
+	out := make([]api.Hook, 0, len(list))
+	for _, h := range list {
+		a := toAPIHook(h)
+		if run, ok := last[h.ID]; ok {
+			ar := toAPIHookRun(run, false)
+			a.LastRun = &ar
+		}
+		a.Runs, a.Failed = runs[h.ID], failed[h.ID]
+		out = append(out, a)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) addHook(createdBy string) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		p, err := s.store.Project(r.Context(), r.PathValue("project"))
+		if err != nil {
+			return err
+		}
+		var req api.HookRequest
+		if err := readJSON(r, &req); err != nil {
+			return err
+		}
+		now := nowMilli()
+		h := state.Hook{ID: newID(), Project: p.Name, Arguments: "{}", CreatedBy: createdBy, CreatedAt: now, UpdatedAt: now}
+		if req.Name == nil || req.Event == nil || req.Connector == nil || req.Tool == nil {
+			return errors.New("a hook needs a name, an event, a connector and a tool")
+		}
+		if err := s.applyHookRequest(r.Context(), &h, req); err != nil {
+			return err
+		}
+		if err := s.store.AddHook(r.Context(), h); err != nil {
+			return err
+		}
+		s.hookChanged(r.Context(), h, "hook_added")
+		return writeJSON(w, http.StatusCreated, toAPIHook(h))
+	}
+}
+
+func (s *Server) updateHook(w http.ResponseWriter, r *http.Request) error {
+	h, err := s.store.Hook(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	var req api.HookRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	if err := s.applyHookRequest(r.Context(), &h, req); err != nil {
+		return err
+	}
+	h.UpdatedAt = nowMilli()
+	if err := s.store.UpdateHook(r.Context(), h); err != nil {
+		return err
+	}
+	s.hookChanged(r.Context(), h, "hook_changed")
+	return writeJSON(w, http.StatusOK, toAPIHook(h))
+}
+
+func (s *Server) removeHook(w http.ResponseWriter, r *http.Request) error {
+	h, err := s.store.Hook(r.Context(), r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteHook(r.Context(), h.Project, h.ID); err != nil {
+		return err
+	}
+	s.hookChanged(r.Context(), h, "hook_removed")
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) hookChanged(ctx context.Context, h state.Hook, event string) {
+	s.events.publish(api.EventHooks, api.ScheduleChange{Project: h.Project})
+	s.captureEvent(ctx, h.Project, "", event, map[string]any{
+		"hook": h.ID, "name": h.Name, "event": h.Event, "connector": h.Connector, "tool": h.Tool, "required": h.Required,
+	}, "")
+}
+
+// applyHookRequest sets what req changes on h, and checks the result.
+func (s *Server) applyHookRequest(ctx context.Context, h *state.Hook, req api.HookRequest) error {
+	if req.Name != nil {
+		h.Name = strings.TrimSpace(*req.Name)
+	}
+	if req.Event != nil {
+		h.Event = strings.TrimSpace(*req.Event)
+	}
+	if req.Connector != nil {
+		h.Connector = strings.TrimSpace(*req.Connector)
+	}
+	if req.Tool != nil {
+		h.Tool = strings.TrimSpace(*req.Tool)
+	}
+	if req.Arguments != nil {
+		h.Arguments = strings.TrimSpace(*req.Arguments)
+		if h.Arguments == "" {
+			h.Arguments = "{}"
+		}
+	}
+	if req.Required != nil {
+		h.Required = *req.Required
+	}
+	if req.TimeoutSeconds != nil {
+		h.Timeout = time.Duration(*req.TimeoutSeconds) * time.Second
+	}
+
+	if err := hooks.CheckName(h.Name); err != nil {
+		return err
+	}
+	if !slices.Contains(hooks.Events, h.Event) {
+		return fmt.Errorf("unknown event %q: use before_create or after_retire", h.Event)
+	}
+	if h.Tool == "" {
+		return errors.New("name the connector's tool to call")
+	}
+	if _, err := s.hookConnector(ctx, h.Project, h.Connector); err != nil {
+		return err
+	}
+	used, err := hooks.Check(h.Arguments)
+	if err != nil {
+		return err
+	}
+	if h.Event == hooks.BeforeCreate {
+		for _, name := range used {
+			if hooks.AfterRetireOnly(name) {
+				return fmt.Errorf("{{%s}} only has a value after the agent is retired: a before_create hook can't use it", name)
+			}
+		}
+	}
+	if h.Required && h.Event != hooks.BeforeCreate {
+		return errors.New("only a before_create hook can be required: an after_retire one runs once the agent is already retired")
+	}
+	if h.Timeout < 0 || h.Timeout > maxHookTimeout {
+		return fmt.Errorf("the timeout must be between 1 and %d seconds; 0 is the default, %d", int(maxHookTimeout/time.Second), int(defaultHookTimeout/time.Second))
+	}
+	return nil
+}
+
+// testHook tries a hook on a sample agent: it renders the arguments, and
+// with Call makes the real call, kept as a test run.
+func (s *Server) testHook(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	h, err := s.store.Hook(ctx, r.PathValue("project"), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	var req api.HookTestRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	f, sample, err := s.sampleFacts(ctx, h, req)
+	if err != nil {
+		return err
+	}
+	run := s.runHook(ctx, h, f, !req.Call)
+	if req.Call {
+		run.Test = true
+		if _, err := s.store.AddHookRun(ctx, run); err != nil {
+			return err
+		}
+		s.events.publish(api.EventHooks, api.ScheduleChange{Project: h.Project})
+	}
+	run.Agent = sample.Name
+	return writeJSON(w, http.StatusOK, toAPIHookRun(run, !req.Call))
+}
+
+// sampleFacts are what a test renders a hook with: a real agent's when req
+// names one (and that agent's before_create results), else made-up ones,
+// with req's fields over them.
+func (s *Server) sampleFacts(ctx context.Context, h state.Hook, req api.HookTestRequest) (hooks.Facts, state.Agent, error) {
+	sample := state.Agent{Project: h.Project, Name: "agent-sample", Title: "Sample agent", AI: "claude", Branch: "agentbox/sample-agent"}
+	task := "The task the agent would be given."
+	var f hooks.Facts
+	if req.Agent != "" {
+		if a, err := s.store.Agent(ctx, h.Project, req.Agent); err == nil {
+			sample = a
+		} else if arch, err := s.store.ArchivedAgentByName(ctx, h.Project, req.Agent); err == nil {
+			sample = state.Agent{Project: h.Project, Name: arch.Name, Title: arch.Title, AI: arch.AI, Branch: arch.Branch}
+		} else {
+			return f, sample, fmt.Errorf("this project has no agent %s, now or in the past", req.Agent)
+		}
+	}
+	if h.Event == hooks.AfterRetire && req.Agent != "" {
+		f = s.retiredFacts(ctx, sample, api.RetireDestroy, "retired")
+	} else {
+		f = hooks.Facts{Project: h.Project, Agent: sample.Name, Title: sample.Title, Task: task, Branch: sample.Branch, AI: sample.AI, Event: h.Event}
+		if h.Event == hooks.AfterRetire {
+			f.How, f.Reason = api.RetireDestroy, "retired"
+		}
+	}
+	if req.Agent == "" {
+		f.Task = task
+	}
+	if req.Title != "" {
+		f.Title = req.Title
+	}
+	if req.Task != "" {
+		f.Task = req.Task
+	}
+	if req.Branch != "" {
+		f.Branch = req.Branch
+	}
+	if req.Model != "" {
+		f.Model = req.Model
+	}
+	if h.Event == hooks.AfterRetire {
+		if req.How != "" {
+			f.How = req.How
+		}
+		if req.PRURL != "" || req.PRNumber != 0 {
+			f.PR = &hooks.PR{URL: req.PRURL, Number: req.PRNumber, State: api.PRStateOpen}
+		}
+		if len(req.Before) > 0 && f.Before == nil {
+			f.Before = map[string]hooks.Result{}
+		}
+		for name, text := range req.Before {
+			f.Before[name] = hooks.Result{OK: true, Text: text, JSON: hooks.ResultJSON(nil, text)}
+		}
+	}
+	return f, sample, nil
+}
+
+func toAPIHook(h state.Hook) api.Hook {
+	timeout := h.Timeout
+	if timeout <= 0 {
+		timeout = defaultHookTimeout
+	}
+	return api.Hook{
+		ID: h.ID, Project: h.Project, Name: h.Name, Event: h.Event, Connector: h.Connector, Tool: h.Tool,
+		Arguments: h.Arguments, Required: h.Required, TimeoutSeconds: int(timeout / time.Second),
+		CreatedBy: h.CreatedBy, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
+	}
+}
+
+func toAPIHookRun(r state.HookRun, dry bool) api.HookRun {
+	return api.HookRun{
+		Hook: r.Hook, Name: r.HookName, Event: r.Event, Agent: r.Agent, Test: r.Test || dry, DryRun: dry, OK: r.OK,
+		Error: r.Error, Arguments: r.Arguments, Result: r.Result, At: r.At, DurationMs: r.Duration.Milliseconds(),
+	}
+}

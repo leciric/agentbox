@@ -10,6 +10,7 @@ import { projectLabel } from '../lib/projectName';
 import { choiceName, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
 import { cn, errorMessage } from '../lib/utils';
 import { ModelByName } from './ModelByName';
+import { ProjectHooks } from './ProjectHooks';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
@@ -184,6 +185,19 @@ export function projectSettingGroups(project: T.Project): SettingGroup[] {
           keywords: t('defaults.project.finishKeywords'),
           modified: project.finishNotices !== 'lead',
           render: () => <FinishNoticesPicker project={project} />,
+        },
+      ],
+    },
+    {
+      id: 'hooks',
+      title: t('defaults.project.groupHooks'),
+      description: t('defaults.project.groupHooksDescription', { name }),
+      entries: [
+        {
+          id: 'hooks',
+          label: t('defaults.project.hooksLabel'),
+          keywords: t('defaults.project.hooksKeywords'),
+          render: () => <ProjectHooks project={project} />,
         },
       ],
     },
