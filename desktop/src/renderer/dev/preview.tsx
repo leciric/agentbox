@@ -100,6 +100,8 @@
 //   ?chat=rich              a project chat's answer with each kind of rich block
 //                           (lib/rich.ts); &narrow=1 in a 340px column; &wide=1 in the
 //                           chat's scroller (&files=1 beside a 340px panel)
+//   ?chat=stream            a long reply streamed into a chat in the daemon's
+//                           50ms batches (dev/stream.tsx), on "Stream a reply"
 //   ?chat=audio             a message sent with audio files, played in place by a
 //                           card (&wide=1 at 720px instead of a 340px panel)
 //   ?chat=compaction        a project chat's timeline with compaction cards,
@@ -427,6 +429,7 @@ import { HomeChatPanel } from '../components/HomeChatPanel';
 import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
 import { Markdown } from '../components/chat/Markdown';
+import { seedStreamChat, StreamPreview, streamRef } from './stream';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
@@ -926,6 +929,7 @@ if (chat === 'limited') {
 }
 // Before the first render, so the chat reads it rather than the dev bridge.
 if (chat === 'stopped' || chat === 'paused') queryClient.setQueryData(['chat', asleepRef], asleepChat(asleepRef));
+if (chat === 'stream') seedStreamChat(queryClient);
 // &sleep=stopped|paused, with ?app=agent-15&review=1: that agent has
 // finished awaiting review and its machine is asleep, so the review card and
 // the wake button share one bar.
@@ -1589,6 +1593,8 @@ function Preview() {
           <div style={{ maxWidth: 720 }} data-rich-preview>
             <Markdown rich streaming={params.get('done') ? false : true} text={richStreamText(params.get('tall') ? 'tall' : 'open')} />
           </div>
+        ) : chat === 'stream' ? (
+          <StreamPreview queryClient={queryClient} agent={fixtures.agents.find((a) => a.ref === streamRef)!} />
         ) : chat === 'thinking' ? (
           <div style={{ maxWidth: 720 }}>
             <Timeline agent={{ ...fixtures.agents[0], ref: `${PROJECT}/lead`, name: 'lead' }} thread={thinkingThread(params.get('phase') ?? 'live')} />
