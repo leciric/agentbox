@@ -345,10 +345,9 @@ func (w *wakeTest) githubWith(t *testing.T, head string, open bool) *declineStub
 	return g
 }
 
-// Declining refuses the work: the pull request is closed after the reason is
-// commented on it, the review records "declined" and the agent leaves Ready
-// to review with its machine stopped and its branch still there.
-func TestDeclineClosesThePullRequestAndStopsTheAgent(t *testing.T) {
+// Declining refuses the work outright: the pull request is closed, the review
+// records "declined" and the agent is deleted with its worktree and branch.
+func TestDeclineClosesThePullRequestAndDeletesTheAgent(t *testing.T) {
 	t.Parallel()
 	w := newWakeTest(t)
 	ctx := context.Background()
@@ -365,44 +364,54 @@ func TestDeclineClosesThePullRequestAndStopsTheAgent(t *testing.T) {
 		list = readyToReview(t, w.testDaemon, "hello-stack")
 		return len(list) == 1 && list[0].PR != nil
 	})
-	res, err := w.client.Decline(ctx, a.Ref(), api.DeclineRequest{Reason: "  Wrong approach.  ", Fingerprint: list[0].Fingerprint})
+	res, err := w.client.Decline(ctx, a.Ref(), api.DeclineRequest{Fingerprint: list[0].Fingerprint})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.PR == nil || res.PR.Number != 9 || res.PR.State != "closed" {
 		t.Errorf("result = %+v, want pull request #9 closed", res.PR)
 	}
-	want := []string{"POST /repos/acme/hello-stack/issues/9/comments", "PATCH /repos/acme/hello-stack/pulls/9"}
+	want := []string{"PATCH /repos/acme/hello-stack/pulls/9"}
 	if got := g.saw(); !slices.Equal(got, want) {
-		t.Errorf("GitHub writes = %v, want the comment, then the close", got)
+		t.Errorf("GitHub writes = %v, want only the close", got)
 	}
-	if got := g.body[want[0]]; !strings.Contains(got, `"Wrong approach."`) {
-		t.Errorf("comment = %s, want the trimmed reason", got)
-	}
-	if got := g.body[want[1]]; !strings.Contains(got, `"closed"`) {
+	if got := g.body[want[0]]; !strings.Contains(got, `"closed"`) {
 		t.Errorf("close = %s", got)
 	}
 	r, ok, err := w.srv.store.AgentReviewOf(ctx, "hello-stack", "agent-02")
-	if err != nil || !ok || r.Verdict != api.ReviewDeclined || r.Note != "Wrong approach." || r.Fingerprint != list[0].Fingerprint {
-		t.Fatalf("the verdict = %+v (%v, %v), want declined with the reason", r, ok, err)
+	if err != nil || !ok || r.Verdict != api.ReviewDeclined || r.Fingerprint != list[0].Fingerprint {
+		t.Fatalf("the verdict = %+v (%v, %v), want declined", r, ok, err)
 	}
 	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 0 {
 		t.Errorf("a declined agent is still ready to review: %+v", got)
 	}
-	if got := w.order(t, "incus stop"); got[0] < 0 {
-		t.Error("the agent's machine was never stopped")
+	assertDeleted(t, w, a)
+}
+
+// assertDeleted checks that a's machine, worktree and branch are gone.
+func assertDeleted(t *testing.T, w *wakeTest, a state.Agent) {
+	t.Helper()
+	if got := w.order(t, "incus delete"); got[0] < 0 {
+		t.Error("the agent's machine was never deleted")
 	}
-	if _, err := w.srv.store.Agent(ctx, "hello-stack", "agent-02"); err != nil {
-		t.Errorf("the agent is gone: %v", err)
+	if _, err := w.srv.store.Agent(context.Background(), "hello-stack", a.Name); err == nil {
+		t.Error("the agent is still live")
 	}
-	if out := testutil.Git(t, a.Worktree, "branch", "--list", a.Branch); out == "" {
-		t.Errorf("branch %s was not kept", a.Branch)
+	if _, err := os.Stat(a.Worktree); err == nil {
+		t.Error("its worktree is still there")
+	}
+	p, err := w.srv.store.Project(context.Background(), "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := testutil.Git(t, p.Root, "branch", "--list", a.Branch); out != "" {
+		t.Errorf("branch %s was not deleted: %q", a.Branch, out)
 	}
 }
 
-// With no pull request and no reason there is nothing to close or say, and
-// the review is still declined and the agent stopped.
-func TestDeclineWithoutAPullRequestStillDeclinesAndStops(t *testing.T) {
+// With no pull request there is nothing to close, and the review is still
+// declined and the agent deleted.
+func TestDeclineWithoutAPullRequestStillDeclinesAndDeletes(t *testing.T) {
 	t.Parallel()
 	w := newWakeTest(t)
 	ctx := context.Background()
@@ -428,9 +437,7 @@ func TestDeclineWithoutAPullRequestStillDeclinesAndStops(t *testing.T) {
 	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 0 {
 		t.Errorf("a declined agent is still ready to review: %+v", got)
 	}
-	if got := w.order(t, "incus stop"); got[0] < 0 {
-		t.Error("the agent's machine was never stopped")
-	}
+	assertDeleted(t, w, a)
 }
 
 // When GitHub won't close the pull request nothing else happens: the agent
@@ -455,8 +462,11 @@ func TestDeclineChangesNothingWhenGitHubRefuses(t *testing.T) {
 	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 1 {
 		t.Errorf("want agent-02 still ready to review, got %+v", got)
 	}
-	if got := w.order(t, "incus stop"); got[0] >= 0 {
-		t.Error("the agent was stopped")
+	if got := w.order(t, "incus delete", "incus stop"); got[0] >= 0 || got[1] >= 0 {
+		t.Error("the agent's machine was touched")
+	}
+	if _, err := os.Stat(a.Worktree); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
 	}
 	if _, err := w.client.Decline(ctx, "hello-stack/agent-99", api.DeclineRequest{}); err == nil {
 		t.Error("declined an agent that doesn't exist")

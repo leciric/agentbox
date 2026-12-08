@@ -4614,8 +4614,6 @@ pub struct RequestChangesRequest {
 #[serde(default)]
 pub struct DeclineRequest {
     #[serde(skip_serializing_if = "is_empty")]
-    pub reason: String,
-    #[serde(skip_serializing_if = "is_empty")]
     pub fingerprint: String,
 }
 

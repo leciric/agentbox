@@ -166,13 +166,13 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         action: { label: t('common.copy'), onClick: () => window.agentbox.copyText(text) },
       }),
   });
-  // Decline refuses the work outright: asked inline first, with an optional
-  // reason. The daemon closes its pull request (the reason as a comment),
-  // marks the review declined and stops the agent; its branch stays.
+  // Decline refuses the work outright and takes no input (Ask for changes is
+  // where the user says what to do instead): asked inline first, as it can't
+  // be undone. The daemon closes its pull request, marks the review declined
+  // and deletes the agent with its worktree and branch.
   const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState('');
   const decline = useMutation({
-    mutationFn: () => api.decline(item.ref, { reason: reason.trim(), fingerprint: item.fingerprint }),
+    mutationFn: () => api.decline(item.ref, { fingerprint: item.fingerprint }),
     onSuccess: () => {
       dropFromList(queryClient, item.ref);
       toast(t('review.declined', { agent: item.agent }));
@@ -182,8 +182,10 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
     onError: (err) => toast.error(t('review.declineFailed', { error: errorMessage(err) })),
   });
   const sendAsk = () => {
+    // Asking for changes takes an input: the failing checks alone aren't one.
+    if (!ask.trim()) return;
     const text = [ask.trim(), checksLine].filter(Boolean).join('\n\n');
-    if (text && !send.isPending && !deciding) send.mutate(text);
+    if (!send.isPending && !deciding) send.mutate(text);
   };
 
   const title = item.title || item.agent;
@@ -266,25 +268,9 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
 
         <footer className="grid shrink-0 gap-2 border-t border-line-faint px-4 py-3 sm:px-6" data-review-footer>
           {declining && awaiting && (
-            <div className="grid gap-2 rounded-xl border border-rose-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.decline')} data-review-decline-box>
+            <div className="grid gap-1 rounded-xl border border-rose-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.decline')} data-review-decline-box>
               <div className="text-body font-medium text-primary">{t('review.declineTitle', { agent: item.agent })}</div>
               <div className="text-ui text-muted">{pr && prOpen ? t('review.declineBodyPr', { number: pr.number }) : t('review.declineBody')}</div>
-              <textarea
-                autoFocus
-                rows={2}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !decline.isPending) {
-                    e.preventDefault();
-                    decline.mutate();
-                  }
-                }}
-                placeholder={t('review.declineReason')}
-                aria-label={t('review.declineReason')}
-                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-body text-primary outline-none ring-1 ring-line focus:ring-rose-400"
-                data-review-decline-reason
-              />
             </div>
           )}
           {asking && awaiting && (

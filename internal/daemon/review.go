@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/state"
 
@@ -630,14 +631,15 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 }
 
 // declineAgent is POST /v1/agents/{project}/{agent}/decline: the user refuses
-// the agent's work from the review. Its open pull request is closed on
-// GitHub, with the reason as a comment when they gave one; the review is
-// recorded as declined, on the work they saw, so the agent leaves Ready to
-// review; and the agent is stopped, its worktree and branch kept. With no
-// open pull request the first step is skipped and the rest still happens.
+// the agent's work from the review, and it all goes. Its open pull request is
+// closed on GitHub, the review is recorded as declined (on the work they saw)
+// and the agent is destroyed with its worktree and its branch, whatever they
+// hold. Its media stays, as in any destroy. With no open pull request the
+// first step is skipped and the rest still happens.
 //
 // The pull request is closed first: when GitHub refuses (no token, no write
-// access) nothing else has changed and the user can try again.
+// access) nothing else has changed and the user can try again. Destroying
+// is the one step that can't be undone, so it comes last.
 func (s *Server) declineAgent(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	a, err := s.agentFromPath(r)
@@ -666,27 +668,30 @@ func (s *Server) declineAgent(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return noGitHubToken(err)
 		}
-		if err := client.ClosePullRequest(ctx, repo, pr.Number, strings.TrimSpace(req.Reason)); err != nil {
+		if err := client.ClosePullRequest(ctx, repo, pr.Number); err != nil {
 			return fmt.Errorf("closing pull request #%d: %w", pr.Number, err)
 		}
 		pr.State = "closed"
 		closed = pr
 		s.pulls.invalidate(repo.String())
 	}
-	s.setFreeWhenIdle(a.Ref(), false) // declined work is not to be freed as reviewed
+	s.setFreeWhenIdle(a.Ref(), false)
 	if err := s.store.SetAgentReview(ctx, state.AgentReview{
-		Project: a.Project, Agent: a.Name, Verdict: api.ReviewDeclined, Fingerprint: fingerprint,
-		Note: strings.TrimSpace(req.Reason), At: time.Now(),
+		Project: a.Project, Agent: a.Name, Verdict: api.ReviewDeclined, Fingerprint: fingerprint, At: time.Now(),
 	}); err != nil {
 		return err
 	}
 	s.captureEvent(ctx, a.Project, a.Name, "review_declined", map[string]any{"pr_closed": closed != nil}, "")
 	s.events.publish(api.EventReview, a.Project)
-	stopErr := s.stopAgent(ctx, s.manager(s.cfg.Log), a, "the user declined the work")
-	s.refreshAgents(ctx)
-	if stopErr != nil {
-		return fmt.Errorf("declined, but stopping %s failed: %w", a.Ref(), stopErr)
+	opts := agent.DestroyOptions{Force: true, DeleteBranch: true}
+	if closed != nil {
+		opts.PR = archivedPR(closed)
 	}
+	if err := s.destroyAgentNow(ctx, s.manager(s.cfg.Log), a, opts); err != nil {
+		return fmt.Errorf("declined, but deleting %s failed: %w", a.Ref(), err)
+	}
+	s.recordAgentFinished(ctx, a, "declined")
+	s.refreshAgents(ctx)
 	return writeJSON(w, http.StatusOK, api.DeclineResult{PR: closed})
 }
 

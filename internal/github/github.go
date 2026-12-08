@@ -536,23 +536,12 @@ func (c Client) Merge(ctx context.Context, repo Repo, number int, method MergeMe
 	return c.do(ctx, http.MethodPut, path, body, nil)
 }
 
-// ClosePullRequest closes a pull request without merging it, first leaving
-// comment on it when that isn't empty: the comment goes first, so a refusal
-// to comment leaves the pull request open rather than closed without its why.
-func (c Client) ClosePullRequest(ctx context.Context, repo Repo, number int, comment string) error {
-	owner, name := url.PathEscape(repo.Owner), url.PathEscape(repo.Name)
-	if comment != "" {
-		body := struct {
-			Body string `json:"body"`
-		}{Body: comment}
-		if err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues/%d/comments", owner, name, number), body, nil); err != nil {
-			return err
-		}
-	}
+// ClosePullRequest closes a pull request without merging it.
+func (c Client) ClosePullRequest(ctx context.Context, repo Repo, number int) error {
 	body := struct {
 		State string `json:"state"`
 	}{State: "closed"}
-	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/%s/pulls/%d", owner, name, number), body, nil)
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number), body, nil)
 }
 
 // labelPages bounds how many pages of 100 Labels reads: a repository with more

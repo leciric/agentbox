@@ -2754,7 +2754,6 @@ export interface RequestChangesRequest {
 }
 
 export interface DeclineRequest {
-  reason?: string;
   fingerprint?: string;
 }
 

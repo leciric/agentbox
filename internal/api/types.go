@@ -3196,10 +3196,10 @@ const (
 
 // DeclineRequest is POST /v1/agents/{project}/{agent}/decline: the user
 // refuses the work they saw (by its Fingerprint). The agent's open pull
-// request is closed, with Reason as a comment when it isn't empty, the review
-// is marked declined and the agent is stopped; its branch is kept.
+// request is closed, the review is marked declined and the agent is deleted
+// with its worktree and branch. It needs no reason: Request changes is where
+// the user says what to do instead.
 type DeclineRequest struct {
-	Reason      string `json:"reason,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
