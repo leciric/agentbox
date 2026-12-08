@@ -8,9 +8,12 @@
 // The release comes from the daemon (GET /v1/update/release), which already
 // knows the update channel, and electron-updater is pointed at that release's
 // own assets (releaseFeed), where release-build.sh publishes latest-linux.yml.
-// electron-updater checks the download's sha512 against it, and downloads
-// only the blocks that changed when it can (the AppImage carries its
-// blockmap).
+// electron-updater checks the download's sha512 against it. It downloads the
+// whole file: the differential download asks for several ranges at once,
+// which R2 refuses with a 400, so each update would waste a request and log
+// a fallback. A download that fails part way (a slow link's dropped or timed
+// out connection) is tried again, up to downloadAttempts times, since
+// electron-updater itself neither retries nor resumes it.
 //
 // Once restarted, the app finds the daemon at the old version and restarts it
 // from its own binary (daemon.ts's restartIfStale); in VM mode, starting it
@@ -26,6 +29,7 @@ export interface Updater {
   autoInstallOnAppQuit: boolean;
   allowPrerelease: boolean;
   allowDowngrade: boolean;
+  disableDifferentialDownload: boolean;
   setFeedURL(options: { provider: 'generic'; url: string }): void;
   checkForUpdates(): Promise<{ isUpdateAvailable: boolean; updateInfo: { version: string } } | null>;
   downloadUpdate(): Promise<unknown>;
@@ -35,18 +39,28 @@ export interface Updater {
   off(event: 'error', fn: (err: Error) => void): unknown;
 }
 
+export const downloadAttempts = 4;
+
 export class AppUpdates {
   private current: AppUpdateState = { state: 'idle' };
   private readonly updater: Updater;
   private readonly version: string;
   private readonly publish: (state: AppUpdateState) => void;
+  private readonly wait: (ms: number) => Promise<void>;
 
-  constructor(updater: Updater, version: string, publish: (state: AppUpdateState) => void) {
+  constructor(
+    updater: Updater,
+    version: string,
+    publish: (state: AppUpdateState) => void,
+    wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  ) {
+    this.wait = wait;
     this.updater = updater;
     this.version = version;
     this.publish = publish;
     updater.autoDownload = false;
     updater.autoInstallOnAppQuit = false;
+    updater.disableDifferentialDownload = true;
     // The feed is one release's, chosen by the daemon: a nightly when the
     // channel is nightly.
     updater.allowPrerelease = true;
@@ -83,12 +97,28 @@ export class AppUpdates {
       if (!found) throw new Error('this app is not an AppImage that can update itself');
       if (found.updateInfo.version !== version) throw new Error(`the release offers ${found.updateInfo.version}, not ${version}`);
       if (!found.isUpdateAvailable) throw new Error(`${version} is not an update for ${this.version}`);
-      await this.updater.downloadUpdate();
+      await this.downloadWithRetries(version);
       this.set({ state: 'ready', version });
     } catch (err) {
       return this.fail(version, err instanceof Error ? err.message : String(err));
     }
     return this.current;
+  }
+
+  // downloadWithRetries downloads, trying again after a failure with a
+  // growing pause, and starts the progress over each time.
+  private async downloadWithRetries(version: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.updater.downloadUpdate();
+        return;
+      } catch (err) {
+        if (attempt >= downloadAttempts) throw err;
+        console.warn(`downloading ${version} failed (attempt ${attempt} of ${downloadAttempts}), trying again:`, err);
+        await this.wait(attempt * 2000);
+        this.set({ state: 'downloading', version, percent: 0 });
+      }
+    }
   }
 
   // install restarts into the downloaded update: electron-updater quits the

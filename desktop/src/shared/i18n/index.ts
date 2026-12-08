@@ -7,7 +7,7 @@
 // one shows en-US's rather than a key. The Go side — the CLI, the brief, the
 // agents' chats — stays in English.
 import { enUS, type MessageKey, type Messages } from './en-US.ts';
-import { format, formatNumberIn, formatParts, type Values } from './format.ts';
+import { cachedFormat, format, formatNumberIn, formatParts, type Values } from './format.ts';
 import { languages, type Language } from './languages.ts';
 
 export type { MessageKey, Messages, Values, Language };
@@ -69,18 +69,18 @@ export function formatNumber(n: number, options?: Intl.NumberFormatOptions): str
 type When = Date | string | number;
 
 export function formatDate(when: When, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }): string {
-  return new Intl.DateTimeFormat(current.tag, options).format(new Date(when));
+  return cachedFormat(Intl.DateTimeFormat, current.tag, options).format(new Date(when));
 }
 
 export function formatTime(when: When, options: Intl.DateTimeFormatOptions = { timeStyle: 'short' }): string {
-  return new Intl.DateTimeFormat(current.tag, options).format(new Date(when));
+  return cachedFormat(Intl.DateTimeFormat, current.tag, options).format(new Date(when));
 }
 
 export function formatDateTime(when: When, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }): string {
-  return new Intl.DateTimeFormat(current.tag, options).format(new Date(when));
+  return cachedFormat(Intl.DateTimeFormat, current.tag, options).format(new Date(when));
 }
 
 // formatList joins items the language's way: "a, b and c", "a, b e c".
 export function formatList(items: string[], type: Intl.ListFormatType = 'conjunction'): string {
-  return new Intl.ListFormat(current.tag, { style: 'long', type }).format(items);
+  return cachedFormat(Intl.ListFormat, current.tag, { style: 'long', type }).format(items);
 }

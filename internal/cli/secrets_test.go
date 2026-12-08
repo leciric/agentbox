@@ -51,6 +51,26 @@ func TestSecretsCommands(t *testing.T) {
 		t.Errorf("setting a secret twice left %q, %v", secrets, err)
 	}
 
+	// --lead-managed marks it the lead's to keep fresh; setting it again
+	// without the flag keeps that, and =false stops it.
+	out, err = run(t, "sk-third-value", "secrets", "set", "hello-stack", "OPENAI_API_KEY", "--value-stdin", "--lead-managed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Managed by the lead")
+	if _, err := run(t, "sk-fourth-value", "secrets", "set", "hello-stack", "OPENAI_API_KEY", "--value-stdin"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = run(t, "", "secrets", "list", "hello-stack"); err != nil || !strings.Contains(out, "project, lead-managed") {
+		t.Errorf("after setting the value again, the list = %q, %v; want it still lead-managed", out, err)
+	}
+	if _, err := run(t, "sk-fifth-value", "secrets", "set", "hello-stack", "OPENAI_API_KEY", "--value-stdin", "--lead-managed=false"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = run(t, "", "secrets", "list", "hello-stack"); err != nil || strings.Contains(out, "lead-managed") {
+		t.Errorf("after --lead-managed=false, the list = %q, %v", out, err)
+	}
+
 	out, err = run(t, "", "secrets", "rm", "hello-stack", "OPENAI_API_KEY")
 	if err != nil {
 		t.Fatal(err)
@@ -191,5 +211,58 @@ func addAgentRow(t *testing.T, project, name string) {
 		Branch: "agentbox/" + name, Worktree: filepath.Join(t.TempDir(), name), Status: state.AgentReady, CreatedAt: time.Now()}
 	if err := st.AddAgent(context.Background(), a); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestGlobalSecretsCommands is --global: set, list, the project's list marking
+// a global it overrides, and removal.
+func TestGlobalSecretsCommands(t *testing.T) {
+	isolate(t)
+	startDaemon(t)
+	repo := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := run(t, "", "add", repo); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, "npm-global-value", "secrets", "set", "--global", "NPM_TOKEN", "--value-stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Stored NPM_TOKEN for every agent of every project")
+	if strings.Contains(out, "npm-global-value") {
+		t.Errorf("the command printed the value back:\n%s", out)
+	}
+	if _, err := run(t, "x", "secrets", "set", "--global", "hello-stack", "NPM_TOKEN", "--value-stdin"); err == nil {
+		t.Error("--global with a target too was taken")
+	}
+
+	out, err = run(t, "", "secrets", "list", "--global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "$NPM_TOKEN", "global")
+
+	// The project's own overrides it, and its list says so.
+	if _, err := run(t, "npm-project-value", "secrets", "set", "hello-stack", "NPM_TOKEN", "--value-stdin"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, "", "secrets", "list", "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "global, overridden", "project")
+	out, err = run(t, "", "secrets", "list", "--global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "global, overridden in hello-stack")
+
+	out, err = run(t, "", "secrets", "rm", "--global", "NPM_TOKEN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Removed the global NPM_TOKEN")
+	if out, _ := run(t, "", "secrets", "list", "--global"); !strings.Contains(out, "No global secrets yet") {
+		t.Errorf("list --global after removing = %q", out)
 	}
 }
