@@ -18,20 +18,21 @@ func TestNodeLoadStore(t *testing.T) {
 		if first, err := s.FirstNodeLoad(ctx); err != nil || !first.IsZero() {
 			t.Fatalf("first of none = %v, %v", first, err)
 		}
-		save := func(node string, at time.Time, cpu, mem, podCPU float64) {
+		save := func(node, placement string, at time.Time, cpu, mem, podCPU float64) {
 			t.Helper()
-			if err := s.SaveNodeLoad(ctx, NodeLoadSample{Node: node, At: at, CPU: cpu, Memory: mem, Cores: 8, MemoryBytes: 32 << 30, PodCPU: podCPU, PodMemory: 1 << 30}); err != nil {
+			if err := s.SaveNodeLoad(ctx, NodeLoadSample{Node: node, Placement: placement, At: at, CPU: cpu, Memory: mem, Cores: 8, MemoryBytes: 32 << 30, PodCPU: podCPU, PodMemory: 1 << 30}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Two runners on node-a in the same minute: the first gives the
 		// node's figures, both their pods'.
-		save("node-a", day.Add(10*time.Second), 40, 50, 100)
-		save("node-a", day.Add(50*time.Second), 99, 99, 50)
-		save("node-a", day.Add(5*time.Minute), 90, 60, 200)
-		save("node-a", day.Add(70*time.Minute), 20, 30, 10)
-		save("node-b", day.Add(time.Minute), 10, 20, 5)
-		save("node-b", day.Add(-time.Minute), 100, 100, 5) // before the range
+		save("node-a", "p1", day.Add(10*time.Second), 40, 50, 100)
+		save("node-a", "p2", day.Add(50*time.Second), 99, 99, 50)
+		save("node-a", "p1", day.Add(55*time.Second), 99, 99, 1000) // p1 again this minute: dropped
+		save("node-a", "p1", day.Add(5*time.Minute+3*time.Second), 90, 60, 200)
+		save("node-a", "p1", day.Add(70*time.Minute), 20, 30, 10)
+		save("node-b", "p3", day.Add(time.Minute), 10, 20, 5)
+		save("node-b", "p3", day.Add(-time.Minute), 100, 100, 5) // before the range
 
 		steps, err := s.NodeLoadSteps(ctx, day, day.Add(2*time.Hour), time.Hour, "")
 		if err != nil {
@@ -50,6 +51,13 @@ func TestNodeLoadStore(t *testing.T) {
 		}
 		if b := steps[2]; b.Node != "node-b" || b.Step != 0 || b.MaxCPU != 10 {
 			t.Errorf("node-b = %+v", b)
+		}
+		// The peak's minute, within its hour.
+		if at, err := s.NodePeakAt(ctx, "node-a", day, day.Add(time.Hour), false, 90); err != nil || !at.Equal(day.Add(5*time.Minute)) {
+			t.Errorf("node-a's peak CPU at = %v, %v", at, err)
+		}
+		if at, err := s.NodePeakAt(ctx, "node-a", day, day.Add(time.Hour), true, 77); err != nil || !at.IsZero() {
+			t.Errorf("a value never reached at = %v, %v", at, err)
 		}
 		only, err := s.NodeLoadSteps(ctx, day, day.Add(2*time.Hour), time.Hour, "node-b")
 		if err != nil || len(only) != 1 || only[0].Node != "node-b" {
@@ -135,6 +143,9 @@ func TestRunnerLoadEndpoint(t *testing.T) {
 	}
 	if n := nl.Nodes[0]; n.Node != "node-1" || n.PeakCPU != 87.5 || n.MeanMemory != 61 || n.Cores != 8 || n.PeakRunners != 1 || n.MeanPodCPU != 150 || len(n.Points) != 1 {
 		t.Errorf("node-1 = %+v", n)
+	}
+	if at := nl.Nodes[0].PeakCPUAt; time.Since(at) > 2*time.Minute || at.Second() != 0 {
+		t.Errorf("peak CPU at %v, not the minute it was reported", at)
 	}
 	// The node filter narrows it; nothing else does.
 	rep = decode[hubapi.PoolReport](t, h.do("GET", hubapi.PathPoolReport+"?node=node-2", owner, nil), 200)

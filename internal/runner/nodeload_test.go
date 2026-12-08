@@ -32,12 +32,14 @@ func TestNodeLoadParsing(t *testing.T) {
 			t.Errorf("%q parsed", bad)
 		}
 	}
-	pct, total := memoryUsed("MemTotal:       8000000 kB\nMemFree:  100 kB\nMemAvailable:   2000000 kB\n")
-	if pct != 75 || total != 8000000*1024 {
+	pct, total, ok := memoryUsed("MemTotal:       8000000 kB\nMemFree:  100 kB\nMemAvailable:   2000000 kB\n")
+	if !ok || pct != 75 || total != 8000000*1024 {
 		t.Errorf("memory = %v%% of %d", pct, total)
 	}
-	if pct, _ := memoryUsed("MemTotal: 100 kB\n"); pct != 0 {
-		t.Errorf("without MemAvailable = %v", pct)
+	for _, bad := range []string{"", "MemTotal: 100 kB\n"} {
+		if _, _, ok := memoryUsed(bad); ok {
+			t.Errorf("%q read as memory", bad)
+		}
 	}
 }
 
@@ -54,7 +56,14 @@ func TestNodeLoadSample(t *testing.T) {
 	if _, ok := n.sample(nil); ok {
 		t.Error("the first sample has nothing to measure against")
 	}
-	write("stat", "cpu 75 0 0 125 0 0 0 0\n")
+	// Memory it can't read is no sample, not 0 %.
+	write("meminfo", "")
+	write("stat", "cpu 10 0 0 110 0 0 0 0\n")
+	if _, ok := n.sample(nil); ok {
+		t.Error("a sample without memory")
+	}
+	write("meminfo", "MemTotal: 1000 kB\nMemAvailable: 900 kB\n")
+	write("stat", "cpu 85 0 0 135 0 0 0 0\n")
 	got, ok := n.sample(nil)
 	if !ok || got.NodeCPU != 75 || got.NodeMemory != 10 || got.NodeMemoryBytes != 1000*1024 || got.NodeCores == 0 {
 		t.Errorf("sample = %+v, %t", got, ok)

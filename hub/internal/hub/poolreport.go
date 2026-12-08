@@ -520,6 +520,9 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	rep.NodeLoad = buildNodeLoad(steps, rng.from, step)
+	if err := s.peakMinutes(r.Context(), &rep.NodeLoad); err != nil {
+		return err
+	}
 	if first, err := s.Store.FirstNodeLoad(r.Context()); err != nil {
 		return err
 	} else if !first.IsZero() {

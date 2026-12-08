@@ -22,6 +22,7 @@ import (
 // NodeLoadSample is one runner's report, for the minute At is in.
 type NodeLoadSample struct {
 	Node        string
+	Placement   string // the runner's, which counts once a minute
 	At          time.Time
 	CPU, Memory float64 // the node's, 0 to 100 %
 	Cores       int
@@ -48,8 +49,13 @@ type NodeLoadStep struct {
 // NodeLoadStore keeps the nodes' load.
 type NodeLoadStore interface {
 	// SaveNodeLoad records a runner's sample: the first in its node's minute
-	// gives the node's figures, and each adds its pod's to the minute.
+	// gives the node's figures, and each runner adds its pod's to the minute
+	// once; a runner's second report in a minute (two that straddled one
+	// boundary and arrived inside the next) is dropped.
 	SaveNodeLoad(ctx context.Context, x NodeLoadSample) error
+	// NodePeakAt is the first minute in [from, to) node's cpu (or memory)
+	// was value; zero when none was.
+	NodePeakAt(ctx context.Context, node string, from, to time.Time, memory bool, value float64) (time.Time, error)
 	// NodeLoadSteps adds up the samples in [from, to), per node and per step
 	// of step from from; only node's when node isn't "".
 	NodeLoadSteps(ctx context.Context, from, to time.Time, step time.Duration, node string) ([]NodeLoadStep, error)
@@ -61,12 +67,42 @@ type NodeLoadStore interface {
 
 func (s *SQLStore) SaveNodeLoad(ctx context.Context, x NodeLoadSample) error {
 	minute := x.At.Truncate(time.Minute)
-	_, err := s.exec(ctx, `INSERT INTO pool_node_load (node, at, cpu, memory, cores, memory_bytes, runners, pod_cpu, pod_memory)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, s.rebind(`INSERT INTO pool_node_load_runners (node, at, placement) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`),
+		x.Node, millis(minute), x.Placement)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err // this runner reported this minute already
+	}
+	_, err = tx.ExecContext(ctx, s.rebind(`INSERT INTO pool_node_load (node, at, cpu, memory, cores, memory_bytes, runners, pod_cpu, pod_memory)
 		VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
 		ON CONFLICT (node, at) DO UPDATE SET runners = pool_node_load.runners + 1,
-			pod_cpu = pool_node_load.pod_cpu + excluded.pod_cpu, pod_memory = pool_node_load.pod_memory + excluded.pod_memory`,
+			pod_cpu = pool_node_load.pod_cpu + excluded.pod_cpu, pod_memory = pool_node_load.pod_memory + excluded.pod_memory`),
 		x.Node, millis(minute), x.CPU, x.Memory, x.Cores, x.MemoryBytes, x.PodCPU, x.PodMemory)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *SQLStore) NodePeakAt(ctx context.Context, node string, from, to time.Time, memory bool, value float64) (time.Time, error) {
+	col := "cpu"
+	if memory {
+		col = "memory"
+	}
+	var at sql.NullInt64
+	err := s.queryRow(ctx, `SELECT MIN(at) FROM pool_node_load WHERE node = ? AND at >= ? AND at < ? AND `+col+` = ?`,
+		node, millis(from), millis(to), value).Scan(&at)
+	if err != nil || !at.Valid {
+		return time.Time{}, err
+	}
+	return fromMillis(at.Int64), nil
 }
 
 func (s *SQLStore) NodeLoadSteps(ctx context.Context, from, to time.Time, step time.Duration, node string) ([]NodeLoadStep, error) {
@@ -106,6 +142,9 @@ func (s *SQLStore) FirstNodeLoad(ctx context.Context) (time.Time, error) {
 }
 
 func (s *SQLStore) PruneNodeLoad(ctx context.Context, before time.Time) error {
+	if _, err := s.exec(ctx, `DELETE FROM pool_node_load_runners WHERE at < ?`, millis(before)); err != nil {
+		return err
+	}
 	_, err := s.exec(ctx, `DELETE FROM pool_node_load WHERE at < ?`, millis(before))
 	return err
 }
@@ -138,7 +177,7 @@ func (s *Server) runnerLoad(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	err = s.Store.SaveNodeLoad(r.Context(), NodeLoadSample{
-		Node: p.RunnerNode, At: time.Now(), CPU: req.NodeCPU, Memory: req.NodeMemory,
+		Node: p.RunnerNode, Placement: p.ID, At: time.Now(), CPU: req.NodeCPU, Memory: req.NodeMemory,
 		Cores: max(0, req.NodeCores), MemoryBytes: max(0, req.NodeMemoryBytes), PodCPU: req.PodCPU, PodMemory: req.PodMemory,
 	})
 	if err != nil {
@@ -161,8 +200,31 @@ func loadStep(from, to time.Time) time.Duration {
 	}
 }
 
+// peakMinutes narrows each node's peaks from their step to the minute.
+func (s *Server) peakMinutes(ctx context.Context, nl *hubapi.PoolReportNodeLoad) error {
+	step := time.Duration(nl.Step) * time.Second
+	for i := range nl.Nodes {
+		n := &nl.Nodes[i]
+		for _, pk := range []struct {
+			at     *time.Time
+			value  float64
+			memory bool
+		}{{&n.PeakCPUAt, n.PeakCPU, false}, {&n.PeakMemoryAt, n.PeakMemory, true}} {
+			at, err := s.Store.NodePeakAt(ctx, n.Node, *pk.at, pk.at.Add(step), pk.memory, pk.value)
+			if err != nil {
+				return err
+			}
+			if !at.IsZero() {
+				*pk.at = at
+			}
+		}
+	}
+	return nil
+}
+
 // buildNodeLoad adds the database's steps up per node: peaks and means over
-// the range, and a point per step that had a sample.
+// the range, and a point per step that had a sample. A peak's time is its
+// step's start, which peakMinutes narrows to the minute.
 func buildNodeLoad(steps []NodeLoadStep, from time.Time, step time.Duration) hubapi.PoolReportNodeLoad {
 	out := hubapi.PoolReportNodeLoad{Step: int(step / time.Second), Nodes: []hubapi.PoolReportNode{}}
 	type acc struct {

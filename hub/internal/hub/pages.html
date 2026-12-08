@@ -1096,14 +1096,16 @@
     for (const l of lines) {
       // A null is no sample: the line breaks there rather than dropping to 0.
       let d = '', pen = 'M';
-      const pts = [];
+      const pts = [], none = (v) => v === null || v === undefined;
       l.values.forEach((v, i) => {
-        if (v === null || v === undefined) { pen = 'M'; return; }
+        if (none(v)) { pen = 'M'; return; }
         const p = [left + i * step + step / 2, y(v)];
-        d += `${pen}${p[0]},${p[1]}`; pen = 'L'; pts.push(p);
+        d += `${pen}${p[0]},${p[1]}`; pen = 'L';
+        // A sample with none either side draws no segment: a dot shows it, however narrow the columns.
+        pts.push([...p, (i === 0 || none(l.values[i - 1])) && (i === n - 1 || none(l.values[i + 1]))]);
       });
       svg.append(svgEl('path', { d, class: 'ln', style: `stroke: var(${l.color})` + (l.dash ? '; stroke-dasharray: 5 4' : '') }));
-      if (step >= 14) for (const [cx, cy] of pts) svg.append(svgEl('circle', { cx, cy, r: 3, style: `fill: var(${l.color}); stroke: var(--bg); stroke-width: 1.5` }));
+      for (const [cx, cy, alone] of pts) if (step >= 14 || alone) svg.append(svgEl('circle', { cx, cy, r: step >= 14 ? 3 : 2, style: `fill: var(${l.color}); stroke: var(--bg); stroke-width: 1.5` }));
     }
     // The dashed lines' names, over everything, haloed by the surface.
     for (const r of refs) {
@@ -1122,8 +1124,15 @@
     const drawBand = () => { const a = Math.min(from, to), z = Math.max(from, to); band.setAttribute('x', left + a * step); band.setAttribute('width', (z - a + 1) * step); band.setAttribute('visibility', 'visible'); };
     if (o.brush) {
       svg.classList.add('brushable');
-      svg.addEventListener('pointerdown', (e) => { if (e.button) return; from = to = colAt(e); dragged = false; svg.setPointerCapture(e.pointerId); e.preventDefault(); });
-      svg.addEventListener('pointermove', (e) => { if (from < 0) return; to = colAt(e); if (to !== from) { dragged = true; untip(); drawBand(); } });
+      // The pointer is captured only once it drags: a plain click still
+      // lands on its column, whose pick it is.
+      svg.addEventListener('pointerdown', (e) => { if (e.button) return; from = to = colAt(e); dragged = false; e.preventDefault(); });
+      svg.addEventListener('pointermove', (e) => {
+        if (from < 0) return;
+        to = colAt(e);
+        if (to !== from && !dragged) { dragged = true; untip(); svg.setPointerCapture(e.pointerId); }
+        if (dragged) drawBand();
+      });
       const end = () => {
         if (from < 0) return;
         const a = Math.min(from, to), z = Math.max(from, to);
@@ -1133,7 +1142,10 @@
       svg.addEventListener('pointerup', end);
       svg.addEventListener('pointercancel', () => { from = to = -1; dragged = false; band.setAttribute('visibility', 'hidden'); });
     }
-    if (o.unzoom) svg.addEventListener('dblclick', (e) => { e.preventDefault(); untip(); o.unzoom(); });
+    // A double-click's first click is a click too: a column's pick waits to
+    // see whether a second comes, which unzooms instead.
+    let picking;
+    if (o.unzoom) svg.addEventListener('dblclick', (e) => { e.preventDefault(); clearTimeout(picking); untip(); o.unzoom(); });
     // Hover and click targets, a column wide and the chart high.
     for (let i = 0; i < n; i++) {
       const hit = svgEl('rect', { x: left + i * step, y: top, width: Math.max(step, 1), height: h, class: 'hit' + (o.on === i ? ' on' : '') });
@@ -1143,7 +1155,14 @@
         ...(o.extra ? o.extra(i) : [])]); });
       hit.addEventListener('mouseleave', untip);
       // A drag ends in a click too: only a click that didn't drag picks.
-      if (o.pick) { hit.addEventListener('click', () => { if (dragged) { dragged = false; return; } untip(); o.pick(i); }); } else if (!o.brush) hit.style.cursor = 'default';
+      if (o.pick) {
+        hit.addEventListener('click', (e) => {
+          if (dragged) { dragged = false; return; }
+          untip(); clearTimeout(picking);
+          if (e.detail > 1) return;
+          if (o.unzoom) picking = setTimeout(() => o.pick(i), 300); else o.pick(i);
+        });
+      } else if (!o.brush) hit.style.cursor = 'default';
       svg.append(hit);
     }
     svg.append(band);
@@ -1228,13 +1247,14 @@
     // Clicking a column narrows the page to its day or week.
     const pickPeriod = (i) => {
       const start = new Date(P[i].start), end = new Date(start);
-      end.setDate(end.getDate() + (report.group === 'week' ? 6 : 0));
+      end.setDate(end.getDate() + (r.group === 'week' ? 6 : 0));
       zoomTo({ from: isoDay(start), to: isoDay(end), group: 'day' });
     };
     // Dragging across columns narrows the page to their days.
     const brushPeriods = (i, j) => {
+      // The shown report's group, which a pending reload may have changed.
       const end = new Date(P[j].start);
-      end.setDate(end.getDate() + (report.group === 'week' ? 6 : 0));
+      end.setDate(end.getDate() + (r.group === 'week' ? 6 : 0));
       zoomTo({ from: isoDay(new Date(P[i].start)), to: isoDay(end) });
     };
     const zoom = { brush: P.length > 1 ? brushPeriods : null, unzoom: report.zooms.length ? unzoom : null };
