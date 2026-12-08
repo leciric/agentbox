@@ -243,6 +243,23 @@ var migrations = []string{
 	);
 	CREATE INDEX hub_ephemeral_tag ON hub_ephemeral(kind, tag);
 	CREATE INDEX hub_ephemeral_expires ON hub_ephemeral(expires_at);`,
+	// How busy each Kubernetes node was, a sample a minute, as its runners
+	// report it (hubapi.PathPoolRunnerLoad, nodeload.go): the first runner
+	// on a node to report in a minute gives the node's figures, and every
+	// one adds its own pod's to runners, pod_cpu and pod_memory.
+	`CREATE TABLE pool_node_load (
+		node TEXT NOT NULL,
+		at BIGINT NOT NULL,
+		cpu DOUBLE PRECISION NOT NULL,
+		memory DOUBLE PRECISION NOT NULL,
+		cores INTEGER NOT NULL,
+		memory_bytes BIGINT NOT NULL,
+		runners INTEGER NOT NULL,
+		pod_cpu DOUBLE PRECISION NOT NULL,
+		pod_memory BIGINT NOT NULL,
+		PRIMARY KEY (node, at)
+	);
+	CREATE INDEX pool_node_load_at ON pool_node_load(at);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

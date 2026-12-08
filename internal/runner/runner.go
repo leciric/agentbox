@@ -163,6 +163,7 @@ func Run(ctx context.Context, cfg Config) error {
 		go r.usage.guard.run(uctx, r.logf)
 	}
 	go r.usage.run(uctx)
+	go r.reportLoad(uctx)
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
 	if cfg.ReadyFile != "" {
 		if err := os.WriteFile(cfg.ReadyFile, []byte(claim.Placement.ID+"\n"), 0o644); err != nil {

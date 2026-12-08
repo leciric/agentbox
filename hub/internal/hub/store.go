@@ -208,6 +208,7 @@ type Store interface {
 
 	// The agent pool (poolstore.go).
 	PoolStore
+	NodeLoadStore
 	// Several replicas, and short-lived records (clusterstore.go).
 	ClusterStore
 
