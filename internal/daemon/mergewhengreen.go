@@ -233,7 +233,7 @@ func (s *Server) mergeGreen(ctx context.Context, p state.Project, client github.
 			waiting = true
 			wait.Waiting = api.MergeWaitChecks
 		default:
-			_, err := s.mergePR(github.InBackground(ctx, "merge"), p, client, repo, m.Number, github.MergeMethod(m.Method))
+			_, err := s.mergePR(github.InBackground(ctx, "merge"), p, client, repo, m.Number, github.MergeMethod(m.Method), "")
 			if err == nil {
 				s.logf("%s: #%d merged (%s), its checks green", p.Name, m.Number, m.Method)
 				s.events.publish(api.EventReview, p.Name)

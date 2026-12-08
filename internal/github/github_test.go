@@ -414,25 +414,29 @@ func TestMerge(t *testing.T) {
 	repo := github.Repo{Owner: "acme", Name: "pawly"}
 
 	t.Run("success sends the merge method", func(t *testing.T) {
-		var gotMethod string
+		var gotMethod, gotSHA string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPut {
 				t.Errorf("method = %s, want PUT", r.Method)
 			}
 			var body struct {
 				MergeMethod string `json:"merge_method"`
+				SHA         string `json:"sha"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			gotMethod = body.MergeMethod
+			gotMethod, gotSHA = body.MergeMethod, body.SHA
 			_, _ = w.Write([]byte(`{"sha":"abc","merged":true,"message":"Pull Request successfully merged"}`))
 		}))
 		defer srv.Close()
-		err := github.Client{Token: "test-token", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeSquash)
+		err := github.Client{Token: "test-token", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeSquash, "head1")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if gotMethod != "squash" {
 			t.Errorf("merge_method = %q, want squash", gotMethod)
+		}
+		if gotSHA != "head1" {
+			t.Errorf("sha = %q, want the head the user saw", gotSHA)
 		}
 	})
 
@@ -442,7 +446,7 @@ func TestMerge(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "At least 1 approving review is required by reviewers with write access."})
 		}))
 		defer srv.Close()
-		err := github.Client{Token: "test-token", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeCommit)
+		err := github.Client{Token: "test-token", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeCommit, "")
 		if err == nil || !strings.Contains(err.Error(), "approving review") {
 			t.Errorf("Merge() = %v, want GitHub's own reason", err)
 		}
@@ -454,7 +458,7 @@ func TestMerge(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Resource not accessible by personal access token"})
 		}))
 		defer srv.Close()
-		err := github.Client{Token: "read-only", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeCommit)
+		err := github.Client{Token: "read-only", BaseURL: srv.URL}.Merge(ctx, repo, 9, github.MergeCommit, "")
 		if err == nil || !strings.Contains(err.Error(), "not accessible") || !strings.Contains(err.Error(), "agentbox auth github") {
 			t.Errorf("Merge() = %v, want the token's own reason and the fix", err)
 		}

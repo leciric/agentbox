@@ -931,13 +931,13 @@ function PullsScreen({ project, highlight, header, onOpen }: { project: string; 
   const withState = (number: number, state: string) =>
     queryClient.setQueryData<T.ProjectPullRequests>(key, (d) => d && { ...d, pullRequests: d.pullRequests.map((p) => (p.number === number ? { ...p, state } : p)) });
   const merge = useMutation({
-    mutationFn: (number: number) => api.mergePullRequest(project, number, method, true),
-    onMutate: async (number) => {
+    mutationFn: ({ number, headSha }: { number: number; headSha?: string }) => api.mergePullRequest(project, number, method, true, headSha),
+    onMutate: async ({ number }) => {
       await queryClient.cancelQueries({ queryKey: key });
       withState(number, 'merged');
     },
-    onSuccess: (_pr, number) => toast.success(t('web.phone.merged', { number })),
-    onError: (err, number) => {
+    onSuccess: (_pr, { number }) => toast.success(t('web.phone.merged', { number })),
+    onError: (err, { number }) => {
       withState(number, 'open');
       toast.error(t('memory.pulls.mergeFailed', { error: errorMessage(err) }));
     },
@@ -1036,7 +1036,7 @@ function PullsScreen({ project, highlight, header, onOpen }: { project: string; 
         confirmLabel={t('web.phone.merge')}
         destructive
         onConfirm={async () => {
-          if (merging) merge.mutate(merging.number);
+          if (merging) merge.mutate({ number: merging.number, headSha: merging.headSha });
         }}
       />
     </>
