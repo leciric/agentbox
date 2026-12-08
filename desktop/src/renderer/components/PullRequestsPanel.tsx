@@ -337,7 +337,11 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
       queryClient.setQueryData<T.PullRequestDetail>(['pull', project, number], (d) => d && { ...d, state: 'merged' });
       return { listed, detail };
     },
-    onSuccess: (pr) => {
+    onSuccess: (answer, _vars, before) => {
+      // The daemon answers from its list cache; without a row there it knows
+      // only the number, so the title and base come from what was shown.
+      const shown = before?.listed ?? before?.detail;
+      const pr = shown ? { ...answer, title: answer.title || shown.title, baseBranch: answer.baseBranch || shown.baseBranch, url: answer.url || shown.url } : answer;
       if (!quiet) toast(t('memory.pulls.merged', { number: pr.number }), { description: pr.title });
       onMergedRef.current?.(pr);
       // GitHub's 200 is the news: the merge is done the moment it comes, and

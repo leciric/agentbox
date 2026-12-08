@@ -1006,6 +1006,8 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Cli
 		s.recordErr(errPRMergeFailed, "", err, repo.Owner, repo.Name)
 		return api.PullRequest{}, err
 	}
+	// Without a row (rare: the view listed it), the answer has no title or
+	// branches; the app fills them in from what it showed (usePullMerge).
 	out := api.PullRequest{Number: number, HeadSHA: headSHA}
 	if listed := s.listedPull(repo, number); listed != nil {
 		out = *listed
@@ -1026,9 +1028,11 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Cli
 	// its chat and deletes its machine and worktree, seconds on a shared home
 	// with a big node_modules — runs after the answer, under the daemon's
 	// context rather than the request's, which ends with it.
+	// freed is the goroutine's own copy: out is being returned meanwhile.
+	freed := out
 	s.mergeFrees.Go(func() {
 		ctx := s.background()
-		pr, ok := mergedPR(out)
+		pr, ok := mergedPR(freed)
 		if !ok {
 			// Not in the list cache (yet): GitHub says where it was from.
 			read, err := client.PullRequestByNumber(github.WithCaller(ctx, "merge"), repo, number)
@@ -1041,9 +1045,9 @@ func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Cli
 			if headSHA != "" {
 				pr.HeadSHA = headSHA
 			}
-			out = toAPIPullRequests([]github.PullRequest{pr})[0]
+			freed = toAPIPullRequests([]github.PullRequest{pr})[0]
 		}
-		s.afterMerge(ctx, p, repo, pr, string(method), out)
+		s.afterMerge(ctx, p, repo, pr, string(method), freed)
 	})
 	return out, nil
 }
