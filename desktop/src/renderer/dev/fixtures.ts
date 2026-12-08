@@ -3522,6 +3522,34 @@ function devOutput(project: string, id: string): T.SessionOutput {
 // agent-15), in place of devDiff's.
 export const devAgentDiffs = new Map<string, string>();
 
+// numstatOf is a diff's files as the daemon's ?files=true lists them.
+const numstatOf = (diff: string) =>
+  diff
+    .split(/^(?=diff --git )/m)
+    .filter((f) => f.startsWith('diff --git '))
+    .map((f) => {
+      const path = /^diff --git a\/.+? b\/(.+)$/m.exec(f)?.[1] ?? '';
+      const body = f.split('\n').filter((l) => !/^(\+\+\+|---)/.test(l));
+      return `${body.filter((l) => l.startsWith('+')).length}\t${body.filter((l) => l.startsWith('-')).length}\t${path}\n`;
+    })
+    .join('');
+
+// bigDiff is a change of n files, for a review's diff that must stay quick.
+export const bigDiff = (n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const name = `src/module${String(i).padStart(3, '0')}/handler${i}`;
+    return `diff --git a/${name}.ts b/${name}.ts
+--- a/${name}.ts
++++ b/${name}.ts
+@@ -1,4 +1,${6 + (i % 7)} @@
+ export function handler(req: Request) {
+-  return legacy(req);
+${Array.from({ length: 2 + (i % 7) }, (_, k) => `+  const step${k} = read${k}(req, ${i});`).join('\n')}
++  return fresh(req);
+ }
+`;
+  }).join('');
+
 const devDiff = (name: string) => `diff --git a/src/${name}.ts b/src/${name}.ts
 --- a/src/${name}.ts
 +++ b/src/${name}.ts
@@ -3584,8 +3612,14 @@ function sessionsRequest(method: string, path: string, body: unknown) {
   if (history && method === 'GET') return json(closedOf(decodeURIComponent(history[1])));
   const output = /^\/v1\/projects\/([^/]+)\/sessions\/([^/]+)\/output$/.exec(path);
   if (output && method === 'GET') return json(devOutput(decodeURIComponent(output[1]), decodeURIComponent(output[2])));
-  const diff = /^\/v1\/(?:archived-)?agents\/[^/]+\/([^/]+)\/diff$/.exec(path);
-  if (diff && method === 'GET') return { status: 200, body: devAgentDiffs.get(decodeURIComponent(diff[1])) ?? devDiff(decodeURIComponent(diff[1])), contentType: 'text/plain' };
+  const diff = /^\/v1\/(?:archived-)?agents\/[^/]+\/([^/?]+)\/diff(?:\?(.*))?$/.exec(path);
+  if (diff && method === 'GET') {
+    const q = new URLSearchParams(diff[2] ?? '');
+    const whole = devAgentDiffs.get(decodeURIComponent(diff[1])) ?? devDiff(decodeURIComponent(diff[1]));
+    if (q.get('files') === 'true') return { status: 200, body: numstatOf(whole), contentType: 'text/plain' };
+    const only = q.get('path');
+    return { status: 200, body: only ? whole.split(/^(?=diff --git )/m).filter((f) => f.startsWith(`diff --git a/${only} `)).join('') : whole, contentType: 'text/plain' };
+  }
   const act = /^\/v1\/projects\/([^/]+)\/sessions\/([^/]+)\/(snooze|close|reopen)$/.exec(path);
   if (act && method === 'POST') {
     const [project, id, verb] = [decodeURIComponent(act[1]), decodeURIComponent(act[2]), act[3]];

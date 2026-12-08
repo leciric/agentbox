@@ -257,6 +257,7 @@
 //                           the view's first paint (dev/mediaBench.tsx)
 //   &review=media           with ?app=, agent-15 (first waiting for review) holding 6 recordings and 4 screenshots and long check titles;
 //                           &review=lots, 36 pieces of media
+//   &diff=big               with ?app=, agent-15's diff is 150 files, for the review's one-file-at-a-time diff
 //   &review=pairs           with ?app=, agent-15 holding before/after pairs to compare
 //   &claims=agent           with &review=pairs, agent-15 declared two claims itself, one with a --focus box
 //   &review=big             with ?app=work, agent-41's pairs and screenshots at 1920×1080, 420×2000 and 3840×1080

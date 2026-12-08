@@ -503,8 +503,14 @@ func (s *Server) archivedDiff(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("%w: where this agent's branch started is no longer known", state.ErrNotFound)
 	}
 	stat, _ := strconv.ParseBool(r.URL.Query().Get("stat"))
-	text, err := gitrepo.DiffCommits(root, base, commit, stat)
-	if err != nil {
+	var text string
+	if files, _ := strconv.ParseBool(r.URL.Query().Get("files")); files {
+		list, err := gitrepo.NumstatRevs(root, base, commit)
+		if err != nil {
+			return err
+		}
+		text = gitrepo.FormatNumstat(list)
+	} else if text, err = gitrepo.DiffCommits(root, base, commit, stat, r.URL.Query()["path"]...); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

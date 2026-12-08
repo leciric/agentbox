@@ -1782,8 +1782,17 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("since must be %q", "verdict")
 	}
 	stat, _ := strconv.ParseBool(r.URL.Query().Get("stat"))
-	text, err := s.manager(nil).Diff(a, prBase(s.cachedPR(r.Context(), a)), stat)
-	if err != nil {
+	var text string
+	// ?files=true is the changed files with their counts, and ?path= (once or
+	// more) is only those files' patch: the review reads a big diff a file at
+	// a time.
+	if files, _ := strconv.ParseBool(r.URL.Query().Get("files")); files {
+		list, err := s.manager(nil).DiffFiles(a, prBase(s.cachedPR(r.Context(), a)))
+		if err != nil {
+			return err
+		}
+		text = gitrepo.FormatNumstat(list)
+	} else if text, err = s.manager(nil).Diff(a, prBase(s.cachedPR(r.Context(), a)), stat, r.URL.Query()["path"]...); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
