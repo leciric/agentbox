@@ -182,3 +182,42 @@ func TestTryReplace(t *testing.T) {
 		t.Fatal("an attempt after the first left the window refused")
 	}
 }
+
+// TestReleasedNotVanishedWhenEndIsLate: the daemon releases the runner, but
+// its end reaches the hub only after the runner has exited and its tunnel
+// dropped (a runner that doesn't wait for it, or an end slower than it
+// waits). The runner said it was released before answering, so the hub
+// records it as released, not vanished, and nothing counts it lost.
+func TestReleasedNotVanishedWhenEndIsLate(t *testing.T) {
+	s := newLostSetup(t, time.Hour)
+	ctx := context.Background()
+	if _, err := s.c.Release(ctx, s.p.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the released runner didn't exit")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	p, _ := s.c.Placement(ctx, s.p.ID)
+	for p.Status != hubapi.PoolClaimed && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		p, _ = s.c.Placement(ctx, s.p.ID)
+	}
+	if p.Status != hubapi.PoolClaimed || p.Left != hubapi.PoolLeftReleased {
+		t.Fatalf("tunnel down before the end: status %q, left %q, want claimed and released", p.Status, p.Left)
+	}
+	ended, err := s.c.End(ctx, s.p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Status != hubapi.PoolReleased || ended.Left != hubapi.PoolLeftReleased {
+		t.Fatalf("ended: status %q, left %q, want released and released", ended.Status, ended.Left)
+	}
+	select {
+	case l := <-s.lost:
+		t.Fatalf("a released machine was lost: %+v", l)
+	default:
+	}
+}

@@ -149,7 +149,10 @@ func PoolEnded(status string) bool {
 // Why the runner of a claimed placement left it (PoolPlacement.Left).
 const (
 	// PoolLeftReleased: the placement ended while a runner had it — its
-	// daemon, or the hub's admin, ended it.
+	// daemon, or the hub's admin, ended it. A runner its daemon released
+	// says so too, before it answers the release, so that its tunnel
+	// dropping before the daemon ends the placement isn't taken for it
+	// vanishing.
 	PoolLeftReleased = "released"
 	// PoolLeftDraining: the runner said it is stopping because its pod was
 	// told to (SIGTERM: a spot preemption, an eviction, a node drain or
@@ -165,7 +168,7 @@ const (
 
 // PoolRunnerLeaving is a runner saying it is going away (PathPoolRunnerLeaving).
 type PoolRunnerLeaving struct {
-	// Reason is PoolLeftDraining or PoolLeftIdle.
+	// Reason is PoolLeftDraining, PoolLeftIdle or PoolLeftReleased.
 	Reason string `json:"reason"`
 	// Pushed is set once its work in progress is pushed.
 	Pushed bool `json:"pushed,omitempty"`

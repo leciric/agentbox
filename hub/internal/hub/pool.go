@@ -644,8 +644,10 @@ func (s *Server) runnerLeaving(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
-		return httpError{http.StatusBadRequest, "a runner leaves draining or idle"}
+	switch req.Reason {
+	case hubapi.PoolLeftDraining, hubapi.PoolLeftIdle, hubapi.PoolLeftReleased:
+	default:
+		return httpError{http.StatusBadRequest, "a runner leaves draining, idle or released"}
 	}
 	// Stopping before its tunnel was ever up, it has nothing to push and
 	// its daemon is waiting on no tunnel: the placement goes back in the

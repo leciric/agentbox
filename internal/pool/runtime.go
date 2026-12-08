@@ -480,10 +480,12 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 // back, since the hub hands a claimed placement to no other.
 //
 // A runner that said why it went (draining, idle) won't dial again: its
-// placement ends as soon as its tunnel is down. OnLost hears of it.
+// placement ends as soon as its tunnel is down. OnLost hears of it. One
+// that said it was released is going because its daemon asked it to, which
+// ends the placement itself: no machine was lost.
 func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p hubapi.PoolPlacement) bool {
 	left := p.Status == hubapi.PoolClaimed && !p.ConnectedAt.IsZero()
-	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle
+	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle || p.Left == hubapi.PoolLeftReleased
 	now := time.Now()
 	r.mu.Lock()
 	since, seen := r.left[p.ID]
@@ -514,7 +516,7 @@ func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p huba
 	r.mu.Lock()
 	delete(r.left, p.ID)
 	r.mu.Unlock()
-	if ended && r.OnLost != nil {
+	if ended && r.OnLost != nil && p.Left != hubapi.PoolLeftReleased {
 		why := p.Left
 		if !said {
 			why = hubapi.PoolLeftVanished

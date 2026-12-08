@@ -761,6 +761,37 @@ func TestPoolRunnerLeft(t *testing.T) {
 				t.Fatalf("after its tunnel closed = %+v", got)
 			}
 		})
+
+		// Released by its daemon, the runner says so before answering; its
+		// tunnel then drops before the daemon's end reaches the hub (the
+		// runner exited first). That is no vanishing, before or after the end.
+		t.Run("released, tunnel down before the end", func(t *testing.T) {
+			p, _ := h.place(h.token, "released-early")
+			c := h.claim("pod-e", 0)
+			session, _, err := h.fakeRunner(c.RunnerToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.waitStatus(p.ID, hubapi.PoolConnected)
+			if code := status(h.do("POST", hubapi.PathPoolRunnerLeaving, c.RunnerToken, hubapi.PoolRunnerLeaving{Reason: hubapi.PoolLeftReleased, Pushed: true})); code != http.StatusNoContent {
+				t.Fatalf("leaving released = %d", code)
+			}
+			_ = session.Close()
+			got := h.waitStatus(p.ID, hubapi.PoolClaimed)
+			if got.Left != hubapi.PoolLeftReleased || !got.LeftPushed || got.LeftAt.IsZero() {
+				t.Fatalf("tunnel down = %+v", got)
+			}
+			// The vanished write runs after the tunnel's close is noticed:
+			// give it the time to, then see it didn't.
+			time.Sleep(100 * time.Millisecond)
+			if got := h.placement(p.ID); got.Left != hubapi.PoolLeftReleased {
+				t.Fatalf("after its tunnel closed = %+v", got)
+			}
+			ended := decode[hubapi.PoolPlacement](t, h.do("DELETE", hubapi.PathPoolPlacements+"/"+p.ID, h.token, nil), 200)
+			if ended.Status != hubapi.PoolReleased || ended.Left != hubapi.PoolLeftReleased || !ended.LeftPushed {
+				t.Fatalf("ended = %+v", ended)
+			}
+		})
 	})
 }
 

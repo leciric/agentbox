@@ -230,13 +230,12 @@ func Run(ctx context.Context, cfg Config) error {
 	// Pushed only when work is on the hub's ref: by this push, or by an
 	// earlier one that nothing has changed since. A runner that never cloned
 	// has nothing to push.
-	r.mu.Lock()
-	everPushed := r.pushed != (wipState{})
-	r.mu.Unlock()
-	r.leaving(leaving, err == nil && (res.Pushed || everPushed))
+	r.leaving(leaving, err == nil && (res.Pushed || r.everPushed()))
 	if why == "released" {
 		// Its daemon ends the placement as soon as it has the answer, which
-		// closes the tunnel: going first, the runner would look vanished.
+		// closes the tunnel. It said it was released before answering, so
+		// going first doesn't look like vanishing; waiting lets the daemon's
+		// end close the tunnel, rather than the hub hearing it drop.
 		select {
 		case <-gone:
 		case <-time.After(releaseWait):
@@ -246,6 +245,13 @@ func Run(ctx context.Context, cfg Config) error {
 	// The daemon's streams end now, rather than waiting to resume.
 	r.resumes.CloseAll(time.Second)
 	return nil
+}
+
+// everPushed reports whether work is on the hub's ref, pushed by this runner.
+func (r *runner) everPushed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pushed != (wipState{})
 }
 
 // releaseWait is how long a released runner waits for its daemon to end the
