@@ -14,6 +14,7 @@ import { formatTokens } from '../lib/chat';
 import { choiceName, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
 import { cn, errorMessage } from '../lib/utils';
 import { ModelByName } from './ModelByName';
+import { ProjectHooks } from './ProjectHooks';
 import { aiLabel } from './state';
 import { FolderIcon } from './v2/SidebarSections';
 import { Button } from './ui/button';
@@ -398,6 +399,19 @@ export function projectSettingGroups(project: T.Project, agents?: T.Agent[]): Se
           keywords: t('defaults.project.settleKeywords'),
           modified: project.settleHours !== 24,
           render: () => <SettlePicker project={project} />,
+        },
+      ],
+    },
+    {
+      id: 'hooks',
+      title: t('defaults.project.groupHooks'),
+      description: t('defaults.project.groupHooksDescription', { name }),
+      entries: [
+        {
+          id: 'hooks',
+          label: t('defaults.project.hooksLabel'),
+          keywords: t('defaults.project.hooksKeywords'),
+          render: () => <ProjectHooks project={project} />,
         },
       ],
     },

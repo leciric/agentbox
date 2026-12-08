@@ -3001,6 +3001,10 @@ const (
 	// "auto-stop idle agents" found it idle for as long as the setting allows.
 	// Summary is what to show for it, like "Stopped after 2h idle".
 	AgentIdleStopped = "idle_stopped"
+	// AgentHookFailed is one of the project's lifecycle hooks failing for
+	// the agent (hooks.go). Summary says which and why, like "Hook
+	// linear-ticket (before_create) failed: …".
+	AgentHookFailed = "hook_failed"
 	// AgentDockerPruned is the daemon freeing an agent's Docker space as it
 	// stopped it (Settings.DockerPruneOnStop). Summary says how much, like
 	// "Freed 24.0 GiB of Docker images and build cache". Only recorded when

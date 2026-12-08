@@ -6421,6 +6421,100 @@ pub struct ScheduleChange {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Hook {
+    pub id: String,
+    pub project: String,
+    pub name: String,
+    pub event: String,
+    pub connector: String,
+    pub tool: String,
+    pub arguments: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub required: bool,
+    #[serde(rename = "timeoutSeconds")]
+    pub timeout_seconds: i64,
+    #[serde(rename = "lastRun", skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<HookRun>,
+    pub runs: i64,
+    pub failed: i64,
+    #[serde(rename = "createdBy")]
+    pub created_by: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HookRun {
+    pub hook: String,
+    pub name: String,
+    pub event: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub test: bool,
+    #[serde(rename = "dryRun", skip_serializing_if = "is_empty")]
+    pub dry_run: bool,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub arguments: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub result: String,
+    pub at: String,
+    #[serde(rename = "durationMs")]
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HookRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+    #[serde(rename = "timeoutSeconds", skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HookTestRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub task: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub branch: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub model: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub how: String,
+    #[serde(rename = "prUrl", skip_serializing_if = "is_empty")]
+    pub pr_url: String,
+    #[serde(rename = "prNumber", skip_serializing_if = "is_empty")]
+    pub pr_number: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub before: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub call: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Todo {
     pub id: String,
     pub project: String,
@@ -8553,6 +8647,9 @@ pub const SESSION_WORKING: &str = "working";
 pub const SESSION_IDLE: &str = "idle";
 pub const EVENT_QUESTION: &str = "question";
 pub const EVENT_SCHEDULE: &str = "schedule";
+pub const EVENT_HOOKS: &str = "hooks";
+pub const HOOK_BEFORE_CREATE: &str = "before_create";
+pub const HOOK_AFTER_RETIRE: &str = "after_retire";
 pub const EVENT_TODO: &str = "todo";
 pub const EVENT_AGENT_EVENT: &str = "agent.event";
 pub const REVIEW_REVIEWED: &str = "reviewed";

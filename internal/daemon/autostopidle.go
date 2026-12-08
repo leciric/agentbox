@@ -153,6 +153,8 @@ func (s *Server) stopIdleAgent(ctx context.Context, m *agent.Manager, a state.Ag
 	if err := s.stopOnPurpose(a.Ref(), func() error { return s.stopAgent(ctx, m, a, "the agent went idle") }); err != nil {
 		return err
 	}
+	// Not agentRetired: an idle agent stopped this way wakes where it was, so
+	// its after_retire hooks (hooks.go) don't run.
 	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": "auto_stop_idle", "branch": a.Branch}, "")
 	s.record(ctx, api.AgentEvent{
 		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title,

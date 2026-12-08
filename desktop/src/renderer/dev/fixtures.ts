@@ -587,6 +587,16 @@ export function buildFixtures(): FixtureData {
       at: new Date(Date.now() - 20 * 60_000).toISOString(),
     },
     { id: 'e1', project: PROJECT, agent: 'agent-97', ref: `${PROJECT}/agent-97`, kind: 'created', at: new Date(Date.now() - 90_000).toISOString() },
+    // One of the project's lifecycle hooks failing for it (Overview's Hooks row).
+    {
+      id: 'e1h',
+      project: PROJECT,
+      agent: 'agent-97',
+      ref: `${PROJECT}/agent-97`,
+      kind: 'hook_failed',
+      summary: 'Hook slack-post (before_create) failed: the connector slack is signed out: sign in again under Settings → Connectors',
+      at: new Date(Date.now() - 89_000).toISOString(),
+    },
     {
       id: 'e2',
       project: PROJECT,
@@ -3089,6 +3099,8 @@ export function installDevBridge(): void {
         devState.agents = devState.agents.map((a) => (a.ref === ref ? { ...a, state: 'running', chat: 'ready' } : a));
         return { status: 200, body: JSON.stringify(devState.agents.find((a) => a.ref === ref)), contentType: 'application/json' };
       }
+      // The project's lifecycle hooks, in its Settings.
+      if (method === 'GET' && /^\/v1\/projects\/[^/]+\/hooks$/.test(path)) return { status: 200, body: JSON.stringify(hookFixtures()), contentType: 'application/json' };
       // An agent's goal set or cleared (internal/daemon/goals.go): kept on
       // the agent, as the daemon's next agents list would have it.
       const goalOf = method === 'PUT' || method === 'DELETE' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/goal$/.exec(path) : null;
@@ -3298,6 +3310,72 @@ export function richStreamText(which: 'open' | 'tall'): string {
   return ['Here is the page:', '', `${fence}html preview`, '<!doctype html><html><body><h3>Tall page</h3>', ...rows, ...(which === 'tall' ? ['</body></html>', fence, '', 'And that was all.'] : [])].join('\n');
 }
 
+// hookFixtures are a project's lifecycle hooks: a ticket opened for every
+// agent, a required one that last failed, and the ticket closed with the
+// pull request, its arguments as long as a real template gets.
+export function hookFixtures(): T.Hook[] {
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const base = { project: PROJECT, createdBy: 'lead', createdAt: at(3000), updatedAt: at(3000), timeoutSeconds: 30 };
+  return [
+    {
+      ...base,
+      id: 'h1',
+      name: 'linear-ticket',
+      event: 'before_create',
+      connector: 'linear',
+      tool: 'create_issue',
+      arguments: '{"team":"AGB","title":"{{title}}","description":"{{task}}\\n\\nAgent {{agent}} on {{branch}}","labels":["agentbox"]}',
+      required: true,
+      runs: 42,
+      failed: 1,
+      lastRun: {
+        hook: 'h1',
+        name: 'linear-ticket',
+        event: 'before_create',
+        agent: 'agent-97',
+        ok: true,
+        arguments: '{"team":"AGB","title":"Reminders page","description":"Build the reminders page with a list and an editor"}',
+        result: '{"issue":{"id":"AGB-1288","url":"https://linear.app/acme/issue/AGB-1288/reminders-page","state":"Todo"}}',
+        at: at(2),
+        durationMs: 840,
+      },
+    },
+    {
+      ...base,
+      id: 'h2',
+      name: 'slack-post',
+      event: 'before_create',
+      connector: 'slack',
+      tool: 'post_message',
+      arguments: '{"channel":"#agents","text":"{{agent}} started: {{title}}"}',
+      runs: 40,
+      failed: 3,
+      lastRun: {
+        hook: 'h2',
+        name: 'slack-post',
+        event: 'before_create',
+        agent: 'agent-97',
+        ok: false,
+        error: 'the connector slack is signed out: sign in again under Settings → Connectors',
+        arguments: '{"channel":"#agents","text":"agent-97 started: Reminders page"}',
+        at: at(2),
+        durationMs: 120,
+      },
+    },
+    {
+      ...base,
+      id: 'h3',
+      name: 'close-ticket',
+      event: 'after_retire',
+      connector: 'linear',
+      tool: 'update_issue',
+      arguments: '{"id":"{{before.linear-ticket.json.issue.id}}","state":"Done","comment":"{{how}}: {{pr.url}}"}',
+      timeoutSeconds: 60,
+      runs: 0,
+      failed: 0,
+    },
+  ];
+}
 // remoteAgents are agents the lead runs on the user's other machines, one of
 // each status the rail tells apart, one with a long title on a machine with a
 // long name, for the rail's width, and one on a paired AgentBox's computer.

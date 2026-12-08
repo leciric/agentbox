@@ -121,6 +121,7 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 		{"pause_schedule", "schedules", `{"action":"pause","id":"x"}`, "PATCH /v1/project/schedules/x paused=true"},
 		{"pause_schedule paused false", "schedules", `{"action":"resume","id":"x"}`, "PATCH /v1/project/schedules/x paused=false"},
 		{"delete_schedule", "schedules", `{"action":"delete","id":"x"}`, "DELETE /v1/project/schedules/x"},
+		{"list_hooks", "hooks", `{"action":"list"}`, "GET /v1/project/hooks"},
 		{"list_todos", "todos", `{"action":"list"}`, "GET /v1/project/todos"},
 		{"add_todo", "todos", `{"action":"add","text":"t"}`, "POST /v1/project/todos"},
 		{"check_todo", "todos", `{"action":"check","id":"x"}`, "PATCH /v1/project/todos/x"},
@@ -137,8 +138,8 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 			t.Errorf("%s, now %s(%s), called %v, want %s", tc.old, tc.tool, tc.args, got, tc.route)
 		}
 	}
-	if len(tools) != 24 {
-		t.Errorf("the lead has %d tools, want 24", len(tools))
+	if len(tools) != 25 {
+		t.Errorf("the lead has %d tools, want 25", len(tools))
 	}
 }
 
@@ -171,8 +172,10 @@ func TestLeadToolsBudget(t *testing.T) {
 	// user's todo list. 1 KiB more for appearance, the app's look, whose
 	// fields come back from its show rather than sitting in its schema. Half a
 	// KiB more for placement on create_agent and fan_out. Half a KiB more for
-	// move_agent, which moves an agent between this machine and a pool.
-	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9
+	// move_agent, which moves an agent between this machine and a pool. 4 KiB
+	// more for hooks, the agent lifecycle hooks, whose schema carries the
+	// placeholders a hook's arguments may use.
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}

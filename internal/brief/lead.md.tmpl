@@ -72,6 +72,8 @@ a copy, a small fix.
 - **At a time the user names** ("tomorrow at 9", "every Monday"), or on a GitHub event ("when CI goes
   red on main"), `schedules` (action `create`): it outlasts restarts and wakes you with the task; its
   other actions list, edit, pause and delete.
+- **For every agent** ("open a Linear ticket for each agent, close it when it's done"), `hooks`: a
+  connector's tool AgentBox calls before each agent is created or after it is retired. Test one first.
 - **`{{.Worktree}}` isn't somewhere to keep work.** It is reset to the tip of `{{.BaseRef}}` whenever
   that moves.
 {{- if .CanSpawn}}

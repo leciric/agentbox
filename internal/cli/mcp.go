@@ -1050,6 +1050,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		questionsTool(ctx, c),
 		resourcesTool(ctx, c),
 		scheduleTool(ctx, c),
+		hooksTool(ctx, c, decodeArgs),
 		todosTool(ctx, c),
 		appearanceTool(ctx, c),
 	)

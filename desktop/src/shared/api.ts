@@ -3867,6 +3867,62 @@ export interface ScheduleChange {
   project: string;
 }
 
+export interface Hook {
+  id: string;
+  project: string;
+  name: string;
+  event: string;
+  connector: string;
+  tool: string;
+  arguments: string;
+  required?: boolean;
+  timeoutSeconds: number;
+  lastRun?: HookRun;
+  runs: number;
+  failed: number;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HookRun {
+  hook: string;
+  name: string;
+  event: string;
+  agent?: string;
+  test?: boolean;
+  dryRun?: boolean;
+  ok: boolean;
+  error?: string;
+  arguments?: string;
+  result?: string;
+  at: string;
+  durationMs: number;
+}
+
+export interface HookRequest {
+  name?: string;
+  event?: string;
+  connector?: string;
+  tool?: string;
+  arguments?: string;
+  required?: boolean;
+  timeoutSeconds?: number;
+}
+
+export interface HookTestRequest {
+  agent?: string;
+  title?: string;
+  task?: string;
+  branch?: string;
+  model?: string;
+  how?: string;
+  prUrl?: string;
+  prNumber?: number;
+  before?: Record<string, string>;
+  call?: boolean;
+}
+
 export interface Todo {
   id: string;
   project: string;
@@ -5226,6 +5282,9 @@ export const SessionWorking = "working";
 export const SessionIdle = "idle";
 export const EventQuestion = "question";
 export const EventSchedule = "schedule";
+export const EventHooks = "hooks";
+export const HookBeforeCreate = "before_create";
+export const HookAfterRetire = "after_retire";
 export const EventTodo = "todo";
 export const EventAgentEvent = "agent.event";
 export const ReviewReviewed = "reviewed";

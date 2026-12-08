@@ -215,7 +215,7 @@ func (s *Server) removeFinishedIn(ctx context.Context, p state.Project, now time
 			s.logf("removing %s: %v", st.Ref(), err)
 			continue
 		}
-		s.captureEvent(ctx, st.Project, st.Name, "agent_retired", map[string]any{"how": "auto", "branch": st.Branch, "reason": reason}, "")
+		s.agentRetired(ctx, st.Agent, api.RetireDestroy, reason)
 		s.noteLifecycle(ctx, st.Project, st.Name, api.ChatLifecycleRemoved, fmt.Sprintf(
 			"Removed by automatic cleanup: %s, and it had been idle %s. Its branch, chat and media are kept: restore it from Past agents, or with agentbox restore %s.",
 			reason, idleDurationWords(now.Sub(lastMoved(f))), st.Ref()))

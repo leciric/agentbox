@@ -1560,6 +1560,7 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			Connectors:   connectors,
 			Task:         task,
 			Queued:       queued != "",
+			BeforeCreate: s.beforeCreate(req),
 			// Kept with the agent until its AI tool has it (agenttasks.go):
 			// the minutes its machine takes to make are minutes AgentBox may
 			// stop in, and this job's memory goes with it.
@@ -1693,7 +1694,7 @@ func (s *Server) destroyAgent(w http.ResponseWriter, r *http.Request) error {
 	if err := s.destroyAgentNow(r.Context(), s.manager(s.cfg.Log), a, opts); err != nil {
 		return err
 	}
-	s.captureEvent(r.Context(), a.Project, a.Name, "agent_retired", map[string]any{"how": "destroy", "branch": a.Branch}, "")
+	s.agentRetired(r.Context(), a, api.RetireDestroy, "destroyed")
 	s.countFeature(api.FeatureAgentDestroy)
 	if a.Status != state.AgentQueued {
 		s.recordAgentFinished(r.Context(), a, "destroyed")

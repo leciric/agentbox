@@ -441,6 +441,10 @@ type CreateOptions struct {
 	// and branch it was queued with. The daemon starts every one of them as
 	// it starts (leftoverqueue.go).
 	Queued bool
+	// BeforeCreate runs once the agent's name and branch are chosen and
+	// before anything is made for it: the project's before_create hooks
+	// (internal/daemon/hooks.go). An error refuses the create.
+	BeforeCreate func(context.Context, state.Agent) error
 	// Added, when set, is called once the agent's row is added, before its
 	// worktree or machine is made, with the agent as it was added; an error
 	// fails the create. The daemon keeps the agent's task there
@@ -622,6 +626,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		connectors:    opts.Connectors,
 		task:          opts.Task,
 		queued:        queued,
+		beforeCreate:  opts.BeforeCreate,
 		added:         opts.Added,
 		awaitImage:    awaitImage,
 	})
@@ -707,6 +712,7 @@ type plan struct {
 	awaitImage    func(context.Context, state.Agent) error // see CreateOptions.AwaitImage; nil when the image is ready
 	restore       *RestoreOptions                          // see CreateOptions.Restore
 	startAt       string                                   // where the worktree starts, when not baseCommit (a restore)
+	beforeCreate  func(context.Context, state.Agent) error // see CreateOptions.BeforeCreate
 }
 
 // LeftBehindError is a create that failed and couldn't take back the agent it
@@ -780,6 +786,11 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		a.Placement = pool.PoolPrefix + pl.pool
 	} else if _, err := os.Stat(a.Worktree); err == nil {
 		return state.Agent{}, fmt.Errorf("%s already exists: remove it or choose another --name", a.Worktree)
+	}
+	if pl.beforeCreate != nil {
+		if err := pl.beforeCreate(ctx, a); err != nil {
+			return state.Agent{}, fmt.Errorf("creating %s: %w", a.Ref(), err)
+		}
 	}
 
 	// Undo steps run even when ctx was cancelled (Ctrl-C).

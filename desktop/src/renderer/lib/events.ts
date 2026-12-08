@@ -195,6 +195,12 @@ export function connectEvents(queryClient: QueryClient): void {
         }
         break;
       }
+      case T.EventHooks: {
+        // A hook was made, changed or removed, or one of them ran.
+        const change = event.data as T.ScheduleChange;
+        void queryClient.invalidateQueries({ queryKey: ['hooks', change.project] });
+        break;
+      }
       case T.EventSchedule: {
         // A schedule was made, changed or removed, or one of them ran.
         const change = event.data as T.ScheduleChange;

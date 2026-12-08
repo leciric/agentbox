@@ -521,6 +521,28 @@
     "height": 900
   },
   {
+    "id": "settings-hooks-dark",
+    "description": "Settings searched for \"hooks\": a project's agent lifecycle hooks, read-only, with each one's last run, a failed one among them — dark",
+    "query": "settings=project:agentbox&theme=dark",
+    "width": 1280,
+    "height": 1000,
+    "fill": [
+      "[data-settings-search]",
+      "hooks"
+    ]
+  },
+  {
+    "id": "settings-hooks-narrow-light",
+    "description": "The same hooks in a narrow window, where long arguments and results must wrap rather than widen the page — light",
+    "query": "settings=project:agentbox&theme=light",
+    "width": 480,
+    "height": 1000,
+    "fill": [
+      "[data-settings-search]",
+      "hooks"
+    ]
+  },
+  {
     "id": "settings-search-narrow-dark",
     "description": "Settings searched for \"memory\" in a narrow window, where the sections are a row of chips — dark",
     "query": "settings=models&theme=dark",

@@ -210,7 +210,7 @@ func (s *Server) retireOne(ctx context.Context, m *agent.Manager, a state.Agent,
 		s.agentBack(a.Ref())
 		return err
 	}
-	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": how, "branch": a.Branch}, "")
+	s.agentRetired(ctx, a, how, "retired")
 	s.removeActiveAgent(ctx, a.Project, a.Name)
 	return nil
 }

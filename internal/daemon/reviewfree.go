@@ -53,7 +53,7 @@ func (s *Server) freeReviewed(ctx context.Context, a state.Agent, why string, pr
 		s.logf("%s: %s; freeing its machine: %v", a.Ref(), why, err)
 		return
 	}
-	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": api.RetireDestroy, "branch": a.Branch, "reason": why}, "")
+	s.agentRetired(ctx, a, api.RetireDestroy, why)
 	s.removeActiveAgent(ctx, a.Project, a.Name)
 	s.logf("%s: %s; machine freed, the agent is now a past agent", a.Ref(), why)
 	s.recordAgentFinished(ctx, a, "retired")
