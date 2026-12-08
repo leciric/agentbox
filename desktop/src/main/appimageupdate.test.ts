@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { AppUpdateState } from '../shared/appimageupdate.ts';
-import { AppUpdates, type Updater } from './appimageupdate.ts';
+import { AppUpdates, downloadAttempts, type Updater } from './appimageupdate.ts';
 
 // FakeUpdater stands in for electron-updater's AppImageUpdater: the feed
 // offers `offered`, downloading reports progress, and installing can fail the
@@ -13,6 +13,9 @@ class FakeUpdater extends EventEmitter implements Updater {
   autoInstallOnAppQuit = true;
   allowPrerelease = false;
   allowDowngrade = false;
+  disableDifferentialDownload = false;
+  failures = 0;
+  downloads = 0;
   feeds: string[] = [];
   installed: [boolean | undefined, boolean | undefined][] = [];
   offered = '0.12.0';
@@ -29,6 +32,12 @@ class FakeUpdater extends EventEmitter implements Updater {
     return { isUpdateAvailable: this.newer || this.allowDowngrade, updateInfo: { version: this.offered } };
   }
   async downloadUpdate() {
+    this.downloads++;
+    if (this.failures > 0) {
+      this.failures--;
+      this.emit('download-progress', { percent: 50 });
+      throw new Error('net::ERR_CONNECTION_TIMED_OUT');
+    }
     this.emit('download-progress', { percent: 12.5 });
     this.emit('download-progress', { percent: 12.9 });
     this.emit('download-progress', { percent: 100 });
@@ -46,7 +55,7 @@ const release = { version: '0.12.0', url: 'https://downloads.agentbox.linting.de
 function setup(version = '0.11.0') {
   const updater = new FakeUpdater();
   const published: AppUpdateState[] = [];
-  const updates = new AppUpdates(updater, version, (s) => published.push(s));
+  const updates = new AppUpdates(updater, version, (s) => published.push(s), async () => {});
   return { updater, published, updates };
 }
 
@@ -139,4 +148,29 @@ test('an install electron-updater reports failed, by event, ends failed', async 
   assert.equal(state.state, 'failed');
   assert.match((state as { error: string }).error, /EACCES/);
   assert.equal(updater.listenerCount('error'), 0);
+});
+
+test('it turns off the differential download', () => {
+  const { updater } = setup();
+  assert.equal(updater.disableDifferentialDownload, true);
+});
+
+test('a download that fails part way is tried again, and progress starts over', async () => {
+  const { updater, published, updates } = setup();
+  updater.failures = 2;
+  const state = await updates.download(release);
+  assert.deepEqual(state, { state: 'ready', version: '0.12.0' });
+  assert.equal(updater.downloads, 3);
+  assert.deepEqual(
+    published.filter((s) => s.state === 'downloading').map((s) => s.state === 'downloading' && s.percent),
+    [0, 50, 0, 50, 0, 12, 100],
+  );
+});
+
+test('it gives up when the download keeps failing', async () => {
+  const { updater, updates } = setup();
+  updater.failures = 99;
+  const state = await updates.download(release);
+  assert.deepEqual(state, { state: 'failed', version: '0.12.0', error: 'net::ERR_CONNECTION_TIMED_OUT' });
+  assert.equal(updater.downloads, downloadAttempts);
 });
