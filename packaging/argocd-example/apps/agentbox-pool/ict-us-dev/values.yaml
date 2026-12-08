@@ -1,75 +1,66 @@
-# agentbox-pool on ict-us-dev: RODC's on-prem Kubernetes, not AKS. Nothing
-# here assumes Azure: no Envoy Gateway, no managed-csi, no Entra.
+# agentbox-pool on ict-us-dev: Nutanix NKP on-prem in the RODC datacenter
+# (kube/Arc name nkp-ict-us-innovations-dev, Kubernetes 1.34), reached by
+# Argo CD through Azure Arc / argocd-agent. Not AKS.
 #
 # Every key exists in the chart's values.yaml (packaging/helm/agentbox-pool in
-# leciric/agentbox, where each one is documented). What depends on how RODC
-# runs the cluster is a placeholder marked "PENDENTE: doc RODC"; the README's
-# "Pendências" section lists them with the wiki pages that answer them.
+# leciric/agentbox, where each one is documented). What the RODC docs don't
+# say yet is a placeholder marked "PENDENTE"; the README's "Pendências"
+# section lists them.
 #
 # Helm merges maps: a key of the chart's defaults that must go is set to null
 # here (the chart's nodeSelectors pin AKS's pools and arm64).
 
 agentbox-pool:
-  # Objects are named agentbox-pool-hub, agentbox-pool-postgres,
-  # agentbox-pool-runner…, whatever the Argo CD Application is called.
+  # Objects are named agentbox-pool-hub, agentbox-pool-runner…, whatever the
+  # Argo CD Application is called.
   fullnameOverride: agentbox-pool
 
-  # PENDENTE: doc RODC — the pull secret for acrinnovationcloud.azurecr.io,
-  # if the cluster has no pull access to it already. With GHCR (public
-  # packages), leave this empty.
-  imagePullSecrets:
-    - name: acr-pull
+  # The cluster pulls only from acrinnovationcloud.azurecr.io, whose pull
+  # secret is already copied to every namespace. If a pod's pull is refused
+  # (401), name that Secret here: the runner pods use their own ServiceAccount.
+  imagePullSecrets: []
 
   hub:
     image:
-      # PENDENTE: doc RODC — the registry the cluster pulls from. The mirror
-      # (README) copies ghcr.io/leciric/agentbox-hub here at the same tag.
-      # Alternative: ghcr.io/leciric/agentbox-hub.
+      # The mirror (README, mirror.yml) copies the image here at the same tag.
       repository: acrinnovationcloud.azurecr.io/agentbox/agentbox-hub
       tag: ""          # the chart's appVersion
 
     # The address daemons reach the hub at; it goes in the links the hub
-    # makes. Must match ingress.host. PENDENTE: doc RODC (DNS).
-    url: https://agentbox-pool.pendente-rodc.example
+    # makes. Must match httpRoute.hostnames.
+    url: https://agentbox.dev.ict.saiapplications.com
 
     replicas: 2
 
     # Argo CD renders without a cluster (no Helm `lookup`): without a Secret
     # of its own the chart would make a new internal secret on every sync.
-    # Made by hand (README, step 4), key "secret".
+    # Made by hand (README), key "secret".
     internalSecret:
       existingSecret: agentbox-hub-internal
 
-    # The hub serves plain HTTP; TLS ends at the Ingress.
+    # Exposed with a Gateway API HTTPRoute, as perrotti-argocd's
+    # apps/nginx-arc-test/ict-us-dev (nginx.dev.ict.saiapplications.com).
+    # No standard-service ingress or internal DNS on this cluster.
     ingress:
-      enabled: true
-      className: pendente-rodc            # PENDENTE: doc RODC — the IngressClass
-      host: agentbox-pool.pendente-rodc.example   # PENDENTE: doc RODC (DNS)
-      # PENDENTE: doc RODC — how certificates are issued (cert-manager
-      # ClusterIssuer annotation, or a wildcard Secret already in place), and
-      # the controller's timeouts: runners and daemons keep long-lived
-      # WebSocket tunnels through it (for ingress-nginx, raise
-      # proxy-read-timeout / proxy-send-timeout to 3600).
-      annotations: {}
-      tls:
-        - secretName: agentbox-pool-tls  # PENDENTE: doc RODC
-          hosts: [agentbox-pool.pendente-rodc.example]
-
-    # No Gateway API on RODC (that is the AKS deploy's ci/aks-gateway.yaml).
-    httpRoute:
       enabled: false
+    httpRoute:
+      enabled: true
+      hostnames: [agentbox.dev.ict.saiapplications.com]
+      parentRefs:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          name: pendente-gateway            # PENDENTE: the Gateway nginx-arc-test attaches to
+          namespace: pendente-gateway-ns    # PENDENTE: its namespace (and sectionName, if any)
+      # Runner and daemon tunnels are long-lived WebSockets: the Gateway must
+      # set no request timeout and a long idle timeout on this route.
+      # PENDENTE: if the Gateway is Envoy Gateway, turn this on (it makes the
+      # BackendTrafficPolicy); otherwise configure the implementation's own.
+      envoyTrafficPolicy:
+        enabled: false
 
     # Sign in with Microsoft stays off: the owner claims the hub with its setup
-    # link and lets devices in by pairing (hub/README.md). Turn on
-    # only with an Entra app registration made for this hub (ci/entra.yaml):
-    #   auth:
-    #     entra:
-    #       enabled: true
-    #       tenantId: 00000000-0000-0000-0000-000000000000   # placeholder
-    #       clientId: 00000000-0000-0000-0000-000000000000   # placeholder
-    #       clientSecret:
-    #         existingSecret: agentbox-hub-entra             # key client-secret
-    #   everyoneAdmin: true
+    # link and lets devices in by pairing (hub/README.md). Turn on only with an
+    # Entra app registration made for this hub (the chart's ci/entra.yaml).
     auth:
       entra:
         enabled: false
@@ -78,61 +69,59 @@ agentbox-pool:
     # here, so the hub shows no cost.
     cost: null
 
-    # The chart's defaults pin AKS's agentbox.io/pool: hub pool and its taint.
-    # PENDENTE: doc RODC — the hub and Postgres are long-lived: on-demand
-    # nodes (linplod) suit them better, if a pod may select that pool directly.
+    # No nodeSelector: the cluster strips AKS selectors (agentpool) anyway.
+    # The nulls only clear the chart's AKS defaults and their taints.
     nodeSelector:
       agentbox.io/pool: null
-      agentpool: linpla
     tolerations: []
 
-  # The database in the cluster: one Postgres pod with a PVC.
+  # Azure Database for PostgreSQL over the VPN / Private Resolver, by DSN in a
+  # Secret made by hand (key dsn), as in the chart's ci/external-dsn.yaml:
+  #   postgres://<user>:<password>@<server>.postgres.database.azure.com:5432/agentbox?sslmode=require
+  # The chart has no workload identity and the hub takes only a password DSN
+  # (no Entra token), so global.identity.workloadIdentity doesn't apply: see
+  # the README's gaps. No PVC and nothing secret in git.
   database:
-    mode: postgres
-    postgres:
-      image:
-        # PENDENTE: doc RODC — whether the cluster reaches Docker Hub. If not,
-        # the mirror workflow copies it to
-        # acrinnovationcloud.azurecr.io/agentbox/postgres.
-        repository: docker.io/library/postgres
-        tag: 17-alpine
-      # Argo CD renders without `lookup`: an empty password would be a new
-      # random one on every sync and lock the hub out of its database. It goes
-      # into a DSN unescaped, so letters, digits and - only. Don't commit the
-      # real one: inject it at sync (README, "Senha do Postgres").
-      password: PENDENTE-injetar-no-sync
-      persistence:
-        size: 10Gi
-        storageClassName: pendente-rodc   # PENDENTE: doc RODC — "" is the cluster's default class
-      nodeSelector:
-        agentbox.io/pool: null
-        agentpool: linpla
-      tolerations: []
+    mode: external
+    external:
+      existingSecret: agentbox-pool-dsn
+      existingSecretKey: dsn
 
-  # Alternative: an external Postgres, its DSN in a Secret made by hand
-  # (key dsn), as in the chart's ci/external-dsn.yaml. Nothing then goes in
-  # git and there is no PVC; replace the database block above with:
+  # Alternative: Postgres in the cluster, one pod with a PVC. Replace the
+  # database block above with:
   #
   # database:
-  #   mode: external
-  #   external:
-  #     existingSecret: agentbox-pool-dsn
-  #     existingSecretKey: dsn
+  #   mode: postgres
+  #   postgres:
+  #     image:
+  #       repository: acrinnovationcloud.azurecr.io/agentbox/postgres   # mirror.yml
+  #       tag: 17-alpine
+  #     # Argo CD renders without `lookup`: an empty password would be a new
+  #     # random one on every sync. Letters, digits and - only (it goes into a
+  #     # DSN unescaped); inject it at sync, don't commit it.
+  #     password: PENDENTE-injetar-no-sync
+  #     persistence:
+  #       size: 10Gi
+  #       storageClassName: pendente-rodc   # PENDENTE: the cluster's storage class is undocumented
+  #     nodeSelector:
+  #       agentbox.io/pool: null
+  #     tolerations: []
 
   # What every runner pod claims placements with: made by the hub, put in
   # this Secret by hand (README, after the deploy), key "secret".
   runnerSecret:
     existingSecret: agentbox-runner
 
-  # One runner pod per pending placement, at most this many at once.
+  # The chart never installs KEDA: keda.enabled only makes the ScaledJob and
+  # its TriggerAuthentication, for the KEDA the cluster already runs
+  # (devops-keda-ict-us-dev). At most this many runner pods at once.
   keda:
     enabled: true
     maxReplicaCount: 10
 
   runner:
     image:
-      # PENDENTE: doc RODC — as hub.image. Alternative:
-      # ghcr.io/leciric/agentbox-runner.
+      # Multi-arch (amd64 and arm64), mirrored like the hub.
       repository: acrinnovationcloud.azurecr.io/agentbox/agentbox-runner
       tag: ""
     resources:
@@ -141,28 +130,20 @@ agentbox-pool:
         memory: 2Gi
         ephemeral-storage: 5Gi
 
-    # Docker and Compose in each agent: makes runner pods privileged.
-    # PENDENTE: doc RODC — the namespace's Pod Security level must allow
-    # privileged pods, and the nodes should be dedicated to runners.
+    # Docker and Compose in each agent: the runner container runs privileged
+    # (README, Kyverno). false: no Docker, no privileged.
     docker:
       enabled: true
 
-    # linpla, as the pattern's test app (ondemand-test). The chart's defaults
-    # (arm64, AKS's agentbox.io/pool: spaces and its Spot taints) removed.
+    # No nodeSelector, as the hub: the nulls clear the chart's arm64 and AKS
+    # pool defaults, and [] its Spot tolerations.
     nodeSelector:
       kubernetes.io/arch: null
       agentbox.io/pool: null
-      agentpool: linpla
     tolerations: []
-    # Variant: on-demand nodes (linplod). The cluster switches a pod labelled
-    # this way to that pool, so keep the nodeSelector above as it is:
-    #   podLabels:
-    #     compute.stefanini.com/priority: ondemand
-    podLabels: {}
 
     # Runners reach DNS and the internet only, never private ranges.
-    # PENDENTE: doc RODC — the CNI must enforce NetworkPolicy, and the DNS
-    # pods must carry k8s-app: kube-dns in kube-system (the chart's default
-    # runner.networkPolicy.dns), or set that selector here.
+    # PENDENTE: the DNS pods must carry k8s-app: kube-dns in kube-system (the
+    # chart's runner.networkPolicy.dns), or set that selector here.
     networkPolicy:
       enabled: true

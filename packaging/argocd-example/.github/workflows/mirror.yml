@@ -1,6 +1,7 @@
-# Mirror: copies one AgentBox version's pool chart and images from GHCR to
-# acrinnovationcloud, where the pattern's charts are. Run by hand with the
-# version Chart.yaml pins, before bumping it. Not one of the pattern's
+# Mirror: copies one AgentBox version's pool chart and hub/runner images from
+# where AgentBox publishes them (GHCR, which ict-us-dev can't pull from) to
+# acrinnovationcloud, the only registry this deploy uses. Run by hand with
+# the version Chart.yaml pins, before bumping it. Not one of the pattern's
 # workflows: specific to a chart published outside the organisation.
 name: mirror
 on:
@@ -10,7 +11,7 @@ on:
         description: "AgentBox version, without v (e.g. 0.19.0-nightly.20261208.239)"
         required: true
       postgres:
-        description: "Also copy docker.io/library/postgres:17-alpine"
+        description: "Also copy docker.io/library/postgres:17-alpine (only for the in-cluster Postgres alternative)"
         type: boolean
         default: false
 permissions:

@@ -15,8 +15,8 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.22.1
-      # The pattern's registry. Not needed for oci://ghcr.io/leciric/charts
-      # (public). ACR_USERNAME/ACR_PASSWORD: a token with pull on the
+      # acrinnovationcloud, where the chart is mirrored.
+      # ACR_USERNAME/ACR_PASSWORD: a token with pull on the
       # charts repository.
       - name: Log in to the chart registry
         env:

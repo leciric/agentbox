@@ -1,24 +1,19 @@
-# agentbox-pool on ict-us-dev (RODC, on-prem Kubernetes): an umbrella chart
+# agentbox-pool on ict-us-dev (Nutanix NKP on-prem, RODC): an umbrella chart
 # with one dependency, in the GitOps repo's apps/<app>/<env>/ layout. Its
 # values go under the dependency's name (agentbox-pool:) in values.yaml.
 apiVersion: v2
 name: agentbox-pool
-description: AgentBox's agent pool (hub, Postgres, KEDA runner pods) on ict-us-dev
+description: AgentBox's agent pool (hub and KEDA runner pods) on ict-us-dev
 type: application
 version: 0.1.0
 appVersion: "0.19.0-nightly.20261208.239"
 dependencies:
   - name: agentbox-pool
-    # The mirror in the pattern's registry, the same one standard-service
-    # comes from (oci://acrinnovationcloud.azurecr.io/charts). The chart and
-    # the hub/runner images get there with the mirror workflow
-    # (.github/workflows/mirror.yml); see the README.
+    # acrinnovationcloud, the only registry for this deploy: the chart and the
+    # hub/runner images get there with the mirror workflow (mirror.yml), from
+    # where AgentBox publishes them (README).
     repository: oci://acrinnovationcloud.azurecr.io/charts
-    # Alternative, with no mirror: the chart as AgentBox publishes it, public
-    # on GHCR (.github/workflows/pool-images.yml in leciric/agentbox):
-    # repository: oci://ghcr.io/leciric/charts
-    #
-    # The chart's version is the AgentBox release's or nightly's (v prefix
-    # dropped), and its images default to the same tag. Only nightlies of the
-    # pool exist so far: move to 0.19.0 once it is released.
+    # The AgentBox release's or nightly's version (v prefix dropped); the
+    # images default to the same tag. Only nightlies of the pool exist so
+    # far: move to 0.19.0 once it is released, mirroring it first.
     version: 0.19.0-nightly.20261208.239
