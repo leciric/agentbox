@@ -1,0 +1,46 @@
+# Mirror: copies one AgentBox version's pool chart and images from GHCR to
+# acrinnovationcloud, where the pattern's charts are. Run by hand with the
+# version Chart.yaml pins, before bumping it. Not one of the pattern's
+# workflows: specific to a chart published outside the organisation.
+name: mirror
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "AgentBox version, without v (e.g. 0.19.0-nightly.20261208.239)"
+        required: true
+      postgres:
+        description: "Also copy docker.io/library/postgres:17-alpine"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    env:
+      ACR: acrinnovationcloud.azurecr.io
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - uses: imjasonh/setup-crane@v0.4
+      - name: Log in to ACR
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_PUSH_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PUSH_PASSWORD }}
+        run: |
+          echo "$ACR_PASSWORD" | helm registry login "$ACR" -u "$ACR_USERNAME" --password-stdin
+          echo "$ACR_PASSWORD" | crane auth login "$ACR" -u "$ACR_USERNAME" --password-stdin
+      - name: Chart
+        run: |
+          helm pull oci://ghcr.io/leciric/charts/agentbox-pool --version "$VERSION"
+          helm push "agentbox-pool-$VERSION.tgz" "oci://$ACR/charts"
+      - name: Images (both architectures, digests kept)
+        run: |
+          crane copy "ghcr.io/leciric/agentbox-hub:$VERSION" "$ACR/agentbox/agentbox-hub:$VERSION"
+          crane copy "ghcr.io/leciric/agentbox-runner:$VERSION" "$ACR/agentbox/agentbox-runner:$VERSION"
+      - name: Postgres
+        if: ${{ inputs.postgres }}
+        run: crane copy docker.io/library/postgres:17-alpine "$ACR/agentbox/postgres:17-alpine"

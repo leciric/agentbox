@@ -1,0 +1,36 @@
+# Validate: every apps/<app>/<env>/ chart a PR touches builds its dependency,
+# lints and renders with its values. The same commands as the README's.
+name: validate
+on:
+  pull_request:
+    paths: ["apps/**", "argocd.yaml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      # The pattern's registry. Not needed for oci://ghcr.io/leciric/charts
+      # (public). ACR_USERNAME/ACR_PASSWORD: a token with pull on the
+      # charts repository.
+      - name: Log in to the chart registry
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: echo "$ACR_PASSWORD" | helm registry login acrinnovationcloud.azurecr.io -u "$ACR_USERNAME" --password-stdin
+      - name: Lint and render each environment
+        run: |
+          set -euo pipefail
+          for dir in apps/*/*/; do
+            [ -f "$dir/Chart.yaml" ] || continue
+            app=$(basename "$(dirname "$dir")")
+            echo "== $dir"
+            helm dependency build "$dir"
+            helm lint --strict "$dir" -f "$dir/values.yaml"
+            helm template "$app" "$dir" -n "$(yq '.namespace' argocd.yaml)" -f "$dir/values.yaml" > /dev/null
+          done

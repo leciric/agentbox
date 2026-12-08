@@ -1,0 +1,11 @@
+# What the GitOps repo's Argo CD registration reads: the namespace the apps
+# deploy to and the environments, each a directory apps/<app>/<env>/.
+#
+# igor-test-argocd (the pattern) declares [ict-dev, na-dev]. This example
+# has only apps/agentbox-pool/ict-us-dev/, so it declares that directory.
+# PENDENTE: confirm with the GitOps repo's owners whether the name here is
+# the directory's (ict-us-dev) or the pattern's alias for it (ict-dev), and
+# rename the directory or this entry to match.
+namespace: agentbox
+environments:
+  - ict-us-dev
