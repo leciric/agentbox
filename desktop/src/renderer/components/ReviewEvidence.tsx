@@ -183,6 +183,12 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
           event.preventDefault();
           (event.currentTarget as HTMLElement | null)?.focus();
         }}
+        // Esc closes the Ask for changes box first, then the review.
+        onEscapeKeyDown={(event) => {
+          if (!asking) return;
+          event.preventDefault();
+          setAsking(false);
+        }}
       >
         {/* The dialog's own close (×, Esc) sits at the top right, past the bar. */}
         <header className="flex min-w-0 shrink-0 items-center gap-3 border-b border-line-faint py-2.5 pl-4 pr-12" data-review-top>
@@ -245,11 +251,6 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   sendAsk();
-                }
-                if (e.key === 'Escape') {
-                  // Esc leaves the box, not the review.
-                  e.stopPropagation();
-                  setAsking(false);
                 }
               }}
               placeholder={t('review.evidence.askPlaceholder', { agent: item.agent })}
