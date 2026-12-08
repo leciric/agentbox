@@ -34,7 +34,7 @@
   .rp-legend .rp-key.off { opacity: .45; text-decoration: line-through; }
   .rp-chart svg.brushable { cursor: crosshair; touch-action: pan-y; user-select: none; }
   .rp-chart svg.brushable .hit { cursor: crosshair; }
-  .rp-chart .brush { fill: var(--brand-wash); stroke: var(--accent); stroke-width: 1; pointer-events: none; }
+  .rp-chart .brush { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 1.5; pointer-events: none; }
   .rp-quick button { padding-inline: 9px; }
   .rp-load { margin-top: 12px; }
   .rp-load tr { cursor: pointer; }
@@ -1050,7 +1050,8 @@
   //   its name changes) and off (hidden until its legend entry is clicked).
   //   fmt: an axis value as text; title(i): a column's tooltip title;
   //   pick(i): what clicking column i does; brush(i, j): what dragging
-  //   across columns i to j does; max: a fixed top of the axis.
+  //   across columns i to j does; max: a fixed top of the axis; sparse:
+  //   thin a time axis's day labels out to what fits.
   function chart(host, o) {
     const n = o.labels.length;
     const width = Math.max(260, host.clientWidth || 600), height = o.height || 190;
@@ -1147,6 +1148,7 @@
     }
     svg.append(band);
     host.replaceChildren(legend, svg);
+    if (o.sparse) sparseLabels(host);
   }
 
   // Labels every day only: a time axis draws a label at each day's start,
@@ -1180,8 +1182,7 @@
     chart($('rc-load'), { labels, labelWidth: 1, height: 220, max: 100, fmt: (v) => Math.round(v) + '%', tipFmt: pct, unit: 'number',
       aria: `Peak ${metric === 'cpu' ? 'CPU' : 'memory'} per node, ${stepName}`,
       title: (i) => starts[i].toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-      lines, pick: null, brush: n > 1 ? (i, j) => zoomTo({ from: isoDay(starts[i]), to: isoDay(starts[j]) }) : null, unzoom });
-    sparseLabels($('rc-load'));
+      lines, pick: null, brush: n > 1 ? (i, j) => zoomTo({ from: isoDay(starts[i]), to: isoDay(starts[j]) }) : null, unzoom, sparse: true });
     const since = L.since ? new Date(L.since) : null;
     $('rp-load-empty').textContent = since ? 'No runner reported its node\'s load in this range.' : 'No runner has reported its node\'s load yet: runners from this version on send it every minute.';
     const at = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -1272,8 +1273,7 @@
       lines: [{ name: 'Nodes', color: '--c-accent', values: H.map((x) => x.nodes) }],
       // Pool max (KEDA's most pods) dwarfs what runs: hidden until asked for.
       refs: [{ name: `Pool max, ${r.maxRunners} runners`, key: 'pool-max', value: r.maxRunners, off: true }, { name: `${r.maxNodes} nodes at most`, key: 'max-nodes', value: r.maxNodes }],
-      pick: null, brush: H.length > 1 ? (i, j) => zoomTo({ from: isoDay(new Date(H[i].start)), to: isoDay(new Date(H[j].start)) }) : null, unzoom: zoom.unzoom });
-    sparseLabels($('rc-nodes'));
+      pick: null, brush: H.length > 1 ? (i, j) => zoomTo({ from: isoDay(new Date(H[i].start)), to: isoDay(new Date(H[j].start)) }) : null, unzoom: zoom.unzoom, sparse: true });
     $('rc-nodes-note').textContent = (nodesSince ? `Nodes are counted from ${nodesSince.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, when runners began reporting theirs, and only nodes with a runner on them: an empty node isn't seen. ` : 'No runner has reported its node yet: nodes show as 0. ')
       + 'A runner counts from its claim to its end.';
     renderNodeLoad(r, zoom.unzoom);
