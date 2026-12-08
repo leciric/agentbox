@@ -472,6 +472,8 @@ export const enUS = {
   'review.evidence.pair': 'Before / after',
   'review.evidence.before': 'Before',
   'review.evidence.after': 'After',
+  'review.evidence.prev': 'Previous',
+  'review.evidence.next': 'Next',
   'review.evidence.checks': 'Checks',
   'review.openPage': 'Open in browser',
   'review.new': 'New',

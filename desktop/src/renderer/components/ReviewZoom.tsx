@@ -560,11 +560,11 @@ export const placeholderShape: Size = { w: 1600, h: 1000 };
 // can be stored landscape and play portrait, rotated. Unknown (undefined)
 // while a piece recorded without a size loads, which the stage shows as a
 // placeholder rather than guess a shape and stretch it to it.
-export function usePicSize(item: T.MediaItem): Size | undefined {
-  const known = sizeOf(item.meta);
+export function usePicSize(item: T.MediaItem | undefined): Size | undefined {
+  const known = item && sizeOf(item.meta);
   const [loaded, setLoaded] = useState<{ url: string; size: Size }>();
-  const url = mediaUrl(item);
-  const { kind } = item;
+  const url = item ? mediaUrl(item) : '';
+  const kind = item?.kind;
   useEffect(() => {
     if (!url) return;
     const run = { live: true };
