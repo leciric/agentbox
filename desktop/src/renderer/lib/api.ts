@@ -619,6 +619,7 @@ export const api = {
   // newest first, a page at a time (query: filter, q, limit, cursor).
   workPage: (query: URLSearchParams, name?: string) => page<T.WorkPage>(`${name ? `${project(name)}/work` : '/v1/work'}?${query}`),
   review: (ref: string, req: T.ReviewRequest) => call<void>('POST', `${agent(ref)}/review`, req),
+  decline: (ref: string, req: T.DeclineRequest) => call<T.DeclineResult>('POST', `${agent(ref)}/decline`, req),
   requestChanges: (ref: string, req: T.RequestChangesRequest) => call<T.ChatItem>('POST', `${agent(ref)}/request-changes`, req),
   // Notes on lines of an agent's diff, drafts until Request changes sends them.
   reviewNotes: (ref: string) => call<T.ReviewNote[]>('GET', `${agent(ref)}/review-notes`),

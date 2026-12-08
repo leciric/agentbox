@@ -2753,6 +2753,14 @@ export interface RequestChangesRequest {
   notes?: number[];
 }
 
+export interface DeclineRequest {
+  fingerprint?: string;
+}
+
+export interface DeclineResult {
+  pr?: PullRequest;
+}
+
 export interface ReviewNote {
   id: number;
   target?: string;

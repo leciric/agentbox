@@ -1168,6 +1168,9 @@ var lanRefused = []struct {
 	why    string
 	routes []string
 }{
+	{"Declining an agent's work closes its pull request and stops it: the phone's review sends it back or approves, and Decline is the computer's", []string{
+		"POST /v1/agents/{project}/{agent}/decline",
+	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
 	}},
