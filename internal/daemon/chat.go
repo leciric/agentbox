@@ -36,6 +36,14 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 		return nil, err
 	}
 	if !a.IsLead() {
+		// A pool agent's works on while AgentBox is away (pooldetached.go).
+		if proc, err := s.launchPoolChat(ctx, m, a, status); proc != nil || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
+			return proc, nil
+		}
 		stderr := chat.NewTail()
 		p, err := m.ChatStart(ctx, a, status, stderr)
 		if err != nil {

@@ -60,6 +60,9 @@ type Config struct {
 	// IdleAfter is how long it runs with no request and no byte on any
 	// stream before it pushes its work and exits. 2 hours when zero.
 	IdleAfter time.Duration
+	// DetachedKeep is how much of a detached command's output it keeps:
+	// runnerapi.DetachedKeep when zero.
+	DetachedKeep int64
 	// PushEvery is how often it pushes its work in progress. 10 minutes when
 	// zero.
 	PushEvery time.Duration
@@ -137,6 +140,8 @@ type runner struct {
 
 	usage *usageSampler // the pod's latest Usage
 
+	detached map[string]*detached // detached commands by id (detach.go), under mu
+
 	released chan struct{} // closed when the daemon releases it
 	release  sync.Once
 }
@@ -212,6 +217,12 @@ func Run(ctx context.Context, cfg Config) error {
 				r.logf("pushing the work in progress: %v", err)
 			}
 		case <-idle.C:
+			// A turn running in a detached chat is work, with nobody
+			// attached and nothing said for a while: a long build, a
+			// daemon that is away. One waiting on the user's answer isn't.
+			if r.turning() {
+				r.touch()
+			}
 			if since := time.Since(time.Unix(0, r.lastActive.Load())); since >= cfg.IdleAfter {
 				why, leaving = fmt.Sprintf("idle for %s", since.Round(time.Minute)), hubapi.PoolLeftIdle
 			}
@@ -243,6 +254,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}
 	r.stopListens()
+	r.killDetached()
 	// The daemon's streams end now, rather than waiting to resume.
 	r.resumes.CloseAll(time.Second)
 	return nil

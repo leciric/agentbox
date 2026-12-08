@@ -82,11 +82,36 @@ type Conn struct {
 	// legacy are the sessions whose agent answers with modes and models
 	// rather than configOptions, by session ID (legacy.go).
 	legacy map[string]*legacySession
+
+	firstID int64
+	orphan  func(result json.RawMessage, err *Error)
 }
 
 // NewConn reads messages from r until it ends, and writes to w.
 func NewConn(r io.Reader, w io.Writer, h Handler) *Conn {
-	c := &Conn{w: w, handler: h, pending: map[int64]chan response{}, done: make(chan struct{})}
+	return NewConnWith(r, w, h, ConnOptions{})
+}
+
+// ConnOptions are for a connection to an agent that another client spoke to
+// before: a pool agent's adapter, reattached to by a daemon that started
+// after the one that launched it.
+type ConnOptions struct {
+	// FirstID is the id of the connection's first request, above any the
+	// client before it sent, whose answers may still come.
+	FirstID int64
+	// Orphan, when set, gets each response to a request with an id below
+	// FirstID: the client before this one sent it. It is called on the
+	// goroutine that reads the connection, as Handler's methods are, and must
+	// not block.
+	Orphan func(result json.RawMessage, err *Error)
+}
+
+// NewConnWith is NewConn with o.
+func NewConnWith(r io.Reader, w io.Writer, h Handler, o ConnOptions) *Conn {
+	c := &Conn{w: w, handler: h, pending: map[int64]chan response{}, done: make(chan struct{}), firstID: o.FirstID, orphan: o.Orphan}
+	if o.FirstID > 0 {
+		c.nextID = o.FirstID - 1
+	}
 	go c.read(r)
 	return c
 }
@@ -230,6 +255,9 @@ func (c *Conn) dispatch(line []byte) {
 		c.mu.Unlock()
 		switch {
 		case !ok:
+			if c.orphan != nil && id < c.firstID {
+				c.orphan(m.Result, m.Error)
+			}
 		case m.Error != nil:
 			ch <- response{err: m.Error}
 		default:

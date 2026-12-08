@@ -898,18 +898,22 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
 	loops.Go(func() { s.resumePairedLeads(ctx) })
+	// Agents placed on pools are where they were: their sockets come back.
+	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
+		s.logf("pool agents: %v", err)
+	}
+	// Their chats kept working in their runners: what they left open stays
+	// open until the daemon has reattached to them (pooldetached.go).
+	poolChats := s.expectPoolChats(ctx)
 	// The turns the last daemon left running carry on (restart.go), once the
-	// API that their chats' tools call back is up.
-	loops.Go(func() { s.continueTurns(ctx) })
+	// API that their chats' tools call back is up; those of the pool chats
+	// reattached to are running still.
+	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
 	// What an earlier release left queued starts now (leftoverqueue.go).
 	loops.Go(func() { s.startLeftoverQueue(ctx) })
 	s.startRemote(ctx)
-	// Agents placed on pools are where they were: their sockets come back.
-	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
-		s.logf("pool agents: %v", err)
-	}
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
 	go s.updateBaseTools(ctx)
