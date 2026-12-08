@@ -197,15 +197,20 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      # fpm makes the .pacman's .MTREE with bsdtar. Most runner images have
-      # it; apt is the slow, sometimes hanging way, so only when one doesn't.
-      - name: Install bsdtar, unless the runner has it
+      # fpm makes the .pacman's .MTREE with bsdtar, which the runner image
+      # doesn't have. apt installs it alongside the rest, from the image's
+      # package lists (an apt-get update took minutes, and has hung), and
+      # under a timeout.
+      - name: Install bsdtar and the app's packages, and compile Go meanwhile
         run: |
-          if command -v bsdtar; then exit 0; fi
-          apt() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; }
-          apt install -y --no-install-recommends libarchive-tools || { apt update && apt install -y --no-install-recommends libarchive-tools; }
-
-      - run: scripts/release-prepare.sh linux
+          install_bsdtar() {
+            command -v bsdtar && return
+            apt() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; }
+            apt install -y --no-install-recommends libarchive-tools || { apt update && apt install -y --no-install-recommends libarchive-tools; }
+          }
+          install_bsdtar >"$RUNNER_TEMP/bsdtar.log" 2>&1 &
+          scripts/release-prepare.sh linux
+          wait "$!" || { cat "$RUNNER_TEMP/bsdtar.log"; exit 1; }
 
       # Ubuntu's xz compresses the .deb on one thread unless told otherwise
       # (newer xz uses them all by default): a minute and a half of the
