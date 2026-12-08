@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -825,7 +826,14 @@ func TestRemoteEventsOnce(t *testing.T) {
 				_, _ = fmt.Fprintf(w, ": connected\n\nevent: chat\ndata: %s\n\n", event)
 			}))
 			defer owner.Close()
-			s := &Server{peering: newPeeringState(), events: newBroker()}
+			// remoteEventsOnce starts sendLeadProjects, which reads the store: a
+			// Server with none panicked in it once the test had moved on.
+			store, err := state.Open(filepath.Join(t.TempDir(), "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			s := &Server{store: store, peering: newPeeringState(), events: newBroker()}
 			events, unsubscribe := s.events.subscribe()
 			defer unsubscribe()
 			c := &remoteConn{r: state.ShareRemote{ID: "r1", Name: "Alice", URL: owner.URL}, token: "tok"}
