@@ -183,14 +183,14 @@ export function markItemReviewed(queryClient: QueryClient, item: T.ReviewItem, t
 
 // dropFromList takes an agent off the lists on screen at once, before the
 // daemon's answer refreshes them.
-function dropFromList(queryClient: QueryClient, ref: string) {
+export function dropFromList(queryClient: QueryClient, ref: string) {
   queryClient.setQueriesData<T.ReviewPage | InfiniteData<T.ReviewPage, string>>({ queryKey: ['review'] }, (data) => withoutAgent(data, ref));
 }
 
 function VerdictText({ item, now }: { item: T.ReviewItem; now?: number }) {
   const t = useT();
   const when = item.reviewedAt ? timeAgo(item.reviewedAt, now) : '';
-  return <>{t(item.verdict === 'dismissed' ? 'review.verdict.dismissed' : item.verdict === 'changes' ? 'review.verdict.changes' : 'review.verdict.reviewed', { when })}</>;
+  return <>{t(item.verdict === 'dismissed' ? 'review.verdict.dismissed' : item.verdict === 'declined' ? 'review.verdict.declined' : item.verdict === 'changes' ? 'review.verdict.changes' : 'review.verdict.reviewed', { when })}</>;
 }
 
 // settleMs is how long after an agent comes up its verdicts wait before
@@ -972,7 +972,7 @@ function ReviewCarousel({
         </span>
       </div>
       {item.verdict && (
-        <Badge variant={item.verdict === 'dismissed' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0 max-sm:hidden" data-review-verdict={item.verdict}>
+        <Badge variant={item.verdict === 'dismissed' || item.verdict === 'declined' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0 max-sm:hidden" data-review-verdict={item.verdict}>
           <VerdictText item={item} />
         </Badge>
       )}

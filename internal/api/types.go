@@ -3194,7 +3194,24 @@ const (
 	ReviewReviewed  = "reviewed"
 	ReviewDismissed = "dismissed"
 	ReviewChanges   = "changes"
+	// ReviewDeclined is what Decline records: the user refused the work.
+	ReviewDeclined = "declined"
 )
+
+// DeclineRequest is POST /v1/agents/{project}/{agent}/decline: the user
+// refuses the work they saw (by its Fingerprint). The agent's open pull
+// request is closed, the review is marked declined and the agent is deleted
+// with its worktree and branch. It needs no reason: Request changes is where
+// the user says what to do instead.
+type DeclineRequest struct {
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// DeclineResult says what Decline did: PR is the pull request it closed, nil
+// when the agent had none open.
+type DeclineResult struct {
+	PR *PullRequest `json:"pr,omitempty"`
+}
 
 // RequestChangesRequest is POST /v1/agents/{project}/{agent}/request-changes:
 // what the user wants changed in the work they saw (by its Fingerprint),

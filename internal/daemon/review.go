@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/state"
 
@@ -627,6 +628,71 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.refreshAgentsBehind()
 	return writeJSON(w, http.StatusAccepted, api.TellResult{ChatItem: t.item, Woke: t.woke})
+}
+
+// declineAgent is POST /v1/agents/{project}/{agent}/decline: the user refuses
+// the agent's work from the review, and it all goes. Its open pull request is
+// closed on GitHub, the review is recorded as declined (on the work they saw)
+// and the agent is destroyed with its worktree and its branch, whatever they
+// hold. Its media stays, as in any destroy. With no open pull request the
+// first step is skipped and the rest still happens.
+//
+// The pull request is closed first: when GitHub refuses (no token, no write
+// access) nothing else has changed and the user can try again. Destroying
+// is the one step that can't be undone, so it comes last.
+func (s *Server) declineAgent(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	a, err := s.agentFromPath(r)
+	if err != nil {
+		return err
+	}
+	var req api.DeclineRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.store.Project(ctx, a.Project)
+	if err != nil {
+		return err
+	}
+	fingerprint := req.Fingerprint
+	if fingerprint == "" {
+		if items := s.reviewItems(ctx, p, []state.Agent{a}, false); len(items) > 0 {
+			fingerprint = items[0].Fingerprint
+		}
+	} else if json.Unmarshal([]byte(fingerprint), &reviewMark{}) != nil {
+		return fmt.Errorf("fingerprint %q isn't one this list gave", fingerprint)
+	}
+	var closed *api.PullRequest
+	if pr := s.prFor(ctx, a); pr != nil && pr.State == "open" {
+		client, repo, err := s.githubFor(p)
+		if err != nil {
+			return noGitHubToken(err)
+		}
+		if err := client.ClosePullRequest(ctx, repo, pr.Number); err != nil {
+			return fmt.Errorf("closing pull request #%d: %w", pr.Number, err)
+		}
+		pr.State = "closed"
+		closed = pr
+		s.pulls.invalidate(repo.String())
+	}
+	s.setFreeWhenIdle(a.Ref(), false)
+	if err := s.store.SetAgentReview(ctx, state.AgentReview{
+		Project: a.Project, Agent: a.Name, Verdict: api.ReviewDeclined, Fingerprint: fingerprint, At: time.Now(),
+	}); err != nil {
+		return err
+	}
+	s.captureEvent(ctx, a.Project, a.Name, "review_declined", map[string]any{"pr_closed": closed != nil}, "")
+	s.events.publish(api.EventReview, a.Project)
+	opts := agent.DestroyOptions{Force: true, DeleteBranch: true}
+	if closed != nil {
+		opts.PR = archivedPR(closed)
+	}
+	if err := s.destroyAgentNow(ctx, s.manager(s.cfg.Log), a, opts); err != nil {
+		return fmt.Errorf("declined, but deleting %s failed: %w", a.Ref(), err)
+	}
+	s.recordAgentFinished(ctx, a, "declined")
+	s.refreshAgents(ctx)
+	return writeJSON(w, http.StatusOK, api.DeclineResult{PR: closed})
 }
 
 // changesMessage is what an agent is told when the user asks for changes

@@ -1263,6 +1263,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/work", s.allWork)
 	h("POST /v1/agents/{project}/{agent}/review", s.reviewAgent)
 	h("POST /v1/agents/{project}/{agent}/request-changes", s.requestChanges)
+	h("POST /v1/agents/{project}/{agent}/decline", s.declineAgent)
 	h("GET /v1/agents/{project}/{agent}/review-notes", s.listReviewNotes)
 	h("POST /v1/agents/{project}/{agent}/review-notes", s.addReviewNote)
 	h("PATCH /v1/agents/{project}/{agent}/review-notes/{id}", s.editReviewNote)

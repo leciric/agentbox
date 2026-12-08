@@ -536,6 +536,14 @@ func (c Client) Merge(ctx context.Context, repo Repo, number int, method MergeMe
 	return c.do(ctx, http.MethodPut, path, body, nil)
 }
 
+// ClosePullRequest closes a pull request without merging it.
+func (c Client) ClosePullRequest(ctx context.Context, repo Repo, number int) error {
+	body := struct {
+		State string `json:"state"`
+	}{State: "closed"}
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number), body, nil)
+}
+
 // labelPages bounds how many pages of 100 Labels reads: a repository with more
 // than 500 labels shows its first 500.
 const labelPages = 5

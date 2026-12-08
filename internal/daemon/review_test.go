@@ -3,11 +3,14 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -268,6 +271,205 @@ func holdMachine(t *testing.T, a state.Agent) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(a.Worktree, "wip.txt"), []byte("not committed"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// commitIn makes a commit of a's own on its branch, which is what its pull
+// request is recognised by, and returns it.
+func commitIn(t *testing.T, a state.Agent) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(a.Worktree, "settings.txt"), []byte("settings"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, a.Worktree, "add", "settings.txt")
+	testutil.Git(t, a.Worktree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "Settings page")
+	return testutil.Git(t, a.Worktree, "rev-parse", "HEAD")
+}
+
+// declineStub is a GitHub that answers the pull request lookup with an open
+// one for head and records every write it gets, in order.
+type declineStub struct {
+	mu    sync.Mutex
+	calls []string
+	body  map[string]string
+	fail  bool // refuse to close
+}
+
+func (g *declineStub) saw() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.calls)
+}
+
+func (w *wakeTest) githubWith(t *testing.T, head string, open bool) *declineStub {
+	t.Helper()
+	p, err := w.srv.store.Project(context.Background(), "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, w.testDaemon, p.Root)
+	g := &declineStub{body: map[string]string{}}
+	stub := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pulls") && strings.Contains(r.URL.Path, "/commits/"):
+			if !open {
+				_, _ = rw.Write([]byte(`[]`))
+				return
+			}
+			_, _ = fmt.Fprintf(rw, `[{"number":9,"title":"Settings page","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","base":{"ref":"main"},"head":{"ref":"agentbox/settings-page","sha":%q}}]`, head)
+		case strings.HasSuffix(r.URL.Path, "/check-runs"):
+			_, _ = rw.Write([]byte(`{"total_count":0}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/hello-stack/pulls":
+			_, _ = rw.Write([]byte(`[]`)) // the project's own list, read behind the scenes
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/hello-stack":
+			_, _ = rw.Write([]byte(`{"default_branch":"main","permissions":{"push":true}}`))
+		case r.Method == http.MethodPost || r.Method == http.MethodPatch:
+			b, _ := io.ReadAll(r.Body)
+			g.mu.Lock()
+			g.calls = append(g.calls, r.Method+" "+r.URL.Path)
+			g.body[r.Method+" "+r.URL.Path] = string(b)
+			g.mu.Unlock()
+			if g.fail && r.Method == http.MethodPatch {
+				rw.WriteHeader(http.StatusForbidden)
+				_, _ = rw.Write([]byte(`{"message":"Resource not accessible"}`))
+				return
+			}
+			_, _ = rw.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected GitHub call: %s %s", r.Method, r.URL.Path)
+			rw.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(stub.Close)
+	w.setGitHub(t, stub.URL)
+	return g
+}
+
+// Declining refuses the work outright: the pull request is closed, the review
+// records "declined" and the agent is deleted with its worktree and branch.
+func TestDeclineClosesThePullRequestAndDeletesTheAgent(t *testing.T) {
+	t.Parallel()
+	w := newWakeTest(t)
+	ctx := context.Background()
+	a, err := w.srv.store.Agent(ctx, "hello-stack", "agent-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := w.githubWith(t, commitIn(t, a), true)
+	w.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Added the settings page.", time.Now()))
+	// The list's pull request comes from the project's cache, which the first
+	// read only starts to fill.
+	var list []api.ReviewItem
+	waitFor(t, "the list to know the pull request", func() bool {
+		list = readyToReview(t, w.testDaemon, "hello-stack")
+		return len(list) == 1 && list[0].PR != nil
+	})
+	res, err := w.client.Decline(ctx, a.Ref(), api.DeclineRequest{Fingerprint: list[0].Fingerprint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PR == nil || res.PR.Number != 9 || res.PR.State != "closed" {
+		t.Errorf("result = %+v, want pull request #9 closed", res.PR)
+	}
+	want := []string{"PATCH /repos/acme/hello-stack/pulls/9"}
+	if got := g.saw(); !slices.Equal(got, want) {
+		t.Errorf("GitHub writes = %v, want only the close", got)
+	}
+	if got := g.body[want[0]]; !strings.Contains(got, `"closed"`) {
+		t.Errorf("close = %s", got)
+	}
+	r, ok, err := w.srv.store.AgentReviewOf(ctx, "hello-stack", "agent-02")
+	if err != nil || !ok || r.Verdict != api.ReviewDeclined || r.Fingerprint != list[0].Fingerprint {
+		t.Fatalf("the verdict = %+v (%v, %v), want declined", r, ok, err)
+	}
+	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 0 {
+		t.Errorf("a declined agent is still ready to review: %+v", got)
+	}
+	assertDeleted(t, w, a)
+}
+
+// assertDeleted checks that a's machine, worktree and branch are gone.
+func assertDeleted(t *testing.T, w *wakeTest, a state.Agent) {
+	t.Helper()
+	if got := w.order(t, "incus delete"); got[0] < 0 {
+		t.Error("the agent's machine was never deleted")
+	}
+	if _, err := w.srv.store.Agent(context.Background(), "hello-stack", a.Name); err == nil {
+		t.Error("the agent is still live")
+	}
+	if _, err := os.Stat(a.Worktree); err == nil {
+		t.Error("its worktree is still there")
+	}
+	p, err := w.srv.store.Project(context.Background(), "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := testutil.Git(t, p.Root, "branch", "--list", a.Branch); out != "" {
+		t.Errorf("branch %s was not deleted: %q", a.Branch, out)
+	}
+}
+
+// With no pull request there is nothing to close, and the review is still
+// declined and the agent deleted.
+func TestDeclineWithoutAPullRequestStillDeclinesAndDeletes(t *testing.T) {
+	t.Parallel()
+	w := newWakeTest(t)
+	ctx := context.Background()
+	a, err := w.srv.store.Agent(ctx, "hello-stack", "agent-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := w.githubWith(t, commitIn(t, a), false)
+	w.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Added the settings page.", time.Now()))
+	res, err := w.client.Decline(ctx, a.Ref(), api.DeclineRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PR != nil {
+		t.Errorf("closed %+v, but there was no pull request", res.PR)
+	}
+	if got := g.saw(); len(got) != 0 {
+		t.Errorf("wrote to GitHub: %v", got)
+	}
+	if r, ok, _ := w.srv.store.AgentReviewOf(ctx, "hello-stack", "agent-02"); !ok || r.Verdict != api.ReviewDeclined {
+		t.Errorf("the verdict = %+v, want declined", r)
+	}
+	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 0 {
+		t.Errorf("a declined agent is still ready to review: %+v", got)
+	}
+	assertDeleted(t, w, a)
+}
+
+// When GitHub won't close the pull request nothing else happens: the agent
+// stays in Ready to review, running, to try again.
+func TestDeclineChangesNothingWhenGitHubRefuses(t *testing.T) {
+	t.Parallel()
+	w := newWakeTest(t)
+	ctx := context.Background()
+	a, err := w.srv.store.Agent(ctx, "hello-stack", "agent-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := w.githubWith(t, commitIn(t, a), true)
+	g.fail = true
+	w.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Added the settings page.", time.Now()))
+	if _, err := w.client.Decline(ctx, a.Ref(), api.DeclineRequest{}); err == nil || !strings.Contains(err.Error(), "#9") {
+		t.Fatalf("err = %v, want the refusal naming pull request #9", err)
+	}
+	if _, ok, _ := w.srv.store.AgentReviewOf(ctx, "hello-stack", "agent-02"); ok {
+		t.Error("the review was recorded though the pull request stayed open")
+	}
+	if got := readyToReview(t, w.testDaemon, "hello-stack"); len(got) != 1 {
+		t.Errorf("want agent-02 still ready to review, got %+v", got)
+	}
+	if got := w.order(t, "incus delete", "incus stop"); got[0] >= 0 || got[1] >= 0 {
+		t.Error("the agent's machine was touched")
+	}
+	if _, err := os.Stat(a.Worktree); err != nil {
+		t.Errorf("the worktree is gone: %v", err)
+	}
+	if _, err := w.client.Decline(ctx, "hello-stack/agent-99", api.DeclineRequest{}); err == nil {
+		t.Error("declined an agent that doesn't exist")
 	}
 }
 

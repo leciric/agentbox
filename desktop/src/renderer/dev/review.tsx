@@ -895,6 +895,16 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
     const reply: T.ChatItem = { id: `rc-${Date.now()}`, turn: '', kind: 'user', text, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     return { status: 202, body: JSON.stringify(reply), contentType: 'application/json' };
   }
+  // Decline: the agent leaves Ready to review as declined, its pull request closed.
+  const declined = method === 'POST' && /^\/v1\/agents\/[^/]+\/([^/]+)\/decline$/.exec(path);
+  if (declined) {
+    const agent = declined[1];
+    const item = waiting.find((i) => i.agent === agent);
+    waiting = waiting.filter((i) => i.agent !== agent);
+    if (item) decided = [{ ...item, verdict: 'declined', reviewedAt: new Date().toISOString() }, ...decided];
+    const pr = item?.pr && item.pr.state === 'open' ? { ...item.pr, state: 'closed' } : undefined;
+    return { status: 200, body: JSON.stringify({ pr } satisfies T.DeclineResult), contentType: 'application/json' };
+  }
   // agent-17's diff: it opened no pull request.
   if (method === 'GET' && route === `/v1/agents/${PROJECT}/agent-17/diff`) {
     const diff = [
