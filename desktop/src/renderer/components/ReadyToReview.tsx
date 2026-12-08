@@ -20,6 +20,7 @@ import { awaitingReview } from '../lib/work';
 import { DiffTable, useHighlighted } from './DiffTable';
 import { ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
+import { EvidenceReview } from './ReviewEvidence';
 import { ShareButton } from './ShareButton';
 import { useProjectPages } from './pages/usePages';
 import { pullDetailQuery, PullRequestView } from './PullRequestModal';
@@ -68,6 +69,9 @@ export function ReviewDialog({
   onOpenChat?: (item: T.ReviewItem, past: boolean) => void;
 }) {
   const t = useT();
+  // The desktop reviews on one page of evidence (ReviewEvidence.tsx); the
+  // phone's web app keeps the claim deck (ReviewCarousel, below).
+  const phone = usePhoneReview();
   const items = walkItems(pageItems(pages.data), session?.project);
   const current = session && (items.find((i) => i.ref === session.item.ref) ?? session.item);
   // Work that waits for no verdict (Work's past, reviewed or running agents)
@@ -101,7 +105,8 @@ export function ReviewDialog({
         if (!open) onSession(null);
       }}
     >
-      {current && (
+      {current && !phone && <EvidenceReview key={current.ref} item={current} work={work?.(current.ref)} onNext={advance} />}
+      {current && phone && (
         <ReviewCarousel
           key={current.ref}
           item={current}

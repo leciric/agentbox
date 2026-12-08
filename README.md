@@ -43,11 +43,9 @@ learned for the next agent. It all runs on your computer, and it's MIT-licensed.
 - **A lead that directs the agents.** The project's chat creates agents, briefs them, answers
   their questions, sends you the ones that need you, and tells you when the work is ready. You
   talk to one chat, not ten terminals.
-- **Proof you can review.** Every agent's work comes as a deck of cards, one question at a time:
-  each thing it claims, with its recording or screenshots as proof, and the cards the machines
-  add for what it didn't say (asked for but not shown, files no claim explains). Y it holds, N it
-  doesn't; then merge it, or send it back with your notes. Its diff, pull request, CI and test
-  reports are one key away.
+- **Proof you can review.** Every agent's work comes as one page: what it did in a sentence, and
+  a tile for each piece of proof it attached (recordings, screenshots, test runs, the diff,
+  measurements) that opens full size. Then merge it, or ask for changes.
 - **Project memory.** What one agent learns (a flaky test, a decision, a setup gotcha) is kept for
   the project, and every new agent starts briefed on it.
 - **On your phone.** Pair a phone with a QR code to follow the lead and the agents live, answer
@@ -110,8 +108,8 @@ still alpha, and Codex cloud needs no computer of yours at all.
    branches.
 4. Open an agent's **Desktop** tab to watch it work (its browser, its terminal, its file
    manager) and click **Take control** any time.
-5. When an agent is done, **Review** walks its claims one card at a time, the proof filling the
-   screen: merge it, or send it back and it carries on.
+5. When an agent is done, **Review** shows what it did and the proof it attached, a tile each:
+   merge it, or ask for changes and it carries on.
 
 ## Install
 
