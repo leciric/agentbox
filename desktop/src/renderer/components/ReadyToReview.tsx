@@ -907,11 +907,6 @@ function ReviewCarousel({
             </span>
           </MenuItem>
         )}
-        {(!phone || phone.verdicts) && (
-          <MenuItem icon={Ban} onSelect={() => setDeclining(true)} data-review-decline>
-            {t('review.decline')}
-          </MenuItem>
-        )}
         {next && (
           <MenuItem icon={Clock} onSelect={onNext} data-review-later>
             {t('review.deck.later')}
@@ -930,7 +925,17 @@ function ReviewCarousel({
       left={left}
       onGo={(i) => go(i)}
       primary={primaryButton}
-      more={moreMenu}
+      more={
+        <>
+          {moreMenu}
+          {awaiting && decides && (!phone || phone.verdicts) && (
+            <Button size="sm" variant="danger" className="h-9" aria-expanded={declining} onClick={() => setDeclining(true)} data-review-decline>
+              <Ban />
+              {t('review.decline')}
+            </Button>
+          )}
+        </>
+      }
       why={why}
       next={next ? t('review.deck.nextAgent', { agent: next.title || next.agent, count: toLook(next.case) }) : undefined}
       extra={
