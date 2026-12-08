@@ -33,12 +33,21 @@ import (
 //   - An interval that adapts: prWatchFast while checks are running, GitHub
 //     is still working out whether it merges, or the head just moved; doubling
 //     from prWatchCalm up to prWatchIdle while nothing changes.
+//   - Back off while nobody looks: for a project no client views, or while
+//     the computer is on battery or hot (presence.go), the next look is at
+//     least prWatchIdle away, or prWatchCalm while a pull request waits to be
+//     merged when green or an event trigger waits. Nothing is dropped: a
+//     conflict, failed checks or a requested change is still told, only
+//     later, and a project that comes into view is looked at soon (wake).
 //   - A pause until GitHub's reset when the budget runs low or GitHub says to
 //     slow down, and a doubling back-off on any other failure.
 //
 // It speaks only on a transition, never twice for the same state, and what it
 // last saw is kept in the database (state.PRWatch) so a restart doesn't
 // announce every broken pull request again.
+//
+// The same look serves the project's event triggers (eventtriggers.go), which
+// run whether or not the watch itself is on.
 
 const (
 	// prWatchTick is how often the loop looks for a repository that is due.
@@ -58,6 +67,17 @@ const (
 	prWatchLowBudget = 250
 )
 
+// prWatchAwayFloor is the least time between two looks at a project nobody
+// views, or while the computer saves power: prWatchIdle, or prWatchCalm while
+// something the user asked for waits on GitHub (a merge when green, an event
+// trigger), which backs off less.
+func prWatchAwayFloor(merging, triggers bool) time.Duration {
+	if merging || triggers {
+		return prWatchCalm
+	}
+	return prWatchIdle
+}
+
 // prWatcher is the watch's schedule and what it last read, per project.
 type prWatcher struct {
 	// every is how often the loop runs; zero turns the loop off, which is
@@ -73,6 +93,7 @@ type prWatcher struct {
 
 type prRepo struct {
 	next     time.Time
+	last     time.Time // when it was last looked at
 	interval time.Duration
 	failures int
 	// live is each followed pull request as last read, by number: what the
@@ -105,6 +126,20 @@ func (w *prWatcher) poke(project string) {
 	if r, ok := w.repos[project]; ok {
 		r.next = time.Time{}
 		r.interval = 0
+	}
+}
+
+// wake brings a project's next look forward to prWatchFast after its last,
+// if it was further off: the project came into view, and what the app shows
+// of it should be fresh, but switching back and forth between projects
+// shouldn't cost a look each time.
+func (w *prWatcher) wake(project string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if r, ok := w.repos[project]; ok {
+		if soon := r.last.Add(prWatchFast); r.next.After(soon) {
+			r.next = soon
+		}
 	}
 }
 
@@ -207,33 +242,41 @@ func (s *Server) pollPRWatch(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !s.prWatchOn(ctx, p) {
+		on := s.prWatchOn(ctx, p)
+		triggers, opts := s.eventTriggers(ctx, p.Name)
+		// A pull request waiting to be merged when green is looked at
+		// whether or not the watch is on (mergewhengreen.go).
+		marks := s.pendingMerges(ctx, p.Name)
+		if !on {
 			// Turned off: what it saw is forgotten with it, so turning it on
 			// again starts from what is true then.
-			s.prWatch.forget(p.Name)
 			if err := s.store.ForgetPRWatches(ctx, p.Name); err != nil {
 				s.logf("pull request watch in %s: %v", p.Name, err)
 			}
-			continue
+			if len(triggers) == 0 && len(marks) == 0 {
+				s.prWatch.forget(p.Name)
+				continue
+			}
 		}
 		r := s.prWatch.repo(p.Name)
 		s.prWatch.mu.Lock()
 		due := !s.prWatch.now().Before(r.next)
 		s.prWatch.mu.Unlock()
 		if due {
-			s.watchProject(ctx, p, r)
+			s.watchProject(ctx, p, r, on, triggers, opts, marks)
 		}
 	}
 }
 
 // watchProject is one look at a project's repository, and what follows from
-// it.
-func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
+// it: for its agents' pull requests when watchPRs, and for its event
+// triggers, and for the pull requests marked to merge when green (marks).
+func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, watchPRs bool, triggers []state.Schedule, opts github.WatchOptions, marks []state.MergeWhenGreen) {
 	now := s.prWatch.now()
 	schedule := func(next time.Time, interval time.Duration, live map[int]github.WatchedPR) {
 		s.prWatch.mu.Lock()
 		defer s.prWatch.mu.Unlock()
-		r.next, r.interval = next, interval
+		r.next, r.interval, r.last = next, interval, now
 		if live != nil {
 			r.live = live
 		}
@@ -243,11 +286,13 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 		schedule(now.Add(prWatchIdle), 0, map[int]github.WatchedPR{})
 		return
 	}
-	rows, err := s.store.PRWatches(ctx, p.Name)
-	if err != nil {
-		s.logf("pull request watch in %s: %v", p.Name, err)
-		schedule(now.Add(prWatchIdle), 0, nil)
-		return
+	var rows []state.PRWatch
+	if watchPRs {
+		if rows, err = s.store.PRWatches(ctx, p.Name); err != nil {
+			s.logf("pull request watch in %s: %v", p.Name, err)
+			schedule(now.Add(prWatchIdle), 0, nil)
+			return
+		}
 	}
 	agents, err := s.store.Agents(ctx, p.Name)
 	if err != nil {
@@ -256,18 +301,23 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 		return
 	}
 	heads := agentHeads(p.Root, agents)
-	if len(rows) == 0 && !slices.ContainsFunc(heads, func(h agentHead) bool { return h.tip != "" }) {
-		// No agent has anything of its own that could be in a pull request:
-		// nothing to ask GitHub.
+	if len(triggers) == 0 && len(rows) == 0 && len(marks) == 0 && !slices.ContainsFunc(heads, func(h agentHead) bool { return h.tip != "" }) {
+		// No agent has anything of its own that could be in a pull request,
+		// and no trigger waits for anything: nothing to ask GitHub.
 		schedule(now.Add(prWatchIdle), 0, map[int]github.WatchedPR{})
 		return
 	}
 
-	numbers := make([]int, len(rows))
-	for i, row := range rows {
-		numbers[i] = row.Number
+	numbers := make([]int, 0, len(rows)+len(marks))
+	for _, row := range rows {
+		numbers = append(numbers, row.Number)
 	}
-	watch, err := client.WatchPullRequests(ctx, repo, numbers)
+	for _, m := range marks {
+		if !slices.Contains(numbers, m.Number) {
+			numbers = append(numbers, m.Number)
+		}
+	}
+	watch, err := client.WatchRepository(github.InBackground(ctx, "watch"), repo, numbers, opts)
 	if err != nil {
 		var limited *github.RateLimitError
 		if errors.As(err, &limited) {
@@ -312,11 +362,11 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 		ids[a.Name] = a.ID
 	}
 	for _, pr := range watch.Open {
-		if _, ok := followed[pr.Number]; ok {
+		if _, ok := followed[pr.Number]; ok || !watchPRs {
 			continue
 		}
 		for _, h := range heads {
-			if h.owns(pr.HeadSHA) || (h.tip != "" && pr.HeadSHA == h.tip) {
+			if h.claimsHead(pr.HeadBranch, pr.HeadSHA) {
 				followed[pr.Number] = state.PRWatch{Project: p.Name, Number: pr.Number, Agent: h.agent, AgentID: ids[h.agent]}
 				break
 			}
@@ -355,7 +405,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 			next.Conflict = pr.Mergeable == "conflicting"
 		}
 		if problems := prProblems(prev, pr); len(problems) > 0 {
-			s.prBroken(ctx, p, repo, next, pr, problems)
+			s.prBroken(ctx, p, repo, next, pr, problems, heads)
 		}
 		if err := s.store.SavePRWatch(ctx, next); err != nil {
 			s.logf("pull request watch in %s: %v", p.Name, err)
@@ -364,7 +414,10 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 		changed = changed || next.Conflict != prev.Conflict || next.Checks != prev.Checks || next.Review != prev.Review || next.HeadSHA != prev.HeadSHA
 	}
 
+	waiting := s.mergeGreen(ctx, p, client, repo, marks, read)
 	switch {
+	case waiting:
+		interval = prWatchFast
 	case len(live) == 0:
 		interval = prWatchIdle
 	case fast:
@@ -374,13 +427,22 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 	default:
 		interval = min(prWatchIdle, interval*2)
 	}
-	next := now.Add(interval)
+	if len(triggers) > 0 {
+		interval = min(interval, eventTriggerEvery)
+	}
+	// Under a fifth of the account's budget left, the looks spread out, up
+	// to eight times as far apart near the floor.
+	next := now.Add(time.Duration(float64(interval) * client.Slowdown()))
+	if s.presence.idle(p.Name) {
+		next = later(next, now.Add(prWatchAwayFloor(waiting, len(triggers) > 0)))
+	}
 	if watch.Remaining >= 0 && watch.Remaining < prWatchLowBudget && watch.Reset.After(next) {
 		// Little left of the account's budget: leave it to the user and their
 		// agents until it fills up again.
 		next = watch.Reset
 	}
 	schedule(next, interval, live)
+	s.fireEventTriggers(ctx, p, repo, triggers, watch, heads)
 	if ended {
 		// What the project remembers as waiting on it may be over too.
 		s.closeAnchoredSoon(p.Name)
@@ -392,6 +454,9 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo) {
 		open[followed[n].Agent] = true
 	}
 	for _, g := range gone {
+		s.restack(ctx, p, client, repo, stackBase{
+			Number: g.pr.Number, URL: g.pr.URL, State: g.pr.State, Head: g.pr.HeadBranch, HeadSHA: g.pr.HeadSHA, Base: g.pr.BaseBranch, Fork: g.pr.Fork,
+		})
 		if open[g.row.Agent] {
 			s.logf("%s/%s: its pull request #%d was %s; kept, with another still open", p.Name, g.row.Agent, g.pr.Number, g.pr.State)
 			continue
@@ -468,15 +533,21 @@ func prProblems(prev state.PRWatch, pr github.WatchedPR) []prProblem {
 // prBroken acts on a pull request that just broke: the agent that owns it is
 // told what to do — its machine started first if it was stopped — and the
 // project's chat hears about it. When the agent is gone, or couldn't be told,
-// the chat is told instead, with a turn to decide what to do.
-func (s *Server) prBroken(ctx context.Context, p state.Project, repo github.Repo, row state.PRWatch, pr github.WatchedPR, problems []prProblem) {
+// the chat is told instead, with a turn to decide what to do. heads are the
+// project's agents' commits, which say whose commit the pull request's head is
+// and so whether the agent may force-push over it (prpush.go).
+func (s *Server) prBroken(ctx context.Context, p state.Project, repo github.Repo, row state.PRWatch, pr github.WatchedPR, problems []prProblem, heads []agentHead) {
 	what := prProblemWords(pr, problems)
 	s.captureEvent(ctx, p.Name, row.Agent, "pr_broken", map[string]any{
 		"number": pr.Number, "url": pr.URL, "problems": problems, "head": pr.HeadSHA,
 	}, "")
 	a, err := s.store.Agent(ctx, p.Name, row.Agent)
-	if err != nil || (row.AgentID != "" && a.ID != "" && a.ID != row.AgentID) {
-		s.prLead(ctx, p.Name, fmt.Sprintf(
+	gone := err != nil || (row.AgentID != "" && a.ID != "" && a.ID != row.AgentID)
+	if slices.Contains(problems, prChecks) {
+		s.pushChecksFailed(p.Name, row.Agent, a.Title, !gone, pr.Number, failingNames(pr))
+	}
+	if gone {
+		s.prLead(ctx, p.Name, "", fmt.Sprintf(
 			"AgentBox's pull request watch: PR #%d (%s) %s. The agent that opened it, %s, is gone: decide who fixes it — an agent of its own, or the user — and say so in a line.",
 			pr.Number, pr.URL, what, row.Agent), true)
 		return
@@ -485,10 +556,10 @@ func (s *Server) prBroken(ctx context.Context, p state.Project, repo github.Repo
 		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title, Kind: api.AgentPRBroken,
 		Summary: fmt.Sprintf("PR #%d %s", pr.Number, what), PR: watchedToAPI(pr), At: s.prWatch.now(),
 	})
-	t, err := s.prTell(ctx, a, prFixMessage(pr, problems))
+	t, err := s.prTell(ctx, a, prFixMessage(pr, problems, pushedHeadIsAgents(heads, a.Name, pr.HeadSHA)))
 	if err != nil {
 		s.logf("pull request watch: telling %s: %v", a.Ref(), err)
-		s.prLead(ctx, p.Name, fmt.Sprintf(
+		s.prLead(ctx, p.Name, a.Session(), fmt.Sprintf(
 			"AgentBox's pull request watch: %s's PR #%d (%s) %s, and %s couldn't be told (%v). Get it fixed: tell_agent once it can be reached, or another agent.",
 			a.Name, pr.Number, pr.URL, what, a.Name, err), true)
 		return
@@ -500,7 +571,7 @@ func (s *Server) prBroken(ctx context.Context, p state.Project, repo github.Repo
 	case "resumed":
 		started = ", resuming its machine, which was paused"
 	}
-	s.prLead(ctx, p.Name, fmt.Sprintf(
+	s.prLead(ctx, p.Name, a.Session(), fmt.Sprintf(
 		"AgentBox's pull request watch: %s's PR #%d (%s) %s. AgentBox told %s to fix it%s. Nothing to do unless it can't.",
 		a.Name, pr.Number, pr.URL, what, a.Name, started), false)
 }
@@ -542,14 +613,22 @@ func failingNames(pr github.WatchedPR) string {
 
 // prFixMessage is what the agent is sent: what broke, and how to go about
 // fixing each. It asks for the push outright, since an agent's brief tells it
-// not to push unless asked.
-func prFixMessage(pr github.WatchedPR, problems []prProblem) string {
+// not to push unless asked. mine is whether the pull request's head is a
+// commit the agent has (pushedHeadIsAgents): when it isn't, somebody else
+// pushed to the branch, and the agent is told to take that in and never to
+// force over it (prpush.go).
+func prFixMessage(pr github.WatchedPR, problems []prProblem, mine bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "AgentBox is watching your pull request #%d (%s), and it needs you:\n", pr.Number, pr.URL)
 	for _, problem := range problems {
 		switch problem {
 		case prConflict:
-			fmt.Fprintf(&b, "\n- It conflicts with `%s`. Don't resolve it on your own model: hand it to a Sonnet subagent with your Agent tool — `git fetch origin`, bring `origin/%s` into your branch, resolve the conflicts keeping both sides' intent, regenerate goldens and generated files, and rerun the tests — then check its result.", pr.BaseBranch, pr.BaseBranch)
+			bring := fmt.Sprintf("bring `origin/%s` into your branch", pr.BaseBranch)
+			if !mine {
+				// A rebase would rewrite the commits somebody else pushed.
+				bring = fmt.Sprintf("take in what was pushed to your branch (`git pull --rebase origin %s`), then merge `origin/%s` into it — a merge, not a rebase, which would rewrite their commits", pr.HeadBranch, pr.BaseBranch)
+			}
+			fmt.Fprintf(&b, "\n- It conflicts with `%s`. Don't resolve it on your own model: hand it to a Sonnet subagent with your Agent tool — `git fetch origin`, %s, resolve the conflicts keeping both sides' intent, regenerate goldens and generated files, and rerun the tests — then check its result.", pr.BaseBranch, bring)
 		case prChecks:
 			fmt.Fprintf(&b, "\n- Its checks are failing on %s:", shortSHA(pr.HeadSHA))
 			for _, c := range pr.Failing {
@@ -564,7 +643,13 @@ func prFixMessage(pr github.WatchedPR, problems []prProblem) string {
 			fmt.Fprintf(&b, "\n- A reviewer asked for changes. Read the review (`gh pr view %d --comments`) and address it.", pr.Number)
 		}
 	}
-	fmt.Fprintf(&b, "\n\nThen push the fix to the pull request's branch, `%s` (with `--force-with-lease` after a rebase): you're asked to, for this. Say in a line what it was.", pr.HeadBranch)
+	if mine {
+		fmt.Fprintf(&b, "\n\nThen push the fix to the pull request's branch, `%s`: you're asked to, for this. A plain `git push origin HEAD:%s` does it; after a rebase it needs force, and only this form: %s. It's held to %s, your own commit where AgentBox last saw the branch, so it is refused if anybody has pushed since. Then don't force over it: `git pull --rebase origin %s` to take their commits in, and push again without force. Say in a line what it was.",
+			pr.HeadBranch, pr.HeadBranch, forcePush(pr.HeadBranch, pr.HeadSHA), shortSHA(pr.HeadSHA), pr.HeadBranch)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\n\nThen push the fix to the pull request's branch, `%s`: you're asked to, for this. Its head, %s, isn't a commit you made: somebody else pushed to it — a reviewer, another tool, the user — so don't force-push it, with or without a lease, and don't rewrite what's on it. Take it in with `git pull --rebase origin %s` (that replays only your own unpushed commits on top), then `git push origin HEAD:%s`. Say in a line what it was.",
+		pr.HeadBranch, shortSHA(pr.HeadSHA), pr.HeadBranch, pr.HeadBranch)
 	return b.String()
 }
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,9 +75,8 @@ func TestProjectPullRequestsListsAndLinksTheAgentBehindOne(t *testing.T) {
 	}
 	githubRepoStub(t, d, repo)
 	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Reminders page")
-	// The link comes from the agent's commits, never from a branch name: its
-	// work went up as feat/reminders, and an old pull request from a branch
-	// named like the agent's is somebody else's.
+	// The link is the pull request's head branch, or its head at the agent's
+	// tip: its work went up as feat/reminders, at the commit it is on.
 	head := commitOn(t, a, "reminders.txt")
 
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,10 +86,9 @@ func TestProjectPullRequestsListsAndLinksTheAgentBehindOne(t *testing.T) {
 				{"number":9,"title":"Reminders page","state":"open","html_url":"https://github.com/acme/hello-stack/pull/9","draft":false,"updated_at":"2026-09-15T10:00:00Z","base":{"ref":"main"},"head":{"ref":"feat/reminders","sha":%q}},
 				{"number":3,"title":"Old work","state":"closed","merged_at":"2026-09-01T10:00:00Z","html_url":"https://github.com/acme/hello-stack/pull/3","base":{"ref":"main"},"head":{"ref":%q,"sha":"aaa"}}
 			]`, head, a.Branch), r))
-		case r.URL.Path == "/repos/acme/hello-stack/pulls/9":
-			_, _ = w.Write([]byte(`{"additions":5,"deletions":1,"comments":2}`))
-		case strings.HasSuffix(r.URL.Path, "/check-runs"):
-			_, _ = w.Write([]byte(`{"total_count":0}`))
+		case r.URL.Path == "/graphql":
+			// What the list leaves out, for every open pull request in one query.
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pr9":{"additions":5,"deletions":1,"comments":{"totalCount":2},"commits":{"nodes":[]}}}}}`))
 		case r.URL.Path == "/repos/acme/hello-stack":
 			_, _ = w.Write([]byte(`{"default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":true,"permissions":{"push":true}}`))
 		default:
@@ -114,8 +113,8 @@ func TestProjectPullRequestsListsAndLinksTheAgentBehindOne(t *testing.T) {
 		t.Errorf("open pull request = %+v", open)
 	}
 	old := out.PullRequests[1]
-	if old.Agent != "" {
-		t.Errorf("an old pull request from a branch of the same name got linked to the agent: %+v", old)
+	if old.Agent != a.Name {
+		t.Errorf("a pull request from the agent's own branch wasn't linked to it: %+v", old)
 	}
 }
 
@@ -181,9 +180,9 @@ func TestProjectPullRequestsEmptyListIsNotJSONNull(t *testing.T) {
 	}
 }
 
-// Merging re-reads the pull request first, so a stale UI can't merge a draft
-// or one that has since been closed, then sends the chosen method.
-func TestMergePullRequestConfirmsThenMerges(t *testing.T) {
+// Merging asks GitHub to merge straight away, with no read before it, at the
+// head the view showed, and sends the chosen method.
+func TestMergePullRequestMergesAtOnce(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	d := startTestDaemon(t, root, fakeIncus)
@@ -194,21 +193,29 @@ func TestMergePullRequestConfirmsThenMerges(t *testing.T) {
 	}
 	githubRepoStub(t, d, repo)
 
-	var merged bool
+	var merged, readFirst atomic.Bool
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/repos/acme/hello-stack/pulls/9" && r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page","state":"open","draft":false,"html_url":"https://github.com/acme/hello-stack/pull/9","base":{"ref":"main"},"head":{"ref":"agentbox/agent-01","sha":"def"}}`))
+			// Only after the answer, to free the agent behind it.
+			if !merged.Load() {
+				readFirst.Store(true)
+			}
+			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page","state":"closed","merged_at":"2026-09-01T10:00:00Z","draft":false,"html_url":"https://github.com/acme/hello-stack/pull/9","base":{"ref":"main"},"head":{"ref":"agentbox/agent-01","sha":"def"}}`))
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			_, _ = w.Write([]byte(`{"total_count":0}`))
 		case r.URL.Path == "/repos/acme/hello-stack/pulls/9/merge" && r.Method == http.MethodPut:
-			merged = true
+			merged.Store(true)
 			var body struct {
 				MergeMethod string `json:"merge_method"`
+				SHA         string `json:"sha"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body.MergeMethod != "squash" {
 				t.Errorf("merge_method = %q, want squash", body.MergeMethod)
+			}
+			if body.SHA != "def" {
+				t.Errorf("sha = %q, want the head the view showed", body.SHA)
 			}
 			_, _ = w.Write([]byte(`{"sha":"def","merged":true,"message":"Pull Request successfully merged"}`))
 		default:
@@ -218,20 +225,23 @@ func TestMergePullRequestConfirmsThenMerges(t *testing.T) {
 	defer stub.Close()
 	d.setGitHub(t, stub.URL)
 
-	pr, err := d.client.MergePullRequest(ctx, "hello-stack", 9, "squash")
+	pr, err := d.client.MergePullRequestAt(ctx, "hello-stack", 9, "squash", "def")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !merged {
+	if !merged.Load() {
 		t.Error("never called GitHub's merge endpoint")
+	}
+	if readFirst.Load() {
+		t.Error("read the pull request before merging it: a round trip the merge waits on")
 	}
 	if pr.State != "merged" {
 		t.Errorf("State = %q, want merged", pr.State)
 	}
 }
 
-// A draft pull request is never merged, even if the request asks: the UI
-// shouldn't offer it, but the daemon checks again before touching GitHub.
+// A draft pull request is never merged, even if the request asks: GitHub
+// refuses it, and the daemon says why in its own words.
 func TestMergePullRequestRejectsADraft(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -250,7 +260,8 @@ func TestMergePullRequestRejectsADraft(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			_, _ = w.Write([]byte(`{"total_count":0}`))
 		case strings.HasSuffix(r.URL.Path, "/merge"):
-			t.Error("merged a draft pull request")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Pull Request is still a draft"})
 		default:
 			t.Errorf("unexpected GitHub call: %s %s", r.Method, r.URL.Path)
 		}
@@ -282,7 +293,8 @@ func TestMergePullRequestRejectsOneThatIsNotOpen(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			_, _ = w.Write([]byte(`{"total_count":0}`))
 		case strings.HasSuffix(r.URL.Path, "/merge"):
-			t.Error("merged a pull request that was already merged")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Pull Request is not mergeable"})
 		default:
 			t.Errorf("unexpected GitHub call: %s %s", r.Method, r.URL.Path)
 		}
@@ -290,8 +302,42 @@ func TestMergePullRequestRejectsOneThatIsNotOpen(t *testing.T) {
 	defer stub.Close()
 	d.setGitHub(t, stub.URL)
 
-	if _, err := d.client.MergePullRequest(ctx, "hello-stack", 9, "merge"); err == nil || !strings.Contains(err.Error(), "merged") {
+	if _, err := d.client.MergePullRequest(ctx, "hello-stack", 9, "merge"); err == nil || !strings.Contains(err.Error(), "is merged: nothing to merge") {
 		t.Errorf("MergePullRequest() = %v, want it to say it's already merged", err)
+	}
+}
+
+// A pull request whose head moved since the view showed it isn't merged:
+// GitHub refuses the stale head, and the user is told to look again.
+func TestMergePullRequestRefusesAMovedHead(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	d := startTestDaemon(t, root, fakeIncus)
+	ctx := context.Background()
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	githubRepoStub(t, d, repo)
+
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/acme/hello-stack/pulls/9" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"number":9,"title":"Reminders page","state":"open","draft":false,"html_url":"https://github.com/acme/hello-stack/pull/9","base":{"ref":"main"},"head":{"ref":"agentbox/agent-01","sha":"newer"}}`))
+		case strings.HasSuffix(r.URL.Path, "/check-runs"):
+			_, _ = w.Write([]byte(`{"total_count":0}`))
+		case strings.HasSuffix(r.URL.Path, "/merge"):
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Head branch was modified. Review and try the merge again."})
+		default:
+			t.Errorf("unexpected GitHub call: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer stub.Close()
+	d.setGitHub(t, stub.URL)
+
+	if _, err := d.client.MergePullRequestAt(ctx, "hello-stack", 9, "merge", "def"); err == nil || !strings.Contains(err.Error(), "new commits since you looked") {
+		t.Errorf("MergePullRequestAt() = %v, want it to say the head moved", err)
 	}
 }
 
@@ -547,7 +593,7 @@ func TestPullRequestsThroughAnSSHHostAlias(t *testing.T) {
 	}
 	testutil.Git(t, repo, "remote", "add", "origin", "git@github.com-daemon:acme/hello-stack.git")
 	githubTokenStub(t, d)
-	sshConfigStub(t, "github.com-daemon")
+	stubSSH(t, map[string]string{"github.com-daemon": "github.com"})
 
 	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/repos/acme/hello-stack/pulls" {
@@ -565,16 +611,18 @@ func TestPullRequestsThroughAnSSHHostAlias(t *testing.T) {
 	}
 }
 
-// sshConfigStub puts a fake `ssh` on PATH that reports each alias as
-// github.com, standing in for a ~/.ssh/config the daemon's ssh would read.
-func sshConfigStub(t *testing.T, aliases ...string) {
+// stubSSH puts a fake `ssh` on PATH that answers `ssh -G <host>` from
+// aliases, standing in for a ~/.ssh/config the daemon's ssh would read, and
+// with the host itself otherwise. Aliases are resolved once per process
+// (gitrepo.SSHHostName): give each test its own.
+func stubSSH(t *testing.T, aliases map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
-	script := "#!/bin/sh\ncase \"$2\" in\n"
-	for _, alias := range aliases {
-		script += alias + ") echo 'hostname github.com';;\n"
+	script := "#!/bin/sh\nfor a; do h=$a; done\ncase \"$h\" in\n"
+	for alias, host := range aliases {
+		script += alias + ") echo 'hostname " + host + "';;\n"
 	}
-	script += "*) echo \"hostname $2\";;\nesac\n"
+	script += "*) echo \"hostname $h\";;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

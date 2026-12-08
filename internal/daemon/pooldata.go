@@ -13,13 +13,15 @@ import (
 	"time"
 
 	"agentbox/internal/hostos"
+	"agentbox/internal/pkgcache"
 )
 
 // AgentBox's data on the VM's pool disk. A Cloud Hypervisor VM has two disks:
 // its system disk (root.raw, 20 GiB, which nothing grows) and the agents' disk
 // (pool.raw, Incus's btrfs pool, which `agentbox vm resize --disk` and
 // Settings grow). What AgentBox keeps that grows, its caches, the leads' AI
-// tools and the projects' lead homes, goes on the agents' disk: a btrfs
+// tools, the projects' lead homes and agents' worktrees (placeWorktrees),
+// goes on the agents' disk: a btrfs
 // subvolume of the pool, agentbox-data, mounted at poolDataMount by the VM's
 // fstab, with each directory in the data directory a symlink to its place in
 // it. state.db, the log and run/ stay where they are, on the system disk.
@@ -51,10 +53,14 @@ type poolItem struct {
 
 var poolItems = []poolItem{
 	{"package-cache", false},
+	{"node-modules", false},
 	{"image-cache", false},
 	{"tools", true},
 	{"projects", true},
 	{"machines", true},
+	// Copied, not started afresh: what is in it is agents' work. In a VM
+	// whose front end kept worktrees on the share it's empty, or not there.
+	{"worktrees", true},
 }
 
 // poolData moves poolItems from data to mount.
@@ -140,7 +146,7 @@ func (p poolData) moveOne(ctx context.Context, it poolItem) (aside string, err e
 		}
 		p.logf("%s starts afresh on the agents' disk (%s); the old one is removed", src, dst)
 	}
-	if err := os.RemoveAll(aside); err != nil {
+	if err := pkgcache.RemoveAll(aside); err != nil {
 		return "", err
 	}
 	if err := os.Rename(src, aside); err != nil {
@@ -275,7 +281,7 @@ func (s *Server) dropMovedData(ctx context.Context, aside []string) {
 	}
 	s.applyPackageCache(ctx)
 	for _, dir := range aside {
-		if err := os.RemoveAll(dir); err != nil {
+		if err := pkgcache.RemoveAll(dir); err != nil {
 			s.logf("removing %s: %v", dir, err)
 		}
 	}
