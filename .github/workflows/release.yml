@@ -160,7 +160,8 @@ jobs:
   # Each build job compiles its Go while npm installs
   # (scripts/release-prepare.sh) and restores Go's caches, which a release
   # (on main) saves for the next one and for nightly.yml's, whose builds are
-  # these.
+  # these: one per go.sum and mise.toml, since one a few commits old still has
+  # every dependency compiled, and CI's own caches fill the repository's quota.
   linux:
     name: Linux build
     needs: [release, checks]
@@ -179,14 +180,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-linux-${{ hashFiles('go.sum') }}-
-            release-go-linux-
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-linux-
 
       - uses: actions/cache@v6
         with:
@@ -222,12 +222,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # The installer and the portable .exe, each a job of its own, alongside
   # each other: each spends most of its time compressing the app on one core.
@@ -253,14 +253,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-windows-${{ hashFiles('go.sum') }}-
-            release-go-windows-
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-windows-
 
       - uses: actions/cache@v6
         with:
@@ -283,12 +282,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && matrix.part == 'setup'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' && matrix.part == 'setup'
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # The Mac app, built on a Mac (electron-builder makes .dmg files only there),
   # for Apple silicon and Intel, from the tag release-please made: one job an
@@ -329,14 +328,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
-            release-go-mac-${{ matrix.arch }}-
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-mac-${{ matrix.arch }}-
 
       - uses: actions/cache@v6
         with:
@@ -403,12 +401,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # Everything at once: once linux, windows and macos have all succeeded,
   # upload their assets to the draft release release-please made and take it

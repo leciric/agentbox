@@ -201,8 +201,10 @@ jobs:
   # The same Linux build as release.yml's, through the same script, and as
   # fast: each build job here compiles its Go while npm installs
   # (scripts/release-prepare.sh), restores Go's caches, and saves them only
-  # on main, where the next run can read them. A labeled release PR's run
-  # can't share what it would save with anything after the PR.
+  # on main, where the next run can read them (a labeled release PR's run
+  # can't share what it would save with anything after the PR), and only one
+  # per go.sum and mise.toml: one a few commits old still has every
+  # dependency compiled, and CI's own caches fill the repository's quota.
   linux:
     name: Linux build
     needs: resolve
@@ -223,14 +225,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-linux-${{ hashFiles('go.sum') }}-
-            release-go-linux-
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-linux-
 
       - uses: actions/cache@v6
         with:
@@ -266,12 +267,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # The installer and the portable .exe, each a job of its own, alongside
   # each other: each spends most of its time compressing the app on one core.
@@ -299,14 +300,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-windows-${{ hashFiles('go.sum') }}-
-            release-go-windows-
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-windows-
 
       - uses: actions/cache@v6
         with:
@@ -329,12 +329,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request' && matrix.part == 'setup'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' && matrix.part == 'setup'
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: release-go-windows-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # As release.yml's: signed and notarized with the repository's Apple
   # secrets when it has them, ad hoc signed when it doesn't. One job an
@@ -378,14 +378,13 @@ jobs:
           install_args: go node
 
       - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
-          restore-keys: |
-            release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-
-            release-go-mac-${{ matrix.arch }}-
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-mac-${{ matrix.arch }}-
 
       - uses: actions/cache@v6
         with:
@@ -451,12 +450,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/cache/save@v6
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/Library/Caches/go-build
             ~/go/pkg/mod
-          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # Once every build has succeeded: SHA256SUMS over the lot, and — unless this
   # is a dry run — the prerelease, tagged at the commit it was built from,
