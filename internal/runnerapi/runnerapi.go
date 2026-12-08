@@ -193,7 +193,51 @@ type ExecRequest struct {
 	TTY  bool `json:"tty,omitempty"`
 	Rows int  `json:"rows,omitempty"`
 	Cols int  `json:"cols,omitempty"`
+	// Detach makes the command outlive its stream: a pool agent's chat (its
+	// ACP adapter), which goes on working while its daemon is away. The
+	// runner answers FrameStarted first, with the id to reattach to it by
+	// (MuxAttach); when the stream drops, the command runs on, its stdout
+	// kept (up to DetachedKeep bytes, in memory and then on disk) and its
+	// stderr dropped. Only FrameKill, or its input closing, ends it. Not with
+	// TTY. A runner older than it ignores it, and sends no FrameStarted.
+	Detach bool `json:"detach,omitempty"`
 }
+
+// DetachedKeep is how much of a detached command's stdout a runner keeps for
+// a client to replay: the latest this many bytes. A client that reattaches
+// from further back gets what is kept, from FrameAttached's offset.
+const DetachedKeep = 256 << 20
+
+// Started is FrameStarted's payload: the id a detached command is reattached
+// by.
+type Started struct {
+	ID string `json:"id"`
+}
+
+// Attach reattaches to a detached command (MuxAttach): its stdout from byte
+// Offset on — what the client hasn't read yet — and then live, its input
+// going to it as it would have.
+type Attach struct {
+	ID     string `json:"id"`
+	Offset int64  `json:"offset"`
+	// Pending asks first for the requests the command wrote before Offset
+	// that haven't been answered on its input since (FramePending): a
+	// JSON-RPC request is a line with an id and a method, its answer a line
+	// on the input with that id and none. A client that read them before it
+	// went away, and that no longer remembers them — a daemon starting
+	// afresh — answers them that way.
+	Pending bool `json:"pending,omitempty"`
+}
+
+// Attached is FrameAttached's payload: the offset the replay starts at,
+// which is Attach's unless the runner no longer keeps that far back.
+type Attached struct {
+	Offset int64 `json:"offset"`
+}
+
+// ErrNoDetached is what a runner answers an attach to a command it doesn't
+// have: it never started, or ended and was reattached to since.
+const ErrNoDetached = "no such detached command"
 
 // A frame is one binary message on an exec WebSocket: its first byte says
 // what it is, and the rest is its payload.
@@ -209,6 +253,18 @@ const (
 	FrameCloseStdin byte = 5
 	// FrameKill kills the command and what it started.
 	FrameKill byte = 6
+	// FrameStarted is the first frame of a detached command (Detach): a
+	// Started, in JSON.
+	FrameStarted byte = 7
+	// FrameAttached is the first frame on a MuxAttach stream: an Attached,
+	// in JSON. The FrameStdout frames after it carry the command's stdout
+	// from that offset on, without gaps.
+	FrameAttached byte = 8
+	// FramePending is one request the command is still waiting on an answer
+	// to (Attach.Pending): a whole line of its stdout, from before the
+	// replay's offset, not counted in it. They come right after
+	// FrameAttached, before any FrameStdout.
+	FramePending byte = 9
 )
 
 // Exit is how a command ended: its exit code, or, when it couldn't run,

@@ -60,7 +60,7 @@ func command(req runnerapi.ExecRequest) (*exec.Cmd, error) {
 
 // serveExec runs a command for a WebSocket: its first message the
 // ExecRequest, then frames both ways until the command ends with FrameExit.
-// The command dies with its WebSocket.
+// The command dies with its WebSocket, unless it is detached (detach.go).
 func (r *runner) serveExec(w http.ResponseWriter, req *http.Request) {
 	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -113,6 +113,10 @@ func (f wsFrames) finish() { _ = f.conn.Close(websocket.StatusNormalClosure, "")
 
 // runExec runs er, its input and output going as frames on fr, until it ends.
 func (r *runner) runExec(ctx context.Context, er runnerapi.ExecRequest, fr frames) {
+	if er.Detach {
+		r.runDetached(ctx, er, fr)
+		return
+	}
 	send := func(kind byte, p []byte) error {
 		r.touch()
 		return fr.writeFrame(ctx, kind, p)

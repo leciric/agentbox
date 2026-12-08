@@ -800,6 +800,30 @@ func (r *Runtime) UserStart(name, user, command string, stderr io.Writer) (*agen
 	return &agentrt.Proc{Stdin: inW, Stdout: outR, Running: p}, nil
 }
 
+// UserStartDetached runs command as UserStart does, detached
+// (runnerapi.ExecRequest.Detach): a pool agent's chat, which outlives the
+// daemon's connection to it.
+func (r *Runtime) UserStartDetached(name, user, command string, stderr io.Writer) (*Detached, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return c.StartDetached(ctx, id, runnerapi.ExecRequest{Command: []string{command}, User: user}, stderr)
+}
+
+// Reattach attaches to the detached command execID in name's runner, from
+// offset in its output, with the requests a daemon starting afresh no longer
+// has (Client.Reattach). ErrNoDetached when its runner doesn't have it.
+func (r *Runtime) Reattach(ctx context.Context, name, execID string, offset int64, stderr io.Writer) (*Detached, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.Reattach(ctx, id, execID, offset, true, stderr)
+}
+
 // running is a command UserStart started.
 type running struct {
 	cancel context.CancelFunc

@@ -152,6 +152,13 @@ func (s *Server) noteLastStop(unclean bool, started time.Time) {
 // the user, after AgentBox stopped unexpectedly; or forgets the turns when
 // the setting is off. It returns once every one has started or been held.
 func (s *Server) continueTurns(ctx context.Context) {
+	s.continueTurnsBut(ctx, nil)
+}
+
+// continueTurnsBut is continueTurns leaving out the chats in adopted, whose
+// turns carry on by themselves: pool agents' adapters, which kept working in
+// their runners while AgentBox was away (pooldetached.go).
+func (s *Server) continueTurnsBut(ctx context.Context, adopted map[string]bool) {
 	// A task AgentBox stopped before sending is one of those turns.
 	s.sendLeftTasks(ctx)
 	turns, err := s.store.RunningTurns(ctx)
@@ -178,6 +185,9 @@ func (s *Server) continueTurns(ctx context.Context) {
 	resuming := map[string]bool{}
 	for _, rt := range turns {
 		resuming[rt.Ref()] = true
+		if adopted[rt.Ref()] {
+			continue // still running, in its runner
+		}
 		if rt.Held {
 			continue // it waits for the user still
 		}
