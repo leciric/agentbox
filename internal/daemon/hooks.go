@@ -495,16 +495,17 @@ func (s *Server) sampleFacts(ctx context.Context, h state.Hook, req api.HookTest
 			return f, sample, fmt.Errorf("this project has no agent %s, now or in the past", req.Agent)
 		}
 	}
-	if h.Event == hooks.AfterRetire && req.Agent != "" {
+	if req.Agent != "" {
 		f = s.retiredFacts(ctx, sample, api.RetireDestroy, "retired")
+		if h.Event == hooks.BeforeCreate {
+			f = hooks.Facts{Project: f.Project, Agent: f.Agent, Title: f.Title, Task: f.Task, Branch: f.Branch, Model: f.Model, AI: f.AI}
+		}
+		f.Event = h.Event
 	} else {
 		f = hooks.Facts{Project: h.Project, Agent: sample.Name, Title: sample.Title, Task: task, Branch: sample.Branch, AI: sample.AI, Event: h.Event}
 		if h.Event == hooks.AfterRetire {
 			f.How, f.Reason = api.RetireDestroy, "retired"
 		}
-	}
-	if req.Agent == "" {
-		f.Task = task
 	}
 	if req.Title != "" {
 		f.Title = req.Title
