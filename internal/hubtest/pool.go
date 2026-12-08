@@ -120,6 +120,9 @@ func (h *Hub) registerPool(mux *http.ServeMux) {
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolClaim, h.claim)
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, h.runnerConnect)
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, h.runnerLeaving)
+	// The load a runner reports is the hub's report's: the stand-in takes
+	// it and keeps nothing.
+	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolPending, h.pending)
 	mux.HandleFunc(hubapi.PoolRunnerAPI("{id}")+"/{path...}", h.runnerProxy)
 }
@@ -388,8 +391,10 @@ func (h *Hub) runnerLeaving(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
-		fail(w, http.StatusBadRequest, "a runner leaves draining or idle")
+	switch req.Reason {
+	case hubapi.PoolLeftDraining, hubapi.PoolLeftIdle, hubapi.PoolLeftReleased:
+	default:
+		fail(w, http.StatusBadRequest, "a runner leaves draining, idle or released")
 		return
 	}
 	h.mu.Lock()

@@ -2123,6 +2123,17 @@ var migrations = []string{
 	)`,
 	`CREATE INDEX hook_runs_agent ON hook_runs (project, agent, event)`,
 	`CREATE INDEX hook_runs_hook ON hook_runs (hook, id)`,
+	// A pool agent's chat runs detached in its runner (pooldetached.go):
+	// what the daemon reattaches to it by after a restart.
+	`CREATE TABLE pool_chats (
+		project    TEXT NOT NULL,
+		agent      TEXT NOT NULL,
+		placement  TEXT NOT NULL,
+		exec_id    TEXT NOT NULL,
+		output_at  INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (project, agent)
+	)`,
 	// An agent's review title and description (reviewheadlines.go): made
 	// once, by the cheap model or by whoever set them.
 	`CREATE TABLE review_headlines (
@@ -2961,6 +2972,7 @@ var projectOwned = []string{
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
 	"pool_projects",
+	"pool_chats",
 	// Which agents arrived from a paired AgentBox: of no use once the project is gone.
 	"agent_arrivals",
 	// Members first: they point at their group.

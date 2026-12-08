@@ -480,10 +480,12 @@ func (r *Runtime) Instance(ctx context.Context, name string) (incus.Instance, er
 // back, since the hub hands a claimed placement to no other.
 //
 // A runner that said why it went (draining, idle) won't dial again: its
-// placement ends as soon as its tunnel is down. OnLost hears of it.
+// placement ends as soon as its tunnel is down. OnLost hears of it. One
+// that said it was released is going because its daemon asked it to, which
+// ends the placement itself: no machine was lost.
 func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p hubapi.PoolPlacement) bool {
 	left := p.Status == hubapi.PoolClaimed && !p.ConnectedAt.IsZero()
-	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle
+	said := p.Left == hubapi.PoolLeftDraining || p.Left == hubapi.PoolLeftIdle || p.Left == hubapi.PoolLeftReleased
 	now := time.Now()
 	r.mu.Lock()
 	since, seen := r.left[p.ID]
@@ -514,7 +516,7 @@ func (r *Runtime) runnerLeft(ctx context.Context, name string, c *Client, p huba
 	r.mu.Lock()
 	delete(r.left, p.ID)
 	r.mu.Unlock()
-	if ended && r.OnLost != nil {
+	if ended && r.OnLost != nil && p.Left != hubapi.PoolLeftReleased {
 		why := p.Left
 		if !said {
 			why = hubapi.PoolLeftVanished
@@ -798,6 +800,43 @@ func (r *Runtime) UserStart(name, user, command string, stderr io.Writer) (*agen
 		_ = inR.Close()
 	}()
 	return &agentrt.Proc{Stdin: inW, Stdout: outR, Running: p}, nil
+}
+
+// ErrNotDetachable is UserStartDetached on a runner older than detached
+// commands: its chat runs the old way, dying with the daemon's stream.
+var ErrNotDetachable = errors.New("the runner is older than detached commands")
+
+// UserStartDetached runs command as UserStart does, detached
+// (runnerapi.ExecRequest.Detach): a pool agent's chat, which outlives the
+// daemon's connection to it.
+func (r *Runtime) UserStartDetached(name, user, command string, stderr io.Writer) (*Detached, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// A runner older than detached commands would run it attached, and
+	// never say it started: asked first, and run the old way.
+	info, err := c.Info(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Detach {
+		return nil, ErrNotDetachable
+	}
+	return c.StartDetached(ctx, id, runnerapi.ExecRequest{Command: []string{command}, User: user}, stderr)
+}
+
+// Reattach attaches to the detached command execID in name's runner, from
+// offset in its output, with the requests a daemon starting afresh no longer
+// has (Client.Reattach). ErrNoDetached when its runner doesn't have it.
+func (r *Runtime) Reattach(ctx context.Context, name, execID string, offset int64, stderr io.Writer) (*Detached, error) {
+	c, id, err := r.placed(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.Reattach(ctx, id, execID, offset, true, stderr)
 }
 
 // running is a command UserStart started.

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/hubapi"
 	"agentbox/internal/runnerapi"
 )
 
@@ -56,6 +57,11 @@ func (r *runner) handler() http.Handler {
 			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		// Said before answering: its daemon ends the placement once it has
+		// the answer, but the tunnel may drop first (this runner exiting
+		// before that end reaches the hub), and a runner that said nothing
+		// is recorded as vanished.
+		r.leaving(hubapi.PoolLeftReleased, p.Pushed || r.everPushed())
 		writeJSON(w, http.StatusOK, p)
 		r.release.Do(func() { close(r.released) })
 	})
@@ -110,6 +116,7 @@ func (r *runner) info() runnerapi.Info {
 		Workspace: r.cfg.Workspace,
 		Branch:    r.claim.Request.Branch,
 		Ready:     r.setup != nil,
+		Detach:    true,
 		Head:      r.head,
 		Restored:  r.restored,
 		IdleSince: time.Unix(0, r.lastActive.Load()).UTC().Format(time.RFC3339),

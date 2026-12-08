@@ -77,6 +77,7 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodGet+" "+hubapi.PathPoolPending, s.pending)
 	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, s.runnerLeaving)
+	h(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, s.runnerLoad)
 
 	h(http.MethodGet+" "+hubapi.PathPoolTokens, s.listPoolTokens)
 	h(http.MethodPost+" "+hubapi.PathPoolTokens, s.createPoolToken)
@@ -424,6 +425,15 @@ func (s *Server) poolUpkeep(ctx context.Context) {
 			s.logf("forgetting old placements: %v", err)
 		}
 	}
+	// The nodes' load is kept as long as the placements, and no longer than
+	// the longest report reaches back when those are kept for ever.
+	keepLoad := hubapi.PoolReportMaxDays * 24 * time.Hour
+	if s.PoolRetention > 0 {
+		keepLoad = min(keepLoad, max(s.PoolRetention, MinPoolRetention))
+	}
+	if err := s.Store.PruneNodeLoad(ctx, now.Add(-keepLoad)); err != nil {
+		s.logf("forgetting old node load: %v", err)
+	}
 }
 
 func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
@@ -644,8 +654,10 @@ func (s *Server) runnerLeaving(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	if req.Reason != hubapi.PoolLeftDraining && req.Reason != hubapi.PoolLeftIdle {
-		return httpError{http.StatusBadRequest, "a runner leaves draining or idle"}
+	switch req.Reason {
+	case hubapi.PoolLeftDraining, hubapi.PoolLeftIdle, hubapi.PoolLeftReleased:
+	default:
+		return httpError{http.StatusBadRequest, "a runner leaves draining, idle or released"}
 	}
 	// Stopping before its tunnel was ever up, it has nothing to push and
 	// its daemon is waiting on no tunnel: the placement goes back in the

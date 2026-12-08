@@ -78,7 +78,35 @@ const (
 	// vanished dials again. A hub without it answers 404, which the runner
 	// ignores.
 	PathPoolRunnerLeaving = "/v1/pool/runner/leaving"
+	// PathPoolRunnerLoad is where a connected runner reports, with its
+	// runner token, how busy its Kubernetes node and its own pod are: POST a
+	// PoolRunnerLoad every PoolRunnerLoadEvery. The hub keeps one sample per
+	// node a minute, for the report's node load (PoolReport.NodeLoad), and
+	// answers 204. A hub without it answers 404, and the runner stops.
+	PathPoolRunnerLoad = "/v1/pool/runner/load"
 )
+
+// PoolRunnerLoadEvery is how often a runner reports its load.
+const PoolRunnerLoadEvery = time.Minute
+
+// PoolRunnerLoad is a runner's report of how busy its node and its pod are.
+// The node's figures come from the pod's /proc, which a container shares
+// with its node: every runner on a node reports the same, and the hub keeps
+// one of them. The node is the one the runner claimed with.
+type PoolRunnerLoad struct {
+	// NodeCPU is the node's CPU in use, 0 to 100 % of all its cores, since
+	// the runner's previous report; NodeMemory its memory in use (MemTotal
+	// less MemAvailable), 0 to 100 %.
+	NodeCPU    float64 `json:"nodeCPU"`
+	NodeMemory float64 `json:"nodeMemory"`
+	// NodeCores and NodeMemoryBytes are the node's size.
+	NodeCores       int   `json:"nodeCores,omitempty"`
+	NodeMemoryBytes int64 `json:"nodeMemoryBytes,omitempty"`
+	// PodCPU is the runner pod's own CPU, in % of one core, and PodMemory
+	// its memory in bytes without the page cache (its cgroup's).
+	PodCPU    float64 `json:"podCPU"`
+	PodMemory int64   `json:"podMemory"`
+}
 
 // PoolRunnerAPI is the prefix under which a hub passes a daemon's requests
 // through to the runner of one of its placements, with the daemon's pool
@@ -149,7 +177,10 @@ func PoolEnded(status string) bool {
 // Why the runner of a claimed placement left it (PoolPlacement.Left).
 const (
 	// PoolLeftReleased: the placement ended while a runner had it — its
-	// daemon, or the hub's admin, ended it.
+	// daemon, or the hub's admin, ended it. A runner its daemon released
+	// says so too, before it answers the release, so that its tunnel
+	// dropping before the daemon ends the placement isn't taken for it
+	// vanishing.
 	PoolLeftReleased = "released"
 	// PoolLeftDraining: the runner said it is stopping because its pod was
 	// told to (SIGTERM: a spot preemption, an eviction, a node drain or
@@ -165,7 +196,7 @@ const (
 
 // PoolRunnerLeaving is a runner saying it is going away (PathPoolRunnerLeaving).
 type PoolRunnerLeaving struct {
-	// Reason is PoolLeftDraining or PoolLeftIdle.
+	// Reason is PoolLeftDraining, PoolLeftIdle or PoolLeftReleased.
 	Reason string `json:"reason"`
 	// Pushed is set once its work in progress is pushed.
 	Pushed bool `json:"pushed,omitempty"`

@@ -523,7 +523,8 @@ func (c *conversation) watchWoken(ad *adapter, t *turn) {
 // longer the adapter that went.
 func (c *conversation) adapterGone(why error) {
 	c.syncBackground(nil)
-	if t := c.turn; t != nil && t.woken {
+	if t := c.turn; t != nil && (t.woken || t.adopted) {
+		// Nor has a turn an earlier daemon prompted (adopt.go).
 		if t.cancelled {
 			c.finishTurn(t, &acp.PromptResponse{StopReason: "cancelled"}, nil)
 		} else {

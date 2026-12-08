@@ -60,6 +60,9 @@ type Config struct {
 	// IdleAfter is how long it runs with no request and no byte on any
 	// stream before it pushes its work and exits. 2 hours when zero.
 	IdleAfter time.Duration
+	// DetachedKeep is how much of a detached command's output it keeps:
+	// runnerapi.DetachedKeep when zero.
+	DetachedKeep int64
 	// PushEvery is how often it pushes its work in progress. 10 minutes when
 	// zero.
 	PushEvery time.Duration
@@ -137,6 +140,8 @@ type runner struct {
 
 	usage *usageSampler // the pod's latest Usage
 
+	detached map[string]*detached // detached commands by id (detach.go), under mu
+
 	released chan struct{} // closed when the daemon releases it
 	release  sync.Once
 }
@@ -163,6 +168,7 @@ func Run(ctx context.Context, cfg Config) error {
 		go r.usage.guard.run(uctx, r.logf)
 	}
 	go r.usage.run(uctx)
+	go r.reportLoad(uctx)
 	r.logf("claimed %s (%s), for %s on %s", claim.Placement.ID, claim.Placement.Label, claim.Request.Branch, claim.Request.Repo)
 	if cfg.ReadyFile != "" {
 		if err := os.WriteFile(cfg.ReadyFile, []byte(claim.Placement.ID+"\n"), 0o644); err != nil {
@@ -211,6 +217,12 @@ func Run(ctx context.Context, cfg Config) error {
 				r.logf("pushing the work in progress: %v", err)
 			}
 		case <-idle.C:
+			// A turn running in a detached chat is work, with nobody
+			// attached and nothing said for a while: a long build, a
+			// daemon that is away. One waiting on the user's answer isn't.
+			if r.turning() {
+				r.touch()
+			}
 			if since := time.Since(time.Unix(0, r.lastActive.Load())); since >= cfg.IdleAfter {
 				why, leaving = fmt.Sprintf("idle for %s", since.Round(time.Minute)), hubapi.PoolLeftIdle
 			}
@@ -230,22 +242,29 @@ func Run(ctx context.Context, cfg Config) error {
 	// Pushed only when work is on the hub's ref: by this push, or by an
 	// earlier one that nothing has changed since. A runner that never cloned
 	// has nothing to push.
-	r.mu.Lock()
-	everPushed := r.pushed != (wipState{})
-	r.mu.Unlock()
-	r.leaving(leaving, err == nil && (res.Pushed || everPushed))
+	r.leaving(leaving, err == nil && (res.Pushed || r.everPushed()))
 	if why == "released" {
 		// Its daemon ends the placement as soon as it has the answer, which
-		// closes the tunnel: going first, the runner would look vanished.
+		// closes the tunnel. It said it was released before answering, so
+		// going first doesn't look like vanishing; waiting lets the daemon's
+		// end close the tunnel, rather than the hub hearing it drop.
 		select {
 		case <-gone:
 		case <-time.After(releaseWait):
 		}
 	}
 	r.stopListens()
+	r.killDetached()
 	// The daemon's streams end now, rather than waiting to resume.
 	r.resumes.CloseAll(time.Second)
 	return nil
+}
+
+// everPushed reports whether work is on the hub's ref, pushed by this runner.
+func (r *runner) everPushed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pushed != (wipState{})
 }
 
 // releaseWait is how long a released runner waits for its daemon to end the

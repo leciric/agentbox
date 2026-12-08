@@ -214,7 +214,10 @@ type Manager struct {
 	epoch int64
 	// closing is set once Close has begun: the turns ending from then on
 	// were cut short by AgentBox stopping.
-	closing  atomic.Bool
+	closing atomic.Bool
+	// adopting are the refs whose adapters a starting daemon reattaches to
+	// (adopt.go), under mu.
+	adopting map[string]bool
 	closedCh chan struct{} // closed with it; see closed
 	// background tracks every goroutine a conversation spawns: the one that
 	// launches and reads an adapter, and the shorter-lived ones a turn spawns
@@ -608,6 +611,9 @@ func (m *Manager) SendMessage(a state.Agent, msg api.ChatMessageRequest) (api.Ch
 		return api.ChatItem{}, err
 	}
 	defer c.mu.Unlock()
+	if c.awaitingAdopt {
+		return api.ChatItem{}, errReattaching
+	}
 	sent, err := c.saveAttached(msg)
 	if err != nil {
 		return api.ChatItem{}, err
@@ -1517,8 +1523,27 @@ func (m *Manager) Close() {
 	}
 	convs := slices.Collect(maps.Values(m.convs))
 	m.mu.Unlock()
+	// Pool agents' adapters go on without AgentBox: let go of first, and
+	// what they had handed over read to the end, off the lock that reading
+	// takes (adopt.go).
+	detached := map[*conversation]bool{}
+	for _, c := range convs {
+		if c.detach() {
+			detached[c] = true
+		}
+	}
 	var wg sync.WaitGroup
 	for _, c := range convs {
+		if detached[c] {
+			c.mu.Lock()
+			c.loseOutbox("AgentBox stopped.")
+			c.cancelResume()
+			c.stopCacheClock()
+			c.adapter = nil
+			c.flush(true)
+			c.mu.Unlock()
+			continue
+		}
 		c.mu.Lock()
 		c.loseOutbox("AgentBox stopped.")
 		c.cancelResume()
@@ -1546,6 +1571,10 @@ func (m *Manager) Wait() { m.background.Wait() }
 
 // conversation is one agent's chat. Everything in it is guarded by mu.
 type conversation struct {
+	// awaitingAdopt is a conversation whose adapter runs on in a pool
+	// agent's runner, which the daemon is reattaching to (adopt.go): what an
+	// earlier daemon left open stays so until it has, or has given up.
+	awaitingAdopt bool
 	// listing is what an agent listing reads of it while mu is held
 	// (listing.go), kept at every flush.
 	listing atomic.Pointer[listing]
@@ -1754,6 +1783,10 @@ type turn struct {
 	// woken is a turn the session started by itself, with no prompt of
 	// AgentBox's to answer (background.go).
 	woken bool
+	// adopted is a turn an earlier daemon prompted, carried on by this one
+	// on the adapter it reattached to (adopt.go): the answer to that prompt
+	// ends it, as an orphan of this daemon's connection.
+	adopted bool
 	// subagents is whether the turn started any subagent (subagents.go).
 	subagents bool
 	// compactedAt is when a compaction in this turn ended with nothing from
@@ -1825,8 +1858,15 @@ func generationMS(t *turn) int64 {
 }
 
 type adapter struct {
-	proc      *Process
-	conn      *acp.Conn
+	proc *Process
+	conn *acp.Conn
+	// given is the process to run on instead of launching one: one an
+	// earlier daemon started (Manager.Adopt).
+	given *Process
+	// detaching is set once Close let its process go on without this daemon
+	// (Process.Detach): what it handed over is still read, and nothing about
+	// its end is the chat's to report.
+	detaching bool
 	sessionID string
 	started   chan struct{} // closed once the session is ready, or failed to start
 	ready     bool
@@ -1942,7 +1982,13 @@ func (c *conversation) load() error {
 		}
 		c.refreshWindowOption()
 	}
-	c.settle()
+	if c.m.expectsAdoption(c.agent.Ref()) {
+		// Its adapter runs on in its runner, and a daemon starting is
+		// reattaching to it (adopt.go): what it left open is still open.
+		c.awaitingAdopt = true
+	} else {
+		c.settle()
+	}
 	c.flush(true)
 	return nil
 }
@@ -2111,6 +2157,12 @@ func (c *conversation) run(ad *adapter) {
 	c.mu.Unlock()
 
 	<-ad.conn.Done()
+	c.mu.Lock()
+	detaching := ad.detaching
+	c.mu.Unlock()
+	if detaching {
+		return // it runs on, for the next daemon (Close)
+	}
 	// Its output has ended; make sure the process has too.
 	ad.proc.Stop()
 	waitErr := ad.proc.Wait()
@@ -2187,7 +2239,9 @@ func (c *conversation) connect(ad *adapter) error {
 	// The model goes into the tool's own configuration first: it is read once,
 	// when the adapter starts, so after that only set_config_option can move it
 	// — and that refuses models this account's menu doesn't list (D46).
-	if c.m.Prepare != nil {
+	if c.m.Prepare != nil && ad.given == nil {
+		// Not for an adapter already running (adopt.go): it read its
+		// configuration when it started.
 		if err := c.m.Prepare(context.Background(), a, model, window); err != nil {
 			c.m.logf("chat %s: preparing the model %q: %v", a.Ref(), model, err)
 			// Said out loud, not just logged. A model that didn't reach the
@@ -2227,9 +2281,12 @@ func (c *conversation) connect(ad *adapter) error {
 			_ = proc.Stdout.Close()
 			proc = nil
 		}
-		launched, err := c.m.Launch(context.Background(), a, status)
-		if err != nil {
-			return err
+		launched := ad.given
+		if launched == nil {
+			var err error
+			if launched, err = c.m.Launch(context.Background(), a, status); err != nil {
+				return err
+			}
 		}
 		proc = launched
 		c.mu.Lock()
@@ -2242,8 +2299,14 @@ func (c *conversation) connect(ad *adapter) error {
 			c.add("notice", c.lastTurn()).Text = proc.Notice
 			c.flush(true)
 		}
-		ad.conn = acp.NewConn(proc.Stdout, proc.Stdin, handler{c: c, ad: ad})
+		ad.conn = acp.NewConnWith(proc.Stdout, proc.Stdin, handler{c: c, ad: ad}, acp.ConnOptions{
+			FirstID: proc.FirstID,
+			Orphan:  func(result json.RawMessage, err *acp.Error) { c.orphanAnswer(ad, result, err) },
+		})
 		c.mu.Unlock()
+		if proc.Adopted {
+			return nil // set up by the daemon that started it
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 		defer cancel()
 		init = acp.InitializeResponse{}
@@ -2265,6 +2328,9 @@ func (c *conversation) connect(ad *adapter) error {
 	})
 	if err != nil {
 		return err
+	}
+	if proc.Adopted {
+		return c.adopted(ad)
 	}
 	c.mu.Lock()
 	previous := c.stored.SessionID
@@ -2627,6 +2693,11 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if ad.detaching {
+		// AgentBox closed and let the adapter go on with this turn: the
+		// daemon that reattaches to it hears its answer.
+		return
+	}
 	// A turn that failed still spent what it spent before it did: its
 	// response is empty, so what is booked is the cost alone.
 	c.book(ad, state.TokensTurn, t.id, &res, generationMS(t), t.generated.Milliseconds())
@@ -3220,6 +3291,15 @@ func (h handler) Request(method string, params json.RawMessage, reply func(any, 
 	if option, ok := c.autoAllow(req.Options); ok {
 		// Planning on bypass permissions (plan.go).
 		reply(acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Outcome: "selected", OptionID: option}}, nil)
+		return
+	}
+	if it := c.openQuestion(req.ToolCall.ToolCallID); it != nil {
+		// Asked again by an adapter reattached to (adopt.go): the question
+		// on screen is this one, and its answer goes to this request.
+		c.pending[it.ID] = reply
+		c.session.State = c.stateNow()
+		c.markSession()
+		c.flush(true)
 		return
 	}
 	c.closeOpen()

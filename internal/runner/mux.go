@@ -116,6 +116,29 @@ func (r *runner) serveStream(ctx context.Context, stream net.Conn, conns *stream
 		defer cancel()
 		// The stream closing is the WebSocket closing: a cancel.
 		r.runExec(sctx, *open.Exec, &streamFrames{conn: conn, cancel: cancel})
+	case runnerapi.MuxAttach:
+		defer func() { _ = stream.Close() }()
+		if open.Attach == nil {
+			answer(errNoCommand)
+			return
+		}
+		r.mu.Lock()
+		_, ok := r.detached[open.Attach.ID]
+		r.mu.Unlock()
+		if !ok {
+			answer(muxError(runnerapi.ErrNoDetached))
+			return
+		}
+		if !answer(nil) {
+			return
+		}
+		sctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		if !r.attach(sctx, *open.Attach, &streamFrames{conn: conn, cancel: cancel}) {
+			// Gone between the answer and here: its client reads no
+			// FrameAttached, and attaches no more.
+			return
+		}
 	default:
 		answer(errUnknownOp)
 		_ = stream.Close()

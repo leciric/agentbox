@@ -32,6 +32,13 @@ const (
 	MuxExec = "exec"
 	// MuxHTTP is HTTP/1.1 requests to the runner's API.
 	MuxHTTP = "http"
+	// MuxAttach reattaches to a detached command (ExecRequest.Detach), with
+	// exec frames both ways as MuxExec has: FrameAttached, any FramePending,
+	// its stdout, and FrameExit once it has ended and all of it was sent. A
+	// command has one client at a time: attaching takes it from the one
+	// before, whose stream ends without FrameExit. The runner's answer line
+	// is ErrNoDetached for a command it doesn't have.
+	MuxAttach = "attach"
 )
 
 // MuxOpen is the first line of a mux stream.
@@ -39,6 +46,8 @@ type MuxOpen struct {
 	Op   string       `json:"op"`
 	Port int          `json:"port,omitempty"`
 	Exec *ExecRequest `json:"exec,omitempty"`
+	// Attach is MuxAttach's.
+	Attach *Attach `json:"attach,omitempty"`
 }
 
 // WriteMuxOpen writes o as a stream's first line.

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"agentbox/internal/pool"
 	"bytes"
 	"context"
 	"errors"
@@ -222,6 +223,20 @@ func (m *Manager) ChatStart(ctx context.Context, a state.Agent, status func(deta
 		return nil, err
 	}
 	return m.Runtime.UserStart(a.Instance, m.User.Name, script, stderr)
+}
+
+// ChatStartDetached starts a pool agent's ACP adapter detached in its runner
+// (pool.Runtime.UserStartDetached), so that it works on while the daemon is
+// away. It returns nil and no error for an agent that isn't on a pool.
+func (m *Manager) ChatStartDetached(ctx context.Context, a state.Agent, status func(detail string), stderr io.Writer) (*pool.Detached, error) {
+	if m.Pools == nil || !m.Pools.Has(a.Instance) {
+		return nil, nil
+	}
+	script, err := m.chatScript(ctx, a, status)
+	if err != nil {
+		return nil, err
+	}
+	return m.Pools.UserStartDetached(a.Instance, m.User.Name, script, stderr)
 }
 
 // chatScript is the shell command, run in a login shell of the agent's user,

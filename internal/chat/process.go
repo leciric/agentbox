@@ -47,6 +47,19 @@ type Process struct {
 	// initialize, before any session: how a Gemini CLI API key reaches the
 	// tool without being in its environment.
 	Auth *acp.AuthenticateRequest
+
+	// Detach, when set, lets the adapter run on where it is without this
+	// daemon: a pool agent's, in its runner (adopt.go). Close detaches it
+	// rather than stopping it, and its turn stays open for the daemon that
+	// reattaches to it. Stdout ends once what it was handed is read.
+	Detach func()
+	// Adopted is an adapter an earlier daemon started, which this one
+	// reattached to (Manager.Adopt): its session is the conversation's, set
+	// up already, so it is neither initialized nor given one.
+	Adopted bool
+	// FirstID is the id its connection's first request goes with
+	// (acp.ConnOptions): above any an earlier daemon sent it.
+	FirstID int64
 }
 
 // sessionCwd is where a session of a's on proc starts.
