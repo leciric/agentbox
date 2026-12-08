@@ -77,6 +77,7 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodGet+" "+hubapi.PathPoolPending, s.pending)
 	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, s.runnerLeaving)
+	h(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, s.runnerLoad)
 
 	h(http.MethodGet+" "+hubapi.PathPoolTokens, s.listPoolTokens)
 	h(http.MethodPost+" "+hubapi.PathPoolTokens, s.createPoolToken)
@@ -423,6 +424,15 @@ func (s *Server) poolUpkeep(ctx context.Context) {
 		if err := s.Store.PrunePlacements(ctx, now.Add(-max(s.PoolRetention, MinPoolRetention))); err != nil {
 			s.logf("forgetting old placements: %v", err)
 		}
+	}
+	// The nodes' load is kept as long as the placements, and no longer than
+	// the longest report reaches back when those are kept for ever.
+	keepLoad := hubapi.PoolReportMaxDays * 24 * time.Hour
+	if s.PoolRetention > 0 {
+		keepLoad = min(keepLoad, max(s.PoolRetention, MinPoolRetention))
+	}
+	if err := s.Store.PruneNodeLoad(ctx, now.Add(-keepLoad)); err != nil {
+		s.logf("forgetting old node load: %v", err)
 	}
 }
 

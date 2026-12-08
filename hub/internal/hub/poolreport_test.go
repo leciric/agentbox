@@ -206,6 +206,25 @@ func TestPoolReportWeeksAndRange(t *testing.T) {
 	if n := len(periodStarts(r.from, r.to, r.loc, true)); n != 2 {
 		t.Errorf("weeks = %d", n)
 	}
+	// The console's shortcuts: Today and Yesterday are one day, from and to
+	// the same date; 7 to 90 days end today.
+	for _, c := range []struct {
+		q        string
+		from, to time.Time
+	}{
+		{"from=2026-12-07&to=2026-12-07", time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)},
+		{"from=2026-12-06&to=2026-12-06&tz=-180", time.Date(2026, 12, 6, 3, 0, 0, 0, time.UTC), time.Date(2026, 12, 7, 3, 0, 0, 0, time.UTC)},
+		{"from=2026-12-01&to=2026-12-07", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)},
+		{"from=2026-09-09&to=2026-12-07", time.Date(2026, 9, 9, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)},
+	} {
+		r, err := get(c.q)
+		if err != nil || !r.from.Equal(c.from) || !r.to.Equal(c.to) {
+			t.Errorf("%s = %v to %v, %v", c.q, r.from.UTC(), r.to.UTC(), err)
+		}
+	}
+	if r, _ := get("from=2026-09-09&to=2026-12-07"); len(periodStarts(r.from, r.to, r.loc, false)) != 90 {
+		t.Error("90 days aren't 90 periods")
+	}
 	for _, q := range []string{"group=month", "tz=x", "from=yesterday", "from=2026-12-05&to=2026-12-01", "from=2020-01-01"} {
 		if _, err := get(q); err == nil {
 			t.Errorf("%s: no error", q)

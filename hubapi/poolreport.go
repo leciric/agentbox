@@ -63,6 +63,57 @@ type PoolReport struct {
 	// Options are the values the filters can take in the range, whatever
 	// filters are set.
 	Options PoolReportOptions `json:"options"`
+	// NodeLoad is how busy each node was, as its runners reported it
+	// (hubapi.PathPoolRunnerLoad): only the node filter narrows it.
+	NodeLoad PoolReportNodeLoad `json:"nodeLoad"`
+}
+
+// PoolReportNodeLoad is the nodes' CPU and memory over a report's range.
+type PoolReportNodeLoad struct {
+	// Step is the seconds each point of a node's Points covers.
+	Step int `json:"step"`
+	// Since is the first sample the hub has; before it the nodes' load is
+	// unknown, not idle. Nil when no runner has reported one.
+	Since *time.Time `json:"since,omitempty"`
+	// Nodes are the nodes with a sample in the range, the highest peak CPU
+	// first.
+	Nodes []PoolReportNode `json:"nodes"`
+}
+
+// PoolReportNode is one node's load over the range. Percentages are 0 to 100.
+type PoolReportNode struct {
+	Node string `json:"node"`
+	// Samples is how many minutes the node was sampled in the range.
+	Samples int `json:"samples"`
+	// PeakCPU and PeakMemory are its highest minute's, at PeakCPUAt and
+	// PeakMemoryAt; MeanCPU and MeanMemory its minutes' mean.
+	PeakCPU      float64   `json:"peakCPU"`
+	PeakCPUAt    time.Time `json:"peakCPUAt"`
+	MeanCPU      float64   `json:"meanCPU"`
+	PeakMemory   float64   `json:"peakMemory"`
+	PeakMemoryAt time.Time `json:"peakMemoryAt"`
+	MeanMemory   float64   `json:"meanMemory"`
+	// Cores and MemoryBytes are its size, as last reported.
+	Cores       int   `json:"cores,omitempty"`
+	MemoryBytes int64 `json:"memoryBytes,omitempty"`
+	// PeakRunners is the most runners that reported from it in one minute;
+	// MeanPodCPU and MeanPodMemory the mean of their pods' own use added
+	// up, in % of one core and in bytes: what the rest of the node's load
+	// isn't.
+	PeakRunners   int     `json:"peakRunners"`
+	MeanPodCPU    float64 `json:"meanPodCPU"`
+	MeanPodMemory int64   `json:"meanPodMemory"`
+	// Points are its load over the range, one per Step from the range's
+	// start, with the step's highest minute; a step with no sample is
+	// missing, not zero.
+	Points []PoolReportLoadPoint `json:"points"`
+}
+
+// PoolReportLoadPoint is a node's highest CPU and memory in one step.
+type PoolReportLoadPoint struct {
+	Start  time.Time `json:"start"`
+	CPU    float64   `json:"cpu"`
+	Memory float64   `json:"memory"`
 }
 
 // PoolReportDurationBins are the upper bounds, in seconds, of the run

@@ -514,6 +514,20 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 	} else if !first.IsZero() {
 		rep.NodesSince = &first
 	}
+	step := loadStep(rng.from, rng.to)
+	steps, err := s.Store.NodeLoadSteps(r.Context(), rng.from, rng.to, step, f.Node)
+	if err != nil {
+		return err
+	}
+	rep.NodeLoad = buildNodeLoad(steps, rng.from, step)
+	if err := s.peakMinutes(r.Context(), &rep.NodeLoad); err != nil {
+		return err
+	}
+	if first, err := s.Store.FirstNodeLoad(r.Context()); err != nil {
+		return err
+	} else if !first.IsZero() {
+		rep.NodeLoad.Since = &first
+	}
 	rep.KeptDays, rep.MaxRunners = s.keptDays(), s.PoolMax
 	if s.PoolCost != nil {
 		rep.MaxNodes = s.PoolCost.MaxNodes
