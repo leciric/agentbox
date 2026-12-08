@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Clock, GitMerge, LoaderCircle, Play, Undo2 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Ban, ChevronLeft, ChevronRight, Clock, GitMerge, LoaderCircle, Play, Undo2 } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
@@ -23,7 +23,7 @@ import { AgentDiff, dropFromList, markItemReviewed } from './ReadyToReview';
 import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
 import { PageFrame } from './ReviewProof';
-import { Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
+import { barHeight, Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
 import { VideoStill } from './media/MediaParts';
 import { PageIcon } from './pages/PageThumb';
 import { useProjectPages } from './pages/usePages';
@@ -36,7 +36,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 // pass), what it did in a sentence (its summary's first, lib/evidence.ts
 // sayOf), and a grid of tiles, one per piece of proof it attached:
 // recordings, screenshots, test runs, the diff, measurements and pages. A
-// tile opens full size in a lightbox (Esc or a click outside closes it).
+// tile opens full size in a lightbox (Left and Right step through the recordings and screenshots; Esc or a click outside closes it).
 // Under it, two verdicts: Merge, and Ask for changes. The claims, their marks
 // and the case are still kept and served (the phone's review walks them,
 // ReadyToReview.tsx ReviewCarousel); this page just doesn't walk them.
@@ -356,6 +356,8 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
       <Lightbox
         open={open}
         onClose={() => setOpen(undefined)}
+        onOpen={setOpen}
+        tiles={tiles}
         project={item.project}
         agent={item.ref}
         past={past}
@@ -488,7 +490,7 @@ function PairBadge() {
 // Lightbox is a tile full size, over the page: a recording plays, a
 // screenshot zooms (ReviewZoom), a test run, the diff or the checks show in
 // full. Esc or a click outside it closes it (the page stays).
-function Lightbox({ open, onClose, project, agent, past, caseData, glance }: { open?: Tile | 'checks'; onClose: () => void; project: string; agent: string; past: boolean; caseData: CaseData; glance?: Glance }) {
+function Lightbox({ open, onClose, onOpen, tiles, project, agent, past, caseData, glance }: { open?: Tile | 'checks'; onClose: () => void; onOpen: (tile: Tile) => void; tiles: Tile[]; project: string; agent: string; past: boolean; caseData: CaseData; glance?: Glance }) {
   const t = useT();
   const tile = open === 'checks' ? undefined : open;
   const [side, setSide] = useState<'before' | 'after'>('after');
@@ -496,7 +498,37 @@ function Lightbox({ open, onClose, project, agent, past, caseData, glance }: { o
   const pairOf = tile && (tile.kind === 'recording' || tile.kind === 'screenshot') ? tile.before : undefined;
   const label = open === 'checks' ? t('review.evidence.checks') : tile ? t(kindLabel[tile.kind]) : '';
   const caption = open === 'checks' ? (caseData.pr ? `#${caseData.pr.number} · ${caseData.pr.title}` : '') : tile?.kind === 'diff' ? t('review.evidence.diffCaption', { files: glance?.files ?? 0 }) : tile?.caption;
-  const dark = !!tile && (tile.kind === 'recording' || tile.kind === 'screenshot');
+  const mediaTile = tile && (tile.kind === 'recording' || tile.kind === 'screenshot') ? tile : undefined;
+  const dark = !!mediaTile;
+  // Left and Right walk the media tiles (not a text field, nor a focused
+  // video, whose arrows seek).
+  const medias = tiles.filter((x) => x.kind === 'recording' || x.kind === 'screenshot');
+  const at = mediaTile ? medias.findIndex((x) => x.media.id === mediaTile.media.id) : -1;
+  const walking = at >= 0;
+  const go = (step: number) => {
+    const next = medias[at + step];
+    if (next) onOpen(next);
+  };
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => {
+    if (!walking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, select, video, [contenteditable]:not([contenteditable="false"])')) return;
+      e.preventDefault();
+      goRef.current(e.key === 'ArrowLeft' ? -1 : 1);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [walking]);
+  // The box fits the window less a margin and never passes the media's own
+  // size: width is the least of its width, the room across and the room down
+  // (less the header and the controls) at its shape; height follows.
+  const shown = mediaTile && pairOf && side === 'before' ? pairOf : mediaTile?.media;
+  const pic = usePicSize(shown);
+  const fit = dark && shown && pic ? fitBox(pic, shown.kind === 'recording' ? 44 + barHeight + 12 : 44 + 44 + 12) : undefined;
   let body: ReactNode = null;
   if (open === 'checks') body = <CheckStage stop={caseData.pr ? 'ci' : 'tests'} project={project} data={caseData} />;
   else if (tile?.kind === 'recording' || tile?.kind === 'screenshot') {
@@ -523,8 +555,10 @@ function Lightbox({ open, onClose, project, agent, past, caseData, glance }: { o
     <Dialog open={!!open} onOpenChange={(o) => !o && onClose()}>
       {open && (
         <DialogContent
+          style={fit}
           className={cn(
-            'inset-3 left-3 top-3 flex h-auto max-h-none w-auto max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:inset-8 sm:left-8 sm:top-8',
+            'flex flex-col gap-0 overflow-hidden p-0',
+            fit ? 'max-h-none max-w-none' : 'inset-3 left-3 top-3 h-auto max-h-none w-auto max-w-none translate-x-0 translate-y-0 sm:inset-8 sm:left-8 sm:top-8',
             dark && 'border-white/10 bg-black [&>button]:text-white/70 [&>button:hover]:bg-white/10 [&>button:hover]:text-white',
           )}
           data-review-lightbox={open === 'checks' ? 'checks' : open.kind}
@@ -532,6 +566,17 @@ function Lightbox({ open, onClose, project, agent, past, caseData, glance }: { o
           <div className={cn('flex min-w-0 shrink-0 items-center gap-3 py-2.5 pl-4 pr-14', dark ? 'text-white' : 'border-b border-line-faint')}>
             <span className={cn('shrink-0 text-caption font-medium [font-variant-caps:all-small-caps]', dark ? 'text-white/60' : 'text-subtle')}>{label}</span>
             <DialogTitle className={cn('min-w-0 flex-1 truncate text-ui font-medium', dark ? 'text-white' : 'text-primary')}>{caption}</DialogTitle>
+            {at >= 0 && medias.length > 1 && (
+              <div className="flex shrink-0 items-center gap-1 text-caption tabular-nums text-white/70" data-review-position>
+                <button type="button" disabled={at === 0} onClick={() => go(-1)} aria-label={t('review.evidence.prev')} title={t('review.evidence.prev')} className="rounded-md p-1 hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-30" data-review-prev>
+                  <ChevronLeft className="size-4" />
+                </button>
+                <span>{at + 1} / {medias.length}</span>
+                <button type="button" disabled={at === medias.length - 1} onClick={() => go(1)} aria-label={t('review.evidence.next')} title={t('review.evidence.next')} className="rounded-md p-1 hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:opacity-30" data-review-next>
+                  <ChevronRight className="size-4" />
+                </button>
+              </div>
+            )}
             {pairOf && (
               <div className="flex shrink-0 rounded-lg border border-white/10 p-0.5 text-caption" role="group">
                 {(['before', 'after'] as const).map((s) => (
@@ -547,6 +592,14 @@ function Lightbox({ open, onClose, project, agent, past, caseData, glance }: { o
       )}
     </Dialog>
   );
+}
+
+// fitBox is the size of a lightbox for a picture of this size, with this much
+// of it in header and controls: a CSS width no wider than the picture, the
+// window less a 2rem margin all round, or what leaves room for the shape.
+function fitBox(pic: Size, chrome: number): CSSProperties {
+  const w = `min(${pic.w}px, 100vw - 4rem, (100vh - 4rem - ${chrome}px) * ${pic.w / pic.h})`;
+  return { '--lb-w': `calc(${w})`, width: 'var(--lb-w)', height: `calc(var(--lb-w) * ${pic.h / pic.w} + ${chrome}px)` } as CSSProperties;
 }
 
 // noteRest is what a measurement's note says past the line its tile shows.

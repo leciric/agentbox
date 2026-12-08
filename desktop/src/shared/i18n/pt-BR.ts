@@ -473,6 +473,8 @@ export const ptBR: Messages = {
   'review.evidence.pair': 'Antes / depois',
   'review.evidence.before': 'Antes',
   'review.evidence.after': 'Depois',
+  'review.evidence.prev': 'Anterior',
+  'review.evidence.next': 'Próxima',
   'review.evidence.checks': 'Verificações',
   'review.openPage': 'Abrir no navegador',
   'review.new': 'Novo',
