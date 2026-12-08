@@ -117,7 +117,7 @@ account on the hub one of two ways:
 - **The owner** claims the hub with its setup link, as before, then chooses
   **Link Microsoft account** on the hub's Devices page.
 - **Teammates**: the owner adds each by their work email on the hub's
-  **Users** page (owner only). They choose **Sign in with Microsoft** on the
+  **Users** page (owner only, or every admin with `--everyone-admin`). They choose **Sign in with Microsoft** on the
   hub's sign-in or connect page; the first time, the hub matches the email in
   Microsoft's ID token (`email`, or `preferred_username` without one) to the
   one the owner added, case-insensitively, and links that Microsoft account.
@@ -135,6 +135,13 @@ is refused, and so is a second Microsoft account with the email of a user
 already linked to another; no account is ever made by signing in. Removing a
 user on the Users page signs them out of every device and removes their
 environments; the owner can't be removed.
+
+On a team's hub, `--everyone-admin` (or `AGENTBOX_HUB_EVERYONE_ADMIN=true`)
+gives every signed-in user the owner's rights: the agent pool's pages and API
+(tokens, agents, graph, history, report) and adding and removing users. Off by
+default, when only the owner has them. The owner alone still can't be removed,
+and a setup link (`agentbox-hub link`) only ever signs the owner in. Each
+user's environments, devices and Microsoft account stay their own.
 
 1. In the Entra admin center, register an app (single tenant) with a **Web**
    redirect URI of `<the hub's URL>/hub/auth/entra/callback`, and give it a

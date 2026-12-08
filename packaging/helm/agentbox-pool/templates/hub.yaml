@@ -137,6 +137,11 @@ spec:
             - name: AGENTBOX_HUB_URL
               value: {{ . | trimSuffix "/" | quote }}
             {{- end }}
+            {{- if .Values.hub.auth.everyoneAdmin }}
+            # Every signed-in user has the owner's rights.
+            - name: AGENTBOX_HUB_EVERYONE_ADMIN
+              value: "true"
+            {{- end }}
             {{- with .Values.hub.auth.entra }}
             {{- if .enabled }}
             - name: AGENTBOX_HUB_ENTRA_TENANT

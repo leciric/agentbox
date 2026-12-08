@@ -23,21 +23,27 @@ func (s *Server) userRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodDelete+" "+hubapi.PathUsers+"/{id}", s.removeUser)
 }
 
-// ownerOf answers the signed-in user when they're the hub's owner, and
-// refuses anyone else with what only the owner does.
-func (s *Server) ownerOf(r *http.Request, does string) (User, error) {
-	u, _, err := s.authenticate(r)
-	if err != nil {
-		return User{}, err
+// admin answers the signed-in user when they're one of the hub's admins, with
+// the hub's owner, and refuses anyone else with what only an admin does.
+// Every owner-only route goes through here: the pool's tokens, queue, stats,
+// history and report, and the users.
+func (s *Server) admin(r *http.Request, does string) (u User, owner User, err error) {
+	if u, _, err = s.authenticate(r); err != nil {
+		return User{}, User{}, err
 	}
-	owner, err := s.Store.Owner(r.Context())
-	if err != nil {
-		return User{}, err
+	if owner, err = s.Store.Owner(r.Context()); err != nil {
+		return User{}, User{}, err
 	}
-	if u.ID != owner.ID {
-		return User{}, httpError{http.StatusForbidden, "only the hub's owner " + does}
+	if !s.isAdmin(u, owner) {
+		return User{}, User{}, httpError{http.StatusForbidden, "only the hub's owner " + does}
 	}
-	return u, nil
+	return u, owner, nil
+}
+
+// isAdmin is whether u has the owner's rights: they are the owner, or the hub
+// gives them to everyone signed in (EveryoneAdmin).
+func (s *Server) isAdmin(u, owner User) bool {
+	return u.ID == owner.ID || s.EveryoneAdmin
 }
 
 func (s *Server) userEntry(ctx context.Context, u User, ownerID string) hubapi.HubUserEntry {
@@ -49,7 +55,7 @@ func (s *Server) userEntry(ctx context.Context, u User, ownerID string) hubapi.H
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
-	owner, err := s.ownerOf(r, "manages its users")
+	_, owner, err := s.admin(r, "manages its users")
 	if err != nil {
 		return err
 	}
@@ -76,7 +82,7 @@ func normalizeEmail(s string) (string, error) {
 }
 
 func (s *Server) addUser(w http.ResponseWriter, r *http.Request) error {
-	owner, err := s.ownerOf(r, "adds users")
+	by, owner, err := s.admin(r, "adds users")
 	if err != nil {
 		return err
 	}
@@ -100,19 +106,22 @@ func (s *Server) addUser(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
-	s.logf("%s added the user %s", cmpOr(owner.Email, owner.ID), email)
+	s.logf("%s added the user %s", cmpOr(by.Email, by.ID), email)
 	return writeJSON(w, http.StatusCreated, s.userEntry(r.Context(), u, owner.ID))
 }
 
 // removeUser deletes an account, which signs it out everywhere: its sessions
 // go with it, and its environments, whose tunnels are closed now.
 func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) error {
-	owner, err := s.ownerOf(r, "removes users")
+	by, owner, err := s.admin(r, "removes users")
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
 	id := r.PathValue("id")
+	// Kept to the owner alone, even with EveryoneAdmin: no one removes them,
+	// so another admin can't take the hub, and the setup link that recovers
+	// the hub (NewSetupLink) always signs them in.
 	if id == owner.ID {
 		return httpError{http.StatusBadRequest, "the hub's owner can't be removed"}
 	}
@@ -134,7 +143,7 @@ func (s *Server) removeUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	// Their environments' Cloudflare tunnels or tailnet nodes are removed by
 	// CleanTunnels, which finds them without an environment.
-	s.logf("%s removed the user %s, with %d environments", cmpOr(owner.Email, owner.ID), cmpOr(u.Email, u.ID), len(envs))
+	s.logf("%s removed the user %s, with %d environments", cmpOr(by.Email, by.ID), cmpOr(u.Email, u.ID), len(envs))
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
