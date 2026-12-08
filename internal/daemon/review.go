@@ -432,6 +432,68 @@ func (s *Server) requestChanges(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusAccepted, api.TellResult{ChatItem: t.item, Woke: t.woke})
 }
 
+// declineAgent is POST /v1/agents/{project}/{agent}/decline: the user refuses
+// the agent's work from the review. Its open pull request is closed on
+// GitHub, with the reason as a comment when they gave one; the review is
+// recorded as declined, on the work they saw, so the agent leaves Ready to
+// review; and the agent is stopped, its worktree and branch kept. With no
+// open pull request the first step is skipped and the rest still happens.
+//
+// The pull request is closed first: when GitHub refuses (no token, no write
+// access) nothing else has changed and the user can try again.
+func (s *Server) declineAgent(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	a, err := s.agentFromPath(r)
+	if err != nil {
+		return err
+	}
+	var req api.DeclineRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.store.Project(ctx, a.Project)
+	if err != nil {
+		return err
+	}
+	fingerprint := req.Fingerprint
+	if fingerprint == "" {
+		if items := s.reviewItems(ctx, p, []state.Agent{a}); len(items) > 0 {
+			fingerprint = items[0].Fingerprint
+		}
+	} else if json.Unmarshal([]byte(fingerprint), &reviewMark{}) != nil {
+		return fmt.Errorf("fingerprint %q isn't one this list gave", fingerprint)
+	}
+	var closed *api.PullRequest
+	if pr := s.prFor(ctx, a); pr != nil && pr.State == "open" {
+		client, repo, err := s.githubFor(p)
+		if err != nil {
+			return noGitHubToken(err)
+		}
+		if err := client.ClosePullRequest(ctx, repo, pr.Number, strings.TrimSpace(req.Reason)); err != nil {
+			return fmt.Errorf("closing pull request #%d: %w", pr.Number, err)
+		}
+		pr.State = "closed"
+		closed = pr
+		s.pulls.invalidate(repo.String())
+	}
+	s.setFreeWhenIdle(a.Ref(), false) // declined work is not to be freed as reviewed
+	if err := s.store.SetAgentReview(ctx, state.AgentReview{
+		Project: a.Project, Agent: a.Name, Verdict: api.ReviewDeclined, Fingerprint: fingerprint,
+		Note: strings.TrimSpace(req.Reason), At: time.Now(),
+	}); err != nil {
+		return err
+	}
+	s.captureEvent(ctx, a.Project, a.Name, "review_declined", map[string]any{"pr_closed": closed != nil}, "")
+	s.events.publish(api.EventReview, a.Project)
+	s.chat.Stop(a.Ref(), "the user declined the work")
+	stopErr := s.stopAgent(ctx, s.manager(s.cfg.Log), a)
+	s.refreshAgents(ctx)
+	if stopErr != nil {
+		return fmt.Errorf("declined, but stopping %s failed: %w", a.Ref(), stopErr)
+	}
+	return writeJSON(w, http.StatusOK, api.DeclineResult{PR: closed})
+}
+
 // changesMessage is what an agent is told when the user asks for changes
 // from the review: what they wrote, then their notes on the diff.
 func changesMessage(text string, notes []state.ReviewNote) string {

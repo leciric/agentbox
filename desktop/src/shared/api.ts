@@ -1820,6 +1820,15 @@ export interface RequestChangesRequest {
   notes?: number[];
 }
 
+export interface DeclineRequest {
+  reason?: string;
+  fingerprint?: string;
+}
+
+export interface DeclineResult {
+  pr?: PullRequest;
+}
+
 export interface ReviewNote {
   id: number;
   path: string;

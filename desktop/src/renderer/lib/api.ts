@@ -414,6 +414,7 @@ export const api = {
   // Reviewed: the agents already looked at or dismissed, the latest first.
   reviewedPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?reviewed=1&${query}`),
   review: (ref: string, req: T.ReviewRequest) => call<void>('POST', `${agent(ref)}/review`, req),
+  decline: (ref: string, req: T.DeclineRequest) => call<T.DeclineResult>('POST', `${agent(ref)}/decline`, req),
   requestChanges: (ref: string, req: T.RequestChangesRequest) => call<T.ChatItem>('POST', `${agent(ref)}/request-changes`, req),
   // Notes on lines of an agent's diff, drafts until Request changes sends them.
   reviewNotes: (ref: string) => call<T.ReviewNote[]>('GET', `${agent(ref)}/review-notes`),

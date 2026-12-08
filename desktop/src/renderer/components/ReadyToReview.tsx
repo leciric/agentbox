@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { PrNumberLink } from './PrNumberLink';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileDiff, GitBranch, GitMerge, GitPullRequest, Info, Keyboard, LoaderCircle, MessageSquareText, Play, X } from 'lucide-react';
+import { Ban, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileDiff, GitBranch, GitMerge, GitPullRequest, Info, Keyboard, LoaderCircle, MessageSquareText, Play, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -239,7 +239,7 @@ function dropFromList(queryClient: QueryClient, ref: string) {
 function VerdictText({ item, now }: { item: T.ReviewItem; now?: number }) {
   const t = useT();
   const when = item.reviewedAt ? timeAgo(item.reviewedAt, now) : '';
-  return <>{t(item.verdict === 'dismissed' ? 'review.verdict.dismissed' : item.verdict === 'changes' ? 'review.verdict.changes' : 'review.verdict.reviewed', { when })}</>;
+  return <>{t(item.verdict === 'dismissed' ? 'review.verdict.dismissed' : item.verdict === 'declined' ? 'review.verdict.declined' : item.verdict === 'changes' ? 'review.verdict.changes' : 'review.verdict.reviewed', { when })}</>;
 }
 
 const blockLabels: Record<Exclude<MergeBlock, 'merged' | 'closed'>, MessageKey> = {
@@ -419,8 +419,35 @@ function ReviewCarousel({
   };
   // C focuses the box, opening it when it's closed.
   const requestChanges = () => {
+    setDeclining(false);
     setChanging(true);
     changesBox.current?.focus();
+  };
+  // Decline refuses the work outright, and asks first, inline: a pull request
+  // closed and a machine stopped aren't undone by a click. The reason is
+  // optional; with a pull request it's commented on it. The agent's branch
+  // stays.
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState('');
+  const declineBox = useRef<HTMLTextAreaElement>(null);
+  const decline = useMutation({
+    mutationFn: () => api.decline(item.ref, { reason: reason.trim(), fingerprint: item.fingerprint }),
+    onSuccess: () => {
+      dropFromList(queryClient, item.ref);
+      toast(t('review.declined', { agent: item.agent }));
+      refreshInbox(queryClient);
+      onNext();
+    },
+    onError: (err) => toast.error(t('review.declineFailed', { error: errorMessage(err) })),
+  });
+  const openDecline = () => {
+    setChanging(false);
+    setDeclining(true);
+  };
+  const closeDecline = () => {
+    setDeclining(false);
+    setReason('');
+    content.current?.focus();
   };
   // The merge slot is always there; it says why it can't merge.
   const footerReason = !pr ? t('review.mergeBlocked.none') : blocked === 'merged' ? t('review.mergeBlocked.merged') : blocked === 'closed' ? t('review.mergeBlocked.closed') : mergeReason;
@@ -545,6 +572,11 @@ function ReviewCarousel({
             notes.setEditing(null);
             return;
           }
+          if (declining) {
+            event.preventDefault();
+            closeDecline();
+            return;
+          }
           if (!changing) return;
           event.preventDefault();
           setChanging(false);
@@ -560,7 +592,7 @@ function ReviewCarousel({
                 {item.title || item.agent}
               </DialogTitle>
               {item.verdict && (
-                <Badge variant={item.verdict === 'dismissed' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0" data-review-verdict={item.verdict}>
+                <Badge variant={item.verdict === 'dismissed' || item.verdict === 'declined' ? 'default' : item.verdict === 'changes' ? 'warning' : 'success'} className="shrink-0" data-review-verdict={item.verdict}>
                   <VerdictText item={item} />
                 </Badge>
               )}
@@ -723,6 +755,39 @@ function ReviewCarousel({
               </div>
             </div>
           )}
+          {declining && (
+            <div className="mx-4 mb-3 grid gap-2 rounded-xl border border-rose-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.decline')} inert={help} data-review-decline-box>
+              <div className="text-[13px] font-medium text-primary">{t('review.declineTitle', { agent: item.agent })}</div>
+              <div className="text-[12px] text-muted">{pr && prOpen ? t('review.declineBodyPr', { number: pr.number }) : t('review.declineBody')}</div>
+              <textarea
+                ref={declineBox}
+                autoFocus
+                rows={2}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && !decline.isPending) {
+                    e.preventDefault();
+                    decline.mutate();
+                  }
+                }}
+                placeholder={t('review.declineReason')}
+                aria-label={t('review.declineReason')}
+                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-[13px] text-primary outline-none ring-1 ring-line focus:ring-rose-400"
+                data-review-decline-reason
+              />
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="ghost" disabled={decline.isPending} onClick={closeDecline} data-review-decline-cancel>
+                  {t('common.cancel')}
+                  <Hint k="Esc" />
+                </Button>
+                <Button size="sm" variant="destructive" disabled={decline.isPending} onClick={() => decline.mutate()} data-review-decline-confirm>
+                  {decline.isPending ? <LoaderCircle className="animate-spin" /> : <Ban />}
+                  {t('review.declineConfirm')}
+                </Button>
+              </div>
+            </div>
+          )}
           {/* The verdicts, Merge last and loudest. Narrow, they wrap rather
               than drop their labels: icons alone left Request changes and
               Merge to guess (UX test, finding 8). */}
@@ -736,6 +801,10 @@ function ReviewCarousel({
               <span>{t('review.requestChanges')}</span>
               {pendingNotes.length > 0 && <NotesCount n={pendingNotes.length} />}
               <Hint k="C" />
+            </Button>
+            <Button size="sm" variant="danger" aria-expanded={declining} onClick={openDecline} data-review-decline>
+              <Ban />
+              <span>{t('review.decline')}</span>
             </Button>
             <Button size="sm" variant="secondary" disabled={marking} onClick={reviewAndGo} data-review-done title={next ? t('review.nextIs', { agent: next.title || next.agent }) : undefined}>
               <Check />

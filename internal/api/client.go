@@ -243,6 +243,17 @@ func (c *Client) Review(ctx context.Context, ref string, req ReviewRequest) erro
 	return c.do(ctx, http.MethodPost, path+"/review", req, nil)
 }
 
+// Decline refuses an agent's work: closes its pull request (with reason as a
+// comment when given), marks the review declined and stops the agent.
+func (c *Client) Decline(ctx context.Context, ref string, req DeclineRequest) (DeclineResult, error) {
+	path, err := AgentPath(ref)
+	if err != nil {
+		return DeclineResult{}, err
+	}
+	var out DeclineResult
+	return out, c.do(ctx, http.MethodPost, path+"/decline", req, &out)
+}
+
 // RequestChanges sends an agent what to change in the work the user
 // reviewed, and records it as their verdict.
 func (c *Client) RequestChanges(ctx context.Context, ref string, req RequestChangesRequest) (TellResult, error) {
