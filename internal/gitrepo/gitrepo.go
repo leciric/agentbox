@@ -626,13 +626,31 @@ func NumstatWorktree(worktree, base string) ([]FileStat, error) {
 }
 
 // DiffCommits diffs base against commit in the repository at dir, as a
-// patch or with stat as git's --shortstat line.
-func DiffCommits(dir, base, commit string, stat bool) (string, error) {
+// patch or with stat as git's --shortstat line, of just paths when given.
+func DiffCommits(dir, base, commit string, stat bool, paths ...string) (string, error) {
 	args := []string{"diff"}
 	if stat {
 		args = append(args, "--shortstat")
 	}
-	return output(dir, nil, append(args, base, commit)...)
+	args = append(args, base, commit)
+	if len(paths) > 0 {
+		args = append(append(args, "--"), paths...)
+	}
+	return output(dir, nil, args...)
+}
+
+// FormatNumstat writes files as lines of "added<TAB>removed<TAB>path", with
+// "-" for both counts of a binary file: git's --numstat, as the app reads it.
+func FormatNumstat(files []FileStat) string {
+	var b strings.Builder
+	for _, f := range files {
+		if f.Binary {
+			b.WriteString("-\t-\t" + f.Path + "\n")
+		} else {
+			b.WriteString(strconv.Itoa(f.Added) + "\t" + strconv.Itoa(f.Removed) + "\t" + f.Path + "\n")
+		}
+	}
+	return b.String()
 }
 
 // CommitsSince counts the commits HEAD has that base doesn't, in the

@@ -11,7 +11,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
 import { HomeProject as T_HOME } from '../../shared/api';
 import { resetProjectSeenForTest } from '../lib/attention';
-import { buildFixtures, devAgentDiffs, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile, setMediaSteps } from './fixtures';
+import { bigDiff, buildFixtures, devAgentDiffs, devRequests, pageOf, patchDevAgent, PROJECT, setMediaFile, setMediaSteps } from './fixtures';
 import { setDraft } from '../lib/drafts';
 import { screen } from './notifications';
 import { seedPages } from './pages';
@@ -523,7 +523,7 @@ export function seedReview(queryClient: QueryClient): void {
   ]));
   void recording().then((url) => setMediaFile('rv-rec', url));
   devRequests.push(reviewRequest);
-  devAgentDiffs.set('agent-15', agent15Diff());
+  devAgentDiffs.set('agent-15', new URLSearchParams(location.search).get('diff') === 'big' ? bigDiff(150) : agent15Diff());
 }
 
 // agent15Diff is agent-15's worktree diff: its pull request's files, and

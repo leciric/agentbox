@@ -2905,6 +2905,27 @@ func (m *Manager) Diff(a state.Agent, onto []string, stat bool, paths ...string)
 	return gitrepo.DiffWorktree(a.Worktree, gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, onto...), stat, paths...)
 }
 
+// DiffFiles is Diff's files with their line counts and none of their
+// patches, for a list to pick from (the review's diff, one file at a time).
+func (m *Manager) DiffFiles(a state.Agent, onto []string) ([]gitrepo.FileStat, error) {
+	if _, ok := PoolOf(a); ok {
+		p, err := m.Store.Project(context.Background(), a.Project)
+		if err != nil {
+			return nil, err
+		}
+		rev := "refs/heads/" + a.Branch
+		if a.Branch == "" || !(gitrepo.Repo{Root: p.Root}).BranchExists(a.Branch) {
+			return nil, nil
+		}
+		base := gitrepo.DiffBaseAt(p.Root, rev, a.BaseRef, a.BaseCommit, onto...)
+		if base == "" {
+			return nil, nil
+		}
+		return gitrepo.NumstatRevs(p.Root, base, rev)
+	}
+	return gitrepo.NumstatWorktree(a.Worktree, gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, onto...))
+}
+
 // Since is what a's work changed after base, a commit its branch was at
 // (round two of a review, L3): the diff from base to its work now (its
 // worktree, or a pool agent's pushed branch), the files with their counts,

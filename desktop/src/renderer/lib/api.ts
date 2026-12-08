@@ -413,6 +413,11 @@ export const api = {
   archivedAgent: (ref: string) => call<T.ArchivedAgent>('GET', archived(ref)),
   // archivedDiff is a past agent's whole diff, its kept branch against where it started.
   archivedDiff: (ref: string) => text('GET', `${archived(ref)}/diff`),
+  // diffFiles is the changed files of an agent's diff, as "added<TAB>removed<TAB>path" lines, and
+  // diffFile one file's patch, so a big change is read a file at a time. (A daemon that doesn't know
+  // them answers the whole diff: parseNumstat says so.)
+  diffFiles: (ref: string, past: boolean) => text('GET', `${past ? archived(ref) : agent(ref)}/diff?files=true`),
+  diffFile: (ref: string, past: boolean, path: string) => text('GET', `${past ? archived(ref) : agent(ref)}/diff?path=${encodeURIComponent(path)}`),
   deleteArchived: (ref: string) => call<void>('DELETE', archived(ref)),
   deleteArchivedMany: (refs: string[]) => call<T.DeleteArchivedResult>('POST', '/v1/archived-agents/delete', { refs } satisfies T.DeleteArchivedRequest),
   continueArchived: async (ref: string, req: T.ContinueArchivedRequest) => {

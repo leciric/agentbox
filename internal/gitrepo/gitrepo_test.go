@@ -669,3 +669,10 @@ func TestDiffBaseAfterMainMoves(t *testing.T) {
 		t.Errorf("onto a branch nobody has: DiffBase = %.7s, want the fallback %.7s", got, start)
 	}
 }
+
+func TestFormatNumstat(t *testing.T) {
+	got := gitrepo.FormatNumstat([]gitrepo.FileStat{{Path: "a.go", Added: 3, Removed: 1}, {Path: "i.png", Binary: true}})
+	if want := "3\t1\ta.go\n-\t-\ti.png\n"; got != want {
+		t.Fatalf("FormatNumstat = %q, want %q", got, want)
+	}
+}

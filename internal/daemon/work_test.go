@@ -112,6 +112,22 @@ func TestWorkListsLiveAndPastAgents(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "+++ b/added.txt") {
 		t.Errorf("past diff = %d %s", rec.Code, rec.Body.String())
 	}
+	// The review reads it a file at a time: the list, then one file's patch.
+	rec = httptest.NewRecorder()
+	d.srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/archived-agents/hello-stack/agent-07/diff?files=true", nil))
+	if rec.Code != http.StatusOK || !strings.HasSuffix(rec.Body.String(), "\tadded.txt\n") || strings.Contains(rec.Body.String(), "diff --git") {
+		t.Errorf("past diff files = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	d.srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/archived-agents/hello-stack/agent-07/diff?path=added.txt", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "+++ b/added.txt") {
+		t.Errorf("past diff of a path = %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	d.srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/archived-agents/hello-stack/agent-07/diff?path=other.txt", nil))
+	if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+		t.Errorf("past diff of another path = %d %q", rec.Code, rec.Body.String())
+	}
 	rec = httptest.NewRecorder()
 	d.srv.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/work?filter=nope", nil))
 	if rec.Code == http.StatusOK {

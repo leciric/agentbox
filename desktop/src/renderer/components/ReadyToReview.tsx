@@ -15,7 +15,7 @@ import { checksOf, deckOf, deckShortcut, markOf, noteBody, primaryOf, reasonFor,
 import { defaultMethod, loadMethodPrefs, rememberMethod } from '../lib/mergeMethod';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { languageOfPath, parsePatch } from '../lib/pulls';
-import { drafts, splitGitDiff } from '../lib/reviewNotes';
+import { drafts, parseNumstat, splitGitDiff, type DiffFileStat } from '../lib/reviewNotes';
 import { awaitingReview } from '../lib/work';
 import { DiffTable, useHighlighted } from './DiffTable';
 import { ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
@@ -1266,14 +1266,98 @@ export function OutcomeBadge({ outcome }: { outcome: string }) {
 // (chat/SessionHeader.tsx).
 export function AgentDiff({ agent, past }: { agent: string; past?: boolean }) {
   const t = useT();
-  const diff = useQuery({ queryKey: ['diff', agent, !!past], queryFn: () => (past ? api.archivedDiff(agent) : api.diff(agent)) });
-  if (diff.error) return <Notice className="m-5">{t('review.diffUnavailable', { error: errorMessage(diff.error) })}</Notice>;
-  if (!diff.data) return <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>;
+  const files = useQuery({ queryKey: ['diff', agent, !!past, 'files'], queryFn: () => api.diffFiles(agent, !!past), staleTime: Infinity });
+  const list = useMemo(() => (files.data === undefined ? undefined : parseNumstat(files.data)), [files.data]);
+  if (files.error) return <Notice className="m-5">{t('review.diffUnavailable', { error: errorMessage(files.error) })}</Notice>;
+  if (files.data === undefined) return <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>;
+  // A daemon from before the file list answers with the whole diff: show it as it was.
+  if (!list) return <WholeDiff text={files.data} />;
+  if (list.length === 0) return <p className="p-6 text-ui text-subtle">{t('review.diffEmpty')}</p>;
+  return <DiffByFile agent={agent} past={!!past} files={list} />;
+}
+
+function WholeDiff({ text }: { text: string }) {
   return (
     <div className="grid min-w-0 flex-1 content-start gap-3 bg-sunken p-4" data-review-diff>
-      {splitGitDiff(diff.data).map((f) => (
+      {splitGitDiff(text).map((f) => (
         <AgentFileDiff key={f.path} path={f.path} patch={f.patch} />
       ))}
+    </div>
+  );
+}
+
+// DiffByFile is a big change a file at a time: the files with their counts
+// beside the selected file's diff (above it when narrow), the first selected.
+// Only the selected file's patch is fetched or rendered, and kept once read.
+// Up and Down, or k and j, move through the files.
+function DiffByFile({ agent, past, files }: { agent: string; past: boolean; files: DiffFileStat[] }) {
+  const t = useT();
+  const [picked, setPicked] = useState<string>();
+  const at = Math.max(0, files.findIndex((f) => f.path === picked));
+  const current = files[at];
+  const patch = useQuery({ queryKey: ['diff', agent, past, 'file', current.path], queryFn: () => api.diffFile(agent, past, current.path), staleTime: Infinity });
+  const listRef = useRef<HTMLDivElement>(null);
+  const step = (by: number) => setPicked(files[Math.min(files.length - 1, Math.max(0, at + by))].path);
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const by = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
+      if (!by) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select, video, [contenteditable]:not([contenteditable="false"])')) return;
+      e.preventDefault();
+      stepRef.current(by);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => {
+    listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [current.path]);
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-sunken md:flex-row" data-review-diff data-review-diff-files={files.length}>
+      <div ref={listRef} className="max-h-44 shrink-0 overflow-y-auto border-b border-line-faint p-1.5 md:sticky md:top-0 md:max-h-[min(80vh,48rem)] md:w-72 md:self-start md:border-b-0 md:border-r" role="listbox" aria-label={t('review.diffFiles')} data-review-diff-list>
+        {files.map((f) => {
+          const slash = f.path.lastIndexOf('/');
+          return (
+            <button
+              key={f.path}
+              type="button"
+              role="option"
+              aria-selected={f.path === current.path}
+              aria-current={f.path === current.path}
+              title={f.path}
+              onClick={() => setPicked(f.path)}
+              className={cn('flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1 text-left font-mono text-caption', f.path === current.path ? 'bg-surface-raised text-primary ring-1 ring-inset ring-line' : 'text-secondary hover:bg-surface-raised/50')}
+              data-review-diff-file={f.path}
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {slash >= 0 && <span className="text-subtle">{f.path.slice(0, slash + 1)}</span>}
+                {f.path.slice(slash + 1)}
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {f.binary ? (
+                  <span className="text-subtle">{t('review.diffBinary')}</span>
+                ) : (
+                  <>
+                    <span className="text-emerald-400">+{f.added}</span> <span className="text-rose-400">−{f.removed}</span>
+                  </>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="min-w-0 flex-1 p-4">
+        {patch.error ? (
+          <Notice>{t('review.diffUnavailable', { error: errorMessage(patch.error) })}</Notice>
+        ) : patch.data === undefined ? (
+          <div className="text-ui text-subtle">{t('common.loading')}</div>
+        ) : (
+          <AgentFileDiff key={current.path} path={current.path} patch={splitGitDiff(patch.data)[0]?.patch ?? ''} />
+        )}
+      </div>
     </div>
   );
 }
