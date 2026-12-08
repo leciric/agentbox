@@ -577,7 +577,7 @@ export function stillFit(size: Size | undefined): 'cover' | 'contain' {
 
 // PageFrame is a Hatch page, framed as the page preview frames it: an opaque
 // origin, no reach into the app.
-function PageFrame({ project, page, className, style }: { project: string; page: T.Artifact; className?: string; style?: CSSProperties }) {
+export function PageFrame({ project, page, className, style }: { project: string; page: T.Artifact; className?: string; style?: CSSProperties }) {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => setLoaded(false), [page.id]);
   return (

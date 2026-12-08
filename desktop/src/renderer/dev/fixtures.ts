@@ -860,7 +860,8 @@ const mediaFiles = new Map<string, string>();
 // mediaThumbs is what its mediaThumbUrl serves, where it isn't the file itself.
 const mediaThumbs = new Map<string, string>();
 
-// setMediaFile serves url as item id's file, for fixtures made outside this file.
+// setMediaFile serves url as item id's file, for fixtures made outside this
+// file, and thumb, given, as its thumbnail (a recording's poster frame).
 // setNotifications gives the dev bridge its notifications (the questions are
 // the inbox's) and the all-projects
 // media list to answer with, and marks them seen the way the daemon does.
@@ -892,8 +893,9 @@ export function pageOf<V>(list: V[], query = ''): { items: V[]; next?: string; t
   return { items, next: from + limit < list.length ? String(from + limit) : undefined, total: list.length };
 }
 
-export function setMediaFile(id: string, url: string): void {
+export function setMediaFile(id: string, url: string, thumb?: string): void {
   mediaFiles.set(id, url);
+  if (thumb) mediaThumbs.set(id, thumb);
 }
 
 // mediaItems is a project's Media: hundreds of items across four agents and

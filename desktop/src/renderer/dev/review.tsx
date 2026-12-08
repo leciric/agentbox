@@ -207,8 +207,9 @@ function pairs(): T.MediaItem[] {
     return { ...base, id, kind: 'screenshot', name, file: `${name}.png`, meta: { width: w, height: h, ...more }, createdAt: ago(at) };
   };
   const video = new URL('./concepts/media/settings.webm', import.meta.url).href;
+  const poster = new URL('./concepts/media/settings-poster.jpg', import.meta.url).href;
   const rec = (id: string, side: 'before' | 'after', at: number): T.MediaItem => {
-    setMediaFile(id, video);
+    setMediaFile(id, video, poster);
     return { ...base, id, kind: 'recording', name: `settings walkthrough (${side})`, mime: 'video/webm', meta: { duration: 17, pair: 'settings-walkthrough', side }, createdAt: ago(at) };
   };
   // Their steps, as the daemon cuts them from what agent-15 did on its
@@ -237,6 +238,21 @@ function pairs(): T.MediaItem[] {
     shot('pr-counts-after', 'counts-project-dark-1920-after', 10 * min, countsScreen(true, 1920, 1080), 1920, 1080, { url: 'http://localhost:5173/#/projects/web?counts' }),
     rec('pr-walk-after', 'after', 8 * min),
     shot('pr-menu-after', 'menu at 1440', 6 * min, countsScreen(true, 1440, 900), 1440, 900, { pair: 'menu', side: 'after', url: 'http://localhost:5173/#/projects/app' }),
+    // A test run and a measurement (a note, saved outside any recording, that
+    // opens with a number): the review's Tests and Measurement tiles.
+    {
+      ...base,
+      id: 'pr-vitest',
+      kind: 'file',
+      name: 'settings-vitest.xml',
+      file: 'settings-vitest.xml',
+      mime: 'application/xml',
+      size: 6_000,
+      text: '✓ SettingsView › sections wrap at 1024 (4)\n✓ SettingsView › pt-BR labels fit (3)\n✓ settings nav › keyboard (5)\n\nTest Files  6 passed (6)\n     Tests  48 passed | 1 skipped (49)',
+      meta: { tests: { passed: 48, failed: 0, skipped: 1 } },
+      createdAt: ago(4 * min),
+    },
+    { ...base, id: 'pr-open-time', kind: 'note', name: '412 ms → 96 ms to open Settings', text: '412 ms → 96 ms to open Settings\n\nMedian of 20 opens, dev build, 1024×768.', mime: 'text/plain', size: 80, meta: {}, createdAt: ago(3 * min) },
   ];
 }
 
@@ -251,8 +267,9 @@ function big(agent: string): T.MediaItem[] {
     return { ...base, id, kind: 'screenshot', name, file: `${name}.png`, meta: { width: w, height: h, ...(side && { pair: name.replace(/-(before|after)$/, ''), side }) }, createdAt: ago(at) };
   };
   const video = new URL('./concepts/media/settings.webm', import.meta.url).href;
+  const poster = new URL('./concepts/media/settings-poster.jpg', import.meta.url).href;
   const rec = (id: string, side: 'before' | 'after', at: number): T.MediaItem => {
-    setMediaFile(id, video);
+    setMediaFile(id, video, poster);
     return { ...base, id, kind: 'recording', name: `settings walkthrough (${side})`, mime: 'video/webm', meta: { duration: 17, width: 1280, height: 800, pair: 'settings-walkthrough', side }, createdAt: ago(at) };
   };
   return [
