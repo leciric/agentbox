@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseChangelog, sectionsFrom } from './changelog.ts';
+import { parseChangelog, releasedSections, startIndex } from './changelog.ts';
 
 const sample = `# Changelog
 
@@ -33,24 +33,19 @@ test('parseChangelog splits on version headings, dropping the title before the f
   assert.match(sections[1].body, /A thing 0.4.0 added/);
 });
 
-test('sectionsFrom skips Unreleased and starts at the running version', () => {
-  const sections = parseChangelog(sample);
+test('releasedSections skips Unreleased and keeps the order', () => {
   assert.deepEqual(
-    sectionsFrom(sections, '0.4.0').map((s) => s.version),
+    releasedSections(parseChangelog(sample)).map((s) => s.version),
     ['0.4.0', '0.3.0'],
-  );
-  assert.deepEqual(
-    sectionsFrom(sections, '0.3.0').map((s) => s.version),
-    ['0.3.0'],
   );
 });
 
-test('sectionsFrom falls back to every released section when the running version is missing', () => {
-  const sections = parseChangelog(sample);
-  assert.deepEqual(
-    sectionsFrom(sections, '9.9.9').map((s) => s.version),
-    ['0.4.0', '0.3.0'],
-  );
+test('startIndex opens at the running version, else the newest', () => {
+  const released = releasedSections(parseChangelog(sample));
+  assert.equal(startIndex(released, '0.3.0'), 1);
+  assert.equal(startIndex(released, '0.4.0'), 0);
+  assert.equal(startIndex(released, '9.9.9'), 0);
+  assert.equal(startIndex([], '1.0.0'), 0);
 });
 
 test('parseChangelog reads release-please\'s heading, a linked version followed by a date', () => {

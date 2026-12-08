@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"agentbox/internal/image"
 	"agentbox/internal/state"
 )
 
@@ -85,7 +84,7 @@ func (m *Manager) checkNesting(ctx context.Context, p state.Project) error {
 	if !p.Nesting {
 		return nil
 	}
-	installed, err := image.InstalledBuild(ctx, m.Incus)
+	installed, err := m.installedBuild(ctx)
 	if err != nil {
 		return nil
 	}
@@ -113,6 +112,6 @@ func (m *Manager) setUpNesting(ctx context.Context, a state.Agent) error {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return err
 	}
-	_, err := m.Incus.Exec(ctx, a.Instance, "bash", "-c", nestingScript)
+	_, err := m.Runtime.Exec(ctx, a.Instance, "bash", "-c", nestingScript)
 	return err
 }

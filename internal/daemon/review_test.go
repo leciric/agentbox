@@ -462,3 +462,36 @@ func TestDeclineChangesNothingWhenGitHubRefuses(t *testing.T) {
 		t.Error("declined an agent that doesn't exist")
 	}
 }
+
+// The AgentBox-wide list reads projects side by side, and must give what
+// each project's own list gives, in the same order.
+func TestAllReviewAcrossProjectsKeepsOrder(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	now := time.Now()
+	var want []string
+	for i := range 12 {
+		project := fmt.Sprintf("proj-%02d", i)
+		repo := d.fixtureRepo(t, "hello-stack")
+		named := filepath.Join(filepath.Dir(repo), project)
+		if err := os.Rename(repo, named); err != nil {
+			t.Fatal(err)
+		}
+		repo = named
+		if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+			t.Fatal(err)
+		}
+		a := addAgent(t, d, repo, project, "agent-01", "Work")
+		d.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Done.", now.Add(-time.Duration(i)*time.Minute)))
+		want = append(want, a.Ref())
+	}
+	got := readyToReview(t, d, "")
+	var refs []string
+	for _, it := range got {
+		refs = append(refs, it.Project+"/"+it.Agent)
+	}
+	if !slices.Equal(refs, want) {
+		t.Errorf("all-projects list = %v, want %v (newest first)", refs, want)
+	}
+}

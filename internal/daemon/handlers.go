@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agent"
@@ -18,10 +21,14 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/brief"
 	"agentbox/internal/credentials"
+	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
+	"agentbox/internal/iossim"
 	"agentbox/internal/notes"
+	"agentbox/internal/pool"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -40,24 +47,76 @@ func (s *Server) shutdown(w http.ResponseWriter, _ *http.Request) error {
 // Projects
 
 func (s *Server) projectInfo(ctx context.Context, p state.Project) api.Project {
-	info := api.Project{PRWatch: p.PRWatch, PRWatching: s.prWatchOn(ctx, p), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{}, Android: android.IsProject(p.Root),
+	return s.projectInfoWith(ctx, p, true)
+}
+
+// projectInfoWith is projectInfo, optionally without the .env scan, which
+// walks the whole tree: the projects list leaves it to the single-project GET.
+func (s *Server) projectInfoWith(ctx context.Context, p state.Project, envFiles bool) api.Project {
+	info := s.projectSettings(ctx, p)
+	info.Android, info.IOS = android.IsProject(p.Root), iossim.IsProject(p.Root)
+	if repo, err := gitrepo.Open(p.Root); err == nil {
+		info.Branch = repo.CurrentBranch()
+		if has, err := repo.HasRemote(); err == nil {
+			info.NoRemote = !has
+			if gh, err := github.RepoOf(p.Root); has && err == nil {
+				info.GitHubRepo = gh.String()
+			}
+		}
+		if envFiles {
+			if files, err := repo.EnvFiles(); err == nil && files != nil {
+				info.EnvFiles = files
+			}
+		}
+	}
+	return info
+}
+
+// projectList is the projects list: each project's repository reads run
+// concurrently (a bounded pool), and none scans for .env files.
+func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Project, len(projects))
+	sem := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, p := range projects {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			out[i] = s.projectInfoWith(ctx, p, false)
+		}()
+	}
+	wg.Wait()
+	return out, nil
+}
+
+// projectSettings is projectInfo without what it reads from the repository,
+// which can take seconds on a large one shared from a Mac.
+func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Project {
+	info := api.Project{PRWatch: p.PRWatch, PRWatching: s.prWatchOn(ctx, p), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
 		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
-		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount,
-		AgentModel: p.AgentModel, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
+		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
+		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
-		Section: p.Section, Position: p.Position, Nesting: p.Nesting, AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, CreatedAt: p.CreatedAt}
+		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, Placement: p.Placement, CreatedAt: p.CreatedAt}
 	// One primary-key lookup: listProjects runs this for every project.
 	if v, err := s.store.ProjectIconVersion(ctx, p.Name); err == nil {
 		info.IconVersion = v
 	}
-	if repo, err := gitrepo.Open(p.Root); err == nil {
-		info.Branch = repo.CurrentBranch()
-		if files, err := repo.EnvFiles(); err == nil && files != nil {
-			info.EnvFiles = files
-		}
-	}
 	return info
+}
+
+func nonNilPorts(ports []int) []int {
+	if ports == nil {
+		return []int{}
+	}
+	return ports
 }
 
 // nonNil keeps an empty list a list in JSON, which the app's types promise.
@@ -69,13 +128,9 @@ func nonNil(list []string) []string {
 }
 
 func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
-	projects, err := s.store.Projects(r.Context())
+	out, err := s.projectList(r.Context())
 	if err != nil {
 		return err
-	}
-	out := make([]api.Project, 0, len(projects))
-	for _, p := range projects {
-		out = append(out, s.projectInfo(r.Context(), p))
 	}
 	return writeJSON(w, http.StatusOK, out)
 }
@@ -94,16 +149,44 @@ func (s *Server) addProjectFrom(w http.ResponseWriter, r *http.Request, req api.
 	if req.Create {
 		return s.createProject(w, r, req)
 	}
-	repo, err := gitrepo.Open(req.Path)
+	p, err := s.addProjectRepo(r.Context(), req)
 	if err != nil {
 		return err
 	}
+	return writeJSON(w, http.StatusCreated, s.projectInfo(r.Context(), p))
+}
+
+// addProjectRepo adds an existing repository as a project: addProjectFrom's
+// work, for a caller with no request to answer, such as another machine's
+// lead (peers.go).
+func (s *Server) addProjectRepo(ctx context.Context, req api.AddProjectRequest) (state.Project, error) {
+	fail := func(err error) (state.Project, error) { return state.Project{}, err }
+	// What can refuse the project without reading the folder goes first, so
+	// that Init, which writes to it, runs only once nothing else can say no.
+	claudeAccount, githubAccount := strings.TrimSpace(req.ClaudeAccount), strings.TrimSpace(req.GitHubAccount)
+	if err := s.checkClaudeAccount(claudeAccount); err != nil {
+		return fail(err)
+	}
+	if err := s.checkGitHubAccount(githubAccount); err != nil {
+		return fail(err)
+	}
+	tools, err := s.newProjectToolAccounts(req)
+	if err != nil {
+		return fail(err)
+	}
+	repo, err := gitrepo.Open(req.Path)
+	if errors.Is(err, gitrepo.ErrNotARepo) {
+		repo, err = s.initFolder(ctx, req, err)
+	}
+	if err != nil {
+		return fail(err)
+	}
 	diskErr := checkProjectDisk(repo.Root, hostos.WSL())
 	if diskErr != nil && !req.CopyToLinux {
-		return diskErr
+		return fail(diskErr)
 	}
 	if !repo.HasCommits() {
-		return fmt.Errorf("%s has no commits yet: agents branch from a commit", repo.Root)
+		return fail(fmt.Errorf("%s has no commits yet: agents branch from a commit", repo.Root))
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -111,40 +194,61 @@ func (s *Server) addProjectFrom(w http.ResponseWriter, r *http.Request, req api.
 	}
 	if diskErr != nil {
 		// Checked before copying, so a name that's taken doesn't leave a copy behind.
-		if err := s.projectNameFree(r.Context(), name); err != nil {
-			return err
+		if err := s.projectNameFree(ctx, name); err != nil {
+			return fail(err)
 		}
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return err
+			return fail(err)
 		}
-		slug, err := s.store.ProjectSlug(r.Context(), name)
+		slug, err := s.store.ProjectSlug(ctx, name)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 		copied, err := gitrepo.Clone(repo, filepath.Join(home, "src", slug))
 		if err != nil {
-			return fmt.Errorf("copying %s into WSL: %w", repo.Root, err)
+			return fail(fmt.Errorf("copying %s into WSL: %w", repo.Root, err))
 		}
 		repo = copied
 	}
-	claudeAccount, githubAccount := strings.TrimSpace(req.ClaudeAccount), strings.TrimSpace(req.GitHubAccount)
-	if err := s.checkClaudeAccount(claudeAccount); err != nil {
-		return err
-	}
-	if err := s.checkGitHubAccount(githubAccount); err != nil {
-		return err
-	}
-	tools, err := s.newProjectToolAccounts(req)
+	return s.registerProject(ctx, state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
+		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount})
+}
+
+// initFolder is addProjectRepo for a folder that isn't a git repository
+// (notARepo, Open's answer). Without req.Init it refuses with what making it
+// one would do and leave out, which the clients show before asking. With it,
+// every check that could still refuse the project runs before git init does:
+// a folder far too broad to be one project, a Windows drive that can't be
+// copied, a name that's taken, a folder too big to read in one request.
+func (s *Server) initFolder(ctx context.Context, req api.AddProjectRequest, notARepo error) (gitrepo.Repo, error) {
+	abs, err := filepath.Abs(req.Path)
 	if err != nil {
-		return err
+		return gitrepo.Repo{}, err
 	}
-	p, err := s.registerProject(r.Context(), state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
-		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount})
+	home, _ := os.UserHomeDir()
+	if err := gitrepo.TooBroad(abs, home); err != nil {
+		return gitrepo.Repo{}, err
+	}
+	diskErr := checkProjectDisk(abs, hostos.WSL())
+	if diskErr != nil && !req.CopyToLinux {
+		return gitrepo.Repo{}, diskErr
+	}
+	if err := s.projectNameFree(ctx, cmp.Or(strings.TrimSpace(req.Name), filepath.Base(abs))); err != nil {
+		return gitrepo.Repo{}, err
+	}
+	skipped, err := gitrepo.Heavy(abs)
 	if err != nil {
-		return err
+		return gitrepo.Repo{}, err
 	}
-	return writeJSON(w, http.StatusCreated, s.projectInfo(r.Context(), p))
+	if !req.Init {
+		// A plain folder is made a repository only when asked, since its first
+		// commit takes in everything there; the refusal says what it would
+		// leave out, so the asking can too.
+		return gitrepo.Repo{}, skippingError{fmt.Errorf("%w: adding it runs git init there and commits what's in it as the initial commit, on %s", notARepo, gitrepo.InitialBranch), skipped}
+	}
+	repo, _, err := gitrepo.Create(abs, true)
+	return repo, err
 }
 
 // createProject is addProject for AddProjectRequest.Create: everything that
@@ -185,12 +289,22 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, req api.A
 	if err != nil {
 		return err
 	}
+	if req.CommitFiles {
+		home, _ := os.UserHomeDir()
+		if err := gitrepo.TooBroad(path, home); err != nil {
+			return err
+		}
+	}
 	repo, created, err := gitrepo.Create(path, req.CommitFiles)
+	if errors.Is(err, gitrepo.ErrNotEmpty) {
+		skipped, _ := gitrepo.Heavy(path)
+		return skippingError{err, skipped}
+	}
 	if err != nil {
 		return err
 	}
 	p, err := s.registerProject(r.Context(), state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
-		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount})
+		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount})
 	if err != nil {
 		if created {
 			_ = os.RemoveAll(repo.Root)
@@ -198,6 +312,23 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, req api.A
 		return err
 	}
 	return writeJSON(w, http.StatusCreated, s.projectInfo(r.Context(), p))
+}
+
+// skippingError is a refusal to make a repository of a folder that says what
+// its initial commit would leave out, for Error.Skipped.
+type skippingError struct {
+	error
+	skipped []gitrepo.Skipped
+}
+
+func (e skippingError) Unwrap() error { return e.error }
+
+func toAPISkipped(skipped []gitrepo.Skipped) []api.SkippedPath {
+	var out []api.SkippedPath
+	for _, s := range skipped {
+		out = append(out, api.SkippedPath{Path: s.Path, Bytes: s.Bytes, Reason: s.Reason})
+	}
+	return out
 }
 
 // projectNameFree refuses a new project's name that another project already
@@ -233,7 +364,13 @@ func (s *Server) registerProject(ctx context.Context, p state.Project) (state.Pr
 		return p, err
 	}
 	p = stored
-	// Its chat's socket, so the project can be talked to straight away.
+	// A new project's chat has a session to start in (the id the chats from
+	// before sessions have, so it is known by the same paths), and its
+	// socket, so the project can be talked to straight away. It costs a row
+	// until it is written to, and can be deleted like any session.
+	if err := s.store.AddLeadSessionID(ctx, p.Name, state.MigratedSession, "Chat", time.Now()); err != nil && !errors.Is(err, state.ErrExists) {
+		s.logf("the first session of %s's chat: %v", p.Name, err)
+	}
 	if err := s.serveLeadAPI(p.Name); err != nil {
 		s.logf("lead API socket for %s: %v", p.Name, err)
 	}
@@ -288,7 +425,31 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		p.Autonomy = autonomy
 		rewriteBrief()
 	}
-	if req.AgentModel != nil {
+	if req.AgentTool != nil || req.AgentEffort != nil || req.AgentContextWindow != nil || req.AgentMode != nil {
+		// The tool and its defaults are set together, the model with them:
+		// they belong to the tool, and the store clears what a new tool
+		// leaves unsaid.
+		trim := func(v *string) *string {
+			if v == nil {
+				return nil
+			}
+			t := strings.TrimSpace(*v)
+			return &t
+		}
+		if err := s.store.SetProjectAgentDefaults(r.Context(), p.Name, state.ProjectAgentDefaults{
+			Tool: trim(req.AgentTool), Model: trim(req.AgentModel), Effort: trim(req.AgentEffort),
+			ContextWindow: trim(req.AgentContextWindow), Mode: trim(req.AgentMode),
+		}); err != nil {
+			return err
+		}
+		updated, err := s.store.Project(r.Context(), p.Name)
+		if err != nil {
+			return err
+		}
+		p.AgentModel, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode = updated.AgentModel, updated.AgentTool, updated.AgentEffort, updated.AgentContextWindow, updated.AgentMode
+		rewriteBrief()
+		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
+	} else if req.AgentModel != nil {
 		model := strings.TrimSpace(*req.AgentModel)
 		if err := s.store.SetProjectAgentModel(r.Context(), p.Name, model); err != nil {
 			return err
@@ -448,6 +609,20 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		}
 		p.Nesting = *req.Nesting
 	}
+	if req.IOSForwardPorts != nil {
+		ports := slices.Clone(*req.IOSForwardPorts)
+		slices.Sort(ports)
+		ports = slices.Compact(ports)
+		for _, port := range ports {
+			if port < 1024 || port > 65535 {
+				return fmt.Errorf("%d isn't a port the Mac can forward: use 1024 to 65535", port)
+			}
+		}
+		if err := s.setIOSPorts(r.Context(), p.Name, func([]int) []int { return ports }); err != nil {
+			return err
+		}
+		p.IOSForwardPorts = ports
+	}
 	if req.AgentPRs != nil {
 		if err := s.store.SetProjectAgentPRs(r.Context(), p.Name, *req.AgentPRs); err != nil {
 			return err
@@ -469,6 +644,27 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		s.prWatch.poke(p.Name)
 		rewriteBrief()
 	}
+	if req.PickUpIssues != nil {
+		if err := s.store.SetProjectPickUpIssues(r.Context(), p.Name, *req.PickUpIssues); err != nil {
+			return err
+		}
+		p.PickUpIssues = *req.PickUpIssues
+		// Turned on, the issues already waiting are picked up now rather than
+		// at the next pass.
+		if p.PickUpIssues {
+			s.issuePickup.poke()
+		}
+	}
+	if req.FullTestSuite != nil {
+		if err := s.store.SetProjectFullTestSuite(r.Context(), p.Name, *req.FullTestSuite); err != nil {
+			return err
+		}
+		p.FullTestSuite = *req.FullTestSuite
+		// The agents' briefs say whether they may run one.
+		if err := s.manager(nil).RewriteBriefs(r.Context(), p.Name); err != nil {
+			s.logf("rewriting %s's briefs after a full test suite change: %v", p.Name, err)
+		}
+	}
 	if req.SyncBase != nil {
 		if err := s.store.SetProjectBaseSync(r.Context(), p.Name, *req.SyncBase); err != nil {
 			return err
@@ -477,6 +673,39 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		if *req.SyncBase {
 			go s.syncBase(s.background(), p)
 		}
+	}
+	if req.SettleHours != nil {
+		if err := s.store.SetProjectSettleHours(r.Context(), p.Name, *req.SettleHours); err != nil {
+			return err
+		}
+		p.SettleHours = max(*req.SettleHours, -1)
+		if p.SettleHours == 0 {
+			p.SettleHours = -1
+		}
+	}
+	if req.PullRequests != nil {
+		if err := s.store.SetProjectPulls(r.Context(), p.Name, *req.PullRequests); err != nil {
+			return err
+		}
+		p.PullsOff = !*req.PullRequests
+	}
+	if req.ReviewFinishes != nil {
+		if err := s.store.SetProjectFinishReview(r.Context(), p.Name, *req.ReviewFinishes); err != nil {
+			return err
+		}
+		p.FinishReviewOff = !*req.ReviewFinishes
+		// The lead's brief says what "Reviewed: …" in a finish means.
+		rewriteBrief()
+	}
+	if req.Placement != nil {
+		placement, err := s.checkPlacement(p, *req.Placement)
+		if err != nil {
+			return err
+		}
+		if err := s.store.SetProjectPlacement(r.Context(), p.Name, placement); err != nil {
+			return err
+		}
+		p.Placement = placement
 	}
 	return writeJSON(w, http.StatusOK, s.projectInfo(r.Context(), p))
 }
@@ -530,8 +759,12 @@ func (s *Server) checkGitHubAccount(account string) error {
 func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	// The project's chat goes with it; only its agents block removal.
 	project := r.PathValue("project")
-	s.chat.Stop(agent.LeadRef(project), "the project was removed")
-	s.chat.Forget(agent.LeadRef(project))
+	if leads, err := s.manager(nil).SessionLeads(r.Context(), project); err == nil {
+		for _, lead := range leads {
+			s.chat.Stop(lead.Ref(), "the project was removed")
+			s.chat.Forget(lead.Ref())
+		}
+	}
 	if err := s.manager(s.cfg.Log).DestroyLead(r.Context(), project); err != nil {
 		return err
 	}
@@ -574,6 +807,10 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	instructions, _, err := s.store.GlobalInstructions(r.Context())
+	if err != nil {
+		return err
+	}
 	// ...including the memory section, built for the agent named if it exists
 	// and for the project's own current task if it doesn't, which is what an
 	// agent made now would be given (D75).
@@ -592,20 +829,25 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	text, err := brief.Render(brief.Data{
-		Project:     p.Name,
-		ProjectName: p.DisplayName,
-		Agent:       name,
-		Worktree:    s.cfg.Paths.Worktree(p.Name, name),
-		Branch:      a.Branch,
-		BaseRef:     repo.CurrentBranch(),
-		EnvFiles:    envFiles,
-		Secrets:     secretNames,
-		Android:     android.IsProject(p.Root),
-		VM:          hostos.InVM(),
-		Host:        hostos.Name(),
-		Notes:       projectNotes,
-		Nesting:     p.Nesting,
-		AgentPRs:    p.AgentPRs,
+		Project:      p.Name,
+		ProjectName:  p.DisplayName,
+		Agent:        name,
+		Worktree:     s.manager(nil).WorktreeFor(p, name),
+		Branch:       a.Branch,
+		BaseRef:      repo.CurrentBranch(),
+		EnvFiles:     envFiles,
+		Secrets:      secretNames,
+		Android:      android.IsProject(p.Root),
+		VM:           hostos.InVM(),
+		Host:         hostos.Name(),
+		Instructions: instructions,
+		Notes:        projectNotes,
+		Nesting:      p.Nesting,
+		AgentPRs:     p.AgentPRs,
+		NoRemote:     gitrepo.NoRemote(p.Root),
+		FullSuite:    p.FullTestSuite && s.blockFullSuite(r.Context()),
+		// An agent not made yet gets the default tool, Claude Code.
+		DesktopSubagent: a.AI == "" || a.AI == "claude",
 
 		Knowledge:     knowledge,
 		CompactWindow: compactWindow,
@@ -857,6 +1099,7 @@ func (s *Server) removeBase(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	s.trim.Kick()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -882,6 +1125,24 @@ func (s *Server) revertBase(w http.ResponseWriter, r *http.Request) error {
 
 // Agents
 
+// toAPIPoolQueue is where a pool agent's machine is in its pool's queue, for
+// the API; nil while it isn't queued.
+func toAPIPoolQueue(q *pool.Queue) *api.PoolQueue {
+	if q == nil {
+		return nil
+	}
+	return &api.PoolQueue{Position: q.Position, Waiting: q.Waiting}
+}
+
+// toAPIPoolRunner is the runner pod a pool agent's machine runs in, for the
+// API; nil while none took it.
+func toAPIPoolRunner(r *pool.Runner) *api.PoolRunner {
+	if r == nil {
+		return nil
+	}
+	return &api.PoolRunner{Pod: r.Pod, Node: r.Node}
+}
+
 func toAPIAgent(st agent.Status) api.Agent {
 	a := st.Agent
 	return api.Agent{
@@ -897,13 +1158,20 @@ func toAPIAgent(st agent.Status) api.Agent {
 		BaseCommit: a.BaseCommit,
 		Worktree:   a.Worktree,
 		Source:     a.Source,
+		Placement:  a.Placement,
+		PoolQueue:  toAPIPoolQueue(st.PoolQueue),
+		PoolRunner: toAPIPoolRunner(st.PoolRunner),
 
+		LeadSession:      a.Session(),
 		ClaudeAccount:    a.ClaudeAccount,
 		CodexAccount:     a.CodexAccount,
 		OpenCodeAccounts: accountMap(a.OpenCodeAccounts),
 		CursorAccount:    a.CursorAccount,
+		GeminiAccount:    a.GeminiAccount,
+		CopilotAccount:   a.CopilotAccount,
 		GitHubAccount:    a.GitHubAccount,
 		Interface:        a.Interface,
+		Hold:             a.Hold,
 
 		State:     st.State,
 		IP:        st.IP,
@@ -1046,12 +1314,28 @@ func (s *Server) createAgentFrom(w http.ResponseWriter, r *http.Request, req api
 // more than the job: the job that makes the agent, or the finished one that
 // queued it.
 func (s *Server) createAgentJob(ctx context.Context, req api.CreateAgentRequest, byLead bool) (api.Job, error) {
+	if req.Issue != 0 {
+		return s.issueAgentJob(ctx, req, byLead, false)
+	}
 	req, err := s.checkCreate(ctx, req, byLead)
 	if err != nil {
 		return api.Job{}, err
 	}
 	create := s.createJob(req, byLead, "")
-	return s.launchJob("create", req.Project, create)
+	j, err := s.launchJob("create", req.Project, create)
+	if err != nil {
+		s.releaseShareSlot(req.ShareHold)
+	}
+	return withTool(j, req), err
+}
+
+// withTool puts on the reply that started an agent's job the tool it runs and
+// why, when it isn't the lead's.
+func withTool(j api.Job, req api.CreateAgentRequest) api.Job {
+	if j.ID != "" {
+		j.AI, j.Notice = req.AI, req.ToolNotice
+	}
+	return j
 }
 
 // checkCreate refuses a request to make an agent that could never succeed,
@@ -1065,8 +1349,36 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 		return fail(err)
 	}
 	req.Project = p.Name // it may have been named by what it is called
+	// A paired AgentBox over its slots hears that first, rather than of
+	// this machine's own setup; the slot itself is held last.
+	peer := s.shareCreator(ctx, p.Name, req.LeadSession, byLead)
+	if peer != "" {
+		if err := s.checkShareSlots(ctx, peer); err != nil {
+			return fail(err)
+		}
+	}
+	// An agent named as where to start is its branch: the new agent is
+	// stacked on it, and opens its pull request against it (stack.go).
+	if req.From != "" {
+		if a, err := s.store.Agent(ctx, p.Name, req.From); err == nil && !a.IsLead() && a.Branch != "" {
+			req.From = a.Branch
+		}
+	}
+	// Where the machine runs: the project's, unless the request says.
+	if req.Placement == "" {
+		req.Placement = p.Placement
+	}
+	if req.Placement != "" {
+		placement, err := s.checkAgentPlacement(ctx, p, req.Placement)
+		if err != nil {
+			return fail(err)
+		}
+		// "local" stays said, so that a creator reading "" as the project's
+		// placement doesn't send a local agent to the pool.
+		req.Placement = cmp.Or(placement, pool.Local)
+	}
 	if req.AI == "" {
-		req.AI = "claude"
+		req = s.defaultTool(ctx, p, req)
 	}
 	// A model or effort this agent could never run on is a mistake worth
 	// seeing now, in the reply to the request that made it, rather than in a
@@ -1095,7 +1407,7 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 	// agent is on its way and has nothing left to correct (see the byLead
 	// notice below, for what Create can still fail at once the job is
 	// running).
-	if _, err := s.manager(nil).CheckLogin(req.AI, p, agent.Logins{Claude: req.ClaudeAccount, Codex: req.CodexAccount, OpenCode: req.OpenCodeAccounts, Cursor: req.CursorAccount}); err != nil {
+	if _, err := s.manager(nil).CheckLogin(req.AI, p, agent.Logins{Claude: req.ClaudeAccount, Codex: req.CodexAccount, OpenCode: req.OpenCodeAccounts, Cursor: req.CursorAccount, Gemini: req.GeminiAccount, Copilot: req.CopilotAccount}); err != nil {
 		return fail(err)
 	}
 	if req.Connectors != nil {
@@ -1103,13 +1415,82 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 			return fail(err)
 		}
 	}
+	if req.Goal, err = checkGoal(req.Goal); err != nil {
+		return fail(err)
+	}
+	if req.Goal != nil && strings.TrimSpace(req.Task) == "" && req.Issue == 0 {
+		// The goal is what it is to do.
+		req.Task = req.Goal.Objective
+	}
 	// Every agent starts at once: Queue and Size are accepted and do
 	// nothing (CreateAgentRequest). The VM's memory pressure holds back
 	// heavy commands, not agents (pressure.go).
 	if err := s.diskRefusal("creating an agent"); err != nil {
 		return fail(err)
 	}
+	// An agent a paired AgentBox asks for runs here, on this machine's AI
+	// accounts, within its slots (sharepeers.go). Its slot is held from here,
+	// the last check, so creates at once can't all take the last one: the
+	// caller releases it if the create never starts, and the create's job
+	// when it ends.
+	if peer != "" {
+		hold, err := s.holdShareSlot(ctx, peer)
+		if err != nil {
+			return fail(err)
+		}
+		req.SharedBy, req.ShareHold = peer, hold
+	}
 	return req, nil
+}
+
+// createFailedNote is what a project's chat is told of a create_agent that
+// failed: whether anything was made, since a chat that tries again after a
+// create that did leave an agent behind makes a second one.
+func createFailedNote(err error) string {
+	var left *agent.LeftBehindError
+	if errors.As(err, &left) {
+		return fmt.Sprintf("create_agent failed: %v. %s still exists: retire it rather than create the agent again.", err, left.Agent)
+	}
+	return fmt.Sprintf("create_agent failed: %v. Nothing was created, so trying again is safe.", err)
+}
+
+// defaultTool fills in the AI tool of a request that names none: the one the
+// account it names belongs to, else Claude Code for a model only Claude Code
+// calls by that name, else the tool the project names for its agents
+// (Project.AgentTool), else the project's lead's tool on the lead's account
+// for it (agent.LeadToolDefault). The app's dialog and the command line always
+// name a tool; a request that doesn't comes from the lead, a schedule, an
+// issue or a group's variant, which follow the lead. Why the agent falls back
+// to Claude Code, when it does, is kept in ToolNotice for the reply.
+func (s *Server) defaultTool(ctx context.Context, p state.Project, req api.CreateAgentRequest) api.CreateAgentRequest {
+	switch {
+	case req.ClaudeAccount != "":
+		req.AI = "claude"
+	case req.CodexAccount != "":
+		req.AI = "codex"
+	case req.CursorAccount != "":
+		req.AI = "cursor"
+	case req.GeminiAccount != "":
+		req.AI = "gemini"
+	case req.CopilotAccount != "":
+		req.AI = "copilot"
+	case len(req.OpenCodeAccounts) > 0:
+		req.AI = "opencode"
+	case req.Model != nil && s.manager(nil).NamesClaudeModel(ctx, *req.Model):
+		req.AI = "claude"
+	case p.AgentTool != "":
+		// The project's own word comes before its chat's: it was said for
+		// every agent of the project, the chat's tool only for the chat.
+		req.AI = p.AgentTool
+	default:
+		d := s.manager(nil).LeadToolDefault(ctx, p)
+		req.AI, req.ToolNotice = d.AI, d.Fallback
+		req.ClaudeAccount, req.CodexAccount, req.CursorAccount, req.GeminiAccount, req.CopilotAccount = d.Logins.Claude, d.Logins.Codex, d.Logins.Cursor, d.Logins.Gemini, d.Logins.Copilot
+		if d.Fallback != "" {
+			s.logf("A new agent of %s: %s", p.Name, d.Fallback)
+		}
+	}
+	return req
 }
 
 // createJob is the job that makes an agent from req: a new one, or, when
@@ -1127,23 +1508,27 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 	if queued != "" {
 		req.Name = queued
 	}
+	task := strings.TrimSpace(req.Task)
+	first := firstMessage(task, req.Goal)
 	return func(ctx context.Context, log io.Writer) (any, error) {
+		began := time.Now()
+		// A peer's slot held for it is given back as the job ends: the agent
+		// it made counts by its machine from then.
+		defer s.releaseShareSlot(req.ShareHold)
+		// The agent is this job's to make from Added on (beingMade), until
+		// the job ends.
+		var making func()
+		defer func() {
+			if making != nil {
+				making()
+			}
+		}()
 		// What a catch-up ran is kept too, so a failed one can show the agent
 		// its last lines.
 		var ran *tailWriter
 		if req.CatchUp {
 			ran = &tailWriter{max: catchUpTail}
 			log = io.MultiWriter(log, ran)
-		}
-		// A machine copied from the project's own base doesn't need the
-		// base image; any other waits for it, while it's being built.
-		if _, hasBase, _ := s.manager(nil).ProjectBase(ctx, req.Project); !hasBase || req.Clean {
-			if err := s.awaitImage(ctx, log); err != nil {
-				if byLead {
-					s.tellLead(ctx, req.Project, fmt.Sprintf("create_agent failed: %v", err), true)
-				}
-				return nil, err
-			}
 		}
 		a, err := s.manager(log).Create(ctx, req.Project, agent.CreateOptions{
 			Name:          req.Name,
@@ -1157,20 +1542,53 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			ContextWindow: req.ContextWindow,
 			From:          req.From,
 			StartAt:       req.StartAt,
+			Placement:     req.Placement,
 
 			ClaudeAccount:    req.ClaudeAccount,
 			CodexAccount:     req.CodexAccount,
 			OpenCodeAccounts: req.OpenCodeAccounts,
 			CursorAccount:    req.CursorAccount,
+			GeminiAccount:    req.GeminiAccount,
+			CopilotAccount:   req.CopilotAccount,
 			GitHubAccount:    req.GitHubAccount,
 
 			CopyEnv: !req.NoEnv,
 			Clean:   req.Clean,
 
 			FinishNotice: req.FinishNotice,
+			LeadSession:  req.LeadSession,
 			Connectors:   connectors,
-			Task:         strings.TrimSpace(req.Task),
+			Task:         task,
 			Queued:       queued != "",
+			// Kept with the agent until its AI tool has it (agenttasks.go):
+			// the minutes its machine takes to make are minutes AgentBox may
+			// stop in, and this job's memory goes with it.
+			Added: func(ctx context.Context, a state.Agent) error {
+				making = s.beingMade(ctx, a.Ref())
+				if req.SharedBy != "" {
+					if err := s.store.AddSharePeerAgent(ctx, req.SharedBy, a.Project, a.Name); err != nil {
+						return err
+					}
+					s.shareSlotMade(req.ShareHold, a.Ref())
+					detail := ""
+					if byLead {
+						detail = "chat"
+					}
+					s.recordShareActivity(ctx, req.SharedBy, api.ShareDidCreateAgent, a.Project, a.Name, detail)
+				}
+				if task == "" {
+					return nil
+				}
+				return s.store.SaveAgentTask(ctx, state.AgentTask{
+					Project: a.Project, Agent: a.Name, Text: first, Goal: req.Goal, ByLead: byLead, CreatedAt: time.Now(),
+				})
+			},
+			// A machine copied from the project's own base doesn't need the
+			// base image; any other waits for it, listed as waiting, while
+			// it's being downloaded or built.
+			AwaitImage: func(ctx context.Context, a state.Agent) error {
+				return s.awaitImageFor(ctx, a, log)
+			},
 		})
 		if err != nil {
 			if byLead {
@@ -1178,22 +1596,53 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 				// failure that only Create itself could find — the machine
 				// couldn't be copied, the name collided — is news the chat
 				// is still waiting on, the same as a finish it asked for.
-				s.tellLead(ctx, req.Project, fmt.Sprintf("create_agent failed: %v", err), true)
+				failed := createFailedNote(err)
+				if req.OriginID != "" {
+					s.sendPeerEvent(req.OriginID, req.OriginName, peerEvent{
+						Project: req.OriginProject, Agent: cmp.Or(req.Name, req.Title, "(new agent)"), Title: req.Title,
+						Status: state.RemoteFailed, Summary: failed, Notice: failed, Act: true,
+					})
+				} else {
+					s.tellSession(ctx, req.Project, req.LeadSession, failed, true)
+				}
 			}
-			s.recordError(errCreateFailed, req.AI)
+			// One the job's cancel stopped didn't fail.
+			if ctx.Err() == nil {
+				class, reason := s.createReason(err, req.Project, req.Name, req.Title, req.Branch)
+				s.recordError(errCreateFailed, req.AI, class, reason)
+			}
+			s.setupStepFailed(context.WithoutCancel(ctx), setupReport{step: setupFirstAgent, took: time.Since(began)}, err)
 			return nil, err
 		}
-		s.countFeature(agentFeature(a.AI, api.FeatureAgentCreateClaude, api.FeatureAgentCreateCodex, api.FeatureAgentCreateOpenCode, api.FeatureAgentCreateCursor))
+		if req.OriginID != "" {
+			// Before its task is sent, so that its first notice already
+			// goes back to the lead that asked for it.
+			if err := s.store.AddPeerAgent(ctx, state.PeerAgent{
+				Project: a.Project, Agent: a.Name, OriginID: req.OriginID, OriginName: req.OriginName, OriginProject: req.OriginProject,
+				OriginSession: req.OriginSession, CreatedAt: time.Now(),
+			}); err != nil {
+				s.logf("peers: remembering that %s's lead made %s: %v", req.OriginName, a.Ref(), err)
+			}
+			s.sendPeerEvent(req.OriginID, req.OriginName, peerEvent{
+				Project: req.OriginProject, Agent: a.Name, Title: a.Title, Branch: a.Branch, Status: state.RemoteWorking, Session: req.OriginSession,
+			})
+		}
+		s.countFeature(agentFeature(a.AI, api.FeatureAgentCreateClaude, api.FeatureAgentCreateCodex, api.FeatureAgentCreateOpenCode, api.FeatureAgentCreateCursor, api.FeatureAgentCreateGemini, api.FeatureAgentCreateCopilot))
 		s.countCreatedModel(ctx, a)
 		s.notePeakAgents(ctx)
-		s.setupStep(ctx, setupFirstAgent)
+		s.setupReached(ctx, setupReport{step: setupFirstAgent, took: time.Since(began)})
 		if byLead {
 			s.countFeature(api.FeatureAgentCreateByLead)
 		}
-		task := strings.TrimSpace(req.Task)
+		// The agent is made: the rest is telling it, and everyone else, so,
+		// which AgentBox starting to stop mustn't leave half done.
+		made := context.WithoutCancel(ctx)
 		// Before the task, which is why the agent was made from the base: a
 		// catch-up changes the machine the task then checks and saves.
-		send := task
+		s.startGoal(made, a, req.Goal, task)
+		// Exactly what was kept: its chat knows the task is sent when a
+		// prompt carries this text (package chat, tasks.go).
+		send := first
 		if req.CatchUp {
 			what, err := s.manager(log).CatchUp(ctx, a)
 			if err != nil {
@@ -1207,10 +1656,10 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		if req.Model != nil {
 			model = *req.Model
 		}
-		s.captureEvent(ctx, a.Project, a.Name, "agent_created", map[string]any{
+		s.captureEvent(made, a.Project, a.Name, "agent_created", map[string]any{
 			"title": a.Title, "task": task, "model": model, "branch": a.Branch,
 		}, "")
-		s.addActiveAgent(ctx, a.Project, a.Name)
+		s.addActiveAgent(made, a.Project, a.Name)
 		if task != "" {
 			if byLead {
 				s.leadAsked(a)
@@ -1219,10 +1668,15 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 				_, _ = fmt.Fprintf(log, "the agent was made, but its task couldn't be sent: %v\n", err)
 			}
 		}
+		// What you wrote while it was being made (tellAgentMessage), after
+		// its task: as a turn now, or once the task's turn ends.
+		if err := s.chat.Release(a); err != nil {
+			_, _ = fmt.Fprintf(log, "the agent was made, but what was written to it meanwhile couldn't be sent: %v\n", err)
+		}
 		// The thread in the project chat's rail opens on this, so an agent the
 		// chat made is there from the start rather than at its first finish.
-		s.record(ctx, createdEvent(a, task, time.Now()))
-		return s.agentReady(ctx, a)
+		s.record(made, createdEvent(a, task, time.Now()))
+		return s.agentReady(made, a)
 	}
 }
 
@@ -1244,7 +1698,7 @@ func (s *Server) destroyAgent(w http.ResponseWriter, r *http.Request) error {
 	if a.Status != state.AgentQueued {
 		s.recordAgentFinished(r.Context(), a, "destroyed")
 	}
-	s.refreshAgents(r.Context())
+	s.refreshAgentsBehind()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -1263,23 +1717,49 @@ func (s *Server) agentAction(action string) func(http.ResponseWriter, *http.Requ
 		}
 		switch action {
 		case "start":
+			if s.unfinished(ctx, a) {
+				// AgentBox stopped while it was being made: starting it
+				// finishes making it, and hands it its task.
+				_, err = s.finishCreate(a)
+				break
+			}
+			// A pool agent's start waits for a runner to take its new
+			// placement, minutes on a cluster adding a node: aside too, its
+			// place in the queue showing meanwhile (Agent.PoolQueue), and
+			// stopping it the way out.
+			if s.bootWaits() || onPool(a) {
+				// Its boot waits its turn, or for the user's computer to be
+				// over its hard floor, On hold, for as long as that takes:
+				// not in the request, which the app gives up on after
+				// minutes, and which left it On hold for good when it did,
+				// with nothing to start it.
+				s.wakeAside(ctx, m, a, "a start request")
+				break
+			}
 			if err = s.startMachine(ctx, m, a, "a start request"); err != nil {
-				s.recordError(errStartFailed, a.AI)
+				s.recordErr(errStartFailed, a.AI, err, agentNames(a)...)
 			}
 		case "stop":
-			s.chat.Stop(a.Ref(), "the agent was stopped")
-			err = s.stopAgent(ctx, m, a)
+			// ?why= is what its chat is told: the VM's supervisor stopping
+			// it for the host's memory says so (chv/shed.go).
+			why := "the agent was stopped"
+			if q := strings.TrimSpace(r.URL.Query().Get("why")); q != "" && len(q) <= 200 {
+				why = q
+			}
+			err = s.stopOnPurpose(a.Ref(), func() error { return s.stopAgent(ctx, m, a, why) })
 		case "pause":
-			err = m.Pause(ctx, a)
+			err = s.stopOnPurpose(a.Ref(), func() error { return m.Pause(ctx, a) })
 		case "resume":
-			err = m.Resume(ctx, a)
+			if err = m.Resume(ctx, a); err == nil {
+				s.agentBack(a.Ref())
+			}
 		case "session":
 			err = m.PrepareShell(ctx, a)
 		}
 		if err != nil {
 			return err
 		}
-		s.refreshAgents(ctx)
+		s.refreshAgentsBehind()
 		info, err := s.describe(ctx, a)
 		if err != nil {
 			return err
@@ -1293,8 +1773,15 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	switch since := r.URL.Query().Get("since"); since {
+	case "":
+	case "verdict":
+		return s.sinceDiff(w, r, a)
+	default:
+		return fmt.Errorf("since must be %q", "verdict")
+	}
 	stat, _ := strconv.ParseBool(r.URL.Query().Get("stat"))
-	text, err := s.manager(nil).Diff(a, stat)
+	text, err := s.manager(nil).Diff(a, prBase(s.cachedPR(r.Context(), a)), stat)
 	if err != nil {
 		return err
 	}
@@ -1371,6 +1858,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request) error {
 		}
 		s.countFeature(api.FeatureAgentRestore)
 		m.EnsureImageCache(ctx, a)
+		m.EnsureDockerOnDemand(ctx, a)
 		m.EnsurePackageCache(ctx, a)
 		m.EnsureBrowser(ctx, a)
 		s.refreshAgents(ctx)
@@ -1434,10 +1922,38 @@ func toAPIUsage(host agent.HostUsage, agents []agent.AgentUsage) api.Usage {
 	for _, a := range agents {
 		u.Agents = append(u.Agents, api.AgentUsage{
 			Ref: a.Ref(), State: a.State, CPU: a.CPU, Memory: a.Memory, Processes: a.Processes,
-			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite,
+			DiskRead: a.DiskRead, DiskWrite: a.DiskWrite, Pod: toAPIPod(a.Pod),
 		})
 	}
 	return u
+}
+
+// toAPIPod is a runner's report as the apps show it; nil for none.
+func toAPIPod(u *runnerapi.Usage) *api.PodResources {
+	if u == nil {
+		return nil
+	}
+	l := u.Limits
+	out := &api.PodResources{
+		At: u.At, Pod: l.Pod, Node: l.Node,
+		CPURequest: float64(l.CPURequest) / 1000, CPULimit: float64(l.CPULimit) / 1000, CPULimited: l.CPULimited,
+		MemoryRequest: l.MemoryRequest, MemoryLimit: l.MemoryLimit, MemoryLimited: l.MemoryLimited,
+		CPU: u.CPU, Memory: u.Memory, Processes: u.Processes,
+		MemoryPeak: u.MemoryPeak, Workspace: u.Workspace, Docker: u.Docker,
+		Top: make([]api.PodProcess, 0, len(u.Top)),
+	}
+	// A runner the chart didn't tell (an older chart, a pod run by hand):
+	// what the node has, as the pod sees it.
+	if out.CPULimit == 0 && !l.CPULimited {
+		out.CPULimit = float64(l.NodeCores)
+	}
+	if out.MemoryLimit == 0 && !l.MemoryLimited {
+		out.MemoryLimit = l.NodeMemory
+	}
+	for _, p := range u.Top {
+		out.Top = append(out.Top, api.PodProcess{PID: p.PID, Name: p.Name, Command: p.Command, CPU: p.CPU, Memory: p.Memory})
+	}
+	return out
 }
 
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) error {
@@ -1461,7 +1977,7 @@ func toAPIDiskUsage(u agent.DiskUsage) api.DiskUsage {
 	for _, c := range u.Categories {
 		cat := api.DiskUsageCategory{Kind: c.Kind, Label: c.Label, Bytes: c.Bytes, Items: make([]api.DiskUsageItem, 0, len(c.Items))}
 		for _, it := range c.Items {
-			cat.Items = append(cat.Items, api.DiskUsageItem{Label: it.Label, Bytes: it.Bytes})
+			cat.Items = append(cat.Items, api.DiskUsageItem{Label: it.Label, Bytes: it.Bytes, Kind: it.Kind, Name: it.Name})
 		}
 		out.Categories = append(out.Categories, cat)
 	}
@@ -1469,17 +1985,56 @@ func toAPIDiskUsage(u agent.DiskUsage) api.DiskUsage {
 }
 
 func (s *Server) diskUsage(w http.ResponseWriter, r *http.Request) error {
-	usage, err := s.manager(nil).DiskUsage(r.Context())
+	usage, err := s.manager(nil).DiskUsage(r.Context(), s.cachesDiskUsage())
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, toAPIDiskUsage(usage))
+	out := toAPIDiskUsage(usage)
+	if t := s.trim.Last(); !t.At.IsZero() && hostos.InVM() {
+		out.Trim = &api.DiskTrim{At: t.At, Bytes: t.Bytes, Error: t.Err}
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// cachesDiskUsage is what the caches agents share hold, from the sizes their
+// own trims keep: the package managers' by tool, and the Docker image cache.
+func (s *Server) cachesDiskUsage() agent.DiskUsageCategory {
+	caches := agent.DiskUsageCategory{Kind: api.DiskCaches, Label: "Shared caches"}
+	if s.packageCache != nil {
+		for _, p := range s.packageCache.Breakdown() {
+			name := p.Dir
+			if name == "" {
+				name = "other"
+			}
+			if p.Bytes > 0 {
+				caches.Items = append(caches.Items, agent.DiskUsageItem{Label: "Package cache: " + name, Bytes: p.Bytes, Kind: api.DiskItemPackageCache, Name: name})
+			}
+		}
+	}
+	if s.imageCache != nil {
+		if n := s.imageCache.Size(); n > 0 {
+			caches.Items = append(caches.Items, agent.DiskUsageItem{Label: "Docker images", Bytes: n, Kind: api.DiskItemDockerImages})
+		}
+	}
+	return caches
+}
+
+// trimDisk is POST /v1/usage/disk/trim: trims the VM's file systems now, and
+// has the package caches trimmed to their cap, for "Give space back now".
+func (s *Server) trimDisk(w http.ResponseWriter, r *http.Request) error {
+	if !hostos.InVM() {
+		return errors.New("only AgentBox's VM trims its disks: a host install's are its owner's")
+	}
+	s.kickPackageCache()
+	t := s.trim.trimOnce(context.WithoutCancel(r.Context()))
+	return writeJSON(w, http.StatusOK, api.DiskTrim{At: t.At, Bytes: t.Bytes, Error: t.Err})
 }
 
 func toAPIMemoryUsage(u agent.MemoryUsage) api.MemoryUsage {
 	out := api.MemoryUsage{
 		HostTotal: u.HostTotal, AgentsUsed: u.AgentsUsed, OtherUsed: u.OtherUsed,
 		SwapTotal: u.SwapTotal, SwapUsed: u.SwapUsed, AgentsSwap: u.AgentsSwap,
+		Used: u.Used, FileCache: u.FileCache, Leads: u.Leads, AgentBox: u.AgentBox, Kernel: u.Kernel,
 		Agents: make([]api.MemoryUsageAgent, 0, len(u.Agents)),
 	}
 	if u.Zram != nil {
@@ -1493,12 +2048,33 @@ func toAPIMemoryUsage(u agent.MemoryUsage) api.MemoryUsage {
 	return out
 }
 
+// hostMemory is GET /v1/usage/host, from /proc/meminfo alone.
+func (s *Server) hostMemory(w http.ResponseWriter, _ *http.Request) error {
+	mem := readMemInfo()
+	return writeJSON(w, http.StatusOK, api.HostMemory{Total: mem["MemTotal"], Available: mem["MemAvailable"], CPUs: agent.HostCores()})
+}
+
 func (s *Server) memoryUsage(w http.ResponseWriter, r *http.Request) error {
 	usage, err := s.manager(nil).MemoryUsage(r.Context())
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, toAPIMemoryUsage(usage))
+	out := toAPIMemoryUsage(usage)
+	for i, a := range out.Agents {
+		out.Agents[i].Idle = s.idleForMemory(a.Ref, a.State)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// idleForMemory says whether an agent is known to be doing nothing
+// (api.MemoryUsageAgent.Idle): its machine runs or is paused, with no turn
+// of its chat going, no background work it waits on and no heavy command.
+// What stops agents for the user's computer's memory takes these first.
+func (s *Server) idleForMemory(ref, machine string) bool {
+	if machine != "running" && machine != "paused" {
+		return false
+	}
+	return !s.chatBusy(ref) && !s.heavyHeld(ref)
 }
 
 func toAPICPUUsage(u agent.CPUUsage) api.CPUUsage {
@@ -1572,23 +2148,34 @@ func (s *Server) saveGitHubToken(w http.ResponseWriter, r *http.Request) error {
 	if token == "" {
 		return errors.New("no token: paste the one from gh auth token, or a personal access token")
 	}
-	login, err := s.gitHub(token).Login(r.Context())
+	login, err := s.storeGitHubToken(r.Context(), req.Account, token)
 	if err != nil {
 		return err
 	}
+	return writeJSON(w, http.StatusOK, map[string]string{"user": login})
+}
+
+// storeGitHubToken asks GitHub whose token it is and stores it under the
+// account, the first account becoming the default. It is how a pasted token
+// and a sign-in through gh (githublogin.go) both end.
+func (s *Server) storeGitHubToken(ctx context.Context, account, token string) (string, error) {
+	login, err := s.gitHub(token).Login(github.WithCaller(ctx, "accounts"))
+	if err != nil {
+		return "", err
+	}
 	creds := s.manager(nil).Creds
-	if err := creds.SaveGitHubToken(req.Account, token); err != nil {
-		return err
+	if err := creds.SaveGitHubToken(account, token); err != nil {
+		return "", err
 	}
 	// Remember who the token belongs to: the app says which GitHub user a
 	// project reads pull requests as, and asking GitHub on every poll to find
 	// out would cost a call per account.
-	if err := creds.SaveGitHubLogin(req.Account, login); err != nil {
-		return err
+	if err := creds.SaveGitHubLogin(account, login); err != nil {
+		return "", err
 	}
 	s.pulls.reset()
-	s.reconfigureLeads(r.Context())
-	return writeJSON(w, http.StatusOK, map[string]string{"user": login})
+	s.reconfigureLeads(ctx)
+	return login, nil
 }
 
 // reconfigureLeads writes every project's chat again, for a change to the
@@ -1701,13 +2288,19 @@ func (s *Server) authStatus(w http.ResponseWriter, _ *http.Request) error {
 		GitHub:         len(gh) > 0,
 		GitHubAccounts: gh,
 	}
-	for tool, list := range map[string]*[]api.ToolAccount{credentials.ToolCodex: &status.CodexAccounts, credentials.ToolOpenCode: &status.OpenCodeAccounts, credentials.ToolCursor: &status.CursorAccounts} {
+	for tool, list := range map[string]*[]api.ToolAccount{credentials.ToolCodex: &status.CodexAccounts, credentials.ToolOpenCode: &status.OpenCodeAccounts, credentials.ToolCursor: &status.CursorAccounts, credentials.ToolGemini: &status.GeminiAccounts, credentials.ToolCopilot: &status.CopilotAccounts} {
 		if *list, err = toolAccounts(creds, tool); err != nil {
 			return err
 		}
 	}
 	if login, ok := creds.CursorLogin(""); ok {
 		status.Cursor, status.CursorEmail = true, login.Email
+	}
+	if login, ok := creds.GeminiLogin(""); ok {
+		status.Gemini, status.GeminiEmail = true, login.Email
+	}
+	if login, ok := creds.CopilotLogin(""); ok {
+		status.Copilot, status.CopilotUser = true, login.User
 	}
 	s.refreshClaudeTokens(creds)
 	if status.GitHub {
@@ -1717,7 +2310,7 @@ func (s *Server) authStatus(w http.ResponseWriter, _ *http.Request) error {
 		if token, err := creds.GitHubToken(""); err == nil && token != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if login, err := s.gitHub(token).Login(ctx); err != nil {
+			if login, err := s.gitHub(token).Login(github.WithCaller(ctx, "accounts")); err != nil {
 				status.GitHubError = err.Error()
 			} else {
 				status.GitHubUser = login
@@ -1797,7 +2390,7 @@ func (s *Server) refreshClaudeTokens(creds credentials.Store) {
 // there is nothing to check: the app and `agentbox auth status` say so at once
 // rather than at the next hourly check.
 func (s *Server) claudeAuthFailed(a state.Agent, detail string) {
-	s.recordError(errAuthFailed, a.AI)
+	s.recordError(errAuthFailed, a.AI, classAuth, s.errorReason(detail, agentNames(a)...))
 	if a.AI != "claude" {
 		return
 	}
@@ -1867,7 +2460,9 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	follow, _ := strconv.ParseBool(r.URL.Query().Get("follow"))
-	if j, ok := s.jobs.get(id); ok && follow {
+	// A finished job's log is all there is: read whole below, from the store
+	// once the job has let it go (jobKept).
+	if j, ok := s.jobs.get(id); ok && follow && !j.snapshot().Done() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
@@ -1906,4 +2501,11 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, info)
+}
+
+// blockFullSuite says whether the installation blocks agents' whole test
+// suites (state.SettingBlockFullSuite).
+func (s *Server) blockFullSuite(ctx context.Context) bool {
+	on, _ := s.store.Flag(ctx, state.SettingBlockFullSuite)
+	return on
 }

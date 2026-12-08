@@ -1,8 +1,8 @@
 # Builds the base image a new machine downloads instead of building its own
 # (internal/image/published.go), and publishes it as a GitHub release tagged
 # image-<version>: a prerelease, never latest, so app releases, release-please
-# and the app's update check don't see it. Only what AgentBox may
-# redistribute is in it: Debian, provision.sh and the agent tools in tools.txt
+# and the app's update check don't see it. Setup downloads it from there. Only
+# what AgentBox may redistribute is in it: Debian, provision.sh and the agent tools in tools.txt
 # but Claude Code, its ACP adapter and Cursor's SDK, which each machine installs
 # itself. Next to the image go its Debian packages with their exact versions and
 # where their sources are (SOURCES-<arch>.md), as the GPL asks.
@@ -59,10 +59,10 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: go-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
-            go-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+            go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
 
       - name: Build the command-line tool
         run: go build -o bin/agentbox ./cmd/agentbox
@@ -71,6 +71,10 @@ jobs:
       # subuid/subgid entries, and the Docker firewall rule.
       - name: Set the host up, the way a new machine does
         run: sudo "$PWD/bin/agentbox" host setup
+
+      # BuildForPublishing compresses the image with the zstd command.
+      - name: Install zstd
+        run: command -v zstd || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
 
       - name: Build the image and what goes with it
         env:
@@ -83,7 +87,7 @@ jobs:
           cat out/${{ matrix.arch }}/image-${{ matrix.arch }}.json out/${{ matrix.arch }}/SHA256SUMS
           grep -vc '^#' out/${{ matrix.arch }}/packages-${{ matrix.arch }}.txt
 
-      # Already gzipped and split: zipping it again would only cost time.
+      # Already compressed and split: zipping it again would only cost time.
       - uses: actions/upload-artifact@v7
         with:
           name: image-${{ matrix.arch }}
@@ -92,7 +96,7 @@ jobs:
           retention-days: 1
 
   # Only when every architecture built: a half-failed run publishes nothing and
-  # deletes nothing, so the release and R2 stay as they were.
+  # deletes nothing, so the release stays as it was.
   publish:
     name: Publish to GitHub releases
     needs: build
@@ -123,17 +127,3 @@ jobs:
           fi
           # shellcheck disable=SC2086
           scripts/github-images.sh $dirs
-
-      # Images were once published to the R2 bucket, under images/. Nothing
-      # reads them any more: delete whatever is left, once the release above
-      # is up. Harmless to run again.
-      - name: Empty images/ in R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_ENDPOINT_URL: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          # R2 rejects the checksums newer AWS CLIs send by default.
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: aws s3 rm "s3://agentbox-releases/images/" --recursive --only-show-errors

@@ -20,7 +20,9 @@ import (
 //     policy, sent with the account; the config.toml key it once read is gone.
 //   - Cursor: nothing either. Its SDK always asks for attribution; only the
 //     Cursor app's own settings could turn it off.
-//   - OpenCode adds none of its own.
+//   - OpenCode and Gemini CLI add none of their own. Neither does GitHub
+//     Copilot CLI in a commit it makes with git; the brief asks it not to add a
+//     co-author, and the hook below takes one out.
 //
 // And for every tool, a commit-msg hook in the agent's git (githooks/) takes
 // the AI tools' co-author trailers out of each commit as it is made. A pull
@@ -64,6 +66,17 @@ func (m *Manager) creditAITool(ctx context.Context) bool {
 	return on
 }
 
+// builtWithBadge reads whether pull requests end with the "Built with
+// AgentBox" line. An error reads as off, the default.
+func (m *Manager) builtWithBadge(ctx context.Context) bool {
+	on, err := m.Store.Flag(ctx, state.SettingBuiltWithBadge)
+	if err != nil {
+		m.logf("reading whether to add the Built with AgentBox badge: %v", err)
+		return false
+	}
+	return on
+}
+
 // claudeAttributionOff is what settings.json's "attribution" says while the
 // setting is off: no commit trailer, no line in a pull request, and no link
 // to the session either.
@@ -88,15 +101,15 @@ func (m *Manager) writeGitHooks(ctx context.Context, a state.Agent) (string, err
 		return "", nil
 	}
 	dir := "/home/" + m.User.Name + "/" + gitHooksDir
-	if err := m.Incus.WriteFile(ctx, a.Instance, dir+"/commit-msg", []byte(commitMsgHook), m.User.UID, m.User.GID, 0o755); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, dir+"/commit-msg", []byte(commitMsgHook), m.User.UID, m.User.GID, 0o755); err != nil {
 		return "", err
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, dir+"/chain", []byte(chainHook), m.User.UID, m.User.GID, 0o755); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, dir+"/chain", []byte(chainHook), m.User.UID, m.User.GID, 0o755); err != nil {
 		return "", err
 	}
 	// The rest are links to chain, made in one exec rather than a write each.
 	link := "cd " + shellQuote(dir) + " && for h in " + strings.Join(chainedHooks, " ") + "; do ln -sfn chain \"$h\"; done"
-	if err := m.Incus.UserExec(ctx, a.Instance, m.User.Name, link, nil, io.Discard, io.Discard); err != nil {
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, link, nil, io.Discard, io.Discard); err != nil {
 		return "", err
 	}
 	return dir, nil
