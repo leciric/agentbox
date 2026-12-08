@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
@@ -34,7 +35,10 @@ func (s *Server) checkpointTurn(a state.Agent, turn string) {
 	mu := s.timelineLock(a.Ref())
 	mu.Lock()
 	defer mu.Unlock()
-	ctx := context.Background()
+	// A pool agent's checkpoint goes through its runner and GitHub: a hub
+	// that stops answering doesn't hold the agent's timeline for good.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 	a, err := s.store.Agent(ctx, a.Project, a.Name)
 	if err != nil || a.Worktree == "" {
 		return

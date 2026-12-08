@@ -12,6 +12,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/gitrepo"
 	"agentbox/internal/state"
 )
 
@@ -106,7 +107,8 @@ func skipReason(req api.RetireRequest, st agent.Status, busy bool, last *time.Ti
 func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	project := r.PathValue("project")
-	if _, err := s.store.Project(ctx, project); err != nil {
+	p, err := s.store.Project(ctx, project)
+	if err != nil {
 		return err
 	}
 	var req api.RetireRequest
@@ -142,7 +144,13 @@ func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 			continue
 		}
 		who := api.RetiredAgent{Name: st.Name, Title: st.Title, Branch: st.Branch}
-		changes := changesOf(st.Agent)
+		changes, err := measureChanges(st.Agent)
+		if err != nil {
+			// Whether it has uncommitted work is what retiring could lose.
+			who.Reason = "its worktree can't be read right now: " + err.Error()
+			out.Skipped = append(out.Skipped, who)
+			continue
+		}
 		busy, _, last, advice := s.idleOf(ctx, st, changes)
 		if who.Reason = skipReason(req, st, busy, last, advice, idleFor); who.Reason == stillWorking {
 			who.Reason = s.busyReason(st.Ref())
@@ -150,6 +158,10 @@ func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 		if who.Reason != "" {
 			out.Skipped = append(out.Skipped, who)
 			continue
+		}
+		if len(req.Agents) > 0 {
+			// Named agents only: a sweep reads no branches it won't report.
+			who.Unpushed, who.UnpushedUnknown = unpushedOf(p.Root, st.Agent)
 		}
 		if req.DryRun {
 			out.Retired = append(out.Retired, who)
@@ -164,23 +176,27 @@ func (s *Server) retire(w http.ResponseWriter, r *http.Request) error {
 		s.countFeature(api.FeatureAgentRetire)
 		s.recordAgentFinished(ctx, st.Agent, "retired")
 	}
-	s.refreshAgents(ctx)
+	s.refreshAgentsBehind()
 	return writeJSON(w, http.StatusOK, out)
 }
 
 // retireOne frees one agent. The branch is kept unless it is merged or
 // pushed: until then it is the work.
 func (s *Server) retireOne(ctx context.Context, m *agent.Manager, a state.Agent, how string) error {
+	// Its turn ending now is the retire's doing, not a failure.
+	s.expectStop(a.Ref())
 	var err error
 	switch how {
 	case api.RetirePause:
 		s.chat.Stop(a.Ref(), "the agent was retired")
 		err = m.Pause(ctx, a)
 	case api.RetireStop:
-		s.chat.Stop(a.Ref(), "the agent was retired")
-		err = s.stopAgent(ctx, m, a)
-		if err == nil {
-			s.markRetired(a.Ref(), true)
+		// Marked before it stops, not after: a message nobody asked for,
+		// waiting on the stop (tellUnlessRetired), must find it retired.
+		s.markRetired(a.Ref(), true)
+		err = s.stopAgent(ctx, m, a, "the agent was retired")
+		if err != nil {
+			s.markRetired(a.Ref(), false)
 		}
 	case api.RetireDestroy:
 		// Force discards the worktree, which the caller has already agreed to;
@@ -191,9 +207,25 @@ func (s *Server) retireOne(ctx context.Context, m *agent.Manager, a state.Agent,
 		return errors.New("unknown way to retire")
 	}
 	if err != nil {
+		s.agentBack(a.Ref())
 		return err
 	}
 	s.agentRetired(ctx, a, how, "retired")
 	s.removeActiveAgent(ctx, a.Project, a.Name)
 	return nil
+}
+
+// unpushedOf says whether a's branches have commits that are nowhere else,
+// or that it couldn't tell: a repository or branch that can't be read is
+// unknown, never reported as nothing unpushed.
+func unpushedOf(root string, a state.Agent) (out, unknown bool) {
+	repo, err := gitrepo.Open(root)
+	if err != nil {
+		return false, true
+	}
+	out, err = unpushed(repo, a, nil)
+	if err != nil {
+		return false, true
+	}
+	return out, false
 }

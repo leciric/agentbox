@@ -1,0 +1,31 @@
+# agentbox-pool values for the local kind cluster, as close to aks-organic-dev
+# as kind allows. Differences from AKS: amd64 nodes (not arm64), images loaded
+# into kind (never pulled), no ingress/HTTPRoute (the hub is a NodePort).
+hub:
+  image: {repository: local/agentbox-hub, tag: main, pullPolicy: Never}
+  service: {type: NodePort}
+  # default nodeSelector/tolerations: agentbox.io/pool=hub
+database:
+  mode: postgres
+  postgres:
+    password: local-pool-pg
+    persistence: {size: 1Gi}
+runner:
+  image: {repository: local/agentbox-runner, tag: main, pullPolicy: Never}
+  nodeSelector: {kubernetes.io/arch: amd64, agentbox.io/pool: spaces}
+  # As on AKS (the chart's defaults, spelled out so a change shows up here):
+  tolerations:
+    - {key: agentbox.io/pool, operator: Equal, value: spaces, effect: NoSchedule}
+    - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
+  podAnnotations:
+    cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
+    karpenter.sh/do-not-disrupt: "true"
+  resources:
+    requests: {cpu: 100m, memory: 2Gi, ephemeral-storage: 5Gi}
+  # Short so a test's runners don't sit idle for 8 h.
+  activeDeadlineSeconds: 7200
+  # NetworkPolicy blocks private ranges; the in-cluster git server is one,
+  # so let runners reach it.
+  networkPolicy:
+    extraEgress:
+      - to: [{podSelector: {matchLabels: {app: pool-local-git}}}]

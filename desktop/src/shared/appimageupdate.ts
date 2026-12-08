@@ -12,11 +12,14 @@ export type AppUpdateState =
   | { state: 'failed'; version: string; error: string };
 
 // releaseFeed is the directory a release's assets download from, given its
-// page as the daemon reports it (GET /v1/update/release): the R2 bucket
-// releases are published to (scripts/r2-publish.sh) holds .../releases/v1.2.3/
-// index.html beside that release's assets. That directory is the update feed, so the app installs exactly the release the
-// daemon picked for the update channel, nightly or stable, never one
-// electron-updater would choose by itself. Undefined for anything else.
+// page as the daemon reports it (GET /v1/update/release). A release's page is
+// on GitHub, https://github.com/<owner>/<repo>/releases/tag/<tag>, and its
+// files are in .../releases/download/<tag>/, latest-linux.yml among them. A
+// daemon from before the move to GitHub reports the page R2 kept beside the
+// release's files, .../releases/<tag>/index.html, whose directory is the feed.
+// Either way the feed is one release's, so the app installs exactly the
+// release the daemon picked for the update channel, nightly or stable, never
+// one electron-updater would choose by itself. Undefined for anything else.
 export function releaseFeed(page: string): string | undefined {
   let url: URL;
   try {
@@ -24,9 +27,12 @@ export function releaseFeed(page: string): string | undefined {
   } catch {
     return undefined;
   }
-  const m = /^(.*\/releases\/[^/]+\/)index\.html$/.exec(url.pathname);
-  if (!m || (url.protocol !== 'https:' && url.protocol !== 'http:')) return undefined;
-  url.pathname = m[1];
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  const github = /^(\/[^/]+\/[^/]+\/releases\/)tag\/([^/]+)\/?$/.exec(url.pathname);
+  const r2 = /^(.*\/releases\/[^/]+\/)index\.html$/.exec(url.pathname);
+  if (url.hostname === 'github.com' && url.protocol === 'https:' && github) url.pathname = `${github[1]}download/${github[2]}/`;
+  else if (url.hostname !== 'github.com' && r2) url.pathname = r2[1];
+  else return undefined;
   url.search = url.hash = '';
   return url.toString();
 }

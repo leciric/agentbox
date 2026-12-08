@@ -144,13 +144,13 @@ func (s *Server) keepHookRun(ctx context.Context, run state.HookRun, a state.Age
 	s.logf("hooks: %s (%s) failed for %s: %s", run.HookName, run.Event, a.Ref(), run.Error)
 	s.record(ctx, api.AgentEvent{
 		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title, Kind: api.AgentHookFailed,
-		Summary: fmt.Sprintf("Hook %s (%s) failed: %s", run.HookName, run.Event, oneLine(run.Error)), At: time.Now(),
+		Summary: fmt.Sprintf("Hook %s (%s) failed: %s", run.HookName, run.Event, hookOneLine(run.Error)), At: time.Now(),
 	})
 	s.tellLead(ctx, a.Project, fmt.Sprintf("The %s hook %s failed for %s (%s): %s. %s",
-		run.Event, run.HookName, a.Name, a.Title, oneLine(run.Error), carriesOn), false)
+		run.Event, run.HookName, a.Name, a.Title, hookOneLine(run.Error), carriesOn), false)
 }
 
-func oneLine(s string) string {
+func hookOneLine(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if r := []rune(s); len(r) > 300 {
 		s = string(r[:300]) + "…"

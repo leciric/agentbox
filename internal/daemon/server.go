@@ -5,37 +5,50 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
+	"agentbox/internal/acp"
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
 	"agentbox/internal/connectors"
 	"agentbox/internal/credentials"
 	"agentbox/internal/cursor"
+	"agentbox/internal/customize"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
+	"agentbox/internal/homehost"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
 	"agentbox/internal/imagecache"
 	"agentbox/internal/incus"
 	"agentbox/internal/memory"
+	"agentbox/internal/nodemods"
 	"agentbox/internal/omarchy"
 	"agentbox/internal/paths"
 	"agentbox/internal/pkgcache"
+	"agentbox/internal/pool"
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -63,6 +76,9 @@ type Config struct {
 	// UpdateStartDelay is how long after start the first update check waits:
 	// update.StartDelay when zero, none when negative (tests).
 	UpdateStartDelay time.Duration
+	// UpdateInterval is how often the update check goes out after the
+	// first: update.Interval when zero (tests shorten it).
+	UpdateInterval time.Duration
 	// PreviewAddr is where the preview proxy listens: empty is
 	// defaultPreviewAddr, and "off" turns the proxy off.
 	PreviewAddr string
@@ -76,10 +92,38 @@ type Config struct {
 	// TraceDir is where the span and stall files go (diagnostics.go): next
 	// to state.db for the real daemon, empty for none (tests).
 	TraceDir string
+	// FetchImage starts the first base image's download (or build) as the
+	// daemon starts, when there is none, instead of when Setup's button is
+	// pressed or an agent needs it: true in AgentBox's VM.
+	FetchImage bool
+	// CrashOutput sends the Go runtime's fatal tracebacks to the crashes
+	// folder (crashes.go), for the next daemon to report: process-wide, so
+	// only for the real daemon.
+	CrashOutput bool
 }
 
 type Server struct {
 	cfg Config
+	// lostResumed is when each agent's lost turn was last resumed by itself
+	// (stallwatch.go, resumeLost).
+	lostMu      sync.Mutex
+	lostResumed map[string]time.Time
+	// poolTurnsLost is when each pool agent's turn was lost with its
+	// machine, for the machine's replacement to carry on (poolreplace.go).
+	poolTurnsLost map[string]time.Time
+	// probe is how the doctor asks whether a URL answers (doctor.go); nil is
+	// probeURL, a test's stub otherwise.
+	probe func(ctx context.Context, url string) error
+	// poolRemote is agent.Manager.PoolRemote: nil for GitHub, a test's
+	// stand-in repository otherwise.
+	poolRemote func(github.Repo) string
+	// doctorFixes is the job fixing each check the doctor was asked to,
+	// under mu.
+	doctorFixes map[string]string
+	// crashSend is held while crash records are sent, crashesSent how many
+	// this daemon sent (crashes.go).
+	crashSend   sync.Mutex
+	crashesSent int
 	// codexReads is when each Codex account's /status was last read, so a
 	// busy day of short turns asks it once a minute (limits.go).
 	codexReads struct {
@@ -93,6 +137,8 @@ type Server struct {
 	tails tailCache
 	// picks are the element pickers showing, one per agent (browser.go).
 	picks elementPicks
+	// iosSim is the Mac's iOS Simulator helper, and each agent's simulator (ios.go).
+	iosSim iosState
 	// imageCache is the image cache agents' Docker shares (imagecache.go),
 	// and imageCacheUp whether its socket is being served.
 	imageCache   *imagecache.Cache
@@ -104,13 +150,28 @@ type Server struct {
 	chat         *chat.Manager // the agents' conversations in the app's Chat tab
 	pulls        *pullsCache   // what GitHub said about each repository, served stale
 	pullFiles    pullFiles     // the files of the pull requests the app opened, for their diffs
+	pullDetails  pullDetails   // the pull requests the app opened, for a moment (pulldetail.go)
 	prWatch      *prWatcher    // the agents' pull requests being watched (prwatch.go)
+	presence     *viewLeases   // what the clients are looking at (presence.go)
+	agentSamples *agentSampler // watched agents' live resources (agentresources.go)
+	issues       issuesCache   // projects' open GitHub issues (issues.go)
+	issuePickup  *issuePicker  // wakes the loop that picks labelled issues up (issues.go)
+
+	// processes reads what agents have running, and kills it (processes.go);
+	// processTell tells an agent the user killed one of its processes:
+	// tellUnlessRetired, or a test's recorder.
+	processes   *processSampler
+	processTell func(ctx context.Context, a state.Agent, text string) (told, error)
 	// prTell sends an agent a message from the pull request watch, waking it
 	// first, and says what that took: tellAgent, or a test's recorder.
 	prTell func(ctx context.Context, a state.Agent, text string) (told, error)
 	// prLead puts the watch's notice in front of a project's chat: tellLead,
 	// or a test's recorder.
-	prLead      func(ctx context.Context, project, notice string, act bool)
+	prLead func(ctx context.Context, project, session, notice string, act bool)
+	// restacked are the merged pull requests ("owner/repo#n") whose stack
+	// was moved onto where they merged, so the merge and the watch don't
+	// both move it (stack.go).
+	restacked   sync.Map
 	files       *filesCache      // each agent's worktree file listing, served briefly stale
 	fileWatches *fileWatches     // the folders the app's file trees have open, watched
 	disks       *agentDiskCache  // each agent's machine and worktree sizes, for its info card
@@ -122,7 +183,15 @@ type Server struct {
 	disk        *diskWatch    // the disk guard: a floor of free space on every disk AgentBox writes to
 	icons       *projectIcons // projects' icons, looked for in their repositories (projecticons.go)
 
+	// customization is the user's changes to the app's look (customization.go).
+	customization *customize.Store
+
 	runCtx context.Context // Run's, for connections that outlive a request
+
+	// threadMu holds the check that a reply may be sent together with
+	// storing it, so two replies can't both find the other side spoke last
+	// (projectmessages.go).
+	threadMu sync.Mutex
 
 	// askLead runs a hidden prompt on a project chat's session and answers
 	// with what it said: the one thing a distillation (D76) needs that isn't
@@ -135,9 +204,26 @@ type Server struct {
 	// reason, and for one more: the real one starts an AI tool, which a test
 	// must never do by forgetting to say otherwise.
 	askAside func(ctx context.Context, a state.Agent, model, ask string) (answer, ranOn string, err error)
+	// askReview is the review of an agent's finished work (finishreview.go):
+	// a prompt with images in a session of its own, on the review's model.
+	// Nil skips the review, which is what a test's daemon does unless it is
+	// about the review.
+	askReview func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (answer, ranOn string, err error)
+	// askAdversarial is the model half of the adversarial review
+	// (adversarial.go): a prompt in a session of its own that may run the
+	// commands reviewCommandAllowed allows, answering with the commands it
+	// ran besides. Nil skips the review, as askReview's does.
+	askAdversarial func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (answer, ranOn string, ran []string, err error)
 	// idleAfter schedules a lead's cache card: time.AfterFunc when nil, a test's
 	// clock otherwise.
 	idleAfter func(d time.Duration, f func()) interface{ Stop() bool }
+	// cacheGate, leadKeepalive and projectWorking are the rest of the cache
+	// card's world (cachecard.go): whether the lead has a cache worth saving,
+	// sending it a keepalive, and whether the project's agents are working.
+	// Nil is the real thing; a test puts its own in.
+	cacheGate      func(ref string) (lead state.Agent, used int64, ok bool)
+	leadKeepalive  func(ctx context.Context, a state.Agent) error
+	projectWorking func(ref string) bool
 	// dockerPruneTimeout bounds freeing an agent's Docker space as it stops
 	// (dockerprune.go): agent.DockerPruneTimeout, or a test's shorter one.
 	dockerPruneTimeout time.Duration
@@ -148,6 +234,16 @@ type Server struct {
 	// (pkgcache.go), and packageCacheKick asks for a trim now.
 	packageCache     *pkgcache.Cache
 	packageCacheKick chan struct{}
+	// trim gives the host back the VM's freed disk space (fstrim.go).
+	trim *trimmer
+	// worktreeTrash says a destroyed agent's worktree is in the trash
+	// (emptyWorktreeTrash).
+	worktreeTrash chan struct{}
+	// nodeModules is agents' node_modules on the VM's disk (nodemodules.go),
+	// and sharedWorktrees whether each worktrees directory is in a shared
+	// folder, found once a directory.
+	nodeModules     *nodemods.Store
+	sharedWorktrees sync.Map // directory: bool
 
 	// connectors are the remote MCP servers agents use, signed in to here
 	// (connectors.go, internal/connectors).
@@ -179,35 +275,111 @@ type Server struct {
 	// connectors starts in the background (connectors.go), for the same
 	// reason, and so a test can wait for one to have marked the chats.
 	connectorSyncs sync.WaitGroup
+	// briefRewrites tracks the rewrites of chat briefs sessionsChanged starts
+	// in the background, for the same reason; briefsAgain, under mu, is the
+	// projects one runs for, true when another change came in meanwhile.
+	briefRewrites sync.WaitGroup
+	briefsAgain   map[string]bool
+	// everyBrief has rewriteEveryBrief's passes run one after another.
+	everyBrief sync.Mutex
+	// mergeFrees tracks the agents a merge through the app frees after it
+	// has answered (mergePullRequest), for the same reason: one may still be
+	// deleting a machine and a worktree.
+	mergeFrees sync.WaitGroup
+	// finishReviews tracks the reviews of finishes running in the background
+	// (finishreview.go), for the same reason: one may still be recording
+	// what it found.
+	finishReviews sync.WaitGroup
 	// vgpu is the readying of a Mac's VM's GPU (vgpu.go), which Run waits
 	// for too.
 	vgpu vgpuSetup
 
+	// removingStopped runs one removal of stopped machines at a time, the
+	// sweep's or the user's (removestopped.go).
+	removingStopped sync.Mutex
+
 	mu           sync.Mutex
-	agentAPIs    map[string]*http.Server // in-agent API servers, by instance
-	retired      map[string]bool         // agents a stop-retire stopped, by ref (markRetired)
-	groupsDone   map[string]bool         // groups whose lead was told every agent finished (groupMaybeDone)
-	freeWhenIdle map[string]bool         // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
-	machineKept  map[string]bool         // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
-	reviewHeld   map[string]bool         // projects whose review list waits for the startup look at GitHub (prreconcile.go)
-	leadAPIs     map[string]*http.Server // per-project lead API servers
-	lastStates   map[string]api.AgentChange
-	previewAddr  string                   // where the preview proxy listens; empty when it's off
-	previewIPs   map[string]previewTarget // agents' addresses, cached for the preview proxy
-	claudeLogins map[string]*claudeLogin  // in-app Claude Code logins, by job
-	distilling   map[string]bool          // projects with a distillation running, by name
-	leadCaches   map[string]*leadCache    // leads' prompt caches and their cards, by project (cachecard.go)
-	snaps        snapStore                // SnapShots waiting for the app's composer (snaps.go)
-	leadWaits    map[string]bool          // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
-	toldWaiting  map[string]bool          // agents whose chat has been told they wait on background work, until they finish, by ref
+	agentAPIs    map[string]*http.Server  // in-agent API servers, by instance
+	retired      map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
+	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
+	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
+	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
+	arrivals     arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
+	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
+	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
+	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
+	machineKept  map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
+	reviewHeld   map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
+	reviewKnown  map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
+	cases        caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
+	leadAPIs     map[string]*http.Server  // per-project lead API servers
+
+	// groupFor is the groups made here for another AgentBox's lead, by ID,
+	// until that lead is told they finished (groupOrigin). Under mu.
+	groupFor map[string]state.PeerAgent
+	// homeHost is the desktop app's helper on the user's computer, which the
+	// Home chat runs through when it is there, and homePlace where its adapter
+	// last started, by session (homehost.go). homePlace is under mu.
+	homeHost       homehost.Hub
+	homePlace      map[string]string // by session ref
+	lastStates     map[string]api.AgentChange
+	previewAddr    string                     // where the preview proxy listens; empty when it's off
+	previewIPs     map[string]previewTarget   // agents' addresses, cached for the preview proxy
+	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
+	previewPools   map[string]*http.Transport // the preview proxy's connections to pool machines, by machine name
+	claudeLogins   map[string]*claudeLogin    // in-app Claude Code logins, by job
+	githubLogins   map[string]*githubLogin    // GitHub sign-ins through gh, by job
+	githubGH       github.GHLogin             // the gh they sign in with (githublogin.go)
+	installGH      bool                       // whether a sign-in installs a missing gh: in AgentBox's own VM
+	geminiLogins   map[string]*claudeLogin    // Gemini CLI's Google sign-ins, by job
+	distilling     map[string]bool            // projects with a distillation running, by name
+	leadCaches     map[string]*leadCache      // leads' prompt caches and their cards, by project (cachecard.go)
+	snaps          snapStore                  // SnapShots waiting for the app's composer (snaps.go)
+	leadWaits      map[string]bool            // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
+	toldWaiting    map[string]bool            // agents whose chat has been told they wait on background work, until they finish, by ref
+	reviews        map[string]*reviewRound    // agents whose finish is being reviewed, or was sent back by its review, by ref (finishreview.go)
+	// adversarial is the agents whose finish is under adversarial review, or
+	// was sent back by it, by ref; adversarialSent the agents sent back since
+	// the lead last asked them for work (adversarial.go).
+	adversarial     map[string]*adversarialRound
+	adversarialSent map[string]bool
+	// finishOwners is each agent's latest finish generation, which a review
+	// claims before it acts (finishgen.go).
+	finishOwners map[string]*finishOwner
+	// finishActs is each agent's action lock: held from a review's claim to
+	// the end of its action, and by accepting a finish (finishgen.go).
+	finishActs keyedMutex
+	// beforeReviewAct and afterReviewClaim, when set (by a test), run
+	// between a review's checks and its claim, and between its claim and its
+	// action, to hold it there.
+	beforeReviewAct  func(kind string)
+	afterReviewClaim func(kind string)
+	// peerEventSent, when set (by a test), takes what sendPeerEvent would
+	// send to another machine, instead of sending it.
+	peerEventSent func(peerID string, ev peerEvent)
+	// peerOutbox sends each machine's peer events in order (sendPeerEvent).
+	peerOutbox outbox
+	// peerPost, when set (by a test), posts a peer event in place of the
+	// hub, through the outbox.
+	peerPost func(peerID string, ev peerEvent) error
+	// refreshing and refreshAgain are refreshAgentsBehind's: one listing
+	// runs at a time, and another follows when one was asked for meanwhile.
+	refreshing, refreshAgain atomic.Bool
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
 	// archivedPRChecked is when each past agent's open pull request was last
 	// read from GitHub, by ref (archive.go).
 	archivedPRChecked map[string]time.Time
-	nudged            map[string]bool         // agents told to wait on their work inside a turn, until a turn ends otherwise, by ref (outcome.go)
-	outcomes          map[string]agentOutcome // how each agent's last turn left it, by ref (outcome.go)
-	outcomesRead      map[string]bool         // projects whose outcomes have been read from their events since the daemon started
+	// pastMeasured is how many times a past agent's changes were measured
+	// with git (work.go), for tests.
+	pastMeasured int
+	// branchTips is each repository's branches as last read, for the Work
+	// page (work.go's tipsOf).
+	branchTips   map[string]tipsRead
+	nudged       map[string]bool         // agents told to wait on their work inside a turn, until a turn ends otherwise, by ref (outcome.go)
+	outcomes     map[string]agentOutcome // how each agent's last turn left it, by ref (outcome.go)
+	outcomesRead map[string]bool         // projects whose outcomes have been read from their events since the daemon started
+	naming       map[string]bool         // untitled chat sessions being named now, by their lead's ref (sessionname.go)
 	// skillsMu runs one installation of skills at a time (skills.go).
 	skillsMu sync.Mutex
 	// skillsSynced, when set (tests), is told each time one has ended.
@@ -215,19 +387,55 @@ type Server struct {
 	// approve asks the user to approve what a project's lead asked for, and
 	// waits for the answer: approveInChat, or the test's (leadskills.go).
 	approve func(ctx context.Context, project string, req api.ChatPermission) (bool, error)
+	// sessionPRs, when set, stands in for the pull request cache in what a
+	// session made (sessionOutput), for tests.
+	sessionPRs func(p state.Project, agents []state.Agent) (map[string]*api.PullRequest, bool)
+
 	// leadPermissions carries agents' permission requests to their leads'
 	// chats (leadpermissions.go).
 	leadPermissions leadPermissions
-	baseSyncErrs    map[string]string // why each project's last base sync failed, by project, so a remote that stays down is logged once (basesync.go)
-	image           imageWork         // what the daemon is doing to the base image (imagetools.go)
-	imageWaiters    int               // jobs waiting for the base image to be built (imagebuild.go)
-	remote          *remote.Connector // the connection to a hub, when this machine is an environment
-	lan             *lanState         // phones chatting from the local network or a tunnel (lan.go)
+
+	// sessionStatus pushes where each chat session stands (sessionstatus.go).
+	sessionStatus sessionStatusWatch
+
+	baseSyncErrs  map[string]string // why each project's last base sync failed, by project, so a remote that stays down is logged once (basesync.go)
+	image         imageWork         // what the daemon is doing to the base image (imagetools.go)
+	imageWaiters  int               // jobs waiting for the base image to be built (imagebuild.go)
+	agentsOnImage map[string]bool   // agents, by ref, being made once the base image is ready (imagebuild.go)
+	remote        *remote.Connector // the connection to a hub, when this machine is an environment
+	// pools are the machines of agents placed on pools, which every
+	// manager shares: where each is, and the sockets kept to them.
+	pools    *pool.Runtime
+	lan      *lanState     // phones chatting from the local network or a tunnel (lan.go)
+	mcpLocal mcpLocalState // other apps on this computer, over MCP without a hub (remotemcplocal.go)
+	// firstImage is how fetchFirstImage checks the user mapping and starts
+	// the build: image.CheckHost and startImageBuild, unless a test says.
+	firstImage struct {
+		checkHost func(image.User) error
+		start     func(context.Context) (api.Job, error)
+	}
+	share     shareState     // virtiofsd's open files, from the VM's supervisor (share.go)
+	peering   *peeringState  // projects shared with other AgentBoxes, and theirs here (sharepeers.go, shareremote.go)
+	syncs     syncState      // the sync with paired AgentBoxes waiting for the user's choices (sync.go)
+	health    healthStats    // what the next health event counts (healthevent.go)
+	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
 	connectorsGiven map[string]bool
 	remoteStop      context.CancelFunc
+	// peerState is the account's other machines, for leads directing
+	// agents on them (peers.go).
+	peerState peerState
+	// A test replaces agent.Manager.Clone with cloneHook, and ~/src, where
+	// projects added from a link are cloned by default, with cloneRoot
+	// (clone.go).
+	cloneHook func(ctx context.Context, repo, dest string) error
+	cloneRoot string
+	// remotePairing is a connection to a hub waiting for approval, and
+	// remotePairStop stops waiting (remote.go).
+	remotePairing  *api.RemotePairing
+	remotePairStop context.CancelFunc
 	// openCodeModels is the state of the background ask that fills OpenCode's
 	// model menu: whether one is running, and when the last one started.
 	openCodeModels struct {
@@ -240,6 +448,23 @@ type Server struct {
 		running bool
 		last    time.Time
 	}
+	// geminiModels is the same for Gemini CLI's menu, and geminiModelsFor
+	// stands in for Manager.GeminiModels in tests, which must not install
+	// anything.
+	geminiModels struct {
+		running bool
+		last    time.Time
+	}
+	geminiModelsFor func(context.Context) ([]acp.ConfigChoice, error)
+	// copilotModels and copilotModelsFor are the same for GitHub Copilot
+	// CLI's menu, and copilotUserFor stands in for asking GitHub whose a
+	// token is (copilotTokenUser).
+	copilotModels struct {
+		running bool
+		last    time.Time
+	}
+	copilotModelsFor  func(context.Context) ([]acp.ConfigChoice, error)
+	copilotUserFor    func(context.Context, string) (string, error)
 	cursorLogin       api.CursorLogin
 	cursorLoginCancel context.CancelFunc
 	// cursorHelperFor, when set, stands in for Manager.CursorHelper in tests,
@@ -253,11 +478,6 @@ type Server struct {
 
 	terminalMu       sync.Mutex
 	terminalActivity map[string]time.Time // last input typed into a terminal, by ref (autostopidle.go)
-
-	// The agents' CPU shares (cpushare.go): kicked when an agent changes,
-	// and on a timer, cpuShareInterval; 0 runs no loop.
-	cpuKick  chan struct{}
-	cpuEvery time.Duration
 
 	// The usage loop (usageloop.go): usageNow is what each agent used when
 	// last sampled, by ref, under mu.
@@ -274,19 +494,73 @@ type Server struct {
 	// functions or a test's. oomSeen, under mu, is each machine's count of
 	// processes killed for its memory.max when last looked at, and
 	// loggedOnce what logOnce last logged under each key.
-	heavy          *heavyRuns
+	heavy *heavyRuns
+	// hostLoad is the user's computer's last load report (hostload.go).
+	hostLoad hostLoad
+	// vmCores is how many cores the agents' machines see, all of the VM's,
+	// which heavy commands' worker counts split (agent.HeavyWorkers).
+	vmCores func() int
+	// agentRoom is what an agent's machine may still take before its own
+	// memory limit (agent.AgentMemoryRoom), which counts against a heavy
+	// command's workers (workers.go).
+	agentRoom func(instance string) (int64, bool)
+	// workerMemory is what one worker of each tool takes in each project,
+	// as far as its finished runs said (workers.go).
+	workerMemory *workerMemory
+	// admit (admission.go) is when agents' machines boot, and those On hold.
+	admit *admitState
+	// resumes (restart.go) carries on, one at a time, what a restart cut
+	// short, and holds it for the user after AgentBox stopped unexpectedly.
+	resumes *resumeState
+	// view (viewing.go) is the agent the app shows.
+	view viewingState
+	// machineCgroups is what the daemon reads and thaws of the agents'
+	// machines' cgroups (machines.go).
+	machineCgroups machineCgroups
 	pressureEvery  time.Duration // pressureInterval; 0 runs no loop
 	readPressure   func() (pressure.Sample, error)
 	runCgroups     runCgroups
+	idle           *idleState
+	idleCgroups    idleCgroups
 	vmMemory       func() int64
+	vmMemoryNow    func() int64 // what the VM has now (agent.MemoryNow), which hotplug and a balloon move
+	vmCap          func() int64 // the VM's memory cap as its front end set it (configuredCap)
 	setMemoryLimit func(instance string, limit int64) error
+	setIOWeight    func(instance string, weight int) error
+	vmSwap         func() int64 // the VM's swap in bytes, -1 unknown
+	setCaps        func(instance string, caps agent.Caps) error
+	thrash         func(instance string) (agent.ThrashSample, bool)
+	killLargest    func(instance string, least int64) (agent.ThrashKill, error)
+	thrashing      map[string]thrashState // by instance: watchMemory's
 	memoryEvents   func(instance string) (agent.MemoryCounts, bool)
 	oomVictim      func(instance string) (agent.OOMVictim, bool)
 	oomSeen        map[string]agent.MemoryCounts
-	loggedOnce     map[string]string
-	// wakeMu makes one start of a stopped machine for a message at a time
-	// (wake.go).
-	wakeMu sync.Mutex
+	oomAt          map[string]time.Time // when the watch last saw a machine's kills rise
+	// Pool machines' kills (poolkills.go): what their runners last reported,
+	// and whether a look is under way; isPool and poolUsage are a test's
+	// stand-ins for the pools.
+	poolSeen     map[string]poolKills
+	poolWatching atomic.Bool
+	isPool       func(instance string) bool
+	poolUsage    func(ctx context.Context, instance string) (runnerapi.Usage, bool)
+	lastKill     map[string]killNote // by instance: AgentBox's own last kill there (chatkilled.go)
+	loggedOnce   map[string]string
+	// shared is the agents' and lead chats' shared memory ceilings
+	// (sharedmemory.go).
+	shared *sharedCgroups
+	// oomScorer raises agents' processes' OOM score (vmprotect.go); nil in
+	// tests.
+	oomScorer *agent.OOMScorer
+	// wakes makes one start of each stopped machine for a message at a time
+	// (wake.go, wakeLock).
+	wakes keyedMutex
+	// waking, under mu, are the agents whose machines start aside for a
+	// message, waiting for memory to boot (wakeAside).
+	waking map[string]bool
+	// making, under mu, are the agents a job of this daemon's is making, and
+	// that job's ID: one marked creating that isn't was left incomplete
+	// (agenttasks.go).
+	making map[string]string
 	// The lead recheck (leadrecheck.go), under mu: when each project's lead
 	// was last rechecked, and what it was told then, so the same state isn't
 	// sent twice.
@@ -300,7 +574,14 @@ type Server struct {
 	// is told of a stall — tellLead acting, or a test's recorder.
 	stalls    map[string]*stallTrack
 	cpuTime   func(instance string) (time.Duration, bool)
-	stallTell func(ctx context.Context, project, note string)
+	stallTell func(ctx context.Context, a state.Agent, note string)
+	// credentialTell tells a lead of an agent's credential request, waking
+	// it for a lead-managed secret: tellLead, or a test's recorder.
+	credentialTell func(ctx context.Context, a state.Agent, notice string, act bool)
+	// lostResumeDelay is how long a lost turn waits before it is resumed
+	// (resumeLost): what cut it off, a host out of memory most often, has a
+	// moment to pass.
+	lostResumeDelay time.Duration
 }
 
 func New(cfg Config) (*Server, error) {
@@ -317,17 +598,27 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		cfg:              cfg,
 		store:            store,
+		pools:            &pool.Runtime{PoolsFile: pool.File(cfg.Paths.Config)},
 		icons:            newProjectIcons(),
+		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
 		leadAPIs:         map[string]*http.Server{},
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
 		previewIPs:       map[string]previewTarget{},
+		previewPools:     map[string]*http.Transport{},
 		claudeLogins:     map[string]*claudeLogin{},
+		githubLogins:     map[string]*githubLogin{},
+		installGH:        hostos.InVM(),
+		geminiLogins:     map[string]*claudeLogin{},
 		distilling:       map[string]bool{},
 		leadWaits:        map[string]bool{},
 		toldWaiting:      map[string]bool{},
+		reviews:          map[string]*reviewRound{},
+		adversarial:      map[string]*adversarialRound{},
+		adversarialSent:  map[string]bool{},
+		finishOwners:     map[string]*finishOwner{},
 		scheduleKick:     make(chan struct{}, 1),
 		nudged:           map[string]bool{},
 		outcomes:         map[string]agentOutcome{},
@@ -335,42 +626,84 @@ func New(cfg Config) (*Server, error) {
 		baseSyncErrs:     map[string]string{},
 		pulls:            newPullsCache(),
 		prWatch:          newPRWatcher(),
+		presence:         newViewLeases(),
+		agentSamples:     newAgentSampler(),
+		processes:        newProcessSampler(),
+		issuePickup:      newIssuePicker(),
 		files:            newFilesCache(),
 		updates:          updates{now: make(chan struct{}, 1)},
 		toolUpdates:      newToolUpdates(),
 		terminalActivity: map[string]time.Time{},
 		lan:              newLANState(),
+		peering:          newPeeringState(),
 		usageEvery:       usageInterval,
 		heavy:            newHeavyRuns(),
+		admit:            newAdmitState(),
+		resumes:          newResumeState(),
+		machineCgroups:   agentMachineCgroups{},
 		pressureEvery:    pressureInterval,
 		readPressure:     readSample(),
 		readCPUPressure:  func() (pressure.PSI, error) { return pressure.Read(cpuPressureFile) },
 		runCgroups:       agentRunCgroups{},
+		idle:             newIdleState(),
+		idleCgroups:      agentIdleCgroups{},
 		vmMemory:         agent.HostMemory,
+		vmMemoryNow:      agent.MemoryNow,
+		vmCap:            configuredCap,
 		setMemoryLimit:   agent.SetMemoryLimit,
+		setIOWeight:      agent.SetIOWeight,
+		vmSwap:           agent.VMSwap,
+		setCaps:          agent.SetCaps,
+		thrash:           agent.Thrash,
+		killLargest:      agent.KillLargest,
+		thrashing:        map[string]thrashState{},
 		memoryEvents:     agent.MemoryEvents,
 		oomVictim:        agent.LastOOMVictim,
 		oomSeen:          map[string]agent.MemoryCounts{},
+		oomAt:            map[string]time.Time{},
+		poolSeen:         map[string]poolKills{},
+		lastKill:         map[string]killNote{},
 		loggedOnce:       map[string]string{},
-		cpuKick:          make(chan struct{}, 1),
-		cpuEvery:         cpuShareInterval,
+		shared:           newSharedCgroups(),
+		oomScorer:        agent.NewOOMScorer(),
 		recheckedAt:      map[string]time.Time{},
 		recheckedWhat:    map[string]string{},
 		stalls:           map[string]*stallTrack{},
 		cpuTime:          agent.CPUTime,
+		vmCores:          agent.HostCores,
+		agentRoom:        agent.AgentMemoryRoom,
+		workerMemory:     newWorkerMemory(),
 		connectorsGiven:  map[string]bool{},
 	}
+	store.SetLog(s.logf)
+	// A pool agent whose runner is taken away comes back on a new one by
+	// itself (poolreplace.go).
+	s.pools.OnLost = s.poolMachineLost
 	s.fileWatches = newFileWatches(func(c api.FilesChange) { s.events.publish(api.EventFiles, c) })
 	// Lima on a Mac and WSL2 forward the VM's localhost ports on their own.
 	s.loginCallbackUnreachable = hostos.OS() == hostos.Linux
 	s.recheckTell = func(ctx context.Context, project, note string) { s.tellLead(ctx, project, note, true) }
-	s.stallTell = s.recheckTell
+	s.stallTell = func(ctx context.Context, a state.Agent, note string) { s.tellOwner(ctx, a, note, true) }
+	s.credentialTell = s.tellOwner
+	s.lostResumeDelay = 10 * time.Second
 	s.connectors = s.newConnectors()
+	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
-	s.prTell, s.prLead = s.prTellAgent, s.tellLead
+	s.prTell, s.prLead = s.prTellAgent, s.tellSession
+	s.processTell = s.tellUnlessRetired
+	s.processes.workers = s.runWorkers
 	s.approve = s.approveInChat
+	s.homeHost.OnChange = s.homeHostChanged
+	s.events.observe = s.observeSessionStatus
 	s.chat = &chat.Manager{
-		Store:   store,
+		Store: store,
+		OrgSkills: func(a state.Agent) []string {
+			var names []string
+			for _, sk := range s.manager(nil).AgentOrgSkills(context.Background(), a) {
+				names = append(names, sk.Name)
+			}
+			return names
+		},
 		Launch:  s.launchChat,
 		Prepare: s.prepareChatModel,
 		Publish: func(ev api.ChatEvent) {
@@ -379,8 +712,11 @@ func New(cfg Config) (*Server, error) {
 		},
 		Finished:          s.agentFinished,
 		LeadIdle:          s.leadCacheIdle,
+		CacheTTL:          s.chatCacheTTL,
+		Continued:         s.chatContinued,
 		Idle:              s.leadIdle,
 		TurnEnded:         s.checkpointTurn,
+		TurnStarted:       func(a state.Agent) { s.wakeIdle(a.Ref()) },
 		TurnFinished:      s.recordTurn,
 		AuthFailed:        s.claudeAuthFailed,
 		Lost:              s.agentLost,
@@ -390,15 +726,32 @@ func New(cfg Config) (*Server, error) {
 		LeadLogins:        s.leadToolLogins,
 		Logf:              s.logf,
 		PermissionChanged: s.agentPermission,
+		LeadWaiting:       s.leadWaiting,
+		IdleStop:          s.chatSleepAfter,
+		StayUp:            s.leadDueSoon,
+		GoalOf:            s.chatGoalOf,
+		GoalChanged:       s.goalFromTool,
 		Version:           Version,
 		ImageDir:          cfg.Paths.ChatImages,
+		ReadOutput: func(ctx context.Context, a state.Agent, path string, before, limit int64) ([]byte, int64, int64, error) {
+			return s.manager(io.Discard).FileTail(ctx, a, path, before, limit)
+		},
 	}
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
+	s.askReview = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, error) {
+		return s.chat.AskAsideWith(ctx, a, model, prompt, state.TokensReview)
+	}
+	s.askAdversarial = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
+		return s.chat.AskAsideAllowing(ctx, a, model, prompt, state.TokensReview, reviewCommandAllowed)
+	}
 	s.incus = s.newIncusWatch()
 	s.disk = s.newDiskWatch()
 	s.imageCache = s.newImageCache()
 	s.packageCache = s.newPackageCache()
+	s.nodeModules = s.newNodeModules()
 	s.packageCacheKick = make(chan struct{}, 1)
+	s.trim = s.newTrimmer()
+	s.worktreeTrash = make(chan struct{}, 1)
 	s.dockerPruneTimeout = agent.DockerPruneTimeout
 	return s, nil
 }
@@ -426,8 +779,24 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
+	// A daemon that crashed left a record for this one to report; this one
+	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
+	// the runtime writes its traceback after the deferred calls ran.
+	stopCrashes := s.startCrashes()
+	err = s.serve(ctx, socket)
+	stopCrashes()
+	return err
+}
+
+// serve is Run once it holds the daemon's lock.
+func (s *Server) serve(ctx context.Context, socket string) error {
 	moved := s.moveDataToPool(ctx)
+	s.placeNodeModules()
+	s.placeWorktrees()
 	defer s.startTracing()()
+	if limit := setMemoryLimit(); limit < math.MaxInt64 {
+		s.logf("soft memory limit %d MiB (GOMEMLIMIT sets another)", limit>>20)
+	}
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -455,7 +824,12 @@ func (s *Server) Run(ctx context.Context) error {
 	s.servePreview(ctx)
 	s.serveImageCache(ctx)
 	s.applyLAN(ctx)
+	s.startShareRemotes(ctx)
+	go s.sweepHere(ctx)
+	go s.shareMeter(ctx)
 	defer s.closeLAN()
+	s.applyMCPLocal(ctx)
+	defer s.closeMCPLocal()
 	s.watchTheme(ctx)
 	defer s.fileWatches.closeAll()
 	// Run's own loops end with it, and it waits for them: deferred after the
@@ -469,26 +843,44 @@ func (s *Server) Run(ctx context.Context) error {
 		s.bgChecks.Wait()
 		s.skillSyncs.Wait()
 		s.connectorSyncs.Wait()
+		s.briefRewrites.Wait()
+		s.mergeFrees.Wait()
+		s.finishReviews.Wait()
 		s.vgpu.wg.Wait()
 	}()
+	s.killReclaimWriters()
 	s.firstSweeps.Add(4)
+	// Before anything lists past agents or makes one.
+	s.recoverRestores(ctx)
 	loops.Go(func() { s.watch(ctx) })
+	loops.Go(func() { s.sampleAgentResources(ctx) })
 	loops.Go(func() { s.sweepMedia(ctx) })
+	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
 	loops.Go(func() { s.sweepFinishedAgents(ctx) })
+	loops.Go(func() { s.sweepStoppedMachines(ctx) })
 	loops.Go(func() { s.sweepMemories(ctx) })
 	loops.Go(func() { s.sweepIdleAgents(ctx) })
+	loops.Go(func() { s.sweepSessions(ctx) })
+	loops.Go(func() { s.runIdleReclaim(ctx) })
 	loops.Go(func() { s.runUsage(ctx) })
+	loops.Go(func() { s.runTrim(ctx) })
 	loops.Go(func() {
-		s.giveZram()
+		s.protectVM()
 		s.runPressure(ctx)
 	})
 	loops.Go(func() { s.watchUpdates(ctx) })
 	loops.Go(func() { s.watchUsage(ctx, realUsageClock()) })
 	loops.Go(func() { s.watchStalls(ctx) })
+	if os.Getenv("AGENTBOX_GITHUB_DEBUG") != "" {
+		// Every request to GitHub, with who asked and what is left: the
+		// totals are in agentbox github usage either way.
+		github.DebugLog = s.logf
+	}
 	loops.Go(func() { s.watchPullRequests(ctx) })
 	// Scheduled tasks, starting with any that fell due while it was down.
 	loops.Go(func() { s.runSchedules(ctx) })
 	loops.Go(func() { s.reconcilePullRequests(ctx) })
+	loops.Go(func() { s.runIssuePickup(ctx) })
 	loops.Go(func() { s.syncBases(ctx) })
 	// Incus is asked only from here on: nothing before Serve may wait on it.
 	loops.Go(func() { s.watchIncus(ctx) })
@@ -498,24 +890,36 @@ func (s *Server) Run(ctx context.Context) error {
 	loops.Go(func() { dockerfw.Watch(ctx, time.Minute, firewall, s.logf) })
 	// Nor may its DNS, IPv6 or MTU work though the machine's do (bridgecheck).
 	loops.Go(func() { s.checkBridgeOnce(ctx) })
-	loops.Go(func() { s.balanceCPU(ctx) })
 	loops.Go(func() { s.watchDisk(ctx) })
 	loops.Go(func() { s.watchPackageCache(ctx) })
 	loops.Go(func() { s.refreshConnectors(ctx) })
 	loops.Go(func() { s.dropMovedData(ctx, moved) })
+	loops.Go(func() { s.sendCrashes(ctx) })
+	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
+	loops.Go(func() { s.resumePairedLeads(ctx) })
 	// The turns the last daemon left running carry on (restart.go), once the
 	// API that their chats' tools call back is up.
 	loops.Go(func() { s.continueTurns(ctx) })
 	loops.Go(func() { s.rearmLimits(ctx) })
+	loops.Go(func() { s.unloadChats(ctx) })
 	// What an earlier release left queued starts now (leftoverqueue.go).
 	loops.Go(func() { s.startLeftoverQueue(ctx) })
 	s.startRemote(ctx)
+	// Agents placed on pools are where they were: their sockets come back.
+	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
+		s.logf("pool agents: %v", err)
+	}
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
 	go s.updateBaseTools(ctx)
 	// And past them, to the newest Claude Code, when you asked for that.
 	loops.Go(func() { s.watchToolUpdates(ctx) })
+	// A new installation's first base image is fetched at once, while you
+	// finish Setup and talk to your projects' chats (imagebuild.go).
+	if s.cfg.FetchImage {
+		loops.Go(func() { s.fetchFirstImage(ctx) })
+	}
 	// Media made on the VM's own disk goes to the host's share, where the app
 	// can open it; it is served from where it was until it has moved.
 	loops.Go(func() {
@@ -526,7 +930,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	})
 
-	srv := &http.Server{Handler: s.routes(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -630,10 +1034,18 @@ func (s *Server) reconcile(ctx context.Context) {
 	}
 }
 
+// runtime is where the agents' machines run: Incus, and a pool for each
+// agent placed on one. What looks at one agent's machine asks it, not Incus,
+// which knows nothing of a pool agent's.
+func (s *Server) runtime() agentrt.Runtime {
+	return agentrt.Placed{Local: agentrt.Incus{Client: s.cfg.Incus}, Remote: s.pools}
+}
+
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
 		Store:            s.store,
-		Incus:            s.cfg.Incus,
+		Runtime:          s.runtime(),
+		Pools:            s.pools,
 		Paths:            s.cfg.Paths,
 		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
 		Secrets:          s.secrets(),
@@ -643,10 +1055,18 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		Binary:           s.cfg.Binary,
 		BrowserSocket:    s.browserSocketPath,
 		AndroidSDK:       findAndroidSDK,
-		LeadSocketPath:   s.leadSocketPath,
+		IOSScreenshot:    s.iosScreenshot,
+		LeadSocketPath:   s.sessionSocketPath,
 		DesktopTheme:     s.desktopTheme,
 		ImageCacheSocket: s.imageCacheSocket,
 		PackageCacheDir:  s.packageCacheDir,
+		Admit:            s.admitBoot,
+		NodeModules:      s.nodeModules,
+		NodeModulesOn:    s.nodeModulesOn,
+		ShareRoom:        s.shareRoom,
+		ShareBusy:        s.shareBusy,
+		WorktreeTrashed:  s.worktreeTrashed,
+		PoolRemote:       s.poolRemote,
 	}
 }
 
@@ -657,7 +1077,9 @@ func (s *Server) secrets() secrets.Store {
 }
 
 func (s *Server) logf(format string, args ...any) {
-	_, _ = fmt.Fprintf(s.cfg.Log, time.Now().Format(time.DateTime)+" "+format+"\n", args...)
+	line := fmt.Sprintf(format, args...)
+	_, _ = fmt.Fprintf(s.cfg.Log, "%s %s\n", time.Now().Format(time.DateTime), line)
+	s.noteLog(line)
 }
 
 // projectBySlug lets every request name a project by what it is called as
@@ -689,9 +1111,20 @@ func (s *Server) projectBySlug(r *http.Request) {
 }
 
 func (s *Server) routes() http.Handler {
+	mux, _ := s.apiRoutes()
+	return traceAPI("", mux, true)
+}
+
+// apiRoutes is the API's mux, and the pattern of every route on it: what
+// TestEveryRouteIsClassifiedForPhones walks, as each must be decided on for
+// phones (lan.go).
+func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	mux := http.NewServeMux()
+	var patterns []string
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+		patterns = append(patterns, pattern)
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			defer s.recoverPanic(w, r)
 			s.projectBySlug(r)
 			if err := fn(w, r); err != nil {
 				writeError(w, err)
@@ -699,10 +1132,17 @@ func (s *Server) routes() http.Handler {
 		})
 	}
 	h("GET /v1/version", s.version)
+	// The Home chat on the user's computer: the app's helper there, and the
+	// stdio of the MCP server it starts (homehost.go).
+	h("GET "+homehost.Path, s.attachHomeHost)
+	h("GET "+homehost.MCPPath, s.homeHostMCP)
 	h("POST /v1/shutdown", s.shutdown)
 
 	h("GET /v1/theme", s.themeStatus)
 	h("PATCH /v1/theme", s.updateTheme)
+	h("GET /v1/customization", s.getCustomization)
+	h("PATCH /v1/customization", s.patchCustomization)
+	h("DELETE /v1/customization", s.resetCustomization)
 	h("GET /v1/update", s.getUpdate)
 	h("GET /v1/update/release", s.getLatestRelease)
 	h("GET /v1/settings", s.settings)
@@ -710,14 +1150,23 @@ func (s *Server) routes() http.Handler {
 	// What every chat spent, kept after its agent is gone (D83).
 	h("GET /v1/tokens", s.tokenReport)
 	h("GET /v1/tokens/turns", s.tokenTurns)
+	h("GET /v1/timing", s.timingReport)
+	// The user's week with AgentBox, for its page and share cards.
+	h("GET /v1/recap", s.recap)
 	// What Anthropic last said about each Claude account's usage limits (D85).
 	h("GET /v1/limits", s.claudeLimits)
+	h("GET /v1/github/usage", s.githubUsage)
+	h("GET /v1/github/repos", s.githubRepos)
 
 	// The app's search palette: everything, in every project, in one call.
 	h("GET /v1/search", s.search)
 
+	// The Home Dashboard's Graph: how projects and agents connect.
+	h("GET /v1/graph", s.graph)
+
 	h("GET /v1/projects", s.listProjects)
 	h("POST /v1/projects", s.addProject)
+	h("POST /v1/projects/clone", s.cloneProject)
 	// When each project last did anything, for the sidebar's order: polled.
 	h("GET /v1/project-activity", s.projectActivity)
 	// How the sidebar is organised (D79): the sections, and one layout that
@@ -735,57 +1184,99 @@ func (s *Server) routes() http.Handler {
 	h("DELETE /v1/projects/{project}", s.removeProject)
 	// Each project's icon: the one chosen, or the one its repository has.
 	h("GET /v1/projects/{project}/icon", s.getProjectIcon)
+	h("GET /v1/projects/{project}/icon/candidates", s.projectIconCandidates)
 	h("GET /v1/projects/{project}/terminals", s.terminalTails)
 	h("PUT /v1/projects/{project}/icon", s.setProjectIcon)
 	h("DELETE /v1/projects/{project}/icon", s.deleteProjectIcon)
 	h("GET /v1/projects/{project}/brief", s.brief)
 	// Scheduled tasks (schedules.go).
 	s.scheduleRoutes("/v1/projects/{project}", "user", h)
+	// The project's todo list (todos.go).
+	s.todoRoutes("/v1/projects/{project}", false, h)
+	h("GET /v1/todos/counts", s.todoCounts)
+	h("GET /v1/instructions", s.getInstructions)
+	h("PUT /v1/instructions", s.setInstructions)
 	// Agent lifecycle hooks (hooks.go).
 	s.hookRoutes("/v1/projects/{project}", "user", h)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
-	h("GET /v1/projects/{project}/chat", s.getChat(s.leadFromPath))
-	h("GET /v1/projects/{project}/chat/search", s.searchChat(s.leadFromPath))
-	h("DELETE /v1/projects/{project}/chat", s.clearChat(s.leadFromPath))
-	h("POST /v1/projects/{project}/chat/start", s.startChat(s.ensureLeadFromPath))
-	h("POST /v1/projects/{project}/chat/messages", s.sendChat(s.ensureLeadFromPath))
-	h("GET /v1/projects/{project}/chat/images/{image}", s.chatImage(s.leadFromPath))
-	h("GET /v1/projects/{project}/chat/files/{file}", s.chatFile(s.leadFromPath))
-	h("POST /v1/projects/{project}/chat/cancel", s.cancelChat(s.leadFromPath))
-	h("POST /v1/projects/{project}/chat/reload", s.reloadChatTools(s.leadFromPath))
-	h("POST /v1/projects/{project}/chat/rollover", s.rolloverChat)
+	// The chat's sessions (leadsessions.go). Every route of the project's
+	// chat is also under /sessions/{session}/, for one session; without one,
+	// or ?session=, it is the session most recently active.
+	sessionRoute := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
+		h(pattern, fn)
+		method, path, _ := strings.Cut(pattern, " ")
+		h(method+" "+strings.Replace(path, "/{project}/", "/{project}/sessions/{session}/", 1), fn)
+	}
+	h("GET /v1/projects/{project}/sessions", s.listSessions)
+	h("POST /v1/projects/{project}/sessions", s.newSession)
+	h("PATCH /v1/projects/{project}/sessions/{session}", s.renameSession)
+	h("PUT /v1/projects/{project}/sessions/order", s.orderSessions)
+	h("GET /v1/projects/{project}/session-groups", s.listSessionGroups)
+	h("POST /v1/projects/{project}/session-groups", s.newSessionGroup)
+	h("PUT /v1/projects/{project}/session-groups/order", s.orderSessionGroups)
+	h("PATCH /v1/projects/{project}/session-groups/{group}", s.updateSessionGroup)
+	h("DELETE /v1/projects/{project}/session-groups/{group}", s.ungroupSessions)
+	h("DELETE /v1/projects/{project}/sessions/{session}", s.deleteSession)
+	h("POST /v1/projects/{project}/sessions/{session}/close", s.closeSession)
+	h("POST /v1/projects/{project}/sessions/{session}/reopen", s.reopenSession)
+	h("POST /v1/projects/{project}/sessions/{session}/seen", s.seeSession)
+	h("POST /v1/projects/{project}/sessions/{session}/snooze", s.snoozeSession)
+	h("GET /v1/projects/{project}/sessions/{session}/output", s.sessionOutputRoute)
+	sessionRoute("GET /v1/projects/{project}/chat", s.getChat(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/search", s.searchChat(s.leadFromPath))
+	sessionRoute("DELETE /v1/projects/{project}/chat", s.clearChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/start", s.startChat(s.ensureLeadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/messages", s.sendChat(s.leadForMessage))
+	sessionRoute("GET /v1/projects/{project}/chat/images/{image}", s.chatImage(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/files/{file}", s.chatFile(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/background/{task}", s.chatBackgroundTask(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/cancel", s.cancelChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/reload", s.reloadChatTools(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/rollover", s.rolloverChat)
 	// The pages the project's chats published on Hatch (artifacts.go).
 	h("GET /v1/projects/{project}/artifacts", s.listArtifacts)
 	h("GET /v1/projects/{project}/artifacts/{id}", s.previewArtifact)
 	h("GET /v1/projects/{project}/artifacts/{id}/page", s.artifactPage)
-	h("POST /v1/projects/{project}/chat/publish", s.publishRender(s.leadFromPath))
-	h("GET /v1/projects/{project}/chat/cache", s.chatCache)
-	h("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
-	h("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
-	h("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
-	h("GET /v1/projects/{project}/chat/runners", s.chatRunners)
-	h("PUT /v1/projects/{project}/chat/runner", s.setChatRunner)
-	h("GET /v1/projects/{project}/files", s.listFiles(s.leadFromPath))
-	h("GET /v1/projects/{project}/files/list", s.listFolder(s.leadFromPath))
-	h("GET /v1/projects/{project}/files/read", s.readFile(s.leadFromPath))
-	h("GET /v1/projects/{project}/files/status", s.fileStatus(s.leadFromPath))
-	h("GET /v1/projects/{project}/lead", s.projectChat)
-	h("DELETE /v1/projects/{project}/lead", s.resetProjectChat)
+	sessionRoute("POST /v1/projects/{project}/chat/publish", s.publishRender(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/cache", s.chatCache)
+	sessionRoute("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
+	sessionRoute("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss", s.dismissAgentPermission(s.leadFromPath))
+	sessionRoute("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/runners", s.chatRunners)
+	sessionRoute("PUT /v1/projects/{project}/chat/runner", s.setChatRunner)
+	sessionRoute("GET /v1/projects/{project}/files", s.listFiles(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/files/list", s.listFolder(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/files/read", s.readFile(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/files/status", s.fileStatus(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/files/sqlite", s.readSQLite(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/lead", s.projectChat)
+	sessionRoute("DELETE /v1/projects/{project}/lead", s.resetProjectChat)
 	h("GET /v1/projects/{project}/fleet", s.fleet)
 	h("GET /v1/projects/{project}/desktops", s.projectDesktops)
 	h("GET /v1/projects/{project}/credentials", s.projectCredentials)
 	h("GET /v1/projects/{project}/agent-events", s.projectAgentEvents)
 	h("GET /v1/projects/{project}/review", s.projectReview)
 	h("GET /v1/review", s.allReview)
+	h("GET /v1/projects/{project}/work", s.projectWork)
+	h("GET /v1/work", s.allWork)
 	h("POST /v1/agents/{project}/{agent}/review", s.reviewAgent)
 	h("POST /v1/agents/{project}/{agent}/request-changes", s.requestChanges)
 	h("GET /v1/agents/{project}/{agent}/review-notes", s.listReviewNotes)
 	h("POST /v1/agents/{project}/{agent}/review-notes", s.addReviewNote)
 	h("PATCH /v1/agents/{project}/{agent}/review-notes/{id}", s.editReviewNote)
 	h("DELETE /v1/agents/{project}/{agent}/review-notes/{id}", s.deleteReviewNote)
+	h("GET /v1/agents/{project}/{agent}/case", s.agentCase)
+	h("PUT /v1/agents/{project}/{agent}/case/marks", s.markCase)
+	h("GET /v1/agents/{project}/{agent}/round", s.agentRound)
+	h("POST /v1/agents/{project}/{agent}/review-notes/{id}/answer", s.answerNote(s.agentFromPath))
+	h("GET /v1/agents/{project}/{agent}/claims", s.claims("list", s.agentFromPath))
+	h("POST /v1/agents/{project}/{agent}/claims", s.claims("add", s.agentFromPath))
+	h("DELETE /v1/agents/{project}/{agent}/claims/{id}", s.claims("remove", s.agentFromPath))
 	h("GET /v1/projects/{project}/questions", s.projectQuestions)
 	h("POST /v1/projects/{project}/questions/{id}/answer", s.answerAsUser)
+	h("POST /v1/projects/{project}/questions/{id}/dismiss", s.dismissQuestion)
 	h("POST /v1/projects/{project}/questions/{id}/credential", s.answerCredential)
 	h("POST /v1/projects/{project}/retire", s.retire)
 	h("GET /v1/projects/{project}/media", s.projectMedia)
@@ -793,13 +1284,17 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/projects/{project}/media/delete", s.deleteProjectMedia)
 	h("GET /v1/projects/{project}/pulls", s.projectPullRequests)
 	h("POST /v1/projects/{project}/pulls/{number}/merge", s.mergePullRequest)
+	h("POST /v1/projects/{project}/pulls/{number}/merge-when-green", s.mergeWhenGreen)
+	h("DELETE /v1/projects/{project}/pulls/{number}/merge-when-green", s.cancelMergeWhenGreen)
 	h("POST /v1/projects/{project}/pulls/{number}/labels", s.editPullRequestLabels)
 	h("GET /v1/projects/{project}/labels", s.projectLabels)
+	h("GET /v1/projects/{project}/issues", s.projectIssues)
 	h("GET /v1/projects/{project}/pulls/{number}", s.pullRequestDetail)
 	h("GET /v1/projects/{project}/pulls/{number}/files", s.pullRequestFiles)
 	h("GET /v1/projects/{project}/pulls/{number}/diff", s.pullFileDiff)
 	h("GET /v1/projects/{project}/pulls/image", s.pullRequestImage)
 	h("GET /v1/skills", s.listSkills)
+	h("GET /v1/org-skills", s.listOrgSkills)
 	h("POST /v1/skills/scan", s.scanSkills)
 	h("POST /v1/skills/import", s.importSkills)
 	h("GET /v1/skills/{name}", s.getSkill)
@@ -808,12 +1303,17 @@ func (s *Server) routes() http.Handler {
 	h("DELETE /v1/skills/{name}", s.removeSkill)
 	h("GET /v1/projects/{project}/skills", s.listProjectSkills)
 	h("PUT /v1/projects/{project}/skills/{name}", s.setProjectSkill)
+	h("GET /v1/secrets", s.listGlobalSecrets)
+	h("PUT /v1/secrets/{name}", s.setGlobalSecret)
+	h("DELETE /v1/secrets/{name}", s.removeGlobalSecret)
 	h("GET /v1/projects/{project}/secrets", s.listProjectSecrets)
 	h("PUT /v1/projects/{project}/secrets/{name}", s.setProjectSecret)
+	h("PATCH /v1/projects/{project}/secrets/{name}", s.patchProjectSecret)
 	h("DELETE /v1/projects/{project}/secrets/{name}", s.removeProjectSecret)
 	h("GET /v1/projects/{project}/browser-cookies", s.getBrowserCookies)
 	h("GET /v1/projects/{project}/browser-cookies/profiles", s.browserCookieProfiles)
 	h("POST /v1/projects/{project}/browser-cookies/from-browser", s.importFromBrowser)
+	h("POST /v1/projects/{project}/browser-cookies/from-browser-decrypted", s.importDecryptedFromBrowser)
 	h("POST /v1/projects/{project}/browser-cookies/preview", s.previewBrowserCookies)
 	h("PUT /v1/projects/{project}/browser-cookies", s.importBrowserCookies)
 	h("DELETE /v1/projects/{project}/browser-cookies", s.removeBrowserCookies)
@@ -829,9 +1329,18 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/projects/{project}/base/revert", s.revertBase)
 
 	h("GET /v1/pressure", s.getPressure)
+	h("PUT /v1/host/load", s.putHostLoad)
 	h("GET /v1/diagnostics/spans", s.diagnosticsSpans)
 	h("GET /v1/diagnostics/stalls", s.diagnosticsStalls)
 	h("GET /v1/diagnostics/resources", s.diagnosticsResources)
+	h("GET /v1/here", s.getHere)
+	h("PUT /v1/here", s.putHere)
+	h("DELETE /v1/here/{client}", s.leaveHere)
+	h("GET /v1/presence", s.getPresence)
+	h("PUT /v1/presence", s.renewPresence)
+	h("DELETE /v1/presence/{client}", s.endPresence)
+	h("GET /v1/diagnostics/package-cache", s.diagnosticsPackageCache)
+	h("GET /v1/diagnostics/files", s.diagnosticsFiles)
 	h("POST /v1/diagnostics/client-spans", s.clientSpans)
 	h("GET /v1/agents", s.listAgents)
 	// Past agents (archive.go): their chats read through the routes above.
@@ -840,11 +1349,14 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/archived-agents/{project}/{agent}", s.getArchived)
 	h("DELETE /v1/archived-agents/{project}/{agent}", s.deleteArchived)
 	h("POST /v1/archived-agents/{project}/{agent}/continue", s.continueArchived)
+	h("POST /v1/archived-agents/{project}/{agent}/restore", s.restoreArchived)
 	// Their files, read from their branch's commit (archivedfiles.go).
 	h("GET /v1/archived-agents/{project}/{agent}/files", s.archivedFiles)
+	h("GET /v1/archived-agents/{project}/{agent}/diff", s.archivedDiff)
 	h("GET /v1/archived-agents/{project}/{agent}/files/list", s.archivedFolder)
 	h("GET /v1/archived-agents/{project}/{agent}/files/read", s.archivedRead)
 	h("GET /v1/archived-agents/{project}/{agent}/files/status", s.archivedStatus)
+	h("GET /v1/archived-agents/{project}/{agent}/files/sqlite", s.archivedSQLite)
 	h("POST /v1/agents", s.createAgent)
 	h("POST /v1/groups", s.createGroup)
 	h("GET /v1/groups", s.listGroups)
@@ -855,17 +1367,27 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/agents/stop", s.stopAgents)
 	h("GET /v1/agents/{project}/{agent}", s.getAgent)
 	h("PATCH /v1/agents/{project}/{agent}", s.updateAgent)
+	h("PUT /v1/agents/{project}/{agent}/session", s.handOver)
 	h("DELETE /v1/agents/{project}/{agent}", s.destroyAgent)
 	for _, action := range []string{"start", "stop", "pause", "resume", "session"} {
 		h("POST /v1/agents/{project}/{agent}/"+action, s.agentAction(action))
 	}
 	h("GET /v1/agents/{project}/{agent}/diff", s.diff)
+	h("POST /v1/agents/{project}/{agent}/pool-bench", s.poolBench)
+	h("POST /v1/agents/{project}/{agent}/merge", s.mergeAgent)
 	h("GET /v1/agents/{project}/{agent}/disk", s.agentDisk)
+	h("GET /v1/agents/{project}/{agent}/resources", s.agentResources)
+	h("GET /v1/agents/{project}/{agent}/processes", s.getAgentProcesses)
+	h("POST /v1/agents/{project}/{agent}/processes/{pid}/kill", s.killProcess)
+	h("GET /v1/processes", s.listProcesses)
+	h("GET /v1/stopped-machines", s.getStoppedMachines)
+	h("POST /v1/stopped-machines/remove", s.postRemoveStopped)
 	h("GET /v1/agents/{project}/{agent}/credential", s.agentCredential)
 	h("GET /v1/agents/{project}/{agent}/files", s.listFiles(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/files/list", s.listFolder(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/files/read", s.readFile(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/files/status", s.fileStatus(s.agentFromPath))
+	h("GET /v1/agents/{project}/{agent}/files/sqlite", s.readSQLite(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/snapshots", s.listSnapshots)
 	h("POST /v1/agents/{project}/{agent}/snapshots", s.takeSnapshot)
 	h("DELETE /v1/agents/{project}/{agent}/snapshots/{name}", s.deleteSnapshot)
@@ -874,24 +1396,33 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/agents/{project}/{agent}/checkpoints", s.listCheckpoints)
 	h("POST /v1/agents/{project}/{agent}/rollback", s.rollback)
 	h("POST /v1/agents/{project}/{agent}/recreate", s.recreate)
+	h("POST /v1/agents/{project}/{agent}/move", s.move)
 	h("POST /v1/migration/check", s.checkMigration)
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)
 	h("PUT /v1/agents/{project}/{agent}/secrets/{name}", s.setAgentSecret)
 	h("DELETE /v1/agents/{project}/{agent}/secrets/{name}", s.removeAgentSecret)
 	h("GET /v1/agents/{project}/{agent}/terminal", s.terminal)
+	h("GET /v1/agents/{project}/{agent}/terminal/command", s.terminalCommand)
 	h("GET /v1/agents/{project}/{agent}/chat", s.getChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/search", s.searchChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/timeline", s.agentTimeline)
+	h("GET /v1/agents/{project}/{agent}/share", s.agentShare)
 	h("DELETE /v1/agents/{project}/{agent}/chat", s.clearChat(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/start", s.startChat(s.agentFromPath))
+	h("PUT /v1/agents/{project}/{agent}/viewing", s.viewAgent)
 	h("POST /v1/agents/{project}/{agent}/chat/messages", s.sendChat(s.agentFromPath))
+	h("PUT /v1/agents/{project}/{agent}/goal", s.putGoal(s.agentFromPath, false))
+	h("DELETE /v1/agents/{project}/{agent}/goal", s.deleteGoal(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/images/{image}", s.chatImage(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/files/{file}", s.chatFile(s.agentOrArchivedFromPath))
+	h("GET /v1/agents/{project}/{agent}/chat/background/{task}", s.chatBackgroundTask(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/cancel", s.cancelChat(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/publish", s.publishRender(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/reload", s.reloadChatTools(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/resume", s.resumeChatLimit)
+	h("GET /v1/agents/{project}/{agent}/chat/runners", s.agentRunners)
+	h("PUT /v1/agents/{project}/{agent}/chat/runner", s.setAgentRunner)
 	h("POST /v1/agents/{project}/{agent}/chat/permissions/{item}", s.answerChat(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/chat/options/{option}", s.setChatOption(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/browser", s.browser("status", s.agentFromPath))
@@ -906,7 +1437,12 @@ func (s *Server) routes() http.Handler {
 	for _, action := range []string{"start", "stop", "install"} {
 		h("POST /v1/agents/{project}/{agent}/android/"+action, s.android(action, s.agentFromPath, "user"))
 	}
-	h("GET /v1/agents/{project}/{agent}/android/view", s.androidView)
+	h("GET /v1/agents/{project}/{agent}/ios", s.ios("status", s.agentFromPath))
+	for _, action := range iosActions {
+		h("POST /v1/agents/{project}/{agent}/ios/"+action, s.ios(action, s.agentFromPath))
+	}
+	h("GET /v1/agents/{project}/{agent}/ios/view", s.iosView)
+	h("GET /v1/agents/{project}/{agent}/android/stream", s.androidStream)
 	h("GET /v1/preview", s.previewInfo)
 	for _, route := range mediaRoutes {
 		h(route.method+" /v1/agents/{project}/{agent}/media"+route.path, s.media(route.action, s.agentFromPath, "user"))
@@ -914,6 +1450,8 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/agents/{project}/{agent}/media/delete", s.deleteAgentMedia)
 	h("GET /v1/media/{id}", s.mediaItem)
 	h("GET /v1/media/{id}/file", s.mediaFile)
+	h("GET /v1/media/{id}/thumb", s.mediaThumb)
+	h("GET /v1/media/{id}/steps", s.mediaSteps)
 	h("DELETE /v1/media/{id}", s.deleteMedia)
 	h("PATCH /v1/media/{id}", s.updateMedia)
 	h("GET /v1/media", s.allMedia)
@@ -923,11 +1461,18 @@ func (s *Server) routes() http.Handler {
 
 	h("GET /v1/usage", s.usage)
 	h("GET /v1/usage/disk", s.diskUsage)
+	h("POST /v1/usage/disk/trim", s.trimDisk)
 	h("GET /v1/disk", s.getDiskGuard)
+	// What AgentBox didn't carry on by itself after it stopped
+	// unexpectedly, and the user's Resume all (restart.go).
+	h("GET /v1/restart-hold", s.getRestartHold)
+	h("POST /v1/restart-hold/resume", s.postResumeAll)
 	h("GET /v1/usage/memory", s.memoryUsage)
 	h("GET /v1/usage/cpu", s.cpuUsage)
+	h("GET /v1/usage/host", s.hostMemory)
 	h("POST /v1/usage-stats/{feature}", s.countAppFeature)
 	h("GET /v1/usage-stats/pending", s.usageStatsPending)
+	h("POST /v1/usage-events/setup", s.reportSetupFunnel)
 	h("POST /v1/reports/draft", s.reportDraft)
 	h("POST /v1/reports", s.sendReport)
 	h("GET /v1/image", s.imageStatus)
@@ -935,6 +1480,9 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/auth", s.authStatus)
 	h("POST /v1/auth/claude", s.saveClaudeToken)
 	h("POST /v1/auth/claude/login", s.startClaudeLogin)
+	h("POST /v1/auth/gemini/login", s.startGeminiLogin)
+	h("GET /v1/auth/gemini/login/{job}", s.geminiLoginStatus)
+	h("POST /v1/auth/gemini/login/{job}/code", s.geminiLoginCode)
 	h("GET /v1/auth/claude/login/{job}", s.claudeLoginStatus)
 	h("POST /v1/auth/claude/login/{job}/code", s.claudeLoginCode)
 	h("DELETE /v1/auth/claude/{account}", s.removeClaudeAccount)
@@ -949,13 +1497,59 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/auth/cursor/login", s.startCursorLogin)
 	h("GET /v1/auth/cursor/login", s.cursorLoginStatus)
 	h("POST /v1/auth/github", s.saveGitHubToken)
+	h("POST /v1/auth/github/login", s.startGitHubLogin)
+	h("GET /v1/auth/github/login/{job}", s.githubLoginStatus)
 	h("DELETE /v1/auth/github/{account}", s.removeGitHubAccount)
 	h("POST /v1/auth/github/{account}/default", s.setDefaultGitHubAccount)
 	h("POST /v1/auth/github/{account}/rename", s.renameGitHubAccount)
 	h("GET /v1/setup", s.setup)
+	h("GET /v1/doctor", s.doctor)
+	h("POST /v1/doctor/fix", s.doctorFix)
+	h("POST /v1/doctor/home", s.doctorHome)
+	// Sharing projects with other AgentBoxes, and theirs here
+	// (sharepeers.go, shareremote.go).
+	h("GET /v1/share", s.getShare)
+	h("PATCH /v1/share", s.updateShare)
+	h("POST /v1/share/pairings", s.addSharePairing)
+	h("PATCH /v1/share/peers/{id}", s.updateSharePeer)
+	h("GET /v1/share/peers/{id}/activity", s.sharePeerActivity)
+	h("DELETE /v1/share/peers/{id}", s.removeSharePeer)
+	h("POST /v1/share/remotes", s.addShareRemote)
+	h("PATCH /v1/share/remotes/{id}", s.updateShareRemote)
+	h("DELETE /v1/share/remotes/{id}", s.removeShareRemote)
+	// A paired AgentBox's leads, through the share gateway only
+	// (pairedleads.go).
+	h("POST /v1/projects/{project}/paired-leads", s.leadUpFromPeer)
+	h("POST /v1/paired-leads/ack", s.pairedLeadsAck)
+	h("PUT /v1/paired-leads/projects", s.pairedLeadProjects)
+	// Syncing with the AgentBoxes this one paired with (sync.go).
+	h("POST /v1/share/sync/plan", s.planSync)
+	h("POST /v1/share/sync", s.runSync)
+	h("GET /v1/share/outbox", s.getShareOutbox)
+	h("DELETE /v1/share/outbox/{id}", s.cancelShareQueued)
 	h("GET /v1/remote", s.getRemote)
 	h("PUT /v1/remote", s.connectRemote)
 	h("DELETE /v1/remote", s.disconnectRemote)
+	h("POST /v1/remote/pair", s.pairRemote)
+	// The pools agents can run on, through a hub (pools.go).
+	h("GET /v1/pools", s.listPools)
+	h("PUT /v1/pools/{name}", s.connectPool)
+	h("DELETE /v1/pools/{name}", s.disconnectPool)
+	h("PUT /v1/pools/{name}/projects", s.setPoolProjects)
+	h("PUT /v1/pools/{name}/projects/{project}", s.allowPoolProject)
+	h("DELETE /v1/pools/{name}/projects/{project}", s.disallowPoolProject)
+	// Other apps paired over remote MCP (remotemcp.go). Like the rest of
+	// /v1/remote, these answer on this machine only (remoteHandler).
+	h("GET /v1/remote/mcp", s.getRemoteMCP)
+	h("PATCH /v1/remote/mcp", s.updateRemoteMCP)
+	h("GET /v1/remote/mcp/local/host", s.getMCPLocalHost)
+	h("PUT /v1/remote/mcp/local/host", s.mcpLocalHostReport)
+	// What an app on the user's computer sends the local MCP port there, as
+	// the computer passes it on (remotemcplocal.go): its token is checked.
+	h(api.MCPLocalPath, s.serveMCPLocal)
+	h("POST /v1/remote/mcp/pairings", s.pairRemoteMCP)
+	h("POST /v1/remote/mcp/pairings/{id}/code", s.renewRemoteMCPCode)
+	h("DELETE /v1/remote/mcp/pairings/{id}", s.revokeRemoteMCP)
 	// Chatting from a phone on the local network (lan.go).
 	h("GET /v1/lan", s.getLAN)
 	h("PATCH /v1/lan", s.updateLAN)
@@ -964,8 +1558,10 @@ func (s *Server) routes() http.Handler {
 	h("PATCH /v1/lan/phones/{id}", s.updateLANPhone)
 	h("GET /v1/lan/phones/{id}/audit", s.lanPhoneAudit)
 	h("PUT /v1/lan/host", s.lanHostReport)
+	h("PUT /v1/vm/share", s.shareReport)
 	h("PUT /v1/lan/web/{version}/files/{path...}", s.putLANWebFile)
 	h("POST /v1/lan/web/{version}", s.installLANWeb)
+	patterns = append(patterns, lanNetPrefix+"/")
 	mux.Handle(lanNetPrefix+"/", http.StripPrefix(lanNetPrefix, s.lanHandler(lanViaSocket)))
 
 	h("POST /v1/snaps", s.takeSnap)
@@ -973,12 +1569,17 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/snaps/{id}/image", s.snapImage)
 	h("POST /v1/snaps/{id}/send", s.sendSnap)
 	h("DELETE /v1/snaps/{id}", s.dropSnap)
+	h("GET /v1/transfer/export", s.previewExport)
+	h("POST /v1/transfer/export", s.exportInstance)
+	h("POST /v1/transfer/import/inspect", s.inspectImport)
+	h("POST /v1/transfer/import", s.importInstance)
+
 	h("GET /v1/jobs", s.listJobs)
 	h("GET /v1/jobs/{id}", s.getJob)
 	h("GET /v1/jobs/{id}/log", s.jobLog)
 	h("POST /v1/jobs/{id}/cancel", s.cancelJob)
 	h("GET /v1/events", s.eventStream)
-	return traceAPI("", mux, true)
+	return mux, patterns
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) error {
@@ -992,17 +1593,37 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, incus.ErrNotFound), errors.Is(err, memory.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, state.ErrExists):
+	case errors.Is(err, state.ErrExists), errors.Is(err, agent.ErrCloneDestExists), errors.Is(err, errSessionClosed):
 		status = http.StatusConflict
 	case errors.Is(err, incus.ErrNotAnswering):
 		status = http.StatusServiceUnavailable
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
+	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
+		status = http.StatusForbidden
+	case errors.As(err, new(shareSlotsFull)):
+		status = http.StatusConflict
 	}
 	body := api.Error{Error: err.Error()}
-	if errors.Is(err, gitrepo.ErrNotEmpty) {
+	switch {
+	case errors.Is(err, gitrepo.ErrNotEmpty):
 		body.Code = api.ErrorFolderNotEmpty
+	case errors.Is(err, gitrepo.ErrNotARepo):
+		body.Code = api.ErrorNotARepository
+	case errors.Is(err, gitrepo.ErrMergeConflict):
+		body.Code = api.ErrorMergeConflict
+		status = http.StatusConflict
+	case errors.Is(err, agent.ErrCloneDestExists):
+		body.Code = api.ErrorFolderExists
+	case errors.As(err, new(badRepoURL)):
+		body.Code = api.ErrorBadRepoURL
+	case errors.As(err, new(shareSlotsFull)):
+		body.Code = api.ErrorShareSlotsFull
 	}
+	if skipping := (skippingError{}); errors.As(err, &skipping) {
+		body.Skipped = toAPISkipped(skipping.skipped)
+	}
+	body.Code = cmp.Or(transferCode(err), body.Code)
 	_ = writeJSON(w, status, body)
 }
 

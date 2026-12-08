@@ -236,6 +236,49 @@ func TestNotesCmd(t *testing.T) {
 	}
 }
 
+// Global instructions: set from stdin, read back, folded into every project's
+// brief, refused over the limit, and cleared only on purpose.
+func TestInstructionsCmd(t *testing.T) {
+	isolate(t)
+	startDaemon(t)
+	repo := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := run(t, "", "add", repo); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := run(t, "Ask before adding a dependency.\n", "instructions", "set")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Saved the global instructions (31 of 4000 characters)")
+	if out, err = run(t, "", "instructions", "get"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Ask before adding a dependency.")
+
+	if out, err = run(t, "", "brief", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "## Your user's instructions", "Ask before adding a dependency.")
+
+	if _, err = run(t, strings.Repeat("a", 4001), "instructions", "set"); err == nil || !strings.Contains(err.Error(), "the limit is 4000") {
+		t.Errorf("instructions set over the limit: got %v, want it refused", err)
+	}
+	if _, err = run(t, "", "instructions", "set"); err == nil || !strings.Contains(err.Error(), "nothing came in on stdin") {
+		t.Errorf("instructions set with no input: got %v, want it refused", err)
+	}
+	if out, err = run(t, "", "instructions", "set", "--clear"); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "Cleared the global instructions.")
+	if out, err = run(t, "", "brief", "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "user's instructions") {
+		t.Errorf("brief after clearing still has the instructions:\n%s", out)
+	}
+}
+
 func TestMediaRetentionCmd(t *testing.T) {
 	isolate(t)
 	startDaemon(t)
@@ -420,7 +463,7 @@ func TestJobsAndSnapshotArgs(t *testing.T) {
 	for _, args := range [][]string{
 		{"snapshot"},
 		{"snapshot", "rm", "pawly/agent-01"},
-		{"restore", "pawly/agent-01"},
+		{"restore"},
 		{"fork"},
 		{"rollback", "pawly/agent-01"},
 		{"checkpoints"},
@@ -429,6 +472,12 @@ func TestJobsAndSnapshotArgs(t *testing.T) {
 		if _, err := run(t, "", args...); err == nil || !strings.Contains(err.Error(), "arg") {
 			t.Errorf("agentbox %s: got %v, want an argument error", strings.Join(args, " "), err)
 		}
+	}
+	if _, err := run(t, "", "restore", "pawly/agent-01"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("restore of an unknown past agent: got %v, want not found", err)
+	}
+	if _, err := run(t, "", "restore", "agent-01"); err == nil || !strings.Contains(err.Error(), "no past agent is named agent-01") {
+		t.Errorf("restore by a name no past agent has: got %v", err)
 	}
 	if _, err := run(t, "", "snapshot", "rm", "pawly/agent-01", "before"); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Errorf("snapshot rm on an unknown agent: got %v, want not found", err)
@@ -753,4 +802,47 @@ func TestAuthStatusSaysWhenItCouldNotCheck(t *testing.T) {
 	if strings.Contains(out, "rejected") {
 		t.Errorf("a token nobody could check was called rejected:\n%s", out)
 	}
+}
+
+// The Home chat's sessions, from the command line: --home stands in for the
+// project.
+func TestHomeChatSessions(t *testing.T) {
+	isolate(t)
+	startDaemon(t)
+	out, err := run(t, "", "chat", "session", "new", "--home", "Weekly planning")
+	if err != nil {
+		t.Fatalf("chat session new --home: %v\n%s", err, out)
+	}
+	mustContain(t, out, `Opened "Weekly planning": agentbox chat --home --session weekly-planning`)
+	out, err = run(t, "", "chat", "session", "list", "--home")
+	if err != nil {
+		t.Fatalf("chat session list --home: %v\n%s", err, out)
+	}
+	mustContain(t, out, "main", "weekly-planning", "Weekly planning")
+	out, err = run(t, "", "chat", "--home", "--session", "weekly-planning")
+	if err != nil {
+		t.Fatalf("chat --home --session: %v\n%s", err, out)
+	}
+	mustContain(t, out, "agentbox chat --home --session weekly-planning")
+	if out, err = run(t, "", "chat", "session", "close", "--home", "weekly-planning"); err != nil {
+		t.Fatalf("chat session close --home: %v\n%s", err, out)
+	}
+	out, _ = run(t, "", "chat", "session", "list", "--home")
+	if strings.Contains(out, "weekly-planning") {
+		t.Errorf("the closed session is still listed:\n%s", out)
+	}
+	out, err = run(t, "", "chat", "session", "list", "--home", "--closed")
+	if err != nil {
+		t.Fatalf("chat session list --home --closed: %v\n%s", err, out)
+	}
+	mustContain(t, out, "weekly-planning", "closed")
+	if out, err = run(t, "", "chat", "session", "reopen", "--home", "weekly-planning"); err != nil {
+		t.Fatalf("chat session reopen --home: %v\n%s", err, out)
+	}
+	mustContain(t, out, `Reopened "Weekly planning"`)
+	if out, err = run(t, "", "chat", "session", "delete", "--home", "weekly-planning"); err != nil {
+		t.Fatalf("chat session delete --home: %v\n%s", err, out)
+	}
+	out, _ = run(t, "", "chat", "session", "list", "--home", "--closed")
+	mustContain(t, out, "No closed sessions.")
 }
