@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ComparisonBadge, isComparison } from '../ComparisonBadge';
 import { Bot, Camera, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, FileChartColumn, FolderOpen, LoaderCircle, Play, Search, SquareCheck, Star, Trash, User, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import { toast } from 'sonner';
@@ -326,6 +327,7 @@ export function MediaCard({
               </span>
             )}
           </span>
+          {isComparison(item) && <ComparisonBadge overlay className="bottom-2 left-2 top-auto" />}
           {item.kind === 'recording' && item.meta.duration ? (
             <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-caption tabular-nums text-white">{clock(item.meta.duration)}</span>
           ) : null}
@@ -604,6 +606,7 @@ export function MediaViewer({
             <div className={cn('flex items-center gap-3 border-b border-line-faint px-5 py-3 pr-14', phone && 'flex-wrap gap-x-2 gap-y-1 pl-4 pt-[calc(0.75rem+env(safe-area-inset-top))]')}>
               <Badge variant={kindVariant[item.kind]}>{kindInfo(item.kind).one}</Badge>
               <DialogTitle className={cn('truncate text-heading', phone && 'min-w-0 flex-1')}>{item.name}</DialogTitle>
+              {isComparison(item) && <ComparisonBadge />}
               <span className={cn('shrink-0 text-xs text-subtle', phone && 'order-last w-full truncate')}>
                 {phone && (item.agentTitle || item.agentName) ? `${item.agentTitle || item.agentName} · ` : ''}
                 {item.source === 'agent' ? t('agent.mediaTab.fromAgent') : t('agent.mediaTab.fromYou')} · {formatDateTime(item.createdAt)}

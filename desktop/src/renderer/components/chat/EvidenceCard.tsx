@@ -1,4 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { ComparisonBadge } from '../ComparisonBadge';
 import { PrNumberLink } from '../PrNumberLink';
 import { Check, CircleAlert, CircleCheck, GitMerge, GitPullRequest, Play, RotateCcw, ShieldAlert, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import { useState } from 'react';
@@ -118,13 +119,16 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
   const [time, setTime] = useState(0);
   const proof = proofOf(media.data ?? [], phone ? [] : pagesFor(pages.data, agentRef));
   const rec = proof.recordings[0];
-  if (!open || (!item && !rec && proof.screenshots.length === 0)) return null;
+  if (!open || (!item && !rec && proof.screenshots.length === 0 && (proof.pairs ?? []).length === 0)) return null;
 
   const chapters = rec?.chapters ?? [];
   const at = chapterAt(chapters, time);
   const length = rec?.media.meta.duration;
-  const shots = proof.screenshots.slice(0, 3);
-  const more = proof.screenshots.length - shots.length;
+  // A comparison's after comes first, badged: it is a pair, not one picture.
+  const pairShots = (proof.pairs ?? []).filter((p) => p.after.kind === 'screenshot').map((p) => p.after);
+  const all = [...pairShots, ...proof.screenshots];
+  const shots = all.slice(0, 3);
+  const more = all.length - shots.length;
   const title = item?.title || rec?.media.agentTitle || name;
   const review_ = () => item && open({ item });
   const changes = item?.changes;
@@ -231,10 +235,11 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
               type="button"
               title={s.name}
               onClick={review_}
-              className="h-12 w-20 shrink-0 overflow-hidden rounded-md border border-line-strong bg-black transition hover:border-line-heavy"
+              className="relative h-12 w-20 shrink-0 overflow-hidden rounded-md border border-line-strong bg-black transition hover:border-line-heavy"
               data-evidence-shot
             >
               <img src={mediaUrl(s)} alt={s.name} draggable={false} className="size-full object-cover object-top" />
+              {pairShots.includes(s) && <ComparisonBadge overlay className="left-0.5 top-0.5 px-1 [&>svg]:hidden" />}
             </button>
           ))}
           {more > 0 && (

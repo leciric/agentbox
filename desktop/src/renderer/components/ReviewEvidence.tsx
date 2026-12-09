@@ -24,6 +24,7 @@ import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
 import { PageFrame } from './ReviewProof';
 import { barHeight, Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
+import { ComparisonBadge } from './ComparisonBadge';
 import { VideoStill } from './media/MediaParts';
 import { PageIcon } from './pages/PageThumb';
 import { useProjectPages } from './pages/usePages';
@@ -505,7 +506,7 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
           </span>
         </span>
         {!!duration && <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 text-micro tabular-nums leading-5 text-white">{clock(duration)}</span>}
-        {tile.before && <PairBadge />}
+        {tile.before && <ComparisonBadge overlay />}
       </>
     );
   }
@@ -513,7 +514,7 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
     return (
       <>
         <img src={mediaThumbUrl(tile.media)} alt="" draggable={false} className="size-full object-contain" />
-        {tile.before && <PairBadge />}
+        {tile.before && <ComparisonBadge overlay />}
       </>
     );
   if (tile.kind === 'tests') {
@@ -562,11 +563,6 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
       <PageIcon className="size-8" />
     </div>
   );
-}
-
-function PairBadge() {
-  const t = useT();
-  return <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 text-micro leading-5 text-white">{t('review.evidence.pair')}</span>;
 }
 
 // Lightbox is a tile full size, over the page: a recording plays, a
