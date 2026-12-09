@@ -13,8 +13,10 @@ The `Agent` row (`internal/state/state.go`) has, among others:
 - `Project`, `Name` — identity.
 - `Instance` — the Incus container name, `"ab-<project>-<agent>"` (`internal/agent/agent.go`).
 - `Branch` — the git branch: the project's branch prefix (`agentbox/` unless it was changed) and the agent's name.
-- `Worktree` — the host path, `~/.local/share/agentbox/worktrees/<project>/<agent>`
-  (`internal/paths`).
+- `Worktree` — `<data>/worktrees/<project>/<agent>` (`internal/paths`): on a host install,
+  `~/.local/share/agentbox/worktrees`; in AgentBox's VM, the VM's own disk
+  (`/var/lib/agentbox/worktrees` on Linux), with agents made before that keeping theirs in
+  the host's home. The agent's machine mounts it at the same path.
 - `Status` — `AgentCreating` or `AgentReady` (`state.go`). This is not the container's power
   state: `agentbox stop`/`pause`/`resume` (`internal/agent/agent.go`, `Manager.Stop`/`Pause`/
   `Resume`) act on the Incus instance directly (`incus stop`/`pause`/`resume`) and don't change
@@ -109,6 +111,28 @@ Steps, from `build()` in `internal/agent/agent.go`:
 Any failure before the last step unwinds through the undo functions registered along the way
 (dropping the worktree/branch, the database row, and so on), so a failed create doesn't leave a
 half-built agent behind.
+
+## Goals
+
+An agent can have a goal: what done looks like, with checks AgentBox runs itself each time the
+agent ends a turn — an open pull request (`pr_open`), green CI on it (`ci_green`), or a shell
+command that must exit 0 in its worktree. While a check fails, the agent is sent back with what
+is missing, up to its budget (10 times by default, at most 50). When every check passes the goal
+is met and the agent finishes as usual; when the budget runs out, or the agent ends a message
+with `GOAL BLOCKED: <what it needs>`, the goal is blocked and the agent waits for you.
+
+- **When creating a task**: the New task form's Goal, `agentbox create --goal "…" --goal-check …`,
+  or `create_agent`'s `goal` from the project's chat or the Home chat.
+- **On an agent that exists**: its page's Goal card (set, edit, clear),
+  `agentbox goal <project/agent> "…" --check ci_green`, the project chat's `tell_agent` with a
+  `goal`, or the Home chat's `set_goal`. An idle or finished agent goes back to work on it; a
+  working one reads it mid-turn. A new goal replaces the old one with its whole budget, and
+  `agentbox goal <project/agent> --clear` stops the checks.
+- **The AI tool's own `/goal`** (Claude Code, Codex), typed in an agent's chat, shows as its goal
+  too; the tool checks it itself, and it is cleared with `/goal clear` in the chat.
+
+`agentbox list` shows each agent's goal state, and `agentbox goal <project/agent>` its checks and
+budget left.
 
 ## Jobs
 

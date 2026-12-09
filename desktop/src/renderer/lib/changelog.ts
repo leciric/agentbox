@@ -31,12 +31,14 @@ export function parseChangelog(raw: string): ChangelogSection[] {
   return sections;
 }
 
-// sectionsFrom returns every released section from `version` down to the
-// oldest the changelog keeps, skipping Unreleased. Falls back to every
-// released section when `version` isn't in the changelog: a development build,
-// or one cut before its own release notes landed.
-export function sectionsFrom(sections: ChangelogSection[], version: string): ChangelogSection[] {
-  const released = sections.filter((s) => s.version !== 'Unreleased');
-  const at = released.findIndex((s) => s.version === version);
-  return at === -1 ? released : released.slice(at);
+// releasedSections drops Unreleased, leaving the versions newest first.
+export function releasedSections(sections: ChangelogSection[]): ChangelogSection[] {
+  return sections.filter((s) => s.version !== 'Unreleased');
+}
+
+// startIndex is where What's new opens in `released` (newest first): the
+// running version's section, or the newest one when it isn't in the changelog
+// (a development build, or one cut before its own release notes landed).
+export function startIndex(released: ChangelogSection[], version: string): number {
+  return Math.max(0, released.findIndex((s) => s.version === version));
 }

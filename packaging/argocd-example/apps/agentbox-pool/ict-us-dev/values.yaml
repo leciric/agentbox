@@ -1,0 +1,149 @@
+# agentbox-pool on ict-us-dev: Nutanix NKP on-prem in the RODC datacenter
+# (kube/Arc name nkp-ict-us-innovations-dev, Kubernetes 1.34), reached by
+# Argo CD through Azure Arc / argocd-agent. Not AKS.
+#
+# Every key exists in the chart's values.yaml (packaging/helm/agentbox-pool in
+# leciric/agentbox, where each one is documented). What the RODC docs don't
+# say yet is a placeholder marked "PENDENTE"; the README's "Pendências"
+# section lists them.
+#
+# Helm merges maps: a key of the chart's defaults that must go is set to null
+# here (the chart's nodeSelectors pin AKS's pools and arm64).
+
+agentbox-pool:
+  # Objects are named agentbox-pool-hub, agentbox-pool-runner…, whatever the
+  # Argo CD Application is called.
+  fullnameOverride: agentbox-pool
+
+  # The cluster pulls only from acrinnovationcloud.azurecr.io, whose pull
+  # secret is already copied to every namespace. If a pod's pull is refused
+  # (401), name that Secret here: the runner pods use their own ServiceAccount.
+  imagePullSecrets: []
+
+  hub:
+    image:
+      # The mirror (README, mirror.yml) copies the image here at the same tag.
+      repository: acrinnovationcloud.azurecr.io/agentbox/agentbox-hub
+      tag: ""          # the chart's appVersion
+
+    # The address daemons reach the hub at; it goes in the links the hub
+    # makes. Must match httpRoute.hostnames.
+    url: https://agentbox.dev.ict.saiapplications.com
+
+    replicas: 2
+
+    # Argo CD renders without a cluster (no Helm `lookup`): without a Secret
+    # of its own the chart would make a new internal secret on every sync.
+    # Made by hand (README), key "secret".
+    internalSecret:
+      existingSecret: agentbox-hub-internal
+
+    # Exposed with a Gateway API HTTPRoute, as perrotti-argocd's
+    # apps/nginx-arc-test/ict-us-dev (nginx.dev.ict.saiapplications.com).
+    # No standard-service ingress or internal DNS on this cluster.
+    ingress:
+      enabled: false
+    httpRoute:
+      enabled: true
+      hostnames: [agentbox.dev.ict.saiapplications.com]
+      parentRefs:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          name: pendente-gateway            # PENDENTE: the Gateway nginx-arc-test attaches to
+          namespace: pendente-gateway-ns    # PENDENTE: its namespace (and sectionName, if any)
+      # Runner and daemon tunnels are long-lived WebSockets: the Gateway must
+      # set no request timeout and a long idle timeout on this route.
+      # PENDENTE: if the Gateway is Envoy Gateway, turn this on (it makes the
+      # BackendTrafficPolicy); otherwise configure the implementation's own.
+      envoyTrafficPolicy:
+        enabled: false
+
+    # Sign in with Microsoft stays off: the owner claims the hub with its setup
+    # link and lets devices in by pairing (hub/README.md). Turn on only with an
+    # Entra app registration made for this hub (the chart's ci/entra.yaml).
+    auth:
+      entra:
+        enabled: false
+
+    # The chart's default prices are aks-organic-dev's Azure nodes: wrong
+    # here, so the hub shows no cost.
+    cost: null
+
+    # No nodeSelector: the cluster strips AKS selectors (agentpool) anyway.
+    # The nulls only clear the chart's AKS defaults and their taints.
+    nodeSelector:
+      agentbox.io/pool: null
+    tolerations: []
+
+  # Azure Database for PostgreSQL over the VPN / Private Resolver, by DSN in a
+  # Secret made by hand (key dsn), as in the chart's ci/external-dsn.yaml:
+  #   postgres://<user>:<password>@<server>.postgres.database.azure.com:5432/agentbox?sslmode=require
+  # The chart has no workload identity and the hub takes only a password DSN
+  # (no Entra token), so global.identity.workloadIdentity doesn't apply: see
+  # the README's gaps. No PVC and nothing secret in git.
+  database:
+    mode: external
+    external:
+      existingSecret: agentbox-pool-dsn
+      existingSecretKey: dsn
+
+  # Alternative: Postgres in the cluster, one pod with a PVC. Replace the
+  # database block above with:
+  #
+  # database:
+  #   mode: postgres
+  #   postgres:
+  #     image:
+  #       repository: acrinnovationcloud.azurecr.io/agentbox/postgres   # mirror.yml
+  #       tag: 17-alpine
+  #     # Argo CD renders without `lookup`: an empty password would be a new
+  #     # random one on every sync. Letters, digits and - only (it goes into a
+  #     # DSN unescaped); inject it at sync, don't commit it.
+  #     password: PENDENTE-injetar-no-sync
+  #     persistence:
+  #       size: 10Gi
+  #       storageClassName: pendente-rodc   # PENDENTE: the cluster's storage class is undocumented
+  #     nodeSelector:
+  #       agentbox.io/pool: null
+  #     tolerations: []
+
+  # What every runner pod claims placements with: made by the hub, put in
+  # this Secret by hand (README, after the deploy), key "secret".
+  runnerSecret:
+    existingSecret: agentbox-runner
+
+  # The chart never installs KEDA: keda.enabled only makes the ScaledJob and
+  # its TriggerAuthentication, for the KEDA the cluster already runs
+  # (devops-keda-ict-us-dev). At most this many runner pods at once.
+  keda:
+    enabled: true
+    maxReplicaCount: 10
+
+  runner:
+    image:
+      # Multi-arch (amd64 and arm64), mirrored like the hub.
+      repository: acrinnovationcloud.azurecr.io/agentbox/agentbox-runner
+      tag: ""
+    resources:
+      requests:
+        cpu: 200m
+        memory: 2Gi
+        ephemeral-storage: 5Gi
+
+    # Docker and Compose in each agent: the runner container runs privileged
+    # (README, Kyverno). false: no Docker, no privileged.
+    docker:
+      enabled: true
+
+    # No nodeSelector, as the hub: the nulls clear the chart's arm64 and AKS
+    # pool defaults, and [] its Spot tolerations.
+    nodeSelector:
+      kubernetes.io/arch: null
+      agentbox.io/pool: null
+    tolerations: []
+
+    # Runners reach DNS and the internet only, never private ranges.
+    # PENDENTE: the DNS pods must carry k8s-app: kube-dns in kube-system (the
+    # chart's runner.networkPolicy.dns), or set that selector here.
+    networkPolicy:
+      enabled: true

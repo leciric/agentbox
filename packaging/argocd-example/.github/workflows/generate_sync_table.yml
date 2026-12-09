@@ -1,0 +1,36 @@
+# Generate sync table: SYNC.md, one row per app and environment with the
+# chart, its dependency's version and the namespace, so the repo's front page
+# says what each cluster should be running. Committed back to main.
+name: generate_sync_table
+on:
+  push:
+    branches: [main]
+    paths: ["apps/**", "argocd.yaml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  table:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write SYNC.md
+        run: |
+          set -euo pipefail
+          ns=$(yq '.namespace' argocd.yaml)
+          {
+            echo "| App | Ambiente | Namespace | Dependência | Versão |"
+            echo "|---|---|---|---|---|"
+            for chart in apps/*/*/Chart.yaml; do
+              dir=$(dirname "$chart")
+              echo "| $(basename "$(dirname "$dir")") | $(basename "$dir") | $ns | $(yq '.dependencies[0].repository + "/" + .dependencies[0].name' "$chart") | $(yq '.dependencies[0].version' "$chart") |"
+            done
+          } > SYNC.md
+      - name: Commit it if it changed
+        run: |
+          git diff --quiet -- SYNC.md && exit 0
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add SYNC.md
+          git commit -m "chore: update sync table"
+          git push

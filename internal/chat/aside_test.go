@@ -223,3 +223,112 @@ func setModels(t *testing.T, f *fakeTool) []string {
 	}
 	return out
 }
+
+// An aside that may run some commands allows a permission request for one
+// of them once, refuses the rest, and keeps what ran or was allowed: not a
+// call still pending, nor one refused, and once per call. A request may name
+// the call alone, its command arriving in an earlier notification.
+func TestAsideHandlerAllows(t *testing.T) {
+	h := &asideHandler{allow: func(c string) bool { return strings.HasPrefix(c, "go test ") }}
+	notify := func(id, status, command string) {
+		var raw json.RawMessage
+		if command != "" {
+			raw, _ = json.Marshal(map[string]string{"command": command})
+		}
+		params, _ := json.Marshal(acp.SessionNotification{Update: acp.SessionUpdate{SessionUpdate: "tool_call_update", ToolCallID: id, Status: status, RawInput: raw}})
+		h.Notify(acp.MethodSessionUpdate, params)
+	}
+	ask := func(id, command string) acp.RequestPermissionResponse {
+		var raw json.RawMessage
+		if command != "" {
+			raw, _ = json.Marshal(map[string]string{"command": command})
+		}
+		params, _ := json.Marshal(acp.RequestPermissionRequest{
+			ToolCall: acp.SessionUpdate{ToolCallID: id, RawInput: raw},
+			Options:  []acp.PermissionOption{{OptionID: "no", Kind: "reject_once"}, {OptionID: "yes", Kind: "allow_once"}},
+		})
+		var got acp.RequestPermissionResponse
+		h.Request(acp.MethodRequestPermission, params, func(v any, _ error) { got = v.(acp.RequestPermissionResponse) })
+		return got
+	}
+	// Allowed, with its command in the request.
+	notify("c1", "pending", "go test ./a")
+	if got := ask("c1", "go test ./a"); got.Outcome.Outcome != "selected" || got.Outcome.OptionID != "yes" {
+		t.Errorf("an allowed command got %+v", got)
+	}
+	notify("c1", "completed", "")
+	// Refused: pending, then failed, and never counted.
+	notify("c2", "pending", "rm -rf /")
+	if got := ask("c2", "rm -rf /"); got.Outcome.Outcome != "cancelled" {
+		t.Errorf("a refused command got %+v", got)
+	}
+	notify("c2", "failed", "")
+	// A sparse request: the command came in the call's notification.
+	notify("c3", "pending", "go test ./b")
+	if got := ask("c3", ""); got.Outcome.Outcome != "selected" {
+		t.Errorf("a request naming an allowed call alone got %+v", got)
+	}
+	notify("c3", "completed", "")
+	// Ran without asking (a session that doesn't ask), counted once.
+	notify("c4", "in_progress", "go test ./c")
+	notify("c4", "completed", "")
+	// Pending and never run.
+	notify("c5", "pending", "go test ./d")
+	// Allowed, and never started: not a run.
+	notify("c6", "pending", "go test ./e")
+	if got := ask("c6", ""); got.Outcome.Outcome != "selected" {
+		t.Errorf("c6 got %+v", got)
+	}
+	// Ran and failed: its status says so.
+	notify("c7", "in_progress", "go test ./f")
+	notify("c7", "failed", "")
+	if got := h.ranCommands(); !slices.Equal(got, []string{"go test ./a (completed)", "go test ./b (completed)", "go test ./c (completed)", "go test ./f (failed)"}) {
+		t.Errorf("ran %q", got)
+	}
+	if h.outside != "" {
+		t.Errorf("outside = %q, with every run allowed", h.outside)
+	}
+	// A tool that runs a command without asking, which the policy refuses.
+	notify("c8", "in_progress", "rm -rf internal")
+	if h.outside != "rm -rf internal" {
+		t.Errorf("outside = %q, want the command run without asking", h.outside)
+	}
+}
+
+// An aside that may run commands is pinned to the mode that asks before
+// each one, even when the session starts in one that doesn't (an autonomous
+// agent's bypass mode): its policy only sees permission requests.
+func TestAskAsideAllowingPinsTheAskingMode(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	live, aside := newFakeTool(answerHello), newFakeTool(answerJSON)
+	aside.values["mode"] = "bypassPermissions"
+	m := asideManager(t, store, live, aside)
+	if _, err := m.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	if _, _, _, err := m.AskAsideAllowing(context.Background(), testAgent, "", []acp.ContentBlock{{Type: "text", Text: "review"}}, state.TokensReview, func(string) bool { return true }); err != nil {
+		t.Fatalf("AskAsideAllowing() = %v", err)
+	}
+	aside.mu.Lock()
+	mode := aside.values["mode"]
+	aside.mu.Unlock()
+	if mode != "default" {
+		t.Errorf("the aside ran in mode %q, want default, which asks", mode)
+	}
+	// A plain aside, which runs nothing, leaves the mode alone.
+	plain := newFakeTool(answerJSON)
+	plain.values["mode"] = "bypassPermissions"
+	m2 := asideManager(t, store, newFakeTool(answerHello), plain)
+	if _, err := m2.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m2, testAgent, "the turn", turnsEnded(1))
+	if _, _, err := m2.AskAside(context.Background(), testAgent, "", "distil"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(plain.called(acp.MethodSetConfigOption)); n != 0 {
+		t.Errorf("a plain aside set %d options", n)
+	}
+}
