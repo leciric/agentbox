@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/gitsafe"
 	"agentbox/internal/state"
 )
 
@@ -59,7 +60,7 @@ func (m *Manager) CopyHostForLead(ctx context.Context, roots []string, from stri
 		packed <- err
 	}()
 	unpack := ExecCommand(dst.Worktree, "mkdir -p -- "+shellQuote(into)+" && tar -C "+shellQuote(into)+" -xf -")
-	unpackErr := m.Incus.UserExec(copyCtx, dst.Instance, m.User.Name, unpack, pr, io.Discard, dstErr)
+	unpackErr := m.Runtime.UserExec(copyCtx, dst.Instance, m.User.Name, unpack, pr, io.Discard, dstErr)
 	pr.CloseWithError(errors.New("the destination stopped reading"))
 	packErr := <-packed
 	switch {
@@ -106,12 +107,12 @@ func hostCopyFiles(ctx context.Context, roots []string, from string) (string, []
 	if !info.IsDir() {
 		list, base = parent, filepath.Base(real)
 	}
-	args := []string{"-C", list, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
+	args := []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"}
 	if base != "" {
 		args = append(args, base)
 	}
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitsafe.Command(ctx, list, args...)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {

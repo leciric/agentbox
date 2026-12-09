@@ -16,7 +16,7 @@ import (
 // and the model composes them. Anything inside a web page is better done with
 // the Playwright MCP server, which sees the DOM; these see pixels.
 func Tools(ctx context.Context) []mcp.Tool {
-	return []mcp.Tool{
+	return loggingActions(ctx, []mcp.Tool{
 		{
 			Name: "screenshot",
 			Description: "Look at the whole virtual display: every window, the panel and the mouse cursor, " +
@@ -323,7 +323,7 @@ func Tools(ctx context.Context) []mcp.Tool {
 				return fmt.Sprintf("The pointer is at (%d, %d), over window %s.", x, y, c.Window), nil
 			},
 		},
-	}
+	})
 }
 
 // afterAction ends the description of every tool that does something.
@@ -331,7 +331,10 @@ const afterAction = " Answers with a screenshot once the screen has stopped chan
 	"one yourself; pass screenshot false while chaining steps whose results you don't need to see."
 
 func lookProp() map[string]any {
-	return map[string]any{"screenshot": boolean("answer with a screenshot of the result; true by default")}
+	return map[string]any{
+		"screenshot": boolean("answer with a screenshot of the result; true by default"),
+		"what":       str("optional: what this acts on, in a few words, like \"Settings tab\" or \"the search field\": while recording, the step is titled with it"),
+	}
 }
 
 // act runs an action with the display's scale, and answers with a screenshot
@@ -403,7 +406,8 @@ type args struct {
 	Text, Combo, Window string
 	Key                 string
 	Seconds             float64
-	Screenshot          *bool // nil is true
+	What                string // what it acts on, for a recording's step (actions.go)
+	Screenshot          *bool  // nil is true
 	// hasX and hasY say whether x and y were given at all, which type's
 	// optional field to click first needs to tell apart from (0, 0).
 	hasX, hasY bool

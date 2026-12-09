@@ -1,0 +1,35 @@
+# Release: on main, tag each environment whose chart changed
+# (<app>-<env>-<chart version>), which is what Argo CD's sync table and
+# rollbacks point at. Argo CD itself follows main: this tags, it deploys
+# nothing.
+name: release
+on:
+  push:
+    branches: [main]
+    paths: ["apps/**"]
+permissions:
+  contents: write
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag changed environments
+        run: |
+          set -euo pipefail
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          for chart in $(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" -- 'apps/*/*/Chart.yaml' 'apps/*/*/values.yaml' | xargs -rn1 dirname | sort -u); do
+            [ -f "$chart/Chart.yaml" ] || continue
+            app=$(basename "$(dirname "$chart")"); env=$(basename "$chart")
+            version=$(yq '.version' "$chart/Chart.yaml")
+            tag="$app-$env-$version"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::$tag already exists: bump $chart/Chart.yaml's version"
+              exit 1
+            fi
+            git tag -a "$tag" -m "$app $env $version ($(yq '.dependencies[0].name + " " + .dependencies[0].version' "$chart/Chart.yaml"))"
+            git push origin "$tag"
+          done
