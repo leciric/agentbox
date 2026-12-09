@@ -251,6 +251,20 @@ func (c *Client) Review(ctx context.Context, ref string, req ReviewRequest) erro
 	return c.do(ctx, http.MethodPost, path+"/review", req, nil)
 }
 
+// ReviewAndRetire is Review with Retire set: reviewed, and the agent retired.
+// With work only its machine holds and no Force, nothing is recorded and the
+// result's Unsafe says what that work is.
+func (c *Client) ReviewAndRetire(ctx context.Context, ref string, req ReviewRequest) (ReviewResult, error) {
+	var out ReviewResult
+	path, err := AgentPath(ref)
+	if err != nil {
+		return out, err
+	}
+	req.Retire = true
+	err = c.do(ctx, http.MethodPost, path+"/review", req, &out)
+	return out, err
+}
+
 // Decline refuses an agent's work: closes its pull request (with reason as a
 // comment when given), marks the review declined and stops the agent.
 func (c *Client) Decline(ctx context.Context, ref string, req DeclineRequest) (DeclineResult, error) {

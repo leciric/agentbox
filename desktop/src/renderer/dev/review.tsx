@@ -931,9 +931,14 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
   const verdict = method === 'POST' && /^\/v1\/agents\/[^/]+\/([^/]+)\/review$/.exec(path);
   if (!verdict) return undefined;
   const item = waiting.find((i) => i.agent === verdict[1]);
+  const req = body as T.ReviewRequest | undefined;
+  // Reviewed & retire: uncommitted work is said first, and nothing recorded
+  // until it's asked again with force, as the daemon does.
+  if (req?.retire && !req.force && item?.changes?.dirty) return { status: 200, body: JSON.stringify({ unsafe: 'uncommitted changes' } satisfies T.ReviewResult), contentType: 'application/json' };
   waiting = waiting.filter((i) => i.agent !== verdict[1]);
-  const v = (body as T.ReviewRequest | undefined)?.verdict ?? 'reviewed';
+  const v = req?.verdict ?? 'reviewed';
   if (item) decided = [{ ...item, verdict: v, reviewedAt: new Date().toISOString() }, ...decided];
+  if (req?.retire) return { status: 200, body: JSON.stringify({ retired: true } satisfies T.ReviewResult), contentType: 'application/json' };
   return { status: 204, body: '', contentType: 'application/json' };
 }
 

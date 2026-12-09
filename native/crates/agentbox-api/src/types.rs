@@ -4620,6 +4620,19 @@ pub struct SetReviewHeadlineRequest {
 pub struct ReviewRequest {
     pub verdict: String,
     pub fingerprint: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub retire: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewResult {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub r#unsafe: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub retired: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

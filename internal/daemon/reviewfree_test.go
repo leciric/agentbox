@@ -153,3 +153,50 @@ func TestReviewAfterTheMachineWasFreedSucceeds(t *testing.T) {
 		t.Error("an agent that never existed was accepted")
 	}
 }
+
+// Reviewed and retire says what work is only on the machine and records
+// nothing; asked again with Force, it records the verdict and stops the
+// machine, keeping the worktree. With nothing to lose it frees the machine
+// as Mark reviewed does.
+func TestReviewAndRetireAsksOverWorkOnlyOnTheMachine(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, _, agents := reviewFixture(t, "agent-01", "agent-02", "agent-03")
+	dirty, unpushedAgent, clean := agents[0], agents[1], agents[2]
+	holdMachine(t, dirty)
+	commitOn(t, unpushedAgent, "feature.txt")
+
+	for i, a := range []state.Agent{dirty, unpushedAgent} {
+		got, err := d.client.ReviewAndRetire(ctx, a.Ref(), api.ReviewRequest{Verdict: api.ReviewReviewed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Unsafe == "" || got.Retired {
+			t.Errorf("%s: ReviewAndRetire = %+v, want what's unsafe and nothing retired", a.Name, got)
+		}
+		if done, _ := d.client.Reviewed(ctx, "hello-stack"); len(done) != i {
+			t.Fatalf("%s: a verdict was recorded before the user was asked: %+v", a.Name, done)
+		}
+		got, err = d.client.ReviewAndRetire(ctx, a.Ref(), api.ReviewRequest{Verdict: api.ReviewReviewed, Force: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Unsafe != "" || !got.Retired {
+			t.Errorf("%s: forced ReviewAndRetire = %+v, want retired", a.Name, got)
+		}
+		if !agentHasMachine(d, a) || isArchived(t, d, a) {
+			t.Errorf("%s: forced retire destroyed the agent; it must only stop it", a.Name)
+		}
+	}
+	if done, _ := d.client.Reviewed(ctx, "hello-stack"); len(done) != 2 {
+		t.Errorf("Reviewed = %+v, want the two forced", done)
+	}
+
+	got, err := d.client.ReviewAndRetire(ctx, clean.Ref(), api.ReviewRequest{Verdict: api.ReviewReviewed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Unsafe != "" || !got.Retired || agentHasMachine(d, clean) || !isArchived(t, d, clean) {
+		t.Errorf("clean: ReviewAndRetire = %+v (live %v), want freed", got, agentHasMachine(d, clean))
+	}
+}
