@@ -2,14 +2,15 @@
 // (desktop/scripts/build.mjs) and inlined here by Vite's `?raw` import: the
 // What's new view has nothing to fetch, packaged or not.
 import raw from '../changelog.md?raw';
-import { parseChangelog, sectionsFrom, type ChangelogSection } from './changelog';
+import { parseChangelog, releasedSections, startIndex, type ChangelogSection } from './changelog';
 
 export type { ChangelogSection };
 
-const sections = parseChangelog(raw);
+// Every released section, newest first. The dialog renders one at a time.
+export const releaseNotes: ChangelogSection[] = releasedSections(parseChangelog(raw));
 
-export function whatsNewFrom(version: string): ChangelogSection[] {
-  return sectionsFrom(sections, version);
+export function releaseNotesStart(version: string): number {
+  return startIndex(releaseNotes, version);
 }
 
 // Where the version What's new was last shown for is remembered, so it can be

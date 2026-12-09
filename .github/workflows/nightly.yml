@@ -3,7 +3,8 @@ name: Nightly
 # Nightly builds: everything release.yml builds — the AppImage, .deb and
 # .pacman, the Windows installer and portable .exe, the command-line tool for
 # linux-amd64, linux-arm64, darwin-arm64 and darwin-amd64, and the Mac app —
-# from the head of release-please's PR, published as a GitHub prerelease with
+# from the head of release-please's PR (or main's tip when that head is behind
+# main), published as a GitHub prerelease with
 # SHA256SUMS. The PR's head is the next release as it stands (its commit
 # already bumps desktop/package.json), so a nightly is versioned <next
 # release>-nightly.<YYYYMMDD>.<run>: a semver prerelease, ordered by date then
@@ -24,12 +25,12 @@ name: Nightly
 # Stable releasing is untouched: release.yml neither reads nor makes a nightly
 # tag. release-please finds its last release by the version in
 # .release-please-manifest.json, so a vX.Y.Z-nightly.* tag never matches one,
-# and agentbox.linting.dev's update check skips prereleases. A nightly is
+# and useagentbox.dev's update check skips prereleases. A nightly is
 # created with --prerelease --latest=false, so GitHub never shows it as the
 # latest release. Only the newest $KEEP nightlies are kept: older ones, their
 # releases and their tags, are deleted when a new one is published, so they
 # never crowd the stable releases out of the first page of GitHub's release
-# list that agentbox.linting.dev reads.
+# list that useagentbox.dev reads.
 
 on:
   pull_request:
@@ -80,6 +81,7 @@ jobs:
       sha: ${{ steps.pick.outputs.sha }}
       pr: ${{ steps.pick.outputs.pr }}
       publish: ${{ steps.pick.outputs.publish }}
+      release: ${{ steps.version.outputs.release }}
       nightly: ${{ steps.version.outputs.nightly }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
@@ -100,7 +102,7 @@ jobs:
       - name: Pick the commit
         id: pick
         run: |
-          publish=true
+          publish=true release_sha=
           case $EVENT in
             pull_request)
               sha=$PR_SHA pr=$PR_NUMBER
@@ -120,10 +122,32 @@ jobs:
               fi
               ;;
           esac
+          # The release PR's head only is the next release if it contains main's
+          # tip. release-please leaves its branch alone when a change adds no
+          # changelog line (a `ci:` one), so it can lag main, and a tag on a
+          # commit whose workflow files differ from main's is refused to
+          # GITHUB_TOKEN (no `workflows` permission). Then build main's tip.
+          if [ -n "$pr" ]; then
+            main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$main...$sha" --jq .status)
+            case $status in
+              ahead|identical) ;;
+              *)
+                msg="Release PR #$pr (${sha:0:7}) doesn't contain main's tip (compare: $status), so this builds main at ${main:0:7} instead."
+                echo "::notice::$msg"
+                echo "$msg" >>"$GITHUB_STEP_SUMMARY"
+                # main's own desktop/package.json is still the last release,
+                # older than the nightlies of the next one: the version comes
+                # from the release PR's head, which bumped it.
+                release_sha=$sha sha=$main pr=
+                ;;
+            esac
+          fi
           {
             echo "build=true"
             echo "sha=$sha"
             echo "pr=$pr"
+            echo "release_sha=$release_sha"
             echo "publish=$publish"
           } >>"$GITHUB_OUTPUT"
           echo "Building $sha${pr:+ (release PR #$pr)}; publish: $publish"
@@ -146,26 +170,41 @@ jobs:
         if: steps.pick.outputs.build == 'true'
         run: scripts/chv-gpu/check-published.sh --download
 
-      # The version comes from the checkout's desktop/package.json and the
-      # date and run number: scripts/release-build.sh --check then refuses a
+      # The version comes from the checkout's desktop/package.json (the release
+      # PR head's, when main's tip is built instead: see "Pick the commit") and
+      # the date and run number: scripts/release-build.sh --check then refuses a
       # checkout that isn't clean, a package version that isn't a release,
       # and a tag that is already taken.
       - name: Version it and check it
         id: version
         if: steps.pick.outputs.build == 'true'
+        env:
+          RELEASE_SHA: ${{ steps.pick.outputs.release_sha }}
         run: |
           nightly=$(date -u +%Y%m%d).$GITHUB_RUN_NUMBER
-          release=$(node -p "require('./desktop/package.json').version.split('-')[0]")
+          if [ -n "$RELEASE_SHA" ]; then
+            release=$(gh api "repos/$GITHUB_REPOSITORY/contents/desktop/package.json?ref=$RELEASE_SHA" \
+              -H 'Accept: application/vnd.github.raw+json' | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version.split('-')[0]")
+          else
+            release=$(node -p "require('./desktop/package.json').version.split('-')[0]")
+          fi
           version=$release-nightly.$nightly
-          scripts/release-build.sh --nightly "$nightly" --tag "v$version" --check
+          scripts/release-build.sh --nightly "$nightly" --release "$release" --tag "v$version" --check
           {
+            echo "release=$release"
             echo "nightly=$nightly"
             echo "version=$version"
             echo "tag=v$version"
           } >>"$GITHUB_OUTPUT"
           echo "### AgentBox $version" >>"$GITHUB_STEP_SUMMARY"
 
-  # The same Linux build as release.yml's, through the same script.
+  # The same Linux build as release.yml's, through the same script, and as
+  # fast: each build job here compiles its Go while npm installs
+  # (scripts/release-prepare.sh), restores Go's caches, and saves them only
+  # on main, where the next run can read them (a labeled release PR's run
+  # can't share what it would save with anything after the PR), and only one
+  # per go.sum and mise.toml: one a few commits old still has every
+  # dependency compiled, and CI's own caches fill the repository's quota.
   linux:
     name: Linux build
     needs: resolve
@@ -175,6 +214,7 @@ jobs:
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
+      RELEASE: ${{ needs.resolve.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -184,13 +224,14 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-linux-
 
       - uses: actions/cache@v6
         with:
@@ -201,15 +242,28 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      - name: Install what electron-builder wants
+      # fpm makes the .pacman's .MTREE with bsdtar, which the runner image
+      # doesn't have. apt installs it alongside the rest, from the image's
+      # package lists (an apt-get update took minutes, and has hung), and
+      # under a timeout.
+      - name: Install bsdtar and the app's packages, and compile Go meanwhile
         run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools
+          install_bsdtar() {
+            command -v bsdtar && return
+            apt() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "$@"; }
+            apt install -y --no-install-recommends libarchive-tools || { apt update && apt install -y --no-install-recommends libarchive-tools; }
+          }
+          install_bsdtar >"$RUNNER_TEMP/bsdtar.log" 2>&1 &
+          scripts/release-prepare.sh linux
+          wait "$!" || { cat "$RUNNER_TEMP/bsdtar.log"; exit 1; }
 
-      - run: npm --prefix desktop ci
-
+      # Ubuntu's xz compresses the .deb on one thread unless told otherwise
+      # (newer xz uses them all by default): a minute and a half of the
+      # build, alone. The .deb's contents are the same either way.
       - name: Build the Linux nightly
-        run: scripts/release-build.sh --nightly "$NIGHTLY" --tag "$TAG" --linux
+        env:
+          XZ_DEFAULTS: -T0
+        run: scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --linux
 
       - uses: actions/upload-artifact@v7
         with:
@@ -217,15 +271,30 @@ jobs:
           path: desktop/dist/release/${{ needs.resolve.outputs.tag }}/
           if-no-files-found: error
 
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-linux-${{ hashFiles('go.sum', 'mise.toml') }}
+
+  # The installer and the portable .exe, each a job of its own, alongside
+  # each other: each spends most of its time compressing the app on one core.
+  # Neither needs wine (desktop/scripts/nsis-no-wine.cjs).
   windows:
-    name: Windows build
+    name: Windows build (${{ matrix.part }})
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      matrix:
+        part: [setup, portable]
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
+      RELEASE: ${{ needs.resolve.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -235,13 +304,14 @@ jobs:
         with:
           install_args: go node
 
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: go-cache
         with:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-${{ runner.os }}-
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-windows-
 
       - uses: actions/cache@v6
         with:
@@ -252,34 +322,45 @@ jobs:
           key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
           restore-keys: release-npm-${{ runner.os }}-
 
-      - name: Install what electron-builder wants
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends libarchive-tools wine wine32:i386 wine64
-
-      - run: npm --prefix desktop ci
+      - run: scripts/release-prepare.sh windows
 
       - name: Build the Windows nightly
-        run: scripts/release-build.sh --nightly "$NIGHTLY" --tag "$TAG" --windows
+        run: scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --windows-${{ matrix.part }}
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nightly-windows
+          name: nightly-windows-${{ matrix.part }}
           path: desktop/dist/release/${{ needs.resolve.outputs.tag }}/
           if-no-files-found: error
 
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' && matrix.part == 'setup'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: release-go-windows-${{ hashFiles('go.sum', 'mise.toml') }}
+
   # As release.yml's: signed and notarized with the repository's Apple
-  # secrets when it has them, ad hoc signed when it doesn't.
+  # secrets when it has them, ad hoc signed when it doesn't. One job an
+  # architecture, alongside each other, each with its own command-line tool.
   macos:
-    name: Mac app
+    name: Mac app (${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     runs-on: macos-15
     timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            goarch: arm64
+          - arch: x64
+            goarch: amd64
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
+      RELEASE: ${{ needs.resolve.outputs.release }}
       VERSION: ${{ needs.resolve.outputs.version }}
       CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
       CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -301,18 +382,33 @@ jobs:
         with:
           install_args: go node
 
-      - run: npm --prefix desktop ci
+      - uses: actions/cache/restore@v6
+        id: go-cache
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: release-go-mac-${{ matrix.arch }}-
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: release-npm-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}
+          restore-keys: release-npm-${{ runner.os }}-
+
+      - run: scripts/release-prepare.sh mac-${{ matrix.goarch }}
 
       # The Mac app doesn't go through release-build.sh, so the nightly's
       # version is stamped into desktop/package.json for it first.
       - name: Build the Mac app
         run: |
-          scripts/release-build.sh --nightly "$NIGHTLY" --tag "$TAG" --stamp
+          scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --stamp
           if [ -z "$CSC_LINK" ]; then
             echo "::warning::No signing certificate: building an ad hoc signed, unnotarized app"
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
-          npm --prefix desktop run dist -- --mac --arm64 --x64
+          npm --prefix desktop run dist -- --mac --${{ matrix.arch }}
 
       - name: Build the command-line tool for a Mac
         run: |
@@ -334,7 +430,7 @@ jobs:
           else
             echo "::warning::No signing certificate: the command-line tool is signed ad hoc, and not notarized"
           fi
-          scripts/release-build.sh --nightly "$NIGHTLY" --tag "$TAG" --mac-cli
+          scripts/release-build.sh --nightly "$NIGHTLY" --release "$RELEASE" --tag "$TAG" --mac-cli --arch ${{ matrix.goarch }}
           if [ -n "${MAC_SIGN_IDENTITY:-}" ] && [ -n "$APPLE_ID" ]; then
             for f in desktop/dist/release/"$TAG"/agentbox-*-darwin-*; do
               ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
@@ -347,17 +443,24 @@ jobs:
       - name: Collect it
         run: |
           mkdir -p mac
-          cp desktop/dist/AgentBox-"$VERSION"-mac-*.dmg desktop/dist/AgentBox-"$VERSION"-mac-*.zip mac/
-          cp desktop/dist/release/"$TAG"/agentbox-"$VERSION"-darwin-* mac/
+          cp desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.dmg desktop/dist/AgentBox-"$VERSION"-mac-${{ matrix.arch }}.zip mac/
+          cp desktop/dist/release/"$TAG"/agentbox-"$VERSION"-darwin-${{ matrix.goarch }} mac/
           cd mac
-          shasum -a 256 -- * >SHA256SUMS-mac
-          cat SHA256SUMS-mac
+          shasum -a 256 -- *
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nightly-mac
+          name: nightly-mac-${{ matrix.arch }}
           path: mac/
           if-no-files-found: error
+
+      - uses: actions/cache/save@v6
+        if: github.event_name != 'pull_request' && steps.go-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
   # Once every build has succeeded: SHA256SUMS over the lot, and — unless this
   # is a dry run — the prerelease, tagged at the commit it was built from,
@@ -421,14 +524,15 @@ jobs:
               gh release delete "$old" -R "$GITHUB_REPOSITORY" --cleanup-tag --yes
             done
 
-  # The repository is private, so its releases answer nobody but its
-  # collaborators: users download from the Cloudflare R2 bucket
-  # agentbox-releases (https://downloads.agentbox.linting.dev), and the app
-  # checks for updates there (internal/update's DefaultReleasesURL). Its own
-  # job, so that a rerun after a failure here leaves GitHub's release alone.
-  # One at a time with the other workflow's, since both rewrite releases.json.
+  # Users download the release's files from GitHub, but find it in
+  # releases.json on the Cloudflare R2 bucket behind
+  # https://downloads.useagentbox.dev, which every installation's update check
+  # and the install scripts read (internal/update's DefaultReleasesURL). Its
+  # own job, so that a rerun after a failure here leaves GitHub's release
+  # alone. One at a time with the other workflow's, since both rewrite
+  # releases.json.
   r2:
-    name: Copy to R2
+    name: List in releases.json
     needs: [resolve, publish]
     if: always() && needs.publish.result == 'success' && needs.resolve.outputs.publish == 'true'
     runs-on: ubuntu-24.04
@@ -445,5 +549,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Upload the release and rewrite releases.json
-        run: scripts/r2-publish.sh "$TAG"
+      - name: Rewrite releases.json
+        run: scripts/r2-releases-json.sh "$TAG"

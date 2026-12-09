@@ -73,3 +73,15 @@ func (c *Client) ContinueArchived(ctx context.Context, ref string, req ContinueA
 	var out Job
 	return out, c.do(ctx, http.MethodPost, path+"/continue", req, &out)
 }
+
+// RestoreArchived starts the job that brings a past agent back as it was:
+// the same name, a machine and a worktree on its branch with the work found
+// for it, and its chat. Its result is the agent, as a create's is.
+func (c *Client) RestoreArchived(ctx context.Context, ref string) (Job, error) {
+	path, err := archivedPath(ref)
+	if err != nil {
+		return Job{}, err
+	}
+	var out Job
+	return out, c.do(ctx, http.MethodPost, path+"/restore", nil, &out)
+}
