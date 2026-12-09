@@ -1812,6 +1812,13 @@ function filesRequest(method: string, path: string) {
 export function installDevBridge(): void {
   (window as unknown as { agentbox: unknown }).agentbox = {
     request: async (method: string, path: string, body?: unknown) => {
+      // ?mergeDelay=<ms> makes GitHub slow to answer a merge, and ?mergeFail=1
+      // makes it refuse: the review should have moved on either way.
+      if (method === 'POST' && /\/pulls\/\d+\/merge$/.test(path)) {
+        const q = new URLSearchParams(location.search);
+        await new Promise((resolve) => setTimeout(resolve, Number(q.get('mergeDelay') ?? 0)));
+        if (q.get('mergeFail')) return { status: 409, body: JSON.stringify({ error: 'GitHub says the base branch was modified' }), contentType: 'application/json' };
+      }
       if (method === 'PATCH' && path === '/v1/settings') return patchDefaults(body as T.UpdateSettingsRequest);
       if (method === 'GET' && path === '/v1/settings' && defaultsSettings.claudeCodeUpdate) return { status: 200, body: JSON.stringify(defaultsSettings), contentType: 'application/json' };
       const page = pageRequest(method, path);

@@ -166,7 +166,7 @@ export function ReviewDialog({
       }}
     >
       {list}
-      {!list && current && <ReviewCarousel key={current.ref} item={current} position={position} next={next} canBack={!!session?.trail?.length} onNext={advance} onBack={() => session && onSession(goBack(session))} tabs={tabs} />}
+      {!list && current && <ReviewCarousel key={current.ref} item={current} position={position} next={next} canBack={!!session?.trail?.length} onNext={advance} onReopen={(i) => onSession({ item: i, order: null, project: session?.project })} onBack={() => session && onSession(goBack(session))} tabs={tabs} />}
     </Dialog>
   );
 }
@@ -300,6 +300,7 @@ function ReviewCarousel({
   next,
   canBack,
   onNext,
+  onReopen,
   onBack,
   tabs,
 }: {
@@ -309,6 +310,7 @@ function ReviewCarousel({
   // canBack is whether an agent was shown before this one in the walk.
   canBack: boolean;
   onNext: () => void;
+  onReopen: (item: T.ReviewItem) => void;
   onBack: () => void;
   tabs?: ReactNode;
 }) {
@@ -339,9 +341,23 @@ function ReviewCarousel({
     item.project,
     (merged) => {
       toast.success(t('review.merged', { number: merged.number, agent: item.agent, base: merged.baseBranch || item.pr?.baseBranch || '' }), { description: merged.title });
-      refreshInbox(queryClient);
+      // Recorded once GitHub took it: a merge that fails leaves the agent in
+      // the inbox, where the failure toast can bring it back.
+      void markItemReviewed(queryClient, item, t, true);
     },
-    { quiet: true },
+    {
+      quiet: true,
+      // The review moves on the moment Merge is confirmed.
+      onStart: () => {
+        setMarking(true);
+        dropFromList(queryClient, item.ref);
+        onNext();
+      },
+      reopen: () => {
+        refreshInbox(queryClient);
+        onReopen(item);
+      },
+    },
   );
   const blocked = pr ? mergeBlock(pr, pulls.data) : null;
   const canMerge = !!pr && blocked !== 'merged' && blocked !== 'closed';
@@ -377,7 +393,7 @@ function ReviewCarousel({
   const reviewAndGo = () => !marking && settled() && markReviewed();
   // Merged, it's reviewed too (quietly: the "Merged" toast is the news) and
   // the review goes on to the next agent.
-  const mergeAndGo = () => pr && !mergeDisabled && settled() && merge.mergeWith(pr, method, markReviewed);
+  const mergeAndGo = () => pr && !mergeDisabled && settled() && merge.mergeWith(pr, method);
   // A merge can't be undone and M is one key, so from the keyboard it takes
   // two: the first arms it (the footer says so), a second within armMs merges.
   // A click on Merge is deliberate enough on its own.

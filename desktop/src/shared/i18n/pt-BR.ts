@@ -1388,6 +1388,8 @@ export const ptBR: Messages = {
   'pulls.detail.noDiff': 'O GitHub não envia o diff deste arquivo: abra no GitHub para vê-lo.',
   'pulls.detail.diffFailed': 'Não deu para ler este diff: {error}',
   'memory.pulls.merged': 'Merge do #{number} feito',
+  'memory.pulls.mergeFailedToast': 'Não foi possível fazer o merge do #{number}: {error}',
+  'memory.pulls.mergeReopen': 'Reabrir',
   'memory.pulls.unavailable': 'Os pull requests não estão disponíveis.',
   'memory.pulls.noOrigin.title': 'Este projeto não tem remote origin',
   'memory.pulls.noOrigin.body': 'O checkout dele ainda não envia para lugar nenhum. Dê a ele um <code>origin</code> do GitHub, e o AgentBox vai ler os pull requests deste repositório.',

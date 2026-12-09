@@ -439,7 +439,10 @@ function PullsScreen({ project, onBack }: { project: string; onBack: () => void 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const pulls = useQuery({ queryKey: ['projectPullRequests', project], queryFn: () => api.projectPullRequests(project) });
   const [merging, setMerging] = useState<T.PullRequest | null>(null);
-  const open = (pulls.data?.pullRequests ?? []).filter((pr) => pr.state === 'open');
+  // Merges GitHub hasn't answered yet: the pull request is off the list at
+  // once, back on it if the merge fails.
+  const [pending, setPending] = useState<ReadonlySet<number>>(() => new Set());
+  const open = (pulls.data?.pullRequests ?? []).filter((pr) => pr.state === 'open' && !pending.has(pr.number));
   const method = pulls.data?.mergeMethods?.[0] ?? 'merge';
   return (
     <>
@@ -481,9 +484,21 @@ function PullsScreen({ project, onBack }: { project: string; onBack: () => void 
         destructive
         onConfirm={async () => {
           if (!merging) return;
-          await api.mergePullRequest(project, merging.number, method, true);
-          toast.success(t('web.phone.merged', { number: merging.number }));
-          void queryClient.invalidateQueries({ queryKey: ['projectPullRequests', project] });
+          const { number } = merging;
+          const settle = () =>
+            setPending((p) => {
+              const next = new Set(p);
+              next.delete(number);
+              return next;
+            });
+          setPending((p) => new Set(p).add(number));
+          // Not awaited: the dialog closes now and GitHub answers in the background.
+          void api
+            .mergePullRequest(project, number, method, true)
+            .then(() => toast.success(t('web.phone.merged', { number })))
+            .catch((err) => toast.error(t('memory.pulls.mergeFailedToast', { number, error: errorMessage(err) })))
+            .then(() => queryClient.invalidateQueries({ queryKey: ['projectPullRequests', project] }))
+            .then(settle);
         }}
       />
     </>

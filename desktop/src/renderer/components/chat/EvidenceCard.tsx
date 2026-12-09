@@ -77,7 +77,7 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
       if (item && !item.verdict) void markItemReviewed(queryClient, item, t, true);
       refreshInbox(queryClient);
     },
-    { quiet: true },
+    { quiet: true, reopen: () => item && open?.({ item }) },
   );
   const [time, setTime] = useState(0);
   const proof = proofOf(media.data ?? [], pagesFor(pages.data, agentRef));
