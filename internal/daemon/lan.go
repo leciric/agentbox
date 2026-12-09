@@ -1156,6 +1156,8 @@ var lanWrites = []struct {
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), ""},
 	// A session shown on the phone is read there, which is reading.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), ""},
+	// So is work back from a Send back, once its review is opened there.
+	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/round/seen$`), ""},
 }
 
 // lanRefused is what phones are refused on purpose besides lanNever, by
