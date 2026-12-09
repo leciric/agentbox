@@ -425,7 +425,7 @@ export function buildFixtures(): FixtureData {
     // not idle, and kept out of Finished until the watch ends and it reports.
     agent({ ref: `${PROJECT}/agent-41`, title: 'Watch CI on the release branch', chat: 'ready', background: ['Watch CI run 42'], interface: 'chat' }),
     // ?review=pairs has agent-15 and agent-17 finished too, so the Work page's
-    // To review is a queue of three to sort by what needs a look (M4).
+    // To review lists three.
     ...(new URLSearchParams(location.search).get('review') === 'pairs'
       ? [
           agent({ ref: `${PROJECT}/agent-15`, title: 'Settings tabs no longer clip at 1024px', chat: 'ready', outcome: 'done' }),

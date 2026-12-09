@@ -161,49 +161,11 @@ func TestInferCase(t *testing.T) {
 	}
 }
 
-// The glance says what needs a look, which decides what it suggests.
+// The glance is each claim's standing and the gaps.
 func TestCaseGlance(t *testing.T) {
-	claims := func(cs ...api.CaseClaim) api.ReviewCase {
-		return api.ReviewCase{Source: api.CaseSourceInferred, Claims: cs}
-	}
-	shown := api.CaseClaim{Status: api.CaseShown}
-	for _, c := range []struct {
-		name        string
-		c           api.ReviewCase
-		review      *api.AgentReview
-		adversarial *api.AdversarialReview
-		pr          *api.PullRequest
-		needs       []string
-	}{
-		{"all shown", claims(shown, api.CaseClaim{Status: api.CaseChecked}), nil, nil, &api.PullRequest{Checks: "passing"}, nil},
-		{"failed", claims(api.CaseClaim{Status: api.CaseFailed}), nil, nil, nil, []string{api.CaseNeedFailed}},
-		{"failed but marked y", claims(api.CaseClaim{Status: api.CaseFailed, Mark: "y"}), nil, nil, nil, nil},
-		{"marked n", claims(api.CaseClaim{Status: api.CaseShown, Mark: "n"}), nil, nil, nil, []string{api.CaseNeedFailed}},
-		{"said", claims(api.CaseClaim{Status: api.CaseSaid}), nil, nil, nil, []string{api.CaseNeedSaid}},
-		{"said and marked", claims(api.CaseClaim{Status: api.CaseSaid, Mark: "y"}), nil, nil, nil, nil},
-		{"gaps", api.ReviewCase{Gaps: []string{"x"}}, nil, nil, nil, []string{api.CaseNeedGap}},
-		{"review problems", claims(shown), &api.AgentReview{Verdict: api.AgentReviewProblems}, nil, nil, []string{api.CaseNeedReview}},
-		{"review passed", claims(shown), &api.AgentReview{Verdict: api.AgentReviewPass}, nil, nil, nil},
-		{"adversarial concerns", claims(shown), nil, &api.AdversarialReview{Verdict: api.AdversarialConcerns}, nil, []string{api.CaseNeedAdversarial}},
-		{"adversarial ok", claims(shown), nil, &api.AdversarialReview{Verdict: api.AdversarialOK}, nil, nil},
-		{"ci failing", claims(shown), nil, nil, &api.PullRequest{Checks: "failing"}, []string{api.CaseNeedCI}},
-		{"several, in order", claims(api.CaseClaim{Status: api.CaseSaid}, api.CaseClaim{Status: api.CaseFailed}), nil, nil, &api.PullRequest{Checks: "failing"}, []string{api.CaseNeedFailed, api.CaseNeedCI, api.CaseNeedSaid}},
-	} {
-		g := caseGlance(c.c, c.review, c.adversarial, c.pr)
-		if strings.Join(g.Needs, ",") != strings.Join(c.needs, ",") {
-			t.Errorf("%s: needs %v, want %v", c.name, g.Needs, c.needs)
-		}
-		want := api.CaseSuggestMerge
-		if len(c.needs) > 0 {
-			want = api.CaseSuggestLook
-		}
-		if g.Suggest != want || len(g.Claims) != len(c.c.Claims) || g.Gaps != len(c.c.Gaps) {
-			t.Errorf("%s: glance %+v", c.name, g)
-		}
-	}
-	g := caseGlance(claims(api.CaseClaim{Status: api.CaseShown, Mark: "y"}), nil, nil, nil)
-	if g.Claims[0] != (api.CaseDot{Status: api.CaseShown, Mark: "y"}) {
-		t.Errorf("dot = %+v", g.Claims[0])
+	g := caseGlance(api.ReviewCase{Claims: []api.CaseClaim{{Status: api.CaseShown, Mark: "y"}, {Status: api.CaseSaid}}, Gaps: []string{"x"}})
+	if len(g.Claims) != 2 || g.Claims[0] != (api.CaseDot{Status: api.CaseShown, Mark: "y"}) || g.Gaps != 1 {
+		t.Errorf("glance = %+v", g)
 	}
 }
 
@@ -367,7 +329,7 @@ func TestCaseEndpointsAndNotes(t *testing.T) {
 	if c, _ = w.client.ReviewCase(ctx, a.Ref()); c.Claims[0].Mark != "n" {
 		t.Errorf("after a mark, claim = %+v", c.Claims[0])
 	}
-	if g := w.srv.glanceOf(ctx, a, ev, nil); g == nil || g.Suggest != api.CaseSuggestLook || len(g.Needs) != 1 || g.Needs[0] != api.CaseNeedFailed {
+	if g := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) == 0 || g.Claims[0].Mark != "n" {
 		t.Errorf("glance = %+v", g)
 	}
 
@@ -378,7 +340,7 @@ func TestCaseEndpointsAndNotes(t *testing.T) {
 	if err != nil || c.Source != api.CaseSourceReviewer || c.Model != "sonnet" || len(c.Claims) != 1 || c.Claims[0].Evidence[0].Media != "after" || c.Claims[0].Mark != "n" {
 		t.Fatalf("the kept case = %+v (%v)", c, err)
 	}
-	if g := w.srv.glanceOf(ctx, a, ev, nil); g == nil || g.Source != api.CaseSourceReviewer || g.Gaps != 1 {
+	if g := w.srv.glanceOf(ctx, a, ev); g == nil || len(g.Claims) != 1 || g.Gaps != 1 {
 		t.Errorf("glance of the kept case = %+v", g)
 	}
 

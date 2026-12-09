@@ -2741,6 +2741,7 @@ export interface ReviewItem {
   mergeWhenGreen?: MergeWhenGreen;
   case?: CaseGlance;
   headline?: ReviewHeadline;
+  updated?: boolean;
 }
 
 export interface ReviewHeadline {
@@ -2921,9 +2922,6 @@ export interface AnswerNoteRequest {
 export interface CaseGlance {
   claims: CaseDot[];
   gaps?: number;
-  needs?: string[];
-  suggest: string;
-  source: string;
 }
 
 export interface CaseDot {

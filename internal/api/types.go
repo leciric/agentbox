@@ -3119,6 +3119,9 @@ type ReviewItem struct {
 	// work first came up for review and kept since; nil until it is made,
 	// when the review falls back to the summary.
 	Headline *ReviewHeadline `json:"headline,omitempty"`
+	// Updated is set on work that came back from a Send back (ReviewRound)
+	// and hasn't been opened in the review since it did (POST .../round/seen).
+	Updated bool `json:"updated,omitempty"`
 }
 
 // ReviewHeadline is what the review says an agent's work is: a short title,
@@ -3486,19 +3489,12 @@ type CaseMarkRequest struct {
 	Mark   string `json:"mark"`
 }
 
-// CaseGlance is a case as the To review list shows it (M4): each claim's
-// status as a dot (with the user's mark when there is one), how many gaps,
-// and what needs a look, which sorts the list: CaseNeedFailed, CaseNeedSaid,
-// CaseNeedGap, CaseNeedReview (the finish review found problems),
-// CaseNeedAdversarial (concerns or a fail) and CaseNeedCI (a check failed).
-// Suggest is the verdict it points to: CaseSuggestMerge when nothing needs a
-// look, CaseSuggestLook when something does.
+// CaseGlance is a case at a glance: each claim's status (with the user's
+// mark when there is one) and how many gaps. The review's closing card reads
+// it to say how much the next agent in the walk has for you.
 type CaseGlance struct {
-	Claims  []CaseDot `json:"claims"`
-	Gaps    int       `json:"gaps,omitempty"`
-	Needs   []string  `json:"needs,omitempty"`
-	Suggest string    `json:"suggest"`
-	Source  string    `json:"source"`
+	Claims []CaseDot `json:"claims"`
+	Gaps   int       `json:"gaps,omitempty"`
 }
 
 // CaseDot is one claim in a CaseGlance.
@@ -3506,18 +3502,6 @@ type CaseDot struct {
 	Status string `json:"status"`
 	Mark   string `json:"mark,omitempty"`
 }
-
-// What a CaseGlance says needs a look, and its suggestions.
-const (
-	CaseNeedFailed      = "failed"
-	CaseNeedSaid        = "said"
-	CaseNeedGap         = "gap"
-	CaseNeedReview      = "review"
-	CaseNeedAdversarial = "adversarial"
-	CaseNeedCI          = "ci"
-	CaseSuggestMerge    = "merge"
-	CaseSuggestLook     = "look"
-)
 
 // The sides a ReviewNote's lines are numbered on, and its statuses.
 const (

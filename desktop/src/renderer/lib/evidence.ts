@@ -111,6 +111,23 @@ export function saidOf(headline: T.ReviewHeadline | undefined, summary: string):
   return { head: title, ...(detail ? { detail } : {}), ...(bullets.length ? { bullets } : {}) };
 }
 
+// saidSince is what the review opens on for work that came back from a Send
+// back, the user's request made at since (T.ReviewRound): a headline written
+// after it (the agent's or the lead's, PUT .../headline) says what changed
+// and is shown whole; an older one keeps its title, but its description and
+// bullets are of the work before the request, so the agent's new summary
+// stands in their place. Without since it is saidOf. updated says the words
+// are from after the request.
+export function saidSince(headline: T.ReviewHeadline | undefined, summary: string, since?: string): { said: ReturnType<typeof saidOf>; updated: boolean } {
+  if (!since) return { said: saidOf(headline, summary), updated: false };
+  if (!headline?.title.trim() || isAfter(headline.at, since)) return { said: saidOf(headline, summary), updated: true };
+  const now = sayOf(summary).head;
+  return { said: { head: headline.title.trim(), ...(now ? { detail: now } : {}) }, updated: true };
+}
+
+// isAfter is whether the time at is later than since, both ISO strings.
+export const isAfter = (at: string | undefined, since: string | undefined) => !!at && !!since && ms(at) > ms(since);
+
 // A diff's size and a few of its lines, for the diff's tile.
 export interface DiffGlance {
   files: number;

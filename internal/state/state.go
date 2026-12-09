@@ -2146,6 +2146,10 @@ var migrations = []string{
 		at          INTEGER NOT NULL,
 		PRIMARY KEY (project, agent)
 	)`,
+	// The finish the user opened in the review after a Send back
+	// (reviewrounds.go): until they do, the work it came back with is
+	// "Updated" in the list.
+	`ALTER TABLE review_rounds ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

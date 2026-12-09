@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { diffGlance, saidOf, testExcerpt, tilesOf, type Tile, type TileKind } from '../lib/evidence';
+import { diffGlance, isAfter, saidSince, testExcerpt, tilesOf, type Tile, type TileKind } from '../lib/evidence';
 import { useT, type MessageKey } from '../lib/i18n';
 import { refreshInbox } from '../lib/inboxPages';
 import { clock, mediaThumbUrl, mediaUrl } from '../lib/media';
@@ -28,6 +28,7 @@ import { VideoStill } from './media/MediaParts';
 import { PageIcon } from './pages/PageThumb';
 import { useProjectPages } from './pages/usePages';
 import { AIIcon } from './state';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 
@@ -68,7 +69,11 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
   const reports = useQuery({ queryKey: ['memory', item.project, 'reports', item.agent], queryFn: () => api.memoryReports(item.project, item.agent), enabled: !item.summary && !work?.report?.summary });
   const caseQuery = useQuery({ queryKey: ['reviewCase', item.ref], queryFn: () => api.reviewCase(item.ref), enabled: !past, retry: false });
   const summary = item.summary || work?.report?.summary || reports.data?.[0]?.summary || caseQuery.data?.claims[0]?.text || '';
-  const said = saidOf(item.headline, summary);
+  // Work back from a Send back: what came since the request is marked New,
+  // and the review opens on what changed (saidSince).
+  const roundQuery = useQuery({ queryKey: ['reviewRound', item.ref], queryFn: () => api.reviewRound(item.ref), enabled: !past && !!item.fingerprint, retry: false });
+  const since = roundQuery.data?.since;
+  const { said, updated } = saidSince(item.headline, summary, since);
 
   // The pull request as the project's list has it now, its check runs, and
   // the finish and adversarial reviews: the header's one checks badge.
@@ -276,6 +281,11 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         </header>
 
         <section className="grid gap-1.5 px-4 pb-4 pt-1 sm:px-6" data-review-said>
+              {updated && (
+                <Badge variant="info" className="w-fit" data-review-updated>
+                  {t('review.evidence.updated')}
+                </Badge>
+              )}
               <p className="text-heading font-semibold sm:text-display leading-snug text-title [overflow-wrap:anywhere]" data-review-headline>
                 {said.head || t('review.noSummary')}
               </p>
@@ -302,7 +312,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
               <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(180px,1fr))]" aria-label={t('review.evidence.title')} data-review-tiles={tiles.length}>
                 {tiles.map((tile) => (
                   <li key={tile.key} className="min-w-0">
-                    <TileCard tile={tile} glance={tile.kind === 'diff' ? (glance ?? (item.changes && { ...item.changes, lines: [] })) : undefined} onOpen={() => setOpen(tile)} />
+                    <TileCard tile={tile} glance={tile.kind === 'diff' ? (glance ?? (item.changes && { ...item.changes, lines: [] })) : undefined} fresh={isAfter(tileAt(tile), since)} changedSince={tile.kind === 'diff' ? roundQuery.data?.files.length : undefined} onOpen={() => setOpen(tile)} />
                   </li>
                 ))}
               </ul>
@@ -468,9 +478,11 @@ type Glance = { files: number; insertions: number; deletions: number; lines: { s
 // TileCard is one piece of proof in the grid: a picture of it (a frame of a
 // recording, a screenshot, a test run's counts, the diff's size and a few of
 // its lines, a number) over its kind and a caption.
-function TileCard({ tile, glance, onOpen }: { tile: Tile; glance?: Glance; onOpen: () => void }) {
+// fresh marks proof added since the user requested changes, and
+// changedSince is, on the diff's tile, how many files changed since then.
+function TileCard({ tile, glance, fresh, changedSince, onOpen }: { tile: Tile; glance?: Glance; fresh?: boolean; changedSince?: number; onOpen: () => void }) {
   const t = useT();
-  const caption = tile.kind === 'diff' ? t('review.evidence.diffCaption', { files: glance?.files ?? 0 }) : tile.kind === 'tests' && !tile.caption ? t('review.case.tests') : tile.caption;
+  const caption = tile.kind === 'diff' ? (changedSince ? t('review.evidence.diffSince', { count: changedSince }) : t('review.evidence.diffCaption', { files: glance?.files ?? 0 })) : tile.kind === 'tests' && !tile.caption ? t('review.case.tests') : tile.caption;
   return (
     <button
       type="button"
@@ -481,6 +493,11 @@ function TileCard({ tile, glance, onOpen }: { tile: Tile; glance?: Glance; onOpe
     >
       <div className="relative aspect-[16/10] min-w-0 overflow-hidden border-b border-line-faint bg-well">
         <TileFace tile={tile} glance={glance} />
+        {(fresh || !!changedSince) && (
+          <span className="absolute right-1.5 top-1.5 rounded bg-sky-500 px-1.5 text-micro font-medium leading-5 text-white" title={t('review.evidence.newHint')} data-review-tile-new>
+            {t('review.evidence.new')}
+          </span>
+        )}
       </div>
       <div className="grid min-w-0 gap-0.5 px-3 py-2">
         <span className="text-caption font-medium text-subtle [font-variant-caps:all-small-caps]">{t(kindLabel[tile.kind])}</span>
@@ -490,6 +507,15 @@ function TileCard({ tile, glance, onOpen }: { tile: Tile; glance?: Glance; onOpe
       </div>
     </button>
   );
+}
+
+// tileAt is when a tile's proof was kept, for whether it is new since the
+// user requested changes; the diff's has none (its files say).
+function tileAt(tile: Tile): string | undefined {
+  if (tile.kind === 'tests') return tile.report.media.createdAt;
+  if (tile.kind === 'page') return tile.page.updatedAt;
+  if (tile.kind === 'diff') return undefined;
+  return tile.media.createdAt;
 }
 
 function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {

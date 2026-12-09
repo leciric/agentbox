@@ -279,7 +279,11 @@ func (s *Server) liveWork(ctx context.Context, p state.Project, agents []state.A
 		markItem(&e.item, marks)
 		if e.finished {
 			// Its case at a glance, for its latest finish (reviewcase.go).
-			e.item.Case = s.glanceOf(ctx, a, ev, e.item.PR)
+			e.item.Case = s.glanceOf(ctx, a, ev)
+			// Back from a Send back with work the user hasn't opened yet.
+			if round, _, ok := s.roundOf(ctx, a, ev.ID); ok && round.Seen != ev.ID {
+				e.item.Updated = true
+			}
 		}
 		r, ok, err := s.store.AgentReviewOf(ctx, a.Project, a.Name)
 		if err != nil {
@@ -801,7 +805,9 @@ func changesMessage(text string, notes []state.ReviewNote, media map[string]stat
 	}
 	return "The user reviewed your work and asks for changes:\n\n" + strings.Join(parts, "\n\n") +
 		"\n\nMake them on the same branch, update the pull request, and finish as before. " + answer +
-		"Delete media the changes outdate (agentbox media rm <id>) and record it again under the same names."
+		"Delete media the changes outdate (agentbox media rm <id>) and record it again under the same names. " +
+		"Before you finish, say what you changed for this request in the review's title and description: " +
+		`agentbox review headline --title "<short phrase>" --description "<one sentence of what you changed since the request>"; the review shows it in place of the old one.`
 }
 
 // changesRequested is what the user asked a working agent to change from the

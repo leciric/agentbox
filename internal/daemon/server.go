@@ -1284,6 +1284,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/case", s.agentCase)
 	h("PUT /v1/agents/{project}/{agent}/case/marks", s.markCase)
 	h("GET /v1/agents/{project}/{agent}/round", s.agentRound)
+	h("POST /v1/agents/{project}/{agent}/round/seen", s.seeRound)
 	h("POST /v1/agents/{project}/{agent}/review-notes/{id}/answer", s.answerNote(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/claims", s.claims("list", s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/claims", s.claims("add", s.agentFromPath))

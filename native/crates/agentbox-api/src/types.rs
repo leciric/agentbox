@@ -4593,6 +4593,8 @@ pub struct ReviewItem {
     pub case: Option<CaseGlance>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub headline: Option<ReviewHeadline>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub updated: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4884,10 +4886,6 @@ pub struct CaseGlance {
     pub claims: Vec<CaseDot>,
     #[serde(skip_serializing_if = "is_empty")]
     pub gaps: i64,
-    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
-    pub needs: Vec<String>,
-    pub suggest: String,
-    pub source: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

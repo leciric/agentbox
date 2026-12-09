@@ -227,6 +227,30 @@ func (s *Server) agentRound(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, http.StatusOK, out)
 }
 
+// seeRound is POST /v1/agents/{project}/{agent}/round/seen: the user opened
+// a's work in the review, so what it came back with from a Send back is no
+// longer Updated in the list. Work that never came back from one is left as
+// it is.
+func (s *Server) seeRound(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	a, err := s.agentFromPath(r)
+	if err != nil {
+		return err
+	}
+	finish := s.latestFinish(ctx, a)
+	if _, _, ok := s.roundOf(ctx, a, finish); ok {
+		changed, err := s.store.SeeReviewRound(ctx, a.Project, a.Name, finish)
+		if err != nil {
+			return err
+		}
+		if changed {
+			s.events.publish(api.EventReview, a.Project)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 // sinceDiff is GET /v1/agents/{project}/{agent}/diff?since=verdict: the
 // interdiff, what a's work changed after the user sent it back.
 func (s *Server) sinceDiff(w http.ResponseWriter, r *http.Request, a state.Agent) error {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, otherProof, proofCount, queueGroups, roundAlone, roundCounts, roundPairs, runState, standingOf, stopsOf, testReports, testTotals, tryOutside, tryUrl } from './reviewCase.ts';
+import { adversarialTone, byState, ciCounts, claimProof, findingsFirst, finishTone, otherProof, proofCount, roundAlone, roundCounts, roundPairs, runState, standingOf, stopsOf, testReports, testTotals, tryOutside, tryUrl } from './reviewCase.ts';
 
 const none = { media: false, diff: false, pr: false, ci: false, tests: false, finish: false, adversarial: false };
 
@@ -87,19 +87,6 @@ test('a claim shows the proof it points at; the rest is other evidence', () => {
 test('a claim’s standing is its mark, else how we know', () => {
   assert.equal(standingOf({ status: 'shown', mark: 'n' }), 'no');
   assert.equal(standingOf({ status: 'weird' }), 'said');
-});
-
-test('To review puts what needs a look first, the most reasons first', () => {
-  const w = (agent: string, mins: number, c?: T.CaseGlance) => ({ item: { agent, finishedAt: new Date(Date.UTC(2026, 11, 1, 12, mins)).toISOString(), case: c } });
-  const { look, ready } = queueGroups([
-    w('ready-old', 1, { claims: [], suggest: 'merge', source: 'inferred' }),
-    w('one', 5, { claims: [], needs: ['said'], suggest: 'look', source: 'reviewer' }),
-    w('ready-new', 9, { claims: [], suggest: 'merge', source: 'reviewer' }),
-    w('two', 2, { claims: [], needs: ['failed', 'ci'], suggest: 'look', source: 'reviewer' }),
-    w('none', 7),
-  ]);
-  assert.deepEqual(look.map((x) => x.item.agent), ['two', 'one', 'none']);
-  assert.deepEqual(ready.map((x) => x.item.agent), ['ready-new', 'ready-old']);
 });
 
 test('round two is first in the rail, and pairs round one with round two', () => {
