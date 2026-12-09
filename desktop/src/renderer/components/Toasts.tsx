@@ -15,6 +15,9 @@ export function Toasts() {
           color: 'var(--ab-primary)',
           borderRadius: '14px',
           fontFamily: 'var(--font-sans)',
+          // A modal (the review) sets pointer-events: none on the page, which
+          // the toasts inherit: an action on one (Reopen) couldn't be clicked.
+          pointerEvents: 'auto',
         },
       }}
     />
