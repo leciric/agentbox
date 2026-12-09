@@ -280,7 +280,9 @@ func agentProcesses(a state.Agent, trees []api.ProcessTree, err error) api.Agent
 		return out
 	}
 	out.Running = true
-	out.Trees = trees
+	if trees != nil { // a nil slice is JSON null, which the app can't iterate
+		out.Trees = trees
+	}
 	for _, t := range trees {
 		out.Memory += t.Memory
 		out.CPU += t.CPU
@@ -301,26 +303,30 @@ func (s *Server) listProcesses(w http.ResponseWriter, r *http.Request) error {
 	}
 	var machines []state.Agent
 	var instances []string
+	// Whether an agent is on a pool is decided once: a pool forgets a machine
+	// whenever its runner ends, and an agent it forgot between two asks was
+	// listed as running without ever being read, its trees null.
+	onPools := map[string]bool{}
 	pods := map[string]*api.PodResources{}
 	read := s.podUsage(podProcessesAge)
 	for _, a := range agents {
 		if a.IsLead() || a.Instance == "" {
 			continue
 		}
+		machines = append(machines, a)
 		if s.pools != nil && s.pools.Has(a.Instance) {
+			onPools[a.Instance] = true
 			if u, ok := read(a.Instance); ok {
 				pods[a.Instance] = toAPIPod(&u)
 			}
-			machines = append(machines, a)
 			continue
 		}
-		machines = append(machines, a)
 		instances = append(instances, a.Instance)
 	}
 	trees, errs := s.processes.sample(instances)
 	out := api.ProcessList{Agents: []api.AgentProcesses{}, At: s.processes.now().UTC()}
 	for _, a := range machines {
-		if s.pools != nil && s.pools.Has(a.Instance) {
+		if onPools[a.Instance] {
 			if pod := pods[a.Instance]; pod != nil {
 				out.Agents = append(out.Agents, podProcesses(a, pod))
 			}

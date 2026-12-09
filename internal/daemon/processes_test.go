@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -212,6 +213,29 @@ func TestKilledTextTellsWhatAndHowLong(t *testing.T) {
 	for _, want := range []string{"The user killed `nest start --watch`", "pid 412 and the process it started", "holding 2.3 GiB", "running for 2h14m", "Don't start it again unless"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q doesn't say %q", got, want)
+		}
+	}
+}
+
+// An agent's trees are always a JSON list, never null: the app's Running
+// count iterates them, and one null blanked the window. A machine read with
+// no error but nothing in hand (a pool agent its pool forgot between two
+// asks), one not running, one that failed and a pod all say [].
+func TestAgentProcessesTreesAreNeverNull(t *testing.T) {
+	t.Parallel()
+	a := state.Agent{Project: "x", Name: "a"}
+	for name, ap := range map[string]api.AgentProcesses{
+		"read nothing": agentProcesses(a, nil, nil),
+		"not running":  agentProcesses(a, nil, agent.ErrMachineNotRunning),
+		"failed":       agentProcesses(a, nil, errors.New("boom")),
+		"pod":          podProcesses(a, &api.PodResources{}),
+	} {
+		b, err := json.Marshal(ap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"trees":[]`) {
+			t.Errorf("%s: %s, want \"trees\":[]", name, b)
 		}
 	}
 }

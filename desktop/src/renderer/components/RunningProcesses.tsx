@@ -63,7 +63,7 @@ export function RunningDialog({
   const key = ['processes', scope ?? ''];
   const query = useQuery({ queryKey: key, queryFn: () => api.processes(scope), enabled: open, refetchInterval: open ? refreshEvery : false });
   const agents = query.data?.agents ?? [];
-  const biggest = Math.max(1, ...agents.flatMap((a) => a.trees.map((tr) => tr.memory)));
+  const biggest = Math.max(1, ...agents.flatMap((a) => (a.trees ?? []).map((tr) => tr.memory)));
   return (
     <Dialog
       open={open}

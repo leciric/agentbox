@@ -42,11 +42,13 @@ export const smallTree = 32 << 20;
 // splitTrees puts the trees worth a row first, the biggest first as the
 // daemon sorted them, and the small ones apart. The machine's own tree comes
 // last, whatever it holds: it can't be killed, so it's context, not a choice.
-export function splitTrees(trees: T.ProcessTree[]): { shown: T.ProcessTree[]; small: T.ProcessTree[] } {
+// trees may be missing: an older daemon could send them as null for a pool
+// agent its pool had just let go of, and one agent mustn't blank the window.
+export function splitTrees(trees: readonly T.ProcessTree[] | null | undefined): { shown: T.ProcessTree[]; small: T.ProcessTree[] } {
   const shown: T.ProcessTree[] = [];
   const small: T.ProcessTree[] = [];
   let system: T.ProcessTree | undefined;
-  for (const tree of trees) {
+  for (const tree of trees ?? []) {
     if (tree.kind === 'system') system = tree;
     else if (tree.memory < smallTree && !tree.heavy && !tree.idle && !tree.protected) small.push(tree);
     else shown.push(tree);
@@ -83,7 +85,7 @@ export function withoutTree(list: T.ProcessList, ref: string, pid: number): T.Pr
 }
 
 export function agentWithoutTree(a: T.AgentProcesses, pid: number): T.AgentProcesses {
-  const tree = a.trees.find((t) => t.pid === pid);
+  const tree = a.trees?.find((t) => t.pid === pid);
   if (!tree) return a;
   return {
     ...a,

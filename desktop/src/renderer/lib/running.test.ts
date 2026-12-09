@@ -120,3 +120,14 @@ test('the badge counts the trees worth a row that can be killed, over every agen
   // A kill takes it off the badge before the next reading says so.
   assert.equal(runningCount(withoutTree(list, 'app/a', 1)), 2);
 });
+
+// A pool agent its pool let go of between the daemon's two looks came back
+// running with "trees": null, and the badge's count threw "e is not
+// iterable", blanking the window.
+test('an agent with no trees in the list counts none and lists none, without throwing', () => {
+  const missing = { ...agentOf('app/pool', []), trees: null } as unknown as T.AgentProcesses;
+  const list: T.ProcessList = { at: '2026-12-09T10:00:00Z', agents: [missing, agentOf('app/b', [tree(6, 200 * MiB)])] };
+  assert.equal(runningCount(list), 1);
+  assert.deepEqual(splitTrees(undefined), { shown: [], small: [] });
+  assert.equal(withoutTree(list, 'app/pool', 1).agents[0], missing);
+});
