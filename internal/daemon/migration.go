@@ -100,7 +100,7 @@ func (s *Server) compareWith(ctx context.Context, from *sql.DB) (api.MigrationCh
 	}
 	out.Found = append(out.Found, fmt.Sprintf("%d project(s): %s", len(projects), listOr(projects, "none")))
 
-	refs, err := names(ctx, from, "SELECT project || '/' || name FROM agents WHERE name != '"+state.LeadName+"' ORDER BY project, name")
+	refs, err := names(ctx, from, "SELECT project || '/' || name FROM agents WHERE name != '"+state.LeadName+"' AND name NOT LIKE 'lead.%' ORDER BY project, name")
 	if err != nil {
 		return out, err
 	}
@@ -116,7 +116,7 @@ func (s *Server) compareWith(ctx context.Context, from *sql.DB) (api.MigrationCh
 		if _, err := os.Stat(a.Worktree); err != nil {
 			problem("%s's worktree isn't there: %v", ref, err)
 		}
-		switch _, err := m.Incus.Instance(ctx, a.Instance); {
+		switch _, err := m.Runtime.Instance(ctx, a.Instance); {
 		case errors.Is(err, incus.ErrNotFound):
 			problem("%s has no machine here yet", ref)
 		case err != nil:

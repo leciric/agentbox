@@ -1,0 +1,14 @@
+# Runners with Docker: privileged pods with /var/lib/docker on an emptyDir, on
+# a dedicated, tainted node pool (runner.docker in values.yaml).
+database:
+  mode: sqlite
+runnerSecret:
+  value: abx_q_ci
+runner:
+  docker:
+    enabled: true
+  nodeSelector:
+    kubernetes.io/arch: arm64
+    agentbox.io/pool: docker
+  tolerations:
+    - {key: agentbox.io/pool, operator: Equal, value: docker, effect: NoSchedule}
