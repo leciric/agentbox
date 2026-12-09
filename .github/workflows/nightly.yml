@@ -216,9 +216,14 @@ jobs:
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
       RELEASE: ${{ needs.resolve.outputs.release }}
     steps:
+      # History and tags, without old file contents: the app's What's new
+      # lists each nightly since the last release from the PR titles between
+      # their tags (desktop/scripts/release-notes.mjs).
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
 
       - uses: jdx/mise-action@v5
         with:
@@ -296,9 +301,14 @@ jobs:
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
       RELEASE: ${{ needs.resolve.outputs.release }}
     steps:
+      # History and tags, without old file contents: the app's What's new
+      # lists each nightly since the last release from the PR titles between
+      # their tags (desktop/scripts/release-notes.mjs).
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
 
       - uses: jdx/mise-action@v5
         with:
@@ -374,9 +384,14 @@ jobs:
       # must be present"), so the app's in-place update refused every nightly.
       CSC_FOR_PULL_REQUEST: 'true'
     steps:
+      # History and tags, without old file contents: the app's What's new
+      # lists each nightly since the last release from the PR titles between
+      # their tags (desktop/scripts/release-notes.mjs).
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
 
       - uses: jdx/mise-action@v5
         with:

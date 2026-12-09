@@ -187,7 +187,7 @@
 //   ?home=1                 the Home chat, whose Memory tab lists AgentBox-wide
 //                           memories (the filter box narrows them)
 //   ?whatsnew=1             the What's new dialog, open on the newest release
-//   ?whatsnew=1             the What's new dialog, open on the newest release
+//   &version=V&since=S      ... open on version V, after an update from S
 //   ?pulls=1                a project's pull requests list, with a long
 //                           GitHub login on one row
 //   ?pulls=limited          the same, read before the account's GitHub rate
@@ -1408,7 +1408,7 @@ function Preview() {
   if (github) return <GitHubPreview />;
   if (usage) return <UsagePreview />;
   if (notify) return <NotificationsPreview scenario={notify} />;
-  if (whatsNew) return <WhatsNewDialog open onOpenChange={() => {}} version="preview" />;
+  if (whatsNew) return <WhatsNewDialog open onOpenChange={() => {}} version={params.get('version') ?? 'preview'} since={params.get('since') ?? undefined} />;
   if (newAgent) return <NewAgentDialog project={PROJECT} onClose={() => {}} onCreated={() => {}} />;
   if (moveAgent) return <MoveAgentDialog agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} open onOpenChange={() => {}} />;
 
