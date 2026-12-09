@@ -84,7 +84,7 @@ export function PullRequestsPanel({
   // it's re-read: merged under it, say.
   const [viewing, setViewing] = useState<number | null>(null);
   const { edits, toggleLabel } = usePullLabels(project);
-  const merge = usePullMerge(project);
+  const merge = usePullMerge(project, undefined, { onStart: () => setViewing(null), reopen: setViewing });
   const prefetch = usePrefetchPull(project);
 
   const data = pulls.data;
@@ -308,7 +308,25 @@ export function GitHubErrorFix({ err, onOpenAccount, onOpenSetup }: { err: T.Git
 // the base). confirmed says the merge was confirmed on a phone, which the
 // daemon asks of a phone's merge (lib/phoneReview.ts): only merges behind
 // the confirmation (request) say so.
-export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => void, { quiet = false, confirmed = false } = {}) {
+export function usePullMerge(
+  project: string,
+  onMerged?: (pr: T.PullRequest) => void,
+  {
+    quiet = false,
+    confirmed = false,
+    onStart,
+    reopen,
+  }: {
+    quiet?: boolean;
+    confirmed?: boolean;
+    // onStart runs the moment a merge is confirmed, before GitHub answers:
+    // the caller moves on (closes its modal, advances the review).
+    onStart?: (pr: T.PullRequest) => void;
+    // reopen is the failure toast's action, which brings the pull request
+    // back where the caller showed it. Without it the toast has no action.
+    reopen?: (number: number) => void;
+  } = {},
+) {
   const t = useT();
   const queryClient = useQueryClient();
   const [merging, setMerging] = useState<T.PullRequest | null>(null);
@@ -317,6 +335,11 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
   const [failed, setFailed] = useState<Readonly<Record<number, string>>>({});
   const onMergedRef = useRef(onMerged);
   onMergedRef.current = onMerged;
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
+  const reopenRef = useRef(reopen);
+  reopenRef.current = reopen;
+  const sent = useRef(new Map<number, T.PullRequest>());
   const methods = queryClient.getQueryData<T.ProjectPullRequests>(['pulls', project])?.mergeMethods;
 
   const merge = useMutation({
@@ -328,6 +351,8 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
     // read (the row, the modal, the review), and put back as it was if
     // GitHub refuses, with why beside it.
     onMutate: async ({ number }) => {
+      const sentPr = sent.current.get(number);
+      if (sentPr) onStartRef.current?.(sentPr);
       setRunning((r) => new Set(r).add(number));
       setFailed((f) => without(f, number));
       await queryClient.cancelQueries({ queryKey: ['pulls', project] });
@@ -354,7 +379,12 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
       void queryClient.invalidateQueries({ queryKey: ['pull', project, pr.number] });
     },
     onError: (err, { number }, before) => {
-      setFailed((f) => ({ ...f, [number]: errorMessage(err) }));
+      const error = errorMessage(err);
+      setFailed((f) => ({ ...f, [number]: error }));
+      // The caller may have moved on by now, so the toast says which pull
+      // request it was and offers a way back to it.
+      const back = reopenRef.current;
+      toast.error(t('memory.pulls.mergeFailedToast', { number, error }), back ? { action: { label: t('memory.pulls.mergeReopen'), onClick: () => back(number) } } : undefined);
       if (before?.listed) queryClient.setQueryData<T.ProjectPullRequests>(['pulls', project], (d) => d && withState(d, number, before.listed!.state));
       if (before?.detail) queryClient.setQueryData<T.PullRequestDetail>(['pull', project, number], (d) => d && { ...d, state: before.detail!.state });
     },
@@ -376,9 +406,13 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
     setMerging(pr);
   };
   // mergeWith merges pr by method with no confirmation of its own, for a
-  // caller that has asked already (the review's inline question); done runs
-  // when GitHub took it.
-  const mergeWith = (pr: T.PullRequest, method: string, done?: () => void) => merge.mutate({ number: pr.number, method, headSha: pr.headSha }, { onSuccess: done });
+  // caller that has asked already (the review's inline question). It returns
+  // at once; onStart, onMerged and the failure toast say the rest.
+  const start = (pr: T.PullRequest, method: string, asked?: boolean, done?: () => void) => {
+    sent.current.set(pr.number, pr);
+    merge.mutate({ number: pr.number, method, headSha: pr.headSha, asked }, { onSuccess: done });
+  };
+  const mergeWith = (pr: T.PullRequest, method: string, done?: () => void) => start(pr, method, false, done);
   const dialog = (
       <ConfirmDialog
         open={merging !== null}
@@ -399,7 +433,7 @@ export function usePullMerge(project: string, onMerged?: (pr: T.PullRequest) => 
         }
         confirmLabel={t('memory.pulls.merge')}
         onConfirm={async () => {
-          if (merging) merge.mutate({ number: merging.number, method, headSha: merging.headSha, asked: true }, { onSuccess: done.current });
+          if (merging) start(merging, method, true, done.current);
         }}
       >
         <label className="grid gap-1.5 text-ui text-tertiary">

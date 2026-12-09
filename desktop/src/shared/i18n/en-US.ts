@@ -2487,6 +2487,8 @@ export const enUS = {
   'pulls.detail.noDiff': 'GitHub sends no diff for this file: open it on GitHub to see it.',
   'pulls.detail.diffFailed': 'Couldn’t read this diff: {error}',
   'memory.pulls.merged': 'Merged #{number}',
+  'memory.pulls.mergeFailedToast': 'Couldn’t merge #{number}: {error}',
+  'memory.pulls.mergeReopen': 'Reopen',
   'memory.pulls.unavailable': 'Pull requests are unavailable.',
   'memory.pulls.noOrigin.title': 'This project has no origin remote',
   'memory.pulls.noOrigin.body': 'Its checkout doesn’t push anywhere yet. Give it a GitHub <code>origin</code>, and AgentBox will read this repository’s pull requests.',

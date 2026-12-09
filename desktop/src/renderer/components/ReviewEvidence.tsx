@@ -47,7 +47,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 // never the only way to say yes. The claims, their marks
 // and the case are still kept and served (the phone's review walks them,
 // ReadyToReview.tsx ReviewCarousel); this page just doesn't walk them.
-export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; work?: T.WorkItem; onNext: () => void }) {
+export function EvidenceReview({ item, work, onNext, onReopen }: { item: T.ReviewItem; work?: T.WorkItem; onNext: () => void; onReopen?: (item: T.ReviewItem) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const past = !!work?.past;
@@ -109,9 +109,23 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
     item.project,
     (merged) => {
       toast.success(t('review.merged', { number: merged.number, agent: item.agent, base: merged.baseBranch || item.pr?.baseBranch || '' }), { description: merged.title });
-      refreshInbox(queryClient);
+      // Recorded once GitHub took it: a merge that fails leaves the agent in
+      // the inbox, where the failure toast can bring it back.
+      void markItemReviewed(queryClient, item, t, true);
     },
-    { quiet: true },
+    {
+      quiet: true,
+      // The review moves on the moment Merge is confirmed.
+      onStart: () => {
+        setDeciding(true);
+        dropFromList(queryClient, item.ref);
+        onNext();
+      },
+      reopen: onReopen && (() => {
+        refreshInbox(queryClient);
+        onReopen(item);
+      }),
+    },
   );
   const method = defaultMethod(merge.methods, loadMethodPrefs(), item.project);
   const blocked = pr ? mergeBlock(pr, pulls.data) : null;
@@ -147,7 +161,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
     if (localMerge) return !mergeHere.isPending && mergeHere.mutate();
     if (!pr || mergeDisabled) return;
     if (whenGreen) return !resolve.isPending && resolve.mutate({ number: pr.number });
-    merge.mergeWith(pr, method, markReviewed);
+    merge.mergeWith(pr, method);
   };
   const mergeWhy = localMerge
     ? t('review.mergeHere.note')

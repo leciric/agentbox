@@ -2936,6 +2936,13 @@ const usageStatsPending: T.UsageStatsPending = {
 export function installDevBridge(): void {
   (window as unknown as { agentbox: unknown }).agentbox = {
     request: async (method: string, path: string, body?: unknown) => {
+      // ?mergeDelay=<ms> makes GitHub slow to answer a merge, and ?mergeFail=1
+      // makes it refuse: the review should have moved on either way.
+      if (method === 'POST' && /\/pulls\/\d+\/merge$/.test(path)) {
+        const q = new URLSearchParams(location.search);
+        await new Promise((resolve) => setTimeout(resolve, Number(q.get('mergeDelay') ?? 0)));
+        if (q.get('mergeFail')) return { status: 409, body: JSON.stringify({ error: 'GitHub says the base branch was modified' }), contentType: 'application/json' };
+      }
       // ?busy=daemon: the daemon answers the top bar's disk check nothing
       // for a minute, as one stuck behind a loaded VM
       // (components/BusyMarks.tsx).
