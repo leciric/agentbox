@@ -519,17 +519,76 @@ func (s *Server) reviewAgent(w http.ResponseWriter, r *http.Request) error {
 	} else if json.Unmarshal([]byte(fingerprint), &reviewMark{}) != nil {
 		return fmt.Errorf("fingerprint %q isn't one this list gave", fingerprint)
 	}
+	// Reviewed and retire: work only its machine holds is said first, and
+	// nothing is recorded until the user, told, asks again with Force.
+	retire := req.Retire && req.Verdict == api.ReviewReviewed
+	var pr *api.PullRequest
+	unsafe := ""
+	if retire {
+		pr = s.prFor(ctx, a)
+		unsafe = s.unsafeToFree(ctx, a, pr)
+		if unsafe != "" && !req.Force {
+			return writeJSON(w, http.StatusOK, api.ReviewResult{Unsafe: unsafe})
+		}
+	}
 	if err := s.store.SetAgentReview(ctx, state.AgentReview{
 		Project: a.Project, Agent: a.Name, Verdict: req.Verdict, Fingerprint: fingerprint, At: time.Now(),
 	}); err != nil {
 		return err
 	}
 	s.events.publish(api.EventReview, a.Project)
-	if req.Verdict == api.ReviewReviewed {
-		s.freeReviewed(ctx, a, "marked reviewed", nil)
+	if req.Verdict != api.ReviewReviewed {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
 	}
-	w.WriteHeader(http.StatusNoContent)
-	return nil
+	if !retire {
+		s.freeReviewed(ctx, a, "marked reviewed", nil)
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	if unsafe == "" {
+		// Nothing would be lost: freed as Mark reviewed frees it.
+		s.freeReviewed(ctx, a, "marked reviewed and retired", pr)
+		_, err := s.store.Agent(ctx, a.Project, a.Name)
+		return writeJSON(w, http.StatusOK, api.ReviewResult{Retired: errors.Is(err, state.ErrNotFound)})
+	}
+	retired, err := s.stopReviewed(ctx, a, unsafe)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, api.ReviewResult{Retired: retired})
+}
+
+// stopReviewed retires a, reviewed, whose work is only on its machine
+// (unsafe says what), after the user was told: as retire with stop, its
+// worktree and branch kept, so nothing is lost. A machine that isn't running
+// has nothing to stop; an agent still in a turn is left to finish it.
+func (s *Server) stopReviewed(ctx context.Context, a state.Agent, unsafe string) (bool, error) {
+	if a.IsLead() || s.chatBusy(a.Ref()) {
+		return false, nil
+	}
+	m := s.manager(s.cfg.Log)
+	statuses, err := m.List(ctx, a.Project)
+	if err != nil {
+		return false, err
+	}
+	for _, st := range statuses {
+		if st.Name != a.Name {
+			continue
+		}
+		if st.State != "running" {
+			return true, nil
+		}
+		if err := s.retireOne(ctx, m, st.Agent, api.RetireStop); err != nil {
+			return false, err
+		}
+		s.logf("%s: marked reviewed and retired over %s; machine stopped, worktree and branch kept", a.Ref(), unsafe)
+		s.countFeature(api.FeatureAgentRetire)
+		s.recordAgentFinished(ctx, st.Agent, "retired")
+		s.refreshAgentsBehind()
+		return true, nil
+	}
+	return false, nil
 }
 
 // reviewPastAgent is reviewAgent for an agent that is no longer live: merging

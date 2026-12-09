@@ -2760,6 +2760,13 @@ export interface SetReviewHeadlineRequest {
 export interface ReviewRequest {
   verdict: string;
   fingerprint: string;
+  retire?: boolean;
+  force?: boolean;
+}
+
+export interface ReviewResult {
+  unsafe?: string;
+  retired?: boolean;
 }
 
 export interface RequestChangesRequest {

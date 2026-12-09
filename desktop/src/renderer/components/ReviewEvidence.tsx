@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, ChevronLeft, ChevronRight, Clock, GitMerge, LoaderCircle, Play, Undo2 } from 'lucide-react';
+import { Ban, Check, ChevronLeft, ChevronRight, Clock, GitMerge, LoaderCircle, Moon, Play, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -38,7 +38,11 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 // saidOf), and a grid of tiles, one per piece of proof it attached:
 // recordings, screenshots, test runs, the diff, measurements and pages. A
 // tile opens full size in a lightbox (Left and Right step through the recordings and screenshots; Esc or a click outside closes it).
-// Under it, two verdicts: Merge, and Ask for changes. The claims, their marks
+// Under it, the verdicts: Decline, Ask for changes, and the positive ones.
+// With an open pull request (or a branch to merge here) those are Merge and
+// Mark reviewed; once it is merged or closed, or with none, nothing is left to
+// merge, so they are Reviewed and Reviewed & retire (settleWith). Merge is
+// never the only way to say yes. The claims, their marks
 // and the case are still kept and served (the phone's review walks them,
 // ReadyToReview.tsx ReviewCarousel); this page just doesn't walk them.
 export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; work?: T.WorkItem; onNext: () => void }) {
@@ -148,6 +152,36 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
         : blocked === 'closed'
           ? t('review.mergeBlocked.closed')
           : (mergeReason ?? (merge.failed[pr.number] ? t('memory.pulls.mergeFailed', { error: merge.failed[pr.number] }) : undefined));
+  // Nothing to merge: its pull request merged or closed (auto-merged when
+  // its checks passed, say), or none and no branch to merge here. Reviewed
+  // is the primary then, not a Merge that can't.
+  const settleOnly = !localMerge && !prOpen;
+  const settleWhy = !pr ? t('review.settle.none') : pr.state === 'merged' ? t('review.settle.merged', { number: pr.number }) : t('review.settle.closed', { number: pr.number });
+  // Reviewed & retire: reviewed, and the agent retired. Work only its machine
+  // holds (uncommitted, or commits not pushed) is said first, in a box like
+  // Decline's, and nothing is recorded until Retire anyway: the daemon stops
+  // the machine then, keeping its worktree and branch (ReviewRequest.Retire).
+  const [unsafe, setUnsafe] = useState<string>();
+  const unsafeWhat = (u: string) => (u === 'uncommitted changes' ? t('review.settle.what.uncommitted') : u === 'commits that aren’t pushed' || u === "commits that aren't pushed" ? t('review.settle.what.unpushed') : u);
+  const retire = useMutation({
+    mutationFn: (force: boolean) => api.reviewAndRetire(item.ref, { verdict: 'reviewed', fingerprint: item.fingerprint, force }),
+    onSuccess: (res) => {
+      if (res?.unsafe) return setUnsafe(res.unsafe);
+      setUnsafe(undefined);
+      setDeciding(true);
+      dropFromList(queryClient, item.ref);
+      toast(t('review.settle.retired', { agent: item.title || item.agent }));
+      refreshInbox(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+      onNext();
+    },
+    onError: (err) => toast.error(t('review.settle.retireFailed', { error: errorMessage(err) })),
+  });
+  const settleWith = (andRetire: boolean) => {
+    if (deciding || retire.isPending) return;
+    if (andRetire) return retire.mutate(false);
+    markReviewed();
+  };
 
   // Ask for changes: what to change, and the checks that fail, to the
   // agent's chat (the daemon wakes its machine); the review goes on.
@@ -207,6 +241,11 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
           if (declining) {
             event.preventDefault();
             if (!decline.isPending) setDeclining(false);
+            return;
+          }
+          if (unsafe) {
+            event.preventDefault();
+            if (!retire.isPending) setUnsafe(undefined);
             return;
           }
           if (!asking) return;
@@ -282,6 +321,12 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
               <div className="text-ui text-muted">{pr && prOpen ? t('review.declineBodyPr', { number: pr.number }) : t('review.declineBody')}</div>
             </div>
           )}
+          {unsafe && awaiting && (
+            <div className="grid gap-1 rounded-xl border border-amber-500/40 bg-well p-3" role="alertdialog" aria-label={t('review.settle.retire')} data-review-retire-box>
+              <div className="text-body font-medium text-primary">{t('review.settle.unsafeTitle', { agent: item.agent })}</div>
+              <div className="text-ui text-muted">{t('review.settle.unsafeBody', { what: unsafeWhat(unsafe) })}</div>
+            </div>
+          )}
           {asking && awaiting && (
             <textarea
               autoFocus
@@ -308,7 +353,7 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
             ) : (
               <>
                 <span className="mr-auto min-w-0 flex-1 truncate text-caption text-subtle" data-review-why>
-                  {asking ? (checksLine ? t('review.evidence.askChecks') : '') : mergeDisabled ? mergeWhy : whenGreen ? t('review.mergeWhenGreen.why') : localMerge ? mergeWhy : ''}
+                  {asking ? (checksLine ? t('review.evidence.askChecks') : '') : settleOnly ? settleWhy : mergeDisabled ? mergeWhy : whenGreen ? t('review.mergeWhenGreen.why') : localMerge ? mergeWhy : ''}
                 </span>
                 <MergeWhenGreenNote item={item} />
                 {declining ? (
@@ -319,6 +364,16 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                     <Button variant="destructive" disabled={decline.isPending} onClick={() => decline.mutate()} data-review-decline-confirm>
                       {decline.isPending ? <LoaderCircle className="animate-spin" /> : <Ban />}
                       {t('review.declineConfirm')}
+                    </Button>
+                  </>
+                ) : unsafe ? (
+                  <>
+                    <Button variant="ghost" disabled={retire.isPending} onClick={() => setUnsafe(undefined)} data-review-retire-cancel>
+                      {t('common.cancel')}
+                    </Button>
+                    <Button variant="primary" disabled={retire.isPending} onClick={() => retire.mutate(true)} data-review-retire-confirm>
+                      {retire.isPending ? <LoaderCircle className="animate-spin" /> : <Moon />}
+                      {t('review.settle.unsafeConfirm')}
                     </Button>
                   </>
                 ) : asking ? (
@@ -341,6 +396,23 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                       <Undo2 />
                       {t('review.evidence.ask')}
                     </Button>
+                    {settleOnly ? (
+                      <>
+                        <Button variant="secondary" disabled={deciding || retire.isPending} title={t('review.settle.retireHint', { agent: item.agent })} onClick={() => settleWith(true)} data-review-retire>
+                          {retire.isPending ? <LoaderCircle className="animate-spin" /> : <Moon />}
+                          {t('review.settle.retire')}
+                        </Button>
+                        <Button variant="primary" disabled={deciding || retire.isPending} title={t('review.settle.reviewedHint')} onClick={() => settleWith(false)} data-review-done>
+                          <Check />
+                          {t('review.settle.reviewed')}
+                        </Button>
+                      </>
+                    ) : (
+                    <>
+                    <Button variant="secondary" disabled={deciding} title={t('review.settle.reviewedHint')} onClick={() => settleWith(false)} data-review-done>
+                      <Check />
+                      {t('review.settle.markReviewed')}
+                    </Button>
                     <Button
                       variant="primary"
                       disabled={deciding || mergeDisabled || mergeHere.isPending || resolve.isPending}
@@ -353,6 +425,8 @@ export function EvidenceReview({ item, work, onNext }: { item: T.ReviewItem; wor
                       {(pr && merge.running.has(pr.number)) || mergeHere.isPending ? <LoaderCircle className="animate-spin" /> : whenGreen ? <Clock /> : <GitMerge />}
                       {localMerge ? t('review.mergeHere', { base: item.baseRef && item.baseRef !== 'HEAD' ? item.baseRef : 'main' }) : whenGreen && pr ? t('review.mergeWhenGreenNumber', { number: pr.number }) : t('review.evidence.merge')}
                     </Button>
+                    </>
+                    )}
                   </>
                 )}
               </>

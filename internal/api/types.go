@@ -3158,9 +3158,26 @@ type ReviewPage struct {
 
 // ReviewRequest is POST /v1/agents/{project}/{agent}/review: the user's verdict
 // (reviewed or dismissed) on the work they saw, by its Fingerprint.
+//
+// Reviewed frees the agent's machine when nothing would be lost
+// (freeReviewed). Retire asks for it to be retired either way: with work that
+// exists only on its machine (uncommitted, or commits not pushed) nothing is
+// recorded and ReviewResult.Unsafe says what that work is, so the app can
+// ask; Force, once asked, records the verdict and stops the machine, its
+// worktree and branch kept.
 type ReviewRequest struct {
 	Verdict     string `json:"verdict"`
 	Fingerprint string `json:"fingerprint"`
+	Retire      bool   `json:"retire,omitempty"`
+	Force       bool   `json:"force,omitempty"`
+}
+
+// ReviewResult answers a ReviewRequest with Retire (without, the answer is
+// 204). Unsafe is the work only the agent's machine holds, when nothing was
+// recorded for it; Retired is whether its machine was stopped or freed now.
+type ReviewResult struct {
+	Unsafe  string `json:"unsafe,omitempty"`
+	Retired bool   `json:"retired,omitempty"`
 }
 
 // WorkItem is one agent's work on the Work page, a live agent's or a past
