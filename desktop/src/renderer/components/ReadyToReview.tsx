@@ -124,6 +124,7 @@ export function ReviewDialog({
           work={work?.(current.ref)}
           next={next}
           onNext={advance}
+          onReopen={(i) => onSession({ item: i, order: null, project: session?.project })}
           onOpenChat={onOpenChat}
         />
       )}
@@ -257,6 +258,7 @@ function ReviewCarousel({
   work,
   next,
   onNext,
+  onReopen,
   onOpenChat,
 }: {
   item: T.ReviewItem;
@@ -265,6 +267,7 @@ function ReviewCarousel({
   work?: T.WorkItem;
   next?: T.ReviewItem;
   onNext: () => void;
+  onReopen: (item: T.ReviewItem) => void;
   onOpenChat?: (item: T.ReviewItem, past: boolean) => void;
 }) {
   const t = useT();
@@ -535,9 +538,24 @@ function ReviewCarousel({
     item.project,
     (merged) => {
       toast.success(t('review.merged', { number: merged.number, agent: item.agent, base: merged.baseBranch || item.pr?.baseBranch || '' }), { description: merged.title });
-      refreshInbox(queryClient);
+      // Recorded once GitHub took it: a merge that fails leaves the agent in
+      // the inbox, where the failure toast can bring it back.
+      void markItemReviewed(queryClient, item, t, true);
     },
-    { quiet: true, confirmed: !!phone },
+    {
+      quiet: true,
+      confirmed: !!phone,
+      // The review moves on the moment Merge is confirmed.
+      onStart: () => {
+        setMarking(true);
+        dropFromList(queryClient, item.ref);
+        onNext();
+      },
+      reopen: () => {
+        refreshInbox(queryClient);
+        onReopen(item);
+      },
+    },
   );
   const blocked = pr ? mergeBlock(pr, pulls.data) : null;
   const canMerge = !!pr && blocked !== 'merged' && blocked !== 'closed';
@@ -610,8 +628,8 @@ function ReviewCarousel({
   const mergeAndGo = () => {
     if (localMerge) return !mergeHere.isPending && settled() && mergeHere.mutate();
     // A phone's merge is confirmed there first, as its Pull requests' is.
-    if (phone) return pr && !mergeDisabled && settled() && merge.request(pr, { method, done: markReviewed });
-    return pr && !mergeDisabled && settled() && merge.mergeWith(pr, method, markReviewed);
+    if (phone) return pr && !mergeDisabled && settled() && merge.request(pr, { method });
+    return pr && !mergeDisabled && settled() && merge.mergeWith(pr, method);
   };
 
   // Send back: the notes (every card's N, and Details' line notes and pins),
