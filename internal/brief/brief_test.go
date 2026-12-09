@@ -1140,7 +1140,7 @@ func TestRenderDesktopSubagent(t *testing.T) {
 		if has := strings.Contains(got, "~/walks/<name>.json"); has == sub {
 			t.Errorf("DesktopSubagent %v: procedure in the brief is %v", sub, has)
 		}
-		if has := strings.Contains(got, "Hand each walkthrough to the `desktop` subagent"); has != sub {
+		if has := strings.Contains(got, "Hand each walkthrough or screenshot of the desktop to the `desktop` subagent"); has != sub {
 			t.Errorf("DesktopSubagent %v: hand-off in the brief is %v", sub, has)
 		}
 	}

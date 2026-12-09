@@ -2589,8 +2589,8 @@ pub struct RecordRequest {
     pub pair: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub side: String,
-    #[serde(rename = "noEdit", skip_serializing_if = "is_empty")]
-    pub no_edit: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub edit: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub claims: Vec<String>,
 }

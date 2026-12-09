@@ -591,9 +591,9 @@ type recordingState struct {
 	Limit        int       `json:"limit"` // seconds
 	NoTrim       bool      `json:"noTrim,omitempty"`
 	WholeDisplay bool      `json:"wholeDisplay,omitempty"`
-	// NoEdit keeps the recording as it was recorded, without the zoom and
-	// captions StopRecording otherwise edits into it (editRecordingScript).
-	NoEdit bool `json:"noEdit,omitempty"`
+	// Edit has StopRecording edit the zoom and captions into the recording
+	// (editRecordingScript); by default it is kept as recorded.
+	Edit bool `json:"edit,omitempty"`
 	// Staged is a recording written straight into the agent's media, through
 	// the recordings device, rather than inside the agent and copied out.
 	Staged bool     `json:"staged,omitempty"`
@@ -607,7 +607,7 @@ type recordingState struct {
 // (desktop.Record), or its Android emulator's screen, with the same binary's
 // devicestream.Record (android.sh record). The target
 // "auto", the default, takes the page when the browser is all there is to see.
-func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, input, name string, limit time.Duration, noTrim, wholeDisplay, noEdit bool, source string, pair MediaPair, claims []string) (RecordingStatus, error) {
+func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, input, name string, limit time.Duration, noTrim, wholeDisplay, edit bool, source string, pair MediaPair, claims []string) (RecordingStatus, error) {
 	if err := m.requireRunning(ctx, a); err != nil {
 		return RecordingStatus{}, err
 	}
@@ -623,7 +623,7 @@ func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, inp
 		limit = DefaultRecordLimit
 	}
 	limit = min(limit, maxRecordLimit)
-	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.Pair, Side: pair.Side, Claims: claims}
+	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.Pair, Side: pair.Side, Claims: claims}
 	if st.Input != RecordInputPlaywright && st.Input != RecordInputDesktop {
 		return RecordingStatus{}, fmt.Errorf("unknown recording input %q: use playwright or desktop", st.Input)
 	}
@@ -885,7 +885,7 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 	// it was, with only its taps drawn on as it recorded
 	// (devicestream.Touches).
 	edited := ""
-	if !st.NoEdit && meta.Target != "android" {
+	if st.Edit && meta.Target != "android" {
 		began := time.Now()
 		if _, err := m.agentShell(ctx, a, editRecordingScript(st, m.recordingNotes(ctx, a, st.StartedAt), m.recordingTitle(a, st.Name))); err != nil {
 			m.logf("recording %s: kept unedited: %v", a.Ref(), err)
