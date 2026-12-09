@@ -60,9 +60,6 @@ export function TopBar({
     case 'homeChat':
       crumbs.push({ label: t(v2 ? 'shell.nav.home' : 'shell.nav.mainChat') });
       break;
-    case 'jobs':
-      crumbs.push({ label: t('shell.nav.jobs') });
-      break;
     case 'media':
       crumbs.push({ label: t('shell.nav.media') });
       break;
@@ -145,7 +142,7 @@ export function TopBar({
             <span className="hidden sm:inline">{t('shell.home.finishSetup')}</span>
           </button>
         )}
-        <ImageBuildChip onSelect={onSelect} />
+        <ImageBuildChip />
         <DiskGuardPill onSelect={onSelect} />
         <ClaudeUsage view={view} agents={agents.data ?? []} />
         <MachineStatus agents={agents.data ?? []} onSelect={onSelect} />

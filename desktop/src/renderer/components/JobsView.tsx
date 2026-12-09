@@ -25,7 +25,7 @@ export function JobsView() {
   }
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 overflow-hidden p-6">
+    <div className="grid h-[32rem] grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <Card title={t('shell.jobs.recent')} icon={ListChecks} className="flex min-h-0 flex-col" bodyClassName="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <div className="grid gap-1" aria-label={t('shell.jobs.label')}>
           {jobs.data?.map((job) => (

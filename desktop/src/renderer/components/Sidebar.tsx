@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Box, ChevronRight, CircleArrowUp, FolderPlus, FolderTree, GripVertical, House, Images, ListChecks, MessagesSquare, MoonStar, MoreHorizontal, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
+import { Archive, Box, ChevronRight, CircleArrowUp, FolderPlus, FolderTree, GripVertical, House, Images, MessagesSquare, MoonStar, MoreHorizontal, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
 import type { ComponentType, DragEvent, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -61,7 +61,6 @@ export function Sidebar({
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const sections = useQuery({ queryKey: ['sections'], queryFn: api.sections });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: 15_000 });
   // Pushed by the daemon whenever it changes (EventUpdate); read once here.
   const update = useQuery({ queryKey: ['update'], queryFn: api.update, staleTime: Infinity });
@@ -70,7 +69,6 @@ export function Sidebar({
   // fallback, for the web app, which has no build of its own to ask.
   const info = useQuery({ queryKey: ['app-info'], queryFn: () => window.agentbox.info(), staleTime: Infinity });
   const nightly = isNightly(info.data?.version) || !!update.data?.nightly;
-  const running = jobs.data?.filter((j) => j.status === 'running').length ?? 0;
   const queryClient = useQueryClient();
 
   // A move on its way to the daemon: the layout it sent, shown until the
@@ -543,10 +541,6 @@ export function Sidebar({
         )}
         <NavItem icon={Archive} active={view.kind === 'pastAgents'} onClick={() => onSelect({ kind: 'pastAgents' })}>
           {t('pastAgents.title')}
-        </NavItem>
-        <NavItem icon={ListChecks} active={view.kind === 'jobs'} onClick={() => onSelect({ kind: 'jobs' })}>
-          {t('shell.nav.jobs')}
-          {running > 0 && <span className="ml-auto rounded-full bg-sky-400/15 px-1.5 text-[10.5px] text-sky-300">{t('shell.sidebar.running', { count: running })}</span>}
         </NavItem>
         <NavItem icon={FolderPlus} onClick={onAddProject}>
           {t('shell.home.addProject')}

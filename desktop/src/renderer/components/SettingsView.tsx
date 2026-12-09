@@ -85,6 +85,7 @@ import { ConnectorsTab } from "./ConnectorsTab";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { phoneGroups } from "./PhoneSettings";
+import { JobsView } from "./JobsView";
 import { SettingsPage, keepScroll, openSettingsSection, type SectionIcons } from "./SettingsPage";
 import { SettingNote, SettingRow } from "./ui/settings";
 import { EnvironmentSwitcher } from "./EnvironmentSwitcher";
@@ -1624,6 +1625,27 @@ function InstalledSettings({
         },
       ],
     },
+    {
+      id: "jobs",
+      title: t("settings.section.jobs.title"),
+      description: t("settings.section.jobs.description"),
+      scope: "installation",
+      nav: t("settings.nav.machine"),
+      groups: [
+        {
+          id: "jobs",
+          title: t("settings.group.jobs.title"),
+          entries: [
+            {
+              id: "jobs",
+              label: t("settings.section.jobs.title"),
+              keywords: t("settings.entry.jobs.keywords"),
+              render: () => <JobsView />,
+            },
+          ],
+        },
+      ],
+    },
     ...(projects.data ?? []).map(projectSection),
   ];
 
@@ -1652,6 +1674,7 @@ const sectionIcons: SectionIcons = {
   setup: Wrench,
   notifications: Bell,
   diagnostics: Activity,
+  jobs: ListChecks,
 };
 
 // EnforceAgentDefaults decides what the model and window above mean to a

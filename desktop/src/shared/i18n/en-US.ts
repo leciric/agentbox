@@ -848,6 +848,10 @@ export const enUS = {
   'settings.section.notifications.title': 'Notifications',
   'settings.section.notifications.description': 'What AgentBox tells you about, when it stays quiet, and how loud its sounds are.',
   // diagnostics (Settings → Diagnostics)
+  'settings.section.jobs.title': 'Jobs',
+  'settings.section.jobs.description': "Everything AgentBox ran in the background, such as creating agents, forking, restoring snapshots and building the base image, with each one's progress and log.",
+  'settings.group.jobs.title': 'Jobs',
+  'settings.entry.jobs.keywords': 'jobs background tasks progress log cancel build image create fork restore snapshot',
   'settings.section.diagnostics.title': 'Diagnostics',
   'settings.section.diagnostics.description': 'What AgentBox has been slow at or failed at, when it stalled, and how much CPU and memory the VM and each agent used. For finding out why something feels slow, and for bug reports.',
   'settings.group.diagnostics.title': 'Traces and resources',

@@ -849,6 +849,10 @@ export const ptBR: Messages = {
   'settings.section.notifications.title': 'Notificações',
   'settings.section.notifications.description': 'Sobre o que o AgentBox avisa você, quando fica em silêncio e o volume dos sons.',
   // diagnostics (Settings → Diagnostics)
+  'settings.section.jobs.title': 'Jobs',
+  'settings.section.jobs.description': 'Tudo o que o AgentBox executou em segundo plano, como criar agentes, fazer fork, restaurar snapshots e construir a imagem base, com o progresso e o log de cada um.',
+  'settings.group.jobs.title': 'Jobs',
+  'settings.entry.jobs.keywords': 'jobs tarefas segundo plano progresso log cancelar construir imagem criar fork restaurar snapshot',
   'settings.section.diagnostics.title': 'Diagnóstico',
   'settings.section.diagnostics.description': 'No que o AgentBox foi lento ou falhou, quando travou e quanto de CPU e memória a VM e cada agente usaram. Para descobrir por que algo parece lento e para relatar bugs.',
   'settings.group.diagnostics.title': 'Rastros e recursos',

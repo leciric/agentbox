@@ -417,6 +417,13 @@
     "height": 900
   },
   {
+    "id": "settings-jobs-dark",
+    "description": "Settings open at Jobs, where the sidebar's Jobs entry went: the list and a job's log side by side — dark, xl width",
+    "query": "settings=jobs&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
     "id": "settings-project-light",
     "description": "Settings open at a project's own settings, its advanced ones folded — light",
     "query": "settings=project:agentbox&theme=light",
