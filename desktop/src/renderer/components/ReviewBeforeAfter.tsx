@@ -1,4 +1,4 @@
-import { useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type * as T from '../../shared/api';
 import type { Pair } from '../../shared/pairs';
 import { useT } from '../lib/i18n';
@@ -25,43 +25,27 @@ import { Kbd } from './ui/card';
 export type PairSide = 'before' | 'earlier' | 'after';
 
 // switchHeight is what the switch under the picture takes down.
-export const switchHeight = 52;
+export const switchHeight = 40;
 
 const sideLabel = { before: 'review.compare.before', earlier: 'review.deck.round1', after: 'review.compare.after' } as const;
 
-// SideSwitch is the switch of a pair, at the top of its viewer: a labelled
-// segmented control, Before, Round 1 where there is one, After (Now on round
-// two), the one on show pressed, and B beside it. It is a radio group: Tab
-// lands on the one on show, and the arrows move between sides.
-export function SideSwitch({ side, onSide, earlier, dark, hint = true }: { side: PairSide; onSide: (s: PairSide) => void; earlier?: boolean; dark?: boolean; hint?: boolean }) {
+// SideSwitch is the switch under a pair: Before, Round 1 where there is one,
+// After (Now on round two), the one on show pressed, and B beside it.
+export function SideSwitch({ side, onSide, earlier, dark }: { side: PairSide; onSide: (s: PairSide) => void; earlier?: boolean; dark?: boolean }) {
   const t = useT();
   const sides: PairSide[] = earlier ? ['before', 'earlier', 'after'] : ['before', 'after'];
-  const group = useRef<HTMLDivElement>(null);
-  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-    if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
-    e.preventDefault();
-    const next = sides[(sides.indexOf(side) + step + sides.length) % sides.length];
-    onSide(next);
-    group.current?.querySelector<HTMLElement>(`[data-review-side="${next}"]`)?.focus();
-  };
   return (
-    <div className="flex items-center justify-center gap-3" data-review-switch={side}>
-      <span className={cn('text-ui font-medium max-sm:hidden', dark ? 'text-white/70' : 'text-subtle')} aria-hidden>
-        {t('review.compare.label')}
-      </span>
-      <div ref={group} role="radiogroup" aria-label={t('review.deck.switch')} onKeyDown={onKey} className={cn('inline-flex rounded-xl border-2 p-1', dark ? 'border-white/25 bg-black/50' : 'border-line-strong bg-surface')}>
+    <div className="flex items-center gap-2" data-review-switch={side}>
+      <div role="group" aria-label={t('review.deck.switch')} className={cn('inline-flex rounded-lg border p-0.5', dark ? 'border-white/15 bg-black/40' : 'border-line bg-surface')}>
         {sides.map((s) => (
           <button
             key={s}
             type="button"
-            role="radio"
-            aria-checked={side === s}
-            tabIndex={side === s ? 0 : -1}
+            aria-pressed={side === s}
             onClick={() => onSide(s)}
             className={cn(
-              'h-8 min-w-20 rounded-lg px-4 text-body font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-400',
-              side === s ? (dark ? 'bg-white text-black' : 'bg-inverted text-on-inverted') : dark ? 'text-white/70 hover:text-white' : 'text-subtle hover:text-primary',
+              'h-7 rounded-md px-3 text-ui font-medium transition-colors',
+              side === s ? (s === 'after' ? 'bg-surface-strong text-title' : 'bg-amber-400/20 text-amber-300 [:root[data-appearance=light]_&]:text-amber-700') : dark ? 'text-white/60 hover:text-white' : 'text-subtle hover:text-primary',
             )}
             data-review-side={s}
           >
@@ -69,11 +53,9 @@ export function SideSwitch({ side, onSide, earlier, dark, hint = true }: { side:
           </button>
         ))}
       </div>
-      {hint && (
-        <span className="max-md:hidden" aria-hidden title={t('review.deck.switchKey')}>
-          <Kbd>B</Kbd>
-        </span>
-      )}
+      <span className="max-md:hidden" aria-hidden title={t('review.deck.switchKey')}>
+        <Kbd>B</Kbd>
+      </span>
     </div>
   );
 }
@@ -109,8 +91,7 @@ export function BeforeAfter({ pair, earlier, height, zooming, side, onSide, focu
   // fits it again.
   const tap = (x: number, y: number) => after && zooming.onView(clickZoomed(zooming.view, port, after, x, y, focus));
   return (
-    <div className={cn('grid w-full min-w-0 justify-items-center gap-2', height === undefined && 'h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]')} data-review-pair={side}>
-      <SideSwitch side={side} onSide={onSide} earlier={!!earlier} dark={dark} />
+    <div className={cn('grid w-full min-w-0 justify-items-center gap-2', height === undefined && 'h-full min-h-0 grid-rows-[minmax(0,1fr)_auto]')} data-review-pair={side}>
       <div ref={space} className={cn('flex w-full min-w-0 items-center justify-center', height === undefined && 'min-h-0')} style={{ height: size?.h }}>
         {measured.w > 0 &&
           (!after ? (
@@ -139,6 +120,7 @@ export function BeforeAfter({ pair, earlier, height, zooming, side, onSide, focu
             </Viewport>
           ))}
       </div>
+      <SideSwitch side={side} onSide={onSide} earlier={!!earlier} dark={dark} />
     </div>
   );
 }
@@ -187,8 +169,7 @@ export function RecordingPair({ ref, pair, height, zooming, side, onSide, start,
   const size = height === undefined ? undefined : box(room, pic ?? placeholderShape);
   const current = chapters[side][chapter];
   return (
-    <div ref={space} className={cn('grid w-full min-w-0 justify-items-center gap-2', height === undefined && 'h-full min-h-0 grid-rows-[auto_minmax(0,1fr)]')} data-review-recording-pair={side}>
-      <SideSwitch side={side} onSide={onSide} dark={dark} />
+    <div ref={space} className={cn('grid w-full min-w-0 justify-items-center gap-2', height === undefined && 'h-full min-h-0 grid-rows-[minmax(0,1fr)_auto]')} data-review-recording-pair={side}>
       {measured.w > 0 &&
         (!pic ? (
           <Placeholder size={size && { w: size.w, h: size.h + bar }} dark={dark} />
@@ -221,6 +202,7 @@ export function RecordingPair({ ref, pair, height, zooming, side, onSide, start,
             )}
           />
         ))}
+      <SideSwitch side={side} onSide={onSide} dark={dark} />
     </div>
   );
 }

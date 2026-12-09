@@ -1515,15 +1515,14 @@
   },
   {
     "id": "evidence-pair-light",
-    "description": "A before/after screenshot pair open in the lightbox: the labelled Before / After switch at the top — light",
+    "description": "A before/after screenshot pair open in the lightbox: its Before / After toggle — light",
     "query": "app=project&review=pairs&claims=agent&theme=light",
     "width": 1440,
     "height": 900,
     "click": [
       "[data-v2-review-banner-open]",
       "[data-work-row$=\"agent-15\"]",
-      "[data-review-tile-key=\"pair:screenshot:menu\"]",
-      "[data-review-side=before]"
+      "[data-review-tile-key=\"pair:screenshot:menu\"]"
     ]
   },
   {

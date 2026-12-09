@@ -1,6 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { sideOf } from '../../../shared/pairs';
-import { SideSwitch } from '../ReviewBeforeAfter';
 import { ComparisonBadge, isComparison } from '../ComparisonBadge';
 import { Bot, Camera, Check, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, FileChartColumn, FolderOpen, LoaderCircle, Play, Search, SquareCheck, Star, Trash, User, X } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
@@ -595,10 +593,6 @@ export function MediaViewer({
     return () => window.removeEventListener('keydown', onKey);
   }, [item, index, items.length, onIndex]);
 
-  // The other half of a before/after pair, if it is in the list: the viewer
-  // opens with a Before / After switch to jump to it.
-  const mine = item ? sideOf(item) : null;
-  const otherAt = item && mine ? items.findIndex((m) => m.id !== item.id && m.kind === item.kind && sideOf(m)?.side !== mine.side && sideOf(m)?.pair.trim().toLowerCase() === mine.pair.trim().toLowerCase()) : -1;
   return (
     <Dialog open={item !== undefined} onOpenChange={(open) => !open && onClose()}>
       {/* No focus on a header button when it opens: its tooltip would open too, and take the first Escape. */}
@@ -609,11 +603,6 @@ export function MediaViewer({
       >
         {item && (
           <>
-            {mine && otherAt >= 0 && (
-              <div className="border-b border-line-faint bg-surface-faint px-5 py-2.5 pr-14" data-media-compare>
-                <SideSwitch side={mine.side} onSide={() => onIndex(otherAt)} hint={false} />
-              </div>
-            )}
             <div className={cn('flex items-center gap-3 border-b border-line-faint px-5 py-3 pr-14', phone && 'flex-wrap gap-x-2 gap-y-1 pl-4 pt-[calc(0.75rem+env(safe-area-inset-top))]')}>
               <Badge variant={kindVariant[item.kind]}>{kindInfo(item.kind).one}</Badge>
               <DialogTitle className={cn('truncate text-heading', phone && 'min-w-0 flex-1')}>{item.name}</DialogTitle>

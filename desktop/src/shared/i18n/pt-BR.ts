@@ -909,7 +909,6 @@ export const ptBR: Messages = {
   'review.compare.before': 'Antes',
   'review.compare.after': 'Depois',
   'review.comparison': 'Comparação',
-  'review.compare.label': 'Comparar',
   'review.compare.pair': 'Antes → depois',
   'review.mergeNumber': 'Merge do #{number}',
   'review.mergeBlocked.draft': 'É um rascunho.',
