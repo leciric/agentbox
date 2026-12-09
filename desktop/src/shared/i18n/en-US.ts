@@ -155,6 +155,8 @@ export const enUS = {
   'shell.imageDownloads.total': 'Total',
   'shell.whatsNew.title': 'What\'s new',
   'shell.whatsNew.version': 'AgentBox {version}',
+  'shell.whatsNew.since': 'AgentBox {version}, and everything since {since}',
+  'shell.whatsNew.nothingUserFacing': 'Nothing user-facing changed in this build.',
   'shell.whatsNew.empty': 'Nothing to show yet.',
   'shell.whatsNew.older': 'Older',
   'shell.whatsNew.newer': 'Newer',

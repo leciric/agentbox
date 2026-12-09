@@ -84,7 +84,7 @@ import { machineState, showFirstRun } from "./lib/firstRun";
 import { FirstRun, firstRunMark, setFirstRunMark } from "./components/FirstRun";
 import { useHostTheme } from "./lib/theme";
 import { useCustomization } from "./lib/customization";
-import { markSeen, shouldShowAutomatically } from "./lib/whatsnew";
+import { lastSeenVersion, markSeen, shouldShowAutomatically } from "./lib/whatsnew";
 import { WorkPage } from "./components/WorkView";
 import { markOpen } from "./lib/appTiming";
 import { RecapView } from "./components/RecapView";
@@ -138,6 +138,9 @@ export function App({ initial }: { initial?: View } = {}) {
   const [addingProject, setAddingProject] = useState<boolean | "clone">(false);
   const [newAgentProject, setNewAgentProject] = useState<string | null>(null);
   const [whatsNew, setWhatsNew] = useState(false);
+  // The version What's new was last seen at, when this launch is an update
+  // from it: What's new then opens on everything since, however it's opened.
+  const [whatsNewSince, setWhatsNewSince] = useState<string>();
   // In a narrow window (below lg, 1024px: a small screen, or a phone in the
   // web app), the sidebar slides in over the page from the left, a drawer the
   // top bar opens, so the page keeps the width. A portrait monitor (1080px)
@@ -179,7 +182,10 @@ export function App({ initial }: { initial?: View } = {}) {
     if (!version) return;
     // A What's new tour for this version plays first, and its last step
     // links to the release notes: they never open over it.
-    if (shouldShowAutomatically(version) && !tourFirst(tourState(), launchArrival())) setWhatsNew(true);
+    if (shouldShowAutomatically(version)) {
+      setWhatsNewSince(lastSeenVersion());
+      if (!tourFirst(tourState(), launchArrival())) setWhatsNew(true);
+    }
     // Before markSeen: the version What's new saw last is the one dots count from.
     settleDots(version);
     markSeen(version);
@@ -930,6 +936,7 @@ export function App({ initial }: { initial?: View } = {}) {
           open={whatsNew}
           onOpenChange={setWhatsNew}
           version={info.data.version}
+          since={whatsNewSince}
         />
       )}
       {/* A Linux machine still running agents itself is told once after each

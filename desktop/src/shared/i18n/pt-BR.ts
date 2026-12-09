@@ -156,6 +156,8 @@ export const ptBR: Messages = {
   'shell.imageDownloads.total': 'Total',
   'shell.whatsNew.title': 'Novidades',
   'shell.whatsNew.version': 'AgentBox {version}',
+  'shell.whatsNew.since': 'AgentBox {version}, e tudo desde a {since}',
+  'shell.whatsNew.nothingUserFacing': 'Nada visível para quem usa mudou nesta versão.',
   'shell.whatsNew.empty': 'Nada para mostrar ainda.',
   'shell.whatsNew.older': 'Anterior',
   'shell.whatsNew.newer': 'Mais recente',

@@ -16,11 +16,12 @@
 // /thumb/, as GET /v1/media/{id}/thumb makes them. On a busy machine keep
 // --size small: a gallery of 1080p videos is a lot for Chromium to decode.
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeReleaseNotes } from './release-notes.mjs';
 
 const args = { url: '', scale: 10_000, runs: 5, size: '1920x1080', media: '', views: 'agent,all', settle: 2_000, hover: 150, css: '' };
 for (let i = 2; i < process.argv.length; i++) {
@@ -78,7 +79,7 @@ async function buildPreview() {
   const out = join(tmpdir(), 'agentbox-media-bench-preview');
   const { build, loadConfigFromFile, mergeConfig } = await import('vite');
   const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, join(desktop, 'vite.config.mts'));
-  copyFileSync(join(desktop, '../CHANGELOG.md'), join(desktop, 'src/renderer/changelog.md'));
+  writeReleaseNotes(desktop);
   const preview = mergeConfig(config, { logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: !process.env.BENCH_NO_MINIFY } });
   preview.build.rollupOptions.input = { preview: join(desktop, 'src/renderer/dev/preview.html') };
   await build({ ...preview, configFile: false });
