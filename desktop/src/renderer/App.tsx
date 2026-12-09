@@ -27,7 +27,6 @@ import { PagePreviewHost } from "./components/pages/PagePreview";
 import { markSeen as markNoticesSeen, noticeKind, noticeText, noticeView } from "./lib/notifications";
 import { projectLabel } from "./lib/projectName";
 import type * as T from "../shared/api";
-import { JobsView } from "./components/JobsView";
 import { NewAgentDialog } from "./components/NewAgentDialog";
 import { ProjectView } from "./components/ProjectView";
 import { usePrefetchProjectIcons } from "./components/ProjectIcon";
@@ -96,7 +95,6 @@ import { CockpitView, isCockpitEscape } from "./components/cockpit/CockpitView";
 export type View =
   | { kind: "home" }
   | { kind: "homeChat" }
-  | { kind: "jobs" }
   | { kind: "media" }
   | { kind: "settings" }
   // from: "office" when opened from the Office, whose way back is to it.
@@ -813,7 +811,6 @@ export function App({ initial }: { initial?: View } = {}) {
                     }}
                   />
                 )}
-                {view.kind === "jobs" && <JobsView />}
                 {view.kind === "cockpit" && <CockpitView onSelect={select} />}
                 {view.kind === "office" && <OfficeView onSelect={select} onBack={() => select(beforeOffice.current.kind === "office" ? { kind: "home" } : beforeOffice.current)} />}
                 {view.kind === "group" && <CompareView id={view.id} onSelect={select} />}

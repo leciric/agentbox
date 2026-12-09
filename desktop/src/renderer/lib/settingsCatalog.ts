@@ -35,7 +35,7 @@ export const sectionTitles: Record<string, MessageKey> = {
   setup: 'settings.section.setup.title',
   transfer: 'settings.section.transfer.title',
   diagnostics: 'settings.section.diagnostics.title',
-  jobs: 'shell.nav.jobs',
+  jobs: 'settings.section.jobs.title',
 };
 
 export const catalog: CatalogSetting[] = [
@@ -125,4 +125,5 @@ export const catalog: CatalogSetting[] = [
   { section: 'transfer', group: 'settings.section.transfer.title', id: 'export', label: 'transfer.export.title', keywords: 'settings.entry.transfer.keywords' },
   { section: 'transfer', group: 'settings.section.transfer.title', id: 'import', label: 'transfer.import.title', keywords: 'settings.entry.transfer.keywords' },
   { section: 'diagnostics', group: 'settings.group.diagnostics.title', id: 'diagnostics', label: 'settings.section.diagnostics.title', keywords: 'settings.entry.diagnostics.keywords' },
+  { section: 'jobs', group: 'settings.group.jobs.title', id: 'jobs', label: 'settings.section.jobs.title', keywords: 'settings.entry.jobs.keywords' },
 ];

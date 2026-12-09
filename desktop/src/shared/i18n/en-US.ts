@@ -1677,6 +1677,10 @@ export const enUS = {
   'settings.section.notifications.title': 'Notifications',
   'settings.section.notifications.description': 'What AgentBox tells you about, when it stays quiet, and how loud its sounds are.',
   // diagnostics (Settings → Diagnostics)
+  'settings.section.jobs.title': 'Jobs',
+  'settings.section.jobs.description': "Everything AgentBox ran in the background, such as creating agents, forking, restoring snapshots and building the base image, with each one's progress and log.",
+  'settings.group.jobs.title': 'Jobs',
+  'settings.entry.jobs.keywords': 'jobs background tasks progress log cancel build image create fork restore snapshot',
   'settings.group.experimental-memory.title': 'Memory',
   'settings.entry.idle-reclaim.keywords': 'idle memory reclaim freeze cache stop dev server browser docker ram',
   'settings.idleReclaim.label': 'Reclaim idle agents\' memory',

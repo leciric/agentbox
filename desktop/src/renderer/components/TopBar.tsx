@@ -74,9 +74,6 @@ export function TopBar({
     case 'homeChat':
       crumbs.push({ label: t('shell.nav.home') });
       break;
-    case 'jobs':
-      crumbs.push({ label: t('shell.nav.jobs') });
-      break;
     case 'media':
       crumbs.push({ label: t('shell.nav.media') });
       break;
@@ -180,7 +177,7 @@ export function TopBar({
           </button>
         )}
         {machine && <MachineChip machine={machine} />}
-        <ImageBuildChip onSelect={onSelect} />
+        <ImageBuildChip />
         <DiskGuardPill onSelect={onSelect} />
         <ClaudeUsage view={view} agents={agents.data ?? []} />
         <BusyMarks />

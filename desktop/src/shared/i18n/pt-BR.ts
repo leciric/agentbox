@@ -1678,6 +1678,10 @@ export const ptBR: Messages = {
   'settings.section.notifications.title': 'Notificações',
   'settings.section.notifications.description': 'Sobre o que o AgentBox avisa você, quando fica em silêncio e o volume dos sons.',
   // diagnostics (Settings → Diagnostics)
+  'settings.section.jobs.title': 'Jobs',
+  'settings.section.jobs.description': 'Tudo o que o AgentBox executou em segundo plano, como criar agentes, fazer fork, restaurar snapshots e construir a imagem base, com o progresso e o log de cada um.',
+  'settings.group.jobs.title': 'Jobs',
+  'settings.entry.jobs.keywords': 'jobs tarefas segundo plano progresso log cancelar construir imagem criar fork restaurar snapshot',
   'settings.group.experimental-memory.title': 'Memória',
   'settings.entry.idle-reclaim.keywords': 'ocioso memória recuperar congelar cache parar servidor dev navegador docker ram',
   'settings.idleReclaim.label': 'Recuperar a memória de agentes ociosos',

@@ -113,6 +113,7 @@ import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
 import { appsGroups } from "./AppsSettings";
 import { phoneGroups } from "./PhoneSettings";
+import { JobsView } from "./JobsView";
 import { shareGroups } from "./ShareSettings";
 import { SettingsPage, openSettingsSection, type SectionIcons } from "./SettingsPage";
 import { SettingNote, SettingRow } from "./ui/settings";
@@ -2059,6 +2060,27 @@ function InstalledSettings({
               label: t("settings.section.diagnostics.title"),
               keywords: t("settings.entry.diagnostics.keywords"),
               render: () => <DiagnosticsPanel version={info?.version} />,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "jobs",
+      title: t("settings.section.jobs.title"),
+      description: t("settings.section.jobs.description"),
+      scope: "installation",
+      nav: t("settings.nav.machine"),
+      groups: [
+        {
+          id: "jobs",
+          title: t("settings.group.jobs.title"),
+          entries: [
+            {
+              id: "jobs",
+              label: t("settings.section.jobs.title"),
+              keywords: t("settings.entry.jobs.keywords"),
+              render: () => <JobsView />,
             },
           ],
         },

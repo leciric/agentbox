@@ -261,7 +261,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
 
     // AgentBox's places.
     action('home', House, () => select({ kind: 'home' })),
-    action('jobs', Briefcase, () => select({ kind: 'jobs' })),
+    action('jobs', Briefcase, () => openSettingsSection('jobs')),
     action('all-media', Images, () => select({ kind: 'media' })),
     action('past-agents', Bot, () => select({ kind: 'work' })),
     action('settings', Settings, () => select({ kind: 'settings' }), { keys: ['Mod', ','] }),

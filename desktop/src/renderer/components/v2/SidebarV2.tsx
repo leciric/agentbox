@@ -22,7 +22,7 @@
 // lib/leadFirst.ts's, lib/projectOrder.ts's and lib/sidebarHidden.ts's.
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListChecks, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
+import { AlarmClock, Armchair, Briefcase, Check, ChevronRight, CircleArrowUp, Eye, EyeOff, Folder, FolderInput, FolderMinus, FolderPlus, FolderTree, House, Images, ListFilter, ListTree, LoaderCircle, MoonStar, Pencil, RefreshCw, Search, Settings, ShieldAlert, Square, SquarePen, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react';
 import * as A from '../../../shared/api';
 import type * as T from '../../../shared/api';
@@ -606,11 +606,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
     { kind: 'settings', icon: Settings, label: t('common.settings'), alert: setup.data && !setup.data.ready },
     { kind: 'work', icon: Briefcase, label: t('work.title'), alert: false },
     { kind: 'media', icon: Images, label: t('shell.nav.media'), alert: false },
-    { kind: 'jobs', icon: ListChecks, label: t('shell.nav.jobs'), alert: false },
   ] as const;
   const footButton = ({ kind, icon: Icon, label, alert }: (typeof footPlaces)[number]) => {
     const active = view.kind === kind;
-    const dot = kind === 'jobs' ? undefined : footDots[kind];
+    const dot = footDots[kind];
     return (
       <Tip key={kind} label={dot ? dotLabel(label, dot) : label}>
         <button
@@ -760,7 +759,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
       />
 
       {/* The foot is one row of icons, each named by its tooltip: Settings,
-          which opens straight away, Past agents, Media and Jobs, the places
+          which opens straight away, Past agents, and Media, the places
           across every project, the one open highlighted, Running, which opens
           its dialog and carries the count of what can be killed, and the update
           check.

@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
-import type { View } from '../App';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { JobProgress } from './JobProgress';
+import { openSettingsSection } from './SettingsPage';
 import { Button } from './ui/button';
 import { Notice } from './ui/card';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -16,7 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 // making an agent — waits for it. A sky chip while it builds, with its latest
 // step and how many jobs wait for it; a rose one with a retry once it failed;
 // nothing otherwise. Its log is one click away, in the popover.
-export function ImageBuildChip({ onSelect }: { onSelect: (view: View) => void }) {
+export function ImageBuildChip() {
   const t = useT();
   const queryClient = useQueryClient();
   const image = useQuery({
@@ -97,7 +97,7 @@ export function ImageBuildChip({ onSelect }: { onSelect: (view: View) => void })
             <button
               type="button"
               className="rounded-md px-2 py-1 text-caption font-medium text-brand-300 transition hover:bg-surface-raised"
-              onClick={() => onSelect({ kind: 'jobs' })}
+              onClick={() => openSettingsSection('jobs')}
             >
               {t('shell.imageChip.allJobs')}
             </button>
