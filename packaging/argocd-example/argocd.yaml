@@ -1,0 +1,9 @@
+# What the GitOps repo's Argo CD registration reads: the namespace the apps
+# deploy to and the environments.
+#
+# WARNING: the environment is the cluster's Argo CD alias, ict-dev, while the
+# folder is apps/<app>/ict-us-dev/. They differ on purpose. Swapped, nothing
+# deploys and the pipeline is still green (README).
+namespace: agentbox
+environments:
+  - ict-dev

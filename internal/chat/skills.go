@@ -20,8 +20,10 @@ import (
 //     earlier ones become `/name` inline, which the model still follows with
 //     its Skill tool.
 //   - Cursor invokes skills with `/name` anywhere.
-//   - OpenCode has no user-side invocation: its model loads a skill with its
-//     skill tool when told to, so the prompt says which.
+//   - OpenCode, Gemini CLI and GitHub Copilot CLI have no user-side
+//     invocation over ACP: the model loads a skill with its own tool
+//     (OpenCode's skill, Gemini CLI's activate_skill, Copilot's skill) when
+//     told to, so the prompt says which.
 //
 // A `$word` that isn't an installed skill's name stays as it is: `$HOME` in
 // prose must not become a command.
@@ -84,7 +86,7 @@ func skillPrompt(tool, text string, known map[string]bool) []string {
 		return []string{leading, command}
 	case "cursor":
 		return []string{slashes(text, mentions)}
-	case "opencode":
+	case "opencode", "gemini", "copilot":
 		var names []string
 		seen := map[string]bool{}
 		for _, m := range mentions {
@@ -103,7 +105,8 @@ func skillPrompt(tool, text string, known map[string]bool) []string {
 }
 
 // skillNames is the skills installed for a chat's agent, by name: what a
-// mention may name. A store that can't be read leaves mentions as typed.
+// mention may name, its Claude organization's included (OrgSkills). A store
+// that can't be read leaves mentions as typed.
 func (m *Manager) skillNames(a state.Agent) map[string]bool {
 	project := a.Project
 	if a.IsHome() {
@@ -117,6 +120,11 @@ func (m *Manager) skillNames(a state.Agent) map[string]bool {
 	for _, sk := range all {
 		if sk.EnabledFor(project) {
 			out[sk.Name] = true
+		}
+	}
+	if m.OrgSkills != nil {
+		for _, n := range m.OrgSkills(a) {
+			out[n] = true
 		}
 	}
 	return out

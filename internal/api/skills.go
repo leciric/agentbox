@@ -81,7 +81,7 @@ type SkillCandidate struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// Origin is "claude", "claude-plugin", "codex", "agents", "opencode",
-	// "cursor", "folder" or "git".
+	// "cursor", "gemini", "copilot", "folder" or "git".
 	Origin string `json:"origin"`
 	Plugin string `json:"plugin,omitempty"`
 	Source string `json:"source"`
@@ -121,4 +121,21 @@ type LeadNewSkillRequest struct {
 type LeadSkillSwitchRequest struct {
 	Override   string `json:"override"`
 	Everywhere bool   `json:"everywhere,omitempty"`
+}
+
+// OrgSkill is a skill a Claude Team or Enterprise organization provisions, as
+// claude.ai and Claude Code get it: listed by GET /v1/org-skills, installed
+// into every agent and lead that runs Claude Code on one of Accounts, and
+// read-only in AgentBox, where it is never stored.
+type OrgSkill struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Accounts are the stored Claude accounts whose organization has it.
+	Accounts      []string  `json:"accounts"`
+	UserInvocable bool      `json:"userInvocable"`
+	FileCount     int       `json:"fileCount"`
+	Size          int64     `json:"size"`
+	UpdatedAt     time.Time `json:"updatedAt"`
+	// Content is its SKILL.md.
+	Content string `json:"content"`
 }
