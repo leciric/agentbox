@@ -3,6 +3,13 @@
 All notable, user-facing changes to AgentBox are documented here, in the style of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nothing older than 0.3.0 is listed.
 
+## [0.19.1](https://github.com/leciric/agentbox/compare/v0.19.0...v0.19.1) (2026-12-09)
+
+
+### Fixed
+
+* a review whose pull request was merged, closed or never opened can be marked reviewed, or reviewed and its agent retired ([#970](https://github.com/leciric/agentbox/issues/970)) ([22b9495](https://github.com/leciric/agentbox/commit/22b9495c5e7f334617317a88b1ef9b9b03e4f748))
+
 ## [0.19.0](https://github.com/leciric/agentbox/compare/v0.18.0...v0.19.0) (2026-12-08)
 
 
