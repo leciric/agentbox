@@ -54,6 +54,10 @@ function versionKey(version: string): number[] | undefined {
   return [major, minor, patch].map(Number).concat(date ? [Number(date), Number(run)] : [Infinity, Infinity]);
 }
 
+export function isNightly(version: string): boolean {
+  return /-nightly\.\d{8}\.\d+$/.test(version);
+}
+
 // compareVersions orders two versions (negative when a is older), or is
 // undefined when either isn't one AgentBox would number.
 export function compareVersions(a: string, b: string): number | undefined {
@@ -76,15 +80,15 @@ export function withNightlies(nightly: ChangelogSection[], released: ChangelogSe
 export type WhatsNewPage = ChangelogSection[];
 
 // whatsNewPages splits `sections` (newest first) into pages and says which
-// one opens: the running version's. Given `since`, the version What's new was
-// last seen at, the opening page holds every section after it up to the
-// running one, so skipping several updates shows all of them at once. Without
-// it, or when it can't be compared (a downgrade, a development build), every
-// version is a page of its own.
+// one opens: the running version's. On a nightly, given `since`, the version
+// What's new was last seen at, the opening page holds every section after it
+// up to the running one, so skipping several nightlies shows all of them at
+// once. A stable build (or a development one, a downgrade, or no `since`)
+// keeps every version a page of its own, as What's new always has.
 export function whatsNewPages(sections: ChangelogSection[], version: string, since?: string): { pages: WhatsNewPage[]; start: number } {
   const at = startIndex(sections, version);
   let end = at + 1;
-  if (since && sections[at] && (compareVersions(sections[at].version, since) ?? 0) > 0) {
+  if (since && isNightly(version) && sections[at] && (compareVersions(sections[at].version, since) ?? 0) > 0) {
     while (end < sections.length && (compareVersions(sections[end].version, since) ?? 0) > 0) end++;
   }
   const pages = [...sections.slice(0, at).map((s) => [s]), sections.slice(at, end), ...sections.slice(end).map((s) => [s])].filter((p) => p.length > 0);

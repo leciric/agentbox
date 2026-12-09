@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { arrowMove, compareVersions, movePage, parseChangelog, releasedSections, startIndex, whatsNewPages, withNightlies } from './changelog.ts';
+import { arrowMove, compareVersions, isNightly, movePage, parseChangelog, releasedSections, startIndex, whatsNewPages, withNightlies } from './changelog.ts';
 
 const sample = `# Changelog
 
@@ -114,13 +114,15 @@ test('whatsNewPages since a version no longer listed (an old nightly) still stop
   assert.deepEqual(versions(whatsNewPages(notes, '0.20.0-nightly.20261212.4', '0.18.0').pages[0]), versions(notes.slice(0, 5)));
 });
 
-test('whatsNewPages on a stable update shows the releases since', () => {
+test('whatsNewPages on a stable build keeps one version a page, even after an update', () => {
   const stable = [sec('0.19.0'), sec('0.18.1'), sec('0.18.0'), sec('0.17.0')];
   const { pages, start } = whatsNewPages(stable, '0.19.0', '0.18.0');
   assert.equal(start, 0);
-  assert.deepEqual(pages.map(versions), [['0.19.0', '0.18.1'], ['0.18.0'], ['0.17.0']]);
-  // Coming from a nightly of the release now out: just the release.
+  assert.deepEqual(pages.map(versions), [['0.19.0'], ['0.18.1'], ['0.18.0'], ['0.17.0']]);
+  // Coming from a nightly to the release now out: just the release.
   assert.deepEqual(versions(whatsNewPages(stable, '0.19.0', '0.19.0-nightly.20261208.245').pages[0]), ['0.19.0']);
+  assert.equal(isNightly('0.19.0'), false);
+  assert.equal(isNightly('0.19.1-nightly.20261209.246'), true);
 });
 
 test('whatsNewPages keeps one version a page for a downgrade, a dev build, or nothing to compare', () => {
