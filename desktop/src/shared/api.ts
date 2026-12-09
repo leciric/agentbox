@@ -1522,7 +1522,7 @@ export interface RecordRequest {
   wholeDisplay?: boolean;
   pair?: string;
   side?: string;
-  noEdit?: boolean;
+  edit?: boolean;
   claims?: string[];
 }
 

@@ -14,11 +14,12 @@ import (
 	"agentbox/internal/state"
 )
 
-// A recording is edited as it is stopped (desktop.Edit): the camera zooms in
+// A recording asked to be edited (--edit) is edited as it is stopped
+// (desktop.Edit): the camera zooms in
 // on the clicks, and the notes made while it recorded are its captions. It is
 // made in the agent, with its own CPU, from what the recorder left beside the
 // video, and with no model: the clicks and keys it saw, and the stretches it
-// cut. --no-edit leaves it out.
+// cut. Without --edit it is kept as recorded.
 
 // recordingNotes are the agent's notes made since a recording started: its
 // chapters, which the review lists, and which the edit puts on it.

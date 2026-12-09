@@ -4336,10 +4336,10 @@ type RecordRequest struct {
 	// ScreenshotRequest's do.
 	Pair string `json:"pair,omitempty"`
 	Side string `json:"side,omitempty"`
-	// NoEdit keeps the recording as it was recorded, where it is otherwise
-	// edited as it stops: zoomed in on the clicks, with its notes as
-	// captions. An edited recording keeps its original beside it (MediaMeta.Raw).
-	NoEdit bool `json:"noEdit,omitempty"`
+	// Edit has the recording edited as it stops: zoomed in on the clicks,
+	// with its notes as captions. By default it is kept as recorded. An
+	// edited recording keeps its original beside it (MediaMeta.Raw).
+	Edit bool `json:"edit,omitempty"`
 	// Claims are the agent's claims it is proof of (MediaMeta.Claims).
 	Claims []string `json:"claims,omitempty"`
 }

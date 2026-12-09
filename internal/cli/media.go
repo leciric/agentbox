@@ -283,7 +283,7 @@ func newMediaScreenshotCmd(a *app) *cobra.Command {
 func newRecordStartCmd(a *app) *cobra.Command {
 	var name, input, target string
 	var limit time.Duration
-	var noTrim, wholeDisplay, noEdit bool
+	var noTrim, wholeDisplay, edit bool
 	var pair pairFlags
 	cmd := &cobra.Command{
 		Use:   "start [agent]",
@@ -311,11 +311,12 @@ A stretch where the screen stands still for more than two seconds plays as
 the notes made meanwhile still mark the moments they were made at. --no-trim
 keeps every frame. Android recordings are always kept whole.
 
-Stopping a recording edits it, in the agent and with no model: the camera
-zooms in on where it is clicked and backs out between chapters, each note made
-meanwhile is a caption on it, numbered like 2/5, and it opens on a title card.
-The original stays beside it: agentbox media save --raw copies it out.
---no-edit keeps the recording as it was recorded.
+A recording is kept as it was recorded. With --edit, stopping it edits it, in
+the agent and with no model: the camera zooms in on where it is clicked and
+backs out between chapters, each note made meanwhile is a caption on it,
+numbered like 2/5, and it opens on a title card. The original stays beside it:
+agentbox media save --raw copies it out. (--no-edit, from before edits were
+opt-in, does nothing.)
 
 An Android recording isn't edited: it is the emulator's screen as it was, with
 only a ripple where each tap lands and a dot following a finger held down or
@@ -328,7 +329,7 @@ app's Android tab.`,
 			if err != nil {
 				return err
 			}
-			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, NoEdit: noEdit, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
+			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
 			if err != nil {
 				return err
 			}
@@ -344,7 +345,9 @@ app's Android tab.`,
 	cmd.Flags().BoolVar(&wholeDisplay, "whole-display", false, "film the desktop as it is, without making the browser fullscreen first")
 	cmd.Flags().BoolVar(&noTrim, "no-trim", false, "keep every frame, where the screen standing still otherwise plays as a moment of it")
 	pair.add(cmd)
-	cmd.Flags().BoolVar(&noEdit, "no-edit", false, "keep it as recorded, without zooming in on the clicks or captioning the notes")
+	cmd.Flags().BoolVar(&edit, "edit", false, "zoom in on the clicks and caption the notes when it stops")
+	cmd.Flags().Bool("no-edit", false, "no effect: a recording is only edited with --edit")
+	_ = cmd.Flags().MarkHidden("no-edit")
 	return cmd
 }
 

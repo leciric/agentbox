@@ -98,7 +98,7 @@ func (s *Server) media(action string, agentOf func(*http.Request) (state.Agent, 
 			if err := readJSON(r, &req); err != nil {
 				return err
 			}
-			status, err := m.StartRecording(ctx, a, req.Target, req.Input, req.Name, time.Duration(req.LimitSeconds)*time.Second, req.NoTrim, req.WholeDisplay, req.NoEdit, source, agent.MediaPair{Pair: req.Pair, Side: req.Side}, req.Claims)
+			status, err := m.StartRecording(ctx, a, req.Target, req.Input, req.Name, time.Duration(req.LimitSeconds)*time.Second, req.NoTrim, req.WholeDisplay, req.Edit, source, agent.MediaPair{Pair: req.Pair, Side: req.Side}, req.Claims)
 			if err != nil {
 				return err
 			}
