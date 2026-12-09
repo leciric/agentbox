@@ -79,8 +79,8 @@ function liveWork(): T.WorkItem[] {
     ),
     live('agent-98', 'Question agent', 'review', 40 * 60_000),
     // The rest of the preview's agents ready to review (dev/review.tsx), with
-    // their cases at a glance: To review sorts them by what needs a look.
-    live('agent-15', 'Settings tabs no longer clip at 1024px', 'review', 2 * 60_000, { report: report('agent-15', 'done', 'The section list fits at 1024px and in pt-BR.'), screenshots: 4, recordings: 2 }, { case: glances['agent-15'], changes: { files: 2, insertions: 20, deletions: 4, dirty: false }, pr: { ...pr(371, 'open', 'fix: Settings’ section list fits at 1024px and in pt-BR'), checks: 'passing' } }),
+    // their cases at a glance. agent-15 came back from a Send back: Updated.
+    live('agent-15', 'Settings tabs no longer clip at 1024px', 'review', 2 * 60_000, { report: report('agent-15', 'done', 'The section list fits at 1024px and in pt-BR.'), screenshots: 4, recordings: 2 }, { case: glances['agent-15'], updated: true, changes: { files: 2, insertions: 20, deletions: 4, dirty: false }, pr: { ...pr(371, 'open', 'fix: Settings’ section list fits at 1024px and in pt-BR'), checks: 'passing' } }),
     live('agent-12', 'Add a "New project" button to the Sidebar', 'review', 3 * 60_000, { report: report('agent-12', 'done', 'Added a New project button at the top of the sidebar.'), screenshots: 2, recordings: 1 }, { case: glances['agent-12'], changes: { files: 4, insertions: 142, deletions: 17, dirty: false }, pr: { ...pr(318, 'open', 'feat: a "New project" button at the top of the sidebar'), checks: 'passing' } }),
     live('agent-17', 'Markdown renders in Ctrl+K and sidebar previews', 'review', 8 * 60_000, { report: report('agent-17', 'done', 'Previews go through the inline Markdown renderer.'), screenshots: 3 }, { case: glances['agent-17'], ai: 'codex', changes: { files: 1, insertions: 3, deletions: 2, dirty: true } }),
     // A stack: agent-22 was made from agent-21's branch, and is listed first,

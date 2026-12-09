@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,8 +36,8 @@ import (
 // one it shows happening, each bullet of its report's summary one it only
 // says. The user marks claims y or n (review_marks), against the finish.
 //
-// The To review list shows each case at a glance (caseGlance), which it reads
-// on every poll: the case is cached per agent until its finish, media, kept
+// The review list carries each case at a glance (caseGlance), read on every
+// poll: the case is cached per agent until its finish, media, kept
 // case or marks change, and the glance itself reads nothing slower than the
 // database.
 
@@ -640,74 +639,22 @@ func (s *Server) markCase(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// caseGlance is a case at a glance (api.CaseGlance), with what else of the
-// finish needs a look: its finish review's problems, its adversarial
-// review's concerns, its pull request's failing checks.
-func caseGlance(c api.ReviewCase, review *api.AgentReview, adversarial *api.AdversarialReview, pr *api.PullRequest) *api.CaseGlance {
-	g := &api.CaseGlance{Claims: make([]api.CaseDot, 0, len(c.Claims)), Gaps: len(c.Gaps), Source: c.Source}
-	need := func(n string) {
-		if !slices.Contains(g.Needs, n) {
-			g.Needs = append(g.Needs, n)
-		}
-	}
+// caseGlance is a case at a glance (api.CaseGlance): its claims' standing
+// and how many gaps.
+func caseGlance(c api.ReviewCase) *api.CaseGlance {
+	g := &api.CaseGlance{Claims: make([]api.CaseDot, 0, len(c.Claims)), Gaps: len(c.Gaps)}
 	for _, cl := range c.Claims {
 		g.Claims = append(g.Claims, api.CaseDot{Status: cl.Status, Mark: cl.Mark})
-		switch {
-		case cl.Mark == api.CaseMarkNo:
-			need(api.CaseNeedFailed) // the user found it untrue
-		case cl.Status == api.CaseFailed && cl.Mark != api.CaseMarkYes:
-			need(api.CaseNeedFailed)
-		case cl.Status == api.CaseSaid && cl.Mark == "":
-			need(api.CaseNeedSaid)
-		}
-	}
-	if g.Gaps > 0 {
-		need(api.CaseNeedGap)
-	}
-	if review != nil && review.Verdict == api.AgentReviewProblems {
-		need(api.CaseNeedReview)
-	}
-	if adversarial != nil && (adversarial.Verdict == api.AdversarialConcerns || adversarial.Verdict == api.AdversarialFail) {
-		need(api.CaseNeedAdversarial)
-	}
-	if pr != nil && pr.Checks == "failing" {
-		need(api.CaseNeedCI)
-	}
-	// In the order of how much each says: the list sorts by the first.
-	order := []string{api.CaseNeedFailed, api.CaseNeedReview, api.CaseNeedAdversarial, api.CaseNeedCI, api.CaseNeedGap, api.CaseNeedSaid}
-	slices.SortStableFunc(g.Needs, func(a, b string) int { return cmp.Compare(slices.Index(order, a), slices.Index(order, b)) })
-	g.Suggest = api.CaseSuggestMerge
-	if len(g.Needs) > 0 {
-		g.Suggest = api.CaseSuggestLook
 	}
 	return g
 }
 
 // glanceOf is a's case at a glance for its finish ev, nil when it can't be
-// read. Its reviews are the newest of that finish.
-func (s *Server) glanceOf(ctx context.Context, a state.Agent, ev api.AgentEvent, pr *api.PullRequest) *api.CaseGlance {
+// read.
+func (s *Server) glanceOf(ctx context.Context, a state.Agent, ev api.AgentEvent) *api.CaseGlance {
 	c, err := s.caseOf(ctx, a, ev.ID)
 	if err != nil {
 		return nil
 	}
-	var review *api.AgentReview
-	var adversarial *api.AdversarialReview
-	if rows, err := s.store.AgentEventsOf(ctx, a.Project, a.Name); err == nil {
-		for _, row := range rows {
-			if review != nil && adversarial != nil {
-				break
-			}
-			var e api.AgentEvent
-			if json.Unmarshal(row.Data, &e) != nil {
-				continue
-			}
-			switch {
-			case e.Kind == api.AgentReviewed && review == nil && e.Review != nil && e.Review.Finish == ev.ID:
-				review = e.Review
-			case e.Kind == api.AgentAdversarialReviewed && adversarial == nil && e.Adversarial != nil && e.Adversarial.Finish == ev.ID:
-				adversarial = e.Adversarial
-			}
-		}
-	}
-	return caseGlance(c, review, adversarial, pr)
+	return caseGlance(c)
 }

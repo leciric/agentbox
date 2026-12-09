@@ -633,6 +633,7 @@ export const api = {
   reviewCase: (ref: string) => call<T.ReviewCase>('GET', `${agent(ref)}/case`),
   // What changed since the user sent the work back (L3), or null when it hasn't come back from one.
   reviewRound: async (ref: string) => (await call<T.ReviewRound | undefined>('GET', `${agent(ref)}/round`)) ?? null,
+  seeRound: (ref: string) => call<void>('POST', `${agent(ref)}/round/seen`),
   diffSinceVerdict: (ref: string) => text('GET', `${agent(ref)}/diff?since=verdict`),
   markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   addReviewNote: (ref: string, req: T.AddReviewNoteRequest) => call<T.ReviewNote>('POST', `${agent(ref)}/review-notes`, req),

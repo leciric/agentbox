@@ -80,6 +80,17 @@ export function ReviewDialog({
   const order = session && !alone ? walkOrder(session) : null;
   const next = session && order ? nextPending(order, session.item.ref, items) : undefined;
   const queue = order ? queueOf(order, items) : null;
+  // Opening work that came back from a Send back takes its "Updated" off the
+  // lists: the daemon keeps that it was seen (POST .../round/seen).
+  const queryClient = useQueryClient();
+  const seen = current?.updated ? current.ref : undefined;
+  useEffect(() => {
+    if (!seen) return;
+    api
+      .seeRound(seen)
+      .then(() => refreshInbox(queryClient))
+      .catch(() => undefined);
+  }, [seen, queryClient]);
   // A walk that reaches the end of what's loaded reads the next page.
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
   const walking = session !== null;

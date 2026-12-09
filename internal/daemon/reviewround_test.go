@@ -148,6 +148,24 @@ func TestRoundTwoShowsWhatChangedSinceTheVerdict(t *testing.T) {
 	if e := round.Evidence[0]; e.Name != "tabs" || e.Before == nil || e.Before.ID != "tabs-a1" || e.After == nil || e.After.ID != "tabs-a2" {
 		t.Errorf("tabs across rounds = %+v", e)
 	}
+	// It is Updated in the list until the user opens it.
+	updated := func() bool {
+		p, err := w.srv.store.Project(ctx, a.Project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := w.srv.reviewItems(ctx, p, []state.Agent{a}, false)
+		return len(items) == 1 && items[0].Updated
+	}
+	if !updated() {
+		t.Error("round two isn't Updated")
+	}
+	if err := w.client.SeeRound(ctx, a.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	if updated() {
+		t.Error("round two is still Updated once seen")
+	}
 	diff, err := w.client.DiffSinceVerdict(ctx, a.Ref())
 	if err != nil || !strings.Contains(diff, "+// wraps") || strings.Contains(diff, "save.go") {
 		t.Errorf("interdiff = %q (%v)", diff, err)

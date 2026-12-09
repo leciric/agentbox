@@ -111,26 +111,6 @@ export function withMark(c: T.ReviewCase, claim: string, mark: string): T.Review
   return { ...c, claims: c.claims.map((x) => (x.id === claim ? { ...x, mark: mark || undefined } : x)) };
 }
 
-// queueOrder is the To review list sorted by what needs you (M4): what needs
-// a look first (a failed check, a concern, a gap, a claim only said), then
-// what looks ready, newest first in each; work with no case at a glance
-// (not finished, or an older daemon) last of what needs a look, as it can't
-// be said to be ready.
-export function needsLook(item: Pick<T.ReviewItem, 'case'>): boolean {
-  return !item.case || item.case.suggest !== 'merge';
-}
-
-export function queueGroups<W extends { item: Pick<T.ReviewItem, 'case' | 'finishedAt'> }>(items: readonly W[]): { look: W[]; ready: W[] } {
-  const newest = (a: W, b: W) => new Date(b.item.finishedAt).getTime() - new Date(a.item.finishedAt).getTime();
-  // Within what needs a look, the most reasons first: a failed claim and a
-  // red check outweigh a claim only said.
-  const weight = (w: W) => (w.item.case ? (w.item.case.needs?.length ?? 0) + 1 : 0);
-  return {
-    look: items.filter((w) => needsLook(w.item)).sort((a, b) => weight(b) - weight(a) || newest(a, b)),
-    ready: items.filter((w) => !needsLook(w.item)).sort(newest),
-  };
-}
-
 // A test report is a file the agent kept with its counts (`agentbox media
 // add junit.xml` reads them into meta.tests).
 export interface TestReport {

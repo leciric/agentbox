@@ -6,7 +6,7 @@
 // waits for one; "N to review" opens it filtered to what waits.
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Briefcase, CircleAlert, CircleCheck, CornerDownRight, Film, GitBranch, Images, Layers, LoaderCircle, Search, Sparkles } from 'lucide-react';
+import { Briefcase, CornerDownRight, Film, GitBranch, Images, Layers, LoaderCircle, Search, Sparkles } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type * as T from '../../shared/api';
 import type { View } from '../App';
@@ -18,9 +18,8 @@ import { pageItems, useReviewPages } from '../lib/inboxPages';
 import { projectLabel } from '../lib/projectName';
 import { type Walk } from '../lib/review';
 import { useNow } from '../lib/useNow';
-import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows, queueRows } from '../lib/work';
+import { dayLabel, mergeHead, outcomeOf, type WorkFilter, workFilters, workKey, type WorkPages, workQuery, workRows } from '../lib/work';
 import { workStatus } from '../lib/agentCounts';
-import { standingOf } from '../lib/reviewCase';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { cn, errorMessage } from '../lib/utils';
 import { MergeWhenGreenBadge } from './MergeWhenGreen';
@@ -154,8 +153,7 @@ function WorkList({
   }, [pages.data, filter, agentCounts]);
   const counts: Partial<Record<WorkFilter, number>> = { ...pages.data?.pages[0]?.counts };
   if (agentCounts.loaded && counts.review !== undefined) counts.review = (project ? agentCounts.of(project) : agentCounts.all).review;
-  // To review is a queue sorted by what needs you (M4); the rest by day.
-  const rows = useMemo(() => (filter === 'review' ? queueRows(items) : workRows(items)), [items, filter]);
+  const rows = useMemo(() => workRows(items), [items]);
   const byRef = useMemo(() => new Map(items.map((w) => [w.item.ref, w])), [items]);
   // Work stacked on another agent's: its parent is whichever listed agent's
   // branch it stands on, whatever day that one is under.
@@ -166,7 +164,7 @@ function WorkList({
   const [session, setSession] = useState<Walk | null>(null);
   const reviewPages = useReviewPages(false, session !== null);
   const open = (w: T.WorkItem) => {
-    // The walk goes in the list's order: in To review, the queue's.
+    // The walk goes in the list's order.
     const listed = rows.flatMap((r) => (r.kind === 'work' ? [r.work] : []));
     const waiting = statusOf(w) === 'review' ? listed.filter((i) => statusOf(i) === 'review').map((i) => i.item.ref) : null;
     setSession({ item: w.item, order: waiting, project });
@@ -280,14 +278,7 @@ function WorkList({
                   className="absolute inset-x-0 top-0"
                   style={{ transform: `translateY(${line.start - virtual.options.scrollMargin}px)` }}
                 >
-                  {row.kind === 'group' ? (
-                    <h2 className={cn('flex items-center gap-2 border-b border-line-faint bg-surface-faint px-4 py-1.5 text-caption font-medium', row.group === 'look' ? 'text-amber-400' : 'text-emerald-400')} data-work-group={row.group}>
-                      {row.group === 'look' ? <CircleAlert className="size-3.5" /> : <CircleCheck className="size-3.5" />}
-                      {t(row.group === 'look' ? 'work.queue.look' : 'work.queue.ready')}
-                      <span className="tabular-nums text-subtle">{row.count}</span>
-                      <span className="font-normal text-subtle">{t(row.group === 'look' ? 'work.queue.lookHint' : 'work.queue.readyHint')}</span>
-                    </h2>
-                  ) : row.kind === 'day' ? (
+                  {row.kind === 'day' ? (
                     <h2 className="border-b border-line-faint bg-surface-faint px-4 py-1.5 text-caption font-medium text-subtle" data-work-day={row.day}>
                       {dayLabel(row.day, new Date(now), language, words)}
                     </h2>
@@ -366,6 +357,11 @@ function WorkRow({
                 {t('work.toReview')}
               </Badge>
             )}
+            {status === 'review' && i.updated && (
+              <Badge variant="brand" className="shrink-0" title={t('work.updatedHint')} data-work-updated>
+                {t('work.updated')}
+              </Badge>
+            )}
             {(status === 'needs' || status === 'error' || status === 'working') && (
               <Badge variant={status === 'needs' ? 'warning' : status === 'error' ? 'danger' : 'default'} className="shrink-0" data-work-st={status}>
                 {t(status === 'needs' ? 'v2.st.needs' : status === 'error' ? 'v2.st.error' : 'v2.st.working')}
@@ -376,7 +372,6 @@ function WorkRow({
             {/* "In progress" with no report yet only repeats the state beside it. */}
             {!(outcome === 'working' && (status === 'working' || status === 'needs' || status === 'error')) && <OutcomeBadge outcome={outcome} />}
           </span>
-          {status === 'review' && i.case && <CaseGlance glance={i.case} />}
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-subtle">
             {projectName && <span className="max-w-[40%] shrink-0 truncate">{projectName}</span>}
             {stackedOn && (
@@ -502,44 +497,5 @@ export function RecentWork({ project, onSelect }: { project?: string; onSelect: 
       </Panel>
       <ReviewDialog session={session} pages={reviewPages} onSession={setSession} work={(ref) => items.find((w) => w.item.ref === ref)} onOpenChat={openChat} />
     </>
-  );
-}
-
-const dotTone: Record<string, string> = { yes: 'bg-emerald-400', no: 'bg-rose-400', checked: 'bg-emerald-400', shown: 'bg-sky-400', said: 'bg-amber-400', failed: 'bg-rose-400' };
-const needKeys: Record<string, MessageKey> = {
-  failed: 'work.queue.need.failed',
-  said: 'work.queue.need.said',
-  gap: 'work.queue.need.gap',
-  review: 'work.queue.need.review',
-  adversarial: 'work.queue.need.adversarial',
-  ci: 'work.queue.need.ci',
-};
-
-// CaseGlance is a row's case at a glance (M4): a dot per claim in its
-// standing (hollow until marked), what needs a look, and the verdict it
-// points to.
-function CaseGlance({ glance }: { glance: T.CaseGlance }) {
-  const t = useT();
-  const needs = glance.needs ?? [];
-  return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-caption" data-work-case={glance.suggest}>
-      {glance.claims.length > 0 && (
-        <span className="flex shrink-0 items-center gap-1" title={t('work.queue.claims', { count: glance.claims.length })} data-work-claims={glance.claims.length}>
-          {glance.claims.map((c, n) => {
-            const standing = standingOf(c);
-            return <span key={n} className={cn('size-2 rounded-full', dotTone[standing], !c.mark && 'opacity-70')} data-work-claim={standing} />;
-          })}
-          <span className="ml-1 text-subtle">{t('work.queue.claims', { count: glance.claims.length })}</span>
-        </span>
-      )}
-      {needs.map((n) => (
-        <span key={n} className="shrink-0 text-amber-400" data-work-need={n}>
-          {needKeys[n] ? t(needKeys[n], { count: n === 'gap' ? glance.gaps ?? 1 : 1 }) : n}
-        </span>
-      ))}
-      <span className={cn('shrink-0 font-medium', glance.suggest === 'merge' ? 'text-emerald-400' : 'text-subtle')} data-work-suggest={glance.suggest}>
-        {t(glance.suggest === 'merge' ? 'work.queue.suggestMerge' : 'work.queue.suggestLook')}
-      </span>
-    </span>
   );
 }

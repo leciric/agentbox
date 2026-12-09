@@ -351,6 +351,12 @@ func (c *Client) ReviewRound(ctx context.Context, ref string) (*ReviewRound, err
 	return &out, json.Unmarshal([]byte(body), &out)
 }
 
+// SeeRound says the user opened an agent's work in the review, so what it
+// came back with from a Send back is no longer Updated.
+func (c *Client) SeeRound(ctx context.Context, ref string) error {
+	return c.agentDo(ctx, http.MethodPost, ref, "/round/seen", nil, nil)
+}
+
 // DiffSinceVerdict is the interdiff: what an agent's work changed after the
 // user sent it back.
 func (c *Client) DiffSinceVerdict(ctx context.Context, ref string) (string, error) {

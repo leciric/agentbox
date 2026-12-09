@@ -25,6 +25,10 @@ type ReviewRound struct {
 	Notes   []int64
 	Asked   string
 	At      time.Time
+	// Seen is the finish the user last opened in the review after this
+	// round: the work the agent came back with is new to them until it is
+	// its latest finish.
+	Seen string
 }
 
 // AddReviewRound keeps a Send back.
@@ -54,7 +58,7 @@ func nonNil[T any](xs []T) []T {
 // ReviewRounds is an agent's Send backs, oldest first.
 func (s *Store) ReviewRounds(ctx context.Context, project, agent string) ([]ReviewRound, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT finish, tip, media, notes, asked, at FROM review_rounds WHERE project = ? AND agent = ? ORDER BY at`, project, agent)
+		`SELECT finish, tip, media, notes, asked, at, seen FROM review_rounds WHERE project = ? AND agent = ? ORDER BY at`, project, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +68,7 @@ func (s *Store) ReviewRounds(ctx context.Context, project, agent string) ([]Revi
 		r := ReviewRound{Project: project, Agent: agent}
 		var media, notes string
 		var at int64
-		if err := rows.Scan(&r.Finish, &r.Tip, &media, &notes, &r.Asked, &at); err != nil {
+		if err := rows.Scan(&r.Finish, &r.Tip, &media, &notes, &r.Asked, &at, &r.Seen); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(media), &r.Media)
@@ -73,6 +77,21 @@ func (s *Store) ReviewRounds(ctx context.Context, project, agent string) ([]Revi
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// SeeReviewRound records that the user opened the agent's work at finish
+// in the review, after its latest Send back. It answers whether that changed
+// anything: false when there is no round, or it was already seen.
+func (s *Store) SeeReviewRound(ctx context.Context, project, agent, finish string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE review_rounds SET seen = ? WHERE project = ? AND agent = ? AND seen != ?
+		AND at = (SELECT MAX(at) FROM review_rounds WHERE project = ? AND agent = ?)`,
+		finish, project, agent, finish, project, agent)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // removeReviewRounds drops an agent's rounds, and the media they kept, with

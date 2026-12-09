@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { diffGlance, measureOf, saidOf, sayOf, testExcerpt, tilesOf } from './evidence.ts';
+import { diffGlance, isAfter, measureOf, saidOf, saidSince, sayOf, testExcerpt, tilesOf } from './evidence.ts';
 import { proofOf } from './review.ts';
 import { testReports } from './reviewCase.ts';
 
@@ -22,6 +22,23 @@ test('the review opens on its headline when it has one, else on the summary', ()
   assert.deepEqual(saidOf({ ...headline, bullets: undefined }, ''), { head: 'Settings tabs wrap', detail: 'Settings’ tabs wrap onto two rows on small windows.' });
   assert.deepEqual(saidOf(undefined, 'Wrapped the tabs. Checked at 800x600.'), { head: 'Wrapped the tabs.', detail: 'Checked at 800x600.' });
   assert.deepEqual(saidOf({ ...headline, title: ' ' }, 'Wrapped the tabs.'), { head: 'Wrapped the tabs.' });
+});
+
+test('work back from a Send back opens on what changed since the request', () => {
+  const headline: T.ReviewHeadline = { title: 'Settings tabs wrap', description: 'Tabs wrap on small windows.', bullets: ['Arrows are gone'], source: 'model', at: at(0) };
+  const summary = 'pt-BR labels wrap too now. Checked at 800x600.';
+  // Not sent back: the headline as it is.
+  assert.deepEqual(saidSince(headline, summary), { said: saidOf(headline, summary), updated: false });
+  // Sent back after the headline, and not rewritten: its title, the new summary.
+  assert.deepEqual(saidSince(headline, summary, at(1)), { said: { head: 'Settings tabs wrap', detail: 'pt-BR labels wrap too now.' }, updated: true });
+  // Rewritten since: the new headline whole.
+  const fresh = { ...headline, title: 'pt-BR tabs wrap too', description: 'Longer pt-BR labels wrap instead of clipping.', bullets: undefined, source: 'agent', at: at(2) };
+  assert.deepEqual(saidSince(fresh, summary, at(1)), { said: { head: 'pt-BR tabs wrap too', detail: 'Longer pt-BR labels wrap instead of clipping.' }, updated: true });
+  // No headline: the new summary.
+  assert.deepEqual(saidSince(undefined, summary, at(1)), { said: sayOf(summary), updated: true });
+  assert.equal(isAfter(at(2), at(1)), true);
+  assert.equal(isAfter(at(1), at(1)), false);
+  assert.equal(isAfter(at(2), undefined), false);
 });
 
 test('a note that opens with a number is a measurement', () => {

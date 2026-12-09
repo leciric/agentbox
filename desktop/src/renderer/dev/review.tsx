@@ -60,6 +60,14 @@ function items(): T.ReviewItem[] {
         'The section list was a fixed 248px column with nowrap labels, so pt-BR’s longer names pushed the page past the window. It is now `minmax(180px, 248px)` and labels wrap.\n\nChecked dark and light, en-US and pt-BR, at 1024×640 and 800×600.',
       changes: { files: 2, insertions: 20, deletions: 4, dirty: false },
       case: glances['agent-15'],
+      // &round=2: back from a Send back, unopened, and its headline rewritten
+      // by the agent since (agentbox review headline).
+      ...(new URLSearchParams(location.search).get('round') === '2'
+        ? {
+            updated: true,
+            headline: { title: 'The menu fits at 1440', description: 'The menu measures its items once fonts load, so all six fit at 1440 and 1280.', source: 'agent', at: ago(7 * min) },
+          }
+        : {}),
     }),
     item('agent-17', 'Markdown renders in Ctrl+K and sidebar previews', 'agentbox/markdown-previews', 8 * min, {
       ai: 'codex',
@@ -644,7 +652,7 @@ function agent15Round(): T.ReviewRound {
   setMediaFile('r1-menu-after', countsScreen(false, 1440, 900));
   const before: T.MediaItem = { ...base, id: 'r1-menu-after', kind: 'screenshot', name: 'menu at 1440', file: 'menu at 1440.png', meta: { width: 1440, height: 900, pair: 'menu', side: 'after' }, createdAt: ago(55 * min) };
   const after: T.MediaItem = { ...base, id: 'pr-menu-after', kind: 'screenshot', name: 'menu at 1440', file: 'menu at 1440.png', meta: { width: 1440, height: 900, pair: 'menu', side: 'after' }, createdAt: ago(6 * min) };
-  const sent = ago(48 * min);
+  const sent = ago(15 * min);
   return {
     round: 2,
     since: sent,
