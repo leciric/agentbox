@@ -17,6 +17,7 @@ import { api } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { colors } from '../../ui/theme.ts';
+import { useDictation } from './useDictation.ts';
 import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import type * as T from '../../shared/api.ts';
 import { chatKey } from './thread.ts';
@@ -64,6 +65,7 @@ export function Composer({ chatRef, name, running, start, lead }: { chatRef: str
       Alert.alert(t('mobile.chat.couldntSend', { error: err instanceof Error ? err.message : String(err) }));
     },
   });
+  const dictation = useDictation(text, setText);
   const submit = () => {
     if (!sendTo) return send.mutate({ message: text.trim() });
     const message = at ? at.text : text.trim();
@@ -100,6 +102,8 @@ export function Composer({ chatRef, name, running, start, lead }: { chatRef: str
   }
   const empty = !text.trim();
   const bar = (
+    <View>
+      {dictation.notice ? <Text style={styles.notice}>{dictation.notice}</Text> : null}
     <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
       <TextInput
         value={text}
@@ -110,6 +114,17 @@ export function Composer({ chatRef, name, running, start, lead }: { chatRef: str
         multiline
         accessibilityLabel={t('mobile.chat.placeholder', { name: sendTo ?? name })}
       />
+      {dictation.supported ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t(dictation.listening ? 'mobile.chat.dictateStop' : 'mobile.chat.dictate')}
+          accessibilityState={{ selected: dictation.listening }}
+          onPress={dictation.toggle}
+          style={[styles.send, styles.stop, dictation.listening && styles.listening]}
+        >
+          <MicIcon active={dictation.listening} />
+        </Pressable>
+      ) : null}
       {running && empty ? (
         <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} style={[styles.send, styles.stop]}>
           <Square size={14} color={colors.primary} fill={colors.primary} />
@@ -119,6 +134,7 @@ export function Composer({ chatRef, name, running, start, lead }: { chatRef: str
           <ArrowUp size={20} color={colors.title} strokeWidth={2.4} />
         </Pressable>
       )}
+    </View>
     </View>
   );
   if (!lead) return bar;
@@ -146,11 +162,23 @@ export function Composer({ chatRef, name, running, start, lead }: { chatRef: str
   );
 }
 
+function MicIcon({ active }: { active: boolean }) {
+  const color = active ? colors.title : colors.primary;
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <View style={{ width: 8, height: 13, borderRadius: 4, backgroundColor: color }} />
+      <View style={{ width: 14, height: 6, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, borderWidth: 1.5, borderTopWidth: 0, borderColor: color, marginTop: 1 }} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
   input: { flex: 1, maxHeight: 140, minHeight: 40, color: colors.primary, backgroundColor: colors.surface, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },
   send: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
   stop: { backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
+  listening: { backgroundColor: colors.brand500, borderColor: colors.brand500 },
+  notice: { color: colors.subtle, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 14, paddingTop: 6, backgroundColor: colors.overlay },
   toRow: { flexDirection: 'row', paddingHorizontal: 10, paddingTop: 6, backgroundColor: colors.overlay, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 220, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: colors.surface },
   chipOn: { backgroundColor: colors.brandSoft },
