@@ -355,7 +355,8 @@ function ReviewCarousel({
       },
       reopen: () => {
         refreshInbox(queryClient);
-        onReopen(item);
+        // After the click's own outside-press has finished closing the dialog.
+        setTimeout(() => onReopen(item), 0);
       },
     },
   );
