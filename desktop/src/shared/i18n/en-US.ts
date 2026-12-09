@@ -907,6 +907,8 @@ export const enUS = {
   'review.deck.key.later': 'Later: skip this agent',
   'review.compare.before': 'Before',
   'review.compare.after': 'After',
+  'review.comparison': 'Comparison',
+  'review.compare.label': 'Compare',
   'review.compare.pair': 'Before → after',
   'review.mergeNumber': 'Merge #{number}',
   'review.mergeBlocked.draft': 'It’s a draft.',

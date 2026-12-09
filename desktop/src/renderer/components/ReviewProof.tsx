@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, Columns2, ExternalLink, Film, Image as ImageIcon, MapPin, Play } from 'lucide-react';
+import { ComparisonBadge } from './ComparisonBadge';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref, type RefObject } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
@@ -500,6 +501,7 @@ function Thumb({ shown }: { shown: Shown }) {
     // Its halves, before then after, each named.
     return (
       <span className={cn(thumb, 'grid grid-cols-2 gap-px bg-line-strong')} data-review-thumb="pair">
+        <ComparisonBadge overlay className="left-1/2 z-10 -translate-x-1/2" />
         {(['before', 'after'] as const).map((side) => (
           <span key={side} className="relative block min-w-0 overflow-hidden bg-black">
             <Still item={shown.pair[side]} />

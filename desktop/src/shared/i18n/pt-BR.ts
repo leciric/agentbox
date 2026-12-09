@@ -908,6 +908,8 @@ export const ptBR: Messages = {
   'review.deck.key.later': 'Depois: pular este agente',
   'review.compare.before': 'Antes',
   'review.compare.after': 'Depois',
+  'review.comparison': 'Comparação',
+  'review.compare.label': 'Comparar',
   'review.compare.pair': 'Antes → depois',
   'review.mergeNumber': 'Merge do #{number}',
   'review.mergeBlocked.draft': 'É um rascunho.',

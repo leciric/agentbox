@@ -24,6 +24,8 @@ import { CheckStage, type CaseData } from './ReviewCase';
 import { ChecksBadge } from './ReviewDeck';
 import { PageFrame } from './ReviewProof';
 import { barHeight, Clip, Placeholder, usePicSize, Viewport, ZoomControls } from './ReviewZoom';
+import { ComparisonBadge } from './ComparisonBadge';
+import { SideSwitch } from './ReviewBeforeAfter';
 import { VideoStill } from './media/MediaParts';
 import { PageIcon } from './pages/PageThumb';
 import { useProjectPages } from './pages/usePages';
@@ -505,7 +507,7 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
           </span>
         </span>
         {!!duration && <span className="absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 text-micro tabular-nums leading-5 text-white">{clock(duration)}</span>}
-        {tile.before && <PairBadge />}
+        {tile.before && <ComparisonBadge overlay />}
       </>
     );
   }
@@ -513,7 +515,7 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
     return (
       <>
         <img src={mediaThumbUrl(tile.media)} alt="" draggable={false} className="size-full object-contain" />
-        {tile.before && <PairBadge />}
+        {tile.before && <ComparisonBadge overlay />}
       </>
     );
   if (tile.kind === 'tests') {
@@ -562,11 +564,6 @@ function TileFace({ tile, glance }: { tile: Tile; glance?: Glance }) {
       <PageIcon className="size-8" />
     </div>
   );
-}
-
-function PairBadge() {
-  const t = useT();
-  return <span className="absolute left-1.5 top-1.5 rounded bg-black/70 px-1.5 text-micro leading-5 text-white">{t('review.evidence.pair')}</span>;
 }
 
 // Lightbox is a tile full size, over the page: a recording plays, a
@@ -659,15 +656,7 @@ function Lightbox({ open, onClose, onOpen, tiles, project, agent, past, caseData
                 </button>
               </div>
             )}
-            {pairOf && (
-              <div className="flex shrink-0 rounded-lg border border-white/10 p-0.5 text-caption" role="group">
-                {(['before', 'after'] as const).map((s) => (
-                  <button key={s} type="button" aria-pressed={side === s} onClick={() => setSide(s)} className={cn('rounded-md px-2.5 py-1 font-medium', side === s ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white')} data-review-side={s}>
-                    {t(s === 'before' ? 'review.evidence.before' : 'review.evidence.after')}
-                  </button>
-                ))}
-              </div>
-            )}
+            {pairOf && <SideSwitch side={side} onSide={(s) => setSide(s === 'before' ? 'before' : 'after')} hint={false} dark />}
           </div>
           <div className={cn('flex min-h-0 flex-1 flex-col', dark ? 'p-3 pt-0' : 'overflow-y-auto')}>{body}</div>
         </DialogContent>
