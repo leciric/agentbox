@@ -12,6 +12,7 @@ import (
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/gitrepo"
+	"agentbox/internal/incus"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
 )
@@ -402,17 +403,20 @@ func TestStoppedSince(t *testing.T) {
 	d, _, repo := stoppedProject(t)
 	ctx := context.Background()
 	a := stoppedAgent(t, d, repo, "a1", "", 10*day)
-	started := time.Now().Add(-3 * day).Truncate(time.Second)
+	now := time.Now()
+	started := now.Add(-3 * day).Truncate(time.Second)
 	for _, c := range []struct {
 		name    string
 		started time.Time
 		want    time.Time
 	}{
-		{"stopped after its last start", time.Now().Add(-20 * day), time.Now().Add(-10 * day)},
+		{"stopped after its last start", now.Add(-20 * day), now.Add(-10 * day)},
 		{"started again since", started, started},
 	} {
 		d.setInstances(t, stoppedInstances(c.started, nil, a))
-		statuses, err := d.srv.manager(nil).List(ctx, a.Project)
+		// Incus' listing is cached for a second: without Fresh the second
+		// case would read the first one's instances.
+		statuses, err := d.srv.manager(nil).List(incus.Fresh(ctx), a.Project)
 		if err != nil || len(statuses) != 1 {
 			t.Fatalf("List = %+v, %v", statuses, err)
 		}
