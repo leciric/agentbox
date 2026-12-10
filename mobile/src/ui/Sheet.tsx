@@ -7,12 +7,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useT } from '../lib/i18n.tsx';
 import { colors } from './theme.ts';
 
-export function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title?: string; children: ReactNode; footer?: string }) {
+// label names the sheet for a screen reader; title, when given, also shows.
+export function Sheet({ open, onClose, label, title, children, footer }: { open: boolean; onClose: () => void; label: string; title?: string; children: ReactNode; footer?: string }) {
   const t = useT();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={t('common.close')} />
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent accessibilityLabel={label}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('common.close')} />
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 10 }]}>
         <View style={styles.grip} />
         {title ? <Text style={styles.title}>{title}</Text> : null}

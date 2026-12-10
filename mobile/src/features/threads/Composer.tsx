@@ -176,7 +176,7 @@ export function Composer({
       )}
       <Setup chatRef={chatRef} chat={chat} tool={tool} project={project} />
       <View style={styles.row}>
-        <AttachButton busy={attaching} left={room(images)} onPick={(from) => void attach(from)} />
+        <AttachButton busy={attaching || send.isPending} left={room(images)} onPick={(from) => void attach(from)} />
         <TextInput
           value={text}
           onChangeText={setText}
@@ -279,7 +279,7 @@ function AttachButton({ busy, left, onPick }: { busy: boolean; left: number; onP
       <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.attach')} onPress={show} disabled={busy} style={[styles.attach, busy && { opacity: 0.4 }]} testID="composer-attach">
         <Text style={styles.plus}>+</Text>
       </Pressable>
-      <Sheet open={open} onClose={() => setOpen(false)} title={t('mobile.chat.attach')}>
+      <Sheet open={open} onClose={() => setOpen(false)} label={t('mobile.chat.attach')} title={t('mobile.chat.attach')}>
         <SheetRow icon={<Text style={styles.rowIcon}>◉</Text>} label={t('mobile.chat.camera')} onPress={() => pick(fromCamera)} />
         <SheetRow icon={<Text style={styles.rowIcon}>▦</Text>} label={t('mobile.chat.library')} onPress={() => pick(() => fromLibrary(left))} />
         <SheetRow icon={<Text style={styles.rowIcon}>⎘</Text>} label={t('mobile.chat.paste')} disabled={!pasteable} note={pasteable ? undefined : t('mobile.chat.noClipboardImage')} onPress={() => pick(fromClipboard)} />
@@ -344,7 +344,7 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
           testID="composer-effort"
         />
       )}
-      <Sheet open={open === 'setup'} onClose={() => setOpen(undefined)} footer={rows.length > 0 ? t(project ? 'chat.runner.applies' : 'chat.runner.appliesNow') : undefined}>
+      <Sheet open={open === 'setup'} onClose={() => setOpen(undefined)} label={t('chat.setup.label', { setup: setupText(current, p) })} footer={rows.length > 0 ? t(project ? 'chat.runner.applies' : 'chat.runner.appliesNow') : undefined}>
         {(rows.length > 0 || runners.isPending || runners.isError) && (
           <>
             <SheetHeading>{t('chat.runner.title')}</SheetHeading>
@@ -370,7 +370,7 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
         {p.contextWindow && <OptionRows heading={t('mobile.chat.contextWindow')} option={p.contextWindow} onPick={pick} />}
       </Sheet>
       {p.effort && (
-        <Sheet open={open === 'effort'} onClose={() => setOpen(undefined)}>
+        <Sheet open={open === 'effort'} onClose={() => setOpen(undefined)} label={t('chat.options.effort')}>
           <OptionRows heading={t('chat.options.effort')} option={p.effort} onPick={pick} />
         </Sheet>
       )}
