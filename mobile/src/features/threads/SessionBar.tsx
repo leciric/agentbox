@@ -6,7 +6,7 @@
 // + to open a new one at once, untitled until its first turn names it. The
 // same sessions as the desktop's tabs (internal/state/leadsessions.go), in
 // their order, the pinned first, which only the desktop changes.
-import { Pin, Plus, TriangleAlert } from 'lucide-react-native';
+import { Pin, Plus, TriangleAlert } from '../../ui/lucide.tsx';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { useT } from '../../lib/i18n.tsx';

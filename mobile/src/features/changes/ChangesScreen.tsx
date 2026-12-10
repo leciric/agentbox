@@ -12,7 +12,7 @@
 //   /changes/<project>?pr=<number>[&path=<file>]   a pull request's, from GitHub
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronLeft, ChevronRight, WrapText } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, WrapText } from '../../ui/lucide.tsx';
 import { memo, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
