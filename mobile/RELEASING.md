@@ -13,10 +13,10 @@ repository: keys live in EAS credentials, and `.gitignore` blocks the usual file
      key** for `eas submit`, and the **APNs key** (`.p8`) under iOS → Push Notifications. Never commit the `.p8`.
    - **Android**: the upload keystore (EAS makes it) and a **Google Play service account JSON** for submit
      (Play Console → API access).
-   - **Firebase** (for FCM push, once the app uses it): store `google-services.json` as an EAS file
+   - **Firebase** (for FCM push, which the app now uses through Expo push tokens): store `google-services.json` as an EAS file
      environment variable (`eas env:create --name GOOGLE_SERVICES_JSON --type file --visibility secret`), upload
      the FCM V1 service-account key under Android → Push Notifications, and reference the variable from
-     `android.googleServicesFile` (needs an `app.config.js`) when push lands. The app has no push code yet.
+     `android.googleServicesFile` (needs an `app.config.js`) so Android builds can receive push. Expo's push service delivers the notifications (the daemon posts to it); no key of ours is needed for iOS beyond the APNs key above.
 
 ## Versions
 
@@ -46,7 +46,7 @@ Play's floor. Raise `MIN` in `scripts/check-target-sdk.mjs` when Play does).
   daemon (local network or their tunnel) and stores its pairing token on the device (Keychain / Keystore).
   It has no analytics, ads or tracking and sends nothing to us. Answer "no data collected", "no tracking",
   and for Data safety, data encrypted in transit: **no** for the local-network HTTP case, so describe it in
-  the notes (the tunnel is HTTPS). Re-answer both if push, crash reporting or analytics are added.
+  the notes (the tunnel is HTTPS). The app registers an Expo push token with the user's own daemon (not with us); declare it as device ID / notification token handling in both forms, not linked to identity. Re-answer both if crash reporting or analytics are added.
   `ios.privacyManifests` in `app.json` matches this.
 - Camera is used only to scan the pairing QR code; local network is used to reach the daemon.
 - Export compliance: `ITSAppUsesNonExemptEncryption` is false (HTTPS only).
