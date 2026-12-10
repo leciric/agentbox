@@ -67,7 +67,8 @@ export function Composer({
   chat?: T.ChatSession;
   // tool is the chat's AI tool before a session says so.
   tool: string;
-  // project is set for a lead's chat, whose AI tool and account can change.
+  // project is set for a lead's chat, which switches AI tool at its next
+  // message; an agent's switches at once.
   project?: string;
   // lead is set in a project's chat: who a message can go to.
   lead?: { project: string; session: string; sessions: T.LeadSession[] };
@@ -289,13 +290,13 @@ function AttachButton({ busy, left, onPick }: { busy: boolean; left: number; onP
 
 // Setup is the row of chips over the input: what runs the chat, read as
 // "Claude Code · Opus · 200k", and its effort. Each opens a sheet of its
-// choices; a lead's first sheet also has its AI tools and accounts.
+// choices; its first sheet also has the AI tools and accounts the chat can run.
 function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.ChatSession; tool: string; project?: string }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<'setup' | 'effort' | undefined>();
   const p = pickers(chat);
-  const runners = useQuery({ queryKey: ['chatRunners', project], queryFn: () => api.chatRunners(project!), enabled: !!project, refetchInterval: open === 'setup' ? 30_000 : false });
+  const runners = useQuery({ queryKey: ['chatRunners', chatRef], queryFn: () => api.chatRunners(chatRef), refetchInterval: open === 'setup' ? 30_000 : false });
   const done = (s?: T.ChatSession) => {
     if (s) queryClient.setQueryData<T.ChatThread>(chatKey(chatRef), (th) => (th ? { ...th, session: s } : th));
     void queryClient.invalidateQueries({ queryKey: chatKey(chatRef) });
@@ -303,10 +304,11 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
   const failed = (err: unknown) => Alert.alert(t('mobile.chat.couldntChange', { error: message(err) }));
   const set = useMutation({ mutationFn: ({ id, value }: { id: string; value: string }) => api.setChatOption(chatRef, id, value), onSuccess: done, onError: failed });
   const choose = useMutation({
-    mutationFn: (c: RunnerChoice) => api.setChatRunner(project!, { tool: c.tool, account: c.account }),
+    mutationFn: (c: RunnerChoice) => api.setChatRunner(chatRef, { tool: c.tool, account: c.account }),
     onSuccess: (s) => {
-      void queryClient.invalidateQueries({ queryKey: ['chatRunners', project] });
-      void queryClient.invalidateQueries({ queryKey: ['projectChat', project] });
+      void queryClient.invalidateQueries({ queryKey: ['chatRunners', chatRef] });
+      if (project) void queryClient.invalidateQueries({ queryKey: ['projectChat', project] });
+      else void queryClient.invalidateQueries({ queryKey: ['agents'] });
       done(s);
     },
     onError: failed,
@@ -315,7 +317,7 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
   const next = chat?.nextTool || runners.data?.nextTool;
   const rows = runners.data ? runnerChoices(runners.data) : [];
   const several = (of: string) => rows.filter((r) => r.tool === of).length > 1;
-  const setupOpens = !!project || !!p.model || !!p.contextWindow;
+  const setupOpens = rows.length > 0 || !!p.model || !!p.contextWindow;
   if (!setupOpens && !p.effort) return null;
   const pick = (option: T.ChatOption, value: string) => {
     if (value !== option.value) set.mutate({ id: option.id, value });
@@ -342,8 +344,8 @@ function Setup({ chatRef, chat, tool, project }: { chatRef: string; chat?: T.Cha
           testID="composer-effort"
         />
       )}
-      <Sheet open={open === 'setup'} onClose={() => setOpen(undefined)} footer={project ? t('chat.runner.applies') : undefined}>
-        {project && (
+      <Sheet open={open === 'setup'} onClose={() => setOpen(undefined)} footer={rows.length > 0 ? t(project ? 'chat.runner.applies' : 'chat.runner.appliesNow') : undefined}>
+        {(rows.length > 0 || runners.isPending || runners.isError) && (
           <>
             <SheetHeading>{t('chat.runner.title')}</SheetHeading>
             {runners.isPending && <Text style={styles.sheetNote}>{t('common.loading')}</Text>}

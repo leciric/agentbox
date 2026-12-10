@@ -1,5 +1,5 @@
 // What runs a chat, as the composer's pickers show it: the AI tool and
-// account (a lead's only: an agent's tool is fixed), the model and context
+// account, the model and context
 // window, and the reasoning effort. The tool's menus arrive with the session
 // (ChatSession.options, over ACP); a lead's tools and accounts from
 // GET …/chat/runners. After the desktop's SessionOptions and SetupChip
@@ -56,13 +56,20 @@ export interface RunnerChoice {
 // runnerChoices lists the rows: each tool in the daemon's order, and a tool
 // with several accounts once per account, so the account is chosen in the
 // same tap. A tool that isn't signed in stays on the list, disabled, saying
-// how to sign in. As lib/leadRunner.ts's runnerChoices.
+// how to sign in, or that the agent's machine hasn't it. As
+// lib/leadRunner.ts's runnerChoices.
 export function runnerChoices(runners: T.LeadRunners): RunnerChoice[] {
   const target = runners.nextTool || runners.tool;
   const out: RunnerChoice[] = [];
-  for (const r of runners.runners) {
+  for (const r of runners.runners ?? []) {
     const opencode = r.tool === 'opencode' && r.ready ? runners.toolAccounts?.opencode : undefined;
-    const note = !r.ready ? t('chat.runner.notSignedIn', { tool: r.name }) : !r.installed ? t('chat.runner.installs') : opencode || undefined;
+    const note = r.missing
+      ? t('chat.runner.notInMachine', { tool: r.name })
+      : !r.ready
+        ? t('chat.runner.notSignedIn', { tool: r.name })
+        : !r.installed
+          ? t('chat.runner.installs')
+          : opencode || undefined;
     const accounts = r.accounts ?? [];
     const on = r.tool === 'claude' ? runners.account : runners.toolAccounts?.[r.tool];
     if (accounts.length > 1) {

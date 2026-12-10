@@ -52,6 +52,10 @@ test('a lead’s runner rows: one per account, the current one marked, a tool no
   );
   assert.match(rows[2].note ?? '', /Codex/);
   assert.ok(rows[3].note);
+  // A tool the agent's machine hasn't says so, rather than how to sign in.
+  const missing = runnerChoices({ ...runners, runners: [{ tool: 'codex', name: 'Codex', ready: false, installed: false, missing: true }] });
+  assert.match(missing[0].note ?? '', /machine/);
+  assert.deepEqual(runnerChoices({ tool: 'claude' } as T.LeadRunners), []);
   // A switch waiting for the next message is what's marked.
   assert.deepEqual(
     runnerChoices({ ...runners, nextTool: 'opencode' }).filter((r) => r.current).map((r) => r.tool),
