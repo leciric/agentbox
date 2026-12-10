@@ -78,11 +78,40 @@ type Conn struct {
 	pending map[int64]chan response
 	err     error // why the connection ended, once done is closed
 	done    chan struct{}
+
+	// legacy are the sessions whose agent answers with modes and models
+	// rather than configOptions, by session ID (legacy.go).
+	legacy map[string]*legacySession
+
+	firstID int64
+	orphan  func(result json.RawMessage, err *Error)
 }
 
 // NewConn reads messages from r until it ends, and writes to w.
 func NewConn(r io.Reader, w io.Writer, h Handler) *Conn {
-	c := &Conn{w: w, handler: h, pending: map[int64]chan response{}, done: make(chan struct{})}
+	return NewConnWith(r, w, h, ConnOptions{})
+}
+
+// ConnOptions are for a connection to an agent that another client spoke to
+// before: a pool agent's adapter, reattached to by a daemon that started
+// after the one that launched it.
+type ConnOptions struct {
+	// FirstID is the id of the connection's first request, above any the
+	// client before it sent, whose answers may still come.
+	FirstID int64
+	// Orphan, when set, gets each response to a request with an id below
+	// FirstID: the client before this one sent it. It is called on the
+	// goroutine that reads the connection, as Handler's methods are, and must
+	// not block.
+	Orphan func(result json.RawMessage, err *Error)
+}
+
+// NewConnWith is NewConn with o.
+func NewConnWith(r io.Reader, w io.Writer, h Handler, o ConnOptions) *Conn {
+	c := &Conn{w: w, handler: h, pending: map[int64]chan response{}, done: make(chan struct{}), firstID: o.FirstID, orphan: o.Orphan}
+	if o.FirstID > 0 {
+		c.nextID = o.FirstID - 1
+	}
 	go c.read(r)
 	return c
 }
@@ -99,15 +128,29 @@ func (c *Conn) Err() error {
 // Call sends a request and waits for its response, which it decodes into
 // result unless result is nil.
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
-	raw, err := json.Marshal(params)
+	raw, err := c.callLegacy(ctx, method, params)
 	if err != nil {
 		return err
+	}
+	if result != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, result); err != nil {
+			return fmt.Errorf("%s: reading the response: %w", method, err)
+		}
+	}
+	return nil
+}
+
+// call sends a request and waits for its response, which it returns as sent.
+func (c *Conn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
 	}
 	ch := make(chan response, 1)
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("%s: %w", method, c.err)
+		return nil, fmt.Errorf("%s: %w", method, c.err)
 	}
 	c.nextID++
 	id := c.nextID
@@ -116,22 +159,17 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 
 	if err := c.write(message{JSONRPC: "2.0", ID: json.RawMessage(strconv.FormatInt(id, 10)), Method: method, Params: raw}); err != nil {
 		c.forget(id)
-		return fmt.Errorf("%s: %w", method, err)
+		return nil, fmt.Errorf("%s: %w", method, err)
 	}
 	select {
 	case res := <-ch:
 		if res.err != nil {
-			return fmt.Errorf("%s: %w", method, res.err)
+			return nil, fmt.Errorf("%s: %w", method, res.err)
 		}
-		if result != nil && len(res.result) > 0 {
-			if err := json.Unmarshal(res.result, result); err != nil {
-				return fmt.Errorf("%s: reading the response: %w", method, err)
-			}
-		}
-		return nil
+		return res.result, nil
 	case <-ctx.Done():
 		c.forget(id)
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
@@ -180,6 +218,7 @@ func (c *Conn) read(r io.Reader) {
 	c.err = err
 	pending := c.pending
 	c.pending = nil
+	c.legacy = nil
 	c.mu.Unlock()
 	for _, ch := range pending {
 		ch <- response{err: err}
@@ -201,6 +240,9 @@ func (c *Conn) dispatch(line []byte) {
 			once.Do(func() { c.reply(id, result, err) })
 		})
 	case m.Method != "":
+		if m.Method == MethodSessionUpdate {
+			m.Params = c.legacyUpdate(m.Params)
+		}
 		c.handler.Notify(m.Method, m.Params)
 	case hasID:
 		id, err := strconv.ParseInt(string(m.ID), 10, 64)
@@ -213,6 +255,9 @@ func (c *Conn) dispatch(line []byte) {
 		c.mu.Unlock()
 		switch {
 		case !ok:
+			if c.orphan != nil && id < c.firstID {
+				c.orphan(m.Result, m.Error)
+			}
 		case m.Error != nil:
 			ch <- response{err: m.Error}
 		default:

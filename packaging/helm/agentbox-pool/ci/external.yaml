@@ -1,0 +1,7 @@
+# An external Postgres by Secret, and a runner secret by Secret.
+database:
+  mode: external
+  external:
+    existingSecret: hub-db
+runnerSecret:
+  existingSecret: agentbox-runner-secret

@@ -1,0 +1,7 @@
+# The hub keeps ended placements for 90 days and serves Prometheus metrics.
+hub:
+  poolRetention: 90d
+  metrics:
+    enabled: true
+runnerSecret:
+  value: abx_q_ci

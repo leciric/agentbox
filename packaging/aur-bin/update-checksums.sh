@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 version=${1:-$(awk -F= '/^pkgver=/{print $2}' PKGBUILD)}
-base="https://downloads.agentbox.linting.dev/releases/v$version"
+base="https://github.com/leciric/agentbox/releases/download/v$version"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
