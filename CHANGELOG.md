@@ -3,6 +3,38 @@
 All notable, user-facing changes to AgentBox are documented here, in the style of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nothing older than 0.3.0 is listed.
 
+## [0.20.0](https://github.com/leciric/agentbox/compare/v0.19.0...v0.20.0) (2026-12-10)
+
+
+### Added
+
+* before/after pairs carry a Comparison badge ([#974](https://github.com/leciric/agentbox/issues/974)) ([396f846](https://github.com/leciric/agentbox/commit/396f846ab19396427ebdbb3fd5affd7eff615003))
+* dictate messages by voice from the phone ([#977](https://github.com/leciric/agentbox/issues/977)) ([8c437e8](https://github.com/leciric/agentbox/commit/8c437e857d12361c65a2b76c65747daaf540c3c6))
+* edit or withdraw a chat message while it still waits for the AI tool ([#984](https://github.com/leciric/agentbox/issues/984)) ([4f9fb9c](https://github.com/leciric/agentbox/commit/4f9fb9c27432d7f61b6bd263bccb1d8f46a27a54))
+* pick the AI tool, model and effort, and attach pictures, from the phone's chat ([#987](https://github.com/leciric/agentbox/issues/987)) ([0f8e622](https://github.com/leciric/agentbox/commit/0f8e62290b19d7401569f2e1fc9535f04c1b969e))
+* recordings are kept as recorded unless asked to edit, and one screenshot is the default proof ([#972](https://github.com/leciric/agentbox/issues/972)) ([52c06e6](https://github.com/leciric/agentbox/commit/52c06e65d847b0fe2b94d7de0b7a33671eca4fee))
+* sign in to your hub account on the phone and reach your machines through it ([#988](https://github.com/leciric/agentbox/issues/988)) ([18b6bfa](https://github.com/leciric/agentbox/commit/18b6bfae6c6677c6c4b162347f17f4565754ba79))
+* switch a running agent's chat to another AI tool, carrying the conversation over ([#982](https://github.com/leciric/agentbox/issues/982)) ([e41f870](https://github.com/leciric/agentbox/commit/e41f8700eb926eb3e456d39fe60201108bcb795c))
+* the phone app shows an agent's and a pull request's changed files and each file's diff ([#989](https://github.com/leciric/agentbox/issues/989)) ([c798150](https://github.com/leciric/agentbox/commit/c798150af9aa329b25e1043a62c2dee3d56604f1))
+* the phone app stops, pauses, retires an agent and sets its goal ([#986](https://github.com/leciric/agentbox/issues/986)) ([ea990b3](https://github.com/leciric/agentbox/commit/ea990b3c7b1fb62661942023a7cdcd5ebda63f3a))
+* To review drops claim and gap clutter, and work back from Request changes is marked Updated with what's new ([#975](https://github.com/leciric/agentbox/issues/975)) ([1d81676](https://github.com/leciric/agentbox/commit/1d81676c16f2466a8920c8350fa21d09bf0928fc))
+
+
+### Fixed
+
+* a pool agent its pool lets go of no longer blanks the window with "e is not iterable" ([#976](https://github.com/leciric/agentbox/issues/976)) ([afddfda](https://github.com/leciric/agentbox/commit/afddfdad05d65bcca4a53c44f401881ea0a969a2))
+* a review whose pull request was merged, closed or never opened can be marked reviewed, or reviewed and its agent retired ([#970](https://github.com/leciric/agentbox/issues/970)) ([22b9495](https://github.com/leciric/agentbox/commit/22b9495c5e7f334617317a88b1ef9b9b03e4f748))
+* idle chats keep their history: compacted in place before the cache expires ([#990](https://github.com/leciric/agentbox/issues/990)) ([889084e](https://github.com/leciric/agentbox/commit/889084e8e38c748e805b39b9d3aabc149d1268d7))
+* merging a pull request moves on at once instead of waiting for GitHub ([#979](https://github.com/leciric/agentbox/issues/979)) ([7516e5c](https://github.com/leciric/agentbox/commit/7516e5c85b032deb8ec4bb51d7dfa018a67b6609))
+* the lead keeps an agent until you've reviewed its pull request ([#983](https://github.com/leciric/agentbox/issues/983)) ([d40e1aa](https://github.com/leciric/agentbox/commit/d40e1aa0ae694002de4c41d9d1ae4205df54fbbd))
+* the model is told when its previous turn ended with an error, so it doesn't assume you stopped it ([#981](https://github.com/leciric/agentbox/issues/981)) ([b66faca](https://github.com/leciric/agentbox/commit/b66faca42f0518bb6ceccafd986853398bcc8a1e))
+* What's new shows each nightly's own changes, and its arrows go the right way ([#980](https://github.com/leciric/agentbox/issues/980)) ([8cb0c47](https://github.com/leciric/agentbox/commit/8cb0c47491ab591244c0768f2c0a87e4c33d76e9))
+
+
+### Changed
+
+* Jobs moves from the sidebar into Settings ([#978](https://github.com/leciric/agentbox/issues/978)) ([42bc72a](https://github.com/leciric/agentbox/commit/42bc72af3665d1a33eb1d6ee28943f310463fea1))
+
 ## [0.19.0](https://github.com/leciric/agentbox/compare/v0.18.0...v0.19.0) (2026-12-08)
 
 
