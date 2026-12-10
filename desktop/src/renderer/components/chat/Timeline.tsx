@@ -35,6 +35,7 @@ import { SentPicks } from './PickChip';
 import { Markdown } from './Markdown';
 import { MessageMenu } from './MessageMenu';
 import { TurnMarker } from './TurnMarker';
+import { AsideMessage } from './WaitingMessage';
 import { ChatRefContext } from './chatRef';
 import { SubagentCard, WorkGroup } from './Work';
 import { BackgroundRow } from './BackgroundTasks';
@@ -111,9 +112,15 @@ const TimelineRow = memo(
         const message = (
           <div className={cn('group flex flex-col gap-1 pb-4 pt-1', author ? 'items-start' : 'items-end')} data-chat-item={row.item.kind === 'aside' ? 'aside' : 'user'} data-chat-id={row.item.id} data-chat-author={author?.id}>
             {author && <AuthorName person={author} />}
-            <UserMessage item={row.item} chatRef={chatRef} author={author} />
-            {row.item.delivery === failed ? <NotSent item={row.item} /> : isQueued(row.item) ? <Away item={row.item} /> : (row.item.kind === 'aside' || isSending(row.item) || row.item.delivery === 'starting') && <Delivered item={row.item} />}
-            {!isSending(row.item) && !isQueued(row.item) && <Meta item={row.item} className={author ? 'pl-1' : 'justify-end pr-1'} />}
+            {row.item.kind === 'aside' && row.item.delivery !== failed && !isQueued(row.item) ? (
+              <AsideMessage item={row.item} chatRef={chatRef} message={<UserMessage item={row.item} chatRef={chatRef} author={author} />} delivered={<Delivered item={row.item} />} />
+            ) : (
+              <>
+              <UserMessage item={row.item} chatRef={chatRef} author={author} />
+              {row.item.delivery === failed ? <NotSent item={row.item} /> : isQueued(row.item) ? <Away item={row.item} /> : (row.item.kind === 'aside' || isSending(row.item) || row.item.delivery === 'starting') && <Delivered item={row.item} />}
+              </>
+            )}
+            {row.item.delivery !== 'withdrawn' && !isSending(row.item) && !isQueued(row.item) && <Meta item={row.item} className={author ? 'pl-1' : 'justify-end pr-1'} />}
           </div>
         );
         // Not yet sent, it has no id the daemon knows to fork at.
