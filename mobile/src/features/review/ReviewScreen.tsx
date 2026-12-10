@@ -14,7 +14,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare, Play } from '../../ui/lucide.tsx';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
