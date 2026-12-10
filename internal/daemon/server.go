@@ -208,6 +208,15 @@ type Server struct {
 	// as review (reviewheadline.go); nil makes none, which is what a test
 	// that isn't about them wants.
 	askHeadline func(ctx context.Context, a state.Agent, model, ask string) (string, error)
+	// poolWIP is a pool agent's worktree as its runner has it now
+	// (agent.Manager.PoolWorkInProgress), which a finish measures what it
+	// hasn't pushed from (latefinish.go).
+	poolWIP func(ctx context.Context, a state.Agent) (commit, head string, err error)
+	// lateTried is the open pull request (agent ref → number and head) a
+	// late finish was last tried for, so the PR watch tries each once.
+	lateTried sync.Map
+	// lateFinishing is the agents a late finish is being worked out for.
+	lateFinishing sync.Map
 	// askReview is the review of an agent's finished work (finishreview.go):
 	// a prompt with images in a session of its own, on the review's model.
 	// Nil skips the review, which is what a test's daemon does unless it is
@@ -744,6 +753,9 @@ func New(cfg Config) (*Server, error) {
 		},
 	}
 	s.askLead, s.askAside = s.askLeadSession, s.askAsideSession
+	s.poolWIP = func(ctx context.Context, a state.Agent) (string, string, error) {
+		return s.manager(io.Discard).PoolWorkInProgress(ctx, a)
+	}
 	s.askHeadline = func(ctx context.Context, a state.Agent, model, ask string) (string, error) {
 		answer, _, err := s.chat.AskAsideWith(ctx, a, model, []acp.ContentBlock{{Type: "text", Text: ask}}, state.TokensReview)
 		return answer, err

@@ -224,31 +224,32 @@ func (s *Server) goalAfterTurn(ctx context.Context, a state.Agent, end chat.Turn
 // with no checks is met by the agent finishing, which this isn't. A woken
 // turn that ends waiting again — a monitor's every line — isn't checked
 // again: the turn that started the wait was. It reports whether the goal is
-// now blocked: the agent asks the user, and nothing more is to be said.
-func (s *Server) goalWhileWaiting(ctx context.Context, a state.Agent, end chat.TurnEnd) bool {
+// now blocked (the agent asks the user, and nothing more is to be said), and
+// whether it is met now, which makes the work one to review (lateFinish).
+func (s *Server) goalWhileWaiting(ctx context.Context, a state.Agent, end chat.TurnEnd) (blocked, met bool) {
 	stored, ok, err := s.store.AgentGoalOf(ctx, a.Project, a.Name)
 	if err != nil || !ok || stored.Source != api.GoalSourceAgentBox || stored.Status != api.GoalActive {
-		return false
+		return false, false
 	}
 	g := stored.AgentGoal
 	if m := goalBlockedLine.FindStringSubmatch(end.LastMessage); m != nil {
 		g.LastUnmet = "The agent says: " + cmp.Or(strings.TrimSpace(m[1]), "it is blocked")
 		s.blockGoal(ctx, a, g)
-		return true
+		return true, false
 	}
 	if len(g.Checks) == 0 || (end.Woken && s.isToldWaiting(a)) {
-		return false
+		return false, false
 	}
 	missing := s.checkGoalNow(ctx, a, &g)
 	if len(missing) == 0 {
 		g.Status, g.LastUnmet = api.GoalMet, ""
 		s.saveGoal(ctx, a, g, api.GoalMet)
-		return false
+		return false, true
 	}
 	g.Checked++
 	g.LastUnmet = strings.Join(missing, "; ")
 	s.saveGoal(ctx, a, g, "checked")
-	return false
+	return false, false
 }
 
 // checkGoalNow runs g's checks, recording how each went and when on g, and

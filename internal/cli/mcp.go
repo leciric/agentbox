@@ -1108,15 +1108,22 @@ func agentDiff(ctx context.Context, c *api.Client, agent string, stat bool, path
 	if path != "" {
 		paths = []string{path}
 	}
-	diff, err := c.AgentDiff(ctx, agent, stat, paths...)
+	got, err := c.AgentDiffOf(ctx, agent, stat, paths...)
 	if err != nil {
 		return "", err
 	}
+	diff := got.Diff
 	if strings.TrimSpace(diff) == "" {
+		in := ""
 		if path != "" {
-			return fmt.Sprintf("%s has changed nothing in %s.", agent, path), nil
+			in = " in " + path
 		}
-		return agent + " has changed nothing.", nil
+		// A pool agent's diff is its branch as it pushed it: what it
+		// committed in its runner's pod and didn't push isn't there to see.
+		if got.Pool {
+			return fmt.Sprintf("%s has pushed no change%s. It runs on a pool, so commits or files it hasn't pushed aren't shown: ask it whether it has any, and to push them.", agent, in), nil
+		}
+		return fmt.Sprintf("%s has changed nothing%s.", agent, in), nil
 	}
 	if stat || len(diff) <= maxChatDiff {
 		return diff, nil

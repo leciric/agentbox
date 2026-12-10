@@ -635,3 +635,31 @@ func TestDescribeRememberedSaysWhenASupersedeWasHeld(t *testing.T) {
 		t.Errorf("describeRemembered = %q", got)
 	}
 }
+
+// An empty diff of a pool agent's is its pushed branch's: the chat isn't told
+// it changed nothing, which commits it didn't push would make untrue.
+func TestAgentDiffOfAPoolAgentSaysWhatItCannotSee(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "lead.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := false
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(api.LeadAgentDiff{Pool: pool})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	c := api.NewClient(socket)
+
+	out, err := agentDiff(context.Background(), c, "agent-01", false, "")
+	if err != nil || out != "agent-01 has changed nothing." {
+		t.Fatalf("a local agent's empty diff = %q, %v", out, err)
+	}
+	pool = true
+	out, err = agentDiff(context.Background(), c, "agent-58", false, "server.mjs")
+	if err != nil || strings.Contains(out, "changed nothing") || !strings.Contains(out, "agent-58 has pushed no change in server.mjs") {
+		t.Fatalf("a pool agent's empty diff = %q, %v", out, err)
+	}
+}

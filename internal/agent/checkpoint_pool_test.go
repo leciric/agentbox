@@ -139,6 +139,15 @@ func TestPoolAgentCheckpoints(t *testing.T) {
 	if cp4.Head != own || !strings.Contains(files(cp4.Commit), "later.txt") {
 		t.Fatalf("turn 4 = %+v with %s; want it on %s", cp4, files(cp4.Commit), own)
 	}
+	// What a finish measures its unpushed work from: the same worktree, on
+	// the commit it never pushed.
+	nowWIP, wipHead, wipErr := f.m.PoolWorkInProgress(ctx, a)
+	if wipErr != nil {
+		t.Fatal(wipErr)
+	}
+	if wipHead != own || nowWIP != cp4.Commit {
+		t.Fatalf("work in progress = %s on %s; want turn 4's %s on %s", nowWIP, wipHead, cp4.Commit, own)
+	}
 
 	// Rolling back to turn 2: the branch returns to the starting commit,
 	// hello.txt is uncommitted again, later.txt is gone, and what it had is

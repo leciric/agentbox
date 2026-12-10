@@ -459,7 +459,7 @@ func (s *Server) leadAgentDiff(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(w, http.StatusOK, map[string]string{"diff": diff})
+	return writeJSON(w, http.StatusOK, api.LeadAgentDiff{Diff: diff, Pool: onPool(a)})
 }
 
 // leadRunInAgent runs a command in one of the project's agents' machines, for

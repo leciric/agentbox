@@ -301,7 +301,10 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 		return
 	}
 	heads := agentHeads(p.Root, agents)
-	if len(triggers) == 0 && len(rows) == 0 && len(marks) == 0 && !slices.ContainsFunc(heads, func(h agentHead) bool { return h.tip != "" }) {
+	// A pool agent's branch here stays where it started until it is fetched
+	// back from GitHub, so it may have a pull request whatever its tip says.
+	pooled := slices.ContainsFunc(agents, func(a state.Agent) bool { return !a.IsLead() && a.Branch != "" && onPool(a) })
+	if len(triggers) == 0 && len(rows) == 0 && len(marks) == 0 && !pooled && !slices.ContainsFunc(heads, func(h agentHead) bool { return h.tip != "" }) {
 		// No agent has anything of its own that could be in a pull request,
 		// and no trigger waits for anything: nothing to ask GitHub.
 		schedule(now.Add(prWatchIdle), 0, map[int]github.WatchedPR{})
@@ -361,6 +364,18 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	for _, a := range agents {
 		ids[a.Name] = a.ID
 	}
+	// Each agent's open pull request, which brings one whose last finish had
+	// nothing to review into "Ready to review" (lateFinish), watch or not.
+	opened := map[string]api.PullRequest{}
+	for _, pr := range watch.Open {
+		for _, h := range heads {
+			if _, seen := opened[h.agent]; !seen && h.claimsHead(pr.HeadBranch, pr.HeadSHA) {
+				opened[h.agent] = *watchedToAPI(pr)
+				break
+			}
+		}
+	}
+	s.lateFinishForPRs(agents, opened)
 	for _, pr := range watch.Open {
 		if _, ok := followed[pr.Number]; ok || !watchPRs {
 			continue

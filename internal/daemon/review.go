@@ -31,8 +31,7 @@ import (
 // changing that one function.
 
 // finishOf is the finish "Ready to review" counts: a's newest finished
-// event with something to show (outcome done; an event from before outcomes
-// has none), unless a turn ended differently since — it asked, failed, lost
+// event with work to review (reviewable), unless a turn ended differently since — it asked, failed, lost
 // its chat or stalled — or a turn of its chat is running now, which means
 // it's at work again.
 func (s *Server) finishOf(ctx context.Context, a state.Agent) (api.AgentEvent, bool) {
@@ -50,7 +49,7 @@ func (s *Server) finishOf(ctx context.Context, a state.Agent) (api.AgentEvent, b
 		}
 		switch ev.Kind {
 		case api.AgentFinished:
-			return ev, ev.Outcome != api.AgentOutcomeIdle
+			return ev, reviewable(ev)
 		case api.AgentAsking, api.AgentFailed, api.AgentChatLost, api.AgentStalled, api.AgentLimited:
 			return api.AgentEvent{}, false
 		}

@@ -576,7 +576,14 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		// each of those turns ends waiting too. Its goal is checked, though
 		// not sent back (goalWhileWaiting); one it says is blocked is the
 		// agent asking instead.
-		if s.goalWhileWaiting(ctx, a, end) {
+		blocked, met := s.goalWhileWaiting(ctx, a, end)
+		if blocked {
+			return
+		}
+		// Its goal met is its work done, whatever it still waits on: it is
+		// recorded as a finish, to review, rather than left for a turn that
+		// may never end otherwise.
+		if met && s.lateFinish(ctx, a, lateGoalMet, false) {
 			return
 		}
 		s.setOutcome(a, "", "")
@@ -593,7 +600,7 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	}
 	closing := closingWords(end.LastMessage)
 	pr := s.prFor(ctx, a)
-	changes := s.changesNow(ctx, a, prBase(pr)...)
+	changes := s.finishChanges(ctx, a, prBase(pr)...)
 	if v == verdictUnsure {
 		v = verdictEnded
 		if !shows(changes, pr) {
@@ -631,11 +638,22 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		s.tellLeadAbout(ctx, a, askingNotice(a, q), chat.NoticeOptions{Act: s.leadIsWaiting(a)}, peerEvent{Status: state.RemoteAsking, Summary: q})
 		return
 	}
+	s.recordFinish(ctx, a, finishedEvent(a, changes, pr, end.LastMessage, time.Now()))
+}
+
+// recordFinish records ev, a's finish, and takes it on from there: the
+// review's headline, the chat's notice, the review of the work. A turn's end
+// comes here (noticeAgentFinished), and so does a finish recorded after it,
+// once the agent has work to review that its turn's end didn't (lateFinish).
+func (s *Server) recordFinish(ctx context.Context, a state.Agent, ev api.AgentEvent) {
+	changes, pr := api.AgentChanges{}, ev.PR
+	if ev.Changes != nil {
+		changes = *ev.Changes
+	}
 	// An agent that finished has often just pushed: the watch looks now, and
 	// the Pull requests tab re-reads GitHub rather than waiting out its cache.
 	s.prWatch.poke(a.Project)
 	s.pullsMoved(a.Project)
-	ev := finishedEvent(a, changes, pr, end.LastMessage, time.Now())
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone

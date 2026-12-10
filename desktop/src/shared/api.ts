@@ -2496,6 +2496,7 @@ export interface AgentChanges {
   insertions: number;
   deletions: number;
   dirty: boolean;
+  unpushed?: boolean;
 }
 
 export interface RetireAdvice {
@@ -2686,6 +2687,7 @@ export interface AgentEvent {
   question?: string;
   review?: AgentReview;
   adversarial?: AdversarialReview;
+  late?: string;
   at: string;
 }
 
