@@ -69,24 +69,42 @@ func (m *Manager) hidden(ctx context.Context, a state.Agent, ask, kind string, h
 	if err != nil {
 		return "", err
 	}
+	ad, err := c.beginHidden(hold)
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return c.runHidden(ctx, ad, ask, kind, nil)
+}
+
+// beginHidden readies the chat's session for a hidden prompt: the chat holds
+// what would land in the middle of it, and the user's messages too when hold
+// is set, until runHidden ends it. It answers ErrBusy while a turn or another
+// hidden prompt runs. The conversation is locked, and stays so.
+func (c *conversation) beginHidden(hold bool) (*adapter, error) {
 	switch {
 	case c.turn != nil, c.rolling:
-		c.mu.Unlock()
-		return "", ErrBusy
+		return nil, ErrBusy
 	case !c.wakeForPrompt():
-		c.mu.Unlock()
-		return "", errNoSession
+		return nil, errNoSession
 	}
-	ad := c.adapter
 	c.rolling, c.holding, c.capture = true, hold, &strings.Builder{}
 	c.stopCacheClock()
-	c.mu.Unlock()
+	return c.adapter, nil
+}
 
+// runHidden sends the prompt beginHidden readied for, and ends it. done, when
+// set, hears how it went under the lock, before what waited is delivered.
+// Called off the lock.
+func (c *conversation) runHidden(ctx context.Context, ad *adapter, ask, kind string, done func(answer string, err error)) (string, error) {
 	answer, askErr := c.consolidate(ctx, ad, ask, kind)
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.capture, c.holding = nil, false
+	if done != nil {
+		done(answer, askErr)
+	}
 	// Whatever happened, the chat stops holding things back, and what waited
 	// is delivered into the session it was always going to land in.
 	c.settleRolling()

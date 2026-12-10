@@ -147,7 +147,7 @@ func (s *Store) ArchiveAgent(ctx context.Context, a Agent, task string, pr Archi
 		`DELETE FROM agent_goals WHERE project = ? AND agent = ?`,
 		`DELETE FROM agent_tasks WHERE project = ? AND agent = ?`,
 		// The session lived in its machine, which is gone: nothing resumes it.
-		`UPDATE chats SET session_id = '', handoff = '' WHERE project = ? AND agent = ?`,
+		`UPDATE chats SET session_id = '', handoff = '', idle_since = 0, idle_context = 0 WHERE project = ? AND agent = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, a.Project, a.Name); err != nil {
 			return err

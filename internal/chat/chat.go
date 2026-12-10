@@ -93,9 +93,15 @@ type Manager struct {
 	// CacheTTL, when set, is how long a Claude Code chat's prompt cache lasts
 	// after its session was last used: five minutes or an hour, depending on
 	// its settings and its account (the daemon's cacheTTL). 0 leaves the chat
-	// alone. With it, a chat left idle that long carries on from a summary in
-	// a fresh session (idlecompact.go). Called off the conversation's lock.
+	// alone. With it, a chat left idle is compacted in its own session shortly
+	// before its cache expires, or carried on from a summary in a fresh one if
+	// the cache has expired already (idlecompact.go). Called off the
+	// conversation's lock.
 	CacheTTL func(a state.Agent) time.Duration
+	// KeepIdle, when set, says why an idle chat is to be left as it is rather
+	// than compacted — its session snoozed or settled, or waiting on the user
+	// — or "" to go ahead. Called off the conversation's lock.
+	KeepIdle func(a state.Agent) string
 	// Continued, when set, is called after an idle chat was carried on from a
 	// summary that way, so the daemon can take down the card that offered to
 	// compact it (cachecard.go). Off the lock, in a goroutine of its own.
@@ -310,6 +316,7 @@ func (m *Manager) conversation(a state.Agent) (*conversation, error) {
 	prev := c.agent
 	c.agent = a
 	c.usedAt = m.now()
+	fresh := !c.loaded
 	if err := c.load(); err != nil {
 		c.mu.Unlock()
 		return nil, err
@@ -325,6 +332,10 @@ func (m *Manager) conversation(a state.Agent) (*conversation, error) {
 	}
 	c.session.Tool = c.agent.AI
 	c.syncRunner()
+	if fresh {
+		// Idle under an earlier daemon: its cache may still be warm.
+		c.resumeCacheClock()
+	}
 	return c, nil
 }
 
@@ -768,7 +779,7 @@ func (c *conversation) beginResumedTurn(it *api.ChatItem, text string, sent atta
 	// Whatever the turn was waiting for, it is running now: a pending resume
 	// has been overtaken, and the limit isn't what the session is doing.
 	c.endLimit()
-	c.stopCacheClock()
+	c.busyAgain()
 	if c.adapter != nil {
 		// Tasks that end from here on end during this turn, which reads them.
 		c.adapter.woke = nil
@@ -1693,6 +1704,9 @@ type conversation struct {
 	// (idlecompact.go).
 	cacheTimer Timer
 	cacheGen   uint64
+	// idleCompacted says the session was compacted since its last turn,
+	// by AgentBox or by its tool, so this idle spell compacts no more.
+	idleCompacted bool
 
 	// The running turn's open text item, tool calls, plan and unanswered permission requests.
 	open        *api.ChatItem

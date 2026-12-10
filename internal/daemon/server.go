@@ -718,6 +718,7 @@ func New(cfg Config) (*Server, error) {
 		Finished:          s.agentFinished,
 		LeadIdle:          s.leadCacheIdle,
 		CacheTTL:          s.chatCacheTTL,
+		KeepIdle:          s.chatKeepIdle,
 		Continued:         s.chatContinued,
 		Idle:              s.leadIdle,
 		TurnEnded:         s.checkpointTurn,

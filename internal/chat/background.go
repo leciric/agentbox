@@ -471,7 +471,7 @@ func (c *conversation) wake(ad *adapter) {
 	// prompt to send, and none to send again after a restart (recordTurn).
 	t := &turn{id: it.ID, woken: true, startedAt: it.CreatedAt, progressAt: it.CreatedAt}
 	c.endLimit()
-	c.stopCacheClock()
+	c.busyAgain()
 	c.turn = t
 	c.tools, c.plan, c.open, c.openMessage = map[string]*api.ChatItem{}, nil, nil, ""
 	started := it.CreatedAt

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"agentbox/internal/trace"
 )
@@ -39,6 +40,12 @@ type Chat struct {
 	// token ledger counts a woken session's cost from here rather than from
 	// zero; 0 whenever SessionID changes.
 	SessionCost float64
+	// IdleSince is when the session last went idle, its prompt cache last
+	// written, and IdleContext its context then, in tokens; zero while a
+	// turn runs. They outlive the daemon, so the next one can tell whether
+	// the cache is still warm (the chat package's idlecompact.go).
+	IdleSince   time.Time
+	IdleContext int64
 }
 
 // ChatItems returns an agent's conversation, in order.
@@ -174,8 +181,9 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 func (s *Store) Chat(ctx context.Context, project, agent string) (Chat, error) {
 	c := Chat{Options: map[string]string{}}
 	var options, toolAccounts string
-	err := s.db.QueryRowContext(ctx, `SELECT session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost FROM chats WHERE project = ? AND agent = ?`, project, agent).
-		Scan(&c.SessionID, &options, &c.Handoff, &c.Tool, &c.NextTool, &c.Account, &toolAccounts, &c.SessionCost)
+	var idleSince int64
+	err := s.db.QueryRowContext(ctx, `SELECT session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost, idle_since, idle_context FROM chats WHERE project = ? AND agent = ?`, project, agent).
+		Scan(&c.SessionID, &options, &c.Handoff, &c.Tool, &c.NextTool, &c.Account, &toolAccounts, &c.SessionCost, &idleSince, &c.IdleContext)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, nil
 	}
@@ -186,6 +194,9 @@ func (s *Store) Chat(ctx context.Context, project, agent string) (Chat, error) {
 		c.Options = map[string]string{}
 	}
 	c.ToolAccounts = ParseAccountMap(toolAccounts)
+	if idleSince > 0 {
+		c.IdleSince = time.UnixMilli(idleSince)
+	}
 	return c, nil
 }
 
@@ -197,10 +208,15 @@ func (s *Store) SaveChat(ctx context.Context, project, agent string, c Chat) err
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO chats (project, agent, session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	var idleSince int64
+	if !c.IdleSince.IsZero() {
+		idleSince = c.IdleSince.UnixMilli()
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO chats (project, agent, session_id, options, handoff, tool, next_tool, account, tool_accounts, session_cost, idle_since, idle_context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (project, agent) DO UPDATE SET session_id = excluded.session_id, options = excluded.options, handoff = excluded.handoff,
-			tool = excluded.tool, next_tool = excluded.next_tool, account = excluded.account, tool_accounts = excluded.tool_accounts, session_cost = excluded.session_cost`,
-		project, agent, c.SessionID, string(options), c.Handoff, c.Tool, c.NextTool, c.Account, c.ToolAccounts.String(), c.SessionCost)
+			tool = excluded.tool, next_tool = excluded.next_tool, account = excluded.account, tool_accounts = excluded.tool_accounts, session_cost = excluded.session_cost,
+			idle_since = excluded.idle_since, idle_context = excluded.idle_context`,
+		project, agent, c.SessionID, string(options), c.Handoff, c.Tool, c.NextTool, c.Account, c.ToolAccounts.String(), c.SessionCost, idleSince, c.IdleContext)
 	return err
 }
 
@@ -214,7 +230,7 @@ func (s *Store) ClearChat(ctx context.Context, project, agent string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chat_items WHERE project = ? AND agent = ?`, project, agent); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE chats SET session_id = '', handoff = '' WHERE project = ? AND agent = ?`, project, agent); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE chats SET session_id = '', handoff = '', idle_since = 0, idle_context = 0 WHERE project = ? AND agent = ?`, project, agent); err != nil {
 		return err
 	}
 	return tx.Commit()

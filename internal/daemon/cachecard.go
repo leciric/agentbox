@@ -61,6 +61,10 @@ import (
 // delta, at the end. What does move the prefix — a newer Claude Code, a
 // connector added — moves it for the notice's turn that wakes it too.
 //
+// A chat whose context is big enough for the chat package to compact it in
+// its own session before the cache expires (idlecompact.go there) gets no
+// card: it would only race that compaction.
+//
 // Claude Code only. Codex and OpenCode don't expose a cache TTL to plan
 // around, so their leads are left to rolloverIfNeeded.
 
@@ -179,6 +183,11 @@ func (s *Server) cacheDue(ref string, gen uint64) {
 	keep := lc != nil && lc.gen == gen && keepsAlive(lc.ttl, lc.keepalives)
 	s.mu.Unlock()
 	if keep && s.agentsAtWork(ref) && s.keepLeadCacheAlive(lead, gen, used) {
+		return
+	}
+	if s.compactsItself(used) {
+		// The chat compacts its own session before the cache expires
+		// (idlecompact.go in the chat package): nothing to ask.
 		return
 	}
 	s.showCacheCard(ref, gen, used)
@@ -391,8 +400,8 @@ func (s *Server) chatCacheChoice(w http.ResponseWriter, r *http.Request) error {
 }
 
 // chatCacheTTL is how long a Claude Code chat's prompt cache lasts, for the
-// chat to carry it on from a summary once it has sat idle that long
-// (chat.Manager.CacheTTL, idlecompact.go there); 0 leaves it alone. That is
+// chat to compact itself shortly before it expires (chat.Manager.CacheTTL,
+// idlecompact.go there); 0 leaves it alone. That is
 // every other tool, and a project chat whose project turned compaction off,
 // which doesn't want its session replaced behind its back either (the card
 // isn't offered to it, see cacheDue).
@@ -410,8 +419,52 @@ func (s *Server) chatCacheTTL(a state.Agent) time.Duration {
 	return ttl
 }
 
-// chatContinued is a chat carried on from a summary once its cache expired:
-// a lead's card, if it was up, offers to compact a session that has gone.
+// compactsItself says whether an idle chat with used tokens of context is
+// compacted by the chat itself before its cache expires: idle compaction is
+// on, and the context big enough for it.
+func (s *Server) compactsItself(used int64) bool {
+	if used < chat.IdleCompactFloor {
+		return false
+	}
+	on, err := s.store.FlagOn(context.Background(), state.SettingCompactIdleChats)
+	return err != nil || on
+}
+
+// chatKeepIdle says why an idle chat is left as it is rather than compacted
+// (chat.Manager.KeepIdle): a project chat's session that is snoozed or has
+// settled, closed or not, or one waiting on the user — a permission request
+// or a question of its agents — whose answer belongs in the next turn. ""
+// for any other chat.
+func (s *Server) chatKeepIdle(a state.Agent) string {
+	if !a.IsLead() || a.IsHome() {
+		return ""
+	}
+	session, ok := state.SessionOfLead(a.Name)
+	if !ok {
+		return ""
+	}
+	ctx := context.Background()
+	ls, err := s.store.LeadSession(ctx, a.Project, session)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case ls.Settled:
+		return "its session has settled"
+	case ls.Closed():
+		return "its session is closed"
+	case ls.Snoozed(time.Now()):
+		return "its session is snoozed"
+	}
+	if row := s.apiSession(ctx, a.Project, session); row.NeedsYou > 0 {
+		return "its session is waiting on the user"
+	}
+	return ""
+}
+
+// chatContinued is an idle chat carried on from a summary, compacted in
+// place or into a fresh session: a lead's card, if it was up, offers to
+// compact what has been compacted already.
 func (s *Server) chatContinued(a state.Agent) {
 	if a.Role == state.RoleLead {
 		s.settleLeadCache(a.Ref(), true)

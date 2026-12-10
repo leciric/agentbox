@@ -328,23 +328,39 @@ const deliveries: Record<string, { label: MessageKey; className: string }> = {
   starting: { label: 'chat.delivery.starting', className: 'text-subtle' },
 };
 
-// ContinuedMarker is where a chat left idle past its prompt cache carried on
-// from a summary in a fresh session (internal/chat/idlecompact.go). Nothing
+// ContinuedMarker is where a chat left idle carried on from a summary
+// (internal/chat/idlecompact.go): compacted in its own session by Claude
+// Code's /compact shortly before its prompt cache expired (inPlace), or, once
+// the cache had expired, carried into a fresh session from a handoff. Nothing
 // went wrong and nothing needs doing, so it is a quiet divider rather than a
-// notice; it opens on what the fresh session is told.
+// notice; a handoff's opens on what the fresh session is told.
 function ContinuedMarker({ item }: { item: T.ChatItem }) {
   const t = useT();
   const c = item.cacheExpired!;
-  const why = t('chat.timeline.continuedWhy', { minutes: Math.round(c.ttlSeconds / 60), tokens: formatTokens(c.contextUsed) });
+  const args = { minutes: Math.round(c.ttlSeconds / 60), tokens: formatTokens(c.contextUsed) };
+  const why = c.inPlace ? t('chat.timeline.compactedWhy', args) : t('chat.timeline.continuedWhy', args);
+  const label = (
+    <>
+      <span className="h-px min-w-4 flex-1 bg-line" />
+      <History className="size-3.5 shrink-0" />
+      <span className="shrink-0" data-chat-text>
+        {t('chat.timeline.continued')}
+      </span>
+      <span className="hidden min-w-0 truncate sm:inline">· {why}</span>
+    </>
+  );
+  if (!item.handoff) {
+    return (
+      <div className="mb-4 flex items-center gap-2 px-1 text-[11.5px] text-faint" title={why} data-chat-item="notice" data-chat-continued data-chat-id={item.id}>
+        {label}
+        <span className="h-px min-w-4 flex-1 bg-line" />
+      </div>
+    );
+  }
   return (
     <details className="group/continued mb-4" data-chat-item="notice" data-chat-continued data-chat-id={item.id}>
       <summary className="flex cursor-default list-none items-center gap-2 px-1 text-[11.5px] text-faint hover:text-tertiary" title={why}>
-        <span className="h-px min-w-4 flex-1 bg-line" />
-        <History className="size-3.5 shrink-0" />
-        <span className="shrink-0" data-chat-text>
-          {t('chat.timeline.continued')}
-        </span>
-        <span className="hidden min-w-0 truncate sm:inline">· {why}</span>
+        {label}
         <ChevronRight className="size-3 shrink-0 transition-transform group-open/continued:rotate-90" />
         <span className="h-px min-w-4 flex-1 bg-line" />
       </summary>
