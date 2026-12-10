@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from 'lucide-react-native';
+import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';

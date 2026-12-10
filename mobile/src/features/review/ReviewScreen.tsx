@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';

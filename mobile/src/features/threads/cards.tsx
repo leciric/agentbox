@@ -7,7 +7,7 @@
 // PendingUserInputCard.tsx.
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Check, ChevronRight, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, X, type LucideIcon } from 'lucide-react-native';
+import { Check, ChevronRight, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, X, type LucideIcon } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';

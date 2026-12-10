@@ -8,7 +8,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Image } from 'expo-image';
-import { ScanQrCode, Smartphone } from 'lucide-react-native';
+import { ScanQrCode, Smartphone } from '../../ui/lucide.tsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPlainHTTP, parsePairingLink } from '../../connection/pairing.ts';

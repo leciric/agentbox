@@ -3,7 +3,7 @@
 // daemon at once (PUT /lan/push), which is what decides what to push.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Bell, Settings } from 'lucide-react-native';
+import { Bell, Settings } from '../../ui/lucide.tsx';
 import { Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';

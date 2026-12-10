@@ -12,7 +12,7 @@
 // while the app runs. A mic button dictates into the input (useDictation).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { ChevronDown } from 'lucide-react-native';
+import { ChevronDown } from '../../ui/lucide.tsx';
 import { useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

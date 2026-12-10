@@ -1,7 +1,7 @@
 // This phone: the AgentBox it's paired with, what its scopes let it do (set
 // on the computer, under Settings, Phone), its notifications, and
 // unpairing, which revokes it in AgentBox too.
-import { ArrowLeftRight, Check, Minus, Unplug } from 'lucide-react-native';
+import { ArrowLeftRight, Check, Minus, Unplug } from '../../ui/lucide.tsx';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isPlainHTTP } from '../../connection/pairing.ts';
 import { forget, unpair, useSession } from '../../connection/session.ts';

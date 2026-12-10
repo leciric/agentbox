@@ -4,7 +4,7 @@
 // Review's signs in the same way, and its list has one machine.
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { ChevronRight, LogIn, LogOut, Monitor } from 'lucide-react-native';
+import { ChevronRight, LogIn, LogOut, Monitor } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { lastHub, machines, signIn, signOut, useHub } from '../../connection/hubSession.ts';

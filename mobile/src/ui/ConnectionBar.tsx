@@ -2,7 +2,7 @@
 // is, as the web phone app's does: the first connection says nothing, and
 // getting back says so for a moment.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Wifi, WifiOff } from 'lucide-react-native';
+import { Wifi, WifiOff } from './lucide.tsx';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reconnectNow, useConnection } from '../connection/events.ts';

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowLeft, type LucideIcon } from 'lucide-react-native';
+import { ArrowLeft, type LucideIcon } from './lucide.tsx';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { ChatStatus } from '../features/threads/activity.ts';
 import { useT } from '../lib/i18n.tsx';
