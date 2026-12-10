@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
@@ -142,7 +142,7 @@ export function Composer({
 
 // AttachButton opens the menu of where a picture comes from: the camera, the
 // photo library or the clipboard, which offers its picture only when it has
-// one (asked as the menu opens).
+// one (asked as the menu opens, on a phone).
 function AttachButton({ busy, left, onPick }: { busy: boolean; left: number; onPick: (from: () => Promise<PendingImage[]>) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -153,7 +153,11 @@ function AttachButton({ busy, left, onPick }: { busy: boolean; left: number; onP
       return;
     }
     setOpen(true);
-    void clipboardHasImage().then(setPasteable);
+    // A browser asks the user before a page reads the clipboard, so the web
+    // build offers Paste and finds out when it's tapped; a phone asks only
+    // whether there is a picture, reading nothing.
+    if (Platform.OS === 'web') setPasteable(true);
+    else void clipboardHasImage().then(setPasteable);
   };
   const pick = (from: () => Promise<PendingImage[]>) => {
     setOpen(false);
