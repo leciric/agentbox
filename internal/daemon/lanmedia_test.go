@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	pngpkg "image/png"
 	"io"
 	"net/http"
 	"os"
@@ -120,6 +123,38 @@ func TestPhoneBrowsesMedia(t *testing.T) {
 		t.Errorf("a whole video = %d, %d bytes", code, len(out))
 	}
 
+	// The phone's Media screen and review read an agent's list (allowed: this
+	// test's agent has no machine, so it is not found rather than refused),
+	// and a tile its small picture: a screenshot's, kept in the item's own
+	// directory.
+	if code, out := app.do("GET", "/api/v1/agents/"+project+"/"+agentName+"/media", "", auth...); code == http.StatusForbidden {
+		t.Errorf("GET an agent's media from a phone = %d %s", code, out)
+	}
+	var png bytes.Buffer
+	if err := pngpkg.Encode(&png, image.NewRGBA(image.Rect(0, 0, 64, 40))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "shot"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shot", "cart.png"), png.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.store.AddMedia(ctx, state.Media{ID: "shot", Project: project, Agent: agentName, Kind: "screenshot", Name: "cart", File: "shot/cart.png", Mime: "image/png", Size: int64(png.Len()), Source: "agent", Meta: "{}", CreatedAt: t0.Add(2 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	req, _ = http.NewRequest("GET", base+"/api/v1/media/shot/thumb", nil)
+	req.Header.Set("Authorization", "Bearer "+session.Token)
+	resp, err = app.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/jpeg" {
+		t.Errorf("a screenshot's thumbnail from a phone = %d %v", resp.StatusCode, resp.Header)
+	}
+
 	// Nothing changes from a phone, whatever it may do.
 	for _, c := range [][2]string{
 		{"POST", "/api/v1/projects/" + project + "/media/delete"},
@@ -136,7 +171,7 @@ func TestPhoneBrowsesMedia(t *testing.T) {
 			t.Errorf("%s %s from a phone = %d %s", c[0], c[1], code, out)
 		}
 	}
-	if items, err := d.srv.store.ProjectMedia(ctx, project); err != nil || len(items) != 2 {
+	if items, err := d.srv.store.ProjectMedia(ctx, project); err != nil || len(items) != 3 {
 		t.Errorf("after the phone's tries, the project has %d items, %v", len(items), err)
 	}
 }
