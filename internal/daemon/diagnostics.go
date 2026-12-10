@@ -357,6 +357,7 @@ func (h *resourceHistory) since(from time.Time) api.DiagnosticsResources {
 				At: sm.vm.At, State: a.State, CPU: a.CPU, Memory: a.Memory, Processes: a.Processes,
 				DiskRead: a.DiskRead, DiskWrite: a.DiskWrite,
 			})
+			out.Agents[i].Pod = a.Pod // the latest
 		}
 	}
 	return out

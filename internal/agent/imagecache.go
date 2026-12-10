@@ -60,7 +60,7 @@ func (m *Manager) applyImageCache(ctx context.Context, a state.Agent) error {
 	if m.ImageCacheSocket != nil {
 		socket = m.ImageCacheSocket(ctx)
 	}
-	devices, err := m.Incus.Devices(ctx, a.Instance)
+	devices, err := m.devices().Devices(ctx, a.Instance)
 	if err != nil {
 		return err
 	}
@@ -74,16 +74,16 @@ func (m *Manager) applyImageCache(ctx context.Context, a state.Agent) error {
 		if err := m.setDockerMirror(ctx, a, false); err != nil {
 			return err
 		}
-		return m.Incus.RemoveDevice(ctx, a.Instance, imageCacheDevice)
+		return m.devices().RemoveDevice(ctx, a.Instance, imageCacheDevice)
 	}
 	if has && device["connect"] != "unix:"+socket {
-		if err := m.Incus.RemoveDevice(ctx, a.Instance, imageCacheDevice); err != nil {
+		if err := m.devices().RemoveDevice(ctx, a.Instance, imageCacheDevice); err != nil {
 			return err
 		}
 		has = false
 	}
 	if !has {
-		if err := m.Incus.AddDevice(ctx, a.Instance, imageCacheDevice,
+		if err := m.devices().AddDevice(ctx, a.Instance, imageCacheDevice,
 			"proxy",
 			"connect=unix:"+socket,
 			fmt.Sprintf("listen=tcp:127.0.0.1:%d", ImageCachePort),
@@ -98,7 +98,7 @@ func (m *Manager) applyImageCache(ctx context.Context, a state.Agent) error {
 // out, keeping whatever else daemon.json says, and has dockerd read it again
 // if it is running. A dockerd that isn't yet reads it when it starts.
 func (m *Manager) setDockerMirror(ctx context.Context, a state.Agent, on bool) error {
-	current, err := m.Incus.Exec(ctx, a.Instance, "sh", "-c", "cat "+dockerDaemonJSON+" 2>/dev/null || true")
+	current, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", "cat "+dockerDaemonJSON+" 2>/dev/null || true")
 	if err != nil {
 		return err
 	}
@@ -109,10 +109,10 @@ func (m *Manager) setDockerMirror(ctx context.Context, a state.Agent, on bool) e
 	if !changed {
 		return nil
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, dockerDaemonJSON, next, 0, 0, 0o644); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, dockerDaemonJSON, next, 0, 0, 0o644); err != nil {
 		return err
 	}
-	_, err = m.Incus.Exec(ctx, a.Instance, "systemctl", "try-reload-or-restart", "docker.service")
+	_, err = m.Runtime.Exec(ctx, a.Instance, "systemctl", "try-reload-or-restart", "docker.service")
 	return err
 }
 

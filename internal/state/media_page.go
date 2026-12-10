@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -119,29 +120,57 @@ type MediaTally struct {
 }
 
 // MediaTallies counts the items the filter keeps by project, agent and kind,
-// newest group first, without reading any item.
+// newest group first, without reading any item. It reads the media_tallies
+// index, not the table; the unseen items are counted from their
+// notifications, which are few, rather than by asking about every item.
 func (s *Store) MediaTallies(ctx context.Context, f MediaFilter) ([]MediaTally, error) {
 	where, args := f.where()
 	clause := ""
 	if len(where) > 0 {
 		clause = "WHERE " + strings.Join(where, " AND ")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, kind, COUNT(*), COALESCE(SUM(size), 0), COALESCE(SUM(favorite), 0),
-		COALESCE(SUM(`+unseenMedia+`), 0), MAX(created_at)
-		FROM media `+clause+` GROUP BY project, agent, kind ORDER BY MAX(created_at) DESC`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT project, agent, kind, COUNT(*), COALESCE(SUM(size), 0), COALESCE(SUM(favorite), 0), MAX(created_at)
+		FROM media INDEXED BY media_tallies `+clause+` GROUP BY project, agent, kind`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	var out []MediaTally
+	at := map[[3]string]int{}
 	for rows.Next() {
 		var t MediaTally
 		var newest int64
-		if err := rows.Scan(&t.Project, &t.Agent, &t.Kind, &t.Count, &t.Bytes, &t.Favorites, &t.Unseen, &newest); err != nil {
+		if err := rows.Scan(&t.Project, &t.Agent, &t.Kind, &t.Count, &t.Bytes, &t.Favorites, &newest); err != nil {
 			return nil, err
 		}
 		t.Newest = time.UnixMilli(newest)
+		at[[3]string{t.Project, t.Agent, t.Kind}] = len(out)
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	_ = rows.Close()
+	unseen, err := s.db.QueryContext(ctx, `SELECT project, agent, kind, COUNT(*)
+		FROM (SELECT DISTINCT media_id FROM notifications WHERE media_id != '' AND seen_at = 0) AS n CROSS JOIN media ON media.id = n.media_id
+		`+clause+` GROUP BY project, agent, kind`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unseen.Close() }()
+	for unseen.Next() {
+		var key [3]string
+		var n int
+		if err := unseen.Scan(&key[0], &key[1], &key[2], &n); err != nil {
+			return nil, err
+		}
+		if i, ok := at[key]; ok {
+			out[i].Unseen = n
+		}
+	}
+	if err := unseen.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(out, func(a, b MediaTally) int { return b.Newest.Compare(a.Newest) })
+	return out, nil
 }
