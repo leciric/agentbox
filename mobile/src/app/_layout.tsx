@@ -10,6 +10,7 @@
 //   /chat/<project>        a project's chat, its lead's (features/threads)
 //   /chat/<project>/<name> an agent's chat
 //   /review/<project>      ready to review, with media, and Merge (features/review)
+//   /media/<project>/<name> an agent's screenshots and recordings (features/media)
 //   /settings              this phone: its scopes, unpairing (features/settings)
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
@@ -92,6 +93,7 @@ export default function RootLayout() {
                 <Stack.Screen name="index" />
                 <Stack.Screen name="chat/[...ref]" />
                 <Stack.Screen name="review/[project]" />
+                <Stack.Screen name="media/[...ref]" />
                 <Stack.Screen name="settings" />
               </Stack.Protected>
               <Stack.Protected guard={!session}>

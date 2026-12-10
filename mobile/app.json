@@ -126,7 +126,8 @@
           "backgroundColor": "#0b0b10"
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-video"
     ],
     "scheme": "agentbox",
     "backgroundColor": "#0b0b10",

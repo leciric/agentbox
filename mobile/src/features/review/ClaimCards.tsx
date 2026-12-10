@@ -1,19 +1,22 @@
 // The case on the phone (L5 of the Case Review): the agent's claims as
 // cards, one at a time, each with its proof as large as the screen allows
-// (a tap opens it full screen), how we know it, and Right and Wrong, as the
+// (a tap opens it full screen, where a recording plays, MediaViewer), how
+// we know it, and Right and Wrong, as the
 // desktop's review walks them. A sideways swipe moves between cards; Right
 // goes on to the next. A claim nothing shows says so. The marks are the
 // desktop's too: the daemon keeps them against the finish they're on, and
 // what's marked wrong goes back with Send back from either.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { Check, CircleAlert, Play, X } from 'lucide-react-native';
+import { Check, CircleAlert, X } from 'lucide-react-native';
 import { useRef, useState } from 'react';
-import { Alert, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { api, mediaFilePath, mediaSource } from '../../connection/api.ts';
 import { useT, type MessageKey } from '../../lib/i18n.tsx';
 import { Button } from '../../ui/parts.tsx';
+import { MediaViewer } from '../media/MediaViewer.tsx';
+import { Poster } from '../media/MediaTile.tsx';
 import { colors } from '../../ui/theme.ts';
 import { clamp, firstToMark, proofOf, standingOf, withMark, type Standing } from './claims.ts';
 
@@ -63,7 +66,8 @@ export function ClaimCards({ item, media, mayAnswer }: { item: T.ReviewItem; med
     },
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ['review', item.project] }),
   });
-  const [full, setFull] = useState<T.MediaItem | null>(null);
+  // The proof open full screen, by its place in the claim's proof.
+  const [full, setFull] = useState<number | null>(null);
   if (!claims.length) return null;
   const claim = claims[i];
   const standing = standingOf(claim);
@@ -87,7 +91,7 @@ export function ClaimCards({ item, media, mayAnswer }: { item: T.ReviewItem; med
         </Text>
         <Text style={styles.text}>{claim.text}</Text>
         {shown ? (
-          <Pressable onPress={() => setFull(shown)} accessibilityRole="imagebutton" accessibilityLabel={`${shown.name}. ${t('mobile.review.claims.full')}`}>
+          <Pressable onPress={() => setFull(0)} accessibilityRole="imagebutton" accessibilityLabel={`${shown.name}. ${t(shown.kind === 'recording' ? 'mobile.media.play' : 'mobile.review.claims.full')}`}>
             <Proof m={shown} style={styles.proof} />
             {proof.length > 1 && (
               <View style={styles.more}>
@@ -132,26 +136,16 @@ export function ClaimCards({ item, media, mayAnswer }: { item: T.ReviewItem; med
           ))}
         </View>
       )}
-      <Modal visible={!!full} transparent animationType="fade" onRequestClose={() => setFull(null)}>
-        <Pressable style={styles.full} onPress={() => setFull(null)} accessibilityRole="button" accessibilityLabel={t('common.close')}>
-          {full && <Proof m={full} style={styles.fullImage} />}
-          {full && <Text style={styles.fullName}>{full.name}</Text>}
-        </Pressable>
-      </Modal>
+      <MediaViewer items={proof} index={full} onIndex={setFull} onClose={() => setFull(null)} />
     </View>
   );
 }
 
 // Proof is one piece of media: a screenshot as it is, a recording as its
-// poster with a play mark (the Media screen plays it).
+// poster frame with a play mark (a tap plays it, in MediaViewer).
 function Proof({ m, style }: { m: T.MediaItem; style: object }) {
   const aspect = m.meta?.width && m.meta?.height ? m.meta.width / m.meta.height : 16 / 10;
-  if (m.kind === 'recording')
-    return (
-      <View style={[style, styles.recording, { aspectRatio: aspect }]}>
-        <Play size={26} color={colors.secondary} />
-      </View>
-    );
+  if (m.kind === 'recording') return <Poster item={m} style={[style, { aspectRatio: aspect }]} />;
   return <Image source={mediaSource(mediaFilePath(m.id))} style={[style, { aspectRatio: aspect }]} contentFit="contain" accessibilityLabel={m.name} />;
 }
 
@@ -163,7 +157,6 @@ const styles = StyleSheet.create({
   card: { borderRadius: 16, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 14, gap: 10 },
   text: { color: colors.title, fontSize: 16, fontWeight: '600' },
   proof: { width: '100%', borderRadius: 10, backgroundColor: colors.raised },
-  recording: { alignItems: 'center', justifyContent: 'center' },
   more: { position: 'absolute', right: 8, bottom: 8, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.7)', paddingHorizontal: 6, paddingVertical: 2 },
   moreText: { color: '#fff', fontSize: 11, fontWeight: '600' },
   gap: { flexDirection: 'row', gap: 8, alignItems: 'center', borderRadius: 10, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line, padding: 14 },
@@ -175,7 +168,4 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4, opacity: 0.5 },
   dotOn: { opacity: 1, transform: [{ scale: 1.4 }] },
   gaps: { gap: 4, paddingHorizontal: 4 },
-  full: { flex: 1, backgroundColor: 'rgba(0,0,0,0.95)', justifyContent: 'center', padding: 8, gap: 8 },
-  fullImage: { width: '100%', backgroundColor: 'transparent' },
-  fullName: { color: '#fff', fontSize: 12, textAlign: 'center' },
 });
