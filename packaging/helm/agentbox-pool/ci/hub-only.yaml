@@ -1,0 +1,8 @@
+# The first install: the hub with no runners (and so no runner secret yet).
+keda:
+  enabled: false
+database:
+  mode: sqlite
+  sqlite:
+    persistence:
+      existingClaim: hub-data

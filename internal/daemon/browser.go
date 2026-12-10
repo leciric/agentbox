@@ -13,6 +13,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/pool"
 	"agentbox/internal/state"
 )
 
@@ -166,6 +167,7 @@ func (s *Server) vncView(w http.ResponseWriter, r *http.Request, dial func(conte
 	if err != nil {
 		return err
 	}
+	defer s.viewIdle(a.Ref())()
 	vnc, err := dial(r.Context(), a)
 	if err != nil {
 		return err
@@ -185,6 +187,10 @@ func (s *Server) vncView(w http.ResponseWriter, r *http.Request, dial func(conte
 		_, _ = io.Copy(stream, vnc)
 		cancel()
 	}()
+	if _, ok := agent.PoolOf(a); ok {
+		_ = pool.TuneVNC(vnc, stream, pool.PoolVNC)
+		return nil
+	}
 	_, _ = io.Copy(vnc, stream)
 	return nil
 }

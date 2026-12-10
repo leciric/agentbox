@@ -12,7 +12,7 @@ import (
 
 func TestUsageURLSitsBesideTheCheck(t *testing.T) {
 	for base, want := range map[string]string{
-		DefaultURL:                           "https://agentbox.linting.dev/api/v1/usage",
+		DefaultURL:                           "https://useagentbox.dev/api/v1/usage",
 		"http://127.0.0.1:9/api/v1/latest":   "http://127.0.0.1:9/api/v1/usage",
 		"http://127.0.0.1:9/api/v1/latest?x": "http://127.0.0.1:9/api/v1/usage",
 		"http://127.0.0.1:9":                 "http://127.0.0.1:9/usage",

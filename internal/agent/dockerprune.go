@@ -47,14 +47,14 @@ func (p DockerPrune) String() string {
 // — and the caller bounds it with ctx (DockerPruneTimeout). Build cache goes
 // first, so the images it held are free to go after it.
 func (m *Manager) PruneDocker(ctx context.Context, a state.Agent) (DockerPrune, error) {
-	inst, err := m.Incus.Instance(ctx, a.Instance)
+	inst, err := m.Runtime.Instance(ctx, a.Instance)
 	if err != nil {
 		return DockerPrune{}, err
 	}
 	if inst.Status != "Running" {
 		return DockerPrune{Skipped: "the machine is " + strings.ToLower(inst.Status)}, nil
 	}
-	out, err := m.Incus.Exec(ctx, a.Instance, "bash", "-c", dockerCheck)
+	out, err := m.Runtime.Exec(ctx, a.Instance, "bash", "-c", dockerCheck)
 	if err != nil {
 		return DockerPrune{}, fmt.Errorf("checking for Docker: %w", err)
 	}
@@ -66,12 +66,12 @@ func (m *Manager) PruneDocker(ctx context.Context, a state.Agent) (DockerPrune, 
 		return DockerPrune{Skipped: "Docker isn't running"}, nil
 	}
 	var p DockerPrune
-	out, err = m.Incus.Exec(ctx, a.Instance, "docker", "builder", "prune", "--all", "--force")
+	out, err = m.Runtime.Exec(ctx, a.Instance, "docker", "builder", "prune", "--all", "--force")
 	if err != nil {
 		return p, fmt.Errorf("pruning Docker's build cache: %w", err)
 	}
 	p.BuildCache = dockerReclaimed(out)
-	out, err = m.Incus.Exec(ctx, a.Instance, "docker", "image", "prune", "--all", "--force")
+	out, err = m.Runtime.Exec(ctx, a.Instance, "docker", "image", "prune", "--all", "--force")
 	if err != nil {
 		return p, fmt.Errorf("pruning Docker's images: %w", err)
 	}
