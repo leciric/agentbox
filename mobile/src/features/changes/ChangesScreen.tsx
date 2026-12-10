@@ -265,7 +265,7 @@ const signWidth = 14;
 function DiffLines({ lines, wrap }: { lines: DiffLine[]; wrap: boolean }) {
   const screen = useWindowDimensions().width;
   const gutter = gutterDigits(lines) * (charWidth - 0.5) + 10;
-  const width = wrap ? undefined : Math.max(screen, Math.ceil(gutter + signWidth + longest(lines) * charWidth + 16));
+  const width = wrap ? undefined : Math.max(screen, Math.ceil(gutter + signWidth + (longest(lines) + 2) * charWidth + 16));
   const renderItem: ListRenderItem<DiffLine> = ({ item }) => <Line line={item} gutter={gutter} wrap={wrap} width={width} />;
   const body = (
     <FlatList
@@ -300,7 +300,7 @@ const Line = memo(function Line({ line, gutter, wrap, width }: { line: DiffLine;
   if (line.kind === 'hunk' || line.kind === 'note') {
     return (
       <View style={[styles.line, tint[line.kind], width ? { width } : undefined]}>
-        <Text style={[mono, styles.code, line.kind === 'hunk' ? styles.hunk : styles.note, wrap && styles.wrap]} numberOfLines={wrap ? undefined : 1}>
+        <Text style={[mono, styles.code, line.kind === 'hunk' ? styles.hunk : styles.note, wrap && styles.wrap]}>
           {line.text}
         </Text>
       </View>
@@ -310,7 +310,9 @@ const Line = memo(function Line({ line, gutter, wrap, width }: { line: DiffLine;
     <View style={[styles.line, tint[line.kind], width ? { width } : undefined]}>
       <Text style={[mono, styles.number, { width: gutter }]}>{lineNumber(line) ?? ''}</Text>
       <Text style={[mono, styles.sign, line.kind === 'add' ? styles.added : line.kind === 'del' ? styles.removed : undefined]}>{signs[line.kind]}</Text>
-      <Text selectable style={[mono, styles.code, wrap && styles.wrap]} numberOfLines={wrap ? undefined : 1}>
+      {/* Unwrapped, the row is as wide as the longest line, so nothing wraps:
+          numberOfLines would also collapse the indentation on the web. */}
+      <Text selectable style={[mono, styles.code, wrap && styles.wrap]}>
         {shown(line.text) || ' '}
       </Text>
     </View>
