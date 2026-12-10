@@ -33,6 +33,11 @@ func (m *Manager) EditWaiting(a state.Agent, item, text string) (api.ChatItem, e
 	if err != nil {
 		return api.ChatItem{}, err
 	}
+	if o.command {
+		// Whether it is a command was decided when it was sent, and it decides
+		// how it is delivered: edit it and the tool would get something else.
+		return api.ChatItem{}, errors.New("a command can be withdrawn, not edited")
+	}
 	if text == "" && len(o.sent.images) == 0 && len(o.sent.files) == 0 {
 		return api.ChatItem{}, errors.New("the message is empty: withdraw it instead")
 	}
