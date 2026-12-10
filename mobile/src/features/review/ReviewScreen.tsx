@@ -26,6 +26,7 @@ import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentAvatar, PrChip, ProjectIcon } from '../../ui/icons.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors } from '../../ui/theme.ts';
+import { ChangesLink } from '../changes/ChangesLink.tsx';
 import { chatPath } from '../home/HomeScreen.tsx';
 import { Markdown } from '../threads/Markdown.tsx';
 import { mergeBlock, pickMethod, rememberMethod, useMergeMethod } from './merge.ts';
@@ -261,9 +262,7 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
       </Pressable>
       {item.summary ? <Markdown text={item.summary} /> : <Text style={styles.cardSub}>{t('review.noSummary')}</Text>}
       {item.changes && item.changes.files > 0 && (
-        <Text style={styles.changes}>
-          {t('review.changes', { files: item.changes.files })} <Text style={{ color: colors.emerald }}>+{item.changes.insertions}</Text> <Text style={{ color: colors.rose }}>−{item.changes.deletions}</Text>
-        </Text>
+        <ChangesLink source={{ project: item.project, agent: item.agent }} label={t('review.changes', { files: item.changes.files })} added={item.changes.insertions} removed={item.changes.deletions} />
       )}
       <ClaimCards item={item} media={media.data ?? []} mayAnswer={mayAnswer} />
       {pairs.map((p) => (
@@ -394,6 +393,7 @@ function PullRow({ project, pr, pulls, mayMerge }: { project: string; pr: T.Pull
       <Text style={styles.cardSub}>
         {[pr.draft ? t('agent.pr.draft') : t('agent.pr.open'), pr.checks ? t(`agent.pr.${pr.checks as 'passing' | 'failing' | 'pending'}`) : '', pr.additions !== undefined ? `+${pr.additions} −${pr.deletions ?? 0}` : ''].filter(Boolean).join(' · ')}
       </Text>
+      <ChangesLink source={{ project, pr: pr.number }} label={t('mobile.changes.openPull')} />
       {block && <Text style={styles.block}>{t(`review.mergeBlocked.${block}`, { base: pr.baseBranch ?? '' })}</Text>}
       {mayMerge && pr.state === 'open' && (
         <View style={styles.split}>
@@ -426,7 +426,6 @@ const styles = StyleSheet.create({
   card: { borderRadius: 16, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, padding: 14, gap: 8 },
   cardTitle: { color: colors.title, fontSize: 16, fontWeight: '600' },
   cardSub: { color: colors.subtle, fontSize: 12 },
-  changes: { color: colors.muted, fontSize: 12.5 },
   media: { gap: 10 },
   shot: { width: 150, gap: 4 },
   allMedia: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },

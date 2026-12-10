@@ -3770,6 +3770,7 @@ export interface ChatCompaction {
 export interface ChatCacheExpired {
   ttlSeconds: number;
   contextUsed: number;
+  inPlace?: boolean;
 }
 
 export interface AgentGoal {

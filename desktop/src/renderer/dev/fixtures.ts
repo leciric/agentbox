@@ -343,10 +343,10 @@ export function compactionThread(): T.ChatThread {
   };
 }
 
-// continuedThread is an agent's chat that sat idle past its hour of prompt
-// cache and was carried on from a summary (internal/chat/idlecompact.go): the
-// marker between its turns, and the next message answered by the fresh
-// session.
+// continuedThread is an agent's chat compacted in its own session while idle,
+// and later left idle past its hour of prompt cache and carried on from a
+// handoff (internal/chat/idlecompact.go): both markers between its turns, and
+// the next message answered by the fresh session.
 export function continuedThread(): T.ChatThread {
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
   let n = 0;
@@ -380,6 +380,12 @@ export function continuedThread(): T.ChatThread {
     items: [
       item(190, { kind: 'user', turn: 'k1', text: 'Add a "New project" button to the sidebar, under the project list.', result: done(170) }),
       item(170, { kind: 'assistant', turn: 'k1', text: 'The button is in `Sidebar.tsx` under the project list; it opens the same dialog as File → New project. Typecheck and the sidebar tests pass.' }),
+      item(165, {
+        kind: 'notice',
+        turn: 'k1',
+        text: 'Continued from a summary: the chat was idle near the end of its 1-hour prompt cache, so Claude Code compacted its 236k tokens of context in the same session while the cache was still warm.',
+        cacheExpired: { ttlSeconds: 3600, contextUsed: 236_000, inPlace: true },
+      }),
       item(160, { kind: 'user', turn: 'k3', text: 'Make it fit the folded rail too.', result: done(150) }),
       item(150, { kind: 'assistant', turn: 'k3', text: 'Folded, it shows only the plus icon with a tooltip.' }),
       item(90, {

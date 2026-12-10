@@ -97,7 +97,9 @@ func (c *conversation) ownCompaction(ad *adapter, u acp.SessionUpdate) bool {
 	c.flush(true)
 	if c.turn == nil && !c.gone {
 		// The compaction read the session's cache and wrote a smaller one,
-		// which runs from now (idlecompact.go).
+		// which runs from now (idlecompact.go), and this idle spell has had
+		// its compaction.
+		c.idleCompacted = true
 		c.startCacheClock()
 	}
 	return true

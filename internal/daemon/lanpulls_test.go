@@ -15,7 +15,8 @@ import (
 
 // A paired phone reads a pull request's files and each one's diff before it
 // merges, and changes nothing else about the pull request: no labels, no
-// merging when green, and no worktree diff of the agent behind it.
+// merging when green, and not the whole worktree diff of the agent behind it
+// (it reads that a file at a time: TestPhoneReadsAnAgentsDiffAFileAtATime).
 func TestPhoneReadsAPullRequestsDiff(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
