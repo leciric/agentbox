@@ -106,6 +106,19 @@ test("the picker's icon-only trigger names the tool, and the account when there 
   assert.equal(runnerLabel('claude', 'work'), 'Claude Code · work: change the AI tool or account');
 });
 
+test("an agent's picker says a tool its machine lacks is missing there, not unsigned", () => {
+  const rows = runnerChoices(
+    runners({
+      runners: [
+        { tool: 'claude', name: 'Claude Code', ready: true, installed: true },
+        { tool: 'codex', name: 'Codex', ready: false, installed: false, missing: true, reason: "hello/agent-01's machine has no Codex" },
+      ],
+    }),
+  );
+  assert.equal(rows[1].ready, false);
+  assert.match(rows[1].note ?? '', /Not in this agent's machine: Codex/);
+});
+
 test('a chat stopped on its limit is offered the least used other account with room', () => {
   const now = Date.parse('2026-10-14T12:00:00Z');
   const accounts = [account('personal', reading('personal', 1)), account('work', reading('work', 0.6)), account('spare', reading('spare', 0.2)), account('new')];

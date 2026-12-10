@@ -486,8 +486,8 @@ export const api = {
   // ref is the chat's lead's: a session's, or the Home chat's.
   chatRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
   setChatRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
-  // An agent's composer moves it to another account of its own tool, at
-  // once, in the lead's shapes (an agent's tool can't change).
+  // An agent's, in the lead's shapes: which AI tools its machine has and the
+  // accounts of each, and the switch, which applies at once, between turns.
   agentRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
   setAgentRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
   // A project chat's prompt cache, and the card that asks before a message
