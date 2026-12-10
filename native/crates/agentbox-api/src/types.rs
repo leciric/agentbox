@@ -6256,6 +6256,8 @@ pub struct ChatCacheExpired {
     pub ttl_seconds: i64,
     #[serde(rename = "contextUsed")]
     pub context_used: i64,
+    #[serde(rename = "inPlace", skip_serializing_if = "is_empty")]
+    pub in_place: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

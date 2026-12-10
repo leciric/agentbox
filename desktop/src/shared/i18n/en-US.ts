@@ -2683,7 +2683,7 @@ export const enUS = {
   'chat.timeline.handoff': 'What the new session is told',
   'chat.timeline.continued': 'Continued from a summary',
   'chat.timeline.continuedWhy': "idle past its {minutes, plural, =60 {1-hour} other {#-minute}} cache, so the next message doesn't re-send {tokens} tokens",
-  'chat.timeline.compactedWhy': 'idle near the end of its {minutes, plural, =60 {1-hour} other {#-minute}} cache, so Claude Code compacted {tokens} tokens in the same session while the cache was warm',
+  'chat.timeline.compactedWhy': 'compacted in the same session before its {minutes, plural, =60 {1-hour} other {#-minute}} cache expired ({tokens} tokens)',
   'chat.project.from': 'From {project}’s lead',
   'chat.project.to': 'To {project}’s lead',
   'chat.project.replyFrom': '{project}’s lead replied',

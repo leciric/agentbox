@@ -42,7 +42,9 @@ import (
 // or questions pending; one whose session the daemon keeps (KeepIdle:
 // snoozed or settled, or waiting on the user); and one that has compacted
 // since its last turn — Claude Code's adapter compacts an idle session by
-// itself too (compact.go) — so an idle spell compacts at most once. Every
+// itself too (compact.go) — so an idle spell compacts at most once; and an
+// agent's chat whose tool is asleep in its machine, which isn't woken for
+// it (a lead's tool, on the host, is). Every
 // tool but Claude Code, which has no cache TTL to plan around, is left alone.
 // The installation's SettingCompactIdleChats turns it off, read again each
 // time.
@@ -212,6 +214,13 @@ func (c *conversation) cacheDue(agent state.Agent, gen uint64, ttl time.Duration
 		c.continueFresh(ttl, used)
 		return
 	}
+	if c.adapter == nil && !c.agent.IsLead() {
+		// An agent's tool sleeps in its machine, which idle reclaim may have
+		// frozen or stopped since: waking all that to compact costs more than
+		// a cold re-read. A lead's runs on the host.
+		c.m.logf("chat %s: idle with %d tokens of context, left alone: its tool is asleep in its machine", c.agent.Ref(), used)
+		return
+	}
 	c.compactInPlace(ttl, used)
 }
 
@@ -239,8 +248,8 @@ func (c *conversation) idleSkip(used int64) string {
 // wait for it, and then go to the same session. The conversation is locked.
 func (c *conversation) compactInPlace(ttl time.Duration, used int64) {
 	if c.adapter == nil && !c.asleep && c.stored.SessionID != "" {
-		// Read from the store by this daemon, its tool never started: it is as
-		// good as asleep, and the compaction resumes its session.
+		// A lead read from the store by this daemon, its tool never started:
+		// it is as good as asleep, and the compaction resumes its session.
 		c.asleep = true
 	}
 	ad, err := c.beginHidden(true)

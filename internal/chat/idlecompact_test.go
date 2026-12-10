@@ -97,7 +97,12 @@ func continued(th api.ChatThread) *api.ChatItem {
 // idleCompacted waits for the marker of a compaction in place.
 func idleCompacted(t *testing.T, m *Manager) api.ChatThread {
 	t.Helper()
-	return waitThread(t, m, testAgent, "the compaction in place", func(th api.ChatThread) bool {
+	return idleCompactedOf(t, m, testAgent)
+}
+
+func idleCompactedOf(t *testing.T, m *Manager, a state.Agent) api.ChatThread {
+	t.Helper()
+	return waitThread(t, m, a, "the compaction in place", func(th api.ChatThread) bool {
 		it, card := continued(th), compactCard(th)
 		return it != nil && it.CacheExpired.InPlace && card != nil && card.Tool.Status == "completed" &&
 			th.Session.ContextUsed == compactedTo && th.Session.State == api.ChatReady
@@ -364,37 +369,56 @@ func TestAMessageSentMidCompactionWaitsAndGoesToTheSameSession(t *testing.T) {
 	}
 }
 
-// A chat whose tool was put to sleep (idle.go) is woken on its own session to
-// compact it, while its cache is still warm.
-func TestAnAsleepChatWakesToCompact(t *testing.T) {
+// A project chat whose tool was put to sleep (idle.go) is woken on its own
+// session to compact it, while its cache is still warm. An agent's isn't: its
+// tool sleeps in its machine, and keeps its session as it is.
+func TestAnAsleepLeadWakesToCompact(t *testing.T) {
 	t.Parallel()
-	m, f, clock, prompts := cacheManager(t, time.Hour, big)
-	f.resume = true
-	m.IdleStop = func(state.Agent) (time.Duration, bool) { return 15 * time.Minute, true }
-	say(t, m, "hi", 1)
-	waitCacheTimer(t, m)
-	clock.advance(time.Second)
-	for range 11 {
-		clock.advance(5 * time.Minute) // 55m01s
-	}
-	if !m.Asleep(testAgent.Ref()) {
-		t.Fatal("not asleep before the compaction")
-	}
-	clock.advance(3 * time.Minute)
-	idleCompacted(t, m)
-	if got := prompts(); !slices.Equal(got, []string{"session-1: hi", "session-1: /compact"}) {
-		t.Errorf("prompts %q, want /compact on the resumed session", got)
-	}
-	if n := len(f.called(acp.MethodSessionResume)); n != 1 {
-		t.Errorf("%d resumes, want the one that compacted it", n)
+	for _, a := range []state.Agent{testLead, testAgent} {
+		t.Run(a.Name, func(t *testing.T) {
+			t.Parallel()
+			m, f, clock, prompts := cacheManager(t, time.Hour, big)
+			f.resume = true
+			m.IdleStop = func(state.Agent) (time.Duration, bool) { return 15 * time.Minute, true }
+			if _, err := m.Send(a, "hi"); err != nil {
+				t.Fatal(err)
+			}
+			waitThread(t, m, a, "the turn", turnsEnded(1))
+			waitCacheTimer(t, m, a)
+			clock.advance(time.Second)
+			for range 11 {
+				clock.advance(5 * time.Minute) // 55m01s
+			}
+			if !m.Asleep(a.Ref()) {
+				t.Fatal("not asleep before the compaction")
+			}
+			clock.advance(3 * time.Minute)
+			if !a.IsLead() {
+				clock.advance(2 * time.Hour)
+				if got := prompts(); len(got) != 1 || f.sessionCount() != 1 || len(f.called(acp.MethodSessionResume)) != 0 {
+					t.Errorf("prompts %q, %d resumes: an agent's sleeping tool was woken", got, len(f.called(acp.MethodSessionResume)))
+				}
+				if th, _ := m.Thread(a); continued(th) != nil {
+					t.Errorf("an asleep agent was compacted: %s", summary(th))
+				}
+				return
+			}
+			idleCompactedOf(t, m, a)
+			if got := prompts(); !slices.Equal(got, []string{"session-1: hi", "session-1: /compact"}) {
+				t.Errorf("prompts %q, want /compact on the resumed session", got)
+			}
+			if n := len(f.called(acp.MethodSessionResume)); n != 1 {
+				t.Errorf("%d resumes, want the one that compacted it", n)
+			}
+		})
 	}
 }
 
-func waitCacheTimer(t *testing.T, m *Manager) {
+func waitCacheTimer(t *testing.T, m *Manager, a state.Agent) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		c := m.existing(testAgent.Ref())
+		c := m.existing(a.Ref())
 		c.mu.Lock()
 		armed := c.cacheTimer != nil
 		c.mu.Unlock()
@@ -513,7 +537,7 @@ func TestAnAsleepChatPastItsCacheWakesOnTheFreshSession(t *testing.T) {
 	f.resume = true
 	m.IdleStop = func(state.Agent) (time.Duration, bool) { return 15 * time.Minute, true }
 	say(t, m, "hi", 1)
-	waitCacheTimer(t, m)
+	waitCacheTimer(t, m, testAgent)
 	clock.advance(time.Second)
 	for range 11 {
 		clock.advance(5 * time.Minute)
@@ -536,31 +560,40 @@ func TestAnAsleepChatPastItsCacheWakesOnTheFreshSession(t *testing.T) {
 	}
 }
 
-// A daemon that starts while an idle chat's cache is still warm compacts it in
-// time, resuming its session; one that starts after it expired carries it on
-// from a handoff. When it went idle, and its context then, are in the store.
+// A daemon that starts while an idle project chat's cache is still warm
+// compacts it in time, resuming its session; one that starts after it expired
+// carries it on from a handoff. When it went idle, and its context then, are
+// in the store. An agent's chat, whose tool would start in its machine, is
+// only carried on once its cache has expired.
 func TestADaemonStartingLaterKnowsWhenTheChatWentIdle(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		after   time.Duration // since the chat went idle
-		inPlace bool
+		name  string
+		a     state.Agent
+		after time.Duration // since the chat went idle
+		want  string        // "in place", "fresh" or ""
 	}{
-		{"cache still warm", 30 * time.Minute, true},
-		{"cache expired", 3 * time.Hour, false},
+		{"cache still warm", testLead, 30 * time.Minute, "in place"},
+		{"cache expired", testLead, 3 * time.Hour, "fresh"},
+		{"an agent, cache still warm", testAgent, 30 * time.Minute, ""},
+		{"an agent, cache expired", testAgent, 3 * time.Hour, "fresh"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			a := tc.a
 			store := openStore(t)
 			f1, _ := compactingTool(big, nil)
 			m1, _ := newManager(t, store, f1)
 			clock := newClock(noon)
 			m1.Now, m1.After = clock.Now, clock.After
 			m1.CacheTTL = func(state.Agent) time.Duration { return time.Hour }
-			say(t, m1, "hi", 1)
+			if _, err := m1.Send(a, "hi"); err != nil {
+				t.Fatal(err)
+			}
+			waitThread(t, m1, a, "the turn", turnsEnded(1))
 			armed(t, clock)
 			m1.Close()
-			stored, err := store.Chat(context.Background(), testAgent.Project, testAgent.Name)
+			stored, err := store.Chat(context.Background(), a.Project, a.Name)
 			if err != nil || !stored.IdleSince.Equal(noon) || stored.IdleContext != big {
 				t.Fatalf("stored idle since %s with %d, %v; want noon with %d", stored.IdleSince, stored.IdleContext, err, big)
 			}
@@ -571,35 +604,43 @@ func TestADaemonStartingLaterKnowsWhenTheChatWentIdle(t *testing.T) {
 			m2, _ := newManager(t, store, f2)
 			m2.Now, m2.After = later.Now, later.After
 			m2.CacheTTL = func(state.Agent) time.Duration { return time.Hour }
-			if _, err := m2.Thread(testAgent); err != nil {
+			if _, err := m2.Thread(a); err != nil {
 				t.Fatal(err)
 			}
 			wait := armed(t, later)
-			if tc.inPlace {
+			if tc.want == "in place" || tc.want == "" {
 				if want := 28 * time.Minute; wait != want {
 					t.Errorf("compaction %s away, want %s", wait, want)
 				}
-				later.advance(wait)
-				idleCompacted(t, m2)
+			}
+			later.advance(wait)
+			switch tc.want {
+			case "in place":
+				idleCompactedOf(t, m2, a)
 				if got := prompts(); !slices.Equal(got, []string{"session-1: /compact"}) {
 					t.Errorf("prompts %q, want /compact on the resumed session", got)
 				}
 				if n := len(f2.called(acp.MethodSessionResume)); n != 1 {
 					t.Errorf("%d resumes, want one", n)
 				}
-				return
-			}
-			later.advance(wait)
-			th, _ := m2.Thread(testAgent)
-			if it := continued(th); it == nil || it.CacheExpired.InPlace || !strings.Contains(it.Handoff, "User: hi") {
-				t.Fatalf("not carried into a fresh session: %s", summary(th))
-			}
-			if got := prompts(); len(got) != 0 {
-				t.Errorf("prompts %q, want none sent to a cold cache", got)
-			}
-			stored, _ = store.Chat(context.Background(), testAgent.Project, testAgent.Name)
-			if !stored.IdleSince.IsZero() || stored.SessionID != "" || stored.Handoff == "" {
-				t.Errorf("stored %+v, want the session gone, its handoff kept and no idle time", stored)
+			case "fresh":
+				th, _ := m2.Thread(a)
+				if it := continued(th); it == nil || it.CacheExpired.InPlace || !strings.Contains(it.Handoff, "User: hi") {
+					t.Fatalf("not carried into a fresh session: %s", summary(th))
+				}
+				if got := prompts(); len(got) != 0 {
+					t.Errorf("prompts %q, want none sent to a cold cache", got)
+				}
+				stored, _ = store.Chat(context.Background(), a.Project, a.Name)
+				if !stored.IdleSince.IsZero() || stored.SessionID != "" || stored.Handoff == "" {
+					t.Errorf("stored %+v, want the session gone, its handoff kept and no idle time", stored)
+				}
+			default:
+				later.advance(time.Hour) // not carried on at expiry either: the clock was spent
+				th, _ := m2.Thread(a)
+				if continued(th) != nil || len(prompts()) != 0 || f2.sessionCount() != 0 {
+					t.Errorf("an agent's sleeping tool was woken or its session let go: %s, prompts %q", summary(th), prompts())
+				}
 			}
 		})
 	}
