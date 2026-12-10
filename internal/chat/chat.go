@@ -2401,7 +2401,8 @@ func (c *conversation) connect(ad *adapter) error {
 		}
 		resp.SessionID = previous
 	}
-	if previous == "" || resumeErr != nil {
+	fresh := previous == "" || resumeErr != nil
+	if fresh {
 		resp = acp.SessionResponse{}
 		if err := ad.conn.Call(ctx, acp.MethodSessionNew, acp.NewSessionRequest{Cwd: cwd, McpServers: mcp, Meta: meta}, &resp); err != nil {
 			return explain(err)
@@ -2424,15 +2425,18 @@ func (c *conversation) connect(ad *adapter) error {
 	c.session.NoResume = !ad.resumable
 	c.setImageSupport(ad.images)
 	if resumeErr != nil && c.conversed() {
-		it := c.add("notice", c.lastTurn())
 		if (c.turn != nil && c.turn.resumes > 0 || proc.Moved) && c.stored.Handoff == "" {
 			// Carrying on a turn a restart cut short (restart.go), or a
 			// conversation on another machine: a session that doesn't
 			// remember it can't, unless it is told what it was.
+			it := c.add("notice", c.lastTurn())
 			c.stored.Handoff = c.handoffBefore(tool)
 			it.Handoff = c.stored.Handoff
 			it.Text = fmt.Sprintf("This is a new %s session: the earlier one couldn't be resumed (%v), so it is told the conversation above.", tool, explain(resumeErr))
-		} else {
+		} else if c.stored.Handoff == "" {
+			// With a handoff pending the first prompt carries the conversation,
+			// so the new session does remember it: no notice.
+			it := c.add("notice", c.lastTurn())
 			it.Text = fmt.Sprintf("This is a new %s session, which doesn't remember the conversation above: the earlier session couldn't be resumed (%v).", tool, explain(resumeErr))
 		}
 	}
@@ -2442,8 +2446,15 @@ func (c *conversation) connect(ad *adapter) error {
 		// the ledger booked then is already booked (tokens.go).
 		ad.spend = spend{cost: c.stored.SessionCost, booked: c.stored.SessionCost}
 	}
-	if c.stored.SessionID != resp.SessionID {
-		c.stored.SessionID = resp.SessionID
+	// A session nobody has prompted has no transcript, so it can't be resumed:
+	// its id is kept only once the first prompt goes out (prompt), and a stale
+	// id it replaces is forgotten now.
+	keep := resp.SessionID
+	if fresh {
+		keep = ""
+	}
+	if c.stored.SessionID != keep {
+		c.stored.SessionID = keep
 		c.stored.SessionCost = 0
 		if err := c.m.Store.SaveChat(context.Background(), a.Project, a.Name, c.stored); err != nil {
 			c.m.logf("chat %s: saving the session: %v", a.Ref(), err)
@@ -2669,6 +2680,14 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	// A session started after a rollback or a fork hasn't seen the
 	// conversation: its first prompt carries it (timeline.go).
 	handoff := c.stored.Handoff
+	if c.stored.SessionID != sessionID {
+		// The first prompt of a new session: now it has a transcript to resume.
+		c.stored.SessionID = sessionID
+		c.stored.SessionCost = 0
+		if err := c.m.Store.SaveChat(context.Background(), c.agent.Project, c.agent.Name, c.stored); err != nil {
+			c.m.logf("chat %s: saving the session: %v", c.agent.Ref(), err)
+		}
+	}
 	handsTask := false
 	if !command {
 		// Nor has one whose agent's task never reached it (tasks.go).
