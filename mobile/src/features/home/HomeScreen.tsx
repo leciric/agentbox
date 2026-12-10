@@ -38,6 +38,8 @@ export function HomeScreen() {
   const leads = useQueries({ queries: list.map((p) => ({ queryKey: ['projectChat', p.name], queryFn: () => api.projectChat(p.name) })) });
   const questions = useQueries({ queries: list.map((p) => ({ queryKey: ['questions', p.name], queryFn: () => api.questions(p.name) })) });
   const reviews = useQueries({ queries: list.map((p) => ({ queryKey: ['review', p.name], queryFn: () => api.readyToReview(p.name) })) });
+  const schedules = useQueries({ queries: list.map((p) => ({ queryKey: ['schedules', p.name], queryFn: () => api.schedules(p.name) })) });
+  const unseen = useQuery({ queryKey: ['notifications', 'unseen'], queryFn: () => api.notifications(1, true) });
   const refs = [...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)];
   const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
   const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
@@ -64,6 +66,24 @@ export function HomeScreen() {
         {projects.isPending && <ActivityIndicator color={colors.muted} style={{ marginTop: 24 }} />}
         {projects.error && <Text style={styles.error}>{projects.error.message}</Text>}
         {projects.data && list.length === 0 && <Text style={styles.empty}>{t('web.phone.noProjects')}</Text>}
+        {projects.data && (
+          <View style={styles.section}>
+            <Row
+              icon={<Avatar letter="◔" />}
+              title={t('mobile.glance.usage')}
+              status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
+              plain
+              onPress={() => router.push('/usage')}
+            />
+            <Row
+              icon={<Avatar letter="!" />}
+              title={t('mobile.glance.notifications')}
+              status={{ text: unseen.data?.total ? t('mobile.glance.unseen', { count: unseen.data.total }) : t('mobile.glance.noNotifications'), tone: unseen.data?.total ? 'urgent' : 'muted', live: false }}
+              plain
+              onPress={() => router.push('/notifications')}
+            />
+          </View>
+        )}
         {list.map((p, i) => {
           const lead = leads[i]?.data;
           const leadRef = lead?.started ? lead.ref : undefined;
@@ -101,6 +121,13 @@ export function HomeScreen() {
               {own.map(({ a, status }) => (
                 <Row key={a.ref} icon={<Avatar letter={(a.title || a.name).slice(0, 1).toUpperCase()} />} title={a.title || a.name} subtitle={a.title ? a.name : undefined} status={status} onPress={() => router.push(chatPath(a.ref))} />
               ))}
+              <Row
+                icon={<Avatar letter="⏰" />}
+                title={t('mobile.glance.schedules')}
+                status={{ text: t('mobile.glance.schedulesCount', { count: schedules[i]?.data?.length ?? 0 }), tone: 'muted', live: false }}
+                plain
+                onPress={() => router.push(`/schedules/${encodeURIComponent(p.name)}`)}
+              />
               <Row
                 icon={<Avatar letter="✓" />}
                 title={t('mobile.review.title')}

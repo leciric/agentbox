@@ -64,6 +64,9 @@ export default function RootLayout() {
               <Stack.Screen name="index" />
               <Stack.Screen name="chat/[...ref]" />
               <Stack.Screen name="review/[project]" />
+              <Stack.Screen name="usage" />
+              <Stack.Screen name="notifications" />
+              <Stack.Screen name="schedules/[project]" />
               <Stack.Screen name="settings" />
             </Stack.Protected>
             <Stack.Protected guard={!session}>
