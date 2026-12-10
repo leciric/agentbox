@@ -625,7 +625,48 @@ func newServerUserCmd(db *string) *cobra.Command {
 	password.Flags().StringVar(&resetEmail, "email", "", "the account's email")
 	password.Flags().BoolVar(&resetStdin, "password-stdin", false, "read the new password from stdin")
 	_ = password.MarkFlagRequired("email")
-	cmd.AddCommand(add, password)
+	var poEmail, poEnv string
+	var poStdin bool
+	phoneOnly := &cobra.Command{
+		Use:   "phone-only",
+		Short: "Make an account that signs in only as a phone, bound to one machine: a demo account, such as App Review's",
+		Long: `Make an account that signs in only as a phone, bound to one machine: a demo
+account whose password can be handed out, such as the one App Review signs in to
+the phone app with.
+
+It makes the account with --email when there is none, sets its password, and
+gives it the environment --environment (its name or ID), which must have
+connected to the hub already; any other environment it had goes to the hub's
+owner. Every session of the account is a phone's, however it signs in: it lists
+and reaches that machine as a phone does, with the scopes the machine gives
+phones, and can't add machines, approve devices, or use the hub's pages.
+
+Run it again to rotate the password: the account's sessions end.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			store, err := openStore(cmd.Context(), *db)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = store.Close() }()
+			pw, err := readPassword(cmd, poStdin, true)
+			if err != nil {
+				return err
+			}
+			u, e, err := hub.MakePhoneOnly(cmd.Context(), store, poEmail, poEnv, pw)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s signs in only as a phone, and reaches only %s (%s). Its sessions ended: sign in again.\n", u.Email, e.Name, e.ID)
+			return nil
+		},
+	}
+	phoneOnly.Flags().StringVar(&poEmail, "email", "", "the account's email")
+	phoneOnly.Flags().StringVar(&poEnv, "environment", "", "the machine it reaches: an environment's name or ID")
+	phoneOnly.Flags().BoolVar(&poStdin, "password-stdin", false, "read the password from stdin")
+	_ = phoneOnly.MarkFlagRequired("email")
+	_ = phoneOnly.MarkFlagRequired("environment")
+	cmd.AddCommand(add, password, phoneOnly)
 	return cmd
 }
 

@@ -65,7 +65,8 @@
             "usesCleartextTraffic": true
           }
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "scheme": "agentbox",
     "backgroundColor": "#0b0b10",

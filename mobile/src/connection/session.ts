@@ -11,12 +11,18 @@ import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import type * as T from '../shared/api.ts';
 import { t } from '../shared/i18n.ts';
+import { machineOrigin } from './hub.ts';
+import { signOut } from './hubSession.ts';
 import { isTailnet, parsePairingLink } from './pairing.ts';
 
 export interface Session {
   origin: string;
   token: string;
   phone: T.LANPhone;
+  // hub is set when the phone reaches the machine through its hub account
+  // (hub.ts) rather than a pairing: origin is then the machine below the hub,
+  // and token the hub's session.
+  hub?: { url: string; environment: string; name: string };
 }
 
 const key = 'agentbox.session';
@@ -96,6 +102,23 @@ export async function pair(link: string): Promise<Session> {
   return next;
 }
 
+// connectThroughHub reaches one of the hub account's machines (hub.ts): the
+// machine adds this phone, with the scopes a new pairing gets, the first time
+// it asks.
+export async function connectThroughHub(hub: { url: string; token: string }, machine: { id: string; name: string }): Promise<Session> {
+  const origin = machineOrigin(hub.url, machine.id);
+  const res = await fetch(`${origin}/lan/session`, { headers: { Authorization: `Bearer ${hub.token}` } }).catch(() => {
+    throw unreachable(hub.url);
+  });
+  if (res.status === 404) throw new Error(t('mobile.hub.tooOld', { name: machine.name }));
+  if (!res.ok) throw new Error(await errorOf(res));
+  const { phone } = (await res.json()) as T.LANSession;
+  const next: Session = { origin, token: hub.token, phone, hub: { url: hub.url, environment: machine.id, name: machine.name } };
+  await storage.set(JSON.stringify(next));
+  set(next);
+  return next;
+}
+
 // unreachable is why fetching from origin failed, in the user's words: on an
 // address in a tailnet, that this phone isn't on it.
 export function unreachable(origin: string): Error {
@@ -113,10 +136,12 @@ export async function forget(): Promise<void> {
   set(null);
 }
 
-// unpair revokes this phone in AgentBox, then forgets it.
+// unpair revokes this phone in AgentBox, then forgets it. Through a hub, it
+// signs out of the hub too: the machine keeps that session out for good.
 export async function unpair(): Promise<void> {
   const s = current;
   if (s) await fetch(`${s.origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
+  if (s?.hub) await signOut();
   await forget();
 }
 

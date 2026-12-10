@@ -645,6 +645,16 @@ func (s *Server) hubHandler() http.Handler {
 			s.serveRemoteMCP(w, r, routes, touch)
 			return
 		}
+		// A phone signed in to the account (hubphones.go): only below its
+		// path, where the hub sends it and nothing else.
+		if r.URL.Path == hubapi.EnvironmentPhonePath || strings.HasPrefix(r.URL.Path, hubapi.EnvironmentPhonePath+"/") {
+			s.serveHubPhone(w, r)
+			return
+		}
+		if r.Header.Get(hubapi.HeaderPhone) != "" {
+			_ = writeJSON(w, http.StatusForbidden, api.Error{Error: "a phone reaches this machine only below " + hubapi.EnvironmentPhonePath})
+			return
+		}
 		if r.Header.Get(hubapi.HeaderPeer) != "" {
 			if err := s.servePeer(w, r); err != nil {
 				writeError(w, err)

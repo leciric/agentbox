@@ -441,7 +441,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := make([]hubapi.HubDevice, 0, len(sessions))
 	for _, x := range sessions {
-		out = append(out, hubapi.HubDevice{ID: x.ID, Label: cmpOr(x.Label, "unnamed device"), CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt, Current: x.TokenHash == current.TokenHash})
+		out = append(out, hubapi.HubDevice{ID: x.ID, Label: cmpOr(x.Label, "unnamed device"), CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt, Current: x.TokenHash == current.TokenHash, Phone: isPhone(u, x)})
 	}
 	return writeJSON(w, http.StatusOK, out)
 }

@@ -268,6 +268,12 @@ var migrations = []string{
 		PRIMARY KEY (node, at, placement)
 	);
 	CREATE INDEX pool_node_load_runners_at ON pool_node_load_runners(at);`,
+	// The phone app signs in to an account and reaches its machines as a
+	// phone (phone.go): sessions.phone marks such a session, and
+	// users.phone_only an account all of whose sessions are a phone's, for
+	// a demo machine whose password is handed out.
+	`ALTER TABLE sessions ADD COLUMN phone INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN phone_only INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database
@@ -405,7 +411,7 @@ func (s *SQLStore) CountPasswords(ctx context.Context) (int, error) {
 }
 
 func (s *SQLStore) Owner(ctx context.Context) (User, error) {
-	return s.scanUser(s.queryRow(ctx, `SELECT id, email, name, password_hash, created_at FROM users ORDER BY created_at, id LIMIT 1`))
+	return s.scanUser(s.queryRow(ctx, `SELECT `+userColumns+` FROM users ORDER BY created_at, id LIMIT 1`))
 }
 
 // An account without an email keeps its ID in the column, which is unique and
@@ -415,15 +421,17 @@ func (s *SQLStore) CreateUser(ctx context.Context, u User) error {
 	if email == "" {
 		email = u.ID
 	}
-	_, err := s.exec(ctx, `INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`,
-		u.ID, email, u.Name, u.PasswordHash, millis(u.CreatedAt))
+	_, err := s.exec(ctx, `INSERT INTO users (id, email, name, password_hash, created_at, phone_only) VALUES (?, ?, ?, ?, ?, ?)`,
+		u.ID, email, u.Name, u.PasswordHash, millis(u.CreatedAt), boolInt(u.PhoneOnly))
 	return err
 }
+
+const userColumns = `id, email, name, password_hash, created_at, phone_only`
 
 func (s *SQLStore) scanUser(row *sql.Row) (User, error) {
 	var u User
 	var created int64
-	if err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &created); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &created, &u.PhoneOnly); err != nil {
 		return User{}, notFound(err)
 	}
 	if u.Email == u.ID {
@@ -437,15 +445,15 @@ func (s *SQLStore) UserByEmail(ctx context.Context, email string) (User, error) 
 	if !strings.Contains(email, "@") {
 		return User{}, ErrNotFound
 	}
-	return s.scanUser(s.queryRow(ctx, `SELECT id, email, name, password_hash, created_at FROM users WHERE email = ?`, strings.ToLower(email)))
+	return s.scanUser(s.queryRow(ctx, `SELECT `+userColumns+` FROM users WHERE email = ?`, strings.ToLower(email)))
 }
 
 func (s *SQLStore) UserByID(ctx context.Context, id string) (User, error) {
-	return s.scanUser(s.queryRow(ctx, `SELECT id, email, name, password_hash, created_at FROM users WHERE id = ?`, id))
+	return s.scanUser(s.queryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = ?`, id))
 }
 
 func (s *SQLStore) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, email, name, password_hash, created_at FROM users ORDER BY created_at, id`))
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT `+userColumns+` FROM users ORDER BY created_at, id`))
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +462,7 @@ func (s *SQLStore) Users(ctx context.Context) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var created int64
-		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &created); err != nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &created, &u.PhoneOnly); err != nil {
 			return nil, err
 		}
 		if u.Email == u.ID {
@@ -499,17 +507,17 @@ func (s *SQLStore) DeleteUser(ctx context.Context, id string) error {
 }
 
 func (s *SQLStore) CreateSession(ctx context.Context, x Session) error {
-	_, err := s.exec(ctx, `INSERT INTO sessions (id, token_hash, user_id, label, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.TokenHash, x.UserID, x.Label, millis(x.CreatedAt), millis(x.ExpiresAt), millis(x.LastSeenAt))
+	_, err := s.exec(ctx, `INSERT INTO sessions (id, token_hash, user_id, label, created_at, expires_at, last_seen_at, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.TokenHash, x.UserID, x.Label, millis(x.CreatedAt), millis(x.ExpiresAt), millis(x.LastSeenAt), boolInt(x.Phone))
 	return err
 }
 
-const sessionColumns = `id, token_hash, user_id, label, created_at, expires_at, last_seen_at`
+const sessionColumns = `id, token_hash, user_id, label, created_at, expires_at, last_seen_at, phone`
 
 func scanSession(row scanner) (Session, error) {
 	var x Session
 	var created, expires, seen int64
-	if err := row.Scan(&x.ID, &x.TokenHash, &x.UserID, &x.Label, &created, &expires, &seen); err != nil {
+	if err := row.Scan(&x.ID, &x.TokenHash, &x.UserID, &x.Label, &created, &expires, &seen, &x.Phone); err != nil {
 		return Session{}, notFound(err)
 	}
 	x.CreatedAt, x.ExpiresAt, x.LastSeenAt = fromMillis(created), fromMillis(expires), fromMillis(seen)
@@ -592,6 +600,28 @@ func (s *SQLStore) DeleteSession(ctx context.Context, tokenHash string) error {
 func (s *SQLStore) DeleteSessions(ctx context.Context, userID string) error {
 	_, err := s.exec(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
 	return err
+}
+
+func (s *SQLStore) SetPhoneOnly(ctx context.Context, userID string, on bool) error {
+	res, err := s.exec(ctx, `UPDATE users SET phone_only = ? WHERE id = ?`, boolInt(on), userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) SetEnvironmentOwner(ctx context.Context, id, ownerID string) error {
+	res, err := s.exec(ctx, `UPDATE environments SET owner_id = ? WHERE id = ?`, ownerID, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *SQLStore) SetPassword(ctx context.Context, userID, passwordHash string) error {
@@ -764,7 +794,7 @@ func (s *SQLStore) EntraLinkOf(ctx context.Context, userID string) (EntraLink, e
 }
 
 func (s *SQLStore) UserByEntra(ctx context.Context, tenantID, objectID string) (User, error) {
-	return s.scanUser(s.queryRow(ctx, `SELECT u.id, u.email, u.name, u.password_hash, u.created_at FROM users u
+	return s.scanUser(s.queryRow(ctx, `SELECT u.id, u.email, u.name, u.password_hash, u.created_at, u.phone_only FROM users u
 		JOIN entra_links l ON l.user_id = u.id WHERE l.tenant_id = ? AND l.object_id = ?`, strings.ToLower(tenantID), strings.ToLower(objectID)))
 }
 

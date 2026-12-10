@@ -49,13 +49,19 @@ type pageData struct {
 	EntraLinked bool
 	EntraUser   string
 	Error       string // entra: why the sign-in failed
+	// phone: the phone app's request (phone.go), the device's name, the
+	// account's machines it would reach, and why it can't go on.
+	Phone         phoneRequest
+	PhoneLabel    string
+	PhoneMachines []string
+	PhoneError    string
 }
 
 // Console is whether the page is drawn in the console's frame, with its
 // navigation, rather than alone, centred, as signing in is.
 func (d pageData) Console() bool {
 	switch d.Page {
-	case "setup", "connect", "entra":
+	case "setup", "connect", "entra", "phone":
 		return false
 	}
 	return d.SignedIn
@@ -64,7 +70,7 @@ func (d pageData) Console() bool {
 // Title is the page's name, ahead of the hub's in the browser's tab.
 func (d pageData) Title() string {
 	names := map[string]string{"agents": "Agents", "pool": "Pool graph", "secrets": "Secrets", "users": "Users", "devices": "Devices",
-		"environments": "Environments", "approve": "Approve a device", "connect": "Connect", "setup": "Set up"}
+		"environments": "Environments", "approve": "Approve a device", "connect": "Connect", "setup": "Set up", "phone": "Sign in on your phone"}
 	if d.Console() && d.Page == "home" {
 		return "Overview · "
 	}
