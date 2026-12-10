@@ -10,11 +10,13 @@
       "supportsTablet": false,
       "bundleIdentifier": "dev.agentbox.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "AgentBox scans the QR code your computer shows to pair this phone.",
+        "NSCameraUsageDescription": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
+        "NSPhotoLibraryUsageDescription": "AgentBox reads the photos you choose to send in a chat.",
         "NSLocalNetworkUsageDescription": "AgentBox connects to the AgentBox running on your computer over the local network.",
+        "CFBundleAllowMixedLocalizations": true,
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": [
           "en",
@@ -79,7 +81,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "AgentBox scans the QR code your computer shows to pair this phone.",
+          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -96,6 +98,13 @@
         }
       ],
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AgentBox reads the photos you choose to send in a chat.",
+          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat."
+        }
+      ],
       "expo-localization",
       "expo-notifications",
       [
