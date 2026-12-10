@@ -14,10 +14,29 @@ export interface GoneProcess {
   name?: string; // a utility process's, like 'Network Service'
 }
 
+// How long after a child was ended by SIGTERM the GPU process may fail to launch
+// without that being a report of its own: it can't start in a session that is ending.
+export const SESSION_END_MS = 5000;
+
+// isSessionSigterm is a child process Chromium lost to SIGTERM on Linux, which
+// is what the session ending does to every process before the app's own
+// before-quit fires. A window's renderer is never one: that's a real crash.
+export function isSessionSigterm(gone: GoneProcess, platform: string = process.platform): boolean {
+  return platform === 'linux' && gone.process !== 'window' && gone.reason === 'killed' && gone.exitCode === 15;
+}
+
 // worthReporting leaves out a process that ended as it should, and every one
-// that goes while the app quits, when Chromium stops them all.
-export function worthReporting(gone: GoneProcess, quitting: boolean): boolean {
-  return !quitting && gone.reason !== 'clean-exit';
+// that goes while the app quits, when Chromium stops them all. On Linux that
+// includes a child ended by SIGTERM as the session ends, and a GPU process
+// that then fails to launch (lastSigtermAt, when the last one was, in ms).
+export function worthReporting(gone: GoneProcess, quitting: boolean, session: { platform?: string; lastSigtermAt?: number; now?: number } = {}): boolean {
+  if (quitting || gone.reason === 'clean-exit') return false;
+  const platform = session.platform ?? process.platform;
+  if (isSessionSigterm(gone, platform)) return false;
+  if (platform === 'linux' && gone.process === 'GPU' && gone.reason === 'launch-failed' && session.lastSigtermAt !== undefined) {
+    return (session.now ?? Date.now()) - session.lastSigtermAt > SESSION_END_MS;
+  }
+  return true;
 }
 
 // offersReload is whether the window is offered a reload: its own page is

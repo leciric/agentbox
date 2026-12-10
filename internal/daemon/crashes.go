@@ -36,7 +36,9 @@ func (s *Server) startCrashes() func() {
 	// it should decides what carries on by itself (restart.go).
 	started, unclean := s.crashes().Unclean()
 	s.noteLastStop(unclean, started)
-	stop, err := s.crashes().Start(s.redactor(), Version, report.BootID(), s.cfg.CrashOutput)
+	cs := s.crashes()
+	cs.LogFile = s.cfg.Paths.DaemonLog()
+	stop, err := cs.Start(s.redactor(), Version, report.BootID(), s.cfg.CrashOutput)
 	if err != nil {
 		s.logf("crash records: %v", err)
 		return func() {}

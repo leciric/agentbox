@@ -68,6 +68,7 @@ func (d *Distro) Init(ctx context.Context) error {
 	who, _ := d.exec(ctx, false, nil, "id", "-un")
 	if strings.TrimSpace(init) != "systemd" || strings.TrimSpace(who) != d.User {
 		_, _ = fmt.Fprintf(d.Log, "==> Restarting %s with systemd, and %s as its user\n", d.Name, d.User)
+		d.stopDaemon(ctx)
 		if err := d.Shutdown(ctx); err != nil {
 			return err
 		}

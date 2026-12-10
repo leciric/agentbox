@@ -178,7 +178,7 @@ func newStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return d.Shutdown(cmd.Context())
+			return d.Stop(cmd.Context())
 		},
 	}
 }
