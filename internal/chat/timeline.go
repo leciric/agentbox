@@ -357,6 +357,8 @@ func HandoffWithin(items []*api.ChatItem, intro string, budget int) string {
 			t.asides = append(t.asides, "(to "+it.To+") "+it.Text)
 		case it.Parent != "":
 			t.subwork++
+		case it.Kind == "aside" && it.Delivery == api.ChatAsideWithdrawn:
+			// Taken back before the tool had it: never part of the conversation.
 		case it.Kind == "aside":
 			t.asides = append(t.asides, it.Text)
 		case it.Kind == "tool":

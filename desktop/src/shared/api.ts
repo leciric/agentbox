@@ -4019,6 +4019,10 @@ export interface ChatMessageRequest {
   runOn?: string;
 }
 
+export interface ChatMessageEdit {
+  text: string;
+}
+
 export interface ChatImage {
   id: string;
   mimeType: string;

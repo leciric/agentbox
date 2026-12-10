@@ -1121,6 +1121,8 @@ var lanWrites = []struct {
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/chat/permissions/[^/]+$`), state.PhoneScopeChat},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/(start|messages|cancel|reload|resume|permissions/[^/]+)$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/options/[^/]+$`), ""},
+	// Editing or withdrawing a message still waiting for the AI tool.
+	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), ""},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/cache$`), ""},
 	// Opening a session of a project's chat is chatting; renaming or deleting
 	// one is the app's.

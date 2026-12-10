@@ -300,7 +300,16 @@ const (
 	// on a user item, its turn waits for the tool's session to start; on an
 	// aside, the agent's machine is still being made. It goes in once ready.
 	ChatAsideStarting = "starting"
+	// ChatAsideWithdrawn is a message its sender took back before the AI tool
+	// had it. Its text, pictures and files are gone with it.
+	ChatAsideWithdrawn = "withdrawn"
 )
+
+// ChatMessageEdit is a new text for a message that is still waiting for the AI
+// tool (PATCH …/chat/messages/{item}). Its pictures and files stay as sent.
+type ChatMessageEdit struct {
+	Text string `json:"text"`
+}
 
 // ChatCompaction is a compaction's card (D73). While it runs, the chat is
 // consolidating the conversation into the project's memory and nothing reaches

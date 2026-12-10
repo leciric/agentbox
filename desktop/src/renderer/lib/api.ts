@@ -462,6 +462,11 @@ export const api = {
   // openChatFile opens a file sent in a chat with the system's default app:
   // the desktop downloads it first, a browser saves it.
   openChatFile: (ref: string, file: T.ChatFile) => window.agentbox.openChatFile(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`, file.name),
+  // A message still waiting for the AI tool can be edited or withdrawn; the
+  // daemon answers 409 once the tool has it.
+  editChatMessage: (ref: string, item: string, text: string) =>
+    call<T.ChatItem>('PATCH', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`, { text } satisfies T.ChatMessageEdit),
+  withdrawChatMessage: (ref: string, item: string) => call<T.ChatItem>('DELETE', `${chatBase(ref)}/messages/${encodeURIComponent(item)}`),
   cancelChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/cancel`),
   // resumeChat is "Resume now" on an agent paused on a usage limit.
   resumeChat: (ref: string) => call<void>('POST', `${chatBase(ref)}/resume`),

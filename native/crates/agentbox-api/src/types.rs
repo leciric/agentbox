@@ -6673,6 +6673,12 @@ pub struct ChatMessageRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ChatMessageEdit {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChatImage {
     pub id: String,
     #[serde(rename = "mimeType")]

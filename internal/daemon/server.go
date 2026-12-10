@@ -1241,6 +1241,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("DELETE /v1/projects/{project}/chat", s.clearChat(s.leadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/start", s.startChat(s.ensureLeadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/messages", s.sendChat(s.leadForMessage))
+	sessionRoute("PATCH /v1/projects/{project}/chat/messages/{item}", s.editChatMessage(s.leadFromPath))
+	sessionRoute("DELETE /v1/projects/{project}/chat/messages/{item}", s.withdrawChatMessage(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/images/{image}", s.chatImage(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/files/{file}", s.chatFile(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/background/{task}", s.chatBackgroundTask(s.leadFromPath))
@@ -1430,6 +1432,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/agents/{project}/{agent}/chat/messages", s.sendChat(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/goal", s.putGoal(s.agentFromPath, false))
 	h("DELETE /v1/agents/{project}/{agent}/goal", s.deleteGoal(s.agentFromPath))
+	h("PATCH /v1/agents/{project}/{agent}/chat/messages/{item}", s.editChatMessage(s.agentFromPath))
+	h("DELETE /v1/agents/{project}/{agent}/chat/messages/{item}", s.withdrawChatMessage(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/images/{image}", s.chatImage(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/files/{file}", s.chatFile(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/background/{task}", s.chatBackgroundTask(s.agentFromPath))
@@ -1609,7 +1613,7 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, incus.ErrNotFound), errors.Is(err, memory.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, state.ErrExists), errors.Is(err, agent.ErrCloneDestExists), errors.Is(err, errSessionClosed):
+	case errors.Is(err, state.ErrExists), errors.Is(err, agent.ErrCloneDestExists), errors.Is(err, errSessionClosed), errors.Is(err, chat.ErrAlreadySent):
 		status = http.StatusConflict
 	case errors.Is(err, incus.ErrNotAnswering):
 		status = http.StatusServiceUnavailable
