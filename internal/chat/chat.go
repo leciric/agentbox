@@ -1665,6 +1665,9 @@ type conversation struct {
 	// heldResume is a turn to carry on after AgentBox restarted, held until
 	// the agent's machine can start (HoldResume, restart.go).
 	heldResume *state.RunningTurn
+	// errorNote tells the model that the turn before ended in an error, for
+	// its next prompt to carry (turnerror.go); "" for none.
+	errorNote string
 	// taskSettled says the agent's task, kept until its AI tool has it, is
 	// handed over or was never kept: no prompt need look for it (tasks.go).
 	taskSettled bool
@@ -2668,6 +2671,10 @@ func (c *conversation) prompt(ad *adapter, t *turn) {
 	} else {
 		handoff = "" // not carried, so not cleared once the prompt is answered
 	}
+	if note := c.errorNote; note != "" {
+		c.errorNote = ""
+		text = note + "\n\n" + text
+	}
 	if len(sent.images) > 0 && !ad.images {
 		// Attached before this tool's adapter had ever said whether it reads
 		// images, and it turned out not to: the text still goes, and the
@@ -2862,6 +2869,9 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	case err != nil:
 		result.State = "failed"
 		c.add("error", t.id).Text = err.Error()
+		if !c.m.closing.Load() {
+			c.errorNote = turnErrorNote(err)
+		}
 		if c.m.AuthFailed != nil && AuthFailure(err.Error()) {
 			// Off the lock this holds, and off this turn's path: nothing here
 			// waits for it.
