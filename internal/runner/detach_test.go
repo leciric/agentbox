@@ -58,7 +58,8 @@ func TestSpoolSpillsAndTrims(t *testing.T) {
 // JSON-RPC going by, however it is cut into reads; and keeps the adapter's
 // unanswered requests, with where they were, for a daemon starting afresh.
 func TestRPCWatch(t *testing.T) {
-	w := newRPCWatch()
+	ended := 0
+	w := newRPCWatch(func() { ended++ })
 	if w.turning() {
 		t.Fatal("turning before any prompt")
 	}
@@ -87,9 +88,14 @@ func TestRPCWatch(t *testing.T) {
 	if !w.turning() || len(w.pending(1<<40)) != 0 {
 		t.Fatal("the answer didn't settle the request")
 	}
+	// Other answers of the adapter's (session/new's) end no turn.
+	w.output([]byte(`{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s"}}` + "\n"))
+	if ended != 0 {
+		t.Fatalf("ended = %d before the turn's answer", ended)
+	}
 	w.output([]byte(`{"jsonrpc":"2.0","id":12,"result":{"stopReason":"end_turn"}}` + "\n"))
-	if w.turning() {
-		t.Fatal("the turn's answer didn't end it")
+	if w.turning() || ended != 1 {
+		t.Fatalf("the turn's answer didn't end it (ended %d times)", ended)
 	}
 	// Not JSON, and a line too long to read, are let by.
 	w.output([]byte("not json\n"))

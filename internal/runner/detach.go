@@ -83,7 +83,7 @@ func (r *runner) runDetached(ctx context.Context, er runnerapi.ExecRequest, fr f
 		exit(err)
 		return
 	}
-	d := &detached{id: newExecID(), p: p, out: newSpool(detachedMemory, r.detachedKeep()), watch: newRPCWatch(), done: make(chan struct{})}
+	d := &detached{id: newExecID(), p: p, out: newSpool(detachedMemory, r.detachedKeep()), watch: newRPCWatch(r.turnEnded), done: make(chan struct{})}
 	r.mu.Lock()
 	if r.detached == nil {
 		r.detached = map[string]*detached{}

@@ -109,17 +109,18 @@ func (r *runner) info() runnerapi.Info {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	info := runnerapi.Info{
-		Version:   r.cfg.Version,
-		Hostname:  r.cfg.Hostname,
-		Arch:      runtime.GOARCH,
-		Node:      r.cfg.Node,
-		Workspace: r.cfg.Workspace,
-		Branch:    r.claim.Request.Branch,
-		Ready:     r.setup != nil,
-		Detach:    true,
-		Head:      r.head,
-		Restored:  r.restored,
-		IdleSince: time.Unix(0, r.lastActive.Load()).UTC().Format(time.RFC3339),
+		Version:         r.cfg.Version,
+		Hostname:        r.cfg.Hostname,
+		Arch:            runtime.GOARCH,
+		Node:            r.cfg.Node,
+		Workspace:       r.cfg.Workspace,
+		Branch:          r.claim.Request.Branch,
+		Ready:           r.setup != nil,
+		Detach:          true,
+		Head:            r.head,
+		Restored:        r.restored,
+		SessionRestored: r.sessionRestored,
+		IdleSince:       time.Unix(0, r.lastActive.Load()).UTC().Format(time.RFC3339),
 	}
 	return info
 }
@@ -154,8 +155,17 @@ func (r *runner) serveSetup(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// The chat starts once the setup answers: the session it resumes is
+	// back by then, or it starts a new one, as it did before sessions
+	// came back.
+	session, err := r.restoreSession(req.Context(), s)
+	if err != nil {
+		r.logf("not bringing session %s back: %v", s.Session, err)
+	} else if session {
+		r.logf("brought session %s back from the hub", s.Session)
+	}
 	r.mu.Lock()
-	r.setup, r.head, r.restored = &s, head, restored
+	r.setup, r.head, r.restored, r.sessionRestored = &s, head, restored, session
 	r.mu.Unlock()
 	r.logf("set up: %s at %s%s", s.Branch, short(head), map[bool]string{true: ", its work in progress restored"}[restored])
 	writeJSON(w, http.StatusOK, r.info())

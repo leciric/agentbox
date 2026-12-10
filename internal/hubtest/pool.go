@@ -50,6 +50,9 @@ type poolState struct {
 	next        int
 	queuedEvent chan struct{} // closed, and replaced, whenever a placement is queued
 	closing     bool          // the hub is closing: its tunnels didn't vanish
+	// sessions are the agents' sessions their runners kept
+	// (hubapi.PoolRunnerSession), by pool token, repository, branch and ID.
+	sessions map[string][]byte
 }
 
 func newPoolState() poolState {
@@ -57,6 +60,7 @@ func newPoolState() poolState {
 		placements:  map[string]*placement{},
 		byKey:       map[string]*placement{},
 		byRunner:    map[string]*placement{},
+		sessions:    map[string][]byte{},
 		queuedEvent: make(chan struct{}),
 	}
 }
@@ -124,6 +128,8 @@ func (h *Hub) registerPool(mux *http.ServeMux) {
 	// it and keeps nothing.
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolPending, h.pending)
+	mux.HandleFunc(http.MethodGet+" "+hubapi.PoolRunnerSession("{id}"), h.runnerSession)
+	mux.HandleFunc(http.MethodPut+" "+hubapi.PoolRunnerSession("{id}"), h.runnerSession)
 	mux.HandleFunc(hubapi.PoolRunnerAPI("{id}")+"/{path...}", h.runnerProxy)
 }
 
@@ -419,6 +425,50 @@ func (h *Hub) runnerLeaving(w http.ResponseWriter, r *http.Request) {
 		p.info.LeftPushed = p.info.LeftPushed || req.Pushed
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// runnerSession keeps or answers one session of the agent of a runner's
+// placement, as the hub does: whose is its pool token's, repository's and
+// branch's.
+func (h *Hub) runnerSession(w http.ResponseWriter, r *http.Request) {
+	var body []byte
+	if r.Method == http.MethodPut {
+		var err error
+		if body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, hubapi.PoolSessionMax)); err != nil {
+			fail(w, http.StatusRequestEntityTooLarge, err.Error())
+			return
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.pool.byRunner[bearer(r)]
+	if p == nil {
+		fail(w, http.StatusUnauthorized, "unknown runner token")
+		return
+	}
+	key := strings.Join([]string{p.poolToken, p.req.Repo, p.req.Branch, r.PathValue("id")}, "\x00")
+	if r.Method == http.MethodPut {
+		h.pool.sessions[key] = body
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	data, ok := h.pool.sessions[key]
+	if !ok {
+		fail(w, http.StatusNotFound, "no such session")
+		return
+	}
+	_, _ = w.Write(data)
+}
+
+// Sessions are the IDs of the sessions runners kept, in no order.
+func (h *Hub) Sessions() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for k := range h.pool.sessions {
+		out = append(out, k[strings.LastIndexByte(k, 0)+1:])
+	}
+	return out
 }
 
 // Vanish has the runner of the placement id vanish, as one whose node died

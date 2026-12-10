@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/claudesession"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/image"
@@ -427,7 +428,7 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 // directory laid out as its home, renamed for its worktree here: "" when it
 // brought none.
 func (m *Manager) rehomeSession(ar Arrival, worktree string) (string, error) {
-	if ar.Session == "" || ar.AI != "claude" || !sessionIDPattern.MatchString(ar.SessionID) {
+	if ar.Session == "" || ar.AI != "claude" || !claudesession.ValidID(ar.SessionID) {
 		return "", nil
 	}
 	found, _ := filepath.Glob(filepath.Join(ar.Session, ".claude", "projects", "*", ar.SessionID+".jsonl"))
@@ -440,7 +441,7 @@ func (m *Manager) rehomeSession(ar Arrival, worktree string) (string, error) {
 	}
 	home := filepath.Join(tmp, "home")
 	dst := filepath.Join(home, ".claude", "projects", ClaudeProjectDir(worktree))
-	if err := copySessionDir(filepath.Dir(found[0]), dst, ar.Worktree, worktree); err != nil {
+	if err := claudesession.CopyDir(filepath.Dir(found[0]), dst, ar.Worktree, worktree); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}

@@ -53,6 +53,9 @@ type Config struct {
 	Workspace   string
 	SecretsDir  string
 	AgentSocket string
+	// Home is the agent's user's home, where its AI tool keeps its sessions:
+	// /home/<user> when empty, or $HOME for a runner that isn't root.
+	Home string
 	// ClaimFor is how long the runner waits for a placement to claim before
 	// it exits: KEDA starts it for one that is pending, which another runner
 	// may have taken first. 1 minute when zero.
@@ -131,9 +134,13 @@ type runner struct {
 	setup    *runnerapi.Setup // once set up
 	head     string           // what was checked out
 	restored bool
-	pushed   wipState // what was last pushed
-	pushMu   sync.Mutex
-	listens  map[string]func() // stops the listener on each socket path
+	// sessionRestored is set when the setup's session came back from the
+	// hub (session.go).
+	sessionRestored bool
+	sessions        *sessions
+	pushed          wipState // what was last pushed
+	pushMu          sync.Mutex
+	listens         map[string]func() // stops the listener on each socket path
 	// resumes are the daemon's streams (its mux, its sockets) that carry on
 	// when their connection through the hub drops and the daemon dials again.
 	resumes hubapi.ResumeServer
@@ -158,7 +165,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return err
 	}
-	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}, usage: newUsageSampler(cfg.Workspace)}
+	r := &runner{cfg: cfg, claim: claim, released: make(chan struct{}), listens: map[string]func(){}, sessions: newSessions(), usage: newUsageSampler(cfg.Workspace)}
 	r.touch()
 	uctx, stopUsage := context.WithCancel(context.Background())
 	defer stopUsage()
@@ -198,6 +205,9 @@ func Run(ctx context.Context, cfg Config) error {
 	defer stopTunnel()
 	gone := make(chan error, 1)
 	go func() { gone <- r.tunnel(tctx) }()
+	sctx, stopSessions := context.WithCancel(ctx)
+	defer stopSessions()
+	go r.keepSessions(sctx)
 
 	push := time.NewTicker(cfg.PushEvery)
 	defer push.Stop()
@@ -216,6 +226,9 @@ func Run(ctx context.Context, cfg Config) error {
 			if _, err := r.pushWIP(ctx); err != nil {
 				r.logf("pushing the work in progress: %v", err)
 			}
+			if err := r.saveSessions(ctx); err != nil {
+				r.logf("keeping the AI tool's session on the hub: %v", err)
+			}
 		case <-idle.C:
 			// A turn running in a detached chat is work, with nobody
 			// attached and nothing said for a while: a long build, a
@@ -228,6 +241,7 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		}
 	}
+	stopSessions()
 	r.logf("%s: pushing the work in progress and exiting", why)
 	// Going on its own, it says so before and after pushing, while its tunnel
 	// is still up: its daemon then places the agent again as soon as the
@@ -235,10 +249,20 @@ func Run(ctx context.Context, cfg Config) error {
 	r.leaving(leaving, false)
 	pctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	// The session goes to the hub while the work goes to the repository: a
+	// preempted pod has seconds, and the two don't wait on each other.
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		if err := r.saveSessions(pctx); err != nil {
+			r.logf("keeping the AI tool's session on the hub: %v", err)
+		}
+	}()
 	res, err := r.pushWIP(pctx)
 	if err != nil {
 		r.logf("pushing the work in progress: %v", err)
 	}
+	<-saved
 	// Pushed only when work is on the hub's ref: by this push, or by an
 	// earlier one that nothing has changed since. A runner that never cloned
 	// has nothing to push.
