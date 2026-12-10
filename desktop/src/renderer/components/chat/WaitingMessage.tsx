@@ -7,8 +7,11 @@ import { useT } from '../../lib/i18n';
 import { errorMessage } from '../../lib/utils';
 
 // changeable are the deliveries of a message the AI tool doesn't have yet,
-// which the daemon still lets you edit or withdraw (chat.Manager.EditWaiting).
-const changeable = new Set(['waiting', 'deferred', 'held', 'waking']);
+// which the daemon still lets you edit or withdraw (chat.Manager.EditWaiting):
+// sent mid-turn, held through a compaction, or waiting for its machine. A
+// queued command (/compact, a skill) can only be withdrawn: editing it could
+// make it something that isn't a command.
+const changeable = new Set(['waiting', 'deferred', 'held', 'waking', 'starting', 'queued']);
 
 export const canChangeWaiting = (item: T.ChatItem) => item.kind === 'aside' && changeable.has(item.delivery ?? '');
 
@@ -21,6 +24,7 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
   const [draft, setDraft] = useState<string | null>(null);
   const [late, setLate] = useState(false);
   const open = canChangeWaiting(item);
+  const editable = open && item.delivery !== 'queued';
   const refused = (err: unknown) => {
     if (err instanceof ApiError && err.status === 409) {
       setDraft(null);
@@ -32,13 +36,13 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
 
   if (item.delivery === 'withdrawn') {
     return (
-      <span className="pr-1 text-[12px] italic text-faint" data-chat-delivery="withdrawn">
+      <span className="pr-1 text-caption italic text-faint" data-chat-delivery="withdrawn">
         {t('chat.delivery.withdrawn')}
       </span>
     );
   }
   // Delivered while it was being edited: the edit box goes, and says why.
-  const editing = draft !== null && open;
+  const editing = draft !== null && editable;
   const tooLate = late || (draft !== null && !open);
   const save = () => {
     const text = (draft ?? '').trim();
@@ -65,15 +69,15 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={keys}
             rows={Math.min(8, Math.max(2, draft.split('\n').length))}
-            className="w-full resize-none rounded-2xl border border-line bg-surface-raised px-3.5 py-2.5 text-sm leading-relaxed text-primary outline-none focus:border-line-strong"
+            className="w-full resize-none rounded-2xl border border-line-strong bg-surface-raised px-3.5 py-2.5 text-body leading-relaxed text-primary outline-none focus:border-line-vivid"
           />
           <div className="flex items-center gap-1">
-            <button type="button" className="rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-hover hover:text-primary" onClick={() => setDraft(null)}>
+            <button type="button" className="rounded-md px-1.5 py-0.5 text-caption text-tertiary transition hover:bg-surface-raised" onClick={() => setDraft(null)}>
               {t('chat.waiting.cancel')}
             </button>
             <button
               type="button"
-              className="rounded-md bg-surface-hover px-2 py-1 text-xs text-primary hover:bg-surface-raised disabled:opacity-50"
+              className="rounded-md bg-surface-strong px-1.5 py-0.5 text-caption text-primary transition hover:bg-surface-vivid disabled:opacity-50"
               disabled={edit.isPending || (!draft.trim() && !item.images?.length && !item.files?.length)}
               onClick={save}
               data-chat-save
@@ -85,16 +89,18 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
       ) : (
         message
       )}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-1 pr-1">
         {delivered}
         {open && !editing && (
           <>
-            <button type="button" className="text-[11.5px] text-muted underline-offset-2 hover:text-primary hover:underline" onClick={() => setDraft(item.text ?? '')} data-chat-edit>
-              {t('chat.waiting.edit')}
-            </button>
+            {editable && (
+              <button type="button" className="rounded-md px-1.5 py-0.5 text-caption text-tertiary transition hover:bg-surface-raised" onClick={() => setDraft(item.text ?? '')} data-chat-edit>
+                {t('chat.waiting.edit')}
+              </button>
+            )}
             <button
               type="button"
-              className="pr-1 text-[11.5px] text-muted underline-offset-2 hover:text-rose-300 hover:underline disabled:opacity-50"
+              className="rounded-md px-1.5 py-0.5 text-caption text-tertiary transition hover:bg-surface-raised hover:text-rose-300 disabled:opacity-50"
               disabled={withdraw.isPending}
               onClick={() => withdraw.mutate()}
               data-chat-withdraw
@@ -104,7 +110,7 @@ export function AsideMessage({ item, chatRef, message, delivered }: { item: T.Ch
           </>
         )}
       </div>
-      {tooLate && <span className="pr-1 text-[11.5px] text-amber-300/70">{t('chat.waiting.tooLate')}</span>}
+      {tooLate && <span className="pr-1 text-caption text-amber-300/70">{t('chat.waiting.tooLate')}</span>}
     </>
   );
 }
