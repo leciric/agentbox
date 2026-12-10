@@ -8,7 +8,7 @@
 // ones needing you, then the latest to answer, first (projectList.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { ChevronRight, CircleCheck, MessageCircleQuestion, Smartphone } from '../../ui/lucide.tsx';
+import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, MessageCircleQuestion, Smartphone } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +53,8 @@ export function HomeScreen() {
   const reviews = useQueries({ queries: list.map((p) => ({ queryKey: ['review', p.name], queryFn: () => api.readyToReview(p.name) })) });
   // For the agents' pull request chips, as the desktop's rows have.
   const pulls = useQueries({ queries: list.map((p) => ({ queryKey: ['pulls', p.name], queryFn: () => api.pulls(p.name) })) });
+  const schedules = useQueries({ queries: list.map((p) => ({ queryKey: ['schedules', p.name], queryFn: () => api.schedules(p.name) })) });
+  const unseen = useQuery({ queryKey: ['notifications', 'unseen'], queryFn: () => api.notifications(1, true) });
   const refs = [...(homeRef ? [homeRef] : []), ...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)];
   const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
   const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
@@ -138,12 +140,30 @@ export function HomeScreen() {
         {projects.isPending && <ActivityIndicator color={colors.muted} style={{ marginTop: 24 }} />}
         {projects.error && <Text style={styles.error}>{projects.error.message}</Text>}
         {projects.data && list.length === 0 && <Text style={styles.empty}>{t('web.phone.noProjects')}</Text>}
+        {projects.data && (
+          <View style={styles.section}>
+            <Row
+              icon={<Tile><Gauge size={20} color={colors.subtle} /></Tile>}
+              title={t('mobile.glance.usage')}
+              status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
+              plain
+              onPress={() => router.push('/usage')}
+            />
+            <Row
+              icon={<Tile><Bell size={20} color={colors.subtle} /></Tile>}
+              title={t('mobile.glance.notifications')}
+              status={{ text: unseen.data?.total ? t('mobile.glance.unseen', { count: unseen.data.total }) : t('mobile.glance.noNotifications'), tone: unseen.data?.total ? 'urgent' : 'muted', live: false }}
+              plain
+              onPress={() => router.push('/notifications')}
+            />
+          </View>
+        )}
         {list.length > 0 && shown.length === 0 && <Text style={styles.empty}>{t('mobile.home.noMatch', { query: query.trim() })}</Text>}
         {recovered && <Note tone="warning">{t('mobile.crash.recovered')}</Note>}
         {shown.map(({ p, i }) => (
           // A project that can't be shown is a line saying so; the rest show.
           <ErrorBoundary key={p.name} label={`${t('mobile.error.row')} (${projectLabel(p)})`} resetKey={updatedAt}>
-            <ProjectSection project={p} lead={leads[i]?.data} agents={agents.data ?? []} questions={questions[i]?.data ?? []} toReview={reviews[i]?.data?.total ?? 0} reviewing={reviews[i]?.data?.items.map((r) => r.ref) ?? []} pulls={pulls[i]?.data?.pullRequests ?? []} threadOf={threadOf} />
+            <ProjectSection project={p} lead={leads[i]?.data} agents={agents.data ?? []} questions={questions[i]?.data ?? []} toReview={reviews[i]?.data?.total ?? 0} reviewing={reviews[i]?.data?.items.map((r) => r.ref) ?? []} pulls={pulls[i]?.data?.pullRequests ?? []} schedules={schedules[i]?.data?.length ?? 0} threadOf={threadOf} />
           </ErrorBoundary>
         ))}
       </ScrollView>
@@ -159,6 +179,7 @@ function ProjectSection({
   toReview,
   reviewing,
   pulls,
+  schedules,
   threadOf,
 }: {
   project: T.Project;
@@ -168,6 +189,7 @@ function ProjectSection({
   toReview: number;
   reviewing: string[];
   pulls: T.PullRequest[];
+  schedules: number;
   threadOf: (ref: string | undefined) => T.ChatThread | undefined;
 }) {
   const t = useT();
@@ -216,6 +238,13 @@ function ProjectSection({
         </ErrorBoundary>
       ))}
       <Row
+        icon={<Tile><CalendarClock size={20} color={colors.subtle} /></Tile>}
+        title={t('mobile.glance.schedules')}
+        status={{ text: t('mobile.glance.schedulesCount', { count: schedules }), tone: 'muted', live: false }}
+        plain
+        onPress={() => router.push(`/schedules/${encodeURIComponent(p.name)}`)}
+      />
+      <Row
         icon={
           <View style={[styles.reviewTile, toReview > 0 && { backgroundColor: colors.amberSoft }]}>
             <CircleCheck size={20} color={toReview > 0 ? colors.amber : colors.subtle} />
@@ -228,6 +257,10 @@ function ProjectSection({
       />
     </View>
   );
+}
+
+function Tile({ children }: { children: ReactNode }) {
+  return <View style={styles.reviewTile}>{children}</View>;
 }
 
 // An agent's status, or undefined when its data can't be summed up: its row

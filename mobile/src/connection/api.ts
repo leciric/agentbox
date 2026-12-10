@@ -138,6 +138,12 @@ export const api = {
   questions: (name: string) => call<unknown>('GET', `${project(name)}/questions?all=1`).then(P.questions),
   answerQuestion: (name: string, id: string, answer: string) =>
     call<T.Question>('POST', `${project(name)}/questions/${encodeURIComponent(id)}/answer`, { answer } satisfies T.AnswerQuestionRequest),
+  // The glance screens' reads: all plain GETs, so the "read" scope's.
+  limits: (tool?: string) => call<T.ClaudeLimit[]>('GET', `/v1/limits${tool ? `?tool=${encodeURIComponent(tool)}` : ''}`),
+  tokens: (since?: string) => call<T.TokenReport>('GET', `/v1/tokens${since ? `?since=${encodeURIComponent(since)}` : ''}`),
+  schedules: (name: string) => call<T.Schedule[]>('GET', `${project(name)}/schedules`),
+  scheduleRuns: (name: string) => call<T.ScheduleRun[]>('GET', `${project(name)}/schedules/runs`),
+  notifications: (limit: number, unseen = false) => call<T.NotificationPage>('GET', `/v1/notifications?limit=${limit}${unseen ? '&unseen=1' : ''}`),
   readyToReview: (name: string) => call<unknown>('GET', `${project(name)}/review?limit=50`).then(P.reviewPage),
   // Marking work reviewed, and asking for changes, are the "answer" scope's
   // (lanWrites in internal/daemon/lan.go).

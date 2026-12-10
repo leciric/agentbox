@@ -1144,6 +1144,11 @@ var lanReads = []*regexp.Regexp{
 	regexp.MustCompile(`^/v1/tokens(/turns)?$`),
 	regexp.MustCompile(`^/v1/limits$`),
 	regexp.MustCompile(`^/v1/usage/(memory|cpu)$`),
+	// The phone's notification list and a project's schedules with their
+	// recent runs, read only: marking seen, and changing or running a
+	// schedule, stay the app's.
+	regexp.MustCompile(`^/v1/notifications$`),
+	regexp.MustCompile(`^/v1/projects/[^/]+/schedules(/runs)?$`),
 }
 
 // lanWrites are what a phone may change, and the scope each needs.
@@ -1266,7 +1271,7 @@ var lanRefused = []struct {
 		"PATCH /v1/customization",
 		"DELETE /v1/customization",
 	}},
-	{"Changing the app's settings, theme, sidebar and sections (the phone reads the sections and the sidebar's hidden projects, lanReads), and what only the app on the computer reads: its notifications and who is looking", []string{
+	{"Changing the app's settings, theme, sidebar and sections (the phone reads the sections and the sidebar's hidden projects, lanReads), and what only the app on the computer reads: who is looking and marking notifications seen", []string{
 		"PATCH /v1/theme",
 		"PATCH /v1/settings",
 		"GET /v1/instructions",
@@ -1279,7 +1284,6 @@ var lanRefused = []struct {
 		"GET /v1/presence",
 		"PUT /v1/presence",
 		"DELETE /v1/presence/{client}",
-		"GET /v1/notifications",
 		"POST /v1/notifications/seen",
 	}},
 	{"The rest of usage and the machine's load: the phone's Usage screen reads tokens, limits and the VM's memory and CPU (lanReads); timing, recaps, disk, pressure and per-agent resources are the app's", []string{
@@ -1438,9 +1442,7 @@ var lanRefused = []struct {
 		"PUT /v1/projects/{project}/icon",
 		"DELETE /v1/projects/{project}/icon",
 		"GET /v1/projects/{project}/brief",
-		"GET /v1/projects/{project}/schedules",
 		"POST /v1/projects/{project}/schedules",
-		"GET /v1/projects/{project}/schedules/runs",
 		"PATCH /v1/projects/{project}/schedules/{id}",
 		"DELETE /v1/projects/{project}/schedules/{id}",
 		"POST /v1/projects/{project}/schedules/{id}/run",
