@@ -14,7 +14,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
@@ -251,7 +251,7 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
   const view = (m: T.MediaItem) => setViewing(indexOf(all, m.id));
   return (
     <View style={styles.card}>
-      <Pressable onPress={() => router.push(chatPath(item.ref))} style={styles.cardHead}>
+      <Pressable onPress={() => router.push(chatPath(item.ref))} style={styles.cardHead} accessibilityRole="button" accessibilityLabel={t('mobile.a11y.openChat', { name: item.title || item.agent })}>
         <AgentAvatar ai={item.ai ?? ''} mood="idle" size={36} />
         <View style={styles.flex}>
           <Text style={styles.cardTitle}>{item.title || item.agent}</Text>
@@ -446,5 +446,5 @@ const styles = StyleSheet.create({
   block: { color: colors.amber, fontSize: 12 },
   split: { flexDirection: 'row', gap: 1, marginTop: 4 },
   splitMain: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
-  splitMore: { width: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand500, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  splitMore: { minWidth: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand500, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
 });

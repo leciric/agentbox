@@ -12,7 +12,7 @@
 // while the app runs. A mic button dictates into the input (useDictation).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { ChevronDown } from 'lucide-react-native';
+import { ChevronDown } from '../../ui/lucide.tsx';
 import { useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -198,8 +198,8 @@ export function Composer({
           </Pressable>
         ) : null}
         {running && empty ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} style={[styles.send, styles.stop]}>
-            <View style={styles.stopSquare} />
+          <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} hitSlop={2} accessibilityState={{ disabled: stop.isPending }} style={[styles.send, styles.stop]}>
+            <View style={styles.stopSquare} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
           </Pressable>
         ) : (
           <Pressable
@@ -207,9 +207,11 @@ export function Composer({
             accessibilityLabel={t('mobile.chat.send')}
             onPress={submit}
             disabled={empty || send.isPending || attaching}
+            hitSlop={2}
+            accessibilityState={{ disabled: empty || send.isPending || attaching }}
             style={[styles.send, (empty || send.isPending || attaching) && { opacity: 0.4 }]}
           >
-            <Text style={styles.arrow}>↑</Text>
+            <Text style={styles.arrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↑</Text>
           </Pressable>
         )}
       </View>
@@ -422,7 +424,7 @@ const styles = StyleSheet.create({
   bar: { gap: 6, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, maxHeight: 140, minHeight: 40, color: colors.primary, backgroundColor: colors.surface, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
+  send: { minWidth: 40, minHeight: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
   arrow: { color: colors.title, fontSize: 20, fontWeight: '700', marginTop: -2 },
   stop: { backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
   stopSquare: { width: 12, height: 12, borderRadius: 2, backgroundColor: colors.primary },

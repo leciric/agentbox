@@ -8,7 +8,7 @@
 // what's marked wrong goes back with Send back from either.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { Check, CircleAlert, X } from 'lucide-react-native';
+import { Check, CircleAlert, X } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { Alert, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';

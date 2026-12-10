@@ -9,7 +9,7 @@
 import { useEvent } from 'expo';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { ChevronLeft, ChevronRight, CircleAlert, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, CircleAlert, X } from '../../ui/lucide.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

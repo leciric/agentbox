@@ -3,7 +3,7 @@
 // (MediaParts.tsx Thumbnail, VideoStill). Without a poster (no ffmpeg where
 // the daemon runs) the play mark stands alone.
 import { Image } from 'expo-image';
-import { Play } from 'lucide-react-native';
+import { Play } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import type * as T from '../../shared/api.ts';

@@ -8,7 +8,7 @@
 // as the review's tiles do.
 import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { ChevronRight, Images } from 'lucide-react-native';
+import { ChevronRight, Images } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';

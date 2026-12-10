@@ -8,7 +8,7 @@
 // One Modal holds every view (the menu, the goal form, each confirmation), as
 // a Modal opened over a Modal is unreliable on iOS.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ellipsis, Moon, Pause, Play, Square, Target, X, type LucideIcon } from 'lucide-react-native';
+import { Ellipsis, Moon, Pause, Play, Square, Target, X, type LucideIcon } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
