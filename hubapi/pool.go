@@ -84,7 +84,34 @@ const (
 	// node a minute, for the report's node load (PoolReport.NodeLoad), and
 	// answers 204. A hub without it answers 404, and the runner stops.
 	PathPoolRunnerLoad = "/v1/pool/runner/load"
+	// PathPoolRunnerSessions keeps the AI tool's sessions of a placement's
+	// agent, for the next runner of the same agent to resume: its runner
+	// token's placement says whose (its pool token's, for its repository
+	// and branch), so a runner reaches only its own agent's. See
+	// PoolRunnerSession.
+	PathPoolRunnerSessions = "/v1/pool/runner/sessions"
 )
+
+// PoolRunnerSession is where a runner keeps one session of its agent's AI
+// tool, with its runner token: PUT the session, as claudesession.Pack makes
+// it, after each turn and as it stops (204 No Content; 413 past
+// PoolSessionMax), and GET it back on the agent's next runner (404 when the
+// hub has none). A pod's disk goes with it, so a session kept only there
+// can't be resumed on the pod that replaces it (Spot preemption, eviction).
+// The hub keeps an agent's PoolSessionsKept latest sessions. A hub without
+// it answers 404 to both, and the agent starts a new session.
+//
+// The id is the session's, a file name (claudesession.ValidID).
+func PoolRunnerSession(id string) string {
+	return PathPoolRunnerSessions + "/" + id
+}
+
+// PoolSessionMax is the largest session, packed, a hub keeps.
+const PoolSessionMax = 64 << 20
+
+// PoolSessionsKept is how many sessions a hub keeps of one agent (one pool
+// token's repository and branch), the latest saved.
+const PoolSessionsKept = 8
 
 // PoolRunnerLoadEvery is how often a runner reports its load.
 const PoolRunnerLoadEvery = time.Minute

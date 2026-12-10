@@ -120,6 +120,9 @@ type Info struct {
 	// Restored is set when the runner picked up a work-in-progress commit
 	// (WIPRef) and put its changes back in the worktree.
 	Restored bool `json:"restored,omitempty"`
+	// SessionRestored is set when the setup's Session was brought back from
+	// the hub (hubapi.PoolRunnerSession).
+	SessionRestored bool `json:"sessionRestored,omitempty"`
 	// IdleSince is when the runner last saw a request or a byte on a stream.
 	IdleSince string `json:"idleSince,omitempty"`
 	// Detach says the runner runs detached commands (ExecRequest.Detach,
@@ -149,6 +152,11 @@ type Setup struct {
 	// secrets' env file. Those whose Mode only their owner may read go to
 	// the tmpfs, linked from Path.
 	Files []File `json:"files,omitempty"`
+	// Session is the Claude Code session the agent's chat resumes, which
+	// the runner brings back from the hub, where the runner before it kept
+	// it (hubapi.PoolRunnerSession), into its User's home: a pod's disk
+	// goes with the pod. "" for none, or another AI tool.
+	Session string `json:"session,omitempty"`
 }
 
 // User is the agent's user in the pod.

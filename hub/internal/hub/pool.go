@@ -78,6 +78,8 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, s.runnerLeaving)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, s.runnerLoad)
+	h(http.MethodGet+" "+hubapi.PoolRunnerSession("{id}"), s.runnerSession)
+	h(http.MethodPut+" "+hubapi.PoolRunnerSession("{id}"), s.runnerSession)
 
 	h(http.MethodGet+" "+hubapi.PathPoolTokens, s.listPoolTokens)
 	h(http.MethodPost+" "+hubapi.PathPoolTokens, s.createPoolToken)
@@ -433,6 +435,9 @@ func (s *Server) poolUpkeep(ctx context.Context) {
 	}
 	if err := s.Store.PruneNodeLoad(ctx, now.Add(-keepLoad)); err != nil {
 		s.logf("forgetting old node load: %v", err)
+	}
+	if err := s.Store.PrunePoolSessions(ctx, now.Add(-keepPoolSessions)); err != nil {
+		s.logf("forgetting old sessions: %v", err)
 	}
 }
 

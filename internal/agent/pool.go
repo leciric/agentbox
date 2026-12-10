@@ -11,6 +11,7 @@ import (
 
 	"agentbox/hubapi"
 	"agentbox/internal/api"
+	"agentbox/internal/claudesession"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/gitsafe"
@@ -214,6 +215,7 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 		Repo: remote, Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
 		User:     runnerapi.User{Name: m.User.Name, UID: m.User.UID, GID: m.User.GID},
 		GitToken: token, GitName: "AgentBox", GitEmail: "agentbox@users.noreply.github.com",
+		Session: m.poolSession(ctx, a),
 	})
 	if err != nil {
 		return a, "setting the runner up", err
@@ -228,6 +230,9 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	if info.Restored {
 		m.logf("Its work in progress is back, on %s", shortCommit(info.Head))
 	}
+	if info.SessionRestored {
+		m.logf("Its Claude Code session is back, for its chat to resume")
+	}
 	m.keepPoolSocket(a)
 	m.logf("Configuring git, AI tool logins and the agent brief")
 	if err := m.configure(ctx, a, "", nil, task); err != nil {
@@ -238,6 +243,21 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 		return a, "session", err
 	}
 	return a, "", nil
+}
+
+// poolSession is the Claude Code session a pool agent's chat resumes, which
+// its new runner brings back from the hub, where the runner before it kept
+// it: a runner's disk goes with its pod, preempted or evicted. "" for
+// another AI tool, or a chat with no session yet.
+func (m *Manager) poolSession(ctx context.Context, a state.Agent) string {
+	if a.AI != "claude" {
+		return ""
+	}
+	c, err := m.Store.Chat(ctx, a.Project, a.Name)
+	if err != nil || !claudesession.ValidID(c.SessionID) {
+		return ""
+	}
+	return c.SessionID
 }
 
 // keepPoolSocket serves the agent's socket in its pod from this daemon, as the

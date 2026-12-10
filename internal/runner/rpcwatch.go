@@ -22,6 +22,8 @@ type rpcWatch struct {
 	// the command's requests not answered yet, by id.
 	prompts map[string]bool
 	asks    map[string]ask
+	// ended, when set, is called as a turn ends, under the watch's lock.
+	ended func()
 }
 
 type ask struct {
@@ -36,8 +38,8 @@ const maxWatchedLine = 32 << 20
 // methodPrompt is ACP's session/prompt: the request that runs a turn.
 const methodPrompt = "session/prompt"
 
-func newRPCWatch() *rpcWatch {
-	return &rpcWatch{prompts: map[string]bool{}, asks: map[string]ask{}}
+func newRPCWatch(ended func()) *rpcWatch {
+	return &rpcWatch{prompts: map[string]bool{}, asks: map[string]ask{}, ended: ended}
 }
 
 // rpcHead is all of a message the watch reads.
@@ -81,7 +83,12 @@ func (w *rpcWatch) output(p []byte) {
 			return
 		}
 		if h.Method == "" {
-			delete(w.prompts, h.id()) // it answered the client: a turn ended
+			if w.prompts[h.id()] {
+				delete(w.prompts, h.id()) // it answered the client: a turn ended
+				if w.ended != nil {
+					w.ended()
+				}
+			}
 			return
 		}
 		w.asks[h.id()] = ask{at: start, line: append(append([]byte(nil), line...), '\n')}

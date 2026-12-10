@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"agentbox/internal/agentrt"
+	"agentbox/internal/claudesession"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/image"
 	"agentbox/internal/pool"
@@ -465,7 +464,7 @@ func (m *Manager) carrySession(ctx context.Context, rt agentrt.Runtime, a state.
 	if err != nil || c.SessionID == "" {
 		return "", err
 	}
-	if !sessionIDPattern.MatchString(c.SessionID) {
+	if !claudesession.ValidID(c.SessionID) {
 		return "", fmt.Errorf("its session ID %q isn't one", c.SessionID)
 	}
 	tmp, err := os.MkdirTemp("", "agentbox-move-")
@@ -488,7 +487,7 @@ func (m *Manager) carrySession(ctx context.Context, rt agentrt.Runtime, a state.
 	}
 	home := filepath.Join(tmp, "home")
 	dst := filepath.Join(home, ".claude", "projects", ClaudeProjectDir(worktree))
-	if err := copySessionDir(filepath.Dir(found[0]), dst, a.Worktree, worktree); err != nil {
+	if err := claudesession.CopyDir(filepath.Dir(found[0]), dst, a.Worktree, worktree); err != nil {
 		_ = os.RemoveAll(tmp)
 		return "", err
 	}
@@ -496,56 +495,9 @@ func (m *Manager) carrySession(ctx context.Context, rt agentrt.Runtime, a state.
 	return home, nil
 }
 
-var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-
 // ClaudeProjectDir is the directory under ~/.claude/projects where Claude Code
-// keeps the sessions started in dir: its path with every character that isn't
-// a letter or digit made a '-'.
-func ClaudeProjectDir(dir string) string {
-	return nonAlnum.ReplaceAllString(dir, "-")
-}
-
-var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
-
-// copySessionDir copies src's files and directories to dst, with from made to
-// in its sessions' transcripts (*.jsonl): the session's working directory,
-// and every path it named in it.
-func copySessionDir(src, dst, from, to string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(dst, rel)
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o700)
-		case !d.Type().IsRegular():
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if strings.HasSuffix(path, ".jsonl") && from != "" && from != to {
-			data = rewritePaths(data, from, to)
-		}
-		return os.WriteFile(target, data, 0o600)
-	})
-}
-
-// rewritePaths replaces the directory from with to in data wherever it is a
-// whole path or the start of one, not where it is the start of a longer
-// name (/w/agent-1 in /w/agent-10).
-func rewritePaths(data []byte, from, to string) []byte {
-	from = strings.TrimSuffix(from, "/")
-	to = strings.TrimSuffix(to, "/")
-	re := regexp.MustCompile(regexp.QuoteMeta(from) + `([/"\\\s'` + "`" + `:)]|$)`)
-	return re.ReplaceAll(data, []byte(strings.ReplaceAll(to, "$", "$$")+"${1}"))
-}
+// keeps the sessions started in dir (claudesession.ProjectDir).
+func ClaudeProjectDir(dir string) string { return claudesession.ProjectDir(dir) }
 
 // removeHome removes the temporary directory carrySession made home in.
 func removeHome(home string) {

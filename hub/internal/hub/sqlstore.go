@@ -274,18 +274,35 @@ var migrations = []string{
 	// a demo machine whose password is handed out.
 	`ALTER TABLE sessions ADD COLUMN phone INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN phone_only INTEGER NOT NULL DEFAULT 0;`,
+	// A pool agent's AI tool sessions, kept for its next runner to resume
+	// (poolsession.go): by the pool token, repository and branch of the
+	// placement whose runner saved it.
+	`CREATE TABLE pool_sessions (
+		token_id TEXT NOT NULL,
+		repo TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		id TEXT NOT NULL,
+		data `+blobType+` NOT NULL,
+		size BIGINT NOT NULL,
+		saved_at BIGINT NOT NULL,
+		PRIMARY KEY (token_id, repo, branch, id)
+	);
+	CREATE INDEX pool_sessions_saved_at ON pool_sessions(saved_at);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database
 // numbers itself, which the two spell differently (dialect).
 const serialKey = "{serial key}"
 
+// blobType stands, in a migration, for a column of bytes.
+const blobType = "{blob}"
+
 // dialect is a migration's statement as this store's database spells it.
 func (s *SQLStore) dialect(stmt string) string {
 	if s.postgres {
-		return strings.ReplaceAll(stmt, serialKey, "BIGSERIAL PRIMARY KEY")
+		return strings.NewReplacer(serialKey, "BIGSERIAL PRIMARY KEY", blobType, "BYTEA").Replace(stmt)
 	}
-	return strings.ReplaceAll(stmt, serialKey, "INTEGER PRIMARY KEY AUTOINCREMENT")
+	return strings.NewReplacer(serialKey, "INTEGER PRIMARY KEY AUTOINCREMENT", blobType, "BLOB").Replace(stmt)
 }
 
 // migrateLock is the Postgres advisory lock replicas starting together take
