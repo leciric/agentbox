@@ -2150,6 +2150,11 @@ var migrations = []string{
 	// (reviewrounds.go): until they do, the work it came back with is
 	// "Updated" in the list.
 	`ALTER TABLE review_rounds ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
+	// When a Claude Code chat last went idle, in Unix milliseconds, and its
+	// context then (Chat.IdleSince, Chat.IdleContext): a daemon that starts
+	// after its prompt cache expired knows to carry it on from a summary.
+	`ALTER TABLE chats ADD COLUMN idle_since INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE chats ADD COLUMN idle_context INTEGER NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

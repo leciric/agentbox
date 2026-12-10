@@ -2684,6 +2684,7 @@ export const ptBR: Messages = {
   'chat.timeline.handoff': 'O que a nova sessão recebe',
   'chat.timeline.continued': 'Continuado a partir de um resumo',
   'chat.timeline.continuedWhy': 'ocioso além do cache de {minutes, plural, =60 {1 hora} one {# minuto} other {# minutos}}, então a próxima mensagem não reenvia {tokens} tokens',
+  'chat.timeline.compactedWhy': 'ocioso perto do fim do cache de {minutes, plural, =60 {1 hora} one {# minuto} other {# minutos}}, então o Claude Code compactou {tokens} tokens na mesma sessão com o cache ainda quente',
   'chat.project.from': 'Do líder de {project}',
   'chat.project.to': 'Para o líder de {project}',
   'chat.project.replyFrom': 'O líder de {project} respondeu',

@@ -243,13 +243,19 @@ type ChatItem struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// ChatCacheExpired is what a chat carried on from a summary had idled past.
+// ChatCacheExpired is an idle chat carried on from a summary as its prompt
+// cache ran out: compacted in its own session shortly before the cache
+// expired (InPlace), or, once it had expired, carried into a fresh session
+// told of the conversation by a handoff (ChatItem.Handoff).
 type ChatCacheExpired struct {
 	// TTLSeconds is how long its prompt cache lasted: 300 or 3600.
 	TTLSeconds int64 `json:"ttlSeconds"`
 	// ContextUsed is the context, in tokens, the next message would otherwise
 	// have re-sent uncached.
 	ContextUsed int64 `json:"contextUsed"`
+	// InPlace says Claude Code compacted the session itself, with /compact,
+	// while its cache was still warm: the session goes on, with no handoff.
+	InPlace bool `json:"inPlace,omitempty"`
 }
 
 // ChatProjectMessage is a message one project's lead sent another's
