@@ -342,3 +342,58 @@ func TestAGoalIsCheckedWhenATurnEndsOnBackgroundWork(t *testing.T) {
 		t.Errorf("the lead was told %q", notice)
 	}
 }
+
+// A goal blocked leaves its agent asking the user; clearing that goal ends
+// the asking — in the API, and in the events a later daemon reads it back
+// from — rather than leaving it "needs you" until its machine stops.
+func TestClearingABlockedGoalEndsItsAsking(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tool := &sayTool{replies: []string{"Pushed and opened the PR."}}
+	d := restartDaemon(t, t.TempDir(), "Running", tool.launch)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	leadReadyToChat(t, d, "hello-stack")
+	a := addAgent(t, d, repo, "hello-stack", "agent-58", "Open the PR")
+	lead := api.NewClient(d.srv.leadSocketPath("hello-stack"))
+	if _, err := lead.SetAgentGoal(ctx, a.Name, api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}, Budget: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the goal to be blocked", func() bool {
+		got := d.srv.goalOf(ctx, a.Project, a.Name)
+		return got != nil && got.Status == api.GoalBlocked
+	})
+	waitFor(t, "the agent to ask", func() bool {
+		info, err := d.client.Agent(ctx, a.Ref())
+		return err == nil && info.Outcome == api.AgentOutcomeAsking && !d.srv.chat.Busy(a)
+	})
+
+	if _, err := lead.ClearAgentGoal(ctx, a.Name); err != nil {
+		t.Fatal(err)
+	}
+	info, err := d.client.Agent(ctx, a.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Outcome == api.AgentOutcomeAsking || info.Outcome == "" {
+		t.Errorf("after the goal was cleared the agent's outcome is %q (%q)", info.Outcome, info.OutcomeNote)
+	}
+	if o := d.srv.outcomesFromEvents(ctx, a.Project)[a.Ref()]; o.kind == api.AgentOutcomeAsking {
+		t.Errorf("a daemon started now would read it asking again: %+v", o)
+	}
+}
+
+// Clearing a goal leaves an agent asking about something else asking.
+func TestGoalNoLongerAsksLeavesOtherQuestions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{})
+	a := state.Agent{Project: "p", Name: "agent-01"}
+	d.srv.setOutcome(a, api.AgentOutcomeAsking, "Which database should I use?")
+	d.srv.goalNoLongerAsks(ctx, a, "Its goal was cleared")
+	if o := d.srv.outcomeOf(ctx, a.Project, a.Ref()); o.kind != api.AgentOutcomeAsking {
+		t.Errorf("outcome = %+v; the agent's own question was dropped", o)
+	}
+}

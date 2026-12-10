@@ -273,7 +273,7 @@ func goalNudge(g api.AgentGoal, missing []string) string {
 // blockGoal stops driving a goal that can't be met without the user, and
 // tells them: it is the agent asking.
 func (s *Server) blockGoal(ctx context.Context, a state.Agent, g api.AgentGoal) {
-	note := "Goal blocked: " + g.LastUnmet
+	note := goalBlockedNote + g.LastUnmet
 	// The agent is asking before its goal reads blocked: whoever sees the
 	// goal blocked (the app, a test) sees it asking too, not the outcome of
 	// the turn before.
@@ -289,6 +289,39 @@ func (s *Server) blockGoal(ctx context.Context, a state.Agent, g api.AgentGoal) 
 		"Tell it what it needs with tell_agent(%q), or ask the user if only they know.]",
 		a.Name, titleOrNone(a.Title), g.Objective, g.LastUnmet, a.Name),
 		chat.NoticeOptions{Act: s.leadIsWaiting(a)}, peerEvent{Status: state.RemoteAsking, Summary: note})
+}
+
+// goalBlockedNote starts the note an agent blocked on its goal asks with
+// (blockGoal).
+const goalBlockedNote = "Goal blocked: "
+
+// goalNoLongerAsks ends the asking a blocked goal left: an agent whose goal
+// is cleared or met isn't waiting on the user for it any more, and still
+// read as needing them until its next turn or its machine stopped. The turn
+// that asked ended the agent's work, so it reads as finished — done when it
+// has something to show, which also puts it in review — and is recorded so,
+// or a daemon started later would read the question back from the events.
+// An agent asking about something else, or already back at work, is left as
+// it is.
+func (s *Server) goalNoLongerAsks(ctx context.Context, a state.Agent, why string) {
+	o := s.outcomeOf(ctx, a.Project, a.Ref())
+	if o.kind != api.AgentOutcomeAsking || !strings.HasPrefix(o.note, goalBlockedNote) || s.chat.Busy(a) {
+		return
+	}
+	var changes api.AgentChanges
+	if !onPool(a) { // its worktree is in its runner pod, not here
+		changes = changesOf(a)
+	}
+	read, cancel := context.WithTimeout(ctx, 30*time.Second)
+	pr := s.prFor(read, a)
+	cancel()
+	ev := finishedEvent(a, changes, pr, why+".", time.Now())
+	ev.Outcome = api.AgentOutcomeIdle
+	if shows(changes, pr) {
+		ev.Outcome = api.AgentOutcomeDone
+	}
+	s.setOutcome(a, ev.Outcome, "")
+	s.record(ctx, ev)
 }
 
 // saveGoal keeps g and adds its row to the agent's chat.
@@ -454,6 +487,9 @@ func (s *Server) clearGoalOn(ctx context.Context, a state.Agent) (api.GoalResult
 	wasActive := g.Status == api.GoalActive
 	g.Status, g.UpdatedAt = api.GoalCleared, time.Now()
 	s.saveGoal(ctx, a, g, api.GoalCleared)
+	if cur.Status == api.GoalBlocked {
+		s.goalNoLongerAsks(ctx, a, "Its goal was cleared")
+	}
 	if wasActive && g.Source == api.GoalSourceAgentBox {
 		if err := s.chat.Notice(a, "[AgentBox: your goal was cleared: AgentBox no longer checks it or sends you back to it.]", chat.NoticeOptions{Hidden: true}); err != nil {
 			s.logf("%s: telling it its goal was cleared: %v", a.Ref(), err)

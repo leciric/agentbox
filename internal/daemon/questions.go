@@ -780,6 +780,9 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 		}
 	}
 	if best == nil {
+		best = prFromBranches(ctx, s.gitHub(token), repo, a, branches)
+	}
+	if best == nil {
 		return nil
 	}
 	return &api.PullRequest{Number: best.Number, Title: best.Title, State: best.State, URL: best.URL, Draft: best.Draft}
@@ -812,4 +815,38 @@ func (s *Server) tellAnswer(ctx context.Context, q state.Question) {
 	if _, err := s.tellUnlessRetired(context.WithoutCancel(ctx), a, text); err != nil {
 		s.logf("%s: telling it the answer to its question: %v", a.Ref(), err)
 	}
+}
+
+// prOpenedBefore is how much earlier than its agent a pull request from the
+// agent's branch may say it was opened and still be the agent's: the two
+// clocks, GitHub's and this machine's, needn't agree.
+const prOpenedBefore = 5 * time.Minute
+
+// prFromBranches is prFor's last resort: the pull request GitHub has from one
+// of a's branches by name, when none was found by its commits — a pool
+// agent's branch that couldn't be fetched back here, or that came back
+// somewhere this machine's git doesn't count as the agent's own. Its
+// branch is its own (agentbox/<slug>), so a pull request from it opened
+// since the agent was made is its; an older one is from a branch of that
+// name before it, reused.
+func prFromBranches(ctx context.Context, client github.Client, repo github.Repo, a state.Agent, branches []string) *api.PullRequest {
+	var best *api.PullRequest
+	for _, branch := range branches {
+		if branch == "" || branch == a.BaseRef {
+			continue
+		}
+		found, err := client.PullRequestsFrom(ctx, repo, branch)
+		if err != nil {
+			continue
+		}
+		for i, pr := range toAPIPullRequests(found) {
+			if created := found[i].CreatedAt; created != nil && !a.CreatedAt.IsZero() && created.Before(a.CreatedAt.Add(-prOpenedBefore)) {
+				continue
+			}
+			if laterPR(&pr, best) {
+				best = &pr
+			}
+		}
+	}
+	return best
 }

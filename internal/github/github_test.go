@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
@@ -686,5 +688,37 @@ func TestStackedPullRequests(t *testing.T) {
 	}
 	if patched.path != "/repos/acme/pawly/pulls/15" || patched.base != "main" {
 		t.Errorf("Retarget sent %+v", patched)
+	}
+}
+
+// PullRequestsFrom asks for the branch as owner:branch, open or not, and
+// keeps only pull requests whose head really is that branch in the
+// repository itself: a fork's branch of the same name isn't it.
+func TestPullRequestsFrom(t *testing.T) {
+	ctx := context.Background()
+	var query url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/pawly/pulls" {
+			http.NotFound(w, r)
+			return
+		}
+		query = r.URL.Query()
+		_, _ = w.Write([]byte(`[
+{"number":9,"title":"Fork's","state":"open","created_at":"2026-12-10T12:00:00Z","updated_at":"2026-12-10T12:00:00Z","base":{"ref":"master","repo":{"full_name":"acme/pawly"}},"head":{"ref":"agentbox/fix","sha":"f1","repo":{"full_name":"someone/pawly"}}},
+{"number":8,"title":"Ours","state":"open","html_url":"https://github.com/acme/pawly/pull/8","created_at":"2026-12-10T11:00:00Z","updated_at":"2026-12-10T11:30:00Z","base":{"ref":"master","repo":{"full_name":"acme/pawly"}},"head":{"ref":"agentbox/fix","sha":"a1","repo":{"full_name":"acme/pawly"}}},
+{"number":3,"title":"Another branch","state":"closed","created_at":"2026-12-01T11:00:00Z","updated_at":"2026-12-01T11:30:00Z","base":{"ref":"master","repo":{"full_name":"acme/pawly"}},"head":{"ref":"agentbox/fixed","sha":"b1","repo":{"full_name":"acme/pawly"}}}
+]`))
+	}))
+	t.Cleanup(srv.Close)
+	c := github.Client{Token: "t", BaseURL: srv.URL}
+	prs, err := c.PullRequestsFrom(ctx, github.Repo{Owner: "acme", Name: "pawly"}, "agentbox/fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query.Get("head") != "acme:agentbox/fix" || query.Get("state") != "all" {
+		t.Errorf("asked with %v", query)
+	}
+	if len(prs) != 1 || prs[0].Number != 8 || prs[0].HeadSHA != "a1" || prs[0].CreatedAt == nil || !prs[0].CreatedAt.Equal(time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC)) {
+		t.Errorf("PullRequestsFrom() = %+v", prs)
 	}
 }
