@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from 'lucide-react-native';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
@@ -28,6 +28,7 @@ import { colors } from '../../ui/theme.ts';
 import { ChangesLink } from '../changes/ChangesLink.tsx';
 import { chatPath } from '../home/HomeScreen.tsx';
 import { Markdown } from '../threads/Markdown.tsx';
+import { MergeControls } from './MergeControls.tsx';
 import { mergeBlock, pickMethod, rememberMethod, useMergeMethod } from './merge.ts';
 import { ClaimCards } from './ClaimCards.tsx';
 import { type Walk, advance, goBack, nextPending, position, startWalk } from './walk.ts';
@@ -335,32 +336,6 @@ function PairView({ pair }: { pair: Pair }) {
 
 function PullRow({ project, pr, pulls, mayMerge }: { project: string; pr: T.PullRequest; pulls?: T.ProjectPullRequests; mayMerge: boolean }) {
   const t = useT();
-  const queryClient = useQueryClient();
-  const remembered = useMergeMethod();
-  const methods = pulls?.mergeMethods?.length ? pulls.mergeMethods : ['squash', 'merge', 'rebase'];
-  const method = pickMethod(methods, remembered);
-  const merge = useMutation({
-    mutationFn: (m: string) => api.merge(project, pr.number, m),
-    onSuccess: (_, m) => {
-      void rememberMethod(m);
-      Alert.alert(t('web.phone.merged', { number: pr.number }));
-      void queryClient.invalidateQueries({ queryKey: ['review', project] });
-      void queryClient.invalidateQueries({ queryKey: ['pulls', project] });
-    },
-    onError: (err) => Alert.alert(err instanceof Error ? err.message : String(err)),
-  });
-  const block = mergeBlock(pr, pulls);
-  const confirm = (m: string) =>
-    Alert.alert(t('review.mergeAsk', { number: pr.number }), `${pr.title}\n${t(`memory.pulls.method.${m as 'merge' | 'squash' | 'rebase'}`)} → ${pr.baseBranch ?? ''}`, [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('web.phone.merge'), onPress: () => merge.mutate(m) },
-    ]);
-  const chooseMethod = () =>
-    Alert.alert(
-      t('mobile.review.method'),
-      undefined,
-      [...methods.map((m) => ({ text: t(`memory.pulls.method.${m as 'merge' | 'squash' | 'rebase'}`), onPress: () => confirm(m) })), { text: t('common.cancel'), style: 'cancel' as const }],
-    );
   return (
     <View style={styles.pr}>
       <View style={styles.prHead}>
@@ -373,17 +348,7 @@ function PullRow({ project, pr, pulls, mayMerge }: { project: string; pr: T.Pull
         {[pr.draft ? t('agent.pr.draft') : t('agent.pr.open'), pr.checks ? t(`agent.pr.${pr.checks as 'passing' | 'failing' | 'pending'}`) : '', pr.additions !== undefined ? `+${pr.additions} −${pr.deletions ?? 0}` : ''].filter(Boolean).join(' · ')}
       </Text>
       <ChangesLink source={{ project, pr: pr.number }} label={t('mobile.changes.openPull')} />
-      {block && <Text style={styles.block}>{t(`review.mergeBlocked.${block}`, { base: pr.baseBranch ?? '' })}</Text>}
-      {mayMerge && pr.state === 'open' && (
-        <View style={styles.split}>
-          <Button label={`${t('web.phone.merge')} · ${t(`memory.pulls.method.${method as 'merge' | 'squash' | 'rebase'}`)}`} icon={GitMerge} busy={merge.isPending} disabled={!!block} onPress={() => confirm(method)} style={styles.splitMain} />
-          {methods.length > 1 && (
-            <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.review.method')} onPress={chooseMethod} disabled={!!block || merge.isPending} style={[styles.splitMore, !!block && { opacity: 0.5 }]}>
-              <ChevronDown size={16} color={colors.title} />
-            </Pressable>
-          )}
-        </View>
-      )}
+      <MergeControls project={project} pr={pr} pulls={pulls} mayMerge={mayMerge} />
     </View>
   );
 }
@@ -422,7 +387,4 @@ const styles = StyleSheet.create({
   prHead: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   prTitle: { flex: 1, color: colors.primary, fontSize: 14, fontWeight: '500' },
   block: { color: colors.amber, fontSize: 12 },
-  split: { flexDirection: 'row', gap: 1, marginTop: 4 },
-  splitMain: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
-  splitMore: { width: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand500, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
 });

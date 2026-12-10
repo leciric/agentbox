@@ -242,7 +242,7 @@ func TestPhoneOnTheLocalNetwork(t *testing.T) {
 		t.Fatalf("Phones = %+v", st.Phones)
 	}
 	id := st.Phones[0].ID
-	if strings.Join(st.Phones[0].Scopes, ",") != "read,chat,answer" {
+	if strings.Join(st.Phones[0].Scopes, ",") != "read,chat,answer,todos" {
 		t.Errorf("a new phone's scopes = %v", st.Phones[0].Scopes)
 	}
 
@@ -538,8 +538,6 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/pulls/12/diff", "read"},
 		{"POST", "/v1/projects/p/pulls/12/diff", ""},
 		{"GET", "/v1/projects/p/pulls/x/diff", ""},
-		{"GET", "/v1/projects/p/pulls/12", ""},
-		{"POST", "/v1/projects/p/pulls/12/merge-when-green", ""},
 		// Usage, read only: tokens, limits and the VM's memory and CPU.
 		{"GET", "/v1/tokens", "read"},
 		{"GET", "/v1/tokens/turns", "read"},
@@ -564,7 +562,6 @@ func TestLANRoute(t *testing.T) {
 		// Neither scoped nor never: still refused.
 		{"DELETE", "/v1/agents/p/a/chat", ""},
 		{"DELETE", "/v1/projects/p/chat", ""},
-		{"POST", "/v1/projects/p/pulls/12/labels", ""},
 		{"PATCH", "/v1/settings", ""},
 		{"POST", "/v1/shutdown", ""},
 		{"POST", "/v1/projects/p/chat/messages/../../../shutdown", ""},

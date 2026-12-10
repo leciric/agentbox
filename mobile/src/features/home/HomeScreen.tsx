@@ -1,14 +1,15 @@
 // The Home chat first, the one across every project, whose sessions its
 // screen shows as chips. Then projects, each led by its chat, as UI v2 is:
 // the lead's row with its live state, then its agents in the rail's order
-// (what needs you first), and the project's review. Each row's line says what that chat is doing now
+// (what needs you first), the project's review, its pull requests and its
+// todos. Each row's line says what that chat is doing now
 // (#303's states), from its latest turn only (peekThread). After t3code's
 // features/home/HomeScreen.tsx, a list of threads under a header. A search
 // field narrows the projects by name, and the order button beside it puts the
 // ones needing you, then the latest to answer, first (projectList.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { ChevronRight, CircleCheck, MessageCircleQuestion, Smartphone } from 'lucide-react-native';
+import { ChevronRight, CircleCheck, GitPullRequest, ListTodo, MessageCircleQuestion, Smartphone } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -53,6 +54,8 @@ export function HomeScreen() {
   const reviews = useQueries({ queries: list.map((p) => ({ queryKey: ['review', p.name], queryFn: () => api.readyToReview(p.name) })) });
   // For the agents' pull request chips, as the desktop's rows have.
   const pulls = useQueries({ queries: list.map((p) => ({ queryKey: ['pulls', p.name], queryFn: () => api.pulls(p.name) })) });
+  // How many todos each project has open, for its Todos row.
+  const todoCounts = useQuery({ queryKey: ['todoCounts'], queryFn: api.todoCounts });
   const refs = [...(homeRef ? [homeRef] : []), ...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)];
   const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
   const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
@@ -143,7 +146,7 @@ export function HomeScreen() {
         {shown.map(({ p, i }) => (
           // A project that can't be shown is a line saying so; the rest show.
           <ErrorBoundary key={p.name} label={`${t('mobile.error.row')} (${projectLabel(p)})`} resetKey={updatedAt}>
-            <ProjectSection project={p} lead={leads[i]?.data} agents={agents.data ?? []} questions={questions[i]?.data ?? []} toReview={reviews[i]?.data?.total ?? 0} reviewing={reviews[i]?.data?.items.map((r) => r.ref) ?? []} pulls={pulls[i]?.data?.pullRequests ?? []} threadOf={threadOf} />
+            <ProjectSection project={p} lead={leads[i]?.data} agents={agents.data ?? []} questions={questions[i]?.data ?? []} toReview={reviews[i]?.data?.total ?? 0} reviewing={reviews[i]?.data?.items.map((r) => r.ref) ?? []} pulls={pulls[i]?.data?.pullRequests ?? []} todos={todoCounts.data?.open[p.name]} threadOf={threadOf} />
           </ErrorBoundary>
         ))}
       </ScrollView>
@@ -159,6 +162,7 @@ function ProjectSection({
   toReview,
   reviewing,
   pulls,
+  todos,
   threadOf,
 }: {
   project: T.Project;
@@ -168,6 +172,8 @@ function ProjectSection({
   toReview: number;
   reviewing: string[];
   pulls: T.PullRequest[];
+  // todos is how many are open, undefined until read.
+  todos: number | undefined;
   threadOf: (ref: string | undefined) => T.ChatThread | undefined;
 }) {
   const t = useT();
@@ -225,6 +231,28 @@ function ProjectSection({
         status={{ text: toReview > 0 ? t('mobile.home.toReview', { count: toReview }) : t('mobile.review.nothing'), tone: toReview > 0 ? 'urgent' : 'muted', live: false }}
         plain
         onPress={() => router.push(`/review/${encodeURIComponent(p.name)}`)}
+      />
+      <Row
+        icon={
+          <View style={styles.reviewTile}>
+            <GitPullRequest size={20} color={colors.subtle} />
+          </View>
+        }
+        title={t('mobile.pulls.title')}
+        status={{ text: t('mobile.home.openPulls', { count: pulls.filter((pr) => pr.state === 'open').length }), tone: 'muted', live: false }}
+        plain
+        onPress={() => router.push(`/pulls/${encodeURIComponent(p.name)}`)}
+      />
+      <Row
+        icon={
+          <View style={styles.reviewTile}>
+            <ListTodo size={20} color={colors.subtle} />
+          </View>
+        }
+        title={t('mobile.todos.title')}
+        status={{ text: todos === undefined ? '' : t('mobile.home.todos', { count: todos }), tone: 'muted', live: false }}
+        plain
+        onPress={() => router.push(`/todos/${encodeURIComponent(p.name)}`)}
       />
     </View>
   );

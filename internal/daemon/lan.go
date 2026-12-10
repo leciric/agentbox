@@ -812,10 +812,13 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		writeLANError(w, http.StatusForbidden, fmt.Sprintf("this phone may not %s: allow it under Phone in AgentBox's settings on your computer", lanScopeVerb[route.scope]))
 		return
 	}
-	if route.scope == state.PhoneScopeMerge {
-		// A merge from a phone says it was confirmed there.
+	if route.confirm {
+		// A merge from a phone, at once or when green, says it was confirmed
+		// there.
 		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
-		var req api.MergePullRequestRequest
+		var req struct {
+			Confirmed bool `json:"confirmed"`
+		}
 		if err != nil || json.Unmarshal(body, &req) != nil || !req.Confirmed {
 			writeLANError(w, http.StatusPreconditionRequired, "confirm the merge on the phone first")
 			return
@@ -1049,6 +1052,9 @@ type lanRoute struct {
 	never string
 	scope string
 	or    string // another scope that allows it, if any
+	// confirm says the request's body must say "confirmed": true, which the
+	// phone's app sets once the user confirmed it there (a merge).
+	confirm bool
 }
 
 // allows says p may make a request of route's.
@@ -1108,6 +1114,14 @@ var lanReads = []*regexp.Regexp{
 	// questions and finished work, its pull requests, its pages, its skills
 	// (the composer's slash menu) and its icon.
 	regexp.MustCompile(`^/v1/projects/[^/]+/(lead|sessions|session-groups|fleet|questions|review|pulls|artifacts|skills|icon)$`),
+	// Its todo list, and how many todos each project has open, which the
+	// phone app's project list counts (changing one is "todos", lanWrites).
+	regexp.MustCompile(`^/v1/projects/[^/]+/todos$`),
+	regexp.MustCompile(`^/v1/todos/counts$`),
+	// A pull request as its screen shows it, with its check runs, and the
+	// repository's labels, which its label picker offers.
+	regexp.MustCompile(`^/v1/projects/[^/]+/pulls/[0-9]+$`),
+	regexp.MustCompile(`^/v1/projects/[^/]+/labels$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/sessions/[^/]+/(lead|output)$`),
 	// A pull request's files, with their +/- counts, and each one's diff, so
 	// a phone that may merge sees what it merges (read from GitHub, not the
@@ -1148,55 +1162,66 @@ var lanReads = []*regexp.Regexp{
 
 // lanWrites are what a phone may change, and the scope each needs.
 var lanWrites = []struct {
-	scope string
-	re    *regexp.Regexp
-	or    string
+	scope   string
+	re      *regexp.Regexp
+	or      string
+	confirm bool // lanRoute.confirm
 }{
 	// An agent's permission request is answered from its own chat, or from
 	// the card its lead's chat shows (leadpermissions.go): what the agent
 	// asks, like a question.
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/chat/permissions/[^/]+$`), state.PhoneScopeChat},
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/(start|messages|cancel|reload|resume|permissions/[^/]+)$`), ""},
-	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/options/[^/]+$`), ""},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/chat/permissions/[^/]+$`), state.PhoneScopeChat, false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/(start|messages|cancel|reload|resume|permissions/[^/]+)$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/options/[^/]+$`), "", false},
 	// Editing or withdrawing a message still waiting for the AI tool.
-	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), ""},
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/cache$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/cache$`), "", false},
 	// Opening a session of a project's chat is chatting; renaming or deleting
 	// one is the app's.
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions$`), "", false},
 	// Controlling one agent: starting and resuming it, pausing and stopping
 	// it, setting, changing or clearing its goal (which sends it to work
 	// towards it), and retiring it, which a phone may do only as stopping
 	// one named agent that loses nothing (lanRetireRefusal). Destroying one
 	// stays lanNever.
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume|pause|stop)$`), ""},
-	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), ""},
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume|pause|stop)$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), "", false},
 	// Choosing what a chat runs on, from its composer's picker: a lead's AI
 	// tool and account, or an agent's account of its own tool, among those
 	// already signed in on the computer (the daemon refuses any other).
 	// Signing in, adding or removing an account stay lanNever (/v1/auth,
 	// credentials), and phones aren't told why a tool isn't signed in
 	// (lanRunnerReason).
-	{state.PhoneScopeChat, regexp.MustCompile(`^PUT ` + lanChat + `/runner$`), ""},
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), ""},
+	{state.PhoneScopeChat, regexp.MustCompile(`^PUT ` + lanChat + `/runner$`), "", false},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/answer$`), "", false},
 	// Dismissing a card or a question that was settled elsewhere, which
 	// marks its session as needing you until it is: what the user says
 	// back about what the agent asked, like an answer.
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/dismiss$`), ""},
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/agent-permissions/[^/]+/dismiss$`), state.PhoneScopeChat},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+/questions/[^/]+/dismiss$`), "", false},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/projects/[^/]+(/sessions/[^/]+)?/chat/agent-permissions/[^/]+/dismiss$`), state.PhoneScopeChat, false},
 	// Marking an agent's work reviewed, or asking it for changes, is what the
 	// user says back to the agent about what it finished: an answer.
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), ""},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(review|request-changes)$`), "", false},
 	// Marking a claim of its case right or wrong is the same answer, a
 	// claim at a time (L5).
-	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), ""},
-	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/merge$`), ""},
-	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), ""},
+	{state.PhoneScopeAnswer, regexp.MustCompile(`^PUT /v1/agents/[^/]+/[^/]+/case/marks$`), "", false},
+	// Merging, at once or once its checks pass, each confirmed on the phone;
+	// taking a merge when green back needs no confirming. A pull request's
+	// labels are changed with the same scope: the one that lets a phone change
+	// pull requests on GitHub.
+	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/(merge|merge-when-green)$`), "", true},
+	{state.PhoneScopeMerge, regexp.MustCompile(`^DELETE /v1/projects/[^/]+/pulls/[0-9]+/merge-when-green$`), "", false},
+	{state.PhoneScopeMerge, regexp.MustCompile(`^POST /v1/projects/[^/]+/pulls/[0-9]+/labels$`), "", false},
+	// A project's todo list: adding, changing (its text, checking it off),
+	// ordering and deleting todos. Starting one creates an agent, which
+	// stays the computer's (lanRefused).
+	{state.PhoneScopeTodos, regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PUT /v1/projects/[^/]+/todos/order|(PATCH|DELETE) /v1/projects/[^/]+/todos/[^/]+)$`), "", false},
+	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), "", false},
 	// A session shown on the phone is read there, which is reading.
-	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), ""},
+	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), "", false},
 	// So is work back from a Send back, once its review is opened there.
-	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/round/seen$`), ""},
+	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/round/seen$`), "", false},
 }
 
 // lanRefused is what phones are refused on purpose besides lanNever, by
@@ -1252,12 +1277,7 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}/files/status",
 		"GET /v1/agents/{project}/{agent}/files/sqlite",
 	}},
-	{"Past agents' diffs, and pull requests' details, labels and merging when green: the phone lists pull requests, shows a pull request's diff and a live agent's a file at a time (lanDiffRefusal), and merges one", []string{
-		"POST /v1/projects/{project}/pulls/{number}/merge-when-green",
-		"DELETE /v1/projects/{project}/pulls/{number}/merge-when-green",
-		"POST /v1/projects/{project}/pulls/{number}/labels",
-		"GET /v1/projects/{project}/labels",
-		"GET /v1/projects/{project}/pulls/{number}",
+	{"Past agents' diffs, and a pull request description's pictures: the phone shows a pull request's diff and a live agent's a file at a time (lanDiffRefusal)", []string{
 		"GET /v1/projects/{project}/pulls/image",
 		"GET /v1/archived-agents/{project}/{agent}/diff",
 	}},
@@ -1429,7 +1449,7 @@ var lanRefused = []struct {
 		"DELETE /v1/agents/{project}/{agent}/chat",
 		"POST /v1/agents/{project}/{agent}/chat/publish",
 	}},
-	{"Managing projects: their settings, base, notes, schedules, to-dos, issues, pages, terminals and desktops, and groups of agents", []string{
+	{"Managing projects: their settings, base, notes, schedules, issues, pages, terminals and desktops, and groups of agents; and starting a to-do, which creates an agent (the phone keeps the list, lanWrites)", []string{
 		"POST /v1/projects/clone",
 		"GET /v1/projects/{project}",
 		"PATCH /v1/projects/{project}",
@@ -1449,13 +1469,7 @@ var lanRefused = []struct {
 		"PATCH /v1/projects/{project}/hooks/{id}",
 		"DELETE /v1/projects/{project}/hooks/{id}",
 		"POST /v1/projects/{project}/hooks/{id}/test",
-		"GET /v1/projects/{project}/todos",
-		"POST /v1/projects/{project}/todos",
-		"PUT /v1/projects/{project}/todos/order",
-		"PATCH /v1/projects/{project}/todos/{id}",
-		"DELETE /v1/projects/{project}/todos/{id}",
 		"POST /v1/projects/{project}/todos/{id}/start",
-		"GET /v1/todos/counts",
 		"GET /v1/projects/{project}/notes",
 		"PUT /v1/projects/{project}/notes",
 		"GET /v1/projects/{project}/artifacts/{id}",
@@ -1533,7 +1547,8 @@ var lanScopeVerb = map[string]string{
 	state.PhoneScopeRead:   "read what AgentBox shows",
 	state.PhoneScopeChat:   "chat",
 	state.PhoneScopeAnswer: "answer agents' questions and permission requests, mark their work reviewed and ask them for changes",
-	state.PhoneScopeMerge:  "merge pull requests",
+	state.PhoneScopeTodos:  "change the projects' todo lists",
+	state.PhoneScopeMerge:  "merge pull requests, or have them merged when green, and change their labels",
 }
 
 func lanRouteOf(method, path string) lanRoute {
@@ -1556,7 +1571,7 @@ func lanRouteOf(method, path string) lanRoute {
 	}
 	for _, wr := range lanWrites {
 		if wr.re.MatchString(line) {
-			return lanRoute{scope: wr.scope, or: wr.or}
+			return lanRoute{scope: wr.scope, or: wr.or, confirm: wr.confirm}
 		}
 	}
 	return lanRoute{}

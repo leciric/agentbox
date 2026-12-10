@@ -2347,6 +2347,10 @@ type PullRequest struct {
 	Watched  bool   `json:"watched,omitempty"`
 	// Labels are the labels on it, with GitHub's colours.
 	Labels []Label `json:"labels,omitempty"`
+	// MergeWhenGreen is set while it waits to be merged when its checks
+	// pass, or when that was given up, with why; only the project pull
+	// requests list sets it.
+	MergeWhenGreen *MergeWhenGreen `json:"mergeWhenGreen,omitempty"`
 }
 
 // Label is one of a repository's GitHub labels. Color is six hex digits, with
@@ -2530,6 +2534,9 @@ type MergeWhenGreenRequest struct {
 	Method      string `json:"method"`
 	Agent       string `json:"agent"`
 	Fingerprint string `json:"fingerprint"`
+	// Confirmed says the user confirmed it on the phone it came from, as a
+	// merge's (MergePullRequestRequest.Confirmed).
+	Confirmed bool `json:"confirmed,omitempty"`
 }
 
 // MergeWhenGreen is a pull request waiting to be merged on its first green,

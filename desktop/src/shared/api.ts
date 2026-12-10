@@ -2327,6 +2327,7 @@ export interface PullRequest {
   review?: string;
   watched?: boolean;
   labels?: Label[];
+  mergeWhenGreen?: MergeWhenGreen;
 }
 
 export interface Label {
@@ -2422,6 +2423,7 @@ export interface MergeWhenGreenRequest {
   method: string;
   agent: string;
   fingerprint: string;
+  confirmed?: boolean;
 }
 
 export interface MergeWhenGreen {
@@ -2457,6 +2459,7 @@ export interface PullRequestDetail {
   review?: string;
   watched?: boolean;
   labels?: Label[];
+  mergeWhenGreen?: MergeWhenGreen;
   body: string;
   checkRuns: PullCheck[];
   changedFiles: number;

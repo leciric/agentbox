@@ -10,7 +10,7 @@ import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { PushSettings } from './PushSettings.tsx';
 
-const scopes = ['read', 'chat', 'answer', 'merge'] as const;
+const scopes = ['read', 'chat', 'answer', 'todos', 'merge'] as const;
 
 export function SettingsScreen() {
   const t = useT();

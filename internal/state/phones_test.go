@@ -76,7 +76,7 @@ func TestPhoneScopesAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(p.Scopes, ",") != "read,chat,answer" || p.Can(state.PhoneScopeMerge) {
+	if strings.Join(p.Scopes, ",") != "read,chat,answer,todos" || p.Can(state.PhoneScopeMerge) {
 		t.Fatalf("a new phone's scopes = %v", p.Scopes)
 	}
 	if _, err := st.SetPhoneScopes(ctx, p.ID, []string{"read", "terminal"}); err == nil {
@@ -84,6 +84,10 @@ func TestPhoneScopesAndAudit(t *testing.T) {
 	}
 	if _, err := st.SetPhoneScopes(ctx, "phone_nobody", []string{"read"}); !errors.Is(err, state.ErrNotFound) {
 		t.Errorf("SetPhoneScopes(nobody) = %v, want ErrNotFound", err)
+	}
+	// Kept in PhoneScopes' order, "todos" before "merge".
+	if got, err := st.SetPhoneScopes(ctx, p.ID, []string{"merge", "todos", "read"}); err != nil || strings.Join(got.Scopes, ",") != "read,todos,merge" {
+		t.Fatalf("SetPhoneScopes = %+v, %v", got, err)
 	}
 	got, err := st.SetPhoneScopes(ctx, p.ID, []string{"merge", "read", "merge"})
 	if err != nil || strings.Join(got.Scopes, ",") != "read,merge" {
