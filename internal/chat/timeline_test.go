@@ -221,3 +221,93 @@ func itemPointers(items []api.ChatItem) []*api.ChatItem {
 	}
 	return out
 }
+
+// TestASummaryThenIdleSleepThenTheNextTurn: a chat continued from a summary
+// starts a session nobody prompts, which has no transcript to resume. Putting
+// the adapter to sleep and sending the next message must start a session
+// without trying to resume that one, say nothing about forgetting, and still
+// send the pending handoff.
+func TestASummaryThenIdleSleepThenTheNextTurn(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	var mu sync.Mutex
+	var prompts []string
+	f := newFakeTool(func(f *fakeTool, sessionID, text string) acp.PromptResponse {
+		mu.Lock()
+		prompts = append(prompts, text)
+		mu.Unlock()
+		return answerHello(f, sessionID, text)
+	})
+	// A session that was never prompted can't be resumed; resuming any
+	// session here fails, as Claude Code's "Resource not found" does.
+	f.resume, f.resumeFails = true, true
+	m, _ := newManager(t, store, f)
+	first, err := m.Send(testAgent, "build the page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	if err := m.Rewind(testAgent, first.ID, "You continue from a summary.", "Continued from a summary."); err != nil {
+		t.Fatal(err)
+	}
+	// The next connect, with no prompt sent in it.
+	if _, err := m.Start(testAgent); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the new session", func(th api.ChatThread) bool { return th.Session.State == api.ChatReady })
+	if stored, _ := store.Chat(context.Background(), testAgent.Project, testAgent.Name); stored.SessionID != "" || stored.Handoff == "" {
+		t.Errorf("stored session %q, handoff %d bytes: an unprompted session must not be stored, the handoff must stay", stored.SessionID, len(stored.Handoff))
+	}
+	m.Stop(testAgent.Ref(), "idle")
+
+	if _, err := m.Send(testAgent, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, testAgent, "the next turn", turnsEnded(2))
+	for _, it := range th.Items {
+		if it.Kind == "notice" && strings.Contains(it.Text, "doesn't remember") {
+			t.Errorf("false notice: %q", it.Text)
+		}
+	}
+	if n := len(f.called(acp.MethodSessionResume)); n != 0 {
+		t.Errorf("%d resume calls, want none for a session never prompted", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 2 || !strings.HasPrefix(prompts[1], "[AgentBox: context transfer] You continue from a summary.") || !strings.HasSuffix(prompts[1], "carry on") {
+		t.Errorf("prompts: %q", prompts)
+	}
+	stored, _ := store.Chat(context.Background(), testAgent.Project, testAgent.Name)
+	if stored.Handoff != "" || stored.SessionID == "" {
+		t.Errorf("after the prompt: session %q, handoff %d bytes; want the session kept and the handoff spent", stored.SessionID, len(stored.Handoff))
+	}
+}
+
+// TestNoForgetNoticeWhileAHandoffIsPending: a session that can't be resumed
+// but is about to be told the conversation does remember it.
+func TestNoForgetNoticeWhileAHandoffIsPending(t *testing.T) {
+	t.Parallel()
+	store := openStore(t)
+	ctx := context.Background()
+	f := newFakeTool(answerHello)
+	f.resume, f.resumeFails = true, true
+	m, _ := newManager(t, store, f)
+	if _, err := m.Send(testAgent, "hi"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn", turnsEnded(1))
+	m.Stop(testAgent.Ref(), "idle")
+	stored, _ := store.Chat(ctx, testAgent.Project, testAgent.Name)
+	stored.Handoff = "[AgentBox: context transfer] earlier"
+	if err := store.SaveChat(ctx, testAgent.Project, testAgent.Name, stored); err != nil {
+		t.Fatal(err)
+	}
+	m2, _ := newManager(t, store, f)
+	if _, err := m2.Send(testAgent, "again"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m2, testAgent, "the turn", func(th api.ChatThread) bool { return th.Session.State == api.ChatReady && !slices.Contains(kinds(th), "notice") || slices.Contains(kinds(th), "notice") })
+	if slices.Contains(kinds(th), "notice") {
+		t.Errorf("notice %q with a handoff pending", find(th, "notice", 0).Text)
+	}
+}
