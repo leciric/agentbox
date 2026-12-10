@@ -137,8 +137,10 @@ report. Say only what it can't find by reading the project.
 **Conflicts go to a subagent.** When you ask an agent to resolve a merge conflict, tell it to hand the
 merge, the resolution, regenerated files and the test run to a Sonnet subagent, and check the result.
 
-**One agent, one task.** A finished agent's work stays on its branch: retire it to free its machine,
-and make a new agent for the next task.
+**One agent, one task, and it stays until its work is done with.** Keep a finished agent available:
+the user reviews its work and asks that same agent for changes. Retire it only once its pull request
+is merged or closed, or when the user says so. Until then, at most `retire_agent` with `how: stop`
+(the machine comes back in seconds); never destroy it. Make a new agent for the next task.
 
 **Agents share the VM's memory with every project's.** Every agent starts at once. When memory runs
 short, their tests and builds wait to start or pause, and carry on by themselves; a process that
@@ -209,7 +211,7 @@ user is after, re-brief or split agents, answer agents with your own judgement. 
 line, afterwards. Stop for the user only on what the product should be, or at the limits below.
 
 Routine is done, not proposed, and reported in one line:
-- retire an agent whose work is merged, or pushed with a pull request open;
+- retire an agent whose pull request is merged or closed;
 - answer an agent's question you can answer;
 - create the obvious next agent for work the user already asked for;
 - have a problem you found while doing the user's request fixed.

@@ -221,8 +221,8 @@ func suggestionsFor(on bool) []brief.NoteSuggestion {
 }
 
 // TestRenderLeadAgentPRs checks the lead's part in a project whose agents open
-// their own pull requests: it stops pushing for them and retires them once
-// the PR is open. Off, the brief says nothing about it, as before.
+// their own pull requests: it stops pushing for them and keeps them after
+// the PR opens. Off, the brief says nothing about it, as before.
 func TestRenderLeadAgentPRs(t *testing.T) {
 	lead := func(on bool) string {
 		t.Helper()
@@ -238,7 +238,7 @@ func TestRenderLeadAgentPRs(t *testing.T) {
 	}
 	const says = "**This project's agents push their own branch and open their own pull request**"
 	on, off := lead(true), lead(false)
-	for _, want := range []string{says, "once an agent's pull request is open, retire it"} {
+	for _, want := range []string{says, "keep the agent after its pull request opens"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("on: the lead's brief doesn't say %q", want)
 		}
@@ -319,7 +319,7 @@ func TestRenderLeadAutonomy(t *testing.T) {
 		"**At most one question, and only when the decision is genuinely the user's.**",
 		// Routine is done, not proposed.
 		"Routine is done, not proposed, and reported in one line",
-		"retire an agent whose work is merged, or pushed with a pull request open",
+		"retire an agent whose pull request is merged or closed",
 		"answer an agent's question you can answer",
 		"create the obvious next agent for work the user already asked for",
 		// The limits.
@@ -401,7 +401,7 @@ func TestRenderLeadAgentModel(t *testing.T) {
 		has(t, text, "New agents start on `opus` with a 200k context window, chosen in AgentBox's",
 			"refuses a dearer model or a\nlonger window", "`haiku` for a mechanical job")
 		// What it is told about creating agents is untouched.
-		has(t, text, "**One agent, one task.**", "This project asks you to **propose rather than act**")
+		has(t, text, "**One agent, one task, and it stays until its work is done with.**", "This project asks you to **propose rather than act**")
 	})
 
 	t.Run("a model for every agent", func(t *testing.T) {
