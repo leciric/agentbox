@@ -1,0 +1,28 @@
+# AKS: a dedicated nodepool, exposed through Envoy Gateway's HTTPRoute.
+hub:
+  url: https://agentbox.example.com
+  nodeSelector: {agentbox.dev/pool: hub}
+  tolerations: &tol
+    - {key: agentbox.dev/pool, operator: Equal, value: hub, effect: NoSchedule}
+  httpRoute:
+    enabled: true
+    name: agentbox-hub
+    hostnames: [agentbox.example.com]
+    parentRefs:
+      - group: gateway.networking.k8s.io
+        kind: Gateway
+        name: envoy-gateway
+        namespace: envoy-gateway
+        sectionName: http
+    envoyTrafficPolicy:
+      enabled: true
+database:
+  postgres:
+    nodeSelector: {agentbox.dev/pool: hub}
+    tolerations: *tol
+runnerSecret:
+  value: abx_q_ci
+runner:
+  nodeSelector: {kubernetes.io/arch: arm64, agentbox.dev/pool: runners}
+  tolerations:
+    - {key: agentbox.dev/pool, operator: Equal, value: runners, effect: NoSchedule}

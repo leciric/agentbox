@@ -88,6 +88,10 @@ func TestDecodeArgsWithNoArgumentsOrBadJSON(t *testing.T) {
 
 func TestLookProp(t *testing.T) {
 	got := lookProp()
+	if _, ok := got["what"]; !ok {
+		t.Error("lookProp() has no what, which titles a recording's step")
+	}
+	delete(got, "what")
 	want := map[string]any{"screenshot": boolean("answer with a screenshot of the result; true by default")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("lookProp() = %#v, want %#v", got, want)

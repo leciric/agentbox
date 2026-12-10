@@ -1,0 +1,25 @@
+apiVersion: v2
+name: agentbox-pool
+description: >-
+  A pool of runner pods for AgentBox agents: the hub that brokers placements,
+  its database, and a KEDA ScaledJob that starts one runner pod per pending
+  placement.
+type: application
+# The placeholders below are what a checkout says. The Pool images workflow
+# packages a release's or a nightly's chart with `helm package --version
+# <version> --app-version <version>`, and the image tags default to appVersion.
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/leciric/agentbox
+# helm push copies the first source to the OCI annotation that links the
+# package on GHCR to this repository.
+sources:
+  - https://github.com/leciric/agentbox
+keywords:
+  - agentbox
+  - keda
+  - agents
+maintainers:
+  - name: AgentBox
+    url: https://github.com/leciric/agentbox

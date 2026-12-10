@@ -214,3 +214,23 @@ func TestLongTextIsCut(t *testing.T) {
 		t.Errorf("%d lines", len(st.Lines))
 	}
 }
+
+// A notice of something that happened to the agent itself is a step of its
+// own; any other notice is none.
+func TestBuildLifecycle(t *testing.T) {
+	s := (&session{}).
+		user("Fix the login.", 0).
+		item(api.ChatItem{Kind: "notice", Text: "Compacted."}, 1, 1).
+		item(api.ChatItem{Kind: "notice", Text: "Removed by automatic cleanup: its branch was merged.", Lifecycle: api.ChatLifecycleRemoved}, 60, 60).
+		item(api.ChatItem{Kind: "notice", Text: "Restored from Past agents.\n- Found its commits.", Lifecycle: api.ChatLifecycleRestored}, 90, 90)
+	tl := Build(s.items, nil)
+	if got := kinds(tl); got != "task lifecycle lifecycle" {
+		t.Fatalf("steps: %s", got)
+	}
+	if st := tl.Steps[1]; st.Status != api.ChatLifecycleRemoved || !strings.HasPrefix(st.Title, "Removed by automatic cleanup") {
+		t.Errorf("removed step = %+v", st)
+	}
+	if st := tl.Steps[2]; st.Status != api.ChatLifecycleRestored || len(st.Lines) != 2 {
+		t.Errorf("restored step = %+v", st)
+	}
+}

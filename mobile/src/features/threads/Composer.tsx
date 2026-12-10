@@ -4,9 +4,16 @@
 // composer has them (desktop/src/renderer/components/chat/Composer.tsx,
 // RunnerPicker.tsx). Sending and the pickers need the phone's "chat" scope;
 // a phone that may only read is told where to allow it.
+//
+// In a project's chat, a To: chip above it chooses who the message goes to:
+// the lead, or one of the project's agents, the session's own first; and
+// "@agent-31 " at the start of a message sends that one to the agent
+// (desktop/src/shared/messageTarget.ts). Each session remembers its target
+// while the app runs. A mic button dictates into the input (useDictation).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { useState } from 'react';
+import { ChevronDown } from 'lucide-react-native';
+import { useState, useSyncExternalStore } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type * as T from '../../shared/api.ts';
@@ -18,7 +25,26 @@ import { colors } from '../../ui/theme.ts';
 import { maxImages, room, uploads, type PendingImage } from './attachments.ts';
 import { clipboardHasImage, Denied, fromCamera, fromClipboard, fromLibrary } from './images.ts';
 import { aiLabel, choiceName, isRecommended, pickers, runnerChoices, setupText, valueName, type RunnerChoice } from './setup.ts';
+import { atTarget, liveTarget, targetsOf } from '../../shared/messageTarget.ts';
 import { chatKey } from './thread.ts';
+import { useDictation } from './useDictation.ts';
+
+// The target each session's composer sends to, by its chat's ref.
+const targets = new Map<string, string>();
+const listeners = new Set<() => void>();
+const chooseTarget = (ref: string, agent: string | undefined) => {
+  if (agent) targets.set(ref, agent);
+  else targets.delete(ref);
+  for (const l of listeners) l();
+};
+const useTarget = (ref: string) =>
+  useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => targets.get(ref),
+  );
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -30,6 +56,7 @@ export function Composer({
   chat,
   tool,
   project,
+  lead,
 }: {
   chatRef: string;
   name: string;
@@ -42,6 +69,8 @@ export function Composer({
   tool: string;
   // project is set for a lead's chat, whose AI tool and account can change.
   project?: string;
+  // lead is set in a project's chat: who a message can go to.
+  lead?: { project: string; session: string; sessions: T.LeadSession[] };
 }) {
   const t = useT();
   const insets = useSafeAreaInsets();
@@ -50,11 +79,19 @@ export function Composer({
   const [text, setText] = useState('');
   const [images, setImages] = useState<PendingImage[]>([]);
   const [attaching, setAttaching] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents, enabled: !!lead });
+  const choices = targetsOf(lead ? (agents.data ?? []) : [], lead?.project ?? '', lead?.session);
+  const target = liveTarget(useTarget(chatRef), choices);
+  const at = lead ? atTarget(text, [...choices.own, ...choices.others].map((a) => a.name)) : undefined;
+  const sendTo = at?.to ?? target;
   const send = useMutation({
-    mutationFn: async (m: { text: string; images: PendingImage[] }) => {
+    mutationFn: async (m: { text: string; images: PendingImage[]; to?: { to: string }; once?: boolean }) => {
+      const attached = { ...uploads(m.images, !chat?.noImages), ...m.to };
+      if (m.to) return api.sendMessage(chatRef, m.text, attached);
       // A lead that never ran starts with its first message.
       if (start) await start();
-      return api.sendMessage(chatRef, m.text, uploads(m.images, !chat?.noImages));
+      return api.sendMessage(chatRef, m.text, attached);
     },
     onMutate: () => {
       setText('');
@@ -62,11 +99,37 @@ export function Composer({
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: chatKey(chatRef) }),
     onError: (err, m) => {
-      setText(m.text);
+      setText(m.to && m.once ? `@${m.to.to} ${m.text}` : m.text);
       setImages(m.images);
       Alert.alert(t('mobile.chat.couldntSend', { error: message(err) }));
     },
   });
+  const dictation = useDictation(text, setText);
+  const submit = () => {
+    if (!sendTo) return send.mutate({ text: text.trim(), images });
+    const body = at ? at.text : text.trim();
+    if (!body && images.length === 0) return;
+    send.mutate({ text: body, images, to: { to: sendTo }, once: !!at });
+  };
+  const option = (agent: T.Agent | undefined) => {
+    const on = (agent?.name ?? undefined) === sendTo;
+    return (
+      <Pressable
+        key={agent?.name ?? ''}
+        accessibilityRole="button"
+        accessibilityState={{ selected: on }}
+        onPress={() => {
+          chooseTarget(chatRef, agent?.name);
+          setPicking(false);
+        }}
+        style={[styles.option, on && styles.optionOn]}
+      >
+        <Text style={[styles.optionText, on && styles.optionTextOn]} numberOfLines={1}>
+          {agent ? agent.name : t('chat.target.lead')}
+        </Text>
+      </Pressable>
+    );
+  };
   const stop = useMutation({ mutationFn: () => api.cancelChat(chatRef), onError: (err) => Alert.alert(message(err)) });
 
   if (!can(session, 'chat')) {
@@ -88,7 +151,9 @@ export function Composer({
     }
   };
   const empty = !text.trim() && images.length === 0;
-  return (
+  const bar = (
+    <View>
+      {dictation.notice ? <Text style={styles.notice}>{dictation.notice}</Text> : null}
     <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
       {images.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
@@ -114,12 +179,23 @@ export function Composer({
         <TextInput
           value={text}
           onChangeText={setText}
-          placeholder={t('mobile.chat.placeholder', { name })}
+          placeholder={t('mobile.chat.placeholder', { name: sendTo ?? name })}
           placeholderTextColor={colors.faint}
           style={styles.input}
           multiline
-          accessibilityLabel={t('mobile.chat.placeholder', { name })}
+          accessibilityLabel={t('mobile.chat.placeholder', { name: sendTo ?? name })}
         />
+        {dictation.supported ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t(dictation.listening ? 'mobile.chat.dictateStop' : 'mobile.chat.dictate')}
+            accessibilityState={{ selected: dictation.listening }}
+            onPress={dictation.toggle}
+            style={[styles.send, styles.stop, dictation.listening && styles.listening]}
+          >
+            <MicIcon active={dictation.listening} />
+          </Pressable>
+        ) : null}
         {running && empty ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} style={[styles.send, styles.stop]}>
             <View style={styles.stopSquare} />
@@ -128,7 +204,7 @@ export function Composer({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('mobile.chat.send')}
-            onPress={() => send.mutate({ text: text.trim(), images })}
+            onPress={submit}
             disabled={empty || send.isPending || attaching}
             style={[styles.send, (empty || send.isPending || attaching) && { opacity: 0.4 }]}
           >
@@ -136,6 +212,40 @@ export function Composer({
           </Pressable>
         )}
       </View>
+    </View>
+    </View>
+  );
+  if (!lead) return bar;
+  return (
+    <View>
+      {picking && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.options} contentContainerStyle={styles.optionsRow} keyboardShouldPersistTaps="handled">
+          {option(undefined)}
+          {choices.own.map(option)}
+          {choices.others.length > 0 && choices.own.length > 0 && <View style={styles.divider} />}
+          {choices.others.map(option)}
+        </ScrollView>
+      )}
+      <View style={styles.toRow}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('chat.target.label', { target: sendTo ?? t('chat.target.lead') })} onPress={() => setPicking((p) => !p)} style={[styles.toChip, sendTo && styles.toChipOn]}>
+          <Text style={styles.chipTo}>{t('chat.target.to')}</Text>
+          <Text style={[styles.toChipText, sendTo && styles.toChipTextOn]} numberOfLines={1}>
+            {sendTo ?? t('chat.target.lead')}
+          </Text>
+          <ChevronDown size={12} color={colors.muted} />
+        </Pressable>
+      </View>
+      {bar}
+    </View>
+  );
+}
+
+function MicIcon({ active }: { active: boolean }) {
+  const color = active ? colors.title : colors.primary;
+  return (
+    <View style={{ alignItems: 'center' }}>
+      <View style={{ width: 8, height: 13, borderRadius: 4, backgroundColor: color }} />
+      <View style={{ width: 14, height: 6, borderBottomLeftRadius: 7, borderBottomRightRadius: 7, borderWidth: 1.5, borderTopWidth: 0, borderColor: color, marginTop: 1 }} />
     </View>
   );
 }
@@ -316,6 +426,21 @@ const styles = StyleSheet.create({
   stopSquare: { width: 12, height: 12, borderRadius: 2, backgroundColor: colors.primary },
   attach: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, alignItems: 'center', justifyContent: 'center' },
   plus: { color: colors.muted, fontSize: 24, lineHeight: 26, marginTop: -2 },
+  listening: { backgroundColor: colors.brand500, borderColor: colors.brand500 },
+  notice: { color: colors.subtle, fontSize: 12.5, lineHeight: 18, paddingHorizontal: 14, paddingTop: 6, backgroundColor: colors.overlay },
+  toRow: { flexDirection: 'row', paddingHorizontal: 10, paddingTop: 6, backgroundColor: colors.overlay, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong },
+  toChip: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: 220, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: colors.surface },
+  toChipOn: { backgroundColor: colors.brandSoft },
+  chipTo: { color: colors.faint, fontSize: 12 },
+  toChipText: { color: colors.muted, fontSize: 12.5, fontWeight: '600', flexShrink: 1 },
+  toChipTextOn: { color: colors.title },
+  options: { flexGrow: 0, backgroundColor: colors.overlay, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong },
+  optionsRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8 },
+  option: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surface },
+  optionOn: { backgroundColor: colors.brandSoft },
+  optionText: { color: colors.muted, fontSize: 13 },
+  optionTextOn: { color: colors.title, fontWeight: '600' },
+  divider: { width: StyleSheet.hairlineWidth, height: 20, backgroundColor: colors.lineStrong, marginHorizontal: 4 },
   cant: { flex: 1, color: colors.subtle, fontSize: 12.5, lineHeight: 18, paddingVertical: 4 },
   thumbs: { gap: 8, paddingVertical: 2 },
   thumb: { width: 64, height: 64 },
