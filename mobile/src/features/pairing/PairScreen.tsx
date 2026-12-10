@@ -15,6 +15,7 @@ import { isPlainHTTP, parsePairingLink } from '../../connection/pairing.ts';
 import { pair } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
+import { HubConnect } from './HubConnect.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 
 export function PairScreen() {
@@ -54,6 +55,8 @@ export function PairScreen() {
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
         <Image source={require('../../../assets/icon.png')} style={styles.logo} accessibilityIgnoresInvertColors />
         <Text style={styles.title}>{t('mobile.pair.title')}</Text>
+        <HubConnect />
+        <Text style={[styles.label, { marginTop: 12 }]}>{t('mobile.pair.orQR')}</Text>
         <Text style={styles.body}>{t.rich('mobile.pair.steps', { hl })}</Text>
         <Text style={styles.body}>{t.rich('web.pair.terminal', { mono: (c) => <Text style={[mono, { color: colors.primary, fontSize: 13 }]}>{c}</Text> })}</Text>
 

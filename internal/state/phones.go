@@ -113,6 +113,12 @@ type Phone struct {
 	LastSeen time.Time // zero until it first connects after pairing
 	LastAddr string
 	Scopes   []string // in PhoneScopes' order
+	// HubSession is the hub's ID of the session a phone signed in to this
+	// machine's hub account with, which reaches it through the hub
+	// (hubphones.go): empty for one paired with a QR code. HubAccount is
+	// who signed in, as the hub names them.
+	HubSession string
+	HubAccount string
 }
 
 // Can says the phone has scope.
@@ -149,13 +155,7 @@ func HashPhoneToken(token string) string {
 // AddPhone pairs a phone called name and returns it with its token, which
 // isn't kept and can't be read again.
 func (s *Store) AddPhone(ctx context.Context, name string) (Phone, string, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		name = "Phone"
-	}
-	if r := []rune(name); len(r) > MaxPhoneNameLen {
-		name = string(r[:MaxPhoneNameLen])
-	}
+	name = phoneName(name)
 	id := make([]byte, 6)
 	secret := make([]byte, 32)
 	if _, err := rand.Read(id); err != nil {
@@ -180,7 +180,7 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	if token == "" {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, hub_session, hub_account FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
 	p, err := scanPhone(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Phone{}, ErrNotFound
@@ -190,7 +190,7 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 
 // Phones lists the paired phones, the most recently paired first.
 func (s *Store) Phones(ctx context.Context) ([]Phone, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones ORDER BY created_at DESC, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, hub_session, hub_account FROM phones ORDER BY created_at DESC, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (s *Store) SetPhoneScopes(ctx context.Context, id string, scopes []string) 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, hub_session, hub_account FROM phones WHERE id = ?`, id)
 	return scanPhone(row)
 }
 
@@ -280,23 +280,106 @@ func (s *Store) PhoneAudit(ctx context.Context, phoneID string, before int64, li
 	return out, rows.Err()
 }
 
-// RemovePhone unpairs a phone: its token stops working at once.
+// RemovePhone unpairs a phone: its token stops working at once. A phone that
+// reached this machine through its hub is remembered as revoked, so the same
+// session of the hub's can't add it again.
 func (s *Store) RemovePhone(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM phones WHERE id = ?`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var name, hubSession string
+	err = tx.QueryRowContext(ctx, `SELECT name, hub_session FROM phones WHERE id = ?`, id).Scan(&name, &hubSession)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if hubSession != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO phones_hub_revoked (hub_session, name, at) VALUES (?, ?, ?)`, hubSession, name, time.Now().Unix()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM phones WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ErrPhoneRevoked is a hub's session whose phone was revoked on this machine.
+var ErrPhoneRevoked = errors.New("this phone was removed from AgentBox on the computer")
+
+// HubPhone is the phone that signed in to this machine's hub account with the
+// hub's session hubSession, added the first time it reaches the machine, with
+// the scopes a phone paired with a QR code starts with: the hub already let
+// its account reach the machine in full, so the phone asks for nothing more.
+// name and account update it when the hub's say otherwise. A session whose
+// phone was revoked here is ErrPhoneRevoked, for good.
+func (s *Store) HubPhone(ctx context.Context, hubSession, name, account string) (Phone, error) {
+	if hubSession == "" {
+		return Phone{}, ErrNotFound
+	}
+	name = phoneName(name)
+	if r := []rune(account); len(r) > 200 {
+		account = string(r[:200])
+	}
+	var revoked int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM phones_hub_revoked WHERE hub_session = ?`, hubSession).Scan(&revoked); err != nil {
+		return Phone{}, err
+	}
+	if revoked > 0 {
+		return Phone{}, ErrPhoneRevoked
+	}
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, hub_session, hub_account FROM phones WHERE hub_session = ?`, hubSession)
+	p, err := scanPhone(row)
+	if err == nil {
+		if p.Name != name || p.HubAccount != account {
+			if _, err := s.db.ExecContext(ctx, `UPDATE phones SET name = ?, hub_account = ? WHERE id = ?`, name, account, p.ID); err != nil {
+				return Phone{}, err
+			}
+			p.Name, p.HubAccount = name, account
+		}
+		return p, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Phone{}, err
+	}
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return Phone{}, err
+	}
+	p = Phone{ID: "phone_" + hex.EncodeToString(id), Name: name, Created: time.Now(), Scopes: slices.Clone(DefaultPhoneScopes), HubSession: hubSession, HubAccount: account}
+	// No token of its own: the hub's session is how it signs in, and the
+	// token_hash column only has to be unique, which this is.
+	_, err = s.db.ExecContext(ctx, `INSERT INTO phones (id, name, token_hash, created_at, scopes, hub_session, hub_account) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (hub_session) WHERE hub_session != '' DO NOTHING`,
+		p.ID, p.Name, "hub:"+HashPhoneToken(hubSession), p.Created.Unix(), strings.Join(p.Scopes, ","), hubSession, account)
+	if err != nil {
+		return Phone{}, err
+	}
+	// Two first requests at once: whichever added it, read it back.
+	row = s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, hub_session, hub_account FROM phones WHERE hub_session = ?`, hubSession)
+	return scanPhone(row)
+}
+
+func phoneName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "Phone"
+	}
+	if r := []rune(name); len(r) > MaxPhoneNameLen {
+		name = string(r[:MaxPhoneNameLen])
+	}
+	return name
 }
 
 func scanPhone(row interface{ Scan(...any) error }) (Phone, error) {
 	var p Phone
 	var created, seen int64
 	var scopes string
-	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes, &p.HubSession, &p.HubAccount); err != nil {
 		return Phone{}, err
 	}
 	p.Scopes = parseScopes(scopes)

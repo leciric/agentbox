@@ -497,6 +497,39 @@
     </section>
   {{end}}
 
+  {{if eq .Page "phone"}}
+    <section class="panel" id="phone">
+      {{if .PhoneError}}
+        <h2>Your phone can't sign in this way</h2>
+        <p class="error">{{.PhoneError}}</p>
+      {{else if not .Claimed}}
+        <h2>This hub has no owner yet</h2>
+        <p>Open the setup link the hub printed in its terminal first: whoever opens it becomes the owner.</p>
+      {{else if .SignedIn}}
+        <h2>Let {{.PhoneLabel}} in?</h2>
+        <p>The AgentBox phone app asks to reach your machines on this hub as <b>{{.User}}</b>{{if .PhoneMachines}}: {{range $i, $m := .PhoneMachines}}{{if $i}}, {{end}}<b>{{$m}}</b>{{end}}{{else}}. You have no machine connected yet{{end}}.</p>
+        <p>It reaches them as a phone paired on the local network would: each machine decides what it may do, and you remove it on the computer, under Phone in AgentBox's settings, or here under Devices.</p>
+        <form method="post" action="/hub/phone/allow" class="row">
+          <input type="hidden" name="redirect_uri" value="{{.Phone.RedirectURI}}">
+          <input type="hidden" name="state" value="{{.Phone.State}}">
+          <input type="hidden" name="code_challenge" value="{{.Phone.Challenge}}">
+          <input type="hidden" name="code_challenge_method" value="S256">
+          <input type="hidden" name="label" value="{{.Phone.Label}}">
+          <button class="primary" name="decision" value="allow" id="phone-allow">Allow</button>
+          <button name="decision" value="deny">Cancel</button>
+        </form>
+      {{else}}
+        <h2>Sign in to reach your machines</h2>
+        <p>Sign in to your account on this hub, and the AgentBox app on {{.PhoneLabel}} reaches the machines connected to it. Nothing needs pairing on each computer.</p>
+        <div class="row">
+          {{if .Entra}}<a class="btn primary" data-entra href="/hub/auth/entra/login?next={{.Next}}">Sign in with Microsoft</a>{{end}}
+          <a class="btn" href="/hub/connect?next={{.Next}}">Approve from a signed-in device</a>
+        </div>
+      {{end}}
+    </section>
+    {{if and (not .PhoneError) .Claimed (not .SignedIn)}}{{template "passwords" .}}{{end}}
+  {{end}}
+
   {{if eq .Page "entra"}}
     <section class="panel">
       <h2>Sign in with Microsoft</h2>

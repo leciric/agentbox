@@ -47,7 +47,7 @@ func (s *Server) isAdmin(u, owner User) bool {
 }
 
 func (s *Server) userEntry(ctx context.Context, u User, ownerID string) hubapi.HubUserEntry {
-	e := hubapi.HubUserEntry{HubUser: toAPIUser(u), Owner: u.ID == ownerID, CreatedAt: u.CreatedAt}
+	e := hubapi.HubUserEntry{HubUser: toAPIUser(u), Owner: u.ID == ownerID, PhoneOnly: u.PhoneOnly, CreatedAt: u.CreatedAt}
 	if l, err := s.Store.EntraLinkOf(ctx, u.ID); err == nil {
 		e.Microsoft = cmpOr(l.Username, l.ObjectID)
 	}

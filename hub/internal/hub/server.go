@@ -194,9 +194,11 @@ func (s *Server) Handler() http.Handler {
 	h(http.MethodGet+" "+hubapi.PathDevices, s.listDevices)
 	h(http.MethodDelete+" "+hubapi.PathDevices+"/{id}", s.revokeDevice)
 	h(http.MethodPost+" "+hubapi.PathLogin, s.login)
-	h(http.MethodPost+" "+hubapi.PathLogout, s.logout)
-	h(http.MethodGet+" "+hubapi.PathMe, s.me)
-	h(http.MethodGet+" "+hubapi.PathEnvironments, s.listEnvironments)
+	// What a phone's session may use (phone.go): who it is, its
+	// account's machines, signing out, and reaching them as a phone.
+	h(http.MethodPost+" "+hubapi.PathLogout, phoneOK(s.logout))
+	h(http.MethodGet+" "+hubapi.PathMe, phoneOK(s.me))
+	h(http.MethodGet+" "+hubapi.PathEnvironments, phoneOK(s.listEnvironments))
 	h(http.MethodPost+" "+hubapi.PathEnvironments, s.createEnvironment)
 	h(http.MethodDelete+" "+hubapi.PathEnvironments+"/{id}", s.deleteEnvironment)
 	h(http.MethodGet+" "+hubapi.PathConnect, s.connect)
@@ -206,6 +208,7 @@ func (s *Server) Handler() http.Handler {
 	h(http.MethodGet+" "+hubapi.PathPeers, s.listPeers)
 	h(hubapi.PeerAPI("{id}")+"/{path...}", s.peerProxy)
 	s.mcpRoutes(mux, h)
+	s.phoneRoutes(mux, h)
 	s.poolRoutes(h)
 	s.userRoutes(h)
 	s.pages(mux)
@@ -307,6 +310,10 @@ func (s *Server) authenticate(r *http.Request) (User, Session, error) {
 	u, err := s.Store.UserByID(r.Context(), sess.UserID)
 	if err != nil {
 		return User{}, Session{}, errSignIn
+	}
+	// A phone's session reaches only what is marked for it (phone.go).
+	if isPhone(u, sess) && r.Context().Value(phoneOKKey{}) == nil {
+		return User{}, Session{}, errPhone
 	}
 	if now := time.Now(); now.Sub(sess.LastSeenAt) > touchEvery {
 		if err := s.Store.TouchSession(r.Context(), sess.TokenHash, now, now.Add(sessionLifetime)); err != nil {
@@ -619,6 +626,9 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 				pr.Out.URL.Path = hubapi.EnvironmentMCPPath
 				pr.Out.Header.Set(hubapi.HeaderMCPPairing, id)
 			}
+			// Nor which phone asks (phoneProxy), which goes below
+			// hubapi.EnvironmentPhonePath.
+			rewritePhone(pr.In, pr.Out)
 			if p, ok := pr.In.Context().Value(peerKey{}).(Environment); ok {
 				pr.Out.Header.Set(hubapi.HeaderPeer, p.ID)
 				pr.Out.Header.Set(hubapi.HeaderPeerName, p.Name)

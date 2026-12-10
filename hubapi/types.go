@@ -20,7 +20,12 @@ type HubUserEntry struct {
 	Owner bool `json:"owner,omitempty"`
 	// Microsoft is the Microsoft account it signs in with, by its name;
 	// empty until it first signs in with one.
-	Microsoft string    `json:"microsoft,omitempty"`
+	Microsoft string `json:"microsoft,omitempty"`
+	// PhoneOnly is an account every session of which is a phone's
+	// (HubDevice.Phone), whichever way it signed in: one made for a demo
+	// machine, whose password can be handed out (`agentbox-hub user
+	// phone-only`).
+	PhoneOnly bool      `json:"phoneOnly,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -132,6 +137,9 @@ type HubDevice struct {
 	LastSeenAt time.Time `json:"lastSeenAt,omitzero,omitempty"`
 	// Current is the device asking.
 	Current bool `json:"current,omitempty"`
+	// Phone is the phone app, signed in through PathPhonePage: it reaches
+	// the account's machines as a phone, and nothing else of the hub's.
+	Phone bool `json:"phone,omitempty"`
 }
 
 // HubSession is a signed-in client. Send the token as "Authorization: Bearer <token>".

@@ -491,6 +491,11 @@ function PhoneRow({ phone: p }: { phone: T.LANPhone }) {
             {p.lastSeen && ` · ${t('defaults.phone.lastSeen', { when: formatDateTime(new Date(p.lastSeen)) })}`}
             {p.lastAddr && ` · ${t('defaults.phone.fromAddr', { addr: p.lastAddr })}`}
           </p>
+          {p.hub && (
+            <p className="break-words text-caption text-subtle [overflow-wrap:anywhere]" data-phone-hub>
+              {t('defaults.phone.viaHub', { account: p.hub })}
+            </p>
+          )}
         </div>
         <Button size="sm" variant="ghost" className="shrink-0" disabled={revoke.isPending} onClick={() => revoke.mutate()}>
           {t('defaults.phone.unpair')}

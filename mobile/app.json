@@ -125,7 +125,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#0b0b10"
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "scheme": "agentbox",
     "backgroundColor": "#0b0b10",

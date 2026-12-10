@@ -27,6 +27,9 @@ type User struct {
 	Name         string
 	PasswordHash string
 	CreatedAt    time.Time
+	// PhoneOnly makes every session of the account a phone's (phone.go),
+	// however it signed in: an account for a demo machine.
+	PhoneOnly bool
 }
 
 // EntraLink is the Microsoft (Entra ID) account a user signs in with: its
@@ -49,6 +52,9 @@ type Session struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	LastSeenAt time.Time
+	// Phone is the phone app's session (phone.go): it reaches the account's
+	// machines as a phone, and nothing else of the hub's.
+	Phone bool
 }
 
 // SetupLink is a one-time link made on the hub's machine: with no UserID it
@@ -129,6 +135,8 @@ type Store interface {
 	// environments, Microsoft link and setup links.
 	DeleteUser(ctx context.Context, id string) error
 	SetPassword(ctx context.Context, userID, passwordHash string) error
+	// SetPhoneOnly makes every session of an account a phone's, or not.
+	SetPhoneOnly(ctx context.Context, userID string, on bool) error
 
 	// LinkEntra links a Microsoft account to a user, replacing the one it
 	// had; ErrExists when another user already linked it.
@@ -169,6 +177,8 @@ type Store interface {
 	// SeenEnvironment records that an environment connected, or was connected, at seen.
 	SeenEnvironment(ctx context.Context, id string, seen time.Time, version, hostname string) error
 	DeleteEnvironment(ctx context.Context, id string) error
+	// SetEnvironmentOwner gives an environment to another account.
+	SetEnvironmentOwner(ctx context.Context, id, ownerID string) error
 
 	// SaveEnvironmentTunnel adds an environment's tunnel or replaces it.
 	SaveEnvironmentTunnel(ctx context.Context, t EnvironmentTunnel) error
