@@ -62,13 +62,13 @@ func (s *Server) agentRunners(ctx context.Context, a state.Agent) (api.LeadRunne
 			if loginErr == nil {
 				out.Account = logins.Claude
 			}
-		case "codex", "cursor":
+		case "codex", "cursor", "gemini", "copilot":
 			if row.Accounts, err = s.leadToolRows(p, tool); err != nil {
 				return out, err
 			}
 		}
 		if loginErr == nil && tool != "claude" {
-			out.ToolAccounts[tool] = map[string]string{"codex": logins.Codex, "cursor": logins.Cursor, "opencode": formatOpenCode(logins.OpenCode)}[tool]
+			out.ToolAccounts[tool] = map[string]string{"codex": logins.Codex, "cursor": logins.Cursor, "gemini": logins.Gemini, "copilot": logins.Copilot, "opencode": formatOpenCode(logins.OpenCode)}[tool]
 		}
 		out.Runners = append(out.Runners, row)
 	}
@@ -90,22 +90,26 @@ func (s *Server) setAgentChatRunner(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	if tool == "" || tool == a.AI {
+		// Only the account: the same session resumes on it (account.go).
+		moved, _, err := s.switchAgentAccount(ctx, a, loginsFor(a.AI, account, nil))
+		if err != nil {
+			return err
+		}
+		session, err := s.chat.Session(moved)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, session)
+	}
 	m := s.manager(s.cfg.Log)
 	from := a.AI
-	var moved state.Agent
 	session, err := s.chat.SwitchTool(a, tool, func() (state.Agent, error) {
-		var switchErr error
-		moved, switchErr = m.SwitchTool(ctx, a, tool, account)
-		return moved, switchErr
+		return m.SwitchTool(ctx, a, tool, account)
 	})
 	if err != nil {
 		return err
 	}
-	if from == tool {
-		// Only the account changed: the session restarts on it, resuming.
-		s.chat.AccountChanged(moved)
-	} else {
-		s.logf("%s's chat switched from %s to %s", a.Ref(), agent.ChatAdapters[from].Tool, agent.ChatAdapters[tool].Tool)
-	}
+	s.logf("%s's chat switched from %s to %s", a.Ref(), agent.ChatAdapters[from].Tool, agent.ChatAdapters[tool].Tool)
 	return writeJSON(w, http.StatusOK, session)
 }

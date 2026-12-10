@@ -23,6 +23,16 @@ func TestRender(t *testing.T) {
 			IP:       "10.239.149.23",
 			EnvFiles: []string{".env", "apps/api/.env.local"},
 		},
+		"node-modules": {
+			Project:      "pawly",
+			Agent:        "agent-04",
+			Worktree:     "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
+			Branch:       "agentbox/agent-04",
+			BaseRef:      "main",
+			IP:           "10.239.149.25",
+			NodeModules:  []string{".", "apps/web"},
+			CargoTargets: []string{"crates/engine"},
+		},
 		"android": {
 			Project:  "pawly",
 			Agent:    "agent-03",
@@ -32,6 +42,19 @@ func TestRender(t *testing.T) {
 			BaseRef:  "main",
 			IP:       "10.239.149.24",
 			Android:  true,
+		},
+		// A Mac, and a project with an iOS app: the simulator's commands.
+		"ios": {
+			Project:  "pawly",
+			Agent:    "agent-08",
+			Worktree: "/Users/dev/.local/share/agentbox/worktrees/pawly/agent-08",
+			Branch:   "agentbox/agent-08",
+			BaseRef:  "main",
+			IP:       "10.239.149.28",
+			VM:       true,
+			Host:     "a Mac",
+			IOS:      true,
+			IOSPorts: []int{5236, 8081},
 		},
 		"nesting": {
 			Project:  "agentbox",
@@ -54,17 +77,45 @@ func TestRender(t *testing.T) {
 			IP:       "10.239.149.27",
 			GitHub:   true,
 			AgentPRs: true,
+			// Claude Code: the recording procedure is the desktop subagent's.
+			DesktopSubagent: true,
+		},
+		// A repository with no remote (one made from a plain folder): nothing
+		// to push, whatever AgentPRs says.
+		"no-remote": {
+			Project:  "notes",
+			Agent:    "agent-02",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/notes/agent-02",
+			Branch:   "agentbox/tidy-up",
+			BaseRef:  "main",
+			IP:       "10.239.149.29",
+			GitHub:   true,
+			AgentPRs: true,
+			NoRemote: true,
+		},
+		// Made from another agent's branch: stacked on it.
+		"stacked": {
+			Project:  "pawly",
+			Agent:    "agent-08",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-08",
+			Branch:   "agentbox/feat-csv-import",
+			BaseRef:  "agentbox/feat-csv-export",
+			Parent:   "agent-07",
+			IP:       "10.239.149.28",
+			GitHub:   true,
+			AgentPRs: true,
 		},
 		// The user lets commits credit the AI tool: no line asking not to.
 		"credit-ai-tool": {
-			Project:      "pawly",
-			Agent:        "agent-08",
-			Worktree:     "/home/dev/.local/share/agentbox/worktrees/pawly/agent-08",
-			Branch:       "agentbox/agent-08",
-			BaseRef:      "main",
-			IP:           "10.239.149.28",
-			AgentPRs:     true,
-			CreditAITool: true,
+			Project:        "pawly",
+			Agent:          "agent-08",
+			Worktree:       "/home/dev/.local/share/agentbox/worktrees/pawly/agent-08",
+			Branch:         "agentbox/agent-08",
+			BaseRef:        "main",
+			IP:             "10.239.149.28",
+			AgentPRs:       true,
+			CreditAITool:   true,
+			BuiltWithBadge: true,
 		},
 		"secrets": {
 			Project:  "pawly",
@@ -107,14 +158,16 @@ func TestRender(t *testing.T) {
 			Host:     "Windows",
 		},
 		// The project's notes, folded in verbatim: what the user and the lead
-		// wrote is what every agent of the project reads.
+		// wrote is what every agent of the project reads. The user's global
+		// instructions go just before them.
 		"notes": {
-			Project:  "pawly",
-			Agent:    "agent-04",
-			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
-			Branch:   "agentbox/agent-04",
-			BaseRef:  "main",
-			IP:       "10.239.149.25",
+			Instructions: "Write commit messages in English, in the imperative.\nAsk before adding a dependency.\n",
+			Project:      "pawly",
+			Agent:        "agent-04",
+			Worktree:     "/home/dev/.local/share/agentbox/worktrees/pawly/agent-04",
+			Branch:       "agentbox/agent-04",
+			BaseRef:      "main",
+			IP:           "10.239.149.25",
 			Notes: "The app is a pnpm monorepo: `pnpm install` at the root, `pnpm dev` in `apps/web`.\n" +
 				"\n## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432 (`docker compose up db`).\n",
 		},
@@ -180,13 +233,20 @@ func TestRenderLeadGolden(t *testing.T) {
 				Project: "pawly", Root: "/home/dev/www/pawly",
 				Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
 				BaseRef:  "main", Autonomy: tc.autonomy, CanSpawn: true,
-				PRWatch:    tc.name == "ask", // one golden file with the watch on, the others with it off
-				AgentModel: tc.agentModel, ModelMenu: []string{"default", "opus", "sonnet", "haiku"},
+				PRWatch: tc.name == "ask", // one golden file with the watch on, the others with it off
+				// Reviews are on by default: one golden file without them.
+				FinishReview: tc.name != "ceiling",
+				AgentModel:   tc.agentModel, ModelMenu: []string{"default", "opus", "sonnet", "haiku"},
 				AgentDefaultModel: "opus", AgentDefaultWindow: "1m", EnforceAgentDefaults: tc.enforced,
-				ClaudeAccounts:  []string{"personal", "work"},
-				Notes:           "## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432.\n",
-				Recap:           "**What this project is doing**\n\n- Adding reminders to the pet profile.",
-				NoteSuggestions: suggestionsFor(tc.name == "on"), // offers in one golden file only
+				ClaudeAccounts:           []string{"personal", "work"},
+				Instructions:             instructionsIf(tc.name == "on", "Ask before adding a dependency."), // in one golden file only
+				Notes:                    "## From the lead\n\n- 2026-09-18: the e2e tests need a Postgres on 5432.\n",
+				Recap:                    "**What this project is doing**\n\n- Adding reminders to the pet profile.",
+				NoteSuggestions:          suggestionsFor(tc.name == "on"),                // offers in one golden file only
+				Session:                  sessionIf(tc.name == "on", "Prod: login 500s"), // one of several sessions in one golden file only
+				OtherSessions:            othersIf(tc.name == "on", "Chat", "Docs"),
+				StandingInstructions:     instructionsFor(tc.name == "on"),
+				MoreStandingInstructions: map[bool]int{true: 2}[tc.name == "on"],
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -217,6 +277,19 @@ func suggestionsFor(on bool) []brief.NoteSuggestion {
 	return []brief.NoteSuggestion{
 		{ID: "mem_1a2b3c", Title: "Migrations are appended, never edited", Text: "Tracked with PRAGMA user_version.", Agents: 7},
 		{ID: "mem_4d5e6f", Title: "The e2e tests run against the staging API", Agents: 5},
+	}
+}
+
+// instructionsFor is the lead's standing instructions in the golden file that
+// has them, and none in the others. The second one's content would start a
+// heading of its own if the brief didn't keep it to its line.
+func instructionsFor(on bool) []brief.Instruction {
+	if !on {
+		return nil
+	}
+	return []brief.Instruction{
+		{ID: "mem_7a8b9c", Title: "One agent at a time", Global: true},
+		{ID: "mem_0d1e2f", Title: "Always merge my PRs", Text: "Squash, once CI is green.\n\n## Not a heading"},
 	}
 }
 
@@ -257,6 +330,27 @@ func TestRenderLeadAgentPRs(t *testing.T) {
 	}
 }
 
+// A lead whose project has no remote lands agents' work with agentbox merge,
+// and isn't told about pull requests it can't have.
+func TestRenderLeadNoRemote(t *testing.T) {
+	got, err := brief.RenderLead(brief.LeadData{
+		Project: "notes", Root: "/src/notes",
+		Worktree: "/home/dev/.local/share/agentbox/worktrees/notes/lead",
+		BaseRef:  "main", Autonomy: "ask", CanSpawn: true, AgentPRs: true, PRWatch: true, NoRemote: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "has no remote") || !strings.Contains(got, "agentbox merge notes/<agent>") {
+		t.Error("the lead isn't told to merge agents' branches here")
+	}
+	for _, not := range []string{"agents push their own branch", "AgentBox watches every agent's open pull request", "When you push an agent's branch"} {
+		if strings.Contains(got, not) {
+			t.Errorf("with no remote, the lead's brief still says %q", not)
+		}
+	}
+}
+
 // TestRenderAgentPRs checks both sides of the agent's Git section: told to
 // push and open a pull request when the project allows it, told not to push
 // when it doesn't, and never allowed to push to the base branch or merge.
@@ -274,12 +368,12 @@ func TestRenderAgentPRs(t *testing.T) {
 	}
 	on, off := render(true), render(false)
 	for _, want := range []string{"push `agentbox/feat-x` to `origin` and open a pull request",
-		"conventional commit", "agentbox media save <media>", "--attach '/tmp/<media>.png#", "Never push to `main`, merge or close a pull request"} {
+		"conventional commit", "agentbox media save <name>", "--attach '/tmp/<name>.png#", "Never push to `main`, merge or close a pull request"} {
 		if !strings.Contains(on, want) {
 			t.Errorf("on: the brief doesn't say %q", want)
 		}
 	}
-	for _, not := range []string{"Don't push.", "**Don't push, and don't open"} {
+	for _, not := range []string{"Don't push.", "Don't open, merge or close anything"} {
 		if strings.Contains(on, not) {
 			t.Errorf("on: the brief still says %q", not)
 		}
@@ -289,6 +383,29 @@ func TestRenderAgentPRs(t *testing.T) {
 	}
 	if strings.Contains(off, "open a pull request") {
 		t.Errorf("off: the brief tells the agent to open a pull request")
+	}
+}
+
+// TestRenderFullSuite checks the testing rule: the tests the change touches
+// and the full suite only when asked by name, unless the project lets its
+// agents run it while the installation blocks it.
+func TestRenderFullSuite(t *testing.T) {
+	render := func(on bool) string {
+		t.Helper()
+		got, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-02", Branch: "agentbox/x", BaseRef: "main", Worktree: "/w", FullSuite: on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	allowed, blocked := render(true), render(false)
+	for _, want := range []string{"never the whole suite", "AGENTBOX_FULL_SUITE=1 <command>", "vitest related <files>", "## Testing your change\n\n- Run only"} {
+		if !strings.Contains(blocked, want) {
+			t.Errorf("the brief doesn't say %q", want)
+		}
+	}
+	if !strings.Contains(allowed, "## Testing your change\n\n- While you iterate") || !strings.Contains(allowed, "run the full suite once") || strings.Contains(allowed, "AGENTBOX_FULL_SUITE") {
+		t.Errorf("allowed: the brief doesn't let the agent run the full suite once")
 	}
 }
 
@@ -327,7 +444,7 @@ func TestRenderLeadAutonomy(t *testing.T) {
 		"Never push to `main`, merge, release or tag unless the user asked",
 		"Before putting a top model on a large task",
 		// However many agents that takes.
-		"**Start one agent per task the user asks for, all at once.**",
+		"**One agent per task, all started at once.**",
 	}
 	ask, on := lead("ask"), lead("on")
 	for name, text := range map[string]string{"ask": ask, "on": on} {
@@ -401,7 +518,7 @@ func TestRenderLeadAgentModel(t *testing.T) {
 		has(t, text, "New agents start on `opus` with a 200k context window, chosen in AgentBox's",
 			"refuses a dearer model or a\nlonger window", "`haiku` for a mechanical job")
 		// What it is told about creating agents is untouched.
-		has(t, text, "**One agent, one task.**", "This project asks you to **propose rather than act**")
+		has(t, text, "**One agent per task, all started at once.**", "This project asks you to **propose rather than act**")
 	})
 
 	t.Run("a model for every agent", func(t *testing.T) {
@@ -471,15 +588,42 @@ func TestRenderCompactWindow(t *testing.T) {
 	}
 }
 
-// A project with no notes gets no section at all, rather than an empty one.
+// A project with no notes gets no section at all, rather than an empty one,
+// and so does an installation without global instructions.
 func TestRenderWithoutNotes(t *testing.T) {
-	text, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main"})
+	text, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main", Instructions: " \n"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(text, "Project notes") {
 		t.Errorf("Render() has a notes section without notes:\n%s", text)
 	}
+	if strings.Contains(text, "user's instructions") {
+		t.Errorf("Render() has an instructions section without instructions:\n%s", text)
+	}
+	// With instructions and no notes, the section doesn't point at notes
+	// that aren't below it.
+	text, err = brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "agentbox/agent-01", BaseRef: "main", Instructions: "Never push."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Never push.") || strings.Contains(text, "notes below") {
+		t.Errorf("Render() with instructions and no notes should have them, and not mention notes:\n%s", text)
+	}
+	lead, err := brief.RenderLead(brief.LeadData{Project: "pawly", Root: "/src/pawly", Instructions: "\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(lead, "user's instructions") {
+		t.Errorf("RenderLead() has an instructions section without instructions:\n%s", lead)
+	}
+}
+
+func instructionsIf(on bool, text string) string {
+	if on {
+		return text
+	}
+	return ""
 }
 
 // Recalled memory is fenced as data, and nothing it carries can close the
@@ -525,9 +669,9 @@ func TestRenderLeadNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"## Project notes", "- 2026-09-18: the e2e tests need a Postgres on 5432.", "append_note", "read_notes",
+		"## Project notes", "- 2026-09-18: the e2e tests need a Postgres on 5432.", "`notes` appends", "reads them as they are now",
 		// It can change one entry, and only because it was asked to (D82).
-		"`edit_note` and `remove_note`", "**when the user asks you to**",
+		"`edit` and `remove` change one entry", "**when the user asks you to**",
 		"matches nothing, or more than one, changes nothing",
 		// Which store a fact belongs in, and that the user is told which.
 		"### Notes or memory", "pasted into **every** agent's brief", "When in doubt, `remember`",
@@ -547,7 +691,7 @@ func TestRenderLeadNotes(t *testing.T) {
 		t.Errorf("RenderLead() kept notes that are gone:\n%s", text)
 	}
 	// It is still told the notes exist and are its to add to.
-	for _, want := range []string{"## Project notes", "Nothing is written down yet.", "append_note"} {
+	for _, want := range []string{"## Project notes", "Nothing is written down yet.", "`notes` appends"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("RenderLead() without notes is missing %q:\n%s", want, text)
 		}
@@ -560,24 +704,24 @@ func TestRenderLeadNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, unwanted := range []string{"append_note", "edit_note", "remove_note", "### Notes or memory"} {
+	for _, unwanted := range []string{"`notes`", "`edit` and `remove`", "### Notes or memory"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("RenderLead() offers %s to a lead with no tools:\n%s", unwanted, text)
 		}
 	}
 }
 
-// A lead is told about OpenCode only when agents can really run it, and then
-// it is told which models are OpenCode's rather than Claude Code's: the two
-// sets of names are not interchangeable in either direction.
+// A lead is told about OpenCode only when agents can really run it, and its
+// models are left to create_agent's description: about 190 names in a brief
+// resent on every call would cost thousands of tokens each time.
 func TestRenderLeadOpenCode(t *testing.T) {
-	lead := func(openCode []string, canSpawn bool) string {
+	lead := func(openCode, canSpawn bool) string {
 		t.Helper()
 		got, err := brief.RenderLead(brief.LeadData{
 			Project: "pawly", Root: "/src/pawly",
 			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
 			BaseRef:  "main", Autonomy: "ask", CanSpawn: canSpawn,
-			ModelMenu: []string{"opus", "sonnet"}, OpenCodeMenu: openCode,
+			ModelMenu: []string{"opus", "sonnet"}, OpenCodeReady: openCode,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -585,12 +729,13 @@ func TestRenderLeadOpenCode(t *testing.T) {
 		return got
 	}
 
-	text := lead([]string{"anthropic/claude-sonnet-5", "openai/gpt-5.4"}, true)
+	text := lead(true, true)
 	for _, want := range []string{
-		"### Agents can run OpenCode too",
+		"### Other tools agents can run",
 		"`create_agent`'s `ai`",
-		"`anthropic/claude-sonnet-5`, `openai/gpt-5.4`",
-		"Keep `claude` unless there is a reason",
+		"`opencode`: OpenCode",
+		"listed in `create_agent`'s `model` description",
+		"only when the task or the user asks",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the lead's brief doesn't mention %q", want)
@@ -599,9 +744,34 @@ func TestRenderLeadOpenCode(t *testing.T) {
 
 	// Nothing at all when OpenCode isn't set up, or when the lead has no tools
 	// to create agents with: a choice it can't make is noise.
-	for _, text := range []string{lead(nil, true), lead([]string{"anthropic/claude-sonnet-5"}, false)} {
+	for _, text := range []string{lead(false, true), lead(true, false)} {
 		if strings.Contains(text, "OpenCode") {
 			t.Errorf("the lead's brief offers OpenCode where it can't be used:\n%s", text)
+		}
+	}
+}
+
+// A lead that can create agents is told that one it gives no tool runs its
+// own, and that Claude Code's model names and defaults aren't another tool's.
+func TestRenderLeadAgentsFollowItsTool(t *testing.T) {
+	for _, canSpawn := range []bool{true, false} {
+		got, err := brief.RenderLead(brief.LeadData{
+			Project: "pawly", Root: "/src/pawly",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
+			BaseRef:  "main", Autonomy: "ask", CanSpawn: canSpawn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"### Which AI tool each agent runs",
+			"without `ai` runs the tool you run on yourself",
+			"it runs Claude Code, and `create_agent`'s reply says why",
+			"starts on that tool's own default",
+		} {
+			if strings.Contains(got, want) != canSpawn {
+				t.Errorf("CanSpawn %v: the lead's brief mentions %q: %v, want %v", canSpawn, want, !canSpawn, canSpawn)
+			}
 		}
 	}
 }
@@ -636,7 +806,7 @@ func TestRenderLeadClaudeAccounts(t *testing.T) {
 	for _, want := range []string{
 		"### Spread agents across accounts",
 		"This project may use 2 Claude Code accounts: `personal`, `work`",
-		"`list_accounts`",
+		"`list_resources` (accounts)",
 		"`claude_account` to `create_agent`",
 		"most headroom",
 		"5-hour limit",
@@ -666,9 +836,9 @@ func TestRenderLeadShell(t *testing.T) {
 	for _, want := range []string{
 		"**a shell on the user's machine**", "**It asks first.**",
 		"Ask before anything you can't take back",
-		"isn't somewhere to keep work.", "`run_in_agent`", "`copy_between_agents`", "`copy_to_agent`",
+		"isn't somewhere to keep work.", "`run_in_agent`", "`copy_to_agent` with `from`", "`copy_to_agent`",
 		// Output costs tokens, and real work is still an agent's.
-		"stays in this conversation", "`| tail -n 20`", "when a job turns into a session, it is an agent's",
+		"is re-sent on every later step", "`| tail -n 20`", "A job that turns into a session is an agent's",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("RenderLead() is missing %q:\n%s", want, text)
@@ -741,6 +911,24 @@ func TestRenderLeadPRWatch(t *testing.T) {
 	}
 }
 
+// The lead is told what "Reviewed: …" in a finish notice means, only where
+// agents' work is reviewed.
+func TestRenderLeadFinishReview(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		got, err := brief.RenderLead(brief.LeadData{Project: "pawly", Root: "/r", Worktree: "/w", BaseRef: "main", Autonomy: "ask", CanSpawn: true, FinishReview: on})
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := strings.Contains(got, `"Reviewed: pass"`) && strings.Contains(got, `"Reviewed: problems"`) && strings.Contains(got, `"Not reviewed"`)
+		if told != on {
+			t.Errorf("FinishReview=%v: the brief explains reviews: %v", on, told)
+		}
+		if strings.Contains(got, "it finishes.\n\n\n") || strings.Contains(got, "yourself).\n\n\n") {
+			t.Errorf("FinishReview=%v: a blank line too many around the paragraph", on)
+		}
+	}
+}
+
 // TestRenderLeadShellByHost checks that the lead is told which computer its
 // shell is on: a VM on a Linux host isn't WSL, and one on a Mac isn't either.
 func TestRenderLeadShellByHost(t *testing.T) {
@@ -759,6 +947,40 @@ func TestRenderLeadShellByHost(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("%s: the lead's brief doesn't say %q", host, want)
 		}
+	}
+}
+
+// An iOS agent whose project allows no ports yet is told the user allows
+// them when it forwards.
+func TestRenderIOSWithNoPorts(t *testing.T) {
+	got, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-08", Worktree: "/w", Branch: "b", BaseRef: "main", VM: true, Host: "a Mac", IOS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "any port wait for the user to allow them in the app") {
+		t.Errorf("the brief doesn't say the user allows the ports:\n%s", got)
+	}
+}
+
+// An iOS project's lead on a Mac knows its agents drive the Mac's iOS
+// Simulator, so it creates one instead of sending the user to the Mac.
+func TestRenderLeadIOS(t *testing.T) {
+	render := func(ios bool) string {
+		t.Helper()
+		got, err := brief.RenderLead(brief.LeadData{
+			Project: "pawly", Root: "/Users/dev/pawly", Worktree: "/w", BaseRef: "main",
+			Autonomy: "ask", CanSpawn: true, VM: true, Host: "a Mac", IOS: ios,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := render(false); strings.Contains(got, "iOS Simulator") {
+		t.Errorf("a project with no iOS app gets the iOS Simulator:\n%s", got)
+	}
+	if got := render(true); !strings.Contains(got, "so a job that needs it is an agent's") {
+		t.Errorf("an iOS project's lead isn't told agents drive the simulator:\n%s", got)
 	}
 }
 
@@ -783,7 +1005,7 @@ func TestRenderLeadRecheck(t *testing.T) {
 	on := render(true)
 	for _, want := range []string{
 		"**Rechecks.**", "`[recheck]`", "**Never retire one with uncommitted or unpushed\nwork**",
-		"Every agent starts at once.",
+		"Nothing waits or pauses for memory",
 	} {
 		if !strings.Contains(on, want) {
 			t.Errorf("with the recheck on, the brief doesn't say %q", want)
@@ -798,12 +1020,16 @@ func TestRenderLeadRecheck(t *testing.T) {
 
 // TestRenderHome checks the Home chat's brief, with projects and without.
 func TestRenderHome(t *testing.T) {
-	for name, projects := range map[string][]brief.HomeProject{
-		"home":       {{Name: "pawly", Root: "/home/dev/www/pawly"}, {Name: "agentbox", Root: "/home/dev/www/agentbox"}},
-		"home-empty": nil,
+	pawly := []brief.HomeProject{{Name: "pawly", Root: "/home/dev/www/pawly"}, {Name: "agentbox", Root: "/home/dev/www/agentbox"}}
+	for name, d := range map[string]brief.HomeData{
+		"home":       {Projects: pawly},
+		"home-empty": {},
+		// One of several sessions: the brief names the others.
+		"home-sessions": {Projects: pawly, Session: "Weekly planning", OtherSessions: []string{"Chat", "Prod: login 500s"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := brief.RenderHome(brief.HomeData{Dir: "/home/dev/.agentbox", Projects: projects, VM: true, Host: "a Linux host"})
+			d.Dir, d.VM, d.Host = "/home/dev/.agentbox", true, "a Linux host"
+			got, err := brief.RenderHome(d)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -821,6 +1047,28 @@ func TestRenderHome(t *testing.T) {
 				t.Errorf("RenderHome() mismatch (run with -update to accept)\n--- got ---\n%s\n--- want ---\n%s", got, want)
 			}
 		})
+	}
+}
+
+// TestRenderHomeOnHost checks the Home chat's brief when its tool runs on
+// the user's computer rather than in AgentBox's VM.
+func TestRenderHomeOnHost(t *testing.T) {
+	got, err := brief.RenderHome(brief.HomeData{Dir: "/Users/dev/.local/share/agentbox/home-chat", VM: true,
+		Host: "a Mac", OnHost: true, HostHome: "/Users/dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"a shell on the user's own computer (a Mac)", "home folder is `/Users/dev`", "run in its VM", "mounted there at the same path"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the brief doesn't say %q:\n%s", want, got)
+		}
+	}
+	got, err = brief.RenderHome(brief.HomeData{Dir: `C:\Users\dev`, VM: true, Host: "Windows", OnHost: true, HostHome: `C:\Users\dev`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "WSL distro, so") || !strings.Contains(got, "not a Windows path") {
+		t.Errorf("the Windows brief doesn't say where projects are:\n%s", got)
 	}
 }
 
@@ -845,5 +1093,55 @@ func TestRenderProjectName(t *testing.T) {
 	same, err := brief.Render(brief.Data{Project: "pawly", ProjectName: "pawly", Agent: "agent-1", Worktree: "/w", Branch: "b", BaseRef: "main"})
 	if err != nil || !strings.Contains(same, "- Project: pawly\n") {
 		t.Errorf("same name: %v", err)
+	}
+}
+
+func sessionIf(on bool, topic string) string {
+	if !on {
+		return ""
+	}
+	return topic
+}
+
+func othersIf(on bool, topics ...string) []string {
+	if !on {
+		return nil
+	}
+	return topics
+}
+
+// TestRenderLeadAgentTool: a project that names a tool for its agents says
+// so in place of "the tool you run on yourself".
+func TestRenderLeadAgentTool(t *testing.T) {
+	for tool, want := range map[string]string{"OpenCode": "runs OpenCode**", "": "runs the tool you run on yourself**"} {
+		got, err := brief.RenderLead(brief.LeadData{
+			Project: "pawly", Root: "/src/pawly",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
+			BaseRef:  "main", Autonomy: "ask", AgentTool: tool, CanSpawn: true,
+			AgentDefaultModel: "opus", AgentDefaultWindow: "200k",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, want) {
+			t.Errorf("with AgentTool %q the brief doesn't say %q", tool, want)
+		}
+	}
+}
+
+// TestRenderDesktopSubagent checks the recording procedure is in the brief
+// only for tools with no desktop subagent to carry it.
+func TestRenderDesktopSubagent(t *testing.T) {
+	for _, sub := range []bool{true, false} {
+		got, err := brief.Render(brief.Data{Project: "pawly", Agent: "agent-01", Branch: "b", BaseRef: "main", DesktopSubagent: sub})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has := strings.Contains(got, "~/walks/<name>.json"); has == sub {
+			t.Errorf("DesktopSubagent %v: procedure in the brief is %v", sub, has)
+		}
+		if has := strings.Contains(got, "Hand each walkthrough or screenshot of the desktop to the `desktop` subagent"); has != sub {
+			t.Errorf("DesktopSubagent %v: hand-off in the brief is %v", sub, has)
+		}
 	}
 }

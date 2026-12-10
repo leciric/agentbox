@@ -2,18 +2,25 @@
 import type { ApiResponse } from '../../preload';
 import * as T from '../../shared/api.ts';
 import { recordRequest, clientSpansPath } from './appTiming.ts';
+import { recapQuery } from './recap.ts';
 import type * as D from './diagnostics.ts';
 import { errorMessage } from './utils.ts';
+import { t } from '../../shared/i18n/index.ts';
 import { ensureVMRunning } from './vm.ts';
+import { begin as beginRequest } from './daemonBusy.ts';
 
 export class ApiError extends Error {
   readonly status: number;
   // code is the daemon's Error.code: which refusal this is, when it says.
   readonly code?: string;
-  constructor(message: string, status: number, code?: string) {
+  // skipped is the daemon's Error.skipped: what making a folder a repository
+  // would leave out of its first commit.
+  readonly skipped?: T.SkippedPath[];
+  constructor(message: string, status: number, code?: string, skipped?: T.SkippedPath[]) {
     super(message);
     this.status = status;
     this.code = code;
+    this.skipped = skipped;
   }
 }
 
@@ -21,25 +28,53 @@ async function call<R>(method: string, path: string, body?: unknown): Promise<R>
   let res: ApiResponse;
   // Each round trip is a span of the app's own (appTiming.ts).
   const started = performance.now();
+  // And counts toward the top bar's busy mark (daemonBusy.ts), but for the
+  // timing's own posts.
+  const done = path.startsWith(clientSpansPath) ? () => {} : beginRequest();
   try {
     res = await window.agentbox.request(method, path, body);
   } catch (err) {
+    done();
     recordRequest(method, path, started, 0, errorMessage(err));
     throw new ApiError(errorMessage(err), 0);
   }
+  done(res.status === 504 && res.body.includes('"daemon_timeout"'));
   recordRequest(method, path, started, res.status);
   if (res.status >= 400) {
     let message = res.body.trim();
     let code: string | undefined;
+    let skipped: T.SkippedPath[] | undefined;
+    let json = false;
     try {
-      ({ error: message, code } = JSON.parse(res.body) as T.Error);
+      ({ error: message, code, skipped } = JSON.parse(res.body) as T.Error);
+      json = true;
     } catch {
       // not JSON
     }
-    throw new ApiError(message || `HTTP ${res.status}`, res.status, code);
+    if (!json && (res.status === 404 || res.status === 405)) {
+      const outdated = await outdatedDaemon();
+      if (outdated) throw new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
+    }
+    throw new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped);
   }
   if (res.status === 204 || res.body === '') return undefined as R;
   return (res.contentType.includes('application/json') ? JSON.parse(res.body) : res.body) as R;
+}
+
+// outdatedDaemon is the daemon's version and the app's when they differ. A
+// request the daemon has no route for is answered by Go's own plain-text
+// "404 page not found" (or 405), never the daemon's JSON errors: it's a
+// request newer than the daemon, which is still the version from before the
+// app updated (main/daemon.ts restarts it once its jobs are done).
+async function outdatedDaemon(): Promise<{ daemon: string; app: string } | undefined> {
+  try {
+    const [info, version] = await Promise.all([window.agentbox.info(), window.agentbox.request('GET', '/v1/version')]);
+    const daemon = (JSON.parse(version.body) as { version?: string }).version;
+    if (!info.packaged || !daemon || daemon === 'dev' || daemon === info.version) return undefined;
+    return { daemon, app: info.version };
+  } catch {
+    return undefined;
+  }
 }
 
 // page is call for a list read a page at a time (?limit=), whose answer is
@@ -48,6 +83,18 @@ async function call<R>(method: string, path: string, body?: unknown): Promise<R>
 // alone) answers the plain list, whose page.items was undefined, and the app
 // crashed with "Cannot read properties of undefined (reading 'map')". Such a
 // list is one page holding it all.
+// mediaListPath is where a Media list is read: one project's under the
+// project, which a paired phone may read too (lanReads in
+// internal/daemon/lan.go), and every project's at /v1/media, which it may not.
+// Both answer the same filters.
+function mediaListPath(suffix: string, query: URLSearchParams): string {
+  const project = query.get('project');
+  if (!project) return `/v1/media${suffix}?${query}`;
+  const q = new URLSearchParams(query);
+  q.delete('project');
+  return `/v1/projects/${encodeURIComponent(project)}/media${suffix}?${q}`;
+}
+
 async function page<P extends { items: unknown[]; next?: string; total?: number }>(path: string): Promise<P> {
   const res = await call<P | P['items'] | null | undefined>('GET', path);
   if (Array.isArray(res)) return { items: res, total: res.length } as unknown as P;
@@ -70,21 +117,53 @@ export const pagePath = (name: string, id: string) =>
 const project = (name: string) => `/v1/projects/${encodeURIComponent(name)}`;
 const agent = (ref: string) => `/v1/agents/${ref.split('/').map(encodeURIComponent).join('/')}`;
 
+// isLeadName says a name is one a session of a project's chat runs under: the
+// lead's, "lead", or "lead.<session>" (internal/state/leadsessions.go).
+export const isLeadName = (name: string | undefined) => !name || name === T.LeadName || name.startsWith(`${T.LeadName}.`);
+
+// sessionOfRef is the session of a project's chat, or of the Home chat, a
+// lead's ref names: "main" for "web/lead", the session every chat had before
+// sessions, and undefined for an agent's ref.
+export const sessionOfRef = (ref: string): string | undefined => {
+  const [, name] = ref.split('/');
+  if (!name) return undefined;
+  if (name === T.LeadName) return 'main';
+  return name.startsWith(`${T.LeadName}.`) ? name.slice(T.LeadName.length + 1) : undefined;
+};
+
+// untitledTopic shows an untitled session's placeholder topic in the app's
+// language.
+export const untitledTopic = (s: T.LeadSession): T.LeadSession => (s.untitled ? { ...s, topic: t('sessions.untitled') } : s);
+
+// sessionRef is the ref a session's lead, and its chat, are known by.
+export const sessionRef = (project: string, session: string) => `${project}/${session === 'main' ? T.LeadName : `${T.LeadName}.${session}`}`;
+
+// A chat's routes for one of its sessions: the project's own, or the Home
+// chat's (T.HomeProject), under /sessions/<id>.
+const projectChatBase = (ref: string) => {
+  const [p] = ref.split('/');
+  const session = sessionOfRef(ref);
+  return session ? `${project(p)}/sessions/${encodeURIComponent(session)}` : project(p);
+};
+
 // A chat belongs to an agent, or to a project. A project's chat is driven by its
 // lead, which has no machine of its own, so it lives under the project.
 const chatBase = (ref: string) => {
-  const [project, name] = ref.split('/');
-  return !name || name === T.LeadName ? `/v1/projects/${encodeURIComponent(project)}/chat` : `${agent(ref)}/chat`;
+  const [, name] = ref.split('/');
+  return isLeadName(name) ? `${projectChatBase(ref)}/chat` : `${agent(ref)}/chat`;
 };
 
 export const isProjectChat = (ref: string) => {
   const [, name] = ref.split('/');
-  return !name || name === T.LeadName;
+  return isLeadName(name);
 };
 export const agentPath = agent;
 // The WebSocket paths of an agent's VNC displays, for lib/vnc.
 export const browserViewPath = (ref: string) => `${agent(ref)}/browser/view`;
-export const androidViewPath = (ref: string) => `${agent(ref)}/android/view`;
+// The WebSocket of an iOS simulator's screen, which the agent drives from
+// its panel (internal/iossim): H.264 frames and input, not VNC.
+export const iosViewPath = (ref: string, device: string) => `${agent(ref)}/ios/view?device=${encodeURIComponent(device)}`;
+export const androidStreamPath = (ref: string) => `${agent(ref)}/android/stream`;
 
 // The Home chat is a lead kept under T.HomeProject rather than a project.
 export const isHomeChat = (ref: string) => ref.split('/')[0] === T.HomeProject;
@@ -94,13 +173,16 @@ export const isHomeChat = (ref: string) => ref.split('/')[0] === T.HomeProject;
 // A past agent's ("past:<ref>", lib/rightPanel.ts) are read from its branch.
 const filesBase = (ref: string) => {
   if (ref.startsWith('past:')) return `/v1/archived-agents/${ref.slice(5).split('/').map(encodeURIComponent).join('/')}/files`;
-  const [project, name] = ref.split('/');
-  return !name || name === T.LeadName ? `/v1/projects/${encodeURIComponent(project)}/files` : `${agent(ref)}/files`;
+  const [, name] = ref.split('/');
+  return isLeadName(name) ? `${projectChatBase(ref)}/files` : `${agent(ref)}/files`;
 };
 
-// A secrets target is a project ("pawly") or one agent ("pawly/agent-01"),
-// the same two scopes the command line takes.
-const secretsBase = (target: string) => (target.includes('/') ? `${agent(target)}/secrets` : `${project(target)}/secrets`);
+// A secrets target is a project ("pawly"), one agent ("pawly/agent-01"), or
+// globalSecrets for every agent of every project: the scopes the command line
+// takes.
+export const globalSecrets = '*';
+const secretsBase = (target: string) =>
+  target === globalSecrets ? '/v1/secrets' : target.includes('/') ? `${agent(target)}/secrets` : `${project(target)}/secrets`;
 // Connectors take the same two targets, and '' for the AgentBox-wide ones.
 const connectorsBase = (target: string) =>
   target === '' ? '/v1/connectors' : target.includes('/') ? `${agent(target)}/connectors` : `${project(target)}/connectors`;
@@ -157,9 +239,48 @@ function providerQuery(provider?: string): string {
 export const api = {
   settings: () => call<T.Settings>('GET', '/v1/settings'),
   // Chatting from a phone on the local network.
+  // This machine's connection to a hub, as an environment.
+  remote: () => call<T.RemoteStatus>('GET', '/v1/remote'),
+  pairRemote: (req: T.RemotePairRequest) => call<T.RemoteStatus>('POST', '/v1/remote/pair', req),
+  // The pools agents can run on, through a hub: a Kubernetes cluster's pods.
+  pools: () => call<T.Pool[]>('GET', '/v1/pools'),
+  connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
+  disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
+  // The projects a pool serves: none until some are chosen.
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),
   updateLAN: (req: T.UpdateLANRequest) => call<T.LANStatus>('PATCH', '/v1/lan', req),
   pairLAN: () => call<T.LANPairing>('POST', '/v1/lan/pairings'),
+  share: () => call<T.ShareStatus>('GET', '/v1/share'),
+  updateShare: (req: T.UpdateShareRequest) => call<T.ShareStatus>('PATCH', '/v1/share', req),
+  pairShare: () => call<T.SharePairing>('POST', '/v1/share/pairings'),
+  updateSharePeer: (id: string, req: T.UpdateSharePeerRequest) => call<T.SharePeer>('PATCH', `/v1/share/peers/${encodeURIComponent(id)}`, req),
+  removeSharePeer: (id: string) => call<void>('DELETE', `/v1/share/peers/${encodeURIComponent(id)}`),
+  addShareRemote: (link: string) => call<T.ShareRemote>('POST', '/v1/share/remotes', { link } satisfies T.AddShareRemoteRequest),
+  updateShareRemote: (id: string, req: T.UpdateShareRemoteRequest) => call<T.ShareRemote>('PATCH', `/v1/share/remotes/${encodeURIComponent(id)}`, req),
+  removeShareRemote: (id: string) => call<void>('DELETE', `/v1/share/remotes/${encodeURIComponent(id)}`),
+  // Syncing with paired AgentBoxes (Settings → Share): a job that works out
+  // what a sync would do, whose result is a SyncPlan, then the job that does
+  // it with the user's choices, whose result is a SyncReport.
+  planSync: (req: T.SyncPlanRequest) => call<T.Job>('POST', '/v1/share/sync/plan', req),
+  sync: (req: T.SyncRequest) => call<T.Job>('POST', '/v1/share/sync', req),
+  sharePeerActivity: (id: string, limit = 100) => call<T.ShareActivity[]>('GET', `/v1/share/peers/${encodeURIComponent(id)}/activity?limit=${limit}`),
+  // What was written in a shared project while its owner was away, waiting
+  // to be sent once it is back (lib/outbox.ts), and taking one back.
+  shareOutbox: () => call<T.ShareQueued[]>('GET', '/v1/share/outbox'),
+  cancelShareQueued: (id: number) => call<void>('DELETE', `/v1/share/outbox/${id}`),
+  // What this window has open, for the people of a shared project
+  // (lib/here.ts), and who is in each project.
+  renewHere: (req: T.HereRequest) => call<void>('PUT', '/v1/here', req),
+  leaveHere: (client: string) => call<void>('DELETE', `/v1/here/${encodeURIComponent(client)}`),
+  whoIsHere: () => call<T.ProjectHere[]>('GET', '/v1/here'),
+  // Whether this computer can run the agents a remote project's chat makes
+  // for you ("On my PC" beside its composer), and why not.
+  shareRunOn: (project: string) => call<T.ShareRunOn>('GET', `/v1/projects/${encodeURIComponent(project)}/run-on`),
+  mcpApps: () => call<T.MCPPairings>('GET', '/v1/remote/mcp'),
+  updateMCPApps: (req: T.UpdateMCPRequest) => call<T.MCPPairings>('PATCH', '/v1/remote/mcp', req),
+  pairMCPApp: (req: T.MCPPairRequest) => call<T.MCPPairingSecret>('POST', '/v1/remote/mcp/pairings', req),
+  newMCPAppCode: (id: string) => call<T.MCPPairingSecret>('POST', `/v1/remote/mcp/pairings/${encodeURIComponent(id)}/code`),
+  revokeMCPApp: (id: string) => call<void>('DELETE', `/v1/remote/mcp/pairings/${encodeURIComponent(id)}`),
   removeLANPhone: (id: string) => call<void>('DELETE', `/v1/lan/phones/${encodeURIComponent(id)}`),
   updateLANPhone: (id: string, scopes: string[]) =>
     call<T.LANPhone>('PATCH', `/v1/lan/phones/${encodeURIComponent(id)}`, { scopes } satisfies T.UpdateLANPhoneRequest),
@@ -173,13 +294,24 @@ export const api = {
   reportDraft: (req: T.ReportDraftRequest) => call<T.ReportDraft>('POST', '/v1/reports/draft', req),
   sendReport: (req: T.ReportRequest) => call<T.ReportSent>('POST', '/v1/reports', req),
   tokens: (q: TokenQuery) => call<T.TokenReport>('GET', `/v1/tokens${tokenParams(q)}`),
+  // The user's week with AgentBox (components/RecapView): this one, or weeks before.
+  recap: (weeks: number) => call<T.Recap>('GET', recapQuery(weeks)),
   claudeLimits: () => call<T.ClaudeLimit[]>('GET', '/v1/limits'),
   codexLimits: () => call<T.ClaudeLimit[]>('GET', '/v1/limits?tool=codex'),
   tokenTurns: (q: TokenQuery, limit = 100) => call<T.TokenTurn[]>('GET', `/v1/tokens/turns${tokenParams(q, { limit: String(limit) })}`),
   theme: () => call<T.Theme>('GET', '/v1/theme'),
   updateTheme: (req: T.UpdateThemeRequest) => call<T.Theme>('PATCH', '/v1/theme', req),
+  // The user's customization of the app's look (lib/customization.ts): what
+  // a chat's appearance tool changes, and Settings resets.
+  customization: () => call<T.CustomizationStatus>('GET', '/v1/customization'),
+  resetCustomization: () => call<T.CustomizationStatus>('DELETE', '/v1/customization'),
   projects: () => call<T.Project[]>('GET', '/v1/projects'),
+  // project is one project with its envFiles, which the list leaves empty.
+  project: (name: string) => call<T.Project>('GET', `/v1/projects/${encodeURIComponent(name)}`),
   addProject: (req: T.AddProjectRequest) => call<T.Project>('POST', '/v1/projects', req),
+  // cloneProject starts the job that clones a repository and adds it: the
+  // finished job's result is the Project.
+  cloneProject: (req: T.CloneProjectRequest) => call<T.Job>('POST', '/v1/projects/clone', req),
   updateProject: (name: string, req: T.UpdateProjectRequest) => call<T.Project>('PATCH', project(name), req),
   removeProject: (name: string) => call<void>('DELETE', project(name)),
   // When the user last wrote to each project and when anything last happened
@@ -187,6 +319,7 @@ export const api = {
   projectActivity: () => call<T.ProjectActivity[]>('GET', '/v1/project-activity'),
   // A project's icon: the user's choice, else the one found in its repository.
   projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
+  projectIconCandidates: (name: string) => call<T.ProjectIconCandidate[]>('GET', `${project(name)}/icon/candidates`),
   setProjectIcon: (name: string, req: T.SetProjectIconRequest) => call<T.ProjectIcon>('PUT', `${project(name)}/icon`, req),
   resetProjectIcon: (name: string) => call<T.ProjectIcon>('DELETE', `${project(name)}/icon`),
   // How the projects list is organised (D79): the sections, and one call that
@@ -195,11 +328,13 @@ export const api = {
   addSection: (name: string) => call<T.Section>('POST', '/v1/sections', { name } satisfies T.AddSectionRequest),
   updateSection: (id: string, req: T.UpdateSectionRequest) => call<T.Section>('PATCH', `/v1/sections/${encodeURIComponent(id)}`, req),
   removeSection: (id: string) => call<void>('DELETE', `/v1/sections/${encodeURIComponent(id)}`),
-  // UI v2's sidebar's hidden projects, replaced whole.
+  // The sidebar's hidden projects, replaced whole.
   sidebarLayout: () => call<T.SidebarLayout>('GET', '/v1/sidebar'),
   setSidebarLayout: (layout: T.SidebarLayout) => call<T.SidebarLayout>('PUT', '/v1/sidebar', layout),
   setProjectLayout: (layout: T.ProjectLayout) => call<T.Project[]>('PUT', '/v1/projects/layout', layout),
   brief: (name: string) => text('GET', `${project(name)}/brief`),
+  instructions: () => call<T.Instructions>('GET', '/v1/instructions'),
+  saveInstructions: (text: string) => call<T.Instructions>('PUT', '/v1/instructions', { text } satisfies T.InstructionsRequest),
   notes: (name: string) => call<T.Notes>('GET', `${project(name)}/notes`),
   saveNotes: (name: string, text: string) => call<T.Notes>('PUT', `${project(name)}/notes`, { text } satisfies T.NotesRequest),
   base: async (name: string) => {
@@ -231,14 +366,25 @@ export const api = {
     return call<T.FanOutResult>('POST', '/v1/groups', req);
   },
   groups: () => call<T.Group[]>('GET', '/v1/groups'),
+  // How projects and agents connect, for the Home Dashboard's Graph.
+  graph: (retired: boolean, days: number) => call<T.Graph>('GET', `/v1/graph?retired=${retired ? 1 : 0}&days=${days}`),
   group: (id: string) => call<T.Group>('GET', `/v1/groups/${encodeURIComponent(id)}`),
   keepInGroup: (id: string, agent: string) => call<T.Group>('POST', `/v1/groups/${encodeURIComponent(id)}/keep`, { agent } satisfies T.KeepRequest),
   closeGroup: (id: string) => call<T.Group>('POST', `/v1/groups/${encodeURIComponent(id)}/close`),
   judgeGroup: (id: string) => call<T.Group>('POST', `/v1/groups/${encodeURIComponent(id)}/judge`),
   updateAgent: (ref: string, req: T.UpdateAgentRequest) => call<T.Agent>('PATCH', agent(ref), req),
+  // An existing agent's goal set or changed, which sends it to work towards
+  // it, or cleared (internal/daemon/goals.go).
+  setGoal: (ref: string, spec: T.GoalSpec) => call<T.GoalResult>('PUT', `${agent(ref)}/goal`, spec),
+  clearGoal: (ref: string) => call<T.GoalResult>('DELETE', `${agent(ref)}/goal`),
   destroyAgent: (ref: string, force: boolean, deleteBranch: boolean, deleteMedia: boolean) =>
     call<void>('DELETE', `${agent(ref)}?force=${force}&deleteBranch=${deleteBranch}&deleteMedia=${deleteMedia}`),
   agentDisk: (ref: string) => call<T.AgentDisk>('GET', `${agent(ref)}/disk`),
+  // The agents holding a stopped machine, in project or every project; check
+  // adds what "remove stopped agents' machines" would do with each.
+  stoppedMachines: (project: string, check: boolean) =>
+    call<T.StoppedMachines>('GET', `/v1/stopped-machines?${new URLSearchParams({ ...(project && { project }), ...(check && { check: '1' }) })}`),
+  removeStopped: (agents: string[]) => call<T.RemoveStoppedResult>('POST', '/v1/stopped-machines/remove', { agents } satisfies T.RemoveStoppedRequest),
   agentCredential: (ref: string) => call<T.ToolCredential>('GET', `${agent(ref)}/credential`),
   agentAction: async (ref: string, action: AgentAction) => {
     if (action === 'start' || action === 'resume') await ensureVMRunning();
@@ -250,6 +396,9 @@ export const api = {
   diffStat: (ref: string) => text('GET', `${agent(ref)}/diff?stat=true`),
   // diff is the agent's whole diff against its base, for a review with no pull request.
   diff: (ref: string) => text('GET', `${agent(ref)}/diff`),
+  // mergeAgent merges the agent's branch into the one it started from, here:
+  // how a project with no remote lands its work.
+  mergeAgent: (ref: string, req: T.MergeAgentRequest = {}) => call<T.MergeAgentResult>('POST', `${agent(ref)}/merge`, req),
 
   // Past agents: an agent whose machine was removed is kept, with its chat,
   // until it is deleted here. Its chat reads through the live routes
@@ -262,11 +411,23 @@ export const api = {
     return call<T.ArchivedAgent[]>('GET', `/v1/archived-agents${query ? `?${query}` : ''}`);
   },
   archivedAgent: (ref: string) => call<T.ArchivedAgent>('GET', archived(ref)),
+  // archivedDiff is a past agent's whole diff, its kept branch against where it started.
+  archivedDiff: (ref: string) => text('GET', `${archived(ref)}/diff`),
+  // diffFiles is the changed files of an agent's diff, as "added<TAB>removed<TAB>path" lines, and
+  // diffFile one file's patch, so a big change is read a file at a time. (A daemon that doesn't know
+  // them answers the whole diff: parseNumstat says so.)
+  diffFiles: (ref: string, past: boolean) => text('GET', `${past ? archived(ref) : agent(ref)}/diff?files=true`),
+  diffFile: (ref: string, past: boolean, path: string) => text('GET', `${past ? archived(ref) : agent(ref)}/diff?path=${encodeURIComponent(path)}`),
   deleteArchived: (ref: string) => call<void>('DELETE', archived(ref)),
   deleteArchivedMany: (refs: string[]) => call<T.DeleteArchivedResult>('POST', '/v1/archived-agents/delete', { refs } satisfies T.DeleteArchivedRequest),
   continueArchived: async (ref: string, req: T.ContinueArchivedRequest) => {
     await ensureVMRunning();
     return call<T.Job>('POST', `${archived(ref)}/continue`, req);
+  },
+  // restoreArchived brings a past agent back as it was: its job's result is the agent.
+  restoreArchived: async (ref: string) => {
+    await ensureVMRunning();
+    return call<T.Job>('POST', `${archived(ref)}/restore`);
   },
 
   // A chat is read a page at a time: the latest limit messages, the ones
@@ -281,10 +442,23 @@ export const api = {
   // kinds narrows it to items of those kinds (user, aside, assistant…).
   searchChat: (ref: string, query: string, kinds: string[] = []) =>
     call<T.ChatSearch>('GET', `${chatBase(ref)}/search?${new URLSearchParams({ q: query, ...(kinds.length ? { kinds: kinds.join(',') } : {}) })}`),
+  // One of a chat's background tasks with the end of its output, or the
+  // piece of it that ends at byte offset before.
+  chatBackgroundTask: (ref: string, task: string, before?: number) =>
+    call<T.ChatBackgroundDetail>('GET', `${chatBase(ref)}/background/${encodeURIComponent(task)}${before ? `?before=${before}` : ''}`),
   startChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/start`),
-  sendChat: (ref: string, text: string, images?: T.ChatImageUpload[], files?: T.ChatFileUpload[]) =>
-    call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, images, files: files?.length ? files : undefined } satisfies T.ChatMessageRequest),
+  // viewAgent says the app shows an agent: its builds go first while memory is
+  // short, and one On hold after sitting idle starts again (daemon/viewing.go).
+  viewAgent: (ref: string) => call<void>('PUT', `${agent(ref)}/viewing`),
+  // to sends a message written in a project's chat to one of its agents
+  // instead (shared/messageTarget.ts).
+  // extra is who it goes to (to) in a project's chat, or where the agents it
+  // asks for run (runOn) in a project another AgentBox shares.
+  sendChat: (ref: string, text: string, images?: T.ChatImageUpload[], files?: T.ChatFileUpload[], extra?: { to?: string; runOn?: string }) =>
+    call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, images, files: files?.length ? files : undefined, ...extra } satisfies T.ChatMessageRequest),
   chatImageUrl: (ref: string, id: string) => window.agentbox.chatImageUrl(`${chatBase(ref)}/images/${encodeURIComponent(id)}`),
+  // chatFileUrl is where the renderer plays a file sent in a chat from.
+  chatFileUrl: (ref: string, file: T.ChatFile) => window.agentbox.chatImageUrl(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`),
   // openChatFile opens a file sent in a chat with the system's default app:
   // the desktop downloads it first, a browser saves it.
   openChatFile: (ref: string, file: T.ChatFile) => window.agentbox.openChatFile(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`, file.name),
@@ -294,30 +468,40 @@ export const api = {
   reloadChatTools: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/reload`),
   answerChat: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
+  // Dismisses a card of an agent's permission request in a lead's chat that
+  // was settled somewhere it never heard of: only the card settles.
+  dismissAgentPermission: (leadRef: string, item: string) =>
+    call<T.ChatItem>('POST', `${chatBase(leadRef)}/agent-permissions/${encodeURIComponent(item)}/dismiss`),
   setChatOption: (ref: string, option: string, value: string) =>
     call<T.ChatSession>('PUT', `${chatBase(ref)}/options/${encodeURIComponent(option)}`, { value } satisfies T.ChatOptionRequest),
   clearChat: (ref: string) => call<void>('DELETE', chatBase(ref)),
   // A lead's AI tool and account, chosen in its composer: what it can switch
   // to, and the choice, which applies from its next message. project is the
   // project's name, or T.HomeProject for the Home chat.
-  chatRunners: (name: string) => call<T.LeadRunners>('GET', `${project(name)}/chat/runners`),
-  setChatRunner: (name: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${project(name)}/chat/runner`, req),
-  // An agent's, which it can switch to only when its machine has the tool,
-  // and which applies at once, between turns.
-  agentChatRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
-  setAgentChatRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
+  // ref is the chat's lead's: a session's, or the Home chat's.
+  chatRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
+  setChatRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
+  // An agent's, in the lead's shapes: which AI tools its machine has and the
+  // accounts of each, and the switch, which applies at once, between turns.
+  agentRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
+  setAgentRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
   // A project chat's prompt cache, and the card that asks before a message
   // re-sends a context whose cache is about to expire (or has).
-  chatCache: (name: string) => call<T.ChatCache>('GET', `${project(name)}/chat/cache`),
-  chooseChatCache: (name: string, choice: T.ChatCacheChoice) => call<T.ChatItem | undefined>('POST', `${project(name)}/chat/cache`, choice),
+  chatCache: (ref: string) => call<T.ChatCache>('GET', `${chatBase(ref)}/cache`),
+  chooseChatCache: (ref: string, choice: T.ChatCacheChoice) => call<T.ChatItem | undefined>('POST', `${chatBase(ref)}/cache`, choice),
   files: (ref: string) => call<T.WorktreeFiles>('GET', filesBase(ref)),
   // The file tree and viewer beside a chat (components/files).
   listFolder: (ref: string, path: string, ignored: boolean) =>
     call<T.FileList>('GET', `${filesBase(ref)}/list?${new URLSearchParams({ path, ...(ignored ? { ignored: '1' } : {}) })}`),
   readFile: (ref: string, path: string, full = false) =>
     call<T.FileContent>('GET', `${filesBase(ref)}/read?${new URLSearchParams({ path, base: '1', ...(full ? { full: '1' } : {}) })}`),
+  // A database in the worktree, read-only: its tables, and with table a page of its rows.
+  sqlite: (ref: string, path: string, table = '', offset = 0, limit = 0) =>
+    call<T.SQLiteQuery>('GET', `${filesBase(ref)}/sqlite?${new URLSearchParams({ path, ...(table ? { table, offset: String(offset), limit: String(limit) } : {}) })}`),
   fileStatus: (ref: string, fresh = false) => call<T.FileStatus>('GET', `${filesBase(ref)}/status${fresh ? '?fresh=1' : ''}`),
 
+  // Agent lifecycle hooks (internal/daemon/hooks.go): the project's chat makes them; the app shows them.
+  hooks: (projectName: string) => call<T.Hook[]>('GET', `${project(projectName)}/hooks`),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),
@@ -332,6 +516,15 @@ export const api = {
   // whether its agents get it (active).
   skills: (projectName?: string) => call<T.Skill[]>('GET', projectName ? `${project(projectName)}/skills` : '/v1/skills'),
   skill: (name: string) => call<T.SkillDetail>('GET', `/v1/skills/${encodeURIComponent(name)}`),
+  // orgSkills are the Claude organizations' skills: one account's ("" for the
+  // default), a project's accounts', or every stored account's.
+  orgSkills: (opts: { account?: string; project?: string }) => {
+    const q = new URLSearchParams();
+    if (opts.account !== undefined) q.set('account', opts.account);
+    if (opts.project) q.set('project', opts.project);
+    const qs = q.toString();
+    return call<T.OrgSkill[]>('GET', `/v1/org-skills${qs ? `?${qs}` : ''}`);
+  },
   saveSkill: (name: string, body: T.SaveSkillRequest) => call<T.Skill>('PUT', `/v1/skills/${encodeURIComponent(name)}`, body),
   setSkillEnabled: (name: string, enabled: boolean) =>
     call<T.Skill>('PATCH', `/v1/skills/${encodeURIComponent(name)}`, { enabled } satisfies T.UpdateSkillRequest),
@@ -346,6 +539,8 @@ export const api = {
   secrets: (target: string) => call<T.Secret[]>('GET', secretsBase(target)),
   setSecret: (target: string, name: string, value: string) =>
     call<T.Secret>('PUT', `${secretsBase(target)}/${encodeURIComponent(name)}`, { value } satisfies T.SetSecretRequest),
+  setSecretLeadManaged: (project: string, name: string, leadManaged: boolean) =>
+    call<T.Secret>('PATCH', `${secretsBase(project)}/${encodeURIComponent(name)}`, { leadManaged } satisfies T.SecretSettingsRequest),
   removeSecret: (target: string, name: string) => call<void>('DELETE', `${secretsBase(target)}/${encodeURIComponent(name)}`),
 
   // A project's browser cookies, imported from an export the user made: the
@@ -369,6 +564,14 @@ export const api = {
       keyringSecret,
     } satisfies T.ImportFromBrowserRequest);
   },
+  // Seal cookies read and decrypted on the host (a Windows app-bound browser
+  // the daemon in the VM can't open; the host read them by launching the
+  // browser itself). source names the browser and profile for the card.
+  importDecryptedCookies: (name: string, source: string, cookies: T.ImportedCookie[]) =>
+    call<T.BrowserCookies>('POST', `${project(name)}/browser-cookies/from-browser-decrypted`, {
+      source,
+      cookies,
+    } satisfies T.ImportDecryptedCookiesRequest),
 
   // SnapShots waiting for the composer (agentbox snap), and sending one.
   snaps: () => call<T.Snap[]>('GET', '/v1/snaps'),
@@ -417,14 +620,28 @@ export const api = {
   readyToReviewPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?${query}`),
   // Reviewed: the agents already looked at or dismissed, the latest first.
   reviewedPage: (query: URLSearchParams, name?: string) => page<T.ReviewPage>(`${name ? `${project(name)}/review` : '/v1/review'}?reviewed=1&${query}`),
+  // Work: every agent's work, live and past, of a project or every one,
+  // newest first, a page at a time (query: filter, q, limit, cursor).
+  workPage: (query: URLSearchParams, name?: string) => page<T.WorkPage>(`${name ? `${project(name)}/work` : '/v1/work'}?${query}`),
   review: (ref: string, req: T.ReviewRequest) => call<void>('POST', `${agent(ref)}/review`, req),
+  // Reviewed, and the agent retired (ReviewRequest.Retire): Unsafe, with nothing recorded, asks first.
+  reviewAndRetire: (ref: string, req: T.ReviewRequest) => call<T.ReviewResult | undefined>('POST', `${agent(ref)}/review`, { ...req, retire: true }),
+  decline: (ref: string, req: T.DeclineRequest) => call<T.DeclineResult>('POST', `${agent(ref)}/decline`, req),
   requestChanges: (ref: string, req: T.RequestChangesRequest) => call<T.ChatItem>('POST', `${agent(ref)}/request-changes`, req),
   // Notes on lines of an agent's diff, drafts until Request changes sends them.
   reviewNotes: (ref: string) => call<T.ReviewNote[]>('GET', `${agent(ref)}/review-notes`),
+  reviewCase: (ref: string) => call<T.ReviewCase>('GET', `${agent(ref)}/case`),
+  // What changed since the user sent the work back (L3), or null when it hasn't come back from one.
+  reviewRound: async (ref: string) => (await call<T.ReviewRound | undefined>('GET', `${agent(ref)}/round`)) ?? null,
+  seeRound: (ref: string) => call<void>('POST', `${agent(ref)}/round/seen`),
+  diffSinceVerdict: (ref: string) => text('GET', `${agent(ref)}/diff?since=verdict`),
+  markClaim: (ref: string, req: T.CaseMarkRequest) => call<void>('PUT', `${agent(ref)}/case/marks`, req),
   addReviewNote: (ref: string, req: T.AddReviewNoteRequest) => call<T.ReviewNote>('POST', `${agent(ref)}/review-notes`, req),
   editReviewNote: (ref: string, id: number, req: T.EditReviewNoteRequest) => call<T.ReviewNote>('PATCH', `${agent(ref)}/review-notes/${id}`, req),
   deleteReviewNote: (ref: string, id: number) => call<void>('DELETE', `${agent(ref)}/review-notes/${id}`),
   questions: (name: string) => call<T.Question[]>('GET', `${project(name)}/questions?all=1`),
+  // Closes a question waiting on you without an answer: it was settled in the chat.
+  dismissQuestion: (name: string, id: string) => call<T.Question>('POST', `${project(name)}/questions/${encodeURIComponent(id)}/dismiss`),
   // An agent's credential request: the value goes to the daemon, which puts it
   // into the agent, and the agent is told only what happened (D95).
   answerCredential: (name: string, id: string, req: T.AnswerCredentialRequest) =>
@@ -441,13 +658,23 @@ export const api = {
   // daemon's cache: the tab's refresh button.
   projectPullRequests: (project: string, refresh = false) =>
     call<T.ProjectPullRequests>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls${refresh ? '?refresh=1' : ''}`),
+  // A project repository's open issues, each with the agent it was handed to;
+  // refresh reads GitHub now. Handing one over is createAgent with its issue.
+  projectIssues: (project: string, refresh = false) =>
+    call<T.ProjectIssues>('GET', `/v1/projects/${encodeURIComponent(project)}/issues${refresh ? '?refresh=1' : ''}`),
   projectLabels: (project: string) => call<T.ProjectLabels>('GET', `/v1/projects/${encodeURIComponent(project)}/labels`),
   editPullRequestLabels: (project: string, number: number, edit: T.EditLabelsRequest) =>
     call<T.Label[]>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/labels`, edit satisfies T.EditLabelsRequest),
   // confirmed is the phone saying the user confirmed the merge there, which
   // the daemon asks of a phone (internal/daemon/lan.go).
-  mergePullRequest: (project: string, number: number, method: string, confirmed?: boolean) =>
-    call<T.PullRequest>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge`, { method, confirmed } satisfies T.MergePullRequestRequest),
+  mergePullRequest: (project: string, number: number, method: string, confirmed?: boolean, headSha?: string) =>
+    call<T.PullRequest>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge`, { method, headSha: headSha || undefined, confirmed } satisfies T.MergePullRequestRequest),
+  // mergeWhenGreen resolves an agent's work and has the daemon merge its
+  // pull request once its checks pass; cancelMergeWhenGreen takes that back,
+  // or dismisses one the daemon gave up on.
+  mergeWhenGreen: (project: string, number: number, req: T.MergeWhenGreenRequest) =>
+    call<T.MergeWhenGreen>('POST', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`, req satisfies T.MergeWhenGreenRequest),
+  cancelMergeWhenGreen: (project: string, number: number) => call<void>('DELETE', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/merge-when-green`),
   pullRequestDetail: (project: string, number: number) => call<T.PullRequestDetail>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}`),
   pullRequestFiles: (project: string, number: number) => call<T.PullRequestFiles>('GET', `/v1/projects/${encodeURIComponent(project)}/pulls/${number}/files`),
   pullFileDiff: (project: string, number: number, path: string) =>
@@ -458,12 +685,67 @@ export const api = {
     window.agentbox.chatImageUrl(`/v1/projects/${encodeURIComponent(project)}/pulls/image?src=${encodeURIComponent(src)}`),
 
   saveGitHubToken: (token: string, account?: string) => call<{ user: string }>('POST', '/v1/auth/github', { token, account } satisfies T.GitHubTokenRequest),
+  // Signing in from the app: the daemon runs `gh auth login --web` as a job, and
+  // says which code to enter while it waits for you to enter it.
+  startGitHubLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/github/login', { account } satisfies T.GitHubLoginRequest),
+  githubLogin: (job: string) => call<T.GitHubLogin>('GET', `/v1/auth/github/login/${encodeURIComponent(job)}`),
+  // githubRepos lists what the default GitHub account can push to, newest
+  // first: the first run's first project is cloned from it.
+  githubRepos: () => call<T.GitHubRepo[]>('GET', '/v1/github/repos'),
   removeGitHubAccount: (account: string) => call<void>('DELETE', `/v1/auth/github/${encodeURIComponent(account)}`),
   setDefaultGitHubAccount: (account: string) => call<void>('POST', `/v1/auth/github/${encodeURIComponent(account)}/default`),
   renameGitHubAccount: (account: string, name: string) =>
     call<T.RenamedGitHubAccount>('POST', `/v1/auth/github/${encodeURIComponent(account)}/rename`, { name } satisfies T.RenameGitHubAccountRequest),
 
-  projectChat: (project: string) => call<T.ProjectChat>('GET', `/v1/projects/${encodeURIComponent(project)}/lead`),
+  // session undefined is the session most recently active.
+  projectChat: (name: string, session?: string) => call<T.ProjectChat>('GET', session ? `${project(name)}/sessions/${encodeURIComponent(session)}/lead` : `${project(name)}/lead`),
+  // An untitled session's topic is the daemon's placeholder, in English: it
+  // reads in the app's language until its first turn names it.
+  leadSessions: (name: string) => call<T.LeadSession[]>('GET', `${project(name)}/sessions`).then((list) => list.map(untitledTopic)),
+  // With no topic the session is untitled, and named after its first turn;
+  // from is the session whose tool, model, mode and effort it starts on.
+  newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) =>
+    call<T.LeadSession>('POST', `${project(name)}/sessions`, req satisfies T.NewLeadSessionRequest).then(untitledTopic),
+  renameLeadSession: (name: string, session: string, topic: string) =>
+    call<T.LeadSession>('PATCH', `${project(name)}/sessions/${encodeURIComponent(session)}`, { topic } satisfies T.LeadSessionPatch),
+  // A tab pinned before the others, or unpinned; and the order the tabs were
+  // dragged into, which answers the open sessions in it.
+  pinLeadSession: (name: string, session: string, pinned: boolean) =>
+    call<T.LeadSession>('PATCH', `${project(name)}/sessions/${encodeURIComponent(session)}`, { pinned } satisfies T.LeadSessionPatch).then(untitledTopic),
+  orderLeadSessions: (name: string, ids: string[]) =>
+    call<T.LeadSession[]>('PUT', `${project(name)}/sessions/order`, { ids } satisfies T.LeadSessionOrder).then((list) => list.map(untitledTopic)),
+  // The chat's tab groups (lib/tabGroups.ts): a group made of sessions,
+  // renamed, recoloured, folded or spread, ungrouped, reordered; and a
+  // session moved into one, or out with ''.
+  leadSessionGroups: (name: string) => call<T.LeadSessionGroup[]>('GET', `${project(name)}/session-groups`),
+  newLeadSessionGroup: (name: string, req: T.NewLeadSessionGroup) => call<T.LeadSessionGroup>('POST', `${project(name)}/session-groups`, req satisfies T.NewLeadSessionGroup),
+  updateLeadSessionGroup: (name: string, group: string, req: T.LeadSessionGroupPatch) =>
+    call<T.LeadSessionGroup>('PATCH', `${project(name)}/session-groups/${encodeURIComponent(group)}`, req satisfies T.LeadSessionGroupPatch),
+  ungroupLeadSessions: (name: string, group: string) => call<void>('DELETE', `${project(name)}/session-groups/${encodeURIComponent(group)}`),
+  orderLeadSessionGroups: (name: string, ids: string[]) => call<T.LeadSessionGroup[]>('PUT', `${project(name)}/session-groups/order`, { ids } satisfies T.LeadSessionGroupOrder),
+  groupLeadSession: (name: string, session: string, group: string) =>
+    call<T.LeadSession>('PATCH', `${project(name)}/sessions/${encodeURIComponent(session)}`, { group } satisfies T.LeadSessionPatch).then(untitledTopic),
+  // The sessions in the chat's history (closeLeadSession), the most recently
+  // closed first; reopenLeadSession brings one back, deleteLeadSession removes
+  // one, open or closed, for good.
+  closedLeadSessions: (name: string) => call<T.LeadSession[]>('GET', `${project(name)}/sessions?closed=true`).then((list) => list.map(untitledTopic)),
+  closeLeadSession: (name: string, session: string) =>
+    call<T.LeadSession>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/close`).then(untitledTopic),
+  reopenLeadSession: (name: string, session: string) =>
+    call<T.LeadSession>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/reopen`).then(untitledTopic),
+  // The session was on screen at at: every window and the phone show it read.
+  seeLeadSession: (name: string, session: string, at?: string) =>
+    call<T.LeadSession>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/seen`, { at } satisfies T.SeeLeadSessionRequest).then(untitledTopic),
+  deleteLeadSession: (name: string, session: string) => call<void>('DELETE', `${project(name)}/sessions/${encodeURIComponent(session)}`),
+  // snoozeLeadSession hides an open session from the tabs until a time, or
+  // with none brings it back now; it comes back early when one of its agents
+  // needs you (daemon/sessionsettle.go).
+  snoozeLeadSession: (name: string, session: string, until?: Date) =>
+    call<T.LeadSession>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/snooze`, { until: until?.toISOString() } satisfies T.LeadSessionSnooze).then(untitledTopic),
+  // sessionOutput is what a session made: its agents, live and retired, with
+  // their pull requests.
+  sessionOutput: (name: string, session: string) => call<T.SessionOutput>('GET', `${project(name)}/sessions/${encodeURIComponent(session)}/output`),
+  handOverAgent: (ref: string, session: string) => call<void>('PUT', `${agent(ref)}/session`, { session } satisfies T.AgentSessionRequest),
   resetProjectChat: (project: string) => call<void>('DELETE', `/v1/projects/${encodeURIComponent(project)}/lead`),
 
   // Project memory (D72): what the project knows, over and above any one
@@ -505,11 +787,16 @@ export const api = {
   deleteSnapshot: (ref: string, name: string) => call<void>('DELETE', `${agent(ref)}/snapshots/${encodeURIComponent(name)}`),
   restore: (ref: string, snapshot: string) => call<T.Job>('POST', `${agent(ref)}/restore`, { snapshot } satisfies T.RestoreRequest),
   fork: (ref: string, req: T.ForkRequest) => call<T.Job>('POST', `${agent(ref)}/fork`, req),
+  // Continue on another machine: a job answering a T.MoveResult.
+  moveAgent: (ref: string, req: T.MoveRequest) => call<T.Job>('POST', `${agent(ref)}/move`, req),
   checkpoints: (ref: string) => call<T.Checkpoint[]>('GET', `${agent(ref)}/checkpoints`),
   rollback: (ref: string, checkpoint: string) => call<T.RollbackResult>('POST', `${agent(ref)}/rollback`, { checkpoint } satisfies T.RollbackRequest),
 
   browser: (ref: string) => call<T.BrowserStatus>('GET', `${agent(ref)}/browser`),
   browserAction: (ref: string, action: 'start' | 'stop') => call<T.BrowserStatus>('POST', `${agent(ref)}/browser/${action}`),
+  // browserOpen starts ref's browser if it must and opens url in it, on its
+  // desktop: the review's Try it (L4).
+  browserOpen: (ref: string, url: string) => call<T.BrowserStatus>('POST', `${agent(ref)}/browser/open`, { url } satisfies T.BrowserOpenRequest),
   // pickElement shows the element picker on the page in ref's browser and
   // answers once an element is clicked, or with none once it is cancelled.
   pickElement: (ref: string, hint: string) => call<T.ElementPickResult>('POST', `${agent(ref)}/browser/pick`, { hint } satisfies T.ElementPickRequest),
@@ -522,10 +809,22 @@ export const api = {
   startAndroid: (ref: string, req: T.AndroidStartRequest = {}) => call<T.AndroidStatus>('POST', `${agent(ref)}/android/start`, req),
   stopAndroid: (ref: string) => call<T.AndroidStatus>('POST', `${agent(ref)}/android/stop`),
 
+  // The Mac's iOS Simulator, as an agent sees it (internal/iossim).
+  ios: (ref: string) => call<T.IOSStatus>('GET', `${agent(ref)}/ios`),
+  openIOS: (ref: string, device: string) => call<T.IOSStatus>('POST', `${agent(ref)}/ios/open`, { device } satisfies T.IOSDeviceRequest),
+  closeIOS: (ref: string, device: string) => call<T.IOSStatus>('POST', `${agent(ref)}/ios/close`, { device } satisfies T.IOSDeviceRequest),
+  iosInput: (ref: string, input: T.IOSInput) => call<void>('POST', `${agent(ref)}/ios/input`, input),
+
   media: (ref: string) => call<T.MediaItem[]>('GET', `${agent(ref)}/media`),
   // What an agent did, as steps read out of its chat (internal/timeline); a
   // past agent's too.
   timeline: (ref: string) => call<T.Timeline>('GET', `${agent(ref)}/timeline`),
+  // saveShare saves what the agent did as one page to send anyone, where the
+  // user picks (a browser downloads it): where it went, or '' for nowhere.
+  saveShare: (ref: string) => window.agentbox.saveShare(`${agent(ref)}/share`, `${ref.replace(/[^A-Za-z0-9_-]/g, '-')}.html`),
+  // A recording's steps and idle stretches, worked out once by the daemon
+  // (internal/daemon/media_steps.go).
+  mediaSteps: (id: string) => call<T.MediaSteps>('GET', `/v1/media/${encodeURIComponent(id)}/steps`),
   deleteMedia: (id: string) => call<void>('DELETE', `/v1/media/${encodeURIComponent(id)}`),
   setMediaFavorite: (id: string, favorite: boolean) =>
     call<T.MediaItem>('PATCH', `/v1/media/${encodeURIComponent(id)}`, { favorite } satisfies T.UpdateMediaRequest),
@@ -545,8 +844,8 @@ export const api = {
   // Every project's media, of the given kinds, each marked unseen while its notification is.
   allMedia: (kinds: string[] = []) => call<T.MediaItem[]>('GET', `/v1/media${kinds.length ? `?kind=${kinds.join(',')}` : ''}`),
   // A page of a Media list, and the counts on its filters (lib/mediaPages.ts).
-  mediaPage: (query: URLSearchParams) => page<T.MediaPage>(`/v1/media?${query}`),
-  mediaCounts: (query: URLSearchParams) => call<T.MediaCounts>('GET', `/v1/media/counts?${query}`),
+  mediaPage: (query: URLSearchParams) => page<T.MediaPage>(mediaListPath('', query)),
+  mediaCounts: (query: URLSearchParams) => call<T.MediaCounts>('GET', mediaListPath('/counts', query)),
   // What needs you from the daemon: questions, a page at a time (query: limit, cursor, unseen).
   notificationPage: (query: URLSearchParams) => page<T.NotificationPage>(`/v1/notifications?${query}`),
   seeNotifications: (req: T.SeeNotificationsRequest) => call<T.SeeNotificationsResult>('POST', '/v1/notifications/seen', req),
@@ -563,14 +862,32 @@ export const api = {
   exportMedia: (ref: string) => call<T.ExportResult>('POST', `${agent(ref)}/media/export`, {}),
 
   usage: () => call<T.Usage>('GET', '/v1/usage?interval=500ms'),
+  // Presence (lib/presence.ts): this window's lease on what it shows, and an
+  // agent's live resources, sampled while a lease asks for them.
+  renewPresence: (req: T.PresenceRequest) => call<T.PresenceResponse>('PUT', '/v1/presence', req),
+  endPresence: (client: string) => call<void>('DELETE', `/v1/presence/${encodeURIComponent(client)}`),
+  agentResources: (ref: string) => call<T.AgentResourceHistory>('GET', `${agent(ref)}/resources`),
+  // What agents still have running (Running view): every agent with a running
+  // machine, in one project or all, or one agent; and killing a tree.
+  processes: (project?: string) => call<T.ProcessList>('GET', project ? `/v1/processes?project=${encodeURIComponent(project)}` : '/v1/processes'),
+  agentProcesses: (ref: string) => call<T.AgentProcesses>('GET', `${agent(ref)}/processes`),
+  killProcess: (ref: string, pid: number) => call<T.KillProcessResult>('POST', `${agent(ref)}/processes/${pid}/kill`),
+  pressure: () => call<T.PressureStatus>('GET', '/v1/pressure'),
   // Settings → Diagnostics: spans and stalls since a stretch back from now
   // ("30m"), resource samples over a window ("1h"), and the app's own spans.
   diagnosticSpans: (since: string) => call<T.DiagnosticsSpans>('GET', `/v1/diagnostics/spans?since=${encodeURIComponent(since)}`),
   diagnosticStalls: (since: string) => call<T.DiagnosticsStalls>('GET', `/v1/diagnostics/stalls?since=${encodeURIComponent(since)}`),
+  diagnosticFiles: () => call<T.DiagnosticsFiles>('GET', '/v1/diagnostics/files'),
   diagnosticResources: (span: D.ResourceWindow) => call<T.DiagnosticsResources>('GET', `/v1/diagnostics/resources?window=${span}`),
+  diagnosticPackageCache: () => call<T.DiagnosticsPackageCache>('GET', '/v1/diagnostics/package-cache'),
   sendClientSpans: (spans: T.TraceSpan[]) => call<void>('POST', clientSpansPath, { spans } satisfies T.ClientSpansRequest),
   diskUsage: () => call<T.DiskUsage>('GET', '/v1/usage/disk'),
+  trimDisk: () => call<T.DiskTrim>('POST', '/v1/usage/disk/trim'),
   diskGuard: () => call<T.DiskGuard>('GET', '/v1/disk'),
+  // What AgentBox didn't carry on by itself after it stopped unexpectedly,
+  // and the user's Resume all (daemon/restart.go).
+  restartHold: () => call<T.RestartHold>('GET', '/v1/restart-hold'),
+  resumeAll: () => call<T.ResumeAllResult>('POST', '/v1/restart-hold/resume', {}),
   memoryUsage: () => call<T.MemoryUsage>('GET', '/v1/usage/memory'),
   cpuUsage: () => call<T.CPUUsage>('GET', '/v1/usage/cpu?interval=500ms'),
   // The end of the named agents' terminals, for the agent list's thumbnails.
@@ -582,7 +899,7 @@ export const api = {
   saveCursorKey: (apiKey: string, account?: string) =>
     call<T.CursorKeyResponse>('POST', '/v1/auth/cursor', { apiKey, account } satisfies T.CursorKeyRequest),
   startCursorLogin: (account?: string) => call<T.CursorLogin>('POST', '/v1/auth/cursor/login', { account } satisfies T.CursorLoginRequest),
-  // Codex, OpenCode and Cursor accounts: an API key stored under a name
+  // Codex, OpenCode, Cursor and Gemini CLI accounts: an API key stored under a name
   // (OpenCode's for a provider), and the stored ones managed like GitHub's.
   saveToolAccount: (tool: string, req: T.ToolAccountRequest) => call<void>('POST', `/v1/auth/accounts/${encodeURIComponent(tool)}`, req),
   removeToolAccount: (tool: string, account: string, provider?: string) =>
@@ -596,6 +913,12 @@ export const api = {
       { name } satisfies T.RenameToolAccountRequest,
     ),
   cursorLogin: () => call<T.CursorLogin>('GET', '/v1/auth/cursor/login'),
+  // Gemini CLI's Google sign-in from the app: the same "open this page, paste
+  // the code" flow as Claude Code's, run by the daemon as a job.
+  startGeminiLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/gemini/login', { account } satisfies T.ClaudeLoginRequest),
+  geminiLogin: (job: string) => call<T.ClaudeLogin>('GET', `/v1/auth/gemini/login/${encodeURIComponent(job)}`),
+  geminiLoginCode: (job: string, code: string) =>
+    call<void>('POST', `/v1/auth/gemini/login/${encodeURIComponent(job)}/code`, { code } satisfies T.ClaudeLoginCodeRequest),
   saveClaudeToken: (token: string, account?: string) => call<void>('POST', '/v1/auth/claude', { token, account } satisfies T.ClaudeTokenRequest),
   // Logging in from the app: the daemon runs `claude setup-token` as a job, and
   // says which page to open while it waits for you to approve it.
@@ -608,8 +931,19 @@ export const api = {
   renameClaudeAccount: (account: string, name: string) =>
     call<T.RenamedClaudeAccount>('POST', `/v1/auth/claude/${encodeURIComponent(account)}/rename`, { name } satisfies T.RenameClaudeAccountRequest),
   setup: () => call<T.SetupStatus>('GET', '/v1/setup'),
+  // The doctor: Setup's checks as what's wrong and what fixes it, the fixes
+  // that fix themselves, and a hand-off of a failure to the Home chat.
+  doctor: () => call<T.DoctorReport>('GET', '/v1/doctor'),
+  doctorFix: (req: T.DoctorFixRequest = {}) => call<T.DoctorFixResult>('POST', '/v1/doctor/fix', req),
+  doctorHome: (req: T.DoctorHomeRequest) => call<T.DoctorHomeResult>('POST', '/v1/doctor/home', req),
   image: () => call<T.ImageStatus>('GET', '/v1/image'),
   buildImage: (req: T.BuildImageRequest = {}) => call<T.Job>('POST', '/v1/image/build', req),
+
+  // Export and import of this instance's data (Settings → Export / Import).
+  exportPreview: () => call<T.InstanceExportPreview>('GET', '/v1/transfer/export'),
+  exportInstance: (req: T.InstanceExportRequest) => call<T.Job>('POST', '/v1/transfer/export', req),
+  inspectImport: (req: T.InstanceImportInspectRequest) => call<T.InstanceImportContents>('POST', '/v1/transfer/import/inspect', req),
+  importInstance: (req: T.InstanceImportRequest) => call<T.Job>('POST', '/v1/transfer/import', req),
 
   jobs: () => call<T.Job[]>('GET', '/v1/jobs'),
   job: (id: string) => call<T.Job>('GET', `/v1/jobs/${id}`),

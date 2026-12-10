@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { AppUpdateState } from '../shared/appimageupdate.ts';
-import { AppUpdates, type Updater } from './appimageupdate.ts';
+import { AppUpdates, downloadAttempts, type Updater } from './appimageupdate.ts';
 
 // FakeUpdater stands in for electron-updater's AppImageUpdater: the feed
 // offers `offered`, downloading reports progress, and installing can fail the
@@ -13,6 +13,9 @@ class FakeUpdater extends EventEmitter implements Updater {
   autoInstallOnAppQuit = true;
   allowPrerelease = false;
   allowDowngrade = false;
+  disableDifferentialDownload = false;
+  failures = 0;
+  downloads = 0;
   feeds: string[] = [];
   installed: [boolean | undefined, boolean | undefined][] = [];
   offered = '0.12.0';
@@ -29,6 +32,12 @@ class FakeUpdater extends EventEmitter implements Updater {
     return { isUpdateAvailable: this.newer || this.allowDowngrade, updateInfo: { version: this.offered } };
   }
   async downloadUpdate() {
+    this.downloads++;
+    if (this.failures > 0) {
+      this.failures--;
+      this.emit('download-progress', { percent: 50 });
+      throw new Error('net::ERR_CONNECTION_TIMED_OUT');
+    }
     this.emit('download-progress', { percent: 12.5 });
     this.emit('download-progress', { percent: 12.9 });
     this.emit('download-progress', { percent: 100 });
@@ -41,12 +50,12 @@ class FakeUpdater extends EventEmitter implements Updater {
   }
 }
 
-const release = { version: '0.12.0', url: 'https://downloads.agentbox.linting.dev/releases/v0.12.0/index.html' };
+const release = { version: '0.12.0', url: 'https://github.com/leciric/agentbox/releases/tag/v0.12.0' };
 
 function setup(version = '0.11.0') {
   const updater = new FakeUpdater();
   const published: AppUpdateState[] = [];
-  const updates = new AppUpdates(updater, version, (s) => published.push(s));
+  const updates = new AppUpdates(updater, version, (s) => published.push(s), async () => {});
   return { updater, published, updates };
 }
 
@@ -56,7 +65,7 @@ test('it downloads the release the daemon names, from that release, and reports 
   assert.equal(updater.autoInstallOnAppQuit, false);
   const state = await updates.download(release);
   assert.deepEqual(state, { state: 'ready', version: '0.12.0' });
-  assert.deepEqual(updater.feeds, ['https://downloads.agentbox.linting.dev/releases/v0.12.0/']);
+  assert.deepEqual(updater.feeds, ['https://github.com/leciric/agentbox/releases/download/v0.12.0/']);
   assert.equal(updater.allowDowngrade, false);
   assert.deepEqual(published, [
     { state: 'downloading', version: '0.12.0', percent: 0 },
@@ -82,15 +91,15 @@ test('a nightly going back to the stable channel may install a lower version, no
 test('nightly releases are fetched from their own tag', async () => {
   const { updater, updates } = setup('0.12.0-nightly.20261001.3');
   updater.offered = '0.12.0-nightly.20261002.1';
-  const nightly = { version: '0.12.0-nightly.20261002.1', url: 'https://downloads.agentbox.linting.dev/releases/v0.12.0-nightly.20261002.1/index.html' };
+  const nightly = { version: '0.12.0-nightly.20261002.1', url: 'https://github.com/leciric/agentbox/releases/tag/v0.12.0-nightly.20261002.1' };
   assert.equal((await updates.download(nightly)).state, 'ready');
-  assert.deepEqual(updater.feeds, ['https://downloads.agentbox.linting.dev/releases/v0.12.0-nightly.20261002.1/']);
+  assert.deepEqual(updater.feeds, ['https://github.com/leciric/agentbox/releases/download/v0.12.0-nightly.20261002.1/']);
 });
 
 test('what it refuses or fails at ends failed, with why', async () => {
   const cases: [string, (u: FakeUpdater) => void, { version: string; url: string }, RegExp][] = [
     ['not a release page', () => {}, { version: '0.12.0', url: 'https://example.com/agentbox' }, /isn't a release page/],
-    ['already this version', () => {}, { version: '0.11.0', url: 'https://downloads.agentbox.linting.dev/releases/v0.11.0/index.html' }, /already 0\.11\.0/],
+    ['already this version', () => {}, { version: '0.11.0', url: 'https://github.com/leciric/agentbox/releases/tag/v0.11.0' }, /already 0\.11\.0/],
     ['not an AppImage', (u) => (u.active = false), release, /not an AppImage/],
     ['the feed offers another version', (u) => (u.offered = '0.12.1'), release, /offers 0\.12\.1, not 0\.12\.0/],
     ['the download fails', (u) => (u.downloadError = new Error('sha512 checksum mismatch')), release, /sha512 checksum mismatch/],
@@ -139,4 +148,29 @@ test('an install electron-updater reports failed, by event, ends failed', async 
   assert.equal(state.state, 'failed');
   assert.match((state as { error: string }).error, /EACCES/);
   assert.equal(updater.listenerCount('error'), 0);
+});
+
+test('it turns off the differential download', () => {
+  const { updater } = setup();
+  assert.equal(updater.disableDifferentialDownload, true);
+});
+
+test('a download that fails part way is tried again, and progress starts over', async () => {
+  const { updater, published, updates } = setup();
+  updater.failures = 2;
+  const state = await updates.download(release);
+  assert.deepEqual(state, { state: 'ready', version: '0.12.0' });
+  assert.equal(updater.downloads, 3);
+  assert.deepEqual(
+    published.filter((s) => s.state === 'downloading').map((s) => s.state === 'downloading' && s.percent),
+    [0, 50, 0, 50, 0, 12, 100],
+  );
+});
+
+test('it gives up when the download keeps failing', async () => {
+  const { updater, updates } = setup();
+  updater.failures = 99;
+  const state = await updates.download(release);
+  assert.deepEqual(state, { state: 'failed', version: '0.12.0', error: 'net::ERR_CONNECTION_TIMED_OUT' });
+  assert.equal(updater.downloads, downloadAttempts);
 });

@@ -98,7 +98,7 @@ func TestAgentMemoryTools(t *testing.T) {
 			t.Errorf("a worker agent has no %s tool", want)
 		}
 	}
-	for _, unwanted := range []string{"remember", "update_working_memory"} {
+	for _, unwanted := range []string{"remember", "project_state"} {
 		if _, ok := byName[unwanted]; ok {
 			t.Errorf("a worker agent has %s: curating memory is the project chat's", unwanted)
 		}
@@ -132,6 +132,20 @@ func TestAgentMemoryTools(t *testing.T) {
 	// A report with nothing in it is refused here, before the round trip.
 	if _, err := tools[byName["report"]].Run(json.RawMessage(`{"summary":"   "}`)); err == nil {
 		t.Error("a report with no summary was accepted")
+	}
+
+	// A report's claims are kept as the agent's claims, before the report.
+	out, err = tools[byName["report"]].Run(json.RawMessage(`{"summary":"Tabs wrap.","claims":[{"id":"tabs-wrap","text":"Tabs wrap at 800x600","kind":"visual"},{"id":"saves","text":"It saves"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "2 claim(s) kept") {
+		t.Errorf("the report's answer = %q", out)
+	}
+	for _, want := range []string{"POST /v1/self/claims", "POST /v1/self/claims", "POST /v1/self/memory/reports"} {
+		if got := <-calls; got != want {
+			t.Errorf("report called %s, want %s", got, want)
+		}
 	}
 }
 

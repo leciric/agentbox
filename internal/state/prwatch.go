@@ -68,3 +68,17 @@ func (s *Store) ForgetPRWatches(ctx context.Context, project string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM pr_watches WHERE project = ?`, project)
 	return err
 }
+
+// ForgetAgentPRs stops watching, and merging when green, the pull requests of
+// an agent that moved to another AgentBox, which watches them from then on.
+func (s *Store) ForgetAgentPRs(ctx context.Context, project, agent string) error {
+	for _, q := range []string{
+		`DELETE FROM pr_watches WHERE project = ? AND agent = ?`,
+		`DELETE FROM pr_merge_when_green WHERE project = ? AND agent = ?`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q, project, agent); err != nil {
+			return err
+		}
+	}
+	return nil
+}

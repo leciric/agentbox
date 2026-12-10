@@ -1,9 +1,9 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, ShieldAlert, ShieldCheck, ShieldX, ShieldOff } from 'lucide-react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api } from '../../lib/api';
-import { agentPermissionState } from '../../lib/chat';
+import { agentPermissionState, chatKey } from '../../lib/chat';
 import { useT } from '../../lib/i18n';
 import { cn, errorMessage } from '../../lib/utils';
 import { DiffView } from './ChangedFiles';
@@ -28,13 +28,25 @@ const outcomeKey = {
   approvedAlways: 'chat.agentPermission.approvedAlways',
   denied: 'chat.agentPermission.denied',
   gone: 'chat.agentPermission.gone',
+  dismissed: 'chat.agentPermission.dismissed',
 } as const;
 
-export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
+export function AgentPermissionCard({ item, chatRef }: { item: T.ChatItem; chatRef?: string }) {
   const t = useT();
   const ap = item.agentPermission!;
   const { permission, tool } = ap;
   const answer = useMutation({ mutationFn: (option: string) => api.answerChat(ap.ref, ap.item, option), onError: (err) => toast.error(errorMessage(err)) });
+  // Dismiss settles the card alone, for a request dealt with somewhere it
+  // never heard of, which would otherwise mark the session as needing you.
+  // The card it answers with is the one to show: settled already, when the
+  // event that settled it never reached this chat, it sends none again.
+  const queryClient = useQueryClient();
+  const dismiss = useMutation({
+    mutationFn: () => api.dismissAgentPermission(chatRef!, item.id),
+    onSuccess: (settled) =>
+      queryClient.setQueryData<T.ChatThread>(chatKey(chatRef!), (th) => th && { ...th, items: th.items.map((it) => (it.id === settled.id ? settled : it)) }),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const state = agentPermissionState(permission);
   const waiting = state === 'waiting';
   const detail = tool?.command || tool?.paths?.[0];
@@ -42,7 +54,7 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
   const who = ap.title || ap.agent;
   return (
     <div
-      className={cn('mb-4 min-w-0 rounded-xl border px-3.5 py-2.5 text-[13px]', waiting ? 'border-amber-300/30 bg-amber-400/[0.07]' : 'border-line bg-surface-faint')}
+      className={cn('mb-4 min-w-0 rounded-xl border px-3.5 py-2.5 text-ui', waiting ? 'border-amber-300/30 bg-amber-400/[0.07]' : 'border-line bg-surface-faint')}
       data-chat-item="agent-permission"
       data-chat-id={item.id}
       data-agent-permission={state}
@@ -54,7 +66,7 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
         </span>
         <button
           type="button"
-          className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-subtle transition hover:bg-surface-strong hover:text-primary"
+          className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-caption text-subtle transition hover:bg-surface-strong hover:text-primary"
           onClick={() => openAgent(ap.ref)}
           data-open-agent={ap.ref}
         >
@@ -66,7 +78,7 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
         {permission.title}
       </p>
       {detail && !permission.title.includes(detail) && (
-        <code className="mt-1 block max-h-20 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px] text-muted" data-agent-permission-detail>
+        <code className="mt-1 block max-h-20 overflow-auto whitespace-pre-wrap break-all font-mono text-caption text-muted" data-agent-permission-detail>
           {detail}
         </code>
       )}
@@ -87,11 +99,28 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
           onAnswer={(id) => answer.mutate(id)}
           approveLabel={t('chat.permission.allow')}
           denyLabel={t('chat.permission.deny')}
+          planApprove={permission.planApprove}
           keys
         />
-      ) : (
-        <p className={cn('mt-1 text-[12px]', state === 'denied' ? 'text-rose-200/80' : state === 'gone' ? 'text-subtle' : 'text-emerald-200/80')} data-agent-permission-outcome>
-          {t(outcomeKey[state])}
+      ) : null}
+      {waiting && chatRef ? (
+        <div className="mt-1.5 flex min-w-0 items-center gap-2 text-caption text-subtle">
+          <span className="min-w-0 flex-1">{t('chat.agentPermission.staleHint')}</span>
+          <button
+            type="button"
+            className="shrink-0 rounded-md px-1.5 py-0.5 transition hover:bg-surface-strong hover:text-primary disabled:opacity-50"
+            disabled={dismiss.isPending}
+            onClick={() => dismiss.mutate()}
+            title={t('chat.agentPermission.dismissTip')}
+            data-agent-permission-dismiss
+          >
+            {t('chat.agentPermission.dismiss')}
+          </button>
+        </div>
+      ) : null}
+      {waiting ? null : (
+        <p className={cn('mt-1 text-caption', state === 'denied' ? 'text-rose-200/80' : state === 'gone' ? 'text-subtle' : 'text-emerald-200/80')} data-agent-permission-outcome>
+          {t(outcomeKey[ap.dismissed ? 'dismissed' : state])}
         </p>
       )}
     </div>

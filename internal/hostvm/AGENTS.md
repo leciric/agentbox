@@ -1,0 +1,32 @@
+# Where it runs
+
+AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's front end
+(`internal/hostvm`): `agentbox vm …` manages the VM, and every other command runs inside it.
+
+- **Linux**: Cloud Hypervisor (`agentbox vm init`, `internal/hostvm/chv`), booting a ready-made
+  disk with its packages installed (`vmdisk.go`, the `vmdisk-<version>` release the
+  [Published VM disk](../../.github/workflows/published-vm-disk.yml) workflow makes), or Debian's cloud
+  image when there's none, whose first boot installs them. Host mode (Incus on the
+  machine itself) is no longer offered, but still runs for installs from earlier releases until
+  `agentbox vm migrate` moves them (`MovePrompt` in `desktop/src/renderer/components/RunInVM.tsx`),
+  for root, inside agents, and with `AGENTBOX_FRONT_END=host` (CI); `hostvm.Front` decides.
+- **Mac** (D92): Lima, with krunkit when installed (gives memory back) and vz otherwise
+  (`internal/hostvm/krunkit.go`). The socket is forwarded to its usual path, the Mac's home is shared
+  at the same path, and media goes there (`AGENTBOX_MEDIA`). Android is off.
+  `AGENTBOX_FRONT_END=vm AGENTBOX_VM_TYPE=qemu` tests the front end on Linux.
+- **Worktrees in a VM** (Cloud Hypervisor, Lima, vz) are on the VM's own disk, still linked to the project's
+  repository on the host (`internal/agent/worktrees.go`); agents made before that, and an iOS
+  project's on a Mac, keep theirs on the share (`paths.SharedWorktrees`).
+
+- **Windows** (D94): `agentbox.exe` (`cmd/agentbox/main_windows.go`, `internal/hostwsl`) runs
+  everything in a WSL 2 distro of AgentBox's own, and relays the apps to its daemon over a named
+  pipe. `agentbox wsl install` installs WSL itself behind Windows' administrator prompt (exit
+  status 3: Windows has to restart), `agentbox wsl init` makes the distro; both apps' Setup run them.
+- **Installing** is one line per system, both scripts in `internal/installsh` (tested against fake
+  machines, attached to each stable GitHub release by `release.yml`, served from
+  `releases/latest/download/`): `install.sh` on Linux
+  and a Mac, `install.ps1` on Windows.
+- **The native app** (`native/`, Rust and GPUI, experimental) is a second client of the socket with
+  the `agentbox` tool built in (`scripts/native-cli.sh`), packaged by `scripts/native-package.sh`.
+  CI doesn't build or check it, and the nightly and release builds don't ship it any more: its
+  sources and those scripts stay in the repository, for building it by hand.
