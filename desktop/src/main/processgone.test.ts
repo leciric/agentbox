@@ -13,6 +13,18 @@ test("a process that ended as it should, or while the app quits, isn't reported"
   assert.ok(!worthReporting(gpu, true));
 });
 
+test("on Linux, a child ended by SIGTERM as the session ends, and a GPU launch failing just after, aren't reported", () => {
+  const term: GoneProcess = { process: 'Utility', reason: 'killed', exitCode: 15, name: 'Network Service' };
+  const launch: GoneProcess = { process: 'GPU', reason: 'launch-failed', exitCode: 1 };
+  assert.ok(!worthReporting(term, false, { platform: 'linux' }));
+  assert.ok(worthReporting(term, false, { platform: 'win32' }));
+  assert.ok(worthReporting({ ...term, exitCode: 9 }, false, { platform: 'linux' }));
+  assert.ok(worthReporting({ ...renderer, reason: 'killed', exitCode: 15 }, false, { platform: 'linux' }));
+  assert.ok(!worthReporting(launch, false, { platform: 'linux', lastSigtermAt: 1000, now: 3000 }));
+  assert.ok(worthReporting(launch, false, { platform: 'linux', lastSigtermAt: 1000, now: 9000 }));
+  assert.ok(worthReporting(launch, false, { platform: 'linux' }));
+});
+
 test('the window is offered a reload when its page or the GPU went', () => {
   assert.ok(offersReload(renderer));
   assert.ok(offersReload(gpu));

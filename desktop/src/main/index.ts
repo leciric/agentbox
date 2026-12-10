@@ -45,7 +45,7 @@ import { enableShortcutPortal, registerSnapShortcut, showForSnap } from './snap'
 import { Streams } from './streams';
 import { installAppUpdates, restartingForUpdate } from './updater';
 import { learnMode, linuxVM } from './vmmode';
-import { describeGone, goneReport, goneSignature, offersReload, worthReporting, type GoneProcess } from './processgone';
+import { describeGone, goneReport, goneSignature, isSessionSigterm, offersReload, worthReporting, type GoneProcess } from './processgone';
 import { ErrorReportSender, outcome, ReportQueue } from './reportqueue';
 import type * as T from '../shared/api';
 import { denyMedia } from './permissions';
@@ -456,9 +456,11 @@ let quitting = false;
 app.on('before-quit', () => (quitting = true));
 const goneSeen = new Set<string>();
 let reloadAsked = false;
+let lastSigtermAt: number | undefined; // a child lost to SIGTERM: the session is ending
 
 function processGone(gone: GoneProcess, window?: BrowserWindow): void {
-  if (!worthReporting(gone, quitting)) return;
+  if (isSessionSigterm(gone)) lastSigtermAt = Date.now();
+  if (!worthReporting(gone, quitting, { lastSigtermAt })) return;
   appLog.processGone(describeGone(gone));
   if (!goneSeen.has(goneSignature(gone))) {
     goneSeen.add(goneSignature(gone));
