@@ -27,6 +27,23 @@ A QR code pairs one phone, within ten minutes. A phone that isn't paired sees on
 itself. Unpairing a phone, from Settings, `agentbox phone revoke` or the phone itself, cuts it off at
 once, open chat included.
 
+### What a paired phone may do
+
+Each paired phone has its own switches in **Settings → Phone**, under its name:
+
+- **Read**: projects, chats, the review, pull requests with their checks and labels, and each
+  project's todo list.
+- **Chat**: send messages, start, pause and stop an agent.
+- **Answer questions**: agents' questions and permission requests; mark work reviewed or ask for
+  changes.
+- **Keep todos**: add, check off, reorder and delete a project's todos. Starting a todo as an agent's
+  task stays on the computer.
+- **Merge and label pull requests**: off until you turn it on. Merge a pull request, at once or when
+  its checks pass, each merge confirmed on the phone too; and put labels on it or take them off.
+
+A new phone gets everything but merging. A phone paired before **Keep todos** existed doesn't have
+it until you turn it on.
+
 The phone connects to port 7780 (`agentbox phone on --port <port>` moves it). If a firewall runs on
 the computer, it has to let that port in from the local network.
 
