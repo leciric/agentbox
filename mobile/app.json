@@ -102,8 +102,7 @@
         "expo-image-picker",
         {
           "photosPermission": "AgentBox reads the photos you choose to send in a chat.",
-          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
-          "microphonePermission": false
+          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat."
         }
       ],
       "expo-localization",
@@ -134,7 +133,6 @@
       "typedRoutes": false
     },
     "locales": {
-      "en": "./locales/en.json",
       "pt-BR": "./locales/pt-BR.json"
     },
     "extra": {

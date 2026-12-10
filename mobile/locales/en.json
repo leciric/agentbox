@@ -1,6 +1,0 @@
-{
-  "ios": {
-    "NSCameraUsageDescription": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
-    "NSPhotoLibraryUsageDescription": "AgentBox reads the photos you choose to send in a chat."
-  }
-}
