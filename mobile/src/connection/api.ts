@@ -204,4 +204,8 @@ export function mediaSource(path: string): { uri: string; headers: Record<string
 }
 
 export const mediaFilePath = (id: string) => `/v1/media/${encodeURIComponent(id)}/file`;
+// mediaThumbPath is an item's small picture: a screenshot's, or a recording's
+// poster frame (the daemon's, made with ffmpeg; without one it fails, and the
+// tile shows a play mark on its own).
+export const mediaThumbPath = (id: string) => `/v1/media/${encodeURIComponent(id)}/thumb`;
 export const chatImagePath = (ref: string, id: string) => `${chatBase(ref)}/images/${encodeURIComponent(id)}`;
