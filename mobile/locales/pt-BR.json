@@ -1,0 +1,6 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "O AgentBox usa a câmera para ler o QR code que o seu computador mostra para parear este celular, e para tirar fotos que você envia num chat.",
+    "NSPhotoLibraryUsageDescription": "O AgentBox lê as fotos que você escolhe para enviar num chat."
+  }
+}

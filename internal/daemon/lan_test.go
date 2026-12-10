@@ -381,6 +381,12 @@ func TestLANRoute(t *testing.T) {
 		{"POST", "/v1/agents/p/a/chat/permissions/42", "answer"},
 		{"POST", "/v1/projects/p/chat/permissions/42", "chat"},
 		{"PUT", "/v1/agents/p/a/chat/options/model", "chat"},
+		{"PUT", "/v1/projects/p/chat/options/thought_level", "chat"},
+		{"GET", "/v1/projects/p/chat/runners", "read"},
+		{"PUT", "/v1/projects/p/chat/runner", "chat"},
+		// An agent's tool is fixed, and a phone has no other runner to set.
+		{"PUT", "/v1/agents/p/a/chat/runner", ""},
+		{"PUT", "/v1/projects/p/chat/runner/x", ""},
 		{"POST", "/v1/projects/p/chat/reload", "chat"},
 		{"POST", "/v1/agents/p/a/start", "chat"},
 		{"POST", "/v1/projects/p/questions/q1/answer", "answer"},
@@ -521,6 +527,11 @@ func TestPhoneAppWithABearerToken(t *testing.T) {
 	}
 	if code, _ := app.do("GET", "/api/v1/projects", "", "Authorization", "Bearer nope"); code != http.StatusUnauthorized {
 		t.Errorf("GET /api/v1/projects with a wrong token = %d", code)
+	}
+	// The composer's pickers reach the daemon: a lead's tool, whose refusal
+	// (no such project) is the handler's, not the phone's scopes.
+	if code, body := app.do("PUT", "/api/v1/projects/nope/chat/runner", `{"tool":"claude"}`, auth...); code == http.StatusForbidden || code == http.StatusUnauthorized {
+		t.Errorf("PUT chat/runner with the token = %d %q", code, body)
 	}
 	// The scopes still decide: settings are never a phone's.
 	if code, _ := app.do("PATCH", "/api/v1/lan", `{}`, auth...); code != http.StatusForbidden {

@@ -106,6 +106,9 @@ export function ChatScreen() {
           chatRef={chatRef}
           name={lead ? t('web.phone.projectChat') : agent?.name ?? ''}
           running={!!live}
+          chat={thread.data?.session}
+          tool={lead ? '' : (agent?.ai ?? '')}
+          project={lead ? project : undefined}
           start={lead && info.data && !info.data.started ? () => api.startChat(chatRef).then(() => queryClient.invalidateQueries({ queryKey: ['projectChat', project] })) : undefined}
         />
       )}

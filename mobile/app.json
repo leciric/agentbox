@@ -10,10 +10,12 @@
       "supportsTablet": true,
       "bundleIdentifier": "dev.agentbox.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "AgentBox scans the QR code your computer shows to pair this phone.",
+        "NSCameraUsageDescription": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
-        }
+        },
+        "NSPhotoLibraryUsageDescription": "AgentBox reads the photos you choose to send in a chat.",
+        "CFBundleAllowMixedLocalizations": true
       }
     },
     "android": {
@@ -38,13 +40,21 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "AgentBox scans the QR code your computer shows to pair this phone.",
+          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
       ],
       "expo-secure-store",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "AgentBox reads the photos you choose to send in a chat.",
+          "cameraPermission": "AgentBox uses the camera to scan the QR code your computer shows to pair this phone, and to take photos you send in a chat.",
+          "microphonePermission": false
+        }
+      ],
       "expo-localization",
       [
         "expo-build-properties",
@@ -59,6 +69,10 @@
     "backgroundColor": "#0b0b10",
     "experiments": {
       "typedRoutes": false
+    },
+    "locales": {
+      "en": "./locales/en.json",
+      "pt-BR": "./locales/pt-BR.json"
     }
   }
 }

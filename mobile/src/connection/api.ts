@@ -73,7 +73,14 @@ export const api = {
     return call<T.ChatThread>('GET', `${chatBase(ref)}${qs ? `?${qs}` : ''}`);
   },
   startChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/start`),
-  sendMessage: (ref: string, text: string) => call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text } satisfies T.ChatMessageRequest),
+  sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'images' | 'files'> = {}) =>
+    call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest),
+  // The composer's pickers: the tool's own options (model, context window,
+  // effort), and a lead's AI tool and account, from its next message.
+  setChatOption: (ref: string, option: string, value: string) =>
+    call<T.ChatSession>('PUT', `${chatBase(ref)}/options/${encodeURIComponent(option)}`, { value } satisfies T.ChatOptionRequest),
+  chatRunners: (name: string) => call<T.LeadRunners>('GET', `${project(name)}/chat/runners`),
+  setChatRunner: (name: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${project(name)}/chat/runner`, req),
   cancelChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/cancel`),
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),
