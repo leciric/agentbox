@@ -128,7 +128,9 @@ function Player({ item }: { item: T.MediaItem }) {
       </View>
     );
   }
-  return <VideoView player={player} nativeControls contentFit="contain" style={[styles.media, { aspectRatio: aspectOf(item) }]} testID="media-player" />;
+  // A texture, not Android's default surface: a SurfaceView draws in a
+  // window of its own behind the Modal's, which shows only black.
+  return <VideoView player={player} nativeControls surfaceType="textureView" contentFit="contain" style={[styles.media, { aspectRatio: aspectOf(item) }]} testID="media-player" />;
 }
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
