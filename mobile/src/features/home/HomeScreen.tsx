@@ -69,7 +69,7 @@ export function HomeScreen() {
         {projects.data && (
           <View style={styles.section}>
             <Row
-              icon={<Avatar letter="◔" />}
+              icon={<Avatar letter="%" />}
               title={t('mobile.glance.usage')}
               status={{ text: t('mobile.glance.usageNote'), tone: 'muted', live: false }}
               plain
