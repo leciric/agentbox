@@ -120,9 +120,13 @@ func (c *Client) AgentChat(ctx context.Context, agent string) (ChatThread, error
 }
 
 func (c *Client) AgentDiff(ctx context.Context, agent string, stat bool, paths ...string) (string, error) {
-	var out struct {
-		Diff string `json:"diff"`
-	}
+	out, err := c.AgentDiffOf(ctx, agent, stat, paths...)
+	return out.Diff, err
+}
+
+// AgentDiffOf is AgentDiff with what the diff is of (LeadAgentDiff).
+func (c *Client) AgentDiffOf(ctx context.Context, agent string, stat bool, paths ...string) (LeadAgentDiff, error) {
+	var out LeadAgentDiff
 	path := c.leadPath("/agents/" + url.PathEscape(agent) + "/diff")
 	q := url.Values{}
 	if stat {
@@ -134,7 +138,7 @@ func (c *Client) AgentDiff(ctx context.Context, agent string, stat bool, paths .
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	return out.Diff, c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
 // RetireProject frees agents of the project behind the socket.

@@ -170,3 +170,15 @@ func (m *Manager) poolForkWIP(ctx context.Context, repo gitrepo.Repo, a state.Ag
 	}
 	return func() { _ = pushRef(context.WithoutCancel(ctx), repo.Root, remote, token, "", ref) }, nil
 }
+
+// PoolWorkInProgress is a pool agent's worktree as it is now, everything in
+// it, committed or not: commit is its files on head, the HEAD its runner has,
+// both in the project's repository (on a ref of the agent's snapshots, which
+// go with it). Its branch here is what it pushed to GitHub; the commits on
+// head beyond that, and what commit holds beyond head, it hasn't pushed.
+func (m *Manager) PoolWorkInProgress(ctx context.Context, a state.Agent) (commit, head string, err error) {
+	if _, ok := PoolOf(a); !ok {
+		return "", "", fmt.Errorf("%s isn't on a pool", a.Ref())
+	}
+	return m.snapshotOnPool(ctx, a, snapshotRef(a.Name, "finish"), "agentbox work in progress "+a.Ref())
+}

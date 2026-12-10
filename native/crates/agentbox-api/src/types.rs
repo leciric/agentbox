@@ -4177,6 +4177,8 @@ pub struct AgentChanges {
     pub insertions: i64,
     pub deletions: i64,
     pub dirty: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub unpushed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4501,6 +4503,8 @@ pub struct AgentEvent {
     pub review: Option<AgentReview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adversarial: Option<AdversarialReview>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub late: String,
     pub at: String,
 }
 

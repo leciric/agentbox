@@ -2847,6 +2847,19 @@ type AgentChanges struct {
 	Insertions int  `json:"insertions"`
 	Deletions  int  `json:"deletions"`
 	Dirty      bool `json:"dirty"` // it has uncommitted work
+	// Unpushed is a pool agent's work its branch on GitHub doesn't have yet:
+	// commits it made in its runner's pod and didn't push, or files it didn't
+	// commit. The counts are of all of it, pushed or not. The review reads
+	// the pushed branch, so it doesn't see this part.
+	Unpushed bool `json:"unpushed,omitempty"`
+}
+
+// LeadAgentDiff is an agent's diff as its project's chat reads it.
+type LeadAgentDiff struct {
+	Diff string `json:"diff"`
+	// Pool is an agent on a pool, whose diff is its branch as it pushed it:
+	// what it committed in its runner's pod and didn't push isn't in it.
+	Pool bool `json:"pool,omitempty"`
 }
 
 // AgentEvent is one thing an agent reported: it was created, it finished, it
@@ -2889,7 +2902,11 @@ type AgentEvent struct {
 	// Adversarial is what the adversarial review of a finish found, on
 	// adversarial_review.
 	Adversarial *AdversarialReview `json:"adversarial,omitempty"`
-	At          time.Time          `json:"at"`
+	// Late is, on a finish recorded after its turn ended, what brought it:
+	// the agent opened a pull request or met its goal after a finish that
+	// had nothing to review.
+	Late string    `json:"late,omitempty"`
+	At   time.Time `json:"at"`
 }
 
 // AdversarialReview is the experimental review that runs when an agent
