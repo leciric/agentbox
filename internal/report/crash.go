@@ -2,10 +2,15 @@ package report
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -53,6 +58,11 @@ type Crash struct {
 	Value   string    `json:"value"` // the panic's value, or the first line of the traceback
 	Where   string    `json:"where,omitempty"`
 	Stack   string    `json:"stack,omitempty"`
+	// Log and Kernel are what a CrashDied record has to go on: the end of
+	// daemon.log from before the next daemon started, and the kernel's
+	// out-of-memory lines.
+	Log    string `json:"log,omitempty"`
+	Kernel string `json:"kernel,omitempty"`
 }
 
 // Signature tells crashes apart: the same panic from the same place is one.
@@ -119,10 +129,17 @@ func (c Crash) Sections() []api.ReportSection {
 	if c.Stack != "" {
 		what += "\n\n" + c.Stack
 	}
-	return []api.ReportSection{
+	out := []api.ReportSection{
 		{ID: api.ReportSectionError, Title: "The crash, in the daemon", Content: what},
 		{ID: "daemon", Title: "The daemon that crashed", Content: detail.String()},
 	}
+	if c.Log != "" {
+		out = append(out, api.ReportSection{ID: api.ReportSectionDaemonLog, Title: "The end of daemon.log, before the next start", Content: c.Log})
+	}
+	if c.Kernel != "" {
+		out = append(out, api.ReportSection{ID: "kernel", Title: "The kernel's out-of-memory lines", Content: c.Kernel})
+	}
+	return out
 }
 
 func cut(s string, n int) string {
@@ -135,13 +152,19 @@ func cut(s string, n int) string {
 // Crashes is the crashes folder.
 type Crashes struct {
 	Dir string
+	// LogFile is the daemon's log: "died" records keep its end. "" for none.
+	LogFile string
 }
+
+// diedLogLines is how many lines of daemon.log a "died" record keeps.
+const diedLogLines = 40
 
 // Record keeps c, unless a record of the same crash is already waiting, and
 // keeps no more than MaxCrashes records. r redacts it before it's written:
 // nothing unredacted is left on disk for longer than a crash takes.
 func (cs Crashes) Record(r Redactor, c Crash) error {
 	c.Value, c.Where, c.Stack = r.Redact(c.Value), r.Redact(c.Where), r.Redact(head(c.Stack, maxCrashStack))
+	c.Log, c.Kernel = r.Redact(c.Log), r.Redact(c.Kernel)
 	pending, err := cs.Pending()
 	if err != nil {
 		return err
@@ -255,7 +278,12 @@ func (cs Crashes) Start(r Redactor, version, boot string, output bool) (stop fun
 			return nil, err
 		}
 	} else if running && boot != "" && last.Boot == boot && last.PID != os.Getpid() {
-		if err := cs.Record(r, Crash{Kind: CrashDied, At: now, Version: last.Version, Started: last.Started}); err != nil {
+		c := Crash{Kind: CrashDied, At: now, Version: last.Version, Started: last.Started}
+		if cs.LogFile != "" {
+			c.Log = lastLines(cs.LogFile, diedLogLines)
+		}
+		c.Kernel = kernelOOM()
+		if err := cs.Record(r, c); err != nil {
 			return nil, err
 		}
 	}
@@ -271,6 +299,10 @@ func (cs Crashes) Start(r Redactor, version, boot string, output bool) (stop fun
 		return nil, err
 	}
 	if output {
+		// "system" adds the runtime's own frames, which a crash on an idle
+		// thread (goroutine 0, a SIGSEGV in the scheduler) is made of: without
+		// them its traceback is four lines.
+		debug.SetTraceback("system")
 		if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
 			_ = f.Close()
 			return nil, err
@@ -286,13 +318,90 @@ func (cs Crashes) Start(r Redactor, version, boot string, output bool) (stop fun
 	}, nil
 }
 
-// BootID is this boot of the machine's ID, or "" where there's none.
+// BootID is this boot of the machine's ID, or "" where there's none. With
+// it, when PID 1 started: WSL 2 keeps the kernel's boot ID across a distro
+// restart (wsl --terminate), which is no crash of the daemon, but starts a new
+// init.
 func BootID() string {
 	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))
+	id := strings.TrimSpace(string(b))
+	if st, err := os.ReadFile("/proc/1/stat"); err == nil {
+		if t := initStart(string(st)); t != "" {
+			id += "/" + t
+		}
+	}
+	return id
+}
+
+// initStart is the start time field of a /proc/<pid>/stat line (the 22nd,
+// counted after the command's closing parenthesis, which may hold spaces).
+func initStart(stat string) string {
+	i := strings.LastIndex(stat, ")")
+	if i < 0 {
+		return ""
+	}
+	f := strings.Fields(stat[i+1:])
+	if len(f) < 20 { // state is field 3: starttime is the 20th after the command
+		return ""
+	}
+	return f[19]
+}
+
+// lastLines is the last n lines of the file at path, "" when it can't be read.
+func lastLines(path string, n int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	const window = 64 << 10
+	start := max(info.Size()-window, 0)
+	b := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(b, start); err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if start > 0 && len(lines) > 0 {
+		lines = lines[1:] // cut mid-line
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+var oomLine = regexp.MustCompile(`(?i)out of memory|oom-kill|oom_reaper|killed process`)
+
+// kernelOOM is the out-of-memory killer's lines from the kernel log, newest
+// last, best effort: "" when it can't be read or has none.
+func kernelOOM() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var out []byte
+	for _, argv := range [][]string{{"journalctl", "-k", "--no-pager", "-n", "2000", "-o", "short-iso"}, {"dmesg", "-T"}} {
+		o, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+		if err == nil && len(o) > 0 {
+			out = o
+			break
+		}
+	}
+	var hits []string
+	for l := range strings.SplitSeq(string(out), "\n") {
+		if oomLine.MatchString(l) {
+			hits = append(hits, l)
+		}
+	}
+	if len(hits) > 20 {
+		hits = hits[len(hits)-20:]
+	}
+	return strings.Join(hits, "\n")
 }
 
 func firstLine(s string) string {

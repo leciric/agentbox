@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,5 +167,39 @@ func TestUncleanIsADaemonThatDidntStop(t *testing.T) {
 	stop()
 	if _, unclean := cs.Unclean(); unclean {
 		t.Fatal("Unclean() after the daemon stopped")
+	}
+}
+
+func TestInitStartAndLastLines(t *testing.T) {
+	stat := "1 (sys temd) S 0 1 1 0 -1 4194560 100 200 0 0 5 6 7 8 20 0 1 0 12345 999 1 18446744073709551615"
+	if got := initStart(stat); got != "12345" {
+		t.Fatalf("initStart = %q", got)
+	}
+	f := filepath.Join(t.TempDir(), "daemon.log")
+	var b strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&b, "line %d\n", i)
+	}
+	_ = os.WriteFile(f, []byte(b.String()), 0o600)
+	got := strings.Split(lastLines(f, 40), "\n")
+	if len(got) != 40 || got[0] != "line 60" || got[39] != "line 99" {
+		t.Fatalf("lastLines = %v", got)
+	}
+}
+
+func TestDiedKeepsLogTail(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "daemon.log")
+	_ = os.WriteFile(log, []byte("a\nb\n"), 0o600)
+	cs := Crashes{Dir: filepath.Join(dir, "c"), LogFile: log}
+	b, _ := json.Marshal(marker{Version: "1", PID: os.Getpid() + 1, Boot: "boot-1", Started: time.Now()})
+	_ = os.MkdirAll(cs.Dir, 0o700)
+	_ = os.WriteFile(cs.markerPath(), b, 0o600)
+	if _, err := cs.Start(NewRedactor(), "1", "boot-1", false); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := cs.Pending()
+	if len(p) != 1 || p[0].Log != "a\nb" {
+		t.Fatalf("pending = %+v", p)
 	}
 }

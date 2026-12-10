@@ -97,6 +97,9 @@ export default function RootLayout() {
                 <Stack.Screen name="changes/[project]" />
                 <Stack.Screen name="todos/[project]" />
                 <Stack.Screen name="pulls/[project]" />
+                <Stack.Screen name="usage" />
+                <Stack.Screen name="notifications" />
+                <Stack.Screen name="schedules/[project]" />
                 <Stack.Screen name="settings" />
               </Stack.Protected>
               <Stack.Protected guard={!session}>

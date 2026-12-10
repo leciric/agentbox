@@ -471,6 +471,18 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/agents/p/a/chat/images/i.png", "read"},
 		{"GET", "/v1/projects/p/chat/files/0123456789abcdef", "read"},
 		{"GET", "/v1/projects/p/pulls", "read"},
+		// The phone's glance screens: usage and limits, a project's
+		// schedules and the notification list are all plain reads.
+		{"GET", "/v1/limits", "read"},
+		{"GET", "/v1/tokens", "read"},
+		{"GET", "/v1/notifications", "read"},
+		{"GET", "/v1/projects/p/schedules", "read"},
+		{"GET", "/v1/projects/p/schedules/runs", "read"},
+		// What changes them is not the phone's.
+		{"POST", "/v1/notifications/seen", ""},
+		{"POST", "/v1/projects/p/schedules", ""},
+		{"POST", "/v1/projects/p/schedules/s1/run", ""},
+		{"PATCH", "/v1/projects/p/schedules/s1", ""},
 		{"POST", "/v1/usage-stats/voice", "read"},
 		{"POST", "/v1/projects/p/chat/messages", "chat"},
 		{"POST", "/v1/agents/p/a/chat/messages", "chat"},
