@@ -51,7 +51,7 @@ export function HomeScreen() {
     <View style={styles.root}>
       <View style={[styles.top, { paddingTop: top + 10 }]}>
         <Text style={styles.heading}>{t('mobile.home.title')}</Text>
-        <Pressable onPress={() => router.push('/settings')} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('mobile.settings.title')} style={styles.phoneChip}>
+        <Pressable onPress={() => router.push('/settings')} hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`${t('mobile.settings.title')}: ${session?.phone.name ?? ''}`} style={styles.phoneChip}>
           <Text numberOfLines={1} style={styles.phoneChipText}>
             {session?.phone.name}
           </Text>
@@ -125,9 +125,11 @@ function Avatar({ letter, lead }: { letter: string; lead?: boolean }) {
 }
 
 function Row({ icon, title, subtitle, status, badge, plain, onPress }: { icon: ReactNode; title: string; subtitle?: string; status: ChatStatus; badge?: string; plain?: boolean; onPress: () => void }) {
+  const t = useT();
+  const label = [title, status.text, status.command, subtitle, badge].filter(Boolean).join(', ');
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [styles.row, status.tone === 'urgent' && !plain && { backgroundColor: colors.amberSoft }, pressed && { backgroundColor: colors.raised }]}>
-      {icon}
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} accessibilityHint={t('mobile.a11y.openHint')} style={({ pressed }) => [styles.row, status.tone === 'urgent' && !plain && { backgroundColor: colors.amberSoft }, pressed && { backgroundColor: colors.raised }]}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{icon}</View>
       <View style={styles.rowText}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           {title}
@@ -145,7 +147,7 @@ function Row({ icon, title, subtitle, status, badge, plain, onPress }: { icon: R
           <Text style={styles.badgeText}>{badge}</Text>
         </View>
       )}
-      <Text style={styles.chevron}>›</Text>
+      <Text style={styles.chevron} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">›</Text>
     </Pressable>
   );
 }
@@ -165,7 +167,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, minWidth: 0, gap: 3 },
   rowTitle: { color: colors.primary, fontSize: 15, fontWeight: '500' },
   rowPlain: { color: colors.subtle, fontSize: 12 },
-  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
+  avatar: { minWidth: 36, minHeight: 36, borderRadius: 18, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: colors.secondary, fontSize: 14, fontWeight: '600' },
   badge: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: colors.amberSoft },
   badgeText: { color: colors.amber, fontSize: 11, fontWeight: '600' },

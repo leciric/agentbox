@@ -53,12 +53,12 @@ export function Composer({ chatRef, name, running, start }: { chatRef: string; n
         accessibilityLabel={t('mobile.chat.placeholder', { name })}
       />
       {running && empty ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} style={[styles.send, styles.stop]}>
-          <View style={styles.stopSquare} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.stop')} onPress={() => stop.mutate()} disabled={stop.isPending} hitSlop={2} accessibilityState={{ disabled: stop.isPending }} style={[styles.send, styles.stop]}>
+          <View style={styles.stopSquare} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
         </Pressable>
       ) : (
-        <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.send')} onPress={() => send.mutate(text.trim())} disabled={empty || send.isPending} style={[styles.send, (empty || send.isPending) && { opacity: 0.4 }]}>
-          <Text style={styles.arrow}>↑</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.chat.send')} onPress={() => send.mutate(text.trim())} disabled={empty || send.isPending} hitSlop={2} accessibilityState={{ disabled: empty || send.isPending }} style={[styles.send, (empty || send.isPending) && { opacity: 0.4 }]}>
+          <Text style={styles.arrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↑</Text>
         </Pressable>
       )}
     </View>
@@ -68,7 +68,7 @@ export function Composer({ chatRef, name, running, start }: { chatRef: string; n
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
   input: { flex: 1, maxHeight: 140, minHeight: 40, color: colors.primary, backgroundColor: colors.surface, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
+  send: { minWidth: 40, minHeight: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
   arrow: { color: colors.title, fontSize: 20, fontWeight: '700', marginTop: -2 },
   stop: { backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
   stopSquare: { width: 12, height: 12, borderRadius: 2, backgroundColor: colors.primary },

@@ -162,7 +162,7 @@ function WorkRow({ items, live }: { items: T.ChatItem[]; live: boolean }) {
   const [open, setOpen] = useState(false);
   const last = items.at(-1)!;
   return (
-    <Pressable onPress={() => setOpen((o) => !o)} style={styles.work} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+    <Pressable onPress={() => setOpen((o) => !o)} style={styles.work} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
       <View style={styles.workHead}>
         <Dot status={{ tone: live ? 'live' : 'muted', live }} />
         <Text style={[styles.workText, live && { color: colors.secondary }]} numberOfLines={1}>

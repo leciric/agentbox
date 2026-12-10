@@ -37,7 +37,7 @@ export function Dot({ status }: { status: Pick<ChatStatus, 'tone' | 'live'> }) {
   }, [status.live, pulse]);
   const color = toneDot[status.tone];
   return (
-    <View style={styles.dotBox}>
+    <View style={styles.dotBox} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {status.live && (
         <Animated.View
           style={[styles.dotPulse, { backgroundColor: color, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 2.2] }) }] }]}
@@ -82,8 +82,8 @@ export function ScreenHeader({ title, subtitle, status, right }: { title: string
   const top = useTopInset();
   return (
     <View style={[styles.header, { paddingTop: top + 6 }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={t('web.phone.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} style={styles.back} hitSlop={8}>
-        <Text style={styles.backArrow}>‹</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('web.phone.back')} onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} style={styles.back} hitSlop={10}>
+        <Text style={styles.backArrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">‹</Text>
       </Pressable>
       <View style={styles.headerText}>
         <Text numberOfLines={1} style={styles.headerTitle}>
@@ -115,6 +115,8 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!off, busy: !!busy }}
       disabled={off}
       onPress={onPress}
       style={({ pressed }) => [styles.button, kind === 'primary' ? styles.buttonPrimary : kind === 'danger' ? styles.buttonDanger : styles.buttonSecondary, (pressed || off) && { opacity: 0.6 }, style]}
@@ -139,12 +141,12 @@ export const styles = StyleSheet.create({
   statusLine: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
   statusText: { flexShrink: 1 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.lineStrong, backgroundColor: colors.overlay },
-  back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
+  back: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   backArrow: { color: colors.secondary, fontSize: 30, lineHeight: 32, marginTop: -2 },
   headerText: { flex: 1, minWidth: 0, gap: 2 },
   headerTitle: { color: colors.title, fontSize: 16, fontWeight: '600' },
   headerSub: { color: colors.subtle, fontSize: 11.5 },
-  button: { minHeight: 40, paddingHorizontal: 16, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  button: { minHeight: 44, paddingHorizontal: 16, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   buttonPrimary: { backgroundColor: colors.brand500 },
   buttonSecondary: { backgroundColor: colors.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
   buttonDanger: { backgroundColor: colors.roseSoft },

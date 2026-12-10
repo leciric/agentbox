@@ -25,8 +25,8 @@ export function SettingsScreen() {
         {scopes.map((scope) => {
           const on = !!session.phone.scopes?.includes(scope);
           return (
-            <View key={scope} style={styles.scope}>
-              <Text style={[styles.scopeMark, { color: on ? colors.emerald : colors.faint }]}>{on ? '✓' : '–'}</Text>
+            <View key={scope} style={styles.scope} accessible accessibilityLabel={`${t(`mobile.scope.${scope}`)}: ${t(on ? 'mobile.a11y.scopeOn' : 'mobile.a11y.scopeOff')}`}>
+              <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.scopeMark, { color: on ? colors.emerald : colors.faint }]}>{on ? '✓' : '–'}</Text>
               <Text style={[styles.scopeText, !on && { color: colors.subtle }]}>{t(`mobile.scope.${scope}`)}</Text>
             </View>
           );

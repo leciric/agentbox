@@ -91,7 +91,7 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
         <Text style={[styles.cardHead, !waiting && { color: colors.secondary }]} numberOfLines={1}>
           {t('chat.agentPermission.asks', { agent: ap.title || ap.agent, action: ap.tool?.kind ?? '' })}
         </Text>
-        <Pressable onPress={() => router.push(`/chat/${ap.ref.split('/').map(encodeURIComponent).join('/')}`)} hitSlop={8}>
+        <Pressable onPress={() => router.push(`/chat/${ap.ref.split('/').map(encodeURIComponent).join('/')}`)} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }} accessibilityRole="link" accessibilityLabel={t('chat.agentPermission.open')}>
           <Text style={styles.link}>{t('chat.agentPermission.open')}</Text>
         </Pressable>
       </View>
@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
   detail: { color: colors.muted, fontSize: 12 },
   link: { color: colors.subtle, fontSize: 12 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 4 },
-  option: { minHeight: 36, paddingHorizontal: 12 },
+  option: { minHeight: 44, paddingHorizontal: 12 },
   outcome: { fontSize: 12 },
   cant: { color: colors.subtle, fontSize: 12, lineHeight: 17 },
   answer: { gap: 8, marginTop: 4 },

@@ -60,7 +60,7 @@ export function ConnectionBar() {
       </Text>
       {lost && <ActivityIndicator size="small" color={colors.amber} />}
       {connection === 'disconnected' && (
-        <Pressable onPress={reconnectNow} hitSlop={8}>
+        <Pressable onPress={reconnectNow} accessibilityRole="button" accessibilityLabel={t('web.phone.retryNow')} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.text, styles.retry]}>{t('web.phone.retryNow')}</Text>
         </Pressable>
       )}

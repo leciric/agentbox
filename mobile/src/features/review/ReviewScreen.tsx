@@ -221,7 +221,7 @@ function ReviewCard({ item, pulls, mayMerge }: { item: T.ReviewItem; pulls?: T.P
   const shots = (media.data ?? []).filter((m) => !m.removed && (m.kind === 'screenshot' || m.kind === 'recording'));
   return (
     <View style={styles.card}>
-      <Pressable onPress={() => router.push(chatPath(item.ref))}>
+      <Pressable onPress={() => router.push(chatPath(item.ref))} accessibilityRole="button" accessibilityLabel={t('mobile.a11y.openChat', { name: item.title || item.agent })}>
         <Text style={styles.cardTitle}>{item.title || item.agent}</Text>
         <Text style={styles.cardSub} numberOfLines={1}>
           {[item.agent, item.branch].filter(Boolean).join(' · ')}
@@ -301,7 +301,7 @@ function PullRow({ project, pr, pulls, mayMerge }: { project: string; pr: T.Pull
           <Button label={`${t('web.phone.merge')} · ${t(`memory.pulls.method.${method as 'merge' | 'squash' | 'rebase'}`)}`} busy={merge.isPending} disabled={!!block} onPress={() => confirm(method)} style={styles.splitMain} />
           {methods.length > 1 && (
             <Pressable accessibilityRole="button" accessibilityLabel={t('mobile.review.method')} onPress={chooseMethod} disabled={!!block || merge.isPending} style={[styles.splitMore, !!block && { opacity: 0.5 }]}>
-              <Text style={styles.splitMoreText}>▾</Text>
+              <Text style={styles.splitMoreText} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">▾</Text>
             </Pressable>
           )}
         </View>
@@ -339,6 +339,6 @@ const styles = StyleSheet.create({
   block: { color: colors.amber, fontSize: 12 },
   split: { flexDirection: 'row', gap: 1, marginTop: 4 },
   splitMain: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
-  splitMore: { width: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand500, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
+  splitMore: { minWidth: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brand500, borderTopRightRadius: 12, borderBottomRightRadius: 12 },
   splitMoreText: { color: colors.title, fontSize: 14 },
 });
