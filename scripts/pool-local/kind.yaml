@@ -1,0 +1,39 @@
+# A local stand-in for aks-organic-dev: one hub node (agentboxhub) and two
+# spot-like runner nodes (agentboxsp), labelled as on AKS; up.sh adds the
+# taints (kind can't set them at create).
+#
+# KubeletInUserNamespace: on an AgentBox machine Docker itself runs in a user
+# namespace (no /dev/kmsg, oom_score_adj can't be lowered), where kubelet
+# won't start without it. Harmless on a plain host.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: agentbox-pool
+featureGates:
+  KubeletInUserNamespace: true
+# A busy machine (image builds, runners installing tools) slows etcd's fsync
+# enough that the controller manager, the scheduler and KEDA lose their
+# leader leases and restart, which shows up as minutes-long, made-up delays
+# before a runner pod starts. A throwaway cluster needs neither.
+kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    etcd:
+      local:
+        extraArgs:
+          unsafe-no-fsync: "true"
+    controllerManager:
+      extraArgs:
+        leader-elect-lease-duration: "60s"
+        leader-elect-renew-deadline: "45s"
+    scheduler:
+      extraArgs:
+        leader-elect-lease-duration: "60s"
+        leader-elect-renew-deadline: "45s"
+nodes:
+  - role: control-plane
+  - role: worker
+    labels: {agentbox.io/pool: hub}
+  - role: worker
+    labels: {agentbox.io/pool: spaces, kubernetes.azure.com/scalesetpriority: spot}
+  - role: worker
+    labels: {agentbox.io/pool: spaces, kubernetes.azure.com/scalesetpriority: spot}

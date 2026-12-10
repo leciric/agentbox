@@ -25,15 +25,15 @@ export function JobsView() {
   }
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-4 overflow-hidden p-6">
+    <div className="grid h-[32rem] grid-cols-1 gap-4 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
       <Card title={t('shell.jobs.recent')} icon={ListChecks} className="flex min-h-0 flex-col" bodyClassName="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <div className="grid gap-1" aria-label={t('shell.jobs.label')}>
           {jobs.data?.map((job) => (
             <button
               key={job.id}
               className={cn(
-                'flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[13px] transition hover:bg-surface',
-                job.id === selected && 'bg-surface-raised shadow-[inset_0_1px_0_rgb(255_255_255/0.05)]',
+                'flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-ui transition hover:bg-surface',
+                job.id === selected && 'bg-surface-raised',
               )}
               onClick={() => setSelected(job.id)}
             >
@@ -41,7 +41,7 @@ export function JobsView() {
               <span className="font-medium text-secondary">{job.kind}</span>
               <span className="truncate text-subtle">{job.target}</span>
               <span className="ml-auto shrink-0 text-xs text-subtle">{timeAgo(job.createdAt)}</span>
-              <span className="w-14 shrink-0 text-right font-mono text-[11px] tabular-nums text-faint">{duration(job.createdAt, job.finishedAt)}</span>
+              <span className="w-14 shrink-0 text-right font-mono text-caption tabular-nums text-faint">{duration(job.createdAt, job.finishedAt)}</span>
             </button>
           ))}
         </div>

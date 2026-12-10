@@ -2,6 +2,7 @@
 // is, as the web phone app's does: the first connection says nothing, and
 // getting back says so for a moment.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Wifi, WifiOff } from './lucide.tsx';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reconnectNow, useConnection } from '../connection/events.ts';
@@ -55,12 +56,13 @@ export function ConnectionBar() {
   if (!lost && !back) return null;
   return (
     <View style={[styles.bar, { paddingTop: insets.top + 4 }, lost ? styles.lost : styles.back]} accessibilityRole="alert">
+      {lost ? <WifiOff size={14} color={colors.amber} /> : <Wifi size={14} color={colors.emerald} />}
       <Text style={[styles.text, { color: lost ? colors.amber : colors.emerald }]} numberOfLines={1}>
         {lost ? t('web.phone.reconnecting') : t('web.phone.backOnline')}
       </Text>
       {lost && <ActivityIndicator size="small" color={colors.amber} />}
       {connection === 'disconnected' && (
-        <Pressable onPress={reconnectNow} hitSlop={8}>
+        <Pressable onPress={reconnectNow} accessibilityRole="button" accessibilityLabel={t('web.phone.retryNow')} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}>
           <Text style={[styles.text, styles.retry]}>{t('web.phone.retryNow')}</Text>
         </Pressable>
       )}
