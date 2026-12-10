@@ -29,7 +29,10 @@ export function MediaScreen() {
   const [project, name] = Array.isArray(params.ref) ? params.ref : String(params.ref ?? '').split('/');
   const ref = `${project}/${name}`;
   const media = useQuery({ queryKey: ['media', ref], queryFn: () => api.agentMedia(ref) });
-  const agent = useQuery({ queryKey: ['agents'], queryFn: api.agents }).data?.find((a) => a.ref === ref);
+  const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  const agent = agents.data?.find((a) => a.ref === ref);
+  // Removed only when the list says so: a list that can't be read says nothing.
+  const gone = !!agents.data && !agent;
   const p = useQuery({ queryKey: ['projects'], queryFn: api.projects }).data?.find((x) => x.name === project);
   const pr = prOf(useQuery({ queryKey: ['pulls', project], queryFn: () => api.pulls(project) }).data?.pullRequests ?? [], name);
   const items = viewable(media.data ?? []);
@@ -54,10 +57,10 @@ export function MediaScreen() {
           {p?.displayName || project}
         </Text>
         <ChevronRight size={14} color={colors.faint} />
-        {agent ? (
+        {!gone ? (
           <Pressable onPress={() => router.push(chatPath(ref))} style={styles.agent} hitSlop={6} accessibilityRole="link" accessibilityLabel={t('shell.mediaPlace.open', { name })}>
             <Text style={[mono, styles.agentName]}>{name}</Text>
-            {agent.title ? (
+            {agent?.title ? (
               <Text style={styles.placeText} numberOfLines={1}>
                 · {agent.title}
               </Text>
