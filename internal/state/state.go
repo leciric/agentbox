@@ -2150,6 +2150,18 @@ var migrations = []string{
 	// (reviewrounds.go): until they do, the work it came back with is
 	// "Updated" in the list.
 	`ALTER TABLE review_rounds ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
+	// A phone signed in to this machine's hub account reaches it through the
+	// hub (hubphones.go): hub_session is the hub's ID of its session, which
+	// the hub tells the daemon on each of its requests, and hub_account who
+	// signed in. A revoked one is remembered, so its session can't come back.
+	`ALTER TABLE phones ADD COLUMN hub_session TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE phones ADD COLUMN hub_account TEXT NOT NULL DEFAULT ''`,
+	`CREATE UNIQUE INDEX phones_hub_session ON phones (hub_session) WHERE hub_session != ''`,
+	`CREATE TABLE phones_hub_revoked (
+		hub_session TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		at          INTEGER NOT NULL
+	)`,
 	// When a Claude Code chat last went idle, in Unix milliseconds, and its
 	// context then (Chat.IdleSince, Chat.IdleContext): a daemon that starts
 	// after its prompt cache expired knows to carry it on from a summary.

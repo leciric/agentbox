@@ -3086,6 +3086,7 @@ export interface HubDevice {
   createdAt: string;
   lastSeenAt?: string;
   current?: boolean;
+  phone?: boolean;
 }
 
 export interface HubEnvironment {
@@ -3277,6 +3278,7 @@ export interface LANPhone {
   lastSeen?: string;
   lastAddr?: string;
   scopes: string[];
+  hub?: string;
 }
 
 export interface PhonePush {

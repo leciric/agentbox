@@ -94,6 +94,10 @@ type LANPhone struct {
 	// "merge" (pull requests, each confirmed on the phone). Pairing gives the
 	// first three; merge is only ever turned on in the app.
 	Scopes []string `json:"scopes"`
+	// Hub is the hub account the phone signed in to, when it reaches this
+	// machine through the hub rather than the local network: removing it
+	// here keeps that sign-in out of this machine.
+	Hub string `json:"hub,omitempty"`
 }
 
 // UpdateLANPhoneRequest is PATCH /v1/lan/phones/{id}: what the phone may do

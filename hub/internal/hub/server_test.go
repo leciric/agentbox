@@ -109,6 +109,14 @@ func fakeEnvironment() http.Handler {
 		_, _ = fmt.Fprintf(w, `{"version":"fake","path":%q,"query":%q,"authorization":%q,"cookie":%q,"peer":%q,"peerName":%q}`, r.URL.Path, r.URL.RawQuery,
 			r.Header.Get("Authorization"), r.Header.Get("Cookie"), r.Header.Get(hubapi.HeaderPeer), r.Header.Get(hubapi.HeaderPeerName))
 	})
+	// A phone's requests (phone.go), with what the hub says of the phone.
+	mux.HandleFunc(hubapi.EnvironmentPhonePath+"/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"path":%q,"query":%q,"phone":%q,"name":%q,"account":%q,"addr":%q,"authorization":%q}`, r.URL.Path, r.URL.RawQuery,
+			r.Header.Get(hubapi.HeaderPhone), r.Header.Get(hubapi.HeaderPhoneName), r.Header.Get(hubapi.HeaderPhoneAccount), r.Header.Get(hubapi.HeaderPhoneAddr), r.Header.Get("Authorization"))
+	})
+	mux.HandleFunc("GET /v1/phone-headers", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"phone":%q}`, r.Header.Get(hubapi.HeaderPhone))
+	})
 	mux.HandleFunc(hubapi.EnvironmentMCPPath, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"pairing":%q,"method":%q,"authorization":%q,"peer":%q}`, r.Header.Get(hubapi.HeaderMCPPairing), r.Method, r.Header.Get("Authorization"), r.Header.Get(hubapi.HeaderPeer))
 	})
