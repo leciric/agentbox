@@ -3,18 +3,31 @@ package state
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
+
+	"agentbox/internal/api"
 )
 
-// ReviewNote is a note the user left on lines of an agent's diff in the
-// review: the file, the side of the diff its lines are numbered on ("new"
-// for added and unchanged lines, "old" for removed ones), the lines, the code
-// they quote and what the user wrote. A draft until Request changes sends
-// it (SentAt), and resolved when the user says so (ResolvedAt).
+// ReviewNote is a note the user left in the review. On lines of an agent's
+// diff (Target api.ReviewTargetDiff): the file, the side of the diff its
+// lines are numbered on ("new" for added and unchanged lines, "old" for
+// removed ones), the lines and the code they quote. On one of its media
+// (api.ReviewTargetMedia): the media's ID, a region of it and a moment of a
+// recording, both optional. On a claim of its case (api.ReviewTargetClaim):
+// the claim's ID and what it said. Then what the user wrote. A draft until
+// Request changes sends it (SentAt), and resolved when the user says so
+// (ResolvedAt).
 type ReviewNote struct {
 	ID         int64
 	Project    string
 	Agent      string
+	Target     string // "" reads as api.ReviewTargetDiff
+	Media      string
+	Rect       *api.CaseRect
+	At         *float64 // seconds into a recording; nil for none
+	Claim      string
+	ClaimText  string
 	Path       string
 	Side       string
 	Start      int
@@ -25,6 +38,10 @@ type ReviewNote struct {
 	SentAt     time.Time // zero while a draft
 	SentHash   string    // the file's content hash when it was sent
 	ResolvedAt time.Time
+	// Answer is what the agent said it did about the note, once sent
+	// (agentbox review answer), at AnsweredAt.
+	Answer     string
+	AnsweredAt time.Time
 }
 
 // AddReviewNote keeps a new draft note and returns it with its ID.
@@ -32,9 +49,25 @@ func (s *Store) AddReviewNote(ctx context.Context, n ReviewNote) (ReviewNote, er
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now()
 	}
+	if n.Target == "" {
+		n.Target = api.ReviewTargetDiff
+	}
+	rect := ""
+	if n.Rect != nil {
+		b, err := json.Marshal(n.Rect)
+		if err != nil {
+			return ReviewNote{}, err
+		}
+		rect = string(b)
+	}
+	at := -1.0
+	if n.At != nil {
+		at = *n.At
+	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO review_notes (project, agent, path, side, start_line, end_line, code, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.Project, n.Agent, n.Path, n.Side, n.Start, n.End, n.Code, n.Body, n.CreatedAt.UnixMilli())
+		`INSERT INTO review_notes (project, agent, target, media_id, rect, at_seconds, claim, claim_text, path, side, start_line, end_line, code, body, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.Project, n.Agent, n.Target, n.Media, rect, at, n.Claim, n.ClaimText, n.Path, n.Side, n.Start, n.End, n.Code, n.Body, n.CreatedAt.UnixMilli())
 	if err != nil {
 		return ReviewNote{}, err
 	}
@@ -46,7 +79,7 @@ func (s *Store) AddReviewNote(ctx context.Context, n ReviewNote) (ReviewNote, er
 // written.
 func (s *Store) ReviewNotes(ctx context.Context, project, agent string) ([]ReviewNote, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, path, side, start_line, end_line, code, body, created_at, sent_at, sent_hash, resolved_at
+		`SELECT id, target, media_id, rect, at_seconds, claim, claim_text, path, side, start_line, end_line, code, body, created_at, sent_at, sent_hash, resolved_at, answer, answered_at
 		FROM review_notes WHERE project = ? AND agent = ? ORDER BY id`, project, agent)
 	if err != nil {
 		return nil, err
@@ -55,13 +88,26 @@ func (s *Store) ReviewNotes(ctx context.Context, project, agent string) ([]Revie
 	out := []ReviewNote{}
 	for rows.Next() {
 		n := ReviewNote{Project: project, Agent: agent}
-		var created, sent, resolved int64
-		if err := rows.Scan(&n.ID, &n.Path, &n.Side, &n.Start, &n.End, &n.Code, &n.Body, &created, &sent, &n.SentHash, &resolved); err != nil {
+		var created, sent, resolved, answered int64
+		var rect string
+		var at float64
+		if err := rows.Scan(&n.ID, &n.Target, &n.Media, &rect, &at, &n.Claim, &n.ClaimText,
+			&n.Path, &n.Side, &n.Start, &n.End, &n.Code, &n.Body, &created, &sent, &n.SentHash, &resolved, &n.Answer, &answered); err != nil {
 			return nil, err
+		}
+		if rect != "" {
+			var r api.CaseRect
+			if json.Unmarshal([]byte(rect), &r) == nil {
+				n.Rect = &r
+			}
+		}
+		if at >= 0 {
+			n.At = &at
 		}
 		n.CreatedAt = time.UnixMilli(created)
 		n.SentAt = milliTime(sent)
 		n.ResolvedAt = milliTime(resolved)
+		n.AnsweredAt = milliTime(answered)
 		out = append(out, n)
 	}
 	return out, rows.Err()

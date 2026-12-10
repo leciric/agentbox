@@ -66,7 +66,8 @@
       "predictiveBackGestureEnabled": false,
       "package": "dev.agentbox.mobile",
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS"
       ]
     },
     "web": {
@@ -84,8 +85,19 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "AgentBox listens while you tap the microphone, to type what you say into a message. Audio is turned into text on your phone and is not kept.",
+          "speechRecognitionPermission": "AgentBox uses speech recognition to turn what you say into the text of a message.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ],
       "expo-image",
       "expo-localization",
+      "expo-notifications",
       [
         "expo-build-properties",
         {

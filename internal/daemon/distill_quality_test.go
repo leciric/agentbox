@@ -142,7 +142,7 @@ func qualityCandidates() []qualityCandidate {
 			  ],
 			  "supersede": [
 			    {"replaces": "` + f.stale + `", "kind": "project", "title": "The API listens on 8080",
-			     "detail": "Moved off 7777 in #78; the compose file and the README follow it.", "importance": 4}
+			     "detail": "internal/api/server.go moved off 7777 in #78; the compose file and the README follow it.", "importance": 4}
 			  ],
 			  "resolve": [
 			    {"id": "` + f.fixed + `", "why": "Indexed in #81; the count query is 40ms."}
