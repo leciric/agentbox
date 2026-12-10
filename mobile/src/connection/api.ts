@@ -167,10 +167,29 @@ export const api = {
   pullFiles: (name: string, number: number) => call<unknown>('GET', `${project(name)}/pulls/${number}/files`).then(P.pullFiles),
   pullFileDiff: (name: string, number: number, path: string) =>
     call<unknown>('GET', `${project(name)}/pulls/${number}/diff?path=${encodeURIComponent(path)}`).then(P.pullFileDiff),
+  // One pull request as its screen shows it, with its check runs; the
+  // repository's labels, and a pull request's put on or taken off, which is
+  // the "merge" scope's, as merging is.
+  pull: (name: string, number: number) => call<unknown>('GET', `${project(name)}/pulls/${number}`).then(P.pullDetail),
+  labels: (name: string) => call<unknown>('GET', `${project(name)}/labels`).then(P.labels),
+  editLabels: (name: string, number: number, req: T.EditLabelsRequest) => call<unknown>('POST', `${project(name)}/pulls/${number}/labels`, req satisfies T.EditLabelsRequest).then(P.labelList),
   // confirmed says the user confirmed the merge on the phone, which the
-  // daemon asks of a phone's merge (lanAPI in internal/daemon/lan.go).
+  // daemon asks of a phone's merge, at once or when green (lanAPI in
+  // internal/daemon/lan.go). Taking a merge when green back needs no asking.
   merge: (name: string, number: number, method: string) =>
     call<T.PullRequest>('POST', `${project(name)}/pulls/${number}/merge`, { method, confirmed: true } satisfies T.MergePullRequestRequest),
+  mergeWhenGreen: (name: string, number: number, req: Omit<T.MergeWhenGreenRequest, 'confirmed'>) =>
+    call<T.MergeWhenGreen>('POST', `${project(name)}/pulls/${number}/merge-when-green`, { ...req, confirmed: true } satisfies T.MergeWhenGreenRequest),
+  cancelMergeWhenGreen: (name: string, number: number) => call<void>('DELETE', `${project(name)}/pulls/${number}/merge-when-green`),
+  // A project's todo list, read with "read" and changed with "todos"
+  // (lanWrites in internal/daemon/lan.go); starting one, which creates an
+  // agent, is the computer's.
+  todos: (name: string) => call<unknown>('GET', `${project(name)}/todos`).then(P.todos),
+  todoCounts: () => call<unknown>('GET', '/v1/todos/counts').then(P.todoCounts),
+  addTodo: (name: string, text: string) => call<T.Todo>('POST', `${project(name)}/todos`, { text } satisfies T.TodoRequest),
+  updateTodo: (name: string, id: string, req: T.TodoRequest) => call<T.Todo>('PATCH', `${project(name)}/todos/${encodeURIComponent(id)}`, req satisfies T.TodoRequest),
+  removeTodo: (name: string, id: string) => call<void>('DELETE', `${project(name)}/todos/${encodeURIComponent(id)}`),
+  reorderTodos: (name: string, ids: string[]) => call<unknown>('PUT', `${project(name)}/todos/order`, { ids } satisfies T.TodoOrder).then(P.todos),
   // This phone's push notifications (internal/daemon/phonepush.go).
   push: () => call<T.PhonePush>('GET', '/lan/push'),
   setPush: (p: T.PhonePush) => call<T.PhonePush>('PUT', '/lan/push', p),

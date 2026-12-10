@@ -97,6 +97,8 @@ export default function RootLayout() {
                 <Stack.Screen name="review/[project]" />
                 <Stack.Screen name="media/[...ref]" />
                 <Stack.Screen name="changes/[project]" />
+                <Stack.Screen name="todos/[project]" />
+                <Stack.Screen name="pulls/[project]" />
                 <Stack.Screen name="usage" />
                 <Stack.Screen name="notifications" />
                 <Stack.Screen name="schedules/[project]" />

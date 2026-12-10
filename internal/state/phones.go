@@ -94,16 +94,21 @@ const (
 	// back about an agent's finished work: marking it reviewed and asking it
 	// for changes (there is no separate review scope).
 	PhoneScopeAnswer = "answer"
+	// PhoneScopeTodos keeps a project's todo list: adds, edits, checks off,
+	// orders and deletes todos. Starting one, which creates an agent, is no
+	// scope's.
+	PhoneScopeTodos = "todos"
 	// PhoneScopeMerge merges pull requests. Never given at pairing: the user
 	// turns it on for a phone in the app on the computer.
 	PhoneScopeMerge = "merge"
 )
 
 // PhoneScopes are every scope, in the order the app lists them.
-var PhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeMerge}
+var PhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeTodos, PhoneScopeMerge}
 
-// DefaultPhoneScopes are what a phone gets when it pairs.
-var DefaultPhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer}
+// DefaultPhoneScopes are what a phone gets when it pairs. A phone paired
+// before "todos" existed doesn't get it on its own: the user turns it on.
+var DefaultPhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeTodos}
 
 // Phone is a paired phone.
 type Phone struct {

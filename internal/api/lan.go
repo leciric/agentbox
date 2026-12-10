@@ -90,9 +90,10 @@ type LANPhone struct {
 	LastSeen time.Time `json:"lastSeen,omitzero,omitempty"`
 	LastAddr string    `json:"lastAddr,omitempty"`
 	// Scopes are what it may do: "read", "chat" (send messages, cancel,
-	// answer a chat's permission requests), "answer" (agents' questions) and
-	// "merge" (pull requests, each confirmed on the phone). Pairing gives the
-	// first three; merge is only ever turned on in the app.
+	// answer a chat's permission requests), "answer" (agents' questions),
+	// "todos" (keep the projects' todo lists) and "merge" (pull requests, each
+	// merge confirmed on the phone, and their labels). Pairing gives the first
+	// four; merge is only ever turned on in the app.
 	Scopes []string `json:"scopes"`
 	// Hub is the hub account the phone signed in to, when it reaches this
 	// machine through the hub rather than the local network: removing it

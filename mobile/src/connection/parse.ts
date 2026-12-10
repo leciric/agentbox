@@ -181,6 +181,19 @@ export function chatThread(v: unknown): T.ChatThread {
   return { ...(o as unknown as T.ChatThread), agent: str(o.agent), seq: num(o.seq), session: chatSession(o.session), items: list(o.items, chatItem), older: o.older === true };
 }
 
+// label is one of a repository's GitHub labels; one without a name is dropped.
+const label = (o: Obj): T.Label | undefined => (keyed(o, 'name') ? { name: str(o.name), color: str(o.color), description: optStr(o.description) } : undefined);
+
+export const labelList = (v: unknown) => list(v, label);
+
+export function labels(v: unknown): T.ProjectLabels {
+  return { labels: list(isObj(v) ? v.labels : undefined, label) };
+}
+
+// mergeWhenGreen is a pull request's merge when green, waiting or given up.
+const mergeWhenGreen = (o: Obj): T.MergeWhenGreen | undefined =>
+  typeof o.number === 'number' ? { ...(o as unknown as T.MergeWhenGreen), method: str(o.method), at: str(o.at), error: optStr(o.error), waiting: optStr(o.waiting), detail: optStr(o.detail) } : undefined;
+
 export function pullRequest(o: Obj): T.PullRequest | undefined {
   if (typeof o.number !== 'number') return undefined;
   return {
@@ -192,7 +205,43 @@ export function pullRequest(o: Obj): T.PullRequest | undefined {
     baseBranch: optStr(o.baseBranch),
     additions: optNum(o.additions),
     deletions: optNum(o.deletions),
+    author: optStr(o.author),
+    agent: optStr(o.agent),
+    review: optStr(o.review),
+    labels: list(o.labels, label),
+    mergeWhenGreen: opt(o.mergeWhenGreen, mergeWhenGreen),
   };
+}
+
+// pullDetail is one pull request with its description and check runs; a run
+// without a name is dropped.
+export function pullDetail(v: unknown): T.PullRequestDetail | undefined {
+  const o = isObj(v) ? v : {};
+  const pr = pullRequest(o);
+  if (!pr) return undefined;
+  return {
+    ...pr,
+    body: str(o.body),
+    changedFiles: num(o.changedFiles),
+    checkRuns: list(o.checkRuns, (c) => (keyed(c, 'name') ? { name: str(c.name), status: str(c.status), conclusion: optStr(c.conclusion), url: optStr(c.url) } : undefined)),
+  };
+}
+
+// todo is one of a project's todos; one without an id is dropped.
+export function todo(o: Obj): T.Todo | undefined {
+  if (!keyed(o, 'id')) return undefined;
+  return { ...(o as unknown as T.Todo), project: str(o.project), text: str(o.text), done: o.done === true, position: num(o.position), agent: optStr(o.agent), job: optStr(o.job), createdBy: str(o.createdBy) };
+}
+
+export const todos = (v: unknown) => list(v, todo);
+
+// todoCounts is how many todos each project has open, only the counts that
+// are numbers.
+export function todoCounts(v: unknown): T.TodoCounts {
+  const open = isObj(v) && isObj(v.open) ? v.open : {};
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(open)) if (typeof n === 'number' && Number.isFinite(n)) out[k] = n;
+  return { open: out };
 }
 
 export function pulls(v: unknown): T.ProjectPullRequests {

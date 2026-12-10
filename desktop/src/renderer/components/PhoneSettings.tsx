@@ -451,11 +451,12 @@ function PairedPhones() {
 
 // The scopes a phone's row toggles directly; merge has a switch of its own,
 // turned on only after a confirmation.
-const plainScopes = ['read', 'chat', 'answer'] as const;
+const plainScopes = ['read', 'chat', 'answer', 'todos'] as const;
 const scopeLabels: Record<(typeof plainScopes)[number], MessageKey> = {
   read: 'defaults.phone.scope.read',
   chat: 'defaults.phone.scope.chat',
   answer: 'defaults.phone.scope.answer',
+  todos: 'defaults.phone.scope.todos',
 };
 
 function PhoneRow({ phone: p }: { phone: T.LANPhone }) {

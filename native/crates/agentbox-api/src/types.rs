@@ -3891,6 +3891,8 @@ pub struct PullRequest {
     pub watched: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub labels: Vec<Label>,
+    #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]
+    pub merge_when_green: Option<MergeWhenGreen>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4057,6 +4059,8 @@ pub struct MergeWhenGreenRequest {
     pub method: String,
     pub agent: String,
     pub fingerprint: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4117,6 +4121,8 @@ pub struct PullRequestDetail {
     pub watched: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub labels: Vec<Label>,
+    #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]
+    pub merge_when_green: Option<MergeWhenGreen>,
     pub body: String,
     #[serde(rename = "checkRuns", deserialize_with = "nullable")]
     pub check_runs: Vec<PullCheck>,

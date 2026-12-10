@@ -77,10 +77,10 @@ func TestPhoneReadsAPullRequestsDiff(t *testing.T) {
 	for _, c := range [][2]string{
 		{"POST", "/api/v1/projects/hello-stack/pulls/9/files"},
 		{"POST", "/api/v1/projects/hello-stack/pulls/9/diff"},
+		// Labels and merging when green are "merge"'s, which pairing doesn't give.
 		{"POST", "/api/v1/projects/hello-stack/pulls/9/labels"},
 		{"POST", "/api/v1/projects/hello-stack/pulls/9/merge-when-green"},
 		{"DELETE", "/api/v1/projects/hello-stack/pulls/9/merge-when-green"},
-		{"GET", "/api/v1/projects/hello-stack/pulls/9"},
 		{"GET", "/api/v1/agents/hello-stack/agent-01/diff"},
 		{"GET", "/api/v1/projects/hello-stack/files/read?path=go.mod"},
 	} {

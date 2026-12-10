@@ -23,7 +23,7 @@ import { forget, session } from './session.ts';
 
 export type Connection = 'connecting' | 'connected' | 'disconnected';
 
-const types = [T.EventAgent, T.EventProject, T.EventChat, T.EventLeadSessions, T.EventLeadSessionStatus, T.EventQuestion, T.EventPulls, T.EventReview, T.EventAgentEvent, T.EventMedia, T.EventHere, T.EventLAN, 'ping'] as const;
+const types = [T.EventAgent, T.EventProject, T.EventChat, T.EventLeadSessions, T.EventLeadSessionStatus, T.EventQuestion, T.EventPulls, T.EventReview, T.EventAgentEvent, T.EventMedia, T.EventHere, T.EventLAN, T.EventTodo, 'ping'] as const;
 type Type = (typeof types)[number];
 
 let state: Connection = 'connecting';
@@ -97,8 +97,17 @@ export function apply(queryClient: QueryClient, type: string, data: unknown): vo
       void queryClient.invalidateQueries({ queryKey: ['review'] });
       break;
     case T.EventReview:
+      // A merge when green set, taken back or given up is on the project's
+      // pull requests too.
+      void queryClient.invalidateQueries({ queryKey: ['review'] });
+      void queryClient.invalidateQueries({ queryKey: ['pulls'] });
+      break;
     case T.EventAgentEvent:
       void queryClient.invalidateQueries({ queryKey: ['review'] });
+      break;
+    case T.EventTodo:
+      void queryClient.invalidateQueries({ queryKey: scoped('todos', data) });
+      void queryClient.invalidateQueries({ queryKey: ['todoCounts'] });
       break;
     case T.EventMedia:
       void queryClient.invalidateQueries({ queryKey: ['media'] });

@@ -898,10 +898,16 @@ func (s *Server) projectPullRequests(w http.ResponseWriter, r *http.Request) err
 	for agent, pr := range entry.byAgent(heads) {
 		byNumber[pr.Number] = agent
 	}
+	// Each one waiting to be merged when green says so, as the review's
+	// items do (markItem).
+	marks := s.mergeMarks(ctx, project)
 	for i := range out.PullRequests {
 		pr := &out.PullRequests[i]
 		s.prWatch.overlay(project, pr)
 		pr.Agent = byNumber[pr.Number]
+		if m, ok := marks[pr.Number]; ok {
+			pr.MergeWhenGreen = mergeWhenGreenToAPI(m)
+		}
 		for _, h := range heads {
 			if h.claims(*pr) {
 				pr.Agent = h.agent
