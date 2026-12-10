@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -49,7 +51,11 @@ func newDaemonCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return srv.Run(cmd.Context())
+			// SIGHUP is a stop like SIGTERM: on Windows the daemon runs under a
+			// detached wsl.exe, and when that dies the daemon is sent SIGHUP.
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGHUP)
+			defer stop()
+			return srv.Run(ctx)
 		},
 	}
 	cmd.AddCommand(newDaemonStartCmd(a), newDaemonStopCmd(a), newDaemonInstallCmd(), newDaemonUninstallCmd())
