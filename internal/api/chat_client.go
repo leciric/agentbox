@@ -308,6 +308,20 @@ func (c *Client) SendChatMessage(ctx context.Context, ref string, msg ChatMessag
 	return out, c.chatDo(ctx, http.MethodPost, ref, "/messages", msg, &out)
 }
 
+// EditChatMessage changes the text of a message still waiting for the AI tool;
+// a 409 once the tool has it.
+func (c *Client) EditChatMessage(ctx context.Context, ref, item, text string) (ChatItem, error) {
+	var out ChatItem
+	return out, c.chatDo(ctx, http.MethodPatch, ref, "/messages/"+url.PathEscape(item), ChatMessageEdit{Text: text}, &out)
+}
+
+// WithdrawChatMessage takes back a message still waiting for the AI tool; a
+// 409 once the tool has it.
+func (c *Client) WithdrawChatMessage(ctx context.Context, ref, item string) (ChatItem, error) {
+	var out ChatItem
+	return out, c.chatDo(ctx, http.MethodDelete, ref, "/messages/"+url.PathEscape(item), nil, &out)
+}
+
 func (c *Client) CancelChat(ctx context.Context, ref string) (ChatSession, error) {
 	var out ChatSession
 	return out, c.chatDo(ctx, http.MethodPost, ref, "/cancel", nil, &out)

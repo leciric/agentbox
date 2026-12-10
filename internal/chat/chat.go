@@ -934,6 +934,9 @@ func (c *conversation) drainOutbox() {
 			texts = append(texts, o.text)
 			sent = sent.join(o.sent)
 		}
+		for _, o := range batch {
+			o.sending = true
+		}
 		sessionID, dir, embed := ad.sessionID, c.m.imageDir(c.agent), ad.embedded
 		if len(sent.images) > 0 && !ad.images {
 			// Only possible for pictures taken while the adapter was still
@@ -956,6 +959,10 @@ func (c *conversation) drainOutbox() {
 			return // cleared, or given up on, while the adapter had it
 		}
 		if err != nil || res.Outcome == acp.SteerPromptRequired {
+			// Handed back unread: they wait again, and may be changed again.
+			for _, o := range batch {
+				o.sending = false
+			}
 			if err != nil {
 				c.m.logf("chat %s: steering: %v", c.agent.Ref(), err)
 			}
@@ -1723,6 +1730,10 @@ type outgoing struct {
 	// command is a command for the tool (isCommand): it never joins a running
 	// turn, and goes in as a turn of its own, alone.
 	command bool
+	// sending says the AI tool is being handed it right now (drainOutbox's
+	// steer call, made without the lock). From then on it can't be edited or
+	// withdrawn: the model may already be reading it.
+	sending bool
 }
 
 // waits is what o's delivery says while it waits for the running turn to end.

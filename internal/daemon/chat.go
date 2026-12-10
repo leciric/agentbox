@@ -254,6 +254,42 @@ func (s *Server) sendChat(from agentFrom) func(http.ResponseWriter, *http.Reques
 	}
 }
 
+// editChatMessage changes the text of a message still waiting for the AI tool
+// (chat.Manager.EditWaiting); 409 once the tool has it.
+func (s *Server) editChatMessage(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		var req api.ChatMessageEdit
+		if err := readJSON(r, &req); err != nil {
+			return err
+		}
+		item, err := s.chat.EditWaiting(a, r.PathValue("item"), req.Text)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
+	}
+}
+
+// withdrawChatMessage takes back a message still waiting for the AI tool
+// (chat.Manager.WithdrawWaiting); 409 once the tool has it.
+func (s *Server) withdrawChatMessage(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		item, err := s.chat.WithdrawWaiting(a, r.PathValue("item"))
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
+	}
+}
+
 // chatImage serves a picture sent in the chat. An image never changes once
 // sent, so the app may keep it as long as it likes.
 func (s *Server) chatImage(from agentFrom) func(http.ResponseWriter, *http.Request) error {
