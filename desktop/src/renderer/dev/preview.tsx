@@ -907,6 +907,11 @@ if (chat === 'lead') {
     ],
   });
 }
+// &switch=1 with ?app=agent-99: the agent's chat switches its AI tool from
+// the composer's picker, as the daemon does it (internal/chat/agentswitch.go):
+// Codex is in its machine and signed in, OpenCode isn't in its machine, and a
+// switch ends with the notice that hands the conversation over.
+if (params.get('switch') && appView?.startsWith('agent-')) switchAgentTool(`${PROJECT}/${appView}`);
 // An agent stopped on its account's limit, with the composer's accounts.
 const limitedRef = `${PROJECT}/limited`;
 if (chat === 'limited') {
@@ -1900,6 +1905,54 @@ function settingsBridge(): void {
     }
     return inner(method, path, body);
   };
+}
+
+// switchAgentTool answers an agent's tool picker and its switch from fixtures.
+function switchAgentTool(ref: string): void {
+  let tool = 'claude';
+  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor' };
+  api.agentRunners = async () => ({
+    tool,
+    account: 'personal',
+    toolAccounts: { codex: 'work' },
+    runners: [
+      { tool: 'claude', name: 'Claude Code', ready: true, installed: true },
+      { tool: 'codex', name: 'Codex', ready: true, installed: true },
+      { tool: 'opencode', name: 'OpenCode', ready: false, installed: false, missing: true, reason: `${ref}'s machine has no OpenCode` },
+      { tool: 'cursor', name: 'Cursor', ready: false, installed: true, reason: 'Not signed in' },
+    ],
+  });
+  api.setAgentRunner = async (_ref, req) => {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const from = names[tool];
+    tool = req.tool;
+    const now = new Date().toISOString();
+    let session: T.ChatSession | undefined;
+    queryClient.setQueryData<T.ChatThread>(['chat', ref], (thread) => {
+      if (!thread) return thread;
+      const last = [...thread.items].reverse().find((it) => it.kind === 'user');
+      const notice: T.ChatItem = {
+        id: `switch-${now}`,
+        turn: last?.id ?? '',
+        kind: 'notice',
+        text: `Switched from ${from} to ${names[tool]}: a new session, which is told the conversation above.`,
+        handoff: 'The user switched this conversation…',
+        createdAt: now,
+        updatedAt: now,
+      };
+      session = { ...thread.session, tool, state: 'off', options: [] };
+      return { ...thread, session, items: [...thread.items, notice] };
+    });
+    queryClient.setQueryData<T.Agent[]>(['agents'], (agents) => agents?.map((a) => (a.ref === ref ? { ...a, ai: tool } : a)));
+    return session!;
+  };
+  // The switch's refetches get what it left, not the dev bridge's {}.
+  const invalidate = queryClient.invalidateQueries.bind(queryClient);
+  queryClient.invalidateQueries = ((filters?: Parameters<typeof invalidate>[0]) => {
+    const key = filters && 'queryKey' in filters ? filters.queryKey : undefined;
+    if (key && (key[0] === 'chat' || key[0] === 'agents')) return Promise.resolve();
+    return invalidate(filters);
+  }) as typeof invalidate;
 }
 
 // slowListsBridge answers the lists the sidebar and Home read from

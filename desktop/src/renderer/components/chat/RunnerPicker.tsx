@@ -22,12 +22,12 @@ import { MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 // Composer.tsx), beside the model, which is the adapter's own option, with
 // no new session.
 
-// An agent's composer has the same picker with its own tool only: its
-// accounts, a choice applying at once (the daemon's agentaccount.go), which
-// resumes the session where the tool's adapter can.
+// An agent's chat has the same picker, but switches at once, between turns,
+// and only to a tool its machine has: the new tool's session is told the
+// conversation so far (internal/chat/agentswitch.go).
 
-// useRunner reads what a lead runs and can run, and switches it; for an
-// agent, the accounts of its tool.
+// useRunner reads what a chat runs and can run, and switches it: a lead's
+// or an agent's.
 export function useRunner(agent: T.Agent, session?: T.ChatSession, enabled = true) {
   const queryClient = useQueryClient();
   const lead = isProjectChat(agent.ref);
@@ -43,8 +43,8 @@ export function useRunner(agent: T.Agent, session?: T.ChatSession, enabled = tru
       lead ? api.setChatRunner(agent.ref, { tool: c.tool, account: c.account }) : api.setAgentRunner(agent.ref, { tool: c.tool, account: c.account }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: key });
-      void queryClient.invalidateQueries({ queryKey: ['agents'] });
       void queryClient.invalidateQueries({ queryKey: chatKey(agent.ref) });
+      if (!lead) void queryClient.invalidateQueries({ queryKey: ['agents'] });
       void queryClient.invalidateQueries({ queryKey: ['claudeLimits'] });
       void queryClient.invalidateQueries({ queryKey: ['codexLimits'] });
     },
@@ -70,7 +70,7 @@ export function RunnerItems({ runner }: { runner: Runner }) {
   const several = (of: string) => choices.filter((c) => c.tool === of).length > 1;
   return (
     <>
-      <MenuLabel>{t(runner.lead ? 'chat.runner.title' : 'chat.runner.titleAgent')}</MenuLabel>
+      <MenuLabel>{t('chat.runner.title')}</MenuLabel>
       {runners.isPending && <p className="px-2.5 py-2 text-caption text-subtle">{t('common.loading')}</p>}
       {runners.isError && <p className="px-2.5 py-2 text-caption text-rose-300">{errorMessage(runners.error)}</p>}
       {choices.map((c) => (
@@ -95,7 +95,7 @@ export function RunnerItems({ runner }: { runner: Runner }) {
         </MenuItem>
       ))}
       <MenuSeparator />
-      <p className="px-2.5 pb-1.5 pt-1 text-caption leading-snug text-subtle">{t(runner.lead ? 'chat.runner.applies' : 'chat.runner.appliesAgent')}</p>
+      <p className="px-2.5 pb-1.5 pt-1 text-caption leading-snug text-subtle">{t(runner.lead ? 'chat.runner.applies' : 'chat.runner.appliesNow')}</p>
     </>
   );
 }

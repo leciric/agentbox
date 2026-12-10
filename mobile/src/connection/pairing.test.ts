@@ -19,6 +19,13 @@ test('the local network is plain HTTP, the tunnel is not', () => {
   assert.equal(isPlainHTTP('https://x.trycloudflare.com'), false);
 });
 
+test('the app\'s own link pairs too', () => {
+  assert.deepEqual(parsePairingLink('agentbox://pair?origin=http%3A%2F%2F192.168.1.20%3A7780&secret=abc'), { origin: 'http://192.168.1.20:7780', secret: 'abc' });
+  for (const raw of ['agentbox://pair', 'agentbox://pair?secret=x', 'agentbox://pair?origin=ftp%3A%2F%2Fh&secret=x', 'agentbox://other?origin=http%3A%2F%2Fh&secret=x', 'agentbox://pair?origin=nope&secret=x']) {
+    assert.equal(parsePairingLink(raw), null, raw);
+  }
+});
+
 test('a tailnet address is a MagicDNS name or a Tailscale IP', () => {
   for (const origin of ['https://agentbox-vps-3fa9c0.tail1234.ts.net', 'https://AGENTBOX.tail1234.TS.NET:443', 'http://100.101.102.103:7781', 'http://100.64.0.1']) {
     assert.equal(isTailnet(origin), true, origin);

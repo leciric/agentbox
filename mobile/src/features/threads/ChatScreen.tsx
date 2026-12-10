@@ -17,6 +17,7 @@ import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
 import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
+import { AgentActionsButton } from '../agent/AgentActions.tsx';
 import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.tsx';
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
 import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
@@ -97,7 +98,14 @@ export function ChatScreen() {
         status={status}
         icon={lead ? <LeadAvatar mood={leadMood(info.data?.chat, waiting.length > 0)} size={32} /> : agent ? <AgentAvatar ai={agent.ai} mood={avatarMood(agent, waiting.length > 0)} size={32} /> : undefined}
         // Who else is in the project, or on this agent (a shared project's).
-        right={home ? undefined : <HerePeople project={project} agent={lead ? undefined : parts[1]} />}
+        right={
+          home ? undefined : (
+            <>
+              <HerePeople project={project} agent={lead ? undefined : parts[1]} />
+              {agent && can(session, 'chat') && <AgentActionsButton agent={agent} />}
+            </>
+          )
+        }
       />
       {lead && sessions.data && (
         <SessionBar sessions={list} current={shown?.id} canAdd={can(session, 'chat')} onChoose={setChosen} onAdd={() => openSession.mutate()} />

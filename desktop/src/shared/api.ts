@@ -4222,6 +4222,7 @@ export interface LeadRunner {
   ready: boolean;
   reason?: string;
   installed: boolean;
+  missing?: boolean;
   accounts?: LeadAccount[];
 }
 

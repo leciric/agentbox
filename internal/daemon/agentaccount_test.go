@@ -64,15 +64,15 @@ func TestSwitchAgentAccount(t *testing.T) {
 		t.Errorf("stored = %+v, %v", stored, err)
 	}
 
-	// The composer: the one tool, with every account it may use.
+	// The composer: Claude Code first, with every account it may use.
 	runners, err := d.client.AgentRunners(ctx, a.Ref())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runners.Tool != "claude" || runners.Account != "work" || len(runners.Runners) != 1 || len(runners.Runners[0].Accounts) != 2 {
+	if runners.Tool != "claude" || runners.Account != "work" || len(runners.Runners) < 1 || runners.Runners[0].Tool != "claude" || len(runners.Runners[0].Accounts) != 2 {
 		t.Errorf("AgentRunners = %+v", runners)
 	}
-	if _, err := d.client.SetAgentRunner(ctx, a.Ref(), api.LeadRunnerRequest{Tool: "codex"}); err == nil || !strings.Contains(err.Error(), "keeps its AI tool") {
+	if _, err := d.client.SetAgentRunner(ctx, a.Ref(), api.LeadRunnerRequest{Tool: "codex"}); err == nil || !strings.Contains(err.Error(), "used from its terminal") {
 		t.Errorf("another tool from the composer = %v", err)
 	}
 	if _, err := d.client.SetAgentRunner(ctx, a.Ref(), api.LeadRunnerRequest{Tool: "claude", Account: "default"}); err != nil {

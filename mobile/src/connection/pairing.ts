@@ -21,6 +21,21 @@ export function parsePairingLink(raw: string): PairingLink | null {
   } catch {
     return null;
   }
+  // The app's own scheme, so the camera app can open it:
+  // `agentbox://pair?origin=http%3A%2F%2F192.168.1.20%3A7780&secret=…`.
+  if (url.protocol === 'agentbox:') {
+    if (url.hostname !== 'pair') return null;
+    const secret = url.searchParams.get('secret');
+    const origin = url.searchParams.get('origin');
+    if (!secret || !origin) return null;
+    try {
+      const o = new URL(origin);
+      if (o.protocol !== 'http:' && o.protocol !== 'https:') return null;
+      return { origin: o.origin, secret };
+    } catch {
+      return null;
+    }
+  }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   const secret = /(?:^#|&)pair=([^&]+)/.exec(url.hash)?.[1];
   if (!secret) return null;

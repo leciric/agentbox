@@ -7010,6 +7010,8 @@ pub struct LeadRunner {
     #[serde(skip_serializing_if = "is_empty")]
     pub reason: String,
     pub installed: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub missing: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub accounts: Vec<LeadAccount>,
 }
