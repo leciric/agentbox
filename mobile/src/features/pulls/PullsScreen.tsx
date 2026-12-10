@@ -8,7 +8,7 @@
 // (MergeControls.tsx). Labels and merging are the "merge" scope's.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleDot, CircleMinus, Clock, GitPullRequest, Tag } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, CircleDot, CircleMinus, Clock, GitPullRequest, Tag } from '../../ui/lucide.tsx';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';

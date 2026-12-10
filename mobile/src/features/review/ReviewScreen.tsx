@@ -13,7 +13,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
@@ -243,7 +243,7 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
   const { pairs, rest: shots } = pairUp((media.data ?? []).filter((m) => !m.removed && (m.kind === 'screenshot' || m.kind === 'recording')));
   return (
     <View style={styles.card}>
-      <Pressable onPress={() => router.push(chatPath(item.ref))} style={styles.cardHead}>
+      <Pressable onPress={() => router.push(chatPath(item.ref))} style={styles.cardHead} accessibilityRole="button" accessibilityLabel={t('mobile.a11y.openChat', { name: item.title || item.agent })}>
         <AgentAvatar ai={item.ai ?? ''} mood="idle" size={36} />
         <View style={styles.flex}>
           <Text style={styles.cardTitle}>{item.title || item.agent}</Text>

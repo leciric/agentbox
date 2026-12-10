@@ -2,7 +2,7 @@
 // a pull request's under it. It says what changed in counts, as the card did
 // before it could show the files.
 import { useRouter } from 'expo-router';
-import { ChevronRight, FileDiff } from 'lucide-react-native';
+import { ChevronRight, FileDiff } from '../../ui/lucide.tsx';
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { colors } from '../../ui/theme.ts';
 import { changesHref, type Source } from './diff.ts';

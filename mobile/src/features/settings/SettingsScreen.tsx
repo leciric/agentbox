@@ -1,7 +1,7 @@
 // This phone: the AgentBox it's paired with, what its scopes let it do (set
 // on the computer, under Settings, Phone), its notifications, and
 // unpairing, which revokes it in AgentBox too.
-import { ArrowLeftRight, Check, Minus, Unplug } from 'lucide-react-native';
+import { ArrowLeftRight, Check, Minus, Unplug } from '../../ui/lucide.tsx';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isPlainHTTP } from '../../connection/pairing.ts';
 import { forget, unpair, useSession } from '../../connection/session.ts';
@@ -31,7 +31,7 @@ export function SettingsScreen() {
         {scopes.map((scope) => {
           const on = !!session.phone.scopes?.includes(scope);
           return (
-            <View key={scope} style={styles.scope}>
+            <View key={scope} style={styles.scope} accessible accessibilityLabel={`${t(`mobile.scope.${scope}`)}: ${t(on ? 'mobile.a11y.scopeOn' : 'mobile.a11y.scopeOff')}`}>
               {on ? <Check size={16} color={colors.emerald} strokeWidth={2.4} /> : <Minus size={16} color={colors.faint} />}
               <Text style={[styles.scopeText, !on && { color: colors.subtle }]}>{t(`mobile.scope.${scope}`)}</Text>
             </View>

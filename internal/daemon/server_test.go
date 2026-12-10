@@ -290,6 +290,11 @@ func (d testDaemon) setInstances(t *testing.T, instances string) {
 	if err := os.WriteFile(d.instances, []byte(instances), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Incus' listing is cached for a second, and the daemon has usually
+	// listed since it started: drop it so the next listing sees these.
+	if _, err := d.srv.cfg.Incus.ProbeInstances(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {

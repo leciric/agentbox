@@ -7,7 +7,7 @@
 // without the desktop's loops: a list of them never stops animating otherwise.
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { Bot, Check, Crown, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MousePointer2, Sparkles, SquareTerminal, Terminal, X, type LucideIcon } from 'lucide-react-native';
+import { Bot, Check, Crown, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MousePointer2, Sparkles, SquareTerminal, Terminal, X, type LucideIcon } from './lucide.tsx';
 import { useId, type ReactNode } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, G, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
@@ -146,7 +146,7 @@ export function AgentAvatar({ ai, mood, size = 40, badge }: { ai: string; mood: 
   const tint = `tint${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
   const dim = mood === 'sleeping' || mood === 'error';
   return (
-    <View style={{ width: size, height: size }}>
+    <View style={{ width: size, height: size }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <View
         style={[
           styles.tile,

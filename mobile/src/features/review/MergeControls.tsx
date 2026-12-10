@@ -5,7 +5,7 @@
 // phone's merge that doesn't say it was confirmed (lanAPI in
 // internal/daemon/lan.go).
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Clock, GitMerge } from 'lucide-react-native';
+import { ChevronDown, Clock, GitMerge } from '../../ui/lucide.tsx';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';

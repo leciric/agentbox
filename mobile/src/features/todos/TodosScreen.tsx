@@ -7,7 +7,7 @@
 // creates an agent, which a phone never does.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
-import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Plus, Trash2 } from 'lucide-react-native';
+import { ArrowDown, ArrowUp, Check, Circle, CircleCheck, Plus, Trash2 } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
