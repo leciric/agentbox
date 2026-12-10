@@ -200,6 +200,25 @@ export function pulls(v: unknown): T.ProjectPullRequests {
   return { ...(o as unknown as T.ProjectPullRequests), project: str(o.project), pullRequests: list(o.pullRequests, pullRequest), mergeMethods: strs(o.mergeMethods) };
 }
 
+// pullFiles is a pull request's changed files; one without a path is dropped.
+export function pullFiles(v: unknown): T.PullRequestFiles {
+  const o = isObj(v) ? v : {};
+  return {
+    ...(o as unknown as T.PullRequestFiles),
+    files: list(o.files, (f) =>
+      keyed(f, 'path')
+        ? { path: str(f.path), previousPath: optStr(f.previousPath), status: str(f.status), additions: num(f.additions), deletions: num(f.deletions), hasDiff: f.hasDiff === true }
+        : undefined,
+    ),
+    truncated: o.truncated === true,
+  };
+}
+
+export function pullFileDiff(v: unknown): T.PullFileDiff {
+  const o = isObj(v) ? v : {};
+  return { path: str(o.path), patch: str(o.patch) };
+}
+
 export function reviewItem(o: Obj): T.ReviewItem | undefined {
   if (!keyed(o, 'ref') || !keyed(o, 'project')) return undefined;
   return {

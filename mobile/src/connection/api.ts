@@ -16,9 +16,10 @@ export class ApiError extends Error {
   }
 }
 
-// call reaches the API under /api; a path that starts with /lan/ is the
-// phone's own, beside it (its push notifications).
-async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
+// request reaches the API under /api, and is the body it answers; a path
+// that starts with /lan/ is the phone's own, beside it (its push
+// notifications).
+async function request(method: string, path: string, body?: unknown): Promise<string> {
   const s = session();
   if (!s) throw new ApiError('not paired', 401);
   let res: Response;
@@ -42,6 +43,12 @@ async function call<R>(method: string, path: string, body?: unknown): Promise<R>
     }
     throw new ApiError(message || `HTTP ${res.status}`, res.status);
   }
+  return text;
+}
+
+// call is request's answer as JSON.
+async function call<R>(method: string, path: string, body?: unknown): Promise<R> {
+  const text = await request(method, path, body);
   return (text ? JSON.parse(text) : undefined) as R;
 }
 
@@ -135,6 +142,16 @@ export const api = {
   agentMedia: (ref: string) => call<unknown>('GET', `${agent(ref)}/media`).then(P.media),
   projectIcon: (name: string) => call<T.ProjectIcon>('GET', `${project(name)}/icon`),
   pulls: (name: string, refresh = false) => call<unknown>('GET', `${project(name)}/pulls${refresh ? '?refresh=1' : ''}`).then(P.pulls),
+  // What an agent changed, read a file at a time as the desktop's review
+  // does (AgentDiff): its files as "added<TAB>removed<TAB>path" lines, then
+  // one file's patch. A phone may read only these two forms of its diff
+  // (lanDiffRefusal in internal/daemon/lan.go).
+  diffFiles: (ref: string) => request('GET', `${agent(ref)}/diff?files=true`),
+  diffFile: (ref: string, path: string) => request('GET', `${agent(ref)}/diff?path=${encodeURIComponent(path)}`),
+  // A pull request's files, and one file's patch, from GitHub.
+  pullFiles: (name: string, number: number) => call<unknown>('GET', `${project(name)}/pulls/${number}/files`).then(P.pullFiles),
+  pullFileDiff: (name: string, number: number, path: string) =>
+    call<unknown>('GET', `${project(name)}/pulls/${number}/diff?path=${encodeURIComponent(path)}`).then(P.pullFileDiff),
   // confirmed says the user confirmed the merge on the phone, which the
   // daemon asks of a phone's merge (lanAPI in internal/daemon/lan.go).
   merge: (name: string, number: number, method: string) =>
