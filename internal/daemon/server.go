@@ -888,6 +888,8 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/agents/{project}/{agent}/chat/resume", s.resumeChatLimit)
 	h("POST /v1/agents/{project}/{agent}/chat/permissions/{item}", s.answerChat(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/chat/options/{option}", s.setChatOption(s.agentFromPath))
+	h("GET /v1/agents/{project}/{agent}/chat/runners", s.agentChatRunners)
+	h("PUT /v1/agents/{project}/{agent}/chat/runner", s.setAgentChatRunner)
 	h("GET /v1/agents/{project}/{agent}/browser", s.browser("status", s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/browser/gpu", s.browserGPU(s.agentFromPath))
 	for _, action := range []string{"start", "stop", "open"} {

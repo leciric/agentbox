@@ -1005,7 +1005,10 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
   if (modelValue && session?.contextSize && !session.turnStartedAt) confirmed.current.set(modelValue, session.contextSize);
   const options = session?.options ?? [];
   const lead = isProjectChat(agent.ref);
-  const runner = useRunner(agent, session, lead);
+  // An agent's chat can switch tool too, at once (RunnerPicker); one used
+  // from its terminal has no chat to switch.
+  const switchable = lead || agent.interface !== 'cli';
+  const runner = useRunner(agent, session, switchable, lead);
   // While the tool starts, its menus haven't arrived: at most the model menu
   // remembered from an earlier chat is here. Say the rest is on its way,
   // rather than leaving a composer that looks like it has nothing to set.
@@ -1037,7 +1040,7 @@ function SessionOptions({ agent, session }: { agent: T.Agent; session?: T.ChatSe
     <div className="flex min-w-0 items-center gap-0.5">
       <SetupChip
         agent={agent}
-        runner={lead ? runner : undefined}
+        runner={switchable ? runner : undefined}
         model={model}
         contextWindow={contextWindow}
         others={others}

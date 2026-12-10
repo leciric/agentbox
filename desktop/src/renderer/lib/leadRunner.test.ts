@@ -105,3 +105,16 @@ test("the picker's icon-only trigger names the tool, and the account when there 
   assert.equal(runnerLabel('codex'), 'Codex: change the AI tool or account');
   assert.equal(runnerLabel('claude', 'work'), 'Claude Code · work: change the AI tool or account');
 });
+
+test("an agent's picker says a tool its machine lacks is missing there, not unsigned", () => {
+  const rows = runnerChoices(
+    runners({
+      runners: [
+        { tool: 'claude', name: 'Claude Code', ready: true, installed: true },
+        { tool: 'codex', name: 'Codex', ready: false, installed: false, missing: true, reason: "hello/agent-01's machine has no Codex" },
+      ],
+    }),
+  );
+  assert.equal(rows[1].ready, false);
+  assert.match(rows[1].note ?? '', /Not in this agent's machine: Codex/);
+});

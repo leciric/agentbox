@@ -174,6 +174,20 @@ func (c *Client) ChatRunners(ctx context.Context, project string) (LeadRunners, 
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/chat/runners", nil, &out)
 }
 
+// ChatRunnersOf lists the AI tools and accounts a chat can switch to, an
+// agent's or (as ChatRunners) a project's.
+func (c *Client) ChatRunnersOf(ctx context.Context, ref string) (LeadRunners, error) {
+	var out LeadRunners
+	return out, c.chatDo(ctx, http.MethodGet, ref, "/runners", nil, &out)
+}
+
+// SetChatRunnerOf switches a chat's AI tool or account: an agent's at once,
+// between turns, a project's (as SetChatRunner) from its next message.
+func (c *Client) SetChatRunnerOf(ctx context.Context, ref string, req LeadRunnerRequest) (ChatSession, error) {
+	var out ChatSession
+	return out, c.chatDo(ctx, http.MethodPut, ref, "/runner", req, &out)
+}
+
 // SetChatRunner chooses the AI tool and account a project's chat runs from its
 // next message.
 func (c *Client) SetChatRunner(ctx context.Context, project string, req LeadRunnerRequest) (ChatSession, error) {

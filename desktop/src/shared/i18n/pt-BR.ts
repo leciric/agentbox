@@ -1790,6 +1790,8 @@ export const ptBR: Messages = {
   'chat.runner.notSignedIn': 'Sem login: entre no {tool} em Configurações → Contas',
   'chat.runner.installs': 'É instalado com sua primeira mensagem, uma vez nesta máquina',
   'chat.runner.applies': 'Vale a partir da sua próxima mensagem, só neste chat. Outra conta continua a mesma sessão; outra ferramenta começa uma nova, a partir de um resumo desta conversa.',
+  'chat.runner.appliesNow': 'Troca agora, entre turnos, só neste agente. Outra conta continua a mesma sessão; outra ferramenta começa uma nova, informada desta conversa até aqui.',
+  'chat.runner.notInMachine': 'Não está na máquina deste agente: {tool} não estava na imagem da qual ela foi criada',
   'chat.options.loadingTip': 'Carregando as configurações de {tool}',
   'chat.options.loading': 'Carregando configurações',
   'chat.options.effort': 'Esforço',

@@ -202,7 +202,40 @@ func switchNotice(from, to string, summarised bool) string {
 // model or a mode means nothing to another tool. The caller has ended the old
 // session. The conversation is locked.
 func (c *conversation) applyTool(tool string) {
-	old := c.agent.AI
+	c.swapToolOptions(c.agent.AI, tool)
+	c.stored.Tool, c.stored.NextTool = tool, ""
+	c.agent.AI = tool
+	c.agent.ClaudeAccount = ""
+	c.agent.CodexAccount, c.agent.OpenCodeAccounts, c.agent.CursorAccount = "", nil, ""
+	if tool == "claude" && c.m.LeadAccount != nil {
+		account, err := c.m.LeadAccount(c.agent)
+		if err != nil {
+			c.m.logf("chat %s: the Claude Code account to switch to: %v", c.agent.Ref(), err)
+		}
+		c.agent.ClaudeAccount = account
+	} else if tool != "claude" && c.m.LeadLogins != nil {
+		if on, err := c.m.LeadLogins(c.agent); err != nil {
+			c.m.logf("chat %s: the %s account to switch to: %v", c.agent.Ref(), ToolNames[tool], err)
+		} else {
+			c.agent.CodexAccount, c.agent.OpenCodeAccounts, c.agent.CursorAccount = on.CodexAccount, on.OpenCodeAccounts, on.CursorAccount
+		}
+	}
+	c.resetToolSession(tool)
+}
+
+// resetToolSession empties what the session said of the tool it ran, for
+// tool, which runs from now on. The conversation is locked.
+func (c *conversation) resetToolSession(tool string) {
+	c.session.Tool = tool
+	c.session.Options, c.session.Commands = []api.ChatOption{}, []api.ChatCommand{}
+	c.session.NoImages, c.session.NoResume = false, false
+	c.syncRunner()
+	c.markSession()
+}
+
+// swapToolOptions puts the settings chosen for old aside under its name and
+// takes tool's back. The conversation is locked.
+func (c *conversation) swapToolOptions(old, tool string) {
 	if c.stored.Options == nil {
 		c.stored.Options = map[string]string{}
 	}
@@ -224,28 +257,6 @@ func (c *conversation) applyTool(tool string) {
 		options[k] = v
 	}
 	c.stored.Options = options
-	c.stored.Tool, c.stored.NextTool = tool, ""
-	c.agent.AI = tool
-	c.agent.ClaudeAccount = ""
-	c.agent.CodexAccount, c.agent.OpenCodeAccounts, c.agent.CursorAccount = "", nil, ""
-	if tool == "claude" && c.m.LeadAccount != nil {
-		account, err := c.m.LeadAccount(c.agent)
-		if err != nil {
-			c.m.logf("chat %s: the Claude Code account to switch to: %v", c.agent.Ref(), err)
-		}
-		c.agent.ClaudeAccount = account
-	} else if tool != "claude" && c.m.LeadLogins != nil {
-		if on, err := c.m.LeadLogins(c.agent); err != nil {
-			c.m.logf("chat %s: the %s account to switch to: %v", c.agent.Ref(), ToolNames[tool], err)
-		} else {
-			c.agent.CodexAccount, c.agent.OpenCodeAccounts, c.agent.CursorAccount = on.CodexAccount, on.OpenCodeAccounts, on.CursorAccount
-		}
-	}
-	c.session.Tool = tool
-	c.session.Options, c.session.Commands = []api.ChatOption{}, []api.ChatCommand{}
-	c.session.NoImages, c.session.NoResume = false, false
-	c.syncRunner()
-	c.markSession()
 }
 
 // toolOptionSep joins a tool's name to an option it put aside (applyTool):

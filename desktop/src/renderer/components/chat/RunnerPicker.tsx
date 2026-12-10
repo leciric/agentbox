@@ -22,15 +22,28 @@ import { MenuItem, MenuLabel, MenuSeparator } from '../ui/menu';
 // Composer.tsx), beside the model, which is the adapter's own option, with
 // no new session.
 
-// useRunner reads what a lead runs and can run, and switches it.
-export function useRunner(agent: T.Agent, session?: T.ChatSession, enabled = true) {
+// An agent's chat has the same picker, but switches at once, between turns,
+// and only to a tool its machine has: the new tool's session is told the
+// conversation so far (internal/chat/agentswitch.go).
+
+// useRunner reads what a chat runs and can run, and switches it: a lead's
+// (lead) or an agent's.
+export function useRunner(agent: T.Agent, session?: T.ChatSession, enabled = true, lead = true) {
   const queryClient = useQueryClient();
-  const runners = useQuery({ queryKey: ['chatRunners', agent.project], queryFn: () => api.chatRunners(agent.project), refetchInterval: 30_000, enabled });
+  const key = lead ? ['chatRunners', agent.project] : ['chatRunners', agent.ref];
+  const runners = useQuery({
+    queryKey: key,
+    queryFn: () => (lead ? api.chatRunners(agent.project) : api.agentChatRunners(agent.ref)),
+    refetchInterval: 30_000,
+    enabled,
+  });
   const choose = useMutation({
-    mutationFn: (c: RunnerChoice) => api.setChatRunner(agent.project, { tool: c.tool, account: c.account }),
+    mutationFn: (c: RunnerChoice) =>
+      lead ? api.setChatRunner(agent.project, { tool: c.tool, account: c.account }) : api.setAgentChatRunner(agent.ref, { tool: c.tool, account: c.account }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['chatRunners', agent.project] });
+      void queryClient.invalidateQueries({ queryKey: key });
       void queryClient.invalidateQueries({ queryKey: chatKey(agent.ref) });
+      if (!lead) void queryClient.invalidateQueries({ queryKey: ['agents'] });
       void queryClient.invalidateQueries({ queryKey: ['claudeLimits'] });
       void queryClient.invalidateQueries({ queryKey: ['codexLimits'] });
     },
@@ -40,7 +53,7 @@ export function useRunner(agent: T.Agent, session?: T.ChatSession, enabled = tru
   const next = session?.nextTool;
   const account = !next ? session?.account || (tool === 'claude' ? runners.data?.account : runners.data?.toolAccounts?.[tool]) : undefined;
   const choices = runners.data ? runnerChoices(runners.data) : [];
-  return { runners, choose, tool, next, account, choices, label: runnerLabel(tool, account) };
+  return { runners, choose, tool, next, account, choices, lead, label: runnerLabel(tool, account) };
 }
 
 export type Runner = ReturnType<typeof useRunner>;
@@ -81,7 +94,7 @@ export function RunnerItems({ runner }: { runner: Runner }) {
         </MenuItem>
       ))}
       <MenuSeparator />
-      <p className="px-2.5 pb-1.5 pt-1 text-[11px] leading-snug text-subtle">{t('chat.runner.applies')}</p>
+      <p className="px-2.5 pb-1.5 pt-1 text-[11px] leading-snug text-subtle">{t(runner.lead ? 'chat.runner.applies' : 'chat.runner.appliesNow')}</p>
     </>
   );
 }

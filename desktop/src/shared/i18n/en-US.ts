@@ -1789,6 +1789,8 @@ export const enUS = {
   'chat.runner.notSignedIn': 'Not signed in: sign in to {tool} under Settings → Accounts',
   'chat.runner.installs': 'Installs with your first message, once for this machine',
   'chat.runner.applies': 'Applies from your next message, to this chat only. Another account carries on the same session; another tool starts a new one from a summary of this conversation.',
+  'chat.runner.appliesNow': 'Switches now, between turns, for this agent only. Another account carries on the same session; another tool starts a new one, told this conversation so far.',
+  'chat.runner.notInMachine': "Not in this agent's machine: {tool} wasn't in the image it was made from",
   'chat.options.loadingTip': 'Loading {tool}’s settings',
   'chat.options.loading': 'Loading settings',
   'chat.options.effort': 'Effort',

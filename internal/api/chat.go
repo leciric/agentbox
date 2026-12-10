@@ -546,9 +546,9 @@ type ChatAppend struct {
 	Text string `json:"text"`
 }
 
-// LeadRunners is what a lead's composer offers to run on: the AI tools, each
+// LeadRunners is what a chat's composer offers to run on: the AI tools, each
 // with whether AgentBox can run it, and the Claude Code accounts the chat may
-// use (GET …/chat/runners).
+// use (GET …/chat/runners, a project's chat's or an agent's).
 type LeadRunners struct {
 	// Tool is the tool the chat runs, NextTool the one chosen for its next
 	// message while that differs.
@@ -576,6 +576,10 @@ type LeadRunner struct {
 	// Installed says this machine already has it: without, the first message
 	// installs it, which takes a minute.
 	Installed bool `json:"installed"`
+	// Missing says an agent's machine can't run it (a Codex or OpenCode its
+	// base image didn't have, or the machine isn't running); Reason says why.
+	// An agent's chat switches only to a tool its machine has.
+	Missing bool `json:"missing,omitempty"`
 	// Accounts are the accounts the chat may run the tool on: Claude Code's
 	// each with its latest usage reading, Codex's too once it has one, Cursor's none.
 	// OpenCode has none to choose: its accounts are the project's, one per
@@ -583,8 +587,9 @@ type LeadRunner struct {
 	Accounts []LeadAccount `json:"accounts,omitempty"`
 }
 
-// LeadRunnerRequest chooses a lead's AI tool and, for Claude Code, Codex and
-// Cursor, its account ("" for the project's). It applies from the next message.
+// LeadRunnerRequest chooses a chat's AI tool and, for Claude Code, Codex and
+// Cursor, its account ("" for the project's). A lead's applies from its next
+// message; an agent's at once, between turns (…/agents/{project}/{agent}/chat/runner).
 type LeadRunnerRequest struct {
 	Tool    string `json:"tool"`
 	Account string `json:"account,omitempty"`
