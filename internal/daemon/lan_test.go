@@ -527,8 +527,13 @@ func TestLANRoute(t *testing.T) {
 		{"GET", "/v1/projects/p/files/read", ""},
 		{"GET", "/v1/projects/p/sessions/s/files/list", ""},
 		{"GET", "/v1/agents/p/a/files/sqlite", ""},
-		{"GET", "/v1/agents/p/a/diff", ""},
-		// A pull request's files and diffs are read; its worktree's diff is not.
+		// A live agent's diff is read (a file at a time, lanDiffRefusal); a
+		// past agent's, its diff's other routes and its files are not.
+		{"GET", "/v1/agents/p/a/diff", "read"},
+		{"POST", "/v1/agents/p/a/diff", ""},
+		{"GET", "/v1/agents/p/a/diff/x", ""},
+		{"GET", "/v1/archived-agents/p/a/diff", ""},
+		// A pull request's files and diffs are read.
 		{"GET", "/v1/projects/p/pulls/12/files", "read"},
 		{"GET", "/v1/projects/p/pulls/12/diff", "read"},
 		{"POST", "/v1/projects/p/pulls/12/diff", ""},

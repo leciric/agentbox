@@ -4,9 +4,9 @@
 // you scroll up to them. After t3code's features/threads/ThreadDetailScreen.tsx
 // and ThreadFeed.tsx (which uses LegendList; FlatList is enough here).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, Globe, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from 'lucide-react-native';
+import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
@@ -18,6 +18,7 @@ import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { AgentActionsButton } from '../agent/AgentActions.tsx';
+import { changesHref } from '../changes/diff.ts';
 import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.tsx';
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
 import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
@@ -40,6 +41,7 @@ export function ChatScreen() {
   const agentRef = lead ? undefined : `${parts[0]}/${parts[1]}`;
   const session = useSession();
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   // A project's chat is one of its sessions: the one the link named
@@ -102,6 +104,17 @@ export function ChatScreen() {
           home ? undefined : (
             <>
               <HerePeople project={project} agent={lead ? undefined : parts[1]} />
+              {agent && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mobile.changes.agentChanges', { name: agent.title || agent.name })}
+                  onPress={() => router.push(changesHref({ project: agent.project, agent: agent.name }))}
+                  style={styles.headerButton}
+                  hitSlop={6}
+                >
+                  <FileDiff size={20} color={colors.secondary} />
+                </Pressable>
+              )}
               {agent && can(session, 'chat') && <AgentActionsButton agent={agent} />}
             </>
           )
@@ -277,6 +290,7 @@ function WorkRow({ items, live }: { items: T.ChatItem[]; live: boolean }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   list: { paddingHorizontal: 14, paddingVertical: 12 },
   flip: { transform: [{ scaleY: -1 }] },
   empty: { color: colors.subtle, fontSize: 14, textAlign: 'center', padding: 24 },

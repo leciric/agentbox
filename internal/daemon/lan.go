@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -821,6 +822,12 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
+	if lanDiffRoute.MatchString(path) {
+		if why := lanDiffRefusal(r.URL.Query()); why != "" {
+			writeLANError(w, http.StatusForbidden, why)
+			return
+		}
+	}
 	if lanRetireRoute.MatchString(path) {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		var req api.RetireRequest
@@ -886,6 +893,33 @@ func (s *Server) lanAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		r2.Body = http.MaxBytesReader(w, r.Body, 96<<20)
 	}
 	routes.ServeHTTP(w, r2)
+}
+
+// lanDiffRoute is a live agent's diff, which a phone reads only as
+// lanDiffRefusal allows.
+var lanDiffRoute = regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/diff$`)
+
+// lanDiffRefusal says why a phone may not read an agent's diff as q asks, or
+// "" when it may: the list of its changed files (files=true), or one file's
+// patch (a single, non-empty path), and nothing else in the query. The whole
+// diff, its stat and the diff since a verdict stay the app's.
+func lanDiffRefusal(q url.Values) string {
+	const why = "a phone reads an agent's diff a file at a time: ?files=true, then ?path= for one file"
+	switch {
+	case len(q) != 1:
+		return why
+	case q.Has("files"):
+		if v := q["files"]; len(v) != 1 || v[0] != "true" {
+			return why
+		}
+	case q.Has("path"):
+		if v := q["path"]; len(v) != 1 || strings.TrimSpace(v[0]) == "" {
+			return why
+		}
+	default:
+		return why
+	}
+	return ""
 }
 
 // lanRetireRoute is retiring a project's agents, which a phone may do only
@@ -1079,6 +1113,12 @@ var lanReads = []*regexp.Regexp{
 	// a phone that may merge sees what it merges (read from GitHub, not the
 	// worktree: the code on the computer stays there).
 	regexp.MustCompile(`^/v1/projects/[^/]+/pulls/[0-9]+/(files|diff)$`),
+	// A live agent's diff against its base, as the review reads a big one: its
+	// changed files with their counts (?files=true), then one file's patch
+	// (?path=), so the phone shows what the agent changed before it's pushed.
+	// Only those two forms (lanDiffRefusal): never the whole diff at once, and
+	// never the worktree's files, which stay on the computer (lanRefused).
+	lanDiffRoute,
 	// A chat: its items, a search of them, the pictures and files sent in
 	// it, its background tasks' output, its cache card and its runners.
 	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
@@ -1212,7 +1252,7 @@ var lanRefused = []struct {
 		"GET /v1/agents/{project}/{agent}/files/status",
 		"GET /v1/agents/{project}/{agent}/files/sqlite",
 	}},
-	{"Agents' worktree diffs, and pull requests' details, labels and merging when green: the phone lists pull requests, shows a pull request's diff and merges one", []string{
+	{"Past agents' diffs, and pull requests' details, labels and merging when green: the phone lists pull requests, shows a pull request's diff and a live agent's a file at a time (lanDiffRefusal), and merges one", []string{
 		"POST /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"DELETE /v1/projects/{project}/pulls/{number}/merge-when-green",
 		"POST /v1/projects/{project}/pulls/{number}/labels",
@@ -1220,7 +1260,6 @@ var lanRefused = []struct {
 		"GET /v1/projects/{project}/pulls/{number}",
 		"GET /v1/projects/{project}/pulls/image",
 		"GET /v1/archived-agents/{project}/{agent}/diff",
-		"GET /v1/agents/{project}/{agent}/diff",
 	}},
 	{"The desktop app's customization (its colours, fonts, density, sidebar and custom CSS), which only the desktop app wears: the phone keeps a layout of its own", []string{
 		"GET /v1/customization",
