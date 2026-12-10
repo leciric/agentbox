@@ -8,7 +8,7 @@
 // ones needing you, then the latest to answer, first (projectList.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, MessageCircleQuestion, Smartphone } from 'lucide-react-native';
+import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, MessageCircleQuestion, Smartphone } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -89,7 +89,7 @@ export function HomeScreen() {
     <View style={styles.root}>
       <View style={[styles.top, { paddingTop: top + 10 }]}>
         <Text style={styles.heading}>{t('mobile.home.title')}</Text>
-        <Pressable onPress={() => router.push('/settings')} hitSlop={8} accessibilityRole="button" accessibilityLabel={t('mobile.settings.title')} style={styles.phoneChip}>
+        <Pressable onPress={() => router.push('/settings')} hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`${t('mobile.settings.title')}: ${session?.phone.name ?? ''}`} style={styles.phoneChip}>
           <Smartphone size={13} color={colors.muted} />
           <Text numberOfLines={1} style={styles.phoneChipText}>
             {session?.phone.name}
@@ -307,13 +307,17 @@ function Row({
   plain?: boolean;
   onPress: () => void;
 }) {
+  const t = useT();
+  const label = [title, status.text, status.command, subtitle, badge].filter(Boolean).join(', ');
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={t('mobile.a11y.openHint')}
       style={({ pressed }) => [styles.row, status.tone === 'urgent' && !plain && { backgroundColor: colors.amberSoft }, pressed && { backgroundColor: colors.raised }]}
     >
-      {icon}
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{icon}</View>
       <View style={styles.rowText}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           {title}

@@ -7,7 +7,7 @@
 // PendingUserInputCard.tsx.
 import { useMutation } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Check, ChevronRight, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, X, type LucideIcon } from 'lucide-react-native';
+import { Check, ChevronRight, MessageCircleQuestion, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, X, type LucideIcon } from '../../ui/lucide.tsx';
 import { useState, type ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
@@ -111,7 +111,7 @@ export function AgentPermissionCard({ item }: { item: T.ChatItem }) {
             <Text style={!waiting && { color: colors.secondary }}>{t('chat.agentPermission.asks', { agent: ap.title || ap.agent, action: ap.tool?.kind ?? '' })}</Text>
           </Head>
         </View>
-        <Pressable onPress={() => router.push(`/chat/${ap.ref.split('/').map(encodeURIComponent).join('/')}`)} hitSlop={8} style={styles.open}>
+        <Pressable onPress={() => router.push(`/chat/${ap.ref.split('/').map(encodeURIComponent).join('/')}`)} hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }} accessibilityRole="link" accessibilityLabel={t('chat.agentPermission.open')} style={styles.open}>
           <Text style={styles.link}>{t('chat.agentPermission.open')}</Text>
           <ChevronRight size={13} color={colors.subtle} />
         </Pressable>
@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
   detail: { color: colors.muted, fontSize: 12 },
   link: { color: colors.subtle, fontSize: 12 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end', marginTop: 4 },
-  option: { minHeight: 36, paddingHorizontal: 12 },
+  option: { minHeight: 44, paddingHorizontal: 12 },
   outcome: { fontSize: 12 },
   cant: { color: colors.subtle, fontSize: 12, lineHeight: 17 },
   answer: { gap: 8, marginTop: 4 },
