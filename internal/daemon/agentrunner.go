@@ -38,13 +38,15 @@ func (s *Server) agentRunners(ctx context.Context, a state.Agent) (api.LeadRunne
 	}
 	m := s.manager(nil)
 	out := api.LeadRunners{Tool: a.AI, ToolAccounts: map[string]string{}, ToolChosen: map[string]string{}}
-	inMachine := m.ToolsInMachine(ctx, a)
+	// A machine that isn't running can't say what it has: every tool is
+	// offered on its logins, and the switch itself says to start it first.
+	inMachine, _ := m.ToolsInMachine(ctx, a)
 	claudeAccounts, err := s.leadAccountRows(ctx, p)
 	if err != nil {
 		return out, err
 	}
 	for _, tool := range agent.LeadTools {
-		row := api.LeadRunner{Tool: tool, Name: agent.ChatAdapters[tool].Tool, Installed: inMachine[tool] == nil}
+		row := api.LeadRunner{Tool: tool, Name: agent.ChatAdapters[tool].Tool, Installed: inMachine != nil && inMachine[tool] == nil}
 		logins, loginErr := m.SwitchLogins(ctx, a, tool, "")
 		switch {
 		case inMachine[tool] != nil:

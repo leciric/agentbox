@@ -22,15 +22,13 @@ import (
 // it, nil when it can: Claude Code is in every base image and Cursor's SDK is
 // installed by the chat when missing, but Codex and OpenCode are optional
 // components, there only when the image the machine was made from had them.
-// A machine that isn't running can't be asked, and can't run any.
-func (m *Manager) ToolsInMachine(ctx context.Context, a state.Agent) map[string]error {
-	out := map[string]error{}
+// A machine that isn't running can't be asked: that is the error, and the map
+// is nil.
+func (m *Manager) ToolsInMachine(ctx context.Context, a state.Agent) (map[string]error, error) {
 	if err := m.requireRunning(ctx, a); err != nil {
-		for tool := range ChatAdapters {
-			out[tool] = err
-		}
-		return out
+		return nil, err
 	}
+	out := map[string]error{}
 	var found strings.Builder
 	_ = m.Incus.UserExec(ctx, a.Instance, m.User.Name, "for c in codex opencode; do command -v \"$c\" >/dev/null && echo \"$c\"; done; true", nil, &found, io.Discard)
 	have := strings.Fields(found.String())
@@ -41,7 +39,7 @@ func (m *Manager) ToolsInMachine(ctx context.Context, a state.Agent) map[string]
 				a.Ref(), adapter.Tool, adapter.Tool)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // SwitchLogins resolves the accounts an agent would run tool on: account
@@ -90,7 +88,11 @@ func (m *Manager) SwitchTool(ctx context.Context, a state.Agent, tool, account s
 	if _, ok := ChatAdapters[tool]; !ok {
 		return a, fmt.Errorf("unknown AI tool %q: use claude, codex, opencode or cursor", tool)
 	}
-	if err := m.ToolsInMachine(ctx, a)[tool]; err != nil {
+	inMachine, err := m.ToolsInMachine(ctx, a)
+	if err != nil {
+		return a, err
+	}
+	if err := inMachine[tool]; err != nil {
 		return a, err
 	}
 	logins, err := m.SwitchLogins(ctx, a, tool, account)
