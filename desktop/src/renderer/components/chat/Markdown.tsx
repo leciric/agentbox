@@ -7,13 +7,18 @@ import remarkGfm from 'remark-gfm';
 import { remarkHTMLImages } from '../../lib/pulls';
 import { heldBack } from '../../lib/plainText';
 import { openFence, richKind } from '../../lib/rich';
+import { splitBlocks } from '../../lib/smoothText';
+import { useSmoothText } from './useSmoothText';
 import { cn } from '../../lib/utils';
 import { CodeBlock } from './CodeBlock';
 import { GeneratingCard, RichBlock, RichContext } from './RichBlock';
 import { AgentMentions, MentionChip } from '../pip/mentionChip';
 import { mentionOf, remarkAgentMentions } from '../../lib/pip';
 
-// Markdown renders an AI tool's message. While it streams, new blocks fade in.
+// Markdown renders an AI tool's message. While it streams, it is revealed a
+// few characters a frame (useSmoothText), new blocks fade in, and only the
+// block still growing is parsed again (splitBlocks): the finished ones are
+// memoized. It counts as streaming until the reveal has caught up.
 //
 // Given imageSrc, it shows pictures too — the ones written as HTML <img> as
 // well, as GitHub's uploader writes them — loading each from where imageSrc
@@ -35,12 +40,14 @@ export const Markdown = memo(function Markdown({
   imageSrc?: (src: string) => string | undefined;
   rich?: boolean;
 }) {
-  const text = useMemo(() => (streaming ? heldBack(whole) : whole), [streaming, whole]);
+  const smooth = useSmoothText(whole, !!streaming);
+  const live = !!streaming || smooth.revealing;
+  const text = useMemo(() => (live ? heldBack(smooth.text) : smooth.text), [live, smooth.text]);
   const withImages = useMemo<Components>(
     () => (imageSrc ? { ...components, img: ({ src, alt, width }) => <MarkdownImage src={typeof src === 'string' ? src : ''} alt={alt} width={width} imageSrc={imageSrc} /> } : components),
     [imageSrc],
   );
-  const context = useMemo(() => ({ rich: !!rich, streaming: !!streaming }), [rich, streaming]);
+  const context = useMemo(() => ({ rich: !!rich, streaming: live }), [rich, live]);
   // A renderable block still open is a card while its message streams, and
   // its code if the stream ended without closing it, never a half-drawn page.
   const open = useMemo(() => (rich ? openFence(text) : null), [rich, text]);
@@ -49,15 +56,13 @@ export const Markdown = memo(function Markdown({
   const plugins = useMemo(() => [remarkGfm, ...(imageSrc ? [remarkHTMLImages] : []), ...(names?.size ? [remarkAgentMentions(names)] : [])], [imageSrc, names]);
   if (open) {
     return (
-      <div className={cn('chat-markdown', className)} data-streaming={streaming || undefined}>
+      <div className={cn('chat-markdown', className)} data-streaming={live || undefined}>
         <RichContext value={context}>
           {open.before.trim() && (
-            <ReactMarkdown remarkPlugins={plugins} components={withImages}>
-              {open.before}
-            </ReactMarkdown>
+            <Blocks text={open.before} plugins={plugins} components={withImages} />
           )}
         </RichContext>
-        {streaming ? (
+        {live ? (
           <GeneratingCard kind={open.kind} lines={open.lines} bytes={open.bytes} />
         ) : (
           <RichContext value={{ rich: false, streaming: false }}>
@@ -70,13 +75,29 @@ export const Markdown = memo(function Markdown({
     );
   }
   return (
-    <div className={cn('chat-markdown', className)} data-streaming={streaming || undefined}>
+    <div className={cn('chat-markdown', className)} data-streaming={live || undefined}>
       <RichContext value={context}>
-        <ReactMarkdown remarkPlugins={plugins} components={withImages}>
-          {text}
-        </ReactMarkdown>
+        <Blocks text={text} plugins={plugins} components={withImages} />
       </RichContext>
     </div>
+  );
+});
+
+type Plugins = NonNullable<Parameters<typeof ReactMarkdown>[0]['remarkPlugins']>;
+
+// Blocks renders markdown a top-level block at a time, each memoized: as a
+// message grows, only its last block changes and is parsed again. Keyed by
+// position, so the growing block, once finished, keeps its elements.
+function Blocks({ text, plugins, components }: { text: string; plugins: Plugins; components: Components }) {
+  const blocks = useMemo(() => splitBlocks(text), [text]);
+  return blocks.map((block, i) => <Block key={i} text={block} plugins={plugins} components={components} />);
+}
+
+const Block = memo(function Block({ text, plugins, components }: { text: string; plugins: Plugins; components: Components }) {
+  return (
+    <ReactMarkdown remarkPlugins={plugins} components={components}>
+      {text}
+    </ReactMarkdown>
   );
 });
 

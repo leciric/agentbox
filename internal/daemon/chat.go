@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
@@ -16,11 +18,45 @@ import (
 
 // The chat: each agent's AI tool behind its ACP adapter, run by package chat.
 
-// launchChat starts an ACP adapter: inside the agent, or on the host for a
-// project's lead, which has no machine of its own.
+// launchChat starts an ACP adapter: inside the agent, beside the daemon for a
+// project's lead, which has no machine of its own, and for the Home chat on
+// the user's computer when it can (launchHome).
 func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(string)) (*chat.Process, error) {
 	// The daemon's log, so what a failing chat did is recoverable afterwards.
 	m := s.manager(s.cfg.Log)
+	var where placed
+	if a.IsHome() {
+		var proc *chat.Process
+		if proc, where = s.launchHome(ctx, m, a, status); proc != nil {
+			return proc, nil
+		}
+	}
+	auth, err := m.ChatAuth(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if !a.IsLead() {
+		// A pool agent's works on while AgentBox is away (pooldetached.go).
+		if proc, err := s.launchPoolChat(ctx, m, a, status); proc != nil || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
+			return proc, nil
+		}
+		stderr := chat.NewTail()
+		p, err := m.ChatStart(ctx, a, status, stderr)
+		if err != nil {
+			return nil, err
+		}
+		if p != nil {
+			proc := chat.StartRemote(p.Stdin, p.Stdout, p, stderr)
+			proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
+			proc.ExitCause = func(waitErr error) string { return s.chatKilledWhy(a, waitErr) }
+			return proc, nil
+		}
+		// The incus command stands in for Incus (tests): ChatCommand below.
+	}
 	launch := m.ChatCommand
 	if a.IsLead() {
 		launch = m.LeadChatCommand
@@ -29,7 +65,18 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 	if err != nil {
 		return nil, err
 	}
-	return chat.StartCommand(cmd)
+	proc, err := chat.StartCommand(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if a.IsLead() {
+		// Under the lead chats' shared limit, before it starts anything.
+		s.capLeadChat(a, proc, cmd.Process.Pid)
+	}
+	// Its AI tool runs again: a turn that dies from here on is a failure.
+	s.agentBack(a.Ref())
+	proc.Notice, proc.Moved, proc.Auth = where.notice, where.moved || s.takeMovedChat(a.Ref()), auth
+	return proc, nil
 }
 
 // prepareChatModel writes the model a chat should start on, and the context it
@@ -49,7 +96,11 @@ func (s *Server) agentInfo(st agent.Status) api.Agent {
 	if st.State == "initializing" || st.State == state.AgentQueued {
 		// Still being made: whatever its chat, outcome or memory says is
 		// noise from the machine coming up, not news. It reads as starting
-		// in every client until the create job is done.
+		// in every client until the create job is done, or as waiting for
+		// the memory to boot its machine.
+		info.Memory = s.admitHold(info.Ref)
+		info.WaitingForImage = s.waitingOnImage(info.Ref)
+		info.CreateJob = s.makingJob(info.Ref)
 		return info
 	}
 	info.Chat = s.chat.State(info.Ref)
@@ -62,6 +113,9 @@ func (s *Server) agentInfo(st agent.Status) api.Agent {
 	}
 	info.ChangesRequested = s.changesRequested(context.Background(), info.Project, info.Name, info.Chat)
 	info.Memory = s.memoryHold(info.Ref)
+	info.Reclaimed = s.reclaimedOf(info.Ref, info.State)
+	info.Hold = holdOfInfo(info.Hold, info.State)
+	info.Goal = s.goalOf(context.Background(), info.Project, info.Name)
 	if p, ok := s.chat.Progress(info.Ref); ok {
 		info.StalledSince = p.Stalled
 	}
@@ -165,17 +219,74 @@ func (s *Server) sendChat(from agentFrom) func(http.ResponseWriter, *http.Reques
 		if err := readJSON(r, &req); err != nil {
 			return err
 		}
+		req.Author = shareAuthor(r.Context())
+		if req.To != "" {
+			if !a.IsLead() {
+				return errors.New("to is for a project's chat: write in the agent's own chat")
+			}
+			item, err := s.sendToAgent(r.Context(), a, req)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusAccepted, item)
+		}
+		// The agents this session of the chat makes from here count against
+		// the paired AgentBox that wrote this, or no one's (sharepeers.go):
+		// keyed by the session it lands in, whatever the path named.
+		undo := s.heardInChat(r.Context(), a)
+		// And where they run: here, or its own computer (sharemachines.go).
+		if err := s.choseRunOn(r.Context(), a, req.RunOn); err != nil {
+			undo()
+			return err
+		}
 		t, err := s.tellAgentMessage(r.Context(), a, req)
 		if err != nil {
+			undo()
 			return err
 		}
 		item := t.item
 		if a.IsLead() {
-			s.countFeature(agentFeature(a.AI, api.FeatureLeadTurnClaude, api.FeatureLeadTurnCodex, api.FeatureLeadTurnOpenCode, api.FeatureLeadTurnCursor))
+			s.countFeature(agentFeature(a.AI, api.FeatureLeadTurnClaude, api.FeatureLeadTurnCodex, api.FeatureLeadTurnOpenCode, api.FeatureLeadTurnCursor, api.FeatureLeadTurnGemini, api.FeatureLeadTurnCopilot))
 		} else {
 			s.countFeature(api.FeatureAgentTurn)
 		}
 		return writeJSON(w, http.StatusAccepted, item)
+	}
+}
+
+// editChatMessage changes the text of a message still waiting for the AI tool
+// (chat.Manager.EditWaiting); 409 once the tool has it.
+func (s *Server) editChatMessage(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		var req api.ChatMessageEdit
+		if err := readJSON(r, &req); err != nil {
+			return err
+		}
+		item, err := s.chat.EditWaiting(a, r.PathValue("item"), req.Text)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
+	}
+}
+
+// withdrawChatMessage takes back a message still waiting for the AI tool
+// (chat.Manager.WithdrawWaiting); 409 once the tool has it.
+func (s *Server) withdrawChatMessage(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		item, err := s.chat.WithdrawWaiting(a, r.PathValue("item"))
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
 	}
 }
 
@@ -224,6 +335,36 @@ func (s *Server) chatFile(from agentFrom) func(http.ResponseWriter, *http.Reques
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.ServeFile(w, r, path)
 		return nil
+	}
+}
+
+// chatBackgroundTask is one of a chat's background tasks with the end of its
+// output, or with ?before=<offset> the piece that ends there (?limit= bytes).
+func (s *Server) chatBackgroundTask(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		q := r.URL.Query()
+		var before, limit int64
+		if v := q.Get("before"); v != "" {
+			if before, err = strconv.ParseInt(v, 10, 64); err != nil || before < 0 {
+				return fmt.Errorf("before must be an offset into the output, not %q", v)
+			}
+		}
+		if v := q.Get("limit"); v != "" {
+			if limit, err = strconv.ParseInt(v, 10, 64); err != nil || limit < 0 {
+				return fmt.Errorf("limit must be a number of bytes, not %q", v)
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		detail, err := s.chat.BackgroundTask(ctx, a, r.PathValue("task"), before, limit)
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, detail)
 	}
 }
 
@@ -288,6 +429,25 @@ func (s *Server) answerChat(from agentFrom) func(http.ResponseWriter, *http.Requ
 	}
 }
 
+// dismissAgentPermission answers
+// POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss: the user
+// settles a card of an agent's permission request in the lead's chat by hand,
+// once it was dealt with somewhere the card never heard of. Only the card
+// changes (chat.Manager.DismissAgentPermission).
+func (s *Server) dismissAgentPermission(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		lead, err := from(r)
+		if err != nil {
+			return err
+		}
+		item, err := s.chat.DismissAgentPermission(lead, r.PathValue("item"))
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, item)
+	}
+}
+
 func (s *Server) setChatOption(from agentFrom) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		a, err := from(r)
@@ -318,7 +478,7 @@ func (s *Server) clearChat(from agentFrom) func(http.ResponseWriter, *http.Reque
 		}
 		// A new chat has no cache to lose.
 		if a.IsLead() {
-			s.settleLeadCache(a.Project, true)
+			s.settleLeadCache(a.Ref(), true)
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return nil

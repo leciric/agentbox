@@ -1,0 +1,18 @@
+# APIM: in the pattern, publishes an app's HTTP API to Azure API Management.
+# It does not apply to agentbox-pool, so this one only states that: the hub
+# is reached directly at hub.url by AgentBox daemons and runner pods over
+# long-lived WebSocket tunnels (yamux), with its own tokens (abx_k_…,
+# abx_q_…). A gateway in front would add a hop that cuts idle streams, has
+# nothing to authenticate, and on-prem RODC has no APIM of its own.
+# Keep the file so the repo's set of workflows matches the pattern; an app
+# that does expose an API replaces the step below with the pattern's.
+name: apim
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  skip:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "agentbox-pool exposes no API through APIM (see this file's header)."
