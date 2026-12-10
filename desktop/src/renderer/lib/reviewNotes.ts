@@ -90,6 +90,26 @@ export function splitGitDiff(text: string): FileDiffText[] {
   return out.map((f) => ({ path: f.path, patch: f.lines.join('\n').replace(/\n$/, '') }));
 }
 
+export interface DiffFileStat {
+  path: string;
+  added: number;
+  removed: number;
+  binary: boolean;
+}
+
+// parseNumstat reads the daemon's "added<TAB>removed<TAB>path" lines, or
+// undefined when the text isn't that (an older daemon sent the whole diff).
+export function parseNumstat(text: string): DiffFileStat[] | undefined {
+  const out: DiffFileStat[] = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
+    if (!m) return undefined;
+    out.push({ path: m[3], added: m[1] === '-' ? 0 : Number(m[1]), removed: m[2] === '-' ? 0 : Number(m[2]), binary: m[1] === '-' });
+  }
+  return out;
+}
+
 // drafts are the notes not sent yet, and sent the rest.
 export const drafts = (notes: readonly T.ReviewNote[]) => notes.filter((n) => n.status === 'draft');
 export const sent = (notes: readonly T.ReviewNote[]) => notes.filter((n) => n.status !== 'draft');
