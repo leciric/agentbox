@@ -60,6 +60,8 @@ type PullRequest struct {
 	Deletions int        `json:"deletions,omitempty"`
 	Comments  int        `json:"comments,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	// CreatedAt is when it was opened; only PullRequestsFrom reads it.
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
 	// BaseBranch and HeadBranch are what it would merge into, and its own
 	// branch.
 	BaseBranch string `json:"baseBranch,omitempty"`
@@ -101,6 +103,7 @@ type rawPR struct {
 	Additions int       `json:"additions"`
 	Deletions int       `json:"deletions"`
 	UpdatedAt time.Time `json:"updated_at"`
+	CreatedAt time.Time `json:"created_at"`
 	MergedAt  *string   `json:"merged_at"`
 	Labels    []Label   `json:"labels"`
 	User      *struct {
@@ -603,6 +606,33 @@ func (c Client) PullRequestsOnto(ctx context.Context, repo Repo, branch string) 
 	out := make([]PullRequest, len(list))
 	for i, pr := range list {
 		out[i] = pr.pullRequest()
+	}
+	return out, nil
+}
+
+// PullRequestsFrom lists the pull requests, open or not, whose head is
+// branch in the repository itself (not a fork's branch of that name), most
+// recently opened first. It is how an agent's pull request is found when
+// its commits can't be: a pool agent's branch that never came back to this
+// machine, say.
+func (c Client) PullRequestsFrom(ctx context.Context, repo Repo, branch string) ([]PullRequest, error) {
+	var list []rawPR
+	path := fmt.Sprintf("/repos/%s/%s/pulls?state=all&head=%s&sort=created&direction=desc&per_page=%d",
+		url.PathEscape(repo.Owner), url.PathEscape(repo.Name), url.QueryEscape(repo.Owner+":"+branch), pullRequestPageSize)
+	if err := c.get(ctx, path, &list); err != nil {
+		return nil, err
+	}
+	out := make([]PullRequest, 0, len(list))
+	for _, raw := range list {
+		if raw.Head.Ref != branch || raw.fork() {
+			continue
+		}
+		item := raw.pullRequest()
+		if !raw.CreatedAt.IsZero() {
+			created := raw.CreatedAt
+			item.CreatedAt = &created
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
