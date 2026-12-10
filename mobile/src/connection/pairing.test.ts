@@ -18,3 +18,10 @@ test('the local network is plain HTTP, the tunnel is not', () => {
   assert.equal(isPlainHTTP('http://192.168.1.20:7780'), true);
   assert.equal(isPlainHTTP('https://x.trycloudflare.com'), false);
 });
+
+test('the app\'s own link pairs too', () => {
+  assert.deepEqual(parsePairingLink('agentbox://pair?origin=http%3A%2F%2F192.168.1.20%3A7780&secret=abc'), { origin: 'http://192.168.1.20:7780', secret: 'abc' });
+  for (const raw of ['agentbox://pair', 'agentbox://pair?secret=x', 'agentbox://pair?origin=ftp%3A%2F%2Fh&secret=x', 'agentbox://other?origin=http%3A%2F%2Fh&secret=x', 'agentbox://pair?origin=nope&secret=x']) {
+    assert.equal(parsePairingLink(raw), null, raw);
+  }
+});

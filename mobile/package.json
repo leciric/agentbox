@@ -1,6 +1,6 @@
 {
   "name": "agentbox-mobile",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/metro-runtime": "~57.0.17",
@@ -10,11 +10,13 @@
     "expo-camera": "~57.0.6",
     "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.22",
+    "expo-dev-client": "~57.0.22",
     "expo-image": "~57.0.5",
     "expo-linking": "~57.0.13",
     "expo-localization": "~57.0.2",
     "expo-router": "~57.0.28",
     "expo-secure-store": "~57.0.4",
+    "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -39,6 +41,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "oxlint",
+    "check:sdk": "node scripts/check-target-sdk.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning --test \"src/**/*.test.ts\"",
     "dev:daemon": "node scripts/lan-forward.mjs"
