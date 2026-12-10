@@ -283,7 +283,7 @@ function safeRank(a: T.Agent): number {
 }
 
 // prOf is an agent's pull request, its open one before any it closed.
-function prOf(pulls: T.PullRequest[], agent: string): T.PullRequest | undefined {
+export function prOf(pulls: T.PullRequest[], agent: string): T.PullRequest | undefined {
   const own = pulls.filter((pr) => pr.agent === agent);
   return own.find((pr) => pr.state === 'open') ?? own[0];
 }

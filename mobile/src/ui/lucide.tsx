@@ -40,6 +40,7 @@ export const LogIn = hidden(L.LogIn);
 export const LogOut = hidden(L.LogOut);
 export const MessageCircleQuestion = hidden(L.MessageCircleQuestion);
 export const MessageSquare = hidden(L.MessageSquare);
+export const Images = hidden(L.Images);
 export const Minus = hidden(L.Minus);
 export const Monitor = hidden(L.Monitor);
 export const Moon = hidden(L.Moon);

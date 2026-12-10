@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
+import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
@@ -18,6 +18,7 @@ import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 import { AgentActionsButton } from '../agent/AgentActions.tsx';
+import { mediaRoute } from '../media/media.ts';
 import { changesHref } from '../changes/diff.ts';
 import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.tsx';
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
@@ -104,6 +105,7 @@ export function ChatScreen() {
           home ? undefined : (
             <>
               <HerePeople project={project} agent={lead ? undefined : parts[1]} />
+              {agent && <MediaButton agent={agent.ref} />}
               {agent && (
                 <Pressable
                   accessibilityRole="button"
@@ -284,6 +286,17 @@ function WorkRow({ items, live }: { items: T.ChatItem[]; live: boolean }) {
             </View>
           );
         })}
+    </Pressable>
+  );
+}
+
+// MediaButton opens the agent's Media screen: its screenshots and recordings.
+function MediaButton({ agent }: { agent: string }) {
+  const t = useT();
+  const router = useRouter();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={t('agent.tab.media')} onPress={() => router.push(mediaRoute(agent))} style={styles.headerButton} hitSlop={8} testID="chat-media">
+      <Images size={20} color={colors.secondary} />
     </Pressable>
   );
 }

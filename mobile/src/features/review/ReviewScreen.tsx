@@ -1,7 +1,8 @@
 // A project's review, within the phone's scopes: the agents ready to review
 // (#322), each with what it said when it finished, what it changed, its
 // screenshots and recordings (each before/after pair first, one half at a
-// time, a swipe flipping to the other), its case's claims as cards to mark
+// time, a swipe flipping to the other; a tap on a recording plays it full
+// screen, and Media opens all of the agent's, features/media), its case's claims as cards to mark
 // right or wrong (ClaimCards.tsx, L5 of the Case Review), and its pull
 // request, which a phone with the
 // "merge" scope merges after confirming it here (the daemon refuses a
@@ -13,7 +14,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, MessageSquare, Play } from '../../ui/lucide.tsx';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, GitMerge, Images, MessageSquare } from '../../ui/lucide.tsx';
 import { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
@@ -30,6 +31,9 @@ import { chatPath } from '../home/HomeScreen.tsx';
 import { Markdown } from '../threads/Markdown.tsx';
 import { mergeBlock, pickMethod, rememberMethod, useMergeMethod } from './merge.ts';
 import { ClaimCards } from './ClaimCards.tsx';
+import { indexOf, mediaRoute, viewable } from '../media/media.ts';
+import { MediaViewer } from '../media/MediaViewer.tsx';
+import { Poster, Still } from '../media/MediaTile.tsx';
 import { type Walk, advance, goBack, nextPending, position, startWalk } from './walk.ts';
 
 export function ReviewScreen() {
@@ -240,6 +244,11 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
   const router = useRouter();
   const media = useQuery({ queryKey: ['media', item.ref], queryFn: () => api.agentMedia(item.ref) });
   const { pairs, rest: shots } = pairUp((media.data ?? []).filter((m) => !m.removed && (m.kind === 'screenshot' || m.kind === 'recording')));
+  // A tap on a tile opens it full screen, among all the agent's, and plays a
+  // recording.
+  const all = viewable(media.data ?? []);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const view = (m: T.MediaItem) => setViewing(indexOf(all, m.id));
   return (
     <View style={styles.card}>
       <Pressable onPress={() => router.push(chatPath(item.ref))} style={styles.cardHead} accessibilityRole="button" accessibilityLabel={t('mobile.a11y.openChat', { name: item.title || item.agent })}>
@@ -257,34 +266,44 @@ function ReviewCard({ item, pulls, mayMerge, mayAnswer }: { item: T.ReviewItem; 
       )}
       <ClaimCards item={item} media={media.data ?? []} mayAnswer={mayAnswer} />
       {pairs.map((p) => (
-        <PairView key={p.key} pair={p} />
+        <PairView key={p.key} pair={p} onPlay={view} />
       ))}
       {shots.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.media}>
           {shots.map((m) => (
-            <View key={m.id} style={styles.shot}>
-              {m.kind === 'screenshot' ? (
-                <Image source={mediaSource(mediaFilePath(m.id))} style={styles.shotImage} contentFit="cover" accessibilityLabel={m.name} />
-              ) : (
-                <View style={[styles.shotImage, styles.recording]}>
-                  <Play size={22} color={colors.secondary} />
-                </View>
-              )}
+            <Pressable
+              key={m.id}
+              style={styles.shot}
+              onPress={() => view(m)}
+              accessibilityRole="imagebutton"
+              accessibilityLabel={`${m.name}. ${t(m.kind === 'recording' ? 'mobile.media.play' : 'mobile.review.claims.full')}`}
+              testID={`review-media-${m.id}`}
+            >
+              <Still item={m} style={styles.shotImage} small />
               <Text style={styles.shotName} numberOfLines={1}>
                 {m.name}
               </Text>
-            </View>
+            </Pressable>
           ))}
         </ScrollView>
       )}
+      {all.length > 0 && (
+        <Pressable onPress={() => router.push(mediaRoute(item.ref))} style={styles.allMedia} accessibilityRole="link" testID="review-all-media">
+          <Images size={16} color={colors.muted} />
+          <Text style={styles.allMediaText}>{t('mobile.media.all', { count: all.length })}</Text>
+          <ChevronRight size={16} color={colors.faint} />
+        </Pressable>
+      )}
       {item.pr && <PullRow project={item.project} pr={item.pr} pulls={pulls} mayMerge={mayMerge} />}
+      <MediaViewer items={all} index={viewing} onIndex={setViewing} onClose={() => setViewing(null)} />
     </View>
   );
 }
 
 // PairView is a before/after pair, one half at a time: a swipe across it,
-// or a tap, flips to the other.
-function PairView({ pair }: { pair: Pair }) {
+// or a tap, flips to the other. A tap on a recording's half plays it
+// (onPlay), full screen.
+function PairView({ pair, onPlay }: { pair: Pair; onPlay: (m: T.MediaItem) => void }) {
   const t = useT();
   const [side, setSide] = useState<Side>('before');
   const flip = () => setSide((s) => (s === 'before' ? 'after' : 'before'));
@@ -306,13 +325,15 @@ function PairView({ pair }: { pair: Pair }) {
   const aspect = m.meta.width && m.meta.height ? m.meta.width / m.meta.height : 16 / 10;
   return (
     <View style={styles.pair} {...swipe.panHandlers}>
-      <Pressable onPress={flip} accessibilityRole="button" accessibilityLabel={`${pair.name}: ${t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}. ${t('mobile.review.swipeToFlip')}`}>
+      <Pressable
+        onPress={m.kind === 'recording' ? () => onPlay(m) : flip}
+        accessibilityRole="button"
+        accessibilityLabel={`${pair.name}: ${t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}. ${t(m.kind === 'recording' ? 'mobile.media.play' : 'mobile.review.swipeToFlip')}`}
+      >
         {m.kind === 'screenshot' ? (
           <Image source={mediaSource(mediaFilePath(m.id))} style={[styles.pairImage, { aspectRatio: aspect }]} contentFit="contain" />
         ) : (
-          <View style={[styles.pairImage, styles.recording, { aspectRatio: aspect }]}>
-            <Play size={22} color={colors.secondary} />
-          </View>
+          <Poster item={m} style={[styles.pairImage, { aspectRatio: aspect }]} />
         )}
         <View style={styles.pairSide}>
           <Text style={styles.pairSideText}>{t(side === 'before' ? 'review.compare.before' : 'review.compare.after')}</Text>
@@ -407,8 +428,9 @@ const styles = StyleSheet.create({
   cardSub: { color: colors.subtle, fontSize: 12 },
   media: { gap: 10 },
   shot: { width: 150, gap: 4 },
+  allMedia: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  allMediaText: { flex: 1, color: colors.muted, fontSize: 13 },
   shotImage: { width: 150, height: 94, borderRadius: 10, backgroundColor: colors.raised },
-  recording: { alignItems: 'center', justifyContent: 'center' },
   shotName: { color: colors.subtle, fontSize: 11 },
   pair: { gap: 6 },
   pairImage: { width: '100%', borderRadius: 10, backgroundColor: colors.raised },
