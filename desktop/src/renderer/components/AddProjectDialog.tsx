@@ -221,8 +221,13 @@ export function AddProjectDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* overflow-x-hidden: once the form scrolls, the footer's full bleed
-          (-mx-6) is wider than the scrollbar leaves, by the scrollbar. */}
-      <DialogContent className="overflow-x-hidden">
+          (-mx-6) is wider than the scrollbar leaves, by the scrollbar.
+          max-w-2xl: three tabs, a folder field with Browse beside it and the
+          account rows need more than the usual max-w-lg (still capped at the
+          window less a margin by DialogContent's width). The one column is
+          minmax(0,1fr) so nothing wider can stretch it: an auto column grows
+          to its widest child, and overflow-x-hidden then cuts every row. */}
+      <DialogContent className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>{t('project.add.title')}</DialogTitle>
           <DialogDescription>
@@ -243,23 +248,25 @@ export function AddProjectDialog({
             clone.reset();
           }}
         >
-          <TabsList aria-label={t('project.add.modeAria')} className="w-full">
-            <TabsTrigger value="existing" className="flex-1">
+          {/* In a narrow window the tabs wrap onto a second line rather than
+              run out of the dialog. */}
+          <TabsList aria-label={t('project.add.modeAria')} className="h-auto w-full flex-wrap">
+            <TabsTrigger value="existing" className="min-w-fit flex-1">
               <FolderGit2 />
               {t('project.add.existing')}
             </TabsTrigger>
-            <TabsTrigger value="new" className="flex-1">
+            <TabsTrigger value="new" className="min-w-fit flex-1">
               <FolderPlus />
               {t('project.add.new')}
             </TabsTrigger>
-            <TabsTrigger value="clone" className="flex-1" data-add-project-clone>
+            <TabsTrigger value="clone" className="min-w-fit flex-1" data-add-project-clone>
               <Link />
               {t('project.add.clone')}
             </TabsTrigger>
           </TabsList>
         </Tabs>
         <form
-          className="grid gap-4"
+          className="grid grid-cols-[minmax(0,1fr)] gap-4 break-words"
           onSubmit={(event) => {
             event.preventDefault();
             if (!cloning || folderExists) {
@@ -292,13 +299,13 @@ export function AddProjectDialog({
                 <div className="flex gap-2">
                   <Input
                     id="project-clone-folder"
-                    className="font-mono text-ui"
+                    className="min-w-0 font-mono text-ui"
                     placeholder="/home/you/src"
                     value={cloneParent}
                     onChange={(event) => setCloneParent(event.target.value)}
                   />
                   {!remote && (
-                    <Button onClick={() => void browse(setCloneParent)}>
+                    <Button className="shrink-0" onClick={() => void browse(setCloneParent)}>
                       <FolderOpen />
                       {t('project.add.browse')}
                     </Button>
@@ -315,13 +322,13 @@ export function AddProjectDialog({
                 <div className="flex gap-2">
                   <Input
                     id="project-parent"
-                    className="font-mono text-ui"
+                    className="min-w-0 font-mono text-ui"
                     placeholder="/home/you/code"
                     value={parent}
                     onChange={(event) => setParent(event.target.value)}
                   />
                   {!remote && (
-                    <Button onClick={() => void browse(setParent)}>
+                    <Button className="shrink-0" onClick={() => void browse(setParent)}>
                       <FolderOpen />
                       {t('project.add.browse')}
                     </Button>
@@ -348,13 +355,13 @@ export function AddProjectDialog({
                 <Input
                   id="project-path"
                   autoFocus
-                  className="font-mono text-ui"
+                  className="min-w-0 font-mono text-ui"
                   placeholder="/home/you/code/my-app"
                   value={path}
                   onChange={(event) => setPath(event.target.value)}
                 />
                 {!remote && (
-                  <Button onClick={() => void browse(setPath)}>
+                  <Button className="shrink-0" onClick={() => void browse(setPath)}>
                     <FolderOpen />
                     {t('project.add.browse')}
                   </Button>
@@ -373,7 +380,8 @@ export function AddProjectDialog({
             </Field>
           )}
           <Field label={t('project.add.toolLabel')} htmlFor="project-agent-tool" hint={t('project.add.toolHint')}>
-            <Select id="project-agent-tool" value={agentTool} onChange={setAgentTool}>
+            {/* min-w-0: Field's column is auto, and a long choice would widen it. */}
+            <Select id="project-agent-tool" className="min-w-0" value={agentTool} onChange={setAgentTool}>
               <SelectOption value="">{t('defaults.project.toolNone')}</SelectOption>
               {['claude', 'codex', 'opencode', 'cursor', 'gemini', 'copilot'].map((tool) => (
                 <SelectOption key={tool} value={tool}>
@@ -477,7 +485,7 @@ export function AddProjectDialog({
             (add.error || (clone.error && !badLink)) && <Notice>{errorMessage(add.error ?? clone.error)}</Notice>
           )}
           {/* Kept in view at the bottom of the dialog, however long the form. */}
-          <DialogFooter>
+          <DialogFooter className="flex-wrap">
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               {t('common.cancel')}
             </Button>
