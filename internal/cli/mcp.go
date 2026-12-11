@@ -1407,9 +1407,7 @@ func describeIssues(in api.ProjectIssues) string {
 }
 
 // hookVarsDoc is create_agent's and fan_out's hook_vars.
-var hookVarsDoc = map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
-	"description": "strings by name for the project's lifecycle hooks (hooks), which read them as {{vars.<name>}} and may run only " +
-		"when one is set or unset: give {\"card\": \"632\"} when the task already has board card #632, so a hook that makes one is skipped"}
+var hookVarsDoc = map[string]any{"type": "object", "description": "for hooks: {{vars.<name>}}"}
 
 // describeConnectors is list_resources' connectors.
 func describeConnectors(found []api.Connector) string {

@@ -174,8 +174,9 @@ func TestLeadToolsBudget(t *testing.T) {
 	// KiB more for placement on create_agent and fan_out. Half a KiB more for
 	// move_agent, which moves an agent between this machine and a pool. 4 KiB
 	// more for hooks, the agent lifecycle hooks, whose schema carries the
-	// placeholders a hook's arguments may use.
-	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10
+	// placeholders a hook's arguments may use. Half a KiB more for hook_vars
+	// on create_agent and fan_out, and a hook's when.
+	const budget = 29<<10 + 1<<9 + 1<<9 + 1<<9 + 1<<9 + 4<<10 + 1<<9
 	if len(raw) > budget {
 		t.Errorf("the lead's tools are %d bytes, over the %d budget", len(raw), budget)
 	}

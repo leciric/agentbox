@@ -27,12 +27,8 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 			"stopped or destroyed (after_retire: close that ticket, post the pull request). Every way of creating an agent runs " +
 			"them, yours and the user's. A failed hook doesn't stop anything: you are told in a line and it shows on the agent; " +
 			"only a before_create hook marked required refuses the create. Make one when the user asks for something to happen " +
-			"for every agent; test it before you rely on it. create_agent and fan_out take hook_vars, strings by name kept on " +
-			"the agent, which templates read as {{vars.<name>}}; when makes a hook conditional on one, as vars.card (runs only " +
-			"when it isn't empty) or !vars.card (only when it is): a before_create hook that opens a board card can take when " +
-			"!vars.card, so an agent created with hook_vars {card: ...} keeps the card it has; a skipped hook records no run, and " +
-			"its before.<hook>.ok is false. A placeholder may list fallbacks, {{before.board-card.json.card.id | vars.card}}: " +
-			"the first neither empty nor null. Actions: list, create, edit (fields left out stay), delete, test " +
+			"for every agent; test it before you rely on it. when vars.card (or !vars.card) runs it only if that hook_vars " +
+			"is set (unset); {{a | b}}: first not empty. Actions: list, create, edit (fields left out stay), delete, test " +
 			"(renders the arguments for a sample agent, or a real agent named by agent; call true makes the real call).",
 		Schema: object([]string{"action"}, map[string]any{
 			"action":    choiceOf("what to do", "list", "create", "edit", "delete", "test"),
@@ -45,15 +41,14 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 				"hold placeholders: a string that is only one placeholder becomes its value (a number, an object), otherwise it is " +
 				"written in as text. " + vars.String()},
 			"required":        map[string]any{"type": "boolean", "description": "before_create only: refuse the create when it fails"},
-			"when":            str("create or edit: run only when vars.<name> isn't empty, or with !vars.<name> only when it is; \"\" (edit) runs it always"),
+			"when":            str("vars.<name> or !vars.<name>; \"\" always"),
 			"timeout_seconds": map[string]any{"type": "integer", "description": "how long one call may take, up to 300; leave it out for 30"},
 			"agent":           str("test: a real agent of this project, now or past, whose facts (and before_create results) to use"),
 			"call":            map[string]any{"type": "boolean", "description": "test: make the real call, which does whatever the tool does"},
 			"before": map[string]any{"type": "object", "description": "test of an after_retire hook: stand-in before_create results, " +
 				"by hook name, as the text each returned", "additionalProperties": map[string]any{"type": "string"}},
 			"pr_url": str("test of an after_retire hook: a stand-in pull request URL"),
-			"vars": map[string]any{"type": "object", "description": "test: stand-in hook_vars, by name, over the agent's own",
-				"additionalProperties": map[string]any{"type": "string"}},
+			"vars":   map[string]any{"type": "object", "description": "test: stand-in hook_vars"},
 		}),
 		Run: func(args json.RawMessage) (string, error) {
 			var in struct {

@@ -51,7 +51,7 @@ var Variables = []struct{ Name, About string }{
 	{"model", "the model it was asked to start on; empty for the project's default"},
 	{"ai", "its AI tool: claude, codex, opencode or cursor"},
 	{"event", "before_create or after_retire"},
-	{"vars.<name>", "what the agent was created with as hook_vars, by name; empty when it wasn't given"},
+	{"vars.<name>", "its hook_vars value, or empty"},
 	{"how", "after_retire: stop or destroy"},
 	{"reason", "after_retire: why, like retired, destroyed, merged, or the cleanup's reason"},
 	{"pr.url", "after_retire: its pull request's URL, empty when it has none"},
@@ -60,7 +60,7 @@ var Variables = []struct{ Name, About string }{
 	{"pr.state", "after_retire: open, closed or merged"},
 	{"before.<hook>.result", "after_retire: what that before_create hook's tool returned for this agent, as text"},
 	{"before.<hook>.json.<path>", "after_retire: a value inside it, when it returned JSON: dot-separated keys and array indexes, like before.ticket.json.issue.id"},
-	{"before.<hook>.ok", "after_retire: whether that call succeeded; false when it didn't run, as when its when skipped it"},
+	{"before.<hook>.ok", "after_retire: whether that call succeeded"},
 	{"before.<hook>.error", "after_retire: why it failed"},
 }
 

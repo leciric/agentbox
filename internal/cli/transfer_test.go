@@ -31,7 +31,10 @@ func TestExportChoices(t *testing.T) {
 	for _, bad := range []func() error{
 		func() error { _, err := exportChoices(pv, []string{"nope"}, nil, nil, nil, false, false); return err },
 		func() error { _, err := exportChoices(pv, nil, []string{"bogus"}, nil, nil, false, false); return err },
-		func() error { _, err := exportChoices(pv, nil, nil, []string{"other:memory"}, nil, false, false); return err },
+		func() error {
+			_, err := exportChoices(pv, nil, nil, []string{"other:memory"}, nil, false, false)
+			return err
+		},
 		func() error { _, err := exportChoices(pv, nil, nil, nil, []string{"gitlab"}, false, false); return err },
 	} {
 		if bad() == nil {
