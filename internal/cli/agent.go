@@ -193,6 +193,7 @@ func newCreateCmd(a *app) *cobra.Command {
 		goal                  string
 		goalChecks            []string
 		goalBudget            int
+		hookVars              []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create <project>",
@@ -210,6 +211,16 @@ func newCreateCmd(a *app) *cobra.Command {
 			}
 			if f.Changed("context-window") {
 				req.ContextWindow = &window
+			}
+			for _, kv := range hookVars {
+				name, value, ok := strings.Cut(kv, "=")
+				if !ok {
+					return fmt.Errorf("--hook-var %q: give it as name=value", kv)
+				}
+				if req.HookVars == nil {
+					req.HookVars = map[string]string{}
+				}
+				req.HookVars[strings.TrimSpace(name)] = value
 			}
 			req.Goal = goalSpec(goal, goalChecks, goalBudget)
 			if req.Goal == nil && (len(goalChecks) > 0 || goalBudget != 0) {
@@ -264,6 +275,7 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&goal, "goal", "", "what done looks like; after each turn AgentBox runs the --goal-check checks and sends the agent back until they pass")
 	f.StringArrayVar(&goalChecks, "goal-check", nil, "with --goal: pr_open, ci_green (its pull request's checks all passed), or a shell command that must exit 0 in its worktree; repeat it for several")
 	f.IntVar(&goalBudget, "goal-budget", 0, "with --goal: the most times the agent is sent back (default 10)")
+	f.StringArrayVar(&hookVars, "hook-var", nil, "a variable for the project's lifecycle hooks, as name=value, which they read as {{vars.<name>}}; repeat it for several")
 	f.BoolVar(&req.NoEnv, "no-env", false, "don't copy gitignored env files from the project")
 	f.BoolVar(&req.Clean, "clean", false, "start from the base image even if the project has a saved base")
 	f.BoolVar(&req.CatchUp, "catch-up", false, "bring the machine up to the current base image's packages and agent tools before its task: how a project base is refreshed")

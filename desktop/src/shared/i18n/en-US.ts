@@ -2028,6 +2028,7 @@ export const enUS = {
   'defaults.project.hookBeforeCreate': 'Before create',
   'defaults.project.hookAfterRetire': 'After retire',
   'defaults.project.hookRequired': 'Required',
+  'defaults.project.hookWhen': 'Runs only when',
   'defaults.project.hookCalls': 'Calls {tool} on {connector}, within {seconds}s',
   'defaults.project.hookArguments': 'Arguments',
   'defaults.project.hookNeverRan': 'Hasn’t run yet.',

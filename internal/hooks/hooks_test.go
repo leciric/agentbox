@@ -84,3 +84,111 @@ func TestResultJSON(t *testing.T) {
 		t.Errorf("plain: %s", got)
 	}
 }
+
+func TestRenderVars(t *testing.T) {
+	f := Facts{
+		Event: AfterRetire, Vars: map[string]string{"card": "632", "empty": ""},
+		Before: map[string]Result{
+			"board-card": {OK: true, JSON: json.RawMessage(`{"card":{"id":"700","none":null}}`)},
+		},
+	}
+	tests := []struct{ name, template, want string }{
+		{"var", `{"c":"{{vars.card}}","t":"card #{{ vars.card }}"}`, `{"c":"632","t":"card #632"}`},
+		{"missing var is empty", `{"m":"{{vars.nope}}","t":"[{{vars.nope}}]"}`, `{"m":"","t":"[]"}`},
+		{"fallback takes the first", `{"id":"{{before.board-card.json.card.id | vars.card}}"}`, `{"id":"700"}`},
+		{"fallback past null", `{"id":"{{before.board-card.json.card.none | vars.card}}"}`, `{"id":"632"}`},
+		{"fallback past a hook that didn't run", `{"id":"{{before.skipped.json.card.id|vars.card}}","in":"#{{before.skipped.result | vars.card}}"}`, `{"id":"632","in":"#632"}`},
+		{"fallback past empty", `{"id":"{{vars.empty | vars.card}}"}`, `{"id":"632"}`},
+		{"fallback all empty is the last", `{"a":"{{vars.empty | before.skipped.json.id}}","b":"{{before.skipped.json.id | vars.nope}}"}`, `{"a":null,"b":""}`},
+		{"a hook that didn't run isn't ok", `{"ok":"{{before.skipped.ok}}","ran":"{{before.board-card.ok}}"}`, `{"ok":false,"ran":true}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render(tt.template, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+	// Before create, the vars are there too.
+	got, err := Render(`{"c":"{{vars.card}}"}`, Facts{Event: BeforeCreate, Vars: map[string]string{"card": "9"}})
+	if err != nil || string(got) != `{"c":"9"}` {
+		t.Errorf("before_create: %s, %v", got, err)
+	}
+}
+
+func TestCheckFallbacksAndVars(t *testing.T) {
+	used, err := Check(`{"id":"{{before.board-card.json.card.id | vars.card}}","t":"{{ title|agent }}"}`)
+	if err != nil || strings.Join(used, ",") != "before.board-card.json.card.id,vars.card,title,agent" {
+		t.Errorf("used = %v, %v", used, err)
+	}
+	for _, bad := range []string{
+		`{"a":"{{vars.card | titel}}"}`, // each alternative is checked
+		`{"a":"{{before.x | vars.card}}"}`,
+		`{"a":"{{vars.card |}}"}`,
+		`{"a":"{{ | vars.card}}"}`,
+		`{"a":"{{vars}}"}`,
+		`{"a":"{{vars.a.b}}"}`,
+		`{"a":"{{vars.has space}}"}`,
+		`{"a":"{{title agent}}"}`,
+	} {
+		if _, err := Check(bad); err == nil {
+			t.Errorf("Check(%s) took it", bad)
+		}
+	}
+	if AfterRetireOnly("vars.card") {
+		t.Error("vars are for both events")
+	}
+}
+
+func TestWhen(t *testing.T) {
+	vars := map[string]string{"card": "632", "empty": ""}
+	for _, tt := range []struct {
+		when string
+		runs bool
+	}{
+		{"", true}, {"vars.card", true}, {"!vars.card", false}, {" ! vars.card ", false},
+		{"vars.empty", false}, {"!vars.empty", true}, {"vars.nope", false}, {"!vars.nope", true},
+	} {
+		if err := CheckWhen(tt.when); err != nil {
+			t.Errorf("CheckWhen(%q): %v", tt.when, err)
+		}
+		if got := Runs(tt.when, vars); got != tt.runs {
+			t.Errorf("Runs(%q) = %v, want %v", tt.when, got, tt.runs)
+		}
+	}
+	if !Runs("", nil) || Runs("vars.card", nil) || !Runs("!vars.card", nil) {
+		t.Error("with no vars")
+	}
+	for _, bad := range []string{"card", "vars.", "vars.a.b", "title", "!!vars.card", "{{vars.card}}", "vars.card == 1"} {
+		if CheckWhen(bad) == nil {
+			t.Errorf("CheckWhen(%q) took it", bad)
+		}
+		if Runs(bad, vars) {
+			t.Errorf("Runs(%q) ran a condition that doesn't parse", bad)
+		}
+	}
+}
+
+func TestCheckVars(t *testing.T) {
+	if err := CheckVars(map[string]string{"card": "632", "board_id": "", "x-1": "y"}); err != nil {
+		t.Error(err)
+	}
+	if err := CheckVars(nil); err != nil {
+		t.Error(err)
+	}
+	many := map[string]string{}
+	for i := range MaxVars + 1 {
+		many[strings.Repeat("a", i+1)] = "v"
+	}
+	for _, bad := range []map[string]string{
+		{"": "x"}, {"a.b": "x"}, {"has space": "x"}, {"card": strings.Repeat("x", MaxVarValue+1)}, many,
+	} {
+		if CheckVars(bad) == nil {
+			t.Errorf("CheckVars(%v) took it", len(bad))
+		}
+	}
+}

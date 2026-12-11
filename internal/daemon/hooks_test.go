@@ -17,9 +17,14 @@ import (
 // hooksDaemon is a daemon with hello-stack, a connector named notion (the
 // fake Notion, AgentBox-wide, signed in with a token) and the lead's client.
 func hooksDaemon(t *testing.T) (testDaemon, *api.Client) {
+	return hooksDaemonWith(t, runningAgent01)
+}
+
+// hooksDaemonWith is hooksDaemon with those instances running.
+func hooksDaemonWith(t *testing.T, instances string) (testDaemon, *api.Client) {
 	t.Helper()
 	ctx := context.Background()
-	d := startTestDaemon(t, t.TempDir(), recordingIncus, testConfig{instances: runningAgent01})
+	d := startTestDaemon(t, t.TempDir(), recordingIncus, testConfig{instances: instances})
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,5 +284,140 @@ func TestHooksRefuseWhatCouldNeverWork(t *testing.T) {
 	}
 	if list, err := lead.LeadHooks(ctx); err != nil || len(list) != 0 {
 		t.Errorf("after deleting: %+v, %v", list, err)
+	}
+}
+
+// hook_vars are kept on the agent and read as {{vars.<name>}}; a hook's when
+// skips it without a run, and a skipped before_create hook's before.<hook>
+// is absent, so a fallback takes the variable instead.
+func TestHooksVarsAndWhen(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemonWith(t, `[`+
+		`{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},`+
+		`{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}}]`)
+
+	add := func(req api.HookRequest) {
+		t.Helper()
+		if _, err := lead.LeadAddHook(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(api.HookRequest{
+		Name: ptr("board-card"), Event: ptr(api.HookBeforeCreate), Connector: ptr("notion"), Tool: ptr("notion-search"),
+		Arguments: ptr(`{"query": "card for {{title}}{{vars.board}}"}`), When: ptr("!vars.card"),
+	})
+	add(api.HookRequest{
+		Name: ptr("close"), Event: ptr(api.HookAfterRetire), Connector: ptr("notion"), Tool: ptr("notion-search"),
+		Arguments: ptr(`{"query": "close {{before.board-card.result | vars.card}} ok={{before.board-card.ok}}"}`),
+	})
+	add(api.HookRequest{
+		Name: ptr("comment"), Event: ptr(api.HookAfterRetire), Connector: ptr("notion"), Tool: ptr("notion-search"),
+		Arguments: ptr(`{"query": "comment on {{vars.card}}"}`), When: ptr("vars.card"),
+	})
+	if _, err := lead.LeadAddHook(ctx, api.HookRequest{
+		Name: ptr("bad"), Event: ptr(api.HookAfterRetire), Connector: ptr("notion"), Tool: ptr("notion-search"), When: ptr("card"),
+	}); err == nil {
+		t.Error("a when that isn't vars.<name> was taken")
+	}
+	if _, err := d.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", AI: "none", HookVars: map[string]string{"a.b": "x"}}); err == nil {
+		t.Error("a hook variable a template can't name was taken")
+	}
+
+	create := func(name, title string, vars map[string]string) state.Agent {
+		t.Helper()
+		job, err := d.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", Name: name, Title: title, AI: "none", HookVars: vars})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var j api.Job
+		waitFor(t, name+" to be created", func() bool {
+			j, err = d.client.Job(ctx, job.ID)
+			return err == nil && j.Done()
+		})
+		if j.Status != api.JobSucceeded {
+			t.Fatalf("creating %s = %s: %s", name, j.Status, j.Error)
+		}
+		a, err := d.srv.store.Agent(ctx, "hello-stack", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	retire := func(a state.Agent) {
+		t.Helper()
+		if err := d.srv.retireOne(ctx, d.srv.manager(nil), a, api.RetireStop); err != nil {
+			t.Fatal(err)
+		}
+		d.srv.hookRuns.Wait()
+	}
+	runs := func(agent, event string) map[string]state.HookRun {
+		t.Helper()
+		list, err := d.srv.store.AgentHookRuns(ctx, "hello-stack", agent, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]state.HookRun{}
+		for _, r := range list {
+			out[r.HookName] = r
+		}
+		return out
+	}
+
+	// No card: board-card makes one, close reads it, comment is skipped.
+	a1 := create("agent-01", "Reminders", map[string]string{"board": " on board 7"})
+	if r := runs("agent-01", state.HookBeforeCreate)["board-card"]; !r.OK || r.Arguments != `{"query":"card for Reminders on board 7"}` {
+		t.Errorf("agent-01's board-card = %+v", r)
+	}
+	retire(a1)
+	after := runs("agent-01", state.HookAfterRetire)
+	if r := after["close"]; len(after) != 1 || r.Arguments != `{"query":"close found: card for Reminders on board 7 ok=true"}` {
+		t.Errorf("agent-01's after_retire runs = %+v", after)
+	}
+
+	// A card given: board-card is skipped with no run, close falls back to
+	// the variable, and comment runs.
+	a2 := create("agent-02", "Login", map[string]string{"card": "632"})
+	if a2.HookVars["card"] != "632" {
+		t.Errorf("agent-02's hook vars = %v", a2.HookVars)
+	}
+	if before := runs("agent-02", state.HookBeforeCreate); len(before) != 0 {
+		t.Errorf("a skipped hook ran: %+v", before)
+	}
+	retire(a2)
+	after = runs("agent-02", state.HookAfterRetire)
+	if r := after["close"]; r.Arguments != `{"query":"close 632 ok=false"}` {
+		t.Errorf("agent-02's close = %+v", r)
+	}
+	if r := after["comment"]; !r.OK || r.Arguments != `{"query":"comment on 632"}` {
+		t.Errorf("agent-02's comment = %+v", r)
+	}
+
+	// A test says a hook its when skips would be skipped; vars stand in.
+	run, err := lead.LeadTestHook(ctx, "board-card", api.HookTestRequest{Vars: map[string]string{"card": "1"}})
+	if err != nil || !run.Skipped {
+		t.Errorf("test with a card = %+v, %v", run, err)
+	}
+	run, err = lead.LeadTestHook(ctx, "close", api.HookTestRequest{Agent: "agent-02"})
+	if err != nil || run.Skipped || run.Arguments != `{"query":"close 632 ok=false"}` {
+		t.Errorf("test for agent-02 = %+v, %v", run, err)
+	}
+	list, err := lead.LeadHooks(ctx)
+	if err != nil || len(list) != 3 || list[0].When != "!vars.card" {
+		t.Errorf("LeadHooks() = %+v, %v", list, err)
+	}
+}
+
+// fan_out hands its hook_vars to every agent it makes, checked as
+// create_agent's are.
+func TestFanOutHookVars(t *testing.T) {
+	t.Parallel()
+	_, lead := hooksDaemon(t)
+	_, err := lead.ProjectFanOut(context.Background(), api.FanOutRequest{
+		Title: "Reminders page", Task: "Add it", Variants: []api.FanOutVariant{{AI: "none"}, {AI: "none"}},
+		HookVars: map[string]string{"bad name": "x"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "hook_vars") {
+		t.Errorf("fan_out with a bad hook variable = %v", err)
 	}
 }

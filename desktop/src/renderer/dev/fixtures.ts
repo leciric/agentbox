@@ -3339,6 +3339,7 @@ export function hookFixtures(): T.Hook[] {
       tool: 'create_issue',
       arguments: '{"team":"AGB","title":"{{title}}","description":"{{task}}\\n\\nAgent {{agent}} on {{branch}}","labels":["agentbox"]}',
       required: true,
+      when: '!vars.ticket',
       runs: 42,
       failed: 1,
       lastRun: {

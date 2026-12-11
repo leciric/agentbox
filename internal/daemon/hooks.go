@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,6 +36,12 @@ import (
 //
 // Each before_create run is kept per agent (hook_runs), and is what that
 // agent's after_retire hooks read as before.<hook>.
+//
+// The agent's creator may give its hooks variables (CreateAgentRequest
+// .HookVars, kept on the agent), read as {{vars.<name>}} in both events. A
+// hook's When tests one of them, so a before_create hook that makes a board
+// card can be skipped for a task that has one: a skipped hook records no run,
+// and its before.<hook> is absent (ok false).
 
 const (
 	defaultHookTimeout = 30 * time.Second
@@ -169,12 +176,15 @@ func (s *Server) beforeCreate(req api.CreateAgentRequest) func(context.Context, 
 		}
 		f := hooks.Facts{
 			Project: a.Project, Agent: a.Name, Title: a.Title, Task: strings.TrimSpace(req.Task), Branch: a.Branch,
-			AI: a.AI, Event: hooks.BeforeCreate,
+			AI: a.AI, Event: hooks.BeforeCreate, Vars: req.HookVars,
 		}
 		if req.Model != nil {
 			f.Model = *req.Model
 		}
 		for _, h := range list {
+			if !hooks.Runs(h.When, f.Vars) {
+				continue
+			}
 			run := s.runHook(ctx, h, f, false)
 			if !run.OK && h.Required {
 				// Kept, for the hook's last run, but not shown on an agent
@@ -225,7 +235,7 @@ func (s *Server) afterRetire(ctx context.Context, a state.Agent, how, reason str
 		return
 	}
 	list = slices.DeleteFunc(list, func(h state.Hook) bool {
-		return slices.ContainsFunc(ran, func(r state.HookRun) bool { return r.Hook == h.ID })
+		return !hooks.Runs(h.When, a.HookVars) || slices.ContainsFunc(ran, func(r state.HookRun) bool { return r.Hook == h.ID })
 	})
 	if len(list) == 0 {
 		return
@@ -242,7 +252,7 @@ func (s *Server) afterRetire(ctx context.Context, a state.Agent, how, reason str
 func (s *Server) retiredFacts(ctx context.Context, a state.Agent, how, reason string) hooks.Facts {
 	f := hooks.Facts{
 		Project: a.Project, Agent: a.Name, Title: a.Title, Branch: a.Branch, AI: a.AI,
-		Event: hooks.AfterRetire, How: how, Reason: reason,
+		Event: hooks.AfterRetire, How: how, Reason: reason, Vars: a.HookVars,
 	}
 	var pr state.ArchivedPR
 	if arch, err := s.store.ArchivedAgentByName(ctx, a.Project, a.Name); err == nil {
@@ -415,6 +425,9 @@ func (s *Server) applyHookRequest(ctx context.Context, h *state.Hook, req api.Ho
 	if req.Required != nil {
 		h.Required = *req.Required
 	}
+	if req.When != nil {
+		h.When = strings.TrimSpace(*req.When)
+	}
 	if req.TimeoutSeconds != nil {
 		h.Timeout = time.Duration(*req.TimeoutSeconds) * time.Second
 	}
@@ -433,6 +446,9 @@ func (s *Server) applyHookRequest(ctx context.Context, h *state.Hook, req api.Ho
 	}
 	used, err := hooks.Check(h.Arguments)
 	if err != nil {
+		return err
+	}
+	if err := hooks.CheckWhen(h.When); err != nil {
 		return err
 	}
 	if h.Event == hooks.BeforeCreate {
@@ -467,6 +483,9 @@ func (s *Server) testHook(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if !hooks.Runs(h.When, f.Vars) {
+		return writeJSON(w, http.StatusOK, api.HookRun{Hook: h.ID, Name: h.Name, Event: h.Event, Agent: sample.Name, Test: true, DryRun: !req.Call, OK: true, Skipped: true, At: time.Now()})
+	}
 	run := s.runHook(ctx, h, f, !req.Call)
 	if req.Call {
 		run.Test = true
@@ -498,7 +517,7 @@ func (s *Server) sampleFacts(ctx context.Context, h state.Hook, req api.HookTest
 	if req.Agent != "" {
 		f = s.retiredFacts(ctx, sample, api.RetireDestroy, "retired")
 		if h.Event == hooks.BeforeCreate {
-			f = hooks.Facts{Project: f.Project, Agent: f.Agent, Title: f.Title, Task: f.Task, Branch: f.Branch, Model: f.Model, AI: f.AI}
+			f = hooks.Facts{Project: f.Project, Agent: f.Agent, Title: f.Title, Task: f.Task, Branch: f.Branch, Model: f.Model, AI: f.AI, Vars: f.Vars}
 		}
 		f.Event = h.Event
 	} else {
@@ -518,6 +537,17 @@ func (s *Server) sampleFacts(ctx context.Context, h state.Hook, req api.HookTest
 	}
 	if req.Model != "" {
 		f.Model = req.Model
+	}
+	if len(req.Vars) > 0 {
+		if err := hooks.CheckVars(req.Vars); err != nil {
+			return f, sample, err
+		}
+		vars := maps.Clone(f.Vars)
+		if vars == nil {
+			vars = map[string]string{}
+		}
+		maps.Copy(vars, req.Vars)
+		f.Vars = vars
 	}
 	if h.Event == hooks.AfterRetire {
 		if req.How != "" {
@@ -543,7 +573,7 @@ func toAPIHook(h state.Hook) api.Hook {
 	}
 	return api.Hook{
 		ID: h.ID, Project: h.Project, Name: h.Name, Event: h.Event, Connector: h.Connector, Tool: h.Tool,
-		Arguments: h.Arguments, Required: h.Required, TimeoutSeconds: int(timeout / time.Second),
+		Arguments: h.Arguments, Required: h.Required, When: h.When, TimeoutSeconds: int(timeout / time.Second),
 		CreatedBy: h.CreatedBy, CreatedAt: h.CreatedAt, UpdatedAt: h.UpdatedAt,
 	}
 }

@@ -44,6 +44,7 @@ function HookCard({ hook }: { hook: T.Hook }) {
         {t('defaults.project.hookCalls', { tool: hook.tool, connector: hook.connector, seconds: hook.timeoutSeconds })}
       </p>
       <Labelled label={t('defaults.project.hookArguments')}>{hook.arguments}</Labelled>
+      {hook.when && <Labelled label={t('defaults.project.hookWhen')}>{hook.when}</Labelled>}
       <div className="mt-2 grid min-w-0 gap-1">
         {run ? (
           <>

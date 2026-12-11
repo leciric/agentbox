@@ -23,6 +23,9 @@ type FanOutRequest struct {
 	Placement string `json:"placement,omitempty"`
 	// Variants is one entry per agent, at least two and at most six.
 	Variants []FanOutVariant `json:"variants"`
+	// HookVars are every agent's of the group, as
+	// CreateAgentRequest.HookVars.
+	HookVars map[string]string `json:"hookVars,omitempty"`
 	// Judge asks the project's chat to compare the agents' work and
 	// recommend one once they have all finished.
 	Judge bool `json:"judge,omitempty"`

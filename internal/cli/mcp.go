@@ -643,7 +643,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),
 				"connectors": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "which connectors (list_resources connectors) it gets, like [\"notion\"]; [] for none, all when left out. Each costs it context every turn"},
-				"machine": machine,
+				"hook_vars": hookVarsDoc,
+				"machine":   machine,
 			}, accounts), settings), goals)),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
@@ -665,6 +666,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					Model, Effort, Permissions, Notify *string
 					ContextWindow                      *string `json:"context_window"`
 					Connectors                         *[]string
+					HookVars                           map[string]string `json:"hook_vars"`
 				}
 				if err := decodeArgs(args, &in); err != nil {
 					return "", err
@@ -709,6 +711,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					OpenCodeAccounts: in.OpenCodeAccounts,
 					FinishNotice:     notify,
 					Connectors:       in.Connectors,
+					HookVars:         in.HookVars,
 					Goal:             goalSpec(in.Goal, in.GoalChecks, in.GoalBudget),
 				})
 				if err != nil {
@@ -734,6 +737,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"from":      str("the branch or agent branch they start from; the project's branch by default"),
 				"placement": placementDoc,
 				"judge":     map[string]any{"type": "boolean", "description": "you are asked to compare them and recommend one once all have finished"},
+				"hook_vars": hookVarsDoc,
 				"variants": map[string]any{"type": "array", "minItems": 2, "maxItems": 6,
 					"description": "one entry per agent (A, B, C…). Two alike run the same task twice",
 					"items":       object(nil, variantSettings(settings, ready))},
@@ -742,6 +746,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				var in struct {
 					Title, Task, From, Branch, Placement string
 					Judge                                bool
+					HookVars                             map[string]string `json:"hook_vars"`
 					Variants                             []struct {
 						AI               string
 						Model, Effort    *string
@@ -757,7 +762,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				if err := decodeArgs(args, &in); err != nil {
 					return "", err
 				}
-				req := api.FanOutRequest{Title: in.Title, Task: in.Task, From: in.From, Branch: in.Branch, Placement: in.Placement, Judge: in.Judge}
+				req := api.FanOutRequest{Title: in.Title, Task: in.Task, From: in.From, Branch: in.Branch, Placement: in.Placement, Judge: in.Judge, HookVars: in.HookVars}
 				for i, v := range in.Variants {
 					ai, err := variantAI(v.AI, ready)
 					if err != nil {
@@ -1400,6 +1405,11 @@ func describeIssues(in api.ProjectIssues) string {
 	}
 	return b.String()
 }
+
+// hookVarsDoc is create_agent's and fan_out's hook_vars.
+var hookVarsDoc = map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"},
+	"description": "strings by name for the project's lifecycle hooks (hooks), which read them as {{vars.<name>}} and may run only " +
+		"when one is set or unset: give {\"card\": \"632\"} when the task already has board card #632, so a hook that makes one is skipped"}
 
 // describeConnectors is list_resources' connectors.
 func describeConnectors(found []api.Connector) string {

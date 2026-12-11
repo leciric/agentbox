@@ -562,6 +562,7 @@ export interface CreateAgentRequest {
   queue?: boolean;
   size?: string;
   connectors?: string[];
+  hookVars?: Record<string, string>;
 }
 
 export interface ForkRequest {
@@ -3912,6 +3913,7 @@ export interface Hook {
   tool: string;
   arguments: string;
   required?: boolean;
+  when?: string;
   timeoutSeconds: number;
   lastRun?: HookRun;
   runs: number;
@@ -3928,6 +3930,7 @@ export interface HookRun {
   agent?: string;
   test?: boolean;
   dryRun?: boolean;
+  skipped?: boolean;
   ok: boolean;
   error?: string;
   arguments?: string;
@@ -3943,6 +3946,7 @@ export interface HookRequest {
   tool?: string;
   arguments?: string;
   required?: boolean;
+  when?: string;
   timeoutSeconds?: number;
 }
 
@@ -3956,6 +3960,7 @@ export interface HookTestRequest {
   prUrl?: string;
   prNumber?: number;
   before?: Record<string, string>;
+  vars?: Record<string, string>;
   call?: boolean;
 }
 
@@ -4894,6 +4899,7 @@ export interface FanOutRequest {
   from?: string;
   placement?: string;
   variants: FanOutVariant[];
+  hookVars?: Record<string, string>;
   judge?: boolean;
 }
 
