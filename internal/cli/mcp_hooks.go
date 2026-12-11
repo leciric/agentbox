@@ -27,7 +27,8 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 			"stopped or destroyed (after_retire: close that ticket, post the pull request). Every way of creating an agent runs " +
 			"them, yours and the user's. A failed hook doesn't stop anything: you are told in a line and it shows on the agent; " +
 			"only a before_create hook marked required refuses the create. Make one when the user asks for something to happen " +
-			"for every agent; test it before you rely on it. Actions: list, create, edit (fields left out stay), delete, test " +
+			"for every agent; test it before you rely on it. when vars.card (or !vars.card) runs it only if that hook_vars " +
+			"is set (unset); {{a | b}}: first not empty. Actions: list, create, edit (fields left out stay), delete, test " +
 			"(renders the arguments for a sample agent, or a real agent named by agent; call true makes the real call).",
 		Schema: object([]string{"action"}, map[string]any{
 			"action":    choiceOf("what to do", "list", "create", "edit", "delete", "test"),
@@ -40,28 +41,31 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 				"hold placeholders: a string that is only one placeholder becomes its value (a number, an object), otherwise it is " +
 				"written in as text. " + vars.String()},
 			"required":        map[string]any{"type": "boolean", "description": "before_create only: refuse the create when it fails"},
+			"when":            str("vars.<name> or !vars.<name>; \"\" always"),
 			"timeout_seconds": map[string]any{"type": "integer", "description": "how long one call may take, up to 300; leave it out for 30"},
 			"agent":           str("test: a real agent of this project, now or past, whose facts (and before_create results) to use"),
 			"call":            map[string]any{"type": "boolean", "description": "test: make the real call, which does whatever the tool does"},
 			"before": map[string]any{"type": "object", "description": "test of an after_retire hook: stand-in before_create results, " +
 				"by hook name, as the text each returned", "additionalProperties": map[string]any{"type": "string"}},
 			"pr_url": str("test of an after_retire hook: a stand-in pull request URL"),
+			"vars":   map[string]any{"type": "object", "description": "test: stand-in hook_vars"},
 		}),
 		Run: func(args json.RawMessage) (string, error) {
 			var in struct {
 				Action, Hook, Agent          string
 				Name, Event, Connector, Tool *string
+				When                         *string
 				Arguments                    json.RawMessage
 				Required                     *bool
 				Timeout                      *int `json:"timeout_seconds"`
 				Call                         bool
-				Before                       map[string]string
+				Before, Vars                 map[string]string
 				PR                           string `json:"pr_url"`
 			}
 			if err := decode(args, &in); err != nil {
 				return "", err
 			}
-			req := api.HookRequest{Name: in.Name, Event: in.Event, Connector: in.Connector, Tool: in.Tool, Required: in.Required, TimeoutSeconds: in.Timeout}
+			req := api.HookRequest{Name: in.Name, Event: in.Event, Connector: in.Connector, Tool: in.Tool, Required: in.Required, When: in.When, TimeoutSeconds: in.Timeout}
 			if len(in.Arguments) > 0 && string(in.Arguments) != "null" {
 				text := string(in.Arguments)
 				var s string
@@ -117,7 +121,7 @@ func hooksTool(ctx context.Context, c *api.Client, decode func(json.RawMessage, 
 				if err := needHook(); err != nil {
 					return "", err
 				}
-				run, err := c.LeadTestHook(ctx, in.Hook, api.HookTestRequest{Agent: in.Agent, Before: in.Before, PRURL: in.PR, Call: in.Call})
+				run, err := c.LeadTestHook(ctx, in.Hook, api.HookTestRequest{Agent: in.Agent, Before: in.Before, Vars: in.Vars, PRURL: in.PR, Call: in.Call})
 				if err != nil {
 					return "", err
 				}
@@ -134,6 +138,9 @@ func describeHook(h api.Hook) string {
 	fmt.Fprintf(&b, "%s (id %s): %s calls %s's %s with %s", h.Name, h.ID, h.Event, h.Connector, h.Tool, h.Arguments)
 	if h.Required {
 		b.WriteString("; required")
+	}
+	if h.When != "" {
+		b.WriteString("; when " + h.When)
 	}
 	fmt.Fprintf(&b, "; timeout %ds", h.TimeoutSeconds)
 	if h.Runs > 0 {
@@ -159,6 +166,8 @@ func describeHook(h api.Hook) string {
 func describeHookTest(r api.HookRun) string {
 	var b strings.Builder
 	switch {
+	case r.Skipped:
+		return fmt.Sprintf("Skipped for %s: its when is false for the agent's vars, so it would make no call and record no run.", r.Agent)
 	case !r.OK && r.Arguments == "":
 		return "The arguments don't render: " + r.Error
 	case r.DryRun:

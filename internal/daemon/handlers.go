@@ -23,6 +23,7 @@ import (
 	"agentbox/internal/credentials"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
+	"agentbox/internal/hooks"
 	"agentbox/internal/hostos"
 	"agentbox/internal/image"
 	"agentbox/internal/iossim"
@@ -1349,6 +1350,9 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 		return fail(err)
 	}
 	req.Project = p.Name // it may have been named by what it is called
+	if err := hooks.CheckVars(req.HookVars); err != nil {
+		return fail(err)
+	}
 	// A paired AgentBox over its slots hears that first, rather than of
 	// this machine's own setup; the slot itself is held last.
 	peer := s.shareCreator(ctx, p.Name, req.LeadSession, byLead)
@@ -1558,6 +1562,7 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 			FinishNotice: req.FinishNotice,
 			LeadSession:  req.LeadSession,
 			Connectors:   connectors,
+			HookVars:     req.HookVars,
 			Task:         task,
 			Queued:       queued != "",
 			BeforeCreate: s.beforeCreate(req),

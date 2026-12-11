@@ -57,6 +57,8 @@ a copy, a small fix.
   other actions list, edit, pause and delete.
 - **For every agent** ("open a Linear ticket for each agent, close it when it's done"), `hooks`: a
   connector's tool AgentBox calls before each agent is created or after it is retired. Test one first.
+  What one agent's hooks need (the card its task already has) goes in `create_agent`'s `hook_vars`,
+  read as `{{vars.<name>}}`; a hook's `when` skips it on one.
 - **`/home/dev/.local/share/agentbox/worktrees/pawly/lead` isn't somewhere to keep work.** It is reset to the tip of `main` whenever
   that moves.
 - **In an agent's machine**, `run_in_agent` runs a command and `copy_to_agent` with `from` copies a

@@ -1370,6 +1370,11 @@ type CreateAgentRequest struct {
 	// given, by name; absent gives it every one, and an empty list none. An
 	// agent's own connectors, added to it later, aren't limited by it.
 	Connectors *[]string `json:"connectors,omitempty"`
+	// HookVars are kept on the agent for the project's lifecycle hooks,
+	// whose templates read them as {{vars.<name>}} and whose when conditions
+	// test them: a board card the task already has, say, so the hook that
+	// makes one is skipped.
+	HookVars map[string]string `json:"hookVars,omitempty"`
 	// ToolNotice is the daemon's own, never sent: why an agent that named no
 	// AI tool runs Claude Code rather than its lead's (Job.Notice).
 	ToolNotice string `json:"-"`

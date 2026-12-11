@@ -33,6 +33,10 @@ type Hook struct {
 	Arguments string
 	// Required, on a before_create hook, makes its failure refuse the create.
 	Required bool
+	// When is its condition on the agent's hook variables (internal/hooks
+	// .Runs): "" always, "vars.<name>" only when that one isn't empty,
+	// "!vars.<name>" only when it is. A hook it skips records no run.
+	When string
 	// Timeout is how long one call may take; zero for the default.
 	Timeout   time.Duration
 	CreatedBy string
@@ -67,13 +71,13 @@ type HookRun struct {
 	Duration   time.Duration
 }
 
-const hookColumns = `id, project, name, event, connector, tool, arguments, required, timeout_s, created_by, created_at, updated_at`
+const hookColumns = `id, project, name, event, connector, tool, arguments, required, timeout_s, created_by, created_at, updated_at, run_when`
 
 // AddHook stores a new hook. A name already used in its project is ErrExists.
 func (s *Store) AddHook(ctx context.Context, h Hook) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO hooks (`+hookColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO hooks (`+hookColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		h.ID, h.Project, h.Name, h.Event, h.Connector, h.Tool, h.Arguments, h.Required, int64(h.Timeout/time.Second),
-		h.CreatedBy, h.CreatedAt.UnixMilli(), h.UpdatedAt.UnixMilli())
+		h.CreatedBy, h.CreatedAt.UnixMilli(), h.UpdatedAt.UnixMilli(), h.When)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return fmt.Errorf("hook %q: %w", h.Name, ErrExists)
 	}
@@ -83,8 +87,8 @@ func (s *Store) AddHook(ctx context.Context, h Hook) error {
 // UpdateHook rewrites a hook: everything but its project and when it was made.
 func (s *Store) UpdateHook(ctx context.Context, h Hook) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE hooks SET name = ?, event = ?, connector = ?, tool = ?, arguments = ?, required = ?,
-		timeout_s = ?, updated_at = ? WHERE id = ? AND project = ?`,
-		h.Name, h.Event, h.Connector, h.Tool, h.Arguments, h.Required, int64(h.Timeout/time.Second), h.UpdatedAt.UnixMilli(), h.ID, h.Project)
+		timeout_s = ?, updated_at = ?, run_when = ? WHERE id = ? AND project = ?`,
+		h.Name, h.Event, h.Connector, h.Tool, h.Arguments, h.Required, int64(h.Timeout/time.Second), h.UpdatedAt.UnixMilli(), h.When, h.ID, h.Project)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return fmt.Errorf("hook %q: %w", h.Name, ErrExists)
@@ -142,7 +146,7 @@ func (s *Store) queryHooks(ctx context.Context, where string, args ...any) ([]Ho
 		var h Hook
 		var timeout, created, updated int64
 		if err := rows.Scan(&h.ID, &h.Project, &h.Name, &h.Event, &h.Connector, &h.Tool, &h.Arguments, &h.Required, &timeout,
-			&h.CreatedBy, &created, &updated); err != nil {
+			&h.CreatedBy, &created, &updated, &h.When); err != nil {
 			return nil, err
 		}
 		h.Timeout = time.Duration(timeout) * time.Second

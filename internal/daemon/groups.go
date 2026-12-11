@@ -143,8 +143,8 @@ func (s *Server) fanOut(ctx context.Context, req api.FanOutRequest, byLead bool)
 			Task: groupTask(req.Task, label, len(req.Variants)),
 			AI:   v.AI, Model: v.Model, Effort: v.Effort, ContextWindow: v.ContextWindow,
 			ClaudeAccount: v.ClaudeAccount, CodexAccount: v.CodexAccount, OpenCodeAccounts: v.OpenCodeAccounts, CursorAccount: v.CursorAccount, GeminiAccount: v.GeminiAccount, CopilotAccount: v.CopilotAccount,
-			LeadSession: req.LeadSession,
-			OriginID:    req.OriginID, OriginName: req.OriginName, OriginProject: req.OriginProject,
+			LeadSession: req.LeadSession, HookVars: req.HookVars,
+			OriginID: req.OriginID, OriginName: req.OriginName, OriginProject: req.OriginProject,
 		}
 		if req.OriginID != "" {
 			// What the other AgentBox's lead says of connectors names its

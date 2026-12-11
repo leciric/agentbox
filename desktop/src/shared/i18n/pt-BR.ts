@@ -2029,6 +2029,7 @@ export const ptBR: Messages = {
   'defaults.project.hookBeforeCreate': 'Antes de criar',
   'defaults.project.hookAfterRetire': 'Depois de aposentar',
   'defaults.project.hookRequired': 'Obrigatório',
+  'defaults.project.hookWhen': 'Só roda quando',
   'defaults.project.hookCalls': 'Chama {tool} em {connector}, em até {seconds}s',
   'defaults.project.hookArguments': 'Argumentos',
   'defaults.project.hookNeverRan': 'Ainda não rodou.',

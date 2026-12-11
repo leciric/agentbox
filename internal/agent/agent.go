@@ -429,6 +429,9 @@ type CreateOptions struct {
 	// given, by name: nil for every one, empty for none. Each must be one
 	// of the project's.
 	Connectors []string
+	// HookVars are kept on the agent for its lifecycle hooks' templates,
+	// as {{vars.<name>}}.
+	HookVars map[string]string
 	// Task is what the agent is about to be asked to do. It is not sent here
 	// — the daemon sends it as the agent's first message, and keeps it until
 	// then through Added — it only seeds the "What the project knows" section
@@ -624,6 +627,7 @@ func (m *Manager) Create(ctx context.Context, project string, opts CreateOptions
 		finishNotice:  opts.FinishNotice,
 		leadSession:   opts.LeadSession,
 		connectors:    opts.Connectors,
+		hookVars:      opts.HookVars,
 		task:          opts.Task,
 		queued:        queued,
 		beforeCreate:  opts.BeforeCreate,
@@ -706,6 +710,7 @@ type plan struct {
 	finishNotice  string                                   // this agent's own choice; see CreateOptions.FinishNotice
 	leadSession   string                                   // see CreateOptions.LeadSession
 	connectors    []string                                 // see CreateOptions.Connectors
+	hookVars      map[string]string                        // see CreateOptions.HookVars
 	task          string                                   // what it is about to be asked to do; see CreateOptions.Task
 	added         func(context.Context, state.Agent) error // see CreateOptions.Added
 	queued        *state.Agent                             // the queued agent this makes, when it isn't a new one
@@ -775,6 +780,7 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 		Interface:        pl.iface,
 		FinishNotice:     pl.finishNotice,
 		Connectors:       pl.connectors,
+		HookVars:         pl.hookVars,
 		CreatedBySession: pl.leadSession,
 	}
 	if pl.restore != nil {

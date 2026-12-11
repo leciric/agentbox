@@ -37,6 +37,10 @@ type Hook struct {
 	Arguments string `json:"arguments"`
 	// Required, on a before_create hook, makes its failure refuse the create.
 	Required bool `json:"required,omitempty"`
+	// When is its condition on the agent's hook variables: "" always runs,
+	// "vars.<name>" only when that one isn't empty, "!vars.<name>" only when
+	// it is. A hook it skips records no run.
+	When string `json:"when,omitempty"`
 	// TimeoutSeconds is how long one call may take.
 	TimeoutSeconds int `json:"timeoutSeconds"`
 	// LastRun is its newest call, a test's included; Runs and Failed count
@@ -60,7 +64,10 @@ type HookRun struct {
 	// rendered the arguments.
 	Test   bool `json:"test,omitempty"`
 	DryRun bool `json:"dryRun,omitempty"`
-	OK     bool `json:"ok"`
+	// Skipped, on a test, is a hook whose when is false for the sample's
+	// vars: nothing was rendered or called.
+	Skipped bool `json:"skipped,omitempty"`
+	OK      bool `json:"ok"`
 	// Error is why it failed.
 	Error string `json:"error,omitempty"`
 	// Arguments are what it was called with, rendered; Result what the tool
@@ -74,12 +81,14 @@ type HookRun struct {
 // HookRequest makes a hook (POST) or changes one (PATCH, where an absent
 // field stays as it is).
 type HookRequest struct {
-	Name           *string `json:"name,omitempty"`
-	Event          *string `json:"event,omitempty"`
-	Connector      *string `json:"connector,omitempty"`
-	Tool           *string `json:"tool,omitempty"`
-	Arguments      *string `json:"arguments,omitempty"`
-	Required       *bool   `json:"required,omitempty"`
+	Name      *string `json:"name,omitempty"`
+	Event     *string `json:"event,omitempty"`
+	Connector *string `json:"connector,omitempty"`
+	Tool      *string `json:"tool,omitempty"`
+	Arguments *string `json:"arguments,omitempty"`
+	Required  *bool   `json:"required,omitempty"`
+	// When sets the hook's condition; "" clears it.
+	When           *string `json:"when,omitempty"`
 	TimeoutSeconds *int    `json:"timeoutSeconds,omitempty"`
 }
 
@@ -87,7 +96,7 @@ type HookRequest struct {
 // facts when Agent names one, else made-up ones, with any field here over
 // them. Call makes the real call; without it, only the arguments are
 // rendered. Before stands in for the sample's before_create results, by hook
-// name, for an after_retire hook.
+// name, for an after_retire hook; Vars for its hook variables.
 type HookTestRequest struct {
 	Agent    string            `json:"agent,omitempty"`
 	Title    string            `json:"title,omitempty"`
@@ -98,6 +107,7 @@ type HookTestRequest struct {
 	PRURL    string            `json:"prUrl,omitempty"`
 	PRNumber int               `json:"prNumber,omitempty"`
 	Before   map[string]string `json:"before,omitempty"`
+	Vars     map[string]string `json:"vars,omitempty"`
 	Call     bool              `json:"call,omitempty"`
 }
 

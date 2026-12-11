@@ -2167,6 +2167,12 @@ var migrations = []string{
 	// after its prompt cache expired knows to carry it on from a summary.
 	`ALTER TABLE chats ADD COLUMN idle_since INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE chats ADD COLUMN idle_context INTEGER NOT NULL DEFAULT 0`,
+	// The hook variables an agent was created with (Agent.HookVars), a JSON
+	// object of strings: its lifecycle hooks' templates read them as
+	// {{vars.<name>}}.
+	`ALTER TABLE agents ADD COLUMN hook_vars TEXT NOT NULL DEFAULT ''`,
+	// A hook's condition on those (Hook.When): "" always runs.
+	`ALTER TABLE hooks ADD COLUMN run_when TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -3627,6 +3633,9 @@ type Agent struct {
 	// PoolPlacement is the hub's ID of the placement this agent holds on its
 	// pool, while it holds one (SetAgentPoolPlacement).
 	PoolPlacement string
+	// HookVars are what its creator gave its lifecycle hooks, which their
+	// templates read as {{vars.<name>}} (internal/hooks); nil for none.
+	HookVars map[string]string
 	// Interface is how you work with the agent's AI tool: in the app's chat
 	// (InterfaceChat), or on its own command line in the terminal (InterfaceCLI).
 	Interface string
@@ -3713,7 +3722,7 @@ func (a Agent) IsHome() bool { return a.Project == HomeProject && a.Role == Role
 
 func (a Agent) Ref() string { return a.Project + "/" + a.Name }
 
-const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement`
+const agentColumns = `project, name, instance, ai, autonomous, branch, base_ref, base_commit, worktree, status, created_at, source, title, claude_account, interface, role, github_account, finish_notice, id, connectors, codex_account, opencode_accounts, cursor_account, created_by_session, gemini_account, copilot_account, placement, pool_placement, hook_vars`
 
 func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if a.Interface == "" {
@@ -3729,6 +3738,14 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 	if err != nil {
 		return err
 	}
+	hookVars := ""
+	if len(a.HookVars) > 0 {
+		b, err := json.Marshal(a.HookVars)
+		if err != nil {
+			return err
+		}
+		hookVars = string(b)
+	}
 	// A name stays its agent's for good, archived or not: its chat, media
 	// and pull request are still filed under it.
 	var archived int
@@ -3739,9 +3756,9 @@ func (s *Store) AddAgent(ctx context.Context, a Agent) error {
 		return fmt.Errorf("agent %s: a past agent has that name: %w", a.Ref(), ErrExists)
 	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO agents (`+agentColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.Project, a.Name, a.Instance, a.AI, a.Autonomous, a.Branch, a.BaseRef, a.BaseCommit, a.Worktree, a.Status, a.CreatedAt.Unix(), a.Source, a.Title, a.ClaudeAccount, a.Interface, a.Role, a.GitHubAccount, a.FinishNotice, a.ID, connectors,
-		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement)
+		a.CodexAccount, a.OpenCodeAccounts.String(), a.CursorAccount, a.CreatedBySession, a.GeminiAccount, a.CopilotAccount, a.Placement, a.PoolPlacement, hookVars)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return fmt.Errorf("agent %s: %w", a.Ref(), ErrExists)
 	}
@@ -4079,13 +4096,18 @@ func (s *Store) queryAgents(ctx context.Context, clause string, args ...any) ([]
 		var a Agent
 		var created, pausedAt, stoppedAt, holdAt int64
 		var connectors sql.NullString
-		var opencode string
+		var opencode, hookVars string
 		if err := rows.Scan(&a.Project, &a.Name, &a.Instance, &a.AI, &a.Autonomous, &a.Branch,
 			&a.BaseRef, &a.BaseCommit, &a.Worktree, &a.Status, &created, &a.Source, &a.Title, &a.ClaudeAccount, &a.Interface, &a.Role, &a.GitHubAccount, &a.FinishNotice, &a.ID, &connectors,
-			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
+			&a.CodexAccount, &opencode, &a.CursorAccount, &a.CreatedBySession, &a.GeminiAccount, &a.CopilotAccount, &a.Placement, &a.PoolPlacement, &hookVars, &pausedAt, &stoppedAt, &a.Hold, &holdAt); err != nil {
 			return nil, err
 		}
 		a.OpenCodeAccounts = ParseAccountMap(opencode)
+		if hookVars != "" {
+			if err := json.Unmarshal([]byte(hookVars), &a.HookVars); err != nil {
+				return nil, fmt.Errorf("agent %s's hook variables: %w", a.Ref(), err)
+			}
+		}
 		if connectors.Valid {
 			a.Connectors = []string{}
 			if err := json.Unmarshal([]byte(connectors.String), &a.Connectors); err != nil {

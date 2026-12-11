@@ -1067,6 +1067,12 @@ pub struct CreateAgentRequest {
     pub size: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<String>>,
+    #[serde(
+        rename = "hookVars",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub hook_vars: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -6494,6 +6500,8 @@ pub struct Hook {
     pub arguments: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub required: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub when: String,
     #[serde(rename = "timeoutSeconds")]
     pub timeout_seconds: i64,
     #[serde(rename = "lastRun", skip_serializing_if = "Option::is_none")]
@@ -6520,6 +6528,8 @@ pub struct HookRun {
     pub test: bool,
     #[serde(rename = "dryRun", skip_serializing_if = "is_empty")]
     pub dry_run: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub skipped: bool,
     pub ok: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub error: String,
@@ -6547,6 +6557,8 @@ pub struct HookRequest {
     pub arguments: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
     #[serde(rename = "timeoutSeconds", skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<i64>,
 }
@@ -6572,6 +6584,8 @@ pub struct HookTestRequest {
     pub pr_number: i64,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub before: BTreeMap<String, String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub vars: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub call: bool,
 }
@@ -8097,6 +8111,12 @@ pub struct FanOutRequest {
     pub placement: String,
     #[serde(deserialize_with = "nullable")]
     pub variants: Vec<FanOutVariant>,
+    #[serde(
+        rename = "hookVars",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub hook_vars: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub judge: bool,
 }

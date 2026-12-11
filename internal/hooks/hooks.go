@@ -9,6 +9,12 @@
 // values are rendered: keys, numbers and booleans are left as they are, and a
 // value is never parsed again, so nothing an agent's title holds can change
 // the arguments' shape.
+//
+// A placeholder may list alternatives, {{a | b}}: it takes the first whose
+// value is neither empty nor null, so {{before.card.json.id | vars.card}}
+// reads the card a before_create hook made, or the one the agent was created
+// with. A hook's When condition (CheckWhen, Runs) decides from the agent's
+// vars whether it runs at all.
 package hooks
 
 import (
@@ -20,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"agentbox/internal/naming"
 )
@@ -44,6 +51,7 @@ var Variables = []struct{ Name, About string }{
 	{"model", "the model it was asked to start on; empty for the project's default"},
 	{"ai", "its AI tool: claude, codex, opencode or cursor"},
 	{"event", "before_create or after_retire"},
+	{"vars.<name>", "its hook_vars value, or empty"},
 	{"how", "after_retire: stop or destroy"},
 	{"reason", "after_retire: why, like retired, destroyed, merged, or the cleanup's reason"},
 	{"pr.url", "after_retire: its pull request's URL, empty when it has none"},
@@ -56,9 +64,21 @@ var Variables = []struct{ Name, About string }{
 	{"before.<hook>.error", "after_retire: why it failed"},
 }
 
-var roots = []string{"project", "agent", "title", "task", "branch", "model", "ai", "event", "how", "reason", "pr", "before"}
+var roots = []string{"project", "agent", "title", "task", "branch", "model", "ai", "event", "vars", "how", "reason", "pr", "before"}
 
-var placeholder = regexp.MustCompile(`\{\{\s*([^{}\s]*)\s*\}\}`)
+// placeholder is {{name}}, or {{a | b | c}}: alternatives, the first not
+// empty or null taken.
+var placeholder = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
+
+// varName is what a hook variable may be called: one path segment a
+// template can name as vars.<name>.
+var varName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
+
+// The most hook variables an agent may have, and how long each value may be.
+const (
+	MaxVars     = 20
+	MaxVarValue = 4 << 10
+)
 
 // Facts are what a template can say about an agent.
 type Facts struct {
@@ -68,6 +88,8 @@ type Facts struct {
 	PR          *PR
 	// Before is what its before_create hooks returned, by hook name.
 	Before map[string]Result
+	// Vars are the hook variables it was created with: {{vars.<name>}}.
+	Vars map[string]string
 }
 
 // PR is a retired agent's pull request.
@@ -95,7 +117,8 @@ func CheckName(name string) error {
 
 // Check parses a template and checks every placeholder in it names a
 // variable, without rendering it. It returns the variables the template
-// uses, as written: "title", "before.ticket.json.id".
+// uses, as written: "title", "before.ticket.json.id"; each alternative of a
+// fallback is one.
 func Check(template string) (used []string, err error) {
 	v, err := parse(template)
 	if err != nil {
@@ -103,20 +126,96 @@ func Check(template string) (used []string, err error) {
 	}
 	err = walkStrings(v, func(s string) error {
 		for _, m := range placeholder.FindAllStringSubmatch(s, -1) {
-			path := strings.Split(m[1], ".")
-			if m[1] == "" || !slices.Contains(roots, path[0]) {
-				return fmt.Errorf("%s names no variable: use one of %s", m[0], strings.Join(names(), ", "))
-			}
-			if path[0] == "before" && len(path) < 3 {
-				return fmt.Errorf("%s names no result: use {{before.<hook>.result}} or {{before.<hook>.json.<path>}}", m[0])
-			}
-			if !slices.Contains(used, m[1]) {
-				used = append(used, m[1])
+			for _, name := range alternatives(m[1]) {
+				if err := checkName(m[0], name); err != nil {
+					return err
+				}
+				if !slices.Contains(used, name) {
+					used = append(used, name)
+				}
 			}
 		}
 		return nil
 	})
 	return used, err
+}
+
+// alternatives are a placeholder's names, trimmed: one, or several split by |.
+func alternatives(inner string) []string {
+	parts := strings.Split(inner, "|")
+	for i, p := range parts {
+		parts[i] = strings.TrimSpace(p)
+	}
+	return parts
+}
+
+func checkName(placeholder, name string) error {
+	path := strings.Split(name, ".")
+	if name == "" || strings.ContainsFunc(name, unicode.IsSpace) || !slices.Contains(roots, path[0]) {
+		return fmt.Errorf("%s names no variable: use one of %s, or alternatives like {{a | b}}", placeholder, strings.Join(names(), ", "))
+	}
+	switch path[0] {
+	case "before":
+		if len(path) < 3 {
+			return fmt.Errorf("%s names no result: use {{before.<hook>.result}} or {{before.<hook>.json.<path>}}", placeholder)
+		}
+	case "vars":
+		if len(path) != 2 || !varName.MatchString(path[1]) {
+			return fmt.Errorf("%s names no hook variable: use {{vars.<name>}}, the name letters, digits, - and _", placeholder)
+		}
+	}
+	return nil
+}
+
+// CheckVars refuses hook variables a template couldn't name, or too many or
+// too long.
+func CheckVars(vars map[string]string) error {
+	if len(vars) > MaxVars {
+		return fmt.Errorf("an agent can have at most %d hook_vars, not %d", MaxVars, len(vars))
+	}
+	for name, value := range vars {
+		if !varName.MatchString(name) {
+			return fmt.Errorf("hook_vars: %q can't be a variable's name: use up to 40 letters, digits, - and _", name)
+		}
+		if len(value) > MaxVarValue {
+			return fmt.Errorf("hook_vars: %s is longer than %d bytes", name, MaxVarValue)
+		}
+	}
+	return nil
+}
+
+// CheckWhen checks a hook's condition: "" (always), "vars.<name>" (only when
+// that variable isn't empty) or "!vars.<name>" (only when it is).
+func CheckWhen(when string) error {
+	_, _, err := parseWhen(when)
+	return err
+}
+
+func parseWhen(when string) (name string, negate bool, err error) {
+	w := strings.TrimSpace(when)
+	if w == "" {
+		return "", false, nil
+	}
+	w, negate = strings.CutPrefix(w, "!")
+	v, ok := strings.CutPrefix(strings.TrimSpace(w), "vars.")
+	if !ok || !varName.MatchString(v) {
+		return "", false, fmt.Errorf("when %q: use vars.<name> to run only when that variable isn't empty, or !vars.<name> only when it is", when)
+	}
+	return v, negate, nil
+}
+
+// Runs is whether a hook with that condition runs for an agent with those
+// vars. A condition that doesn't parse never runs: it was checked when the
+// hook was saved.
+func Runs(when string, vars map[string]string) bool {
+	name, negate, err := parseWhen(when)
+	if err != nil {
+		return false
+	}
+	if name == "" {
+		return true
+	}
+	return (vars[name] != "") != negate
 }
 
 // AfterRetireOnly is whether a variable only has a value after an agent is
@@ -207,10 +306,10 @@ func render(v any, vars map[string]any) any {
 	switch t := v.(type) {
 	case string:
 		if m := placeholder.FindStringSubmatch(t); m != nil && m[0] == t {
-			return lookup(vars, m[1])
+			return first(vars, m[1])
 		}
 		return placeholder.ReplaceAllStringFunc(t, func(s string) string {
-			return text(lookup(vars, placeholder.FindStringSubmatch(s)[1]))
+			return text(first(vars, placeholder.FindStringSubmatch(s)[1]))
 		})
 	case map[string]any:
 		out := make(map[string]any, len(t))
@@ -228,11 +327,38 @@ func render(v any, vars map[string]any) any {
 	return v
 }
 
+// first is a placeholder's value: its first alternative that is neither
+// empty nor null, else its last one's.
+func first(vars map[string]any, inner string) any {
+	alts := alternatives(inner)
+	var v any
+	for _, name := range alts {
+		v = lookup(vars, name)
+		if v != nil && v != "" {
+			return v
+		}
+	}
+	return v
+}
+
 // lookup walks a dotted path through vars: map keys, and array indexes.
 // Anything it can't find is nil.
 func lookup(vars map[string]any, path string) any {
+	segs := strings.Split(path, ".")
+	// A before_create hook that didn't run for the agent (deleted since,
+	// added since, or skipped by its when) has no result: it didn't succeed.
+	if len(segs) == 3 && segs[0] == "before" && segs[2] == "ok" {
+		if _, ran := vars["before"].(map[string]any)[segs[1]]; !ran {
+			return false
+		}
+	}
+	// A hook variable the agent wasn't given is empty.
+	if len(segs) == 2 && segs[0] == "vars" {
+		v, _ := vars["vars"].(map[string]any)[segs[1]].(string)
+		return v
+	}
 	var cur any = vars
-	for _, seg := range strings.Split(path, ".") {
+	for _, seg := range segs {
 		switch t := cur.(type) {
 		case map[string]any:
 			cur = t[seg]
@@ -287,10 +413,14 @@ func (f Facts) vars() map[string]any {
 		}
 		before[name] = map[string]any{"ok": r.OK, "error": r.Error, "result": r.Text, "json": parsed}
 	}
+	vars := make(map[string]any, len(f.Vars))
+	for name, v := range f.Vars {
+		vars[name] = v
+	}
 	return map[string]any{
 		"project": f.Project, "agent": f.Agent, "title": f.Title, "task": f.Task, "branch": f.Branch,
 		"model": f.Model, "ai": f.AI, "event": f.Event, "how": f.How, "reason": f.Reason,
-		"pr": pr, "before": before,
+		"pr": pr, "before": before, "vars": vars,
 	}
 }
 
