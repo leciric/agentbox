@@ -438,6 +438,7 @@ import { seedStreamChat, StreamPreview, streamRef } from './stream';
 import { webStreams } from '../web/streams';
 import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
+import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
 import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
@@ -521,6 +522,7 @@ const free = params.get('free');
 const newAgent = params.get('newagent') === '1';
 const whatsNew = params.get('whatsnew') === '1';
 const moveAgent = params.get('move') === '1';
+const addProject = params.get('addproject'); // 'existing' | 'new' | 'clone': the Add a project dialog on that tab
 const pool = params.get('pool') === '1';
 const past = params.get('past'); // 'list' every project's past agents, 'chat' one read in its chat
 const appView = params.get('app'); // 'home' | 'homeChat' | 'project' | 'settings' | an agent's name
@@ -1415,6 +1417,8 @@ function Preview() {
   if (notify) return <NotificationsPreview scenario={notify} />;
   if (whatsNew) return <WhatsNewDialog open onOpenChange={() => {}} version={params.get('version') ?? 'preview'} since={params.get('since') ?? undefined} />;
   if (newAgent) return <NewAgentDialog project={PROJECT} onClose={() => {}} onCreated={() => {}} />;
+  if (addProject === 'existing' || addProject === 'new' || addProject === 'clone')
+    return <AddProjectDialog open initialMode={addProject} onOpenChange={() => {}} onAdded={() => {}} onOpenSetup={() => {}} />;
   if (moveAgent) return <MoveAgentDialog agent={fixtures.agents.find((a) => a.ref === `${PROJECT}/agent-99`)!} open onOpenChange={() => {}} />;
 
   if (power) {

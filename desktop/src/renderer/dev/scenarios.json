@@ -985,6 +985,27 @@
     "height": 900
   },
   {
+    "id": "add-project-existing",
+    "description": "The Add a project dialog on Existing folder, in a wide window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "query": "addproject=existing&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-clone",
+    "description": "The Add a project dialog on Clone from a link, in a wide window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "query": "addproject=clone&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "add-project-existing-narrow",
+    "description": "The Add a project dialog on Existing folder, in a 480px window: its tabs, folder field with Browse, accounts and footer all inside the box — dark",
+    "query": "addproject=existing&theme=dark",
+    "width": 480,
+    "height": 900
+  },
+  {
     "id": "notify-media-dark",
     "description": "The all-projects Media view: every agent's screenshots and recordings by day, filters for project, agent, kind and unseen — dark",
     "query": "notify=media&theme=dark",
