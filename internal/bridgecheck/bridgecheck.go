@@ -71,6 +71,9 @@ type Env struct {
 	// Settle is how long the bridge gets to answer after raw.dnsmasq
 	// changes, while Incus restarts its dnsmasq.
 	Settle time.Duration
+	// WindowsDNS lists Windows' own DNS servers (WindowsDNS), offered to
+	// containers when the bridge can't serve DNS; nil is none.
+	WindowsDNS func(ctx context.Context) []string
 	// Probe checks the bridge from a namespace on it (RunProbe); nil skips
 	// it, leaving the DNS checks.
 	Probe func(ctx context.Context, spec Spec) (Report, error)
@@ -80,7 +83,7 @@ type Env struct {
 func System(n Network) Env {
 	return Env{
 		Net: n, Answers: answers, Listens: listens, BindIgnored: bindIgnored, Local: isLocal,
-		ReadFile: os.ReadFile, Settle: 10 * time.Second, Probe: probeAsRoot,
+		ReadFile: os.ReadFile, Settle: 10 * time.Second, Probe: probeAsRoot, WindowsDNS: WindowsDNS,
 	}
 }
 
@@ -167,7 +170,7 @@ func probe(ctx context.Context, env Env, cfg Config, mirrored bool) (Report, boo
 		return Report{}, false, err
 	}
 	if mirrored {
-		spec.Candidates = dnsCandidates(env)
+		spec.Candidates = dnsCandidates(ctx, env)
 		if cfg.usersOwn(Nameservers) {
 			spec.Candidates = strings.Split(cfg[Nameservers], ",")
 		}
@@ -187,7 +190,7 @@ func decideAll(ctx context.Context, env Env, cfg Config, mirrored bool, report R
 	if mirrored {
 		answering := report.Answering
 		if !probed {
-			answering = answeringHere(ctx, env, dnsCandidates(env))
+			answering = answeringHere(ctx, env, dnsCandidates(ctx, env))
 		}
 		changes, said = DecideNameservers(cfg, env, answering)
 	}

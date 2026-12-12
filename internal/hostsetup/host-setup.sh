@@ -335,8 +335,8 @@ step "Network bridge 'incusbr0'"
 # the bridge's address (the bind fails with EINVAL, or succeeds without
 # binding), so Incus fails to make a bridge that serves DNS, with or without
 # dns.mode=none. There the bridge's dnsmasq serves DHCP only (port=0) and
-# hands containers DNS servers to ask directly: WSL's DNS tunnel and this
-# machine's own resolvers first, public ones last. agentbox host setup then
+# hands containers DNS servers to ask directly: Windows' own first (WSL's DNS
+# tunnel doesn't answer from the bridge in mirrored mode), public ones last. agentbox host setup then
 # keeps those that answer from the bridge (internal/bridgecheck), and the same
 # bridge is what the daemon makes when it finds none (internal/hostincus).
 make_bridge() {
@@ -349,20 +349,36 @@ wsl_mirrored() {
     ip link show loopback0 >/dev/null 2>&1
   fi
 }
+# windows_dns: Windows' own IPv4 DNS servers, of its adapters that are up, one
+# a line, through interop (Windows' PATH is kept out of the distro's).
+windows_dns() {
+  local ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -x $ps ]] || ps=$(command -v powershell.exe) || return 0
+  timeout 15 "$ps" -NoProfile -NonInteractive -Command \
+    '$up = Get-NetAdapter | Where-Object Status -eq "Up" | ForEach-Object ifIndex
+     Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $up -contains $_.InterfaceIndex } | ForEach-Object { $_.ServerAddresses }' \
+    2>/dev/null | tr -d '\r' || true
+}
 # dns_servers: the servers a DHCP-only bridge hands out, comma-separated:
-# resolv.conf's and systemd-resolved's short of loopback, then public ones.
+# Windows' own, then systemd-resolved's and resolv.conf's, then public ones
+# last, which some networks block. Never loopback, link-local or WSL's DNS
+# tunnel (10.255.255.254), which containers on a mirrored machine can't reach.
+# agentbox host setup then keeps only those that answer from the bridge.
 dns_servers() {
   local f s out=()
-  for f in /etc/resolv.conf /run/systemd/resolve/resolv.conf; do
-    [[ -r $f ]] || continue
-    while read -r s; do
-      [[ $s == 127.* || $s == ::1 || $s == *%* || $s == *:* ]] && continue
-      [[ " ${out[*]} " == *" $s "* ]] || out+=("$s")
-    done < <(awk '$1 == "nameserver" { print $2 }' "$f")
-  done
-  for s in 1.1.1.1 8.8.8.8; do
+  while read -r s; do
+    s=${s%$'\r'}
+    [[ $s =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    [[ $s == 127.* || $s == 169.254.* || $s == 10.255.255.254 ]] && continue
     [[ " ${out[*]} " == *" $s "* ]] || out+=("$s")
-  done
+  done < <(
+    windows_dns
+    for f in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+      [[ -r $f ]] && awk '$1 == "nameserver" { print $2 }' "$f"
+    done
+    echo 1.1.1.1
+    echo 8.8.8.8
+  )
   local IFS=,
   echo "${out[*]}"
 }

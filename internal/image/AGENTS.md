@@ -13,7 +13,8 @@ release-please and the update check never see it), and
   the doctor's `incus-root`/`incus-bridge`/`incus-nic` fixes run too) checks what host setup makes in
   Incus (a storage pool, `incusbr0`, the default profile's root disk and eth0) and makes again what's
   missing; on WSL with mirrored networking `incusbr0`'s dnsmasq serves DHCP only (`port=0`), handing
-  out WSL's DNS tunnel first (`bridgecheck.DHCPOnlyRaw`). What it can't make fails the build at once
+  out Windows' own DNS servers (read through interop) before public ones, never WSL's DNS tunnel,
+  which containers can't reach there (`bridgecheck.DHCPOnlyRaw`, `bridgecheck.WindowsDNS`). What it can't make fails the build at once
   with a `HostError`. A failure Incus has for every instance (no root disk) doesn't send the
   published image to a local build, and the checked download (or the `.tar` unpacked from it
   without zstd) stays for the next build to reuse. The daemon backs off retrying a failed build for

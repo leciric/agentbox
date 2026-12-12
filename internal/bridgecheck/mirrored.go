@@ -58,23 +58,27 @@ func isLocal(addr string) bool {
 	return false
 }
 
-// dnsCandidates are the servers containers could be given, in order of
-// preference: the ones /etc/resolv.conf names short of loopback (WSL's DNS
-// tunnel, which keeps Windows' own resolution, VPNs included), then
-// systemd-resolved's upstreams, which keep a company's own DNS, and the public
-// ones last.
-func dnsCandidates(env Env) []string {
-	out := nameserversIn(env, ResolvConf)
-	for _, s := range nameservers(env) {
-		if !slices.Contains(out, s) {
-			out = append(out, s)
+// dnsCandidates are the servers containers on a bridge that can't serve DNS
+// could be given, in order of preference: Windows' own (WindowsDNS), which keep
+// a company's or a VPN's DNS; systemd-resolved's upstreams and the servers
+// /etc/resolv.conf names, short of loopback; the public ones last, which some
+// networks block. WSL's tunnel is never one: mirrored mode is what makes a
+// bridge like this, and there containers can't reach it.
+func dnsCandidates(ctx context.Context, env Env) []string {
+	var out []string
+	add := func(servers []string) {
+		for _, s := range servers {
+			if a, err := netip.ParseAddr(s); err == nil && usable(a) && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
 		}
 	}
-	for _, s := range Public {
-		if !slices.Contains(out, s) {
-			out = append(out, s)
-		}
+	if env.WindowsDNS != nil {
+		add(env.WindowsDNS(ctx))
 	}
+	add(nameservers(env))
+	add(nameserversIn(env, ResolvConf))
+	add(Public)
 	return out
 }
 
@@ -90,7 +94,7 @@ func chooseServers(env Env, answering []string) (servers []string, what string) 
 		}
 	}
 	if len(own) > 0 {
-		return own, "this machine's own (WSL's DNS tunnel or systemd-resolved's upstream servers)"
+		return own, "this machine's own (Windows' or systemd-resolved's)"
 	}
 	return public, "public ones, as none of this machine's own answers from the bridge"
 }
@@ -120,9 +124,7 @@ func answeringHere(ctx context.Context, env Env, candidates []string) []string {
 // bridge is made that way from the start (internal/hostincus), and Check
 // keeps its servers to ones that answer from the bridge, in raw.dnsmasq.
 
-// ResolvConf is this machine's resolver configuration. On WSL with DNS
-// tunnelling it names WSL's tunnel, 10.255.255.254, an address on the VM's
-// loopback that containers reach through the gateway.
+// ResolvConf is this machine's resolver configuration.
 const ResolvConf = "/etc/resolv.conf"
 
 // dhcpOnlyLine is the line of a raw.dnsmasq that keeps dnsmasq off port 53.
@@ -152,7 +154,7 @@ func dhcpOnlyServers(raw string) string {
 
 // ProvisionalServers are the DNS servers a DHCP-only bridge is made with,
 // before Check has asked any of them from it: every candidate, in order of
-// preference, which a client tries in turn.
-func ProvisionalServers(readFile func(string) ([]byte, error)) []string {
-	return dnsCandidates(Env{ReadFile: readFile})
+// preference, which a client tries in turn. windowsDNS may be nil.
+func ProvisionalServers(ctx context.Context, readFile func(string) ([]byte, error), windowsDNS func(context.Context) []string) []string {
+	return dnsCandidates(ctx, Env{ReadFile: readFile, WindowsDNS: windowsDNS})
 }

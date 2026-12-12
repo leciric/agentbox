@@ -75,11 +75,15 @@ func files(name string) ([]byte, error) {
 	return nil, fs.ErrNotExist
 }
 
+// windowsDNS is what interop says Windows' adapters ask.
+var windowsDNS = []string{"192.168.50.1"}
+
 func pretend(t *testing.T, wsl, mirrored bool) {
 	t.Cleanup(hostincus.Pretend(hostincus.Detect{
-		WSL:      func() bool { return wsl },
-		Mirrored: func(context.Context) bool { return mirrored },
-		ReadFile: files,
+		WSL:        func() bool { return wsl },
+		Mirrored:   func(context.Context) bool { return mirrored },
+		ReadFile:   files,
+		WindowsDNS: func(context.Context) []string { return windowsDNS },
 	}))
 }
 
@@ -93,13 +97,17 @@ const listenFails = `  network) [ "$2" = show ] && exit 1
 const noNIC = `{"devices":{"root":{"type":"disk","path":"/","pool":"default"}}}`
 
 // wantDHCPOnly checks c makes incusbr0 with its dnsmasq on DHCP alone,
-// handing out WSL's tunnel before the public servers.
+// handing out Windows' own DNS before the public servers, and never WSL's
+// tunnel, which containers on a mirrored machine can't reach.
 func wantDHCPOnly(t *testing.T, c string) {
 	t.Helper()
-	for _, want := range []string{"ipv4.nat=true", "ipv6.address=none", "dns.mode=none", "port=0", "dhcp-option=6,10.255.255.254,1.1.1.1,8.8.8.8"} {
+	for _, want := range []string{"ipv4.nat=true", "ipv6.address=none", "dns.mode=none", "port=0", "dhcp-option=6,192.168.50.1,1.1.1.1,8.8.8.8"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("the bridge was made without %q: %s", want, c)
 		}
+	}
+	if strings.Contains(c, "10.255.255.254") {
+		t.Errorf("the bridge hands out WSL's tunnel: %s", c)
 	}
 }
 

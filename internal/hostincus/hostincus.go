@@ -10,7 +10,8 @@
 // WSL with mirrored networking is the one place it differs: there dnsmasq
 // can't listen on the bridge's address, so Incus can't make a bridge that
 // serves DNS, and incusbr0 is made with a dnsmasq serving DHCP only, handing
-// containers DNS servers to ask directly (bridgecheck.DHCPOnlyRaw).
+// containers DNS servers to ask directly (bridgecheck.DHCPOnlyRaw): Windows'
+// own, read through interop, before public ones.
 package hostincus
 
 import (
@@ -76,9 +77,11 @@ type Detect struct {
 	// ReadFile reads the resolver files the DHCP-only bridge's first DNS
 	// servers come from.
 	ReadFile func(name string) ([]byte, error)
+	// WindowsDNS lists Windows' own DNS servers, through interop.
+	WindowsDNS func(ctx context.Context) []string
 }
 
-var detect = Detect{WSL: isWSL, Mirrored: isMirrored, ReadFile: os.ReadFile}
+var detect = Detect{WSL: isWSL, Mirrored: isMirrored, ReadFile: os.ReadFile, WindowsDNS: bridgecheck.WindowsDNS}
 
 // Pretend makes this process see d instead of this machine, for tests in
 // other packages, until restore is called. Nil fields keep what's there.
@@ -92,6 +95,9 @@ func Pretend(d Detect) (restore func()) {
 	}
 	if d.ReadFile != nil {
 		detect.ReadFile = d.ReadFile
+	}
+	if d.WindowsDNS != nil {
+		detect.WindowsDNS = d.WindowsDNS
 	}
 	return func() { detect = old }
 }
@@ -344,10 +350,11 @@ func ListenFailure(err error) bool {
 
 // createDHCPOnly makes incusbr0 with its dnsmasq off port 53: dns.mode=none
 // alone leaves it there, port=0 takes it off. Its first DNS servers are every
-// candidate, which bridgecheck.Check narrows to those that answer from the
+// candidate — Windows' own first, never WSL's tunnel, which containers on a
+// mirrored machine can't reach — which bridgecheck.Check narrows to those that answer from the
 // bridge as the image build or host setup goes on.
 func createDHCPOnly(ctx context.Context, inc incus.Client, step func(string, ...any)) error {
-	servers := bridgecheck.ProvisionalServers(detect.ReadFile)
+	servers := bridgecheck.ProvisionalServers(ctx, detect.ReadFile, detect.WindowsDNS)
 	return createWith(ctx, inc, step, "dns.mode=none", bridgecheck.Key+"="+bridgecheck.DHCPOnlyRaw(servers))
 }
 
