@@ -372,3 +372,39 @@ esac
 		t.Errorf("started build %s over an image that was there", j.snapshot().ID)
 	}
 }
+
+// Agents queued behind a build that failed don't each start one of their own
+// at once: until the wait is over they fail with its error, and the wait
+// doubles with every failure in a row.
+func TestFailedImageBuildIsNotRetriedAtOnce(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	d := startTestDaemon(t, root, buildingIncus)
+	id, finish := startFakeBuild(t, d, root)
+	finish(errors.New("Incus isn't set up for agents: the default profile's root disk"))
+	d.srv.jobs.wait()
+	d.srv.setImagePhase(func(w *imageWork) { w.failures, w.failedAt = 1, time.Now() })
+
+	err := d.srv.awaitImage(context.Background(), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "root disk") || !strings.Contains(err.Error(), "tries again by itself in") || !strings.Contains(err.Error(), id) {
+		t.Errorf("awaitImage = %v, want the last build's error and when it's retried", err)
+	}
+	if j := d.srv.lastImageBuild(); j == nil || j.snapshot().ID != id {
+		t.Errorf("a build was started during the wait")
+	}
+
+	// The third failure in a row waits four times as long.
+	d.srv.setImagePhase(func(w *imageWork) { w.failures, w.failedAt = 3, time.Now().Add(-3*imageRetryWait) })
+	if err := d.srv.imageRetryRefusal(); err == nil {
+		t.Error("the third failure should wait 4 minutes, not 3")
+	}
+	d.srv.setImagePhase(func(w *imageWork) { w.failedAt = time.Now().Add(-5 * imageRetryWait) })
+	if err := d.srv.imageRetryRefusal(); err != nil {
+		t.Errorf("once the wait is over a build may start: %v", err)
+	}
+	// Never longer than imageRetryMax.
+	d.srv.setImagePhase(func(w *imageWork) { w.failures, w.failedAt = 40, time.Now().Add(-imageRetryMax) })
+	if err := d.srv.imageRetryRefusal(); err != nil {
+		t.Errorf("the wait should stop growing at %s: %v", imageRetryMax, err)
+	}
+}

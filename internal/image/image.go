@@ -28,6 +28,8 @@ import (
 
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/hostincus"
+	"agentbox/internal/hostsetup"
 	"agentbox/internal/incus"
 )
 
@@ -389,6 +391,11 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 	if opts.Components.Android && runtime.GOARCH != "amd64" {
 		return fmt.Errorf("the Android tools are x86_64 only, and this machine is %s: build the image without them", runtime.GOARCH)
 	}
+	// Before anything is downloaded or built: without a root disk and a
+	// network on the default profile, Incus can make no instance of either.
+	if err := EnsureHost(ctx, inc, log); err != nil {
+		return err
+	}
 	if err := EnsureProfile(ctx, inc); err != nil {
 		return err
 	}
@@ -517,6 +524,11 @@ func makeNext(ctx context.Context, inc incus.Client, next string, u User, opts O
 		if ctx.Err() != nil {
 			return err
 		}
+		// A build here makes its instance the same way, and would fail
+		// the same way after half an hour of downloading packages.
+		if hostProblem(err) {
+			return fmt.Errorf("%w. Run host setup again: %s", err, hostsetup.Command)
+		}
 		step("The published image can't be used: %v", err)
 		step("Building it here instead")
 		opts.source(SourceLocalAfterPublished)
@@ -534,13 +546,41 @@ func makeNext(ctx context.Context, inc incus.Client, next string, u User, opts O
 	return buildLocally(ctx, inc, next, u, opts.Components, ToolsFor(opts.Components), log)
 }
 
+// hostProblems are what Incus says when it can make no instance at all,
+// whatever the image: the host's storage or network isn't set up. EnsureHost
+// makes them before the build, so they only show up when something undid
+// that meanwhile.
+var hostProblems = []string{
+	"No root device could be found",
+	"Failed getting root disk",
+	"Failed loading storage pool",
+	"Storage pool not found",
+	"Failed to load network",
+	"Network not found",
+}
+
+// hostProblem reports whether err is the host's, not the published image's,
+// so a local build would fail at the same place.
+func hostProblem(err error) bool {
+	var h *HostError
+	if errors.As(err, &h) {
+		return true
+	}
+	var ie *importError
+	if !errors.As(err, &ie) {
+		return false
+	}
+	msg := err.Error()
+	return slices.ContainsFunc(hostProblems, func(p string) bool { return strings.Contains(msg, p) })
+}
+
 // buildLocally makes the image from scratch: Debian plus provision.sh, around
 // the placeholder user, with tools.
 func buildLocally(ctx context.Context, inc incus.Client, next string, u User, components Components, tools []Tool, log io.Writer) error {
 	step := stepper(log)
 	step("Creating %s from %s", next, Source)
 	if err := all(
-		func() error { return inc.Init(ctx, Source, next, "default", Profile) },
+		func() error { return inc.Init(ctx, Source, next, hostincus.DefaultProfile, Profile) },
 		// The host's map from the start, so Incus never has to shift the
 		// instance's files: agents copied from it use the same map.
 		func() error { return inc.SetConfig(ctx, next, "raw.idmap="+IDMap(u)) },

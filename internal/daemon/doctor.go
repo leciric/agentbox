@@ -92,6 +92,7 @@ func (s *Server) doctorReport(ctx context.Context) (api.DoctorReport, error) {
 			pool.Fix = "nothing is broken; a pool on btrfs or zfs, which host setup makes where the kernel has btrfs, makes agents faster"
 		}
 		checks = append(checks, pool)
+		checks = append(checks, s.incusHostChecks(ctx)...)
 	}
 	checks = append(checks, diskCheck(s.diskStatus()))
 	checks = append(checks, s.networkChecks(ctx)...)
@@ -333,6 +334,9 @@ func (s *Server) doctorFix(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) startDoctorFix(ctx context.Context, id string) (string, error) {
 	m := s.manager(nil)
 	var run func(ctx context.Context, status func(string)) error
+	if isIncusHostCheck(id) {
+		return s.startIncusHostFix()
+	}
 	switch id {
 	case "image":
 		j, err := s.startImageBuild(ctx, api.BuildImageRequest{})

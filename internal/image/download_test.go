@@ -372,8 +372,8 @@ func TestDownloadThatFailsEverywhereBuildsHere(t *testing.T) {
 		t.Fatalf("Build() = %v\n%s", err, log.String())
 	}
 	fellBack(t, inc, log.String(), zstdName+".001")
-	if n := len(asked(cdn, zstdName+".001")); n != 3 {
-		t.Errorf("the CDN was asked for the part %d times, want 3", n)
+	if n := len(asked(cdn, zstdName+".001")); n != image.PartAttempts {
+		t.Errorf("the CDN was asked for the part %d times, want %d", n, image.PartAttempts)
 	}
 	if entries, _ := os.ReadDir(opts.DownloadDir); len(entries) != 0 {
 		t.Errorf("the download should be gone once the image is built here, found %v", entries)

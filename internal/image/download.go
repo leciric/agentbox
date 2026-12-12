@@ -33,12 +33,43 @@ import (
 const parallelParts = 4
 
 // partAttempts is how many times a part is tried on each mirror, resuming from
-// where the last try stopped, before the next mirror is asked.
-const partAttempts = 3
+// where the last try stopped, before the next mirror is asked; manifestAttempts
+// the same for SHA256SUMS and image-<arch>.json. A connection that drops for a
+// moment (WSL's DNS tunnelling does) costs a wait, not the published image.
+const (
+	partAttempts     = 5
+	manifestAttempts = 4
+)
 
-// retryDelay is how long to wait before trying a part again, times the
-// attempt. A variable for the tests.
+// retryDelay is how long to wait before the second try, doubled for each try
+// after it up to maxRetryDelay. A variable for the tests.
 var retryDelay = 2 * time.Second
+
+const maxRetryDelay = 30 * time.Second
+
+// backoff is how long to wait before try attempt (from 1).
+func backoff(attempt int) time.Duration {
+	d := retryDelay
+	for i := 1; i < attempt && d < maxRetryDelay; i++ {
+		d *= 2
+	}
+	return min(d, maxRetryDelay)
+}
+
+// sleep waits d, or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // stallTimeout is how long a part's download may get nothing before it is
 // given up and tried again, resuming: a connection can hang without failing.
@@ -81,7 +112,9 @@ func cleanDownloads(dir, keep string) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		path := filepath.Join(dir, e.Name())
-		if path != keep && (strings.HasPrefix(e.Name(), "download-") || strings.HasSuffix(e.Name(), ".part")) {
+		// agentbox-base-…: a joined image, or one unpacked, that a failed
+		// import or a stopped daemon left behind.
+		if path != keep && (strings.HasPrefix(e.Name(), "download-") || strings.HasPrefix(e.Name(), "agentbox-base-") || strings.HasSuffix(e.Name(), ".part")) {
 			_ = os.RemoveAll(path)
 		}
 	}
@@ -132,10 +165,8 @@ func fetchPartFrom(ctx context.Context, client *http.Client, m mirrors, path str
 	for _, base := range m {
 		for attempt := range partAttempts {
 			if attempt > 0 {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(retryDelay * time.Duration(attempt)):
+				if err := sleep(ctx, backoff(attempt)); err != nil {
+					return err
 				}
 			}
 			err := fetchPart(ctx, client, base+pt.File, path, pt, wantSum, prog)
@@ -322,10 +353,48 @@ func join(path, dir string, a Archive) (err error) {
 	return os.RemoveAll(dir)
 }
 
+// reuse finds a, or the .tar unzstd made of it, already in dir: left by a
+// download whose import or instance failed, which the next build uses rather
+// than download and unpack again. A joined file is checked against its sum
+// first; an unpacked one is taken on its marker, which unzstd writes only once
+// the .tar is whole.
+func reuse(dir string, a Archive, log io.Writer) (string, bool) {
+	if a.zstd() {
+		tar := filepath.Join(dir, strings.TrimSuffix(a.File, ".zst"))
+		if b, err := os.ReadFile(tar + markerExt); err == nil && strings.TrimSpace(string(b)) == a.SHA256 {
+			if _, err := os.Stat(tar); err == nil {
+				_, _ = fmt.Fprintf(log, "Using %s, already downloaded and unpacked\n", filepath.Base(tar))
+				return tar, true
+			}
+		}
+	}
+	path := filepath.Join(dir, a.File)
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() != a.Size {
+		return "", false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+		return "", false
+	}
+	_, _ = fmt.Fprintf(log, "Using %s, already downloaded and checked\n", a.File)
+	return path, true
+}
+
+// markerExt is the file next to an unpacked .tar holding the sum of the
+// .tar.zst it was unpacked from.
+const markerExt = ".sha256"
+
 // unzstd decompresses a .tar.zst into a plain .tar next to it, which Incus
 // imports without the zstd command, and removes the .tar.zst. It returns the
-// .tar's path.
-func unzstd(path string) (_ string, err error) {
+// .tar's path. sum is the .tar.zst's, which it writes next to the .tar
+// (reuse).
+func unzstd(path, sum string) (_ string, err error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -356,6 +425,7 @@ func unzstd(path string) (_ string, err error) {
 	if err := os.Rename(tar+".part", tar); err != nil {
 		return "", err
 	}
+	_ = os.WriteFile(tar+markerExt, []byte(sum+"\n"), 0o644)
 	_ = os.Remove(path)
 	return tar, nil
 }
