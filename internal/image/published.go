@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/hostincus"
 	"agentbox/internal/incus"
 )
 
@@ -427,7 +428,7 @@ func fromPublished(ctx context.Context, inc incus.Client, next string, u User, o
 	defer func() { _ = inc.DeleteImage(context.WithoutCancel(ctx), alias) }()
 
 	step("Creating %s from it", next)
-	if err := inc.Init(ctx, alias, next, DefaultProfile, Profile); err != nil {
+	if err := inc.Init(ctx, alias, next, hostincus.DefaultProfile, Profile); err != nil {
 		return &importError{err}
 	}
 	// Only now is the download of no more use: until an instance is made

@@ -28,6 +28,7 @@ import (
 
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/hostincus"
 	"agentbox/internal/hostsetup"
 	"agentbox/internal/incus"
 )
@@ -579,7 +580,7 @@ func buildLocally(ctx context.Context, inc incus.Client, next string, u User, co
 	step := stepper(log)
 	step("Creating %s from %s", next, Source)
 	if err := all(
-		func() error { return inc.Init(ctx, Source, next, DefaultProfile, Profile) },
+		func() error { return inc.Init(ctx, Source, next, hostincus.DefaultProfile, Profile) },
 		// The host's map from the start, so Incus never has to shift the
 		// instance's files: agents copied from it use the same map.
 		func() error { return inc.SetConfig(ctx, next, "raw.idmap="+IDMap(u)) },

@@ -330,8 +330,61 @@ step "Network bridge 'incusbr0'"
 # ping, which is what keeps it off a LAN or VPN range reached through the
 # default route. Lima's user-mode network, which AgentBox's VM on a Mac runs on,
 # answers a ping to anywhere, so there Incus finds nothing and the VM names one.
-incus network show incusbr0 >/dev/null 2>&1 ||
-  incus network create incusbr0 "ipv4.address=${flag_bridge_subnet:-auto}" ipv4.nat=true ipv6.address=none
+#
+# WSL with mirrored networking is the exception: there dnsmasq can't listen on
+# the bridge's address (the bind fails with EINVAL, or succeeds without
+# binding), so Incus fails to make a bridge that serves DNS, with or without
+# dns.mode=none. There the bridge's dnsmasq serves DHCP only (port=0) and
+# hands containers DNS servers to ask directly: WSL's DNS tunnel and this
+# machine's own resolvers first, public ones last. agentbox host setup then
+# keeps those that answer from the bridge (internal/bridgecheck), and the same
+# bridge is what the daemon makes when it finds none (internal/hostincus).
+make_bridge() {
+  incus network create incusbr0 "ipv4.address=${flag_bridge_subnet:-auto}" ipv4.nat=true ipv6.address=none "$@"
+}
+wsl_mirrored() {
+  if command -v wslinfo >/dev/null; then
+    [[ "$(wslinfo --networking-mode 2>/dev/null)" == mirrored ]]
+  else
+    ip link show loopback0 >/dev/null 2>&1
+  fi
+}
+# dns_servers: the servers a DHCP-only bridge hands out, comma-separated:
+# resolv.conf's and systemd-resolved's short of loopback, then public ones.
+dns_servers() {
+  local f s out=()
+  for f in /etc/resolv.conf /run/systemd/resolve/resolv.conf; do
+    [[ -r $f ]] || continue
+    while read -r s; do
+      [[ $s == 127.* || $s == ::1 || $s == *%* || $s == *:* ]] && continue
+      [[ " ${out[*]} " == *" $s "* ]] || out+=("$s")
+    done < <(awk '$1 == "nameserver" { print $2 }' "$f")
+  done
+  for s in 1.1.1.1 8.8.8.8; do
+    [[ " ${out[*]} " == *" $s "* ]] || out+=("$s")
+  done
+  local IFS=,
+  echo "${out[*]}"
+}
+make_dhcp_only_bridge() {
+  make_bridge dns.mode=none "raw.dnsmasq=# agentbox: DHCP only, as dnsmasq can't listen on the gateway here (WSL's mirrored networking): containers ask these DNS servers directly
+port=0
+dhcp-option=6,$(dns_servers)"
+}
+if ! incus network show incusbr0 >/dev/null 2>&1; then
+  if [[ $wsl == yes ]] && wsl_mirrored; then
+    echo "WSL's networking is mirrored: incusbr0's dnsmasq serves DHCP only"
+    make_dhcp_only_bridge
+  elif ! bridge_err=$(make_bridge 2>&1); then
+    if [[ $wsl == yes ]] && grep -qE 'failed to create listening socket|dnsmasq.*Invalid argument' <<<"$bridge_err"; then
+      echo "dnsmasq can't listen on incusbr0 here ($bridge_err): its dnsmasq serves DHCP only"
+      make_dhcp_only_bridge
+    else
+      echo "$bridge_err" >&2
+      exit 1
+    fi
+  fi
+fi
 
 step "Default profile devices"
 incus profile device show default | grep -q '^root:' ||

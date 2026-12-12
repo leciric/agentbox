@@ -380,3 +380,54 @@ func TestIsLocal(t *testing.T) {
 		t.Error("isLocal is wrong about 127.0.0.1 or 192.0.2.77")
 	}
 }
+
+// A bridge made DHCP only (WSL, where dnsmasq can't bind the gateway at all):
+// its servers stay in its raw.dnsmasq, narrowed to those that answer from the
+// bridge, WSL's tunnel first, and port 53 stays off.
+func TestCheckDHCPOnly(t *testing.T) {
+	report := good
+	report.Answering = []string{"10.255.255.254", "1.1.1.1"}
+	p := &probes{reports: []Report{report}}
+	w, env := working(p)
+	w.bridge = func(string) bool { return false }
+	w.resolvd = "nameserver 10.255.255.254\nnameserver 192.168.1.1\n"
+	w.net.config[Key] = DHCPOnlyRaw([]string{"10.255.255.254", "192.168.1.1", "1.1.1.1", "8.8.8.8"})
+	res, err := Check(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.net.config[Key], DHCPOnlyRaw([]string{"10.255.255.254"}); got != want {
+		t.Errorf("raw.dnsmasq = %q, want %q", got, want)
+	}
+	if w.net.config[Nameservers] != "" {
+		t.Errorf("dns.nameservers = %q, which a DHCP-only dnsmasq doesn't need", w.net.config[Nameservers])
+	}
+	if !strings.Contains(res.Message, "serves DHCP only") || strings.Contains(res.Message, "ignores binds") {
+		t.Errorf("message %q", res.Message)
+	}
+	if len(p.specs) == 0 || !slices.Contains(p.specs[0].Candidates, "10.255.255.254") {
+		t.Errorf("the namespace wasn't asked about WSL's tunnel: %+v", p.specs)
+	}
+}
+
+func TestDHCPOnlyRaw(t *testing.T) {
+	raw := DHCPOnlyRaw([]string{"10.255.255.254", "1.1.1.1"})
+	if !IsDHCPOnly(raw) || dhcpOnlyServers(raw) != "10.255.255.254,1.1.1.1" || !strings.Contains(raw, "\nport=0\n") {
+		t.Errorf("DHCPOnlyRaw = %q", raw)
+	}
+	if IsDHCPOnly("port=0") || IsDHCPOnly(Marker+" something\nno-resolv") {
+		t.Error("the user's own, or another of AgentBox's, reads as DHCP only")
+	}
+	got := ProvisionalServers(func(name string) ([]byte, error) {
+		switch name {
+		case ResolvConf:
+			return []byte("nameserver 10.255.255.254\nnameserver 127.0.0.53\n"), nil
+		case ResolvedConf:
+			return []byte("nameserver 192.168.1.1\nnameserver 10.255.255.254\n"), nil
+		}
+		return nil, errors.New("no file")
+	})
+	if want := []string{"10.255.255.254", "192.168.1.1", "1.1.1.1", "8.8.8.8"}; !slices.Equal(got, want) {
+		t.Errorf("ProvisionalServers = %v, want %v: WSL's tunnel first, the public ones last", got, want)
+	}
+}

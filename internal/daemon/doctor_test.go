@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -48,10 +50,11 @@ func TestDoctorReusesSetupsChecksAndSaysWhatFixesThem(t *testing.T) {
 			t.Errorf("%s is %s with no fix: %+v", c.ID, c.Status, c)
 		}
 	}
-	// In order: the daemon, Incus, its user mapping and pool, the disks, the
+	// In order: the daemon, Incus, its user mapping and pool, the default
+	// profile's root disk, the bridge and the profile's NIC, the disks, the
 	// network (no image downloads in tests: AGENTBOX_IMAGES_URL=off), the
 	// image, then the logins and tools.
-	want := "daemon incus host storage disk network-github image ai-login ai-tool gh github"
+	want := "daemon incus host storage incus-root incus-bridge incus-nic disk network-github image ai-login ai-tool gh github"
 	if got := strings.Join(ids, " "); got != want {
 		t.Errorf("checks = %s\nwant      %s", got, want)
 	}
@@ -265,5 +268,64 @@ func TestDoctorHomeOpensASessionToldWhatFailed(t *testing.T) {
 	}
 	if all := strings.Join(notices, "\n"); !strings.Contains(all, "troubleshooting-setup") || !strings.Contains(all, "permission denied") {
 		t.Errorf("the session's chat = %s; want the hand-off, with Incus' own error", all)
+	}
+}
+
+// TestDoctorFixesTheDefaultProfile: a profile host setup never finished (no
+// root disk, no NIC) fails the doctor, and --fix makes them in one job, with
+// the image build's own code.
+func TestDoctorFixesTheDefaultProfile(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	d := startTestDaemon(t, root, `echo "$*" >>"$INCUS_LOG"
+case "$1" in
+  list) echo '[]' ;;
+  query)
+    case "$2" in
+      */1.0/profiles/default) if [ -f "$INCUS_LOG.fixed" ]; then echo '{"devices":{"root":{"type":"disk","path":"/","pool":"default"},"eth0":{"type":"nic","network":"incusbr0"}}}'; else echo '{"devices":{}}'; fi ;;
+      */snapshots) echo '[]' ;;
+      *) echo '{"config": {}, "devices": {}}' ;;
+    esac ;;
+  profile) [ "$2" = device ] && [ "$5" = eth0 ] && touch "$INCUS_LOG.fixed" ;;
+esac
+exit 0
+`, testConfig{setup: func(s *Server) { s.probe = func(context.Context, string) error { return nil } }})
+	ctx := context.Background()
+	report, err := d.client.Doctor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"incus-root", "incus-nic"} {
+		if c := doctorCheck(t, report, id); c.Status != api.DoctorFail || !c.AutoFix {
+			t.Errorf("%s = %+v; want a failure that fixes itself", id, c)
+		}
+	}
+	if c := doctorCheck(t, report, "incus-bridge"); c.Status != api.DoctorOK {
+		t.Errorf("incus-bridge = %+v; want ok, as incusbr0 is there", c)
+	}
+	res, err := d.client.DoctorFix(ctx, api.DoctorFixRequest{Checks: []string{"incus-root", "incus-nic"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Fixes) != 2 || res.Fixes[0].Job == "" || res.Fixes[0].Job != res.Fixes[1].Job {
+		t.Fatalf("fixes = %+v; want both on one job", res.Fixes)
+	}
+	if job := waitJobDone(t, d, res.Fixes[0].Job); job.Status != api.JobSucceeded {
+		t.Fatalf("the fix: %+v", job)
+	}
+	log, _ := os.ReadFile(filepath.Join(root, "incus.log"))
+	for _, want := range []string{"profile device add default root disk path=/ pool=default", "profile device add default eth0 nic network=incusbr0 name=eth0"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("incus never ran %q", want)
+		}
+	}
+	report, err = d.client.Doctor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"incus-root", "incus-bridge", "incus-nic"} {
+		if c := doctorCheck(t, report, id); c.Status != api.DoctorOK {
+			t.Errorf("%s after the fix = %+v", id, c)
+		}
 	}
 }
