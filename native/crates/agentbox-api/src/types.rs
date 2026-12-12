@@ -7044,6 +7044,23 @@ pub struct LeadRunner {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ToolInstall {
+    pub tool: String,
+    pub name: String,
+    pub installed: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub job: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolInstalls {
+    #[serde(deserialize_with = "nullable")]
+    pub tools: Vec<ToolInstall>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LeadRunnerRequest {
     pub tool: String,
     #[serde(skip_serializing_if = "is_empty")]

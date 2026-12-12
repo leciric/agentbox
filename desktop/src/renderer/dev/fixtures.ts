@@ -1670,6 +1670,9 @@ const devState: {
   auth?: T.AuthStatus;
   jobLog?: string;
   job?: T.Job;
+  // The AI tools in AgentBox's machine (GET /v1/tools/installs): every one
+  // installed unless a first run before its login says otherwise.
+  toolInstalls?: T.ToolInstall[];
   setup?: T.SetupStatus;
   cli?: unknown;
   memoryUsage?: T.MemoryUsage;
@@ -2377,6 +2380,12 @@ export function seedImageUpdate(queryClient: QueryClient): void {
   queryClient.setQueryData(['job', imageToolsJob], devState.job);
 }
 
+// toolInstallRows is GET /v1/tools/installs' six tools, installed as said.
+function toolInstallRows(installed: (tool: string) => boolean): T.ToolInstall[] {
+  const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', gemini: 'Gemini CLI', copilot: 'GitHub Copilot CLI' };
+  return Object.entries(names).map(([tool, name]) => ({ tool, name, installed: installed(tool) }));
+}
+
 // seedFirstRun is a new installation's first run (?firstrun=<step>), with the
 // daemon up and as far along as the step: tool (nothing chosen yet), image
 // (the base image downloading), login (Claude Code not signed in), github, project
@@ -2408,6 +2417,8 @@ export function seedFirstRun(queryClient: QueryClient, step: string): void {
   } as T.SetupStatus;
   devState.setup = setup;
   devState.cli = { linkPath: '~/.local/bin/agentbox', linked: true, path: '~/.local/bin/agentbox', version: 'preview', onPath: true, bundled: true, binary: null };
+  // A new installation has no AI tool yet: the login step offers to install the chosen one.
+  devState.toolInstalls = toolInstallRows(() => at > 2);
   const github = at > 3;
   devState.auth = {
     ...devState.auth!,
@@ -3074,6 +3085,37 @@ export function installDevBridge(): void {
       }
       if (method === 'GET' && devState.diskUsage && path === '/v1/usage/disk') return { status: 200, body: JSON.stringify(devState.diskUsage), contentType: 'application/json' };
       if (method === 'GET' && devState.cpuUsage && path.startsWith('/v1/usage/cpu')) return { status: 200, body: JSON.stringify(devState.cpuUsage), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/tools/installs') {
+        const tools = devState.toolInstalls ?? toolInstallRows(() => true);
+        return { status: 200, body: JSON.stringify({ tools } satisfies T.ToolInstalls), contentType: 'application/json' };
+      }
+      // A Claude Code login that starts and waits there: no page to approve in
+      // the preview (the first run's login step, right after installing).
+      if (method === 'POST' && path === '/v1/auth/claude/login') {
+        const job: T.Job = { id: 'job-claude-login', kind: 'claude-login', target: 'default', status: 'running', createdAt: new Date().toISOString() };
+        return { status: 202, body: JSON.stringify(job), contentType: 'application/json' };
+      }
+      if (method === 'GET' && path === '/v1/auth/claude/login/job-claude-login') {
+        return { status: 200, body: JSON.stringify({ job: 'job-claude-login', account: 'default', status: 'running' } satisfies T.ClaudeLogin), contentType: 'application/json' };
+      }
+      const installing = method === 'POST' ? /^\/v1\/tools\/([^/]+)\/install$/.exec(path) : null;
+      if (installing) {
+        // An install that prints a few lines and is done a few seconds later,
+        // as the daemon's would be on a fast connection.
+        const tool = installing[1];
+        const rows = devState.toolInstalls ?? toolInstallRows(() => true);
+        const name = rows.find((r) => r.tool === tool)?.name ?? tool;
+        const job: T.Job = { id: `job-install-${tool}`, kind: 'tool-install', target: tool, status: 'running', createdAt: new Date().toISOString() };
+        devState.job = job;
+        devState.jobLog = `==> Installing ${name} in AgentBox's machine\n==> Downloading ${name} with its official installer\n`;
+        devState.toolInstalls = rows.map((r) => (r.tool === tool ? { ...r, job: job.id } : r));
+        setTimeout(() => {
+          devState.job = { ...job, status: 'succeeded', finishedAt: new Date().toISOString() };
+          devState.jobLog += `==> ${name} is installed (6s)\n`;
+          devState.toolInstalls = (devState.toolInstalls ?? []).map((r) => (r.tool === tool ? { ...r, installed: true, job: undefined } : r));
+        }, 6_000);
+        return { status: 202, body: JSON.stringify(job), contentType: 'application/json' };
+      }
       if (method === 'GET' && devState.job && path === `/v1/jobs/${devState.job.id}`) return { status: 200, body: JSON.stringify(devState.job), contentType: 'application/json' };
       if (method === 'GET' && /^\/v1\/jobs\/[^/]+\/log$/.test(path)) return { status: 200, body: devState.jobLog ?? '', contentType: 'text/plain' };
       const stepsOf = method === 'GET' ? path.match(/^\/v1\/media\/([^/?]+)\/steps$/) : null;

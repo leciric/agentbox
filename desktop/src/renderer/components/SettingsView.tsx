@@ -45,7 +45,7 @@ import {
   Wand,
   Wrench,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import * as T from "../../shared/api";
 import { api, globalSecrets } from "../lib/api";
@@ -68,6 +68,7 @@ import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
+import { JustInstalled, ToolInstall } from "./ToolInstall";
 import {
   AutoStopIdle,
   RemoveStopped,
@@ -450,8 +451,13 @@ export function useSetupSteps() {
         {build.error && <Notice>{errorMessage(build.error)}</Notice>}
       </div>
     ),
-    claude: <ClaudeAccounts accounts={auth.data?.claudeAccounts ?? []} />,
+    claude: (
+      <ToolInstall tool="claude">
+        <ClaudeAccounts accounts={auth.data?.claudeAccounts ?? []} />
+      </ToolInstall>
+    ),
     codex: (
+      <ToolInstall tool="codex">
       <div className="grid gap-3">
         <ToolAccountList tool="codex" accounts={auth.data?.codexAccounts ?? []} />
         {check("codex")?.fix !== "agentbox image build --codex" && (
@@ -468,8 +474,10 @@ export function useSetupSteps() {
         </p>
         <CommandBox command={check("codex")?.fix ?? "agentbox auth codex"} />
       </div>
+      </ToolInstall>
     ),
     opencode: (
+      <ToolInstall tool="opencode">
       <div className="grid gap-3">
         <ToolAccountList tool="opencode" accounts={auth.data?.openCodeAccounts ?? []} />
         {check("opencode")?.fix !== "agentbox image build --opencode" && (
@@ -488,10 +496,23 @@ export function useSetupSteps() {
           command={check("opencode")?.fix ?? "agentbox auth opencode"}
         />
       </div>
+      </ToolInstall>
     ),
-    cursor: <CursorAccount command={check("cursor")?.fix ?? "agentbox auth cursor"} />,
-    gemini: <GeminiAccount command={check("gemini")?.fix ?? "agentbox auth gemini"} />,
-    copilot: <CopilotAccount command={check("copilot")?.fix ?? "agentbox auth copilot --from-gh"} />,
+    cursor: (
+      <ToolInstall tool="cursor">
+        <CursorAccount command={check("cursor")?.fix ?? "agentbox auth cursor"} />
+      </ToolInstall>
+    ),
+    gemini: (
+      <ToolInstall tool="gemini">
+        <GeminiAccount command={check("gemini")?.fix ?? "agentbox auth gemini"} />
+      </ToolInstall>
+    ),
+    copilot: (
+      <ToolInstall tool="copilot">
+        <CopilotAccount command={check("copilot")?.fix ?? "agentbox auth copilot --from-gh"} />
+      </ToolInstall>
+    ),
     android: check("android")?.fix ? (
       <div className="grid gap-2">
         <p className="text-ui text-muted">
@@ -3526,6 +3547,15 @@ function ClaudeLogin({
     mutationFn: () => flow.sendCode(job!, code.trim()),
     onSuccess: () => setCode(""),
   });
+  // Installing the tool from its ToolInstall goes straight on to signing in,
+  // once, unless a sign-in is already under way.
+  const justInstalled = useContext(JustInstalled);
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!justInstalled || autoStarted.current || job !== null || start.isPending) return;
+    autoStarted.current = true;
+    start.mutate();
+  }, [justInstalled, job, start]);
 
   // Open the page as soon as the daemon knows it, and only once: reopening it
   // on every poll would pile up browser tabs. The code page is never opened by
@@ -3808,6 +3838,14 @@ function CursorAccount({ command }: { command: string }) {
   const url = login.data?.url;
   const waiting = state === "starting" || state === "waiting";
   const signedIn = auth.data?.cursor === true;
+  // Straight on from installing Cursor to its browser sign-in, once.
+  const justInstalled = useContext(JustInstalled);
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!justInstalled || autoStarted.current || waiting || start.isPending) return;
+    autoStarted.current = true;
+    start.mutate();
+  }, [justInstalled, waiting, start]);
 
   // Open Cursor's page once, as the Claude login does; the link below it
   // opens it again.

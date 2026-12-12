@@ -924,6 +924,10 @@ export const api = {
   geminiLogin: (job: string) => call<T.ClaudeLogin>('GET', `/v1/auth/gemini/login/${encodeURIComponent(job)}`),
   geminiLoginCode: (job: string, code: string) =>
     call<void>('POST', `/v1/auth/gemini/login/${encodeURIComponent(job)}/code`, { code } satisfies T.ClaudeLoginCodeRequest),
+  // The AI tools in AgentBox's own machine, and installing a missing one as a
+  // job (the one already running, if there is one).
+  toolInstalls: () => call<T.ToolInstalls>('GET', '/v1/tools/installs'),
+  installTool: (tool: string) => call<T.Job>('POST', `/v1/tools/${encodeURIComponent(tool)}/install`),
   saveClaudeToken: (token: string, account?: string) => call<void>('POST', '/v1/auth/claude', { token, account } satisfies T.ClaudeTokenRequest),
   // Logging in from the app: the daemon runs `claude setup-token` as a job, and
   // says which page to open while it waits for you to approve it.

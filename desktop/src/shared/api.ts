@@ -4237,6 +4237,17 @@ export interface LeadRunner {
   accounts?: LeadAccount[];
 }
 
+export interface ToolInstall {
+  tool: string;
+  name: string;
+  installed: boolean;
+  job?: string;
+}
+
+export interface ToolInstalls {
+  tools: ToolInstall[];
+}
+
 export interface LeadRunnerRequest {
   tool: string;
   account?: string;

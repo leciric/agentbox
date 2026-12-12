@@ -4573,6 +4573,23 @@ type SetupCheck struct {
 	Job string `json:"job,omitempty"`
 }
 
+// ToolInstall is one AI tool as installed in AgentBox's own machine (the VM,
+// or the WSL distro on Windows), where its sign-in and the project's chat run
+// it. The app offers to install a missing one rather than waiting for the
+// first sign-in or chat message to do it unasked.
+type ToolInstall struct {
+	Tool      string `json:"tool"` // claude, codex, opencode, cursor, gemini or copilot
+	Name      string `json:"name"` // what the app calls it: "Claude Code"
+	Installed bool   `json:"installed"`
+	// Job is the install under way, whose log the app follows: only while it runs.
+	Job string `json:"job,omitempty"`
+}
+
+// ToolInstalls answers GET /v1/tools/installs.
+type ToolInstalls struct {
+	Tools []ToolInstall `json:"tools"`
+}
+
 type SetupStatus struct {
 	Ready  bool         `json:"ready"` // every required check is ok
 	Checks []SetupCheck `json:"checks"`

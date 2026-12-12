@@ -1345,6 +1345,8 @@ var lanRefused = []struct {
 		"GET /v1/image",
 		"POST /v1/image/build",
 		"GET /v1/setup",
+		"GET /v1/tools/installs",
+		"POST /v1/tools/{tool}/install",
 		"GET /v1/doctor",
 		"POST /v1/doctor/fix",
 		"POST /v1/doctor/home",
