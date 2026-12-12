@@ -93,35 +93,68 @@ Projects live on the distro's disk: clone them there (agentbox wsl shell).`,
 		SilenceErrors: true,
 		Version:       version,
 	}
-	root.AddCommand(newInstallCmd(), newInitCmd(), newStartCmd(), newStopCmd(), newStatusCmd(), newShellCmd(), newUpgradeCmd(), newDeleteCmd())
+	root.AddCommand(newFixCmd(), newRestartCmd(), newInitCmd(), newStartCmd(), newStopCmd(), newStatusCmd(), newShellCmd(), newUpgradeCmd(), newDeleteCmd())
 	return root
 }
 
-// newInstallCmd is `agentbox wsl install`: WSL itself, which takes an
-// administrator, where `init` and everything after it don't.
-func newInstallCmd() *cobra.Command {
+// newFixCmd is `agentbox wsl fix` (once `agentbox wsl install`): WSL itself
+// and what WSL 2 needs of Windows, which take an administrator, where `init`
+// and everything after it don't.
+func newFixCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "install",
-		Short: "Install WSL itself, with one administrator prompt (wsl --install --no-distribution)",
-		Long: `Installs WSL, and Windows' Virtual Machine Platform, which WSL 2 needs: what
-"wsl --install --no-distribution" does in a PowerShell opened as administrator, behind one
-prompt from Windows. When Windows has to restart to finish it says so, and exits with status 3.
+		Use:     "fix",
+		Aliases: []string{"install"},
+		Short:   "Install or update WSL and turn on what WSL 2 needs, with one administrator prompt",
+		Long: `Does everything Windows can do for WSL 2, behind one prompt from Windows: installs WSL
+(wsl --install --no-distribution), turns on the Windows Subsystem for Linux and Virtual Machine
+Platform features (dism), updates WSL (wsl --update) and makes WSL 2 the default
+(wsl --set-default-version 2). Safe to run again.
+
+Exits with status 3 when Windows has to restart to finish (agentbox wsl restart), and 4 when
+what's left can't be done from Windows: virtualization off in the BIOS/UEFI settings, or a
+virtual machine whose host doesn't pass it on. agentbox wsl status says which.
 Then: agentbox wsl init.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			d, _ := distro()
-			err := d.InstallWSL(cmd.Context())
-			if errors.Is(err, ErrRestartWindows) {
+			err := d.Fix(cmd.Context())
+			var setup *SetupError
+			switch {
+			case errors.Is(err, ErrRestartWindows):
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
 				return exitCode(restartExit)
-			}
-			if err != nil {
+			case errors.As(err, &setup):
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), err)
+				return exitCode(manualExit)
+			case err != nil:
 				return err
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "WSL is installed. Next: agentbox wsl init")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "WSL is ready. Next: agentbox wsl init")
 			return nil
 		},
 	}
+}
+
+// newRestartCmd is `agentbox wsl restart`: Windows restarted to finish
+// setting up, into its BIOS/UEFI settings with --firmware.
+func newRestartCmd() *cobra.Command {
+	var firmware bool
+	var open string
+	cmd := &cobra.Command{
+		Use:   "restart",
+		Short: "Restart Windows to finish setting up WSL, or into the BIOS/UEFI settings (--firmware)",
+		Long: `Restarts Windows now, asking programs to close first, and remembers that setup goes on
+afterwards: the app carries on by itself when it opens. --firmware restarts into the BIOS/UEFI
+settings (shutdown /r /fw, behind an administrator prompt), to turn virtualization on.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			d, _ := distro()
+			return d.Restart(cmd.Context(), firmware, open)
+		},
+	}
+	cmd.Flags().BoolVar(&firmware, "firmware", false, "restart into the BIOS/UEFI settings")
+	cmd.Flags().StringVar(&open, "open", "", "a program for Windows to open once you sign in again")
+	return cmd
 }
 
 func newInitCmd() *cobra.Command {

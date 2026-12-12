@@ -19,13 +19,20 @@ type pc struct {
 	Free           float64 `json:"free"`
 	Data           string  `json:"data"`
 	Virtualization bool    `json:"virtualization"`
+	VMX            bool    `json:"vmx"`
+	CPU            string  `json:"cpu"`
+	Model          string  `json:"model"`
 	WSL            bool    `json:"wsl"`
+	// What the installed agentbox.exe would say: `wsl status`'s step, and
+	// how `wsl fix` would exit.
+	WSLStep string `json:"wslStep"`
+	WSLFix  int    `json:"wslFix"`
 	StartMenu      string  `json:"startMenu"`
 	Calls          string  `json:"calls"`
 }
 
 func goodPC() pc {
-	return pc{Arch: "AMD64", Build: 26100, Memory: 16 << 30, Free: 200e9, Data: `C:\Users\ana\AppData\Local`, Virtualization: true, WSL: true}
+	return pc{Arch: "AMD64", Build: 26100, Memory: 16 << 30, Free: 200e9, Data: `C:\Users\ana\AppData\Local`, Virtualization: true, WSL: true, Model: "Dell Inc. XPS 15 9530"}
 }
 
 // powershells are the PowerShells here: pwsh (7, which GitHub's Linux runners
@@ -105,8 +112,11 @@ func TestPowerShellChecks(t *testing.T) {
 		{name: "8 GB that reports less", change: func(m *pc) { m.Memory = 7.8 * (1 << 30) }, code: 0},
 		{name: "low disk", change: func(m *pc) { m.Free = 10e9 }, code: 1, want: []string{"10 GB free", "at least 30 GB", `C:\Users\ana\AppData\Local`}},
 		{name: "every problem at once", change: func(m *pc) { m.Build, m.Memory, m.Free = 17763, 2<<30, 1e9 }, code: 1, want: []string{"build 17763", "8 GB", "30 GB"}},
-		{name: "no WSL yet", change: func(m *pc) { m.WSL = false }, code: 0, want: []string{"WSL isn't installed yet", "Setup installs it", "can run AgentBox"}},
-		{name: "virtualization off", change: func(m *pc) { m.Virtualization = false }, code: 0, want: []string{"virtualization is off", "VT-x or AMD SVM", "can run AgentBox"}},
+		{name: "no WSL yet", change: func(m *pc) { m.WSL = false }, code: 0, want: []string{"WSL isn't installed yet", "this installs it", "can run AgentBox"}},
+		{name: "virtualization off", change: func(m *pc) { m.Virtualization = false }, code: 0, want: []string{"Virtualization is off", "Intel Virtualization Technology (VT-x) or SVM Mode (AMD-V)", "can run AgentBox"}},
+		{name: "virtualization off, AMD", change: func(m *pc) { m.Virtualization, m.CPU = false, "AuthenticAMD" }, code: 0, want: []string{"turn on SVM Mode (AMD-V)"}, absent: []string{"Intel"}},
+		{name: "a VM without nested virtualization", change: func(m *pc) { m.Virtualization, m.Model = false, "Microsoft Corporation Virtual Machine" }, code: 0, want: []string{"virtual machine", "nested virtualization"}, absent: []string{"BIOS"}},
+		{name: "a VM with nested virtualization", change: func(m *pc) { m.Virtualization, m.VMX, m.Model = false, true, "VMware, Inc. VMware20,1" }, code: 0, absent: []string{"Note:"}},
 	}
 	for _, shell := range powershells(t) {
 		for _, tc := range tests {
@@ -168,6 +178,36 @@ func TestPowerShellInstall(t *testing.T) {
 		}
 		if !strings.Contains(out, "Open AgentBox Native (experimental) from the Start menu") {
 			t.Errorf("%s", out)
+		}
+	})
+
+	t.Run("WSL to fix, then a restart", func(t *testing.T) {
+		m := goodPC()
+		m.WSL, m.WSLStep, m.WSLFix = false, "wsl-missing", 3
+		out, code, calls := runPS(t, sh, m, urls)
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nagentbox.exe wsl fix\nopen AgentBox.lnk\n" {
+			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
+		}
+		if !strings.Contains(out, "Windows has to restart to finish") || !strings.Contains(out, "carries on by itself") {
+			t.Errorf("%s", out)
+		}
+	})
+
+	t.Run("virtualization off in the BIOS: nothing for fix to do", func(t *testing.T) {
+		m := goodPC()
+		m.Virtualization, m.WSLStep = false, "firmware-off"
+		out, code, calls := runPS(t, sh, m, urls)
+		if code != 0 || calls != "AgentBox-0.16.0-x64-setup.exe /S\nopen AgentBox.lnk\n" {
+			t.Fatalf("exit %d, ran %q:\n%s", code, calls, out)
+		}
+	})
+
+	t.Run("-NoSetup leaves WSL to the app", func(t *testing.T) {
+		m := goodPC()
+		m.WSLStep = "features-off"
+		_, code, calls := runPS(t, sh, m, append(urls, "AGENTBOX_INSTALL_NO_SETUP=1"))
+		if code != 0 || strings.Contains(calls, "wsl fix") {
+			t.Fatalf("exit %d, ran %q", code, calls)
 		}
 	})
 

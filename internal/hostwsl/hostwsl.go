@@ -176,7 +176,7 @@ func FindWSL() (string, error) {
 	return "", errNoWSL
 }
 
-var errNoWSL = errors.New("WSL isn't installed. Run agentbox wsl install (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution), then restart Windows if it asks")
+var errNoWSL = errors.New("WSL isn't installed. Run agentbox wsl fix (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution), then restart Windows if it asks")
 
 // FindLinuxBinary finds the Linux agentbox to put in the distro: next to this
 // binary (the app and the release keep them together), or AGENTBOX_LINUX_BINARY.
@@ -337,7 +337,7 @@ func (d *Distro) Version(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("WSL isn't installed, or it's the one built into older Windows, which has no systemd. Run agentbox wsl install (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution, or wsl --update), then restart Windows if it asks")
+	return "", errors.New("WSL isn't installed, or it's the one built into older Windows, which has no systemd. Run agentbox wsl fix (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution, or wsl --update), then restart Windows if it asks")
 }
 
 // State is what `wsl --list --verbose` says of the distro.
@@ -353,12 +353,21 @@ func (d *Distro) State(ctx context.Context) (State, error) {
 		// With no distros at all, wsl --list fails and says so, in the
 		// language of Windows, above an error code that's the same in every one.
 		var w *wslError
-		if errors.As(err, &w) && (strings.Contains(strings.ToLower(w.said), "no installed distributions") || strings.Contains(w.said, "WSL_E_DEFAULT_DISTRO_NOT_FOUND")) {
+		if errors.As(err, &w) && noDistros(w.said) {
 			return State{}, nil
 		}
 		return State{}, err
 	}
 	return parseList(out, d.Name), nil
+}
+
+// noDistros reports whether a failed `wsl --list` said there are no distros
+// at all: in English in either of the wordings WSL has had, or by its error
+// code, which isn't translated.
+func noDistros(said string) bool {
+	s := strings.ToLower(said)
+	return strings.Contains(s, "no installed distributions") || strings.Contains(s, "no distributions installed") ||
+		strings.Contains(s, "wsl_e_default_distro_not_found")
 }
 
 // parseList reads `wsl --list --verbose`:
@@ -387,10 +396,25 @@ type Status struct {
 	Name    string `json:"name"`
 	User    string `json:"user"`
 	State
+	// Setup is what stands between this computer and the distro, step by
+	// step, when there's no distro to use (Diagnose).
+	Setup *Setup `json:"setup,omitempty"`
 }
 
-func (d *Distro) Status(ctx context.Context) Status {
-	s := Status{Name: d.Name, User: d.User}
+func (d *Distro) Status(ctx context.Context) (s Status) {
+	s = Status{Name: d.Name, User: d.User}
+	defer func() {
+		// Only while there's no distro to use: it asks Windows, which takes
+		// a PowerShell, and the app asks for the status every few seconds.
+		if s.Exists && s.Problem == "" {
+			return
+		}
+		setup := d.Diagnose(ctx)
+		s.Setup = &setup
+		if blocks(setup.Step) {
+			s.Problem = setup.Message
+		}
+	}()
 	if d.WSL == "" {
 		s.Problem = errNoWSL.Error()
 		return s

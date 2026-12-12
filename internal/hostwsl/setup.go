@@ -34,11 +34,11 @@ const RootfsURL = "https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ub
 // again, which is how a half-done setup is finished.
 func (d *Distro) Init(ctx context.Context) error {
 	if d.WSL == "" {
-		return errNoWSL
+		return d.explainSetup(ctx, errNoWSL)
 	}
 	v, err := d.Version(ctx)
 	if err != nil {
-		return err
+		return d.explainSetup(ctx, err)
 	}
 	_, _ = fmt.Fprintf(d.Log, "==> WSL %s\n", v)
 	if err := d.fitMemory(); err != nil {
@@ -49,7 +49,16 @@ func (d *Distro) Init(ctx context.Context) error {
 		return err
 	}
 	if !st.Exists {
+		if err := d.explainSetup(ctx, nil); err != nil {
+			return err
+		}
 		if err := d.Import(ctx); err != nil {
+			if errors.Is(err, ErrNoVirtualization) {
+				d.markNoWSL2(ctx)
+				if s := d.Diagnose(ctx); s.Step == StepNestedOff || s.Step == StepFirmwareOff {
+					return &SetupError{s}
+				}
+			}
 			return err
 		}
 	} else if st.Version == 1 {
@@ -86,7 +95,24 @@ func (d *Distro) Init(ctx context.Context) error {
 	}
 	d.copyGitIdentity(ctx)
 	_, _ = fmt.Fprintln(d.Log, "==> Starting the daemon")
-	return d.StartDaemon(ctx)
+	if err := d.StartDaemon(ctx); err != nil {
+		return err
+	}
+	d.writeMarks(setupMarks{}) // nothing left to resume
+	return nil
+}
+
+// explainSetup is what stops init before it makes the distro: the first
+// step Diagnose finds in the way, or else err (nil to go on).
+// AGENTBOX_WSL_SKIP_CHECKS=1 skips it, for a Windows that answers wrong.
+func (d *Distro) explainSetup(ctx context.Context, err error) error {
+	if os.Getenv("AGENTBOX_WSL_SKIP_CHECKS") != "" {
+		return err
+	}
+	if s := d.Diagnose(ctx); blocks(s.Step) {
+		return &SetupError{s}
+	}
+	return err
 }
 
 // initNoting is Init, kept for the setup funnel as the VM's making, with what
@@ -342,7 +368,7 @@ func (d *Distro) Shell(ctx context.Context) (int, error) {
 // is what the app's setup card looks for to show the same steps with a copy
 // button.
 var ErrNoVirtualization = errors.New("WSL can't start a WSL 2 distro: Windows' Virtual Machine Platform is off, or virtualization is off in the BIOS/UEFI. " +
-	"Run agentbox wsl install (one administrator prompt), or in PowerShell, as administrator: wsl --install --no-distribution (or: dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart), then restart Windows. " +
+	"Run agentbox wsl fix (one administrator prompt), or in PowerShell, as administrator: wsl --install --no-distribution (or: dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart), then restart Windows. " +
 	"If it still fails, turn on virtualization (Intel VT-x / AMD SVM) in the BIOS/UEFI: Task Manager > Performance > CPU shows \"Virtualization: Enabled\"")
 
 // noVirtualization reports whether what wsl.exe said means WSL 2 can't create

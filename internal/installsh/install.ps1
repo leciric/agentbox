@@ -6,9 +6,14 @@
 # passes: 64-bit Windows 10 version 2004 or later (or Windows 11), 8 GB of
 # memory, and 30 GB free where AgentBox keeps its WSL distro. Then it
 # downloads the latest release's installer, checks it against the release's
-# SHA256SUMS, installs it for your user alone (no administrator), and opens
-# AgentBox, whose Setup does the rest: it installs WSL when it's missing,
-# with one administrator prompt, and makes the distro your agents run in.
+# SHA256SUMS, installs it for your user alone (no administrator), and gets
+# WSL 2 ready the way the app's Setup does, with the agentbox.exe it just
+# installed: `agentbox wsl status` says what's in the way, and `agentbox wsl
+# fix` fixes what Windows can, behind one administrator prompt (WSL, the
+# Virtual Machine Platform, wsl --update). Then it opens AgentBox, whose
+# Setup makes the distro your agents run in, or shows what's left: a restart
+# (after which it carries on by itself), or virtualization to turn on in the
+# BIOS/UEFI. You never install Ubuntu yourself: AgentBox imports its own.
 #
 # A download made by PowerShell isn't marked as coming from the internet, so
 # SmartScreen doesn't stop the installer, which isn't signed yet.
@@ -20,6 +25,7 @@
 #   -Native    $env:AGENTBOX_INSTALL_NATIVE = 1     the native app (experimental) instead
 #   -Channel   $env:AGENTBOX_CHANNEL = 'nightly'    the newest nightly, not the newest release
 #   -NoOpen    $env:AGENTBOX_INSTALL_NO_OPEN = 1    don't open AgentBox afterwards
+#   -NoSetup   $env:AGENTBOX_INSTALL_NO_SETUP = 1   leave WSL to the app's Setup
 #
 #   & ([scriptblock]::Create((irm https://github.com/leciric/agentbox/releases/latest/download/install.ps1))) -Check
 #
@@ -33,11 +39,60 @@ param(
     [switch]$Check,
     [switch]$Native,
     [switch]$NoOpen,
+    [switch]$NoSetup,
     [string]$Channel
 )
 
+# Initialize-WSL runs `agentbox wsl status` with the agentbox.exe the app
+# installed and, when WSL needs anything Windows can do, `agentbox wsl fix`:
+# the app's Setup button, behind the same one administrator prompt. It says
+# what's left, and returns whether Windows has to restart. A fake machine
+# (AGENTBOX_INSTALL_FAKE) gives the step in wslStep and fix's exit status in
+# wslFix, and what would run goes to its calls.
+function Initialize-WSL {
+    param($Machine, [string]$Shortcut)
+
+    if ($Machine.calls) {
+        $step = [string]$Machine.wslStep
+        $fixable = $step -in @('wsl-missing', 'wsl-old', 'features-off', 'wsl2-unavailable')
+        if (-not $fixable) { return $false }
+        Add-Content -Path $Machine.calls -Value 'agentbox.exe wsl fix'
+        $code = [int]$Machine.wslFix
+    } else {
+        $exe = $null
+        try {
+            $target = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut).TargetPath
+            $exe = Join-Path (Split-Path $target) 'resources\bin\agentbox.exe'
+        } catch { }
+        if (-not $exe -or -not (Test-Path $exe)) {
+            foreach ($dir in @('agentbox-desktop', 'AgentBox', 'agentbox-native')) {
+                $p = Join-Path $env:LOCALAPPDATA "Programs\$dir\resources\bin\agentbox.exe"
+                if (Test-Path $p) { $exe = $p; break }
+            }
+        }
+        if (-not $exe -or -not (Test-Path $exe)) { return $false }
+        $status = $null
+        try { $status = (& $exe wsl status --json 2>$null | Out-String) | ConvertFrom-Json } catch { }
+        if (-not $status -or -not $status.setup -or -not $status.setup.fixable) {
+            if ($status -and $status.setup -and $status.setup.message) { Write-Host "Note: $($status.setup.message)" }
+            return [bool]($status -and $status.setup -and $status.setup.step -eq 'restart')
+        }
+        $step = $status.setup.step
+        Write-Host "==> Setting up WSL 2 (agentbox wsl fix): answer yes to Windows' administrator prompt"
+        & $exe wsl fix | Out-Host
+        $code = $LASTEXITCODE
+    }
+    switch ($code) {
+        0 { Write-Host '==> WSL 2 is ready' }
+        3 { Write-Host "==> WSL is set up, and Windows has to restart to finish. Restart it, and AgentBox opens and carries on by itself." }
+        4 { Write-Host "==> WSL is set up as far as Windows can. What's left is outside Windows: AgentBox's Setup shows how." }
+        default { Write-Host "==> Setting up WSL didn't finish (exit status $code): AgentBox's Setup can try again, with the same button." }
+    }
+    return ($code -eq 3)
+}
+
 function Install-AgentBox {
-    param([bool]$Check, [bool]$Native, [bool]$NoOpen, [string]$Channel)
+    param([bool]$Check, [bool]$Native, [bool]$NoOpen, [bool]$NoSetup, [string]$Channel)
 
     $ErrorActionPreference = 'Stop'
     # Invoke-WebRequest draws a progress bar that makes a download many times
@@ -56,6 +111,7 @@ function Install-AgentBox {
     if ($env:AGENTBOX_INSTALL_CHECK) { $Check = $true }
     if ($env:AGENTBOX_INSTALL_NATIVE) { $Native = $true }
     if ($env:AGENTBOX_INSTALL_NO_OPEN) { $NoOpen = $true }
+    if ($env:AGENTBOX_INSTALL_NO_SETUP) { $NoSetup = $true }
 
     # --- This computer ------------------------------------------------------
 
@@ -90,6 +146,9 @@ function Install-AgentBox {
             # Windows reports the firmware's virtualization as off once a
             # hypervisor (Hyper-V, WSL 2) is using it.
             virtualization = [bool]($cpu.VirtualizationFirmwareEnabled -or $system.HypervisorPresent)
+            vmx            = [bool]$cpu.VMMonitorModeExtensions
+            cpu            = [string]$cpu.Manufacturer
+            model          = ("{0} {1}" -f $system.Manufacturer, $system.Model)
             wsl            = $wsl
             startMenu      = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
             calls          = ''
@@ -118,11 +177,20 @@ function Install-AgentBox {
     if ($machine.free -lt 30 * 1000 * 1000 * 1000) {
         $problems += "The drive with $($machine.data) has $([math]::Floor($machine.free / 1000 / 1000 / 1000)) GB free, and AgentBox needs at least 30 GB: its WSL distro, and every agent's machine, go there."
     }
-    if (-not $machine.virtualization) {
-        $notes += "Windows says virtualization is off in this computer's firmware. If AgentBox's Setup can't start WSL, turn on Intel VT-x or AMD SVM in the BIOS/UEFI settings (Task Manager > Performance > CPU shows `"Virtualization: Enabled`" when it is)."
+    # The same signals as `agentbox wsl status` (internal/hostwsl's
+    # diagnose.go): in a virtual machine HypervisorPresent is the host's, and
+    # VMMonitorModeExtensions says whether the host passes virtualization on.
+    $vm = $machine.model -match 'VMware|VirtualBox|innotek|Parallels|QEMU|KVM|Standard PC \(|Xen|HVM domU|Google Compute Engine|Amazon EC2|^Microsoft Corporation Virtual Machine$'
+    $setting = 'Intel Virtualization Technology (VT-x) or SVM Mode (AMD-V)'
+    if ($machine.cpu -match 'Intel') { $setting = 'Intel Virtualization Technology (VT-x)' }
+    if ($machine.cpu -match 'AMD') { $setting = 'SVM Mode (AMD-V)' }
+    if ($vm -and -not $machine.vmx -and -not $machine.virtualization) {
+        $notes += "This Windows is a virtual machine ($($machine.model)) whose host doesn't seem to pass virtualization on, which WSL 2 needs. If AgentBox's Setup says so too, turn on nested virtualization for it on the host, with the virtual machine off."
+    } elseif (-not $vm -and -not $machine.virtualization) {
+        $notes += "Virtualization is off in this computer's BIOS/UEFI settings, and WSL 2 needs it: restart into them (AgentBox's Setup has a button for it, or hold F2, Del, F10 or Esc as the computer starts), turn on $setting, save and restart. AgentBox carries on by itself afterwards."
     }
     if (-not $machine.wsl) {
-        $notes += "WSL isn't installed yet. That's fine: AgentBox's Setup installs it, with one administrator prompt, and Windows may need a restart to finish."
+        $notes += "WSL isn't installed yet. That's fine: this installs it, with one administrator prompt, and Windows may need a restart to finish. You don't need to install Ubuntu: AgentBox brings its own."
     }
 
     if ($notes.Count -gt 0) {
@@ -205,6 +273,22 @@ function Install-AgentBox {
         $name = 'AgentBox'
         if ($Native) { $name = 'AgentBox Native (experimental)' }
         $shortcut = Join-Path $machine.startMenu "$name.lnk"
+
+        # --- WSL ------------------------------------------------------------
+
+        # What the app's Setup does first, with the agentbox.exe beside it.
+        if (-not $NoSetup) {
+            $restart = Initialize-WSL -Machine $machine -Shortcut $shortcut
+            if ($restart -and (Test-Path $shortcut) -and -not $machine.calls) {
+                # Open AgentBox once you sign in again, where setup carries on.
+                try {
+                    New-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Force | Out-Null
+                    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+                    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'AgentBoxSetup' -Value "`"$target`""
+                } catch { }
+            }
+        }
+
         if ($NoOpen -or -not (Test-Path $shortcut)) {
             Write-Host "AgentBox $version is installed. Open $name from the Start menu: its Setup makes the WSL distro your agents run in."
             return 0
@@ -221,7 +305,7 @@ function Install-AgentBox {
     }
 }
 
-$agentboxInstallExit = Install-AgentBox -Check $Check.IsPresent -Native $Native.IsPresent -NoOpen $NoOpen.IsPresent -Channel $Channel
+$agentboxInstallExit = Install-AgentBox -Check $Check.IsPresent -Native $Native.IsPresent -NoOpen $NoOpen.IsPresent -NoSetup $NoSetup.IsPresent -Channel $Channel
 # Piped into iex this is the user's own session: say how it ended, and leave
 # the session open. Run as a file, it is the exit status.
 if ($MyInvocation.MyCommand.Path) { exit $agentboxInstallExit }
