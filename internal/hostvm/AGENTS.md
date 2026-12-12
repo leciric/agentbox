@@ -20,8 +20,12 @@ AgentBox runs in a VM, and the `agentbox` on the user's machine is that VM's fro
 
 - **Windows** (D94): `agentbox.exe` (`cmd/agentbox/main_windows.go`, `internal/hostwsl`) runs
   everything in a WSL 2 distro of AgentBox's own, and relays the apps to its daemon over a named
-  pipe. `agentbox wsl install` installs WSL itself behind Windows' administrator prompt (exit
-  status 3: Windows has to restart), `agentbox wsl init` makes the distro; both apps' Setup run them.
+  pipe. `agentbox wsl status --json` diagnoses what stands in the way, in order (WSL missing or old,
+  the Virtual Machine Platform off, virtualization off in the firmware, a VM without nested
+  virtualization, a pending restart: `diagnose.go`); `agentbox wsl fix` does everything Windows can
+  behind one administrator prompt (exit 3: restart; 4: the rest is the BIOS's or the host's),
+  `agentbox wsl restart [--firmware]` restarts and setup resumes after it, and `agentbox wsl init`
+  makes the distro; both apps' Setup and `install.ps1` run them.
 - **Installing** is one line per system, both scripts in `internal/installsh` (tested against fake
   machines, attached to each stable GitHub release by `release.yml`, served from
   `releases/latest/download/`): `install.sh` on Linux

@@ -14,8 +14,9 @@
 // On Windows there is no host to set up either: AgentBox runs in a WSL distro
 // of its own, and setting it up is `agentbox.exe wsl init`, which makes the
 // distro and runs host setup inside it as the distro's root (internal/hostwsl,
-// D94). It needs no password; WSL itself, which takes an administrator, is
-// `agentbox wsl install` behind Windows' own prompt (installWSL).
+// D94). It needs no password; WSL itself, and what WSL 2 needs of Windows,
+// which take an administrator, are `agentbox wsl fix` behind Windows' own
+// prompt (fixWSL), and a restart is `agentbox wsl restart` (restartWindows).
 //
 // There is no AgentBox polkit policy file on purpose. Installing one needs
 // root, which is the very step this removes, so pkexec falls back to
@@ -76,6 +77,25 @@ export interface LinuxSetup {
 }
 
 // WSLStatus is `agentbox wsl status --json` (hostwsl.Status).
+// WSLSetup is what stands between this computer and AgentBox's distro, step
+// by step (hostwsl.Setup): `agentbox wsl status --json`'s "setup", there
+// while there's no distro to use.
+export interface WSLSetup {
+  // The first step that fails, in the order they're checked; "" for none.
+  step: '' | 'windows-old' | 'wsl-missing' | 'wsl-old' | 'features-off' | 'firmware-off' | 'nested-off' | 'restart' | 'wsl2-unavailable';
+  fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
+  restart?: boolean; // a restart of Windows is pending for the fix
+  resume?: boolean; // setup was started before Windows restarted: carry on
+  wslFeature?: 'enabled' | 'disabled' | 'pending';
+  vmpFeature?: 'enabled' | 'disabled' | 'pending';
+  firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
+  vm?: string; // the hypervisor this Windows runs under, when it's a VM
+  cpu?: 'intel' | 'amd';
+  firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
+  build?: number;
+  message?: string; // the step, said in English (the CLI's)
+}
+
 export interface WSLStatus {
   wsl: string; // WSL's version, "" when there's no WSL that will do
   problem?: string; // why there's no distro to use, and what to do
@@ -84,6 +104,7 @@ export interface WSLStatus {
   exists: boolean;
   state?: string; // Running, Stopped
   version?: number; // 1 or 2
+  setup?: WSLSetup;
 }
 
 // VMStatus is `agentbox vm status --json`.
@@ -550,16 +571,42 @@ function initWSL(onOutput: (text: string) => void): Promise<void> {
   });
 }
 
-// installWSL installs WSL itself, which takes an administrator: `agentbox wsl
-// install`, which runs `wsl --install --no-distribution` behind Windows' own
-// prompt (internal/hostwsl/install.go). restart is Windows having to restart
-// before WSL can be used (its exit status 3): the Virtual Machine Platform it
-// turns on counts from the next boot.
-export function installWSL(onOutput: (text: string) => void): Promise<{ restart: boolean }> {
+// fixWSL does everything Windows can for WSL 2, behind one administrator
+// prompt: `agentbox wsl fix`, which installs or updates WSL, turns on the
+// Windows Subsystem for Linux and Virtual Machine Platform features and makes
+// WSL 2 the default (internal/hostwsl/install.go). restart is Windows having
+// to restart before WSL 2 can be used (its exit status 3), manual what's
+// left being the user's outside Windows, in the BIOS/UEFI or a VM's host
+// (exit status 4): `agentbox wsl status` then says which.
+export function fixWSL(onOutput: (text: string) => void): Promise<{ restart: boolean; manual: boolean }> {
+  return runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4]).then((code) => {
+    lastWSL = undefined;
+    return { restart: code === 3, manual: code === 4 };
+  });
+}
+
+// restartWindows restarts Windows to finish setting up, into the BIOS/UEFI
+// settings with firmware (behind an administrator prompt): `agentbox wsl
+// restart`, which remembers that setup goes on, so the card carries on by
+// itself when AgentBox next opens. The installed app also asks Windows to
+// open it once the user signs in again.
+export function restartWindows(firmware: boolean, onOutput: (text: string) => void): Promise<void> {
+  const args = ["wsl", "restart"];
+  if (firmware) args.push("--firmware");
+  if (app.isPackaged) args.push("--open", app.getPath("exe"));
+  return runWSLCommand(args, t('web.main.wslRestartFailed'), onOutput, []).then(() => undefined);
+}
+
+// runWSLCommand runs agentbox.exe with args, streaming what it prints, and
+// resolves with its exit status when that's 0 or one of ok; otherwise it
+// fails with failed and the last line it printed.
+function runWSLCommand(args: string[], failed: string, onOutput: (text: string) => void, ok: number[]): Promise<number> {
   const binary = agentboxBin();
   return new Promise((resolve, reject) => {
-    onOutput("> agentbox wsl install\n");
-    const child = spawn(binary, ["wsl", "install"], {
+    // Not the app's own path, which --open gives.
+    const shown = args.includes("--open") ? args.slice(0, args.indexOf("--open")) : args;
+    onOutput(`> agentbox ${shown.join(" ")}\n`);
+    const child = spawn(binary, args, {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -576,13 +623,9 @@ export function installWSL(onOutput: (text: string) => void): Promise<{ restart:
     );
     child.on("close", (code) => {
       lastWSL = undefined;
-      if (code === 0 || code === 3) return resolve({ restart: code === 3 });
+      if (code === 0 || (code !== null && ok.includes(code))) return resolve(code);
       const last = tail.trim().split("\n").filter(Boolean).at(-1) ?? "";
-      reject(
-        new Error(
-          `${t('web.main.wslInstallFailed')}${last ? `: ${last.replace(/^error: /, "")}` : ""}`,
-        ),
-      );
+      reject(new Error(`${failed}${last ? `: ${last.replace(/^error: /, "")}` : ""}`));
     });
   });
 }

@@ -109,10 +109,15 @@
 //   ?chat=continued         an agent's chat that sat idle past its prompt cache
 //                           and was carried on from a summary: the marker
 //                           between its turns, which opens on the transfer
-//   ?wsl=create|nowsl       Windows' first screen before setup: the distro to
-//                           make, or WSL to install first (Install WSL
-//                           installs it; &restart=1: Windows has to restart
-//                           to finish). The whole App, with no daemon to
+//   ?wsl=create|nowsl|features|restart|firmware|nested|resume
+//                           Windows' first screen before setup, stopped at
+//                           each step: the distro to make, WSL to install
+//                           (Set up WSL fixes it; &restart=1: Windows has to
+//                           restart to finish), the Virtual Machine Platform
+//                           off, a restart pending, virtualization off in the
+//                           BIOS/UEFI, a Hyper-V guest with no nested
+//                           virtualization, and after the restart, carrying
+//                           on by itself. The whole App, with no daemon to
 //                           reach, as a first launch shows it
 //   ?wsl=starting           Windows' first start after an update: the distro
 //                           set up, its daemon being started, 1:35 in, its
@@ -397,7 +402,7 @@ import '../styles.css';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ConnectionState, HostSetupStatus } from '../../preload';
+import type { ConnectionState, HostSetupStatus, WSLStatus } from '../../preload';
 import type * as T from '../../shared/api';
 import { Toasts } from '../components/Toasts';
 import { SettledToasts } from '../components/chat/SettledToasts';
@@ -543,13 +548,32 @@ const windowsBeforeSetup: HostSetupStatus = {
   running: false,
   resizing: false,
   vm: null,
-  wsl:
-    wsl === 'nowsl'
-      ? { wsl: '', name: 'AgentBox', user: '', exists: false, problem: "WSL 2 isn't installed: run wsl --install --no-distribution" }
-      : wsl === 'starting'
-        ? { wsl: '2.4.13.0', name: 'AgentBox', user: 'leandro', exists: true, state: 'Running', version: 2 }
-        : { wsl: '2.4.13.0', name: 'AgentBox', user: '', exists: false, problem: "AgentBox's WSL distro isn't set up: run agentbox wsl init" },
+  wsl: windowsWSL(wsl),
 };
+
+// windowsWSL is `agentbox wsl status --json` for ?wsl=: each step the setup
+// card can stop at (internal/hostwsl/diagnose.go).
+function windowsWSL(which: string | null): WSLStatus {
+  const notSetUp = { wsl: '2.4.13.0', name: 'AgentBox', user: '', exists: false, problem: "AgentBox's WSL distro isn't set up: run agentbox wsl init" };
+  const pc = { build: 26100, wslFeature: 'enabled', vmpFeature: 'enabled', firmware: 'on', cpu: 'intel', firmwareSettings: true } as const;
+  switch (which) {
+    case 'nowsl':
+      return { ...notSetUp, wsl: '', problem: "WSL isn't installed", setup: { ...pc, step: 'wsl-missing', fixable: true, wslFeature: 'disabled', vmpFeature: 'disabled' } };
+    case 'features':
+      return { ...notSetUp, problem: "Windows' Virtual Machine Platform is off", setup: { ...pc, step: 'features-off', fixable: true, vmpFeature: 'disabled' } };
+    case 'restart':
+      return { ...notSetUp, wsl: '', problem: 'Windows has to restart', setup: { ...pc, step: 'restart', restart: true, vmpFeature: 'pending' } };
+    case 'firmware':
+      return { ...notSetUp, problem: 'Virtualization is off', setup: { ...pc, step: 'firmware-off', firmware: 'off', cpu: 'amd' } };
+    case 'nested':
+      return { ...notSetUp, problem: 'No nested virtualization', setup: { ...pc, step: 'nested-off', firmware: undefined, vm: 'Hyper-V', firmwareSettings: false } };
+    case 'resume':
+      return { ...notSetUp, setup: { ...pc, step: '', resume: true } };
+    case 'starting':
+      return { wsl: '2.4.13.0', name: 'AgentBox', user: 'leandro', exists: true, state: 'Running', version: 2 };
+  }
+  return { ...notSetUp, setup: { ...pc, step: '' } };
+}
 
 // windowsBeforeSetup makes the dev bridge a Windows machine on first launch:
 // no distro, so no daemon, and every attempt at it failing the way the main
@@ -581,20 +605,24 @@ function windowsBeforeSetupBridge(): void {
   bridge.hostSetup = {
     status: async () => windowsBeforeSetup,
     ...run,
-    // What `agentbox wsl install` says around Windows' administrator prompt.
-    // With &restart=1 Windows has to restart to finish; without, WSL is
-    // there afterwards and the card goes on to the distro.
-    installWSL: async () => {
-      run.say('> agentbox wsl install\n');
-      run.say('Installing WSL (wsl --install --no-distribution): Windows asks for an administrator, then shows its progress in a window of its own\n');
+    // What `agentbox wsl fix` says around Windows' administrator prompt.
+    // With &restart=1 Windows has to restart to finish; without, WSL 2
+    // works afterwards and the card goes on to the distro.
+    fixWSL: async () => {
+      run.say('> agentbox wsl fix\n');
+      run.say('Setting up WSL: Windows asks for an administrator once, then shows the progress in a window of its own\n');
       await new Promise((r) => setTimeout(r, 2_500));
       if (params.get('restart')) {
-        run.say('WSL is installed, and Windows has to restart to finish: restart it, then open AgentBox again\n');
-        return { restart: true };
+        run.say('WSL is installed, and Windows has to restart to finish: restart it, then open AgentBox again, which carries on by itself\n');
+        windowsBeforeSetup.wsl = windowsWSL('restart');
+        return { restart: true, manual: false };
       }
-      run.say('WSL is installed. Next: agentbox wsl init\n');
-      windowsBeforeSetup.wsl = { wsl: '2.4.13.0', name: 'AgentBox', user: '', exists: false, problem: "AgentBox's WSL distro isn't set up: run agentbox wsl init" };
-      return { restart: false };
+      run.say('WSL is ready. Next: agentbox wsl init\n');
+      windowsBeforeSetup.wsl = windowsWSL('create');
+      return { restart: false, manual: false };
+    },
+    restartWindows: async () => {
+      await new Promise((r) => setTimeout(r, 1_000));
     },
   };
 }

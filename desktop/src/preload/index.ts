@@ -144,6 +144,25 @@ export interface VMLimits {
   hostMemory?: number; // bytes, the Mac's own
 }
 
+// WSLSetup is what stands between this computer and AgentBox's distro, step
+// by step (hostwsl.Setup): `agentbox wsl status --json`'s "setup", there
+// while there's no distro to use.
+export interface WSLSetup {
+  // The first step that fails, in the order they're checked; "" for none.
+  step: '' | 'windows-old' | 'wsl-missing' | 'wsl-old' | 'features-off' | 'firmware-off' | 'nested-off' | 'restart' | 'wsl2-unavailable';
+  fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
+  restart?: boolean; // a restart of Windows is pending for the fix
+  resume?: boolean; // setup was started before Windows restarted: carry on
+  wslFeature?: 'enabled' | 'disabled' | 'pending';
+  vmpFeature?: 'enabled' | 'disabled' | 'pending';
+  firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
+  vm?: string; // the hypervisor this Windows runs under, when it's a VM
+  cpu?: 'intel' | 'amd';
+  firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
+  build?: number;
+  message?: string; // the step, said in English (the CLI's)
+}
+
 export interface WSLStatus {
   wsl: string; // WSL's version, "" when there's no WSL that will do
   problem?: string; // why there's no distro to use, and what to do
@@ -152,6 +171,7 @@ export interface WSLStatus {
   exists: boolean;
   state?: string; // Running, Stopped
   version?: number; // 1 or 2
+  setup?: WSLSetup;
 }
 
 export interface CliStatus {
@@ -280,9 +300,14 @@ const bridge = {
     // host kvm` through the password dialog, with no new login. Its output
     // arrives on onOutput too.
     grantKVM: (): Promise<void> => ipcRenderer.invoke('hostsetup:kvm'),
-    // On Windows, WSL itself: `agentbox wsl install`, behind Windows' own
-    // administrator prompt. restart is Windows having to restart to finish.
-    installWSL: (): Promise<{ restart: boolean }> => ipcRenderer.invoke('hostsetup:wsl-install'),
+    // On Windows, WSL itself and what WSL 2 needs of Windows: `agentbox wsl
+    // fix`, behind Windows' own administrator prompt. restart is Windows
+    // having to restart to finish; manual is what's left being the user's,
+    // in the BIOS/UEFI or a VM's host (status' setup says which).
+    fixWSL: (): Promise<{ restart: boolean; manual: boolean }> => ipcRenderer.invoke('hostsetup:wsl-fix'),
+    // Windows restarted to finish setting up (`agentbox wsl restart`), into
+    // the BIOS/UEFI settings with firmware. Setup carries on after it.
+    restartWindows: (firmware: boolean): Promise<void> => ipcRenderer.invoke('hostsetup:wsl-restart', firmware),
     onOutput: (fn: (text: string) => void) => listen('hostsetup:output', fn),
   },
   // On Linux, `agentbox vm migrate`: this machine's own AgentBox moved into
