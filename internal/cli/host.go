@@ -14,6 +14,7 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/bridgecheck"
+	"agentbox/internal/hostincus"
 	"agentbox/internal/hostsetup"
 	"agentbox/internal/incus"
 	"agentbox/internal/kvm"
@@ -101,6 +102,13 @@ Mac's VM needs it, since Incus can't find a free subnet on Lima's network.`,
 			run := exec.CommandContext(cmd.Context(), "bash", append([]string{f.Name()}, args...)...)
 			run.Stdin, run.Stdout, run.Stderr = os.Stdin, cmd.OutOrStdout(), cmd.ErrOrStderr()
 			if err := run.Run(); err != nil {
+				return err
+			}
+			// What the script makes in Incus, checked and made again by the
+			// same code the image build and the doctor use: a pool, incusbr0
+			// (DHCP only on mirrored WSL) and the default profile's root and
+			// eth0. The script's own steps failing stops it before this.
+			if err := hostincus.Ensure(cmd.Context(), incus.Client{}, out); err != nil {
 				return err
 			}
 			// Containers on the bridge may not resolve, or reach out over IPv6

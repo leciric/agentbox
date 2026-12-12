@@ -218,6 +218,11 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(body, &n.NetworkPut)
 			reply(w, nil)
 		}
+	case path == "/networks" && r.Method == http.MethodPost:
+		var post api.NetworksPost
+		_ = json.Unmarshal(body, &post)
+		f.networks[post.Name] = &api.Network{Name: post.Name, Type: post.Type, NetworkPut: post.NetworkPut}
+		reply(w, nil)
 	case path == "/profiles":
 		var post api.ProfilesPost
 		_ = json.Unmarshal(body, &post)
@@ -448,6 +453,45 @@ func TestAPIProfiles(t *testing.T) {
 	}
 	if err := c.SetProfileConfig(ctx, "missing", "a=b"); err == nil || err.Error() != "incus profile set missing a=b: Profile not found" {
 		t.Fatalf("SetProfileConfig of a missing profile: %v", err)
+	}
+}
+
+// What host setup makes, which the image build checks and makes again.
+func TestAPIHostSetup(t *testing.T) {
+	f := startFakeAPI(t)
+	f.profiles["default"] = &api.Profile{Name: "default"}
+	ctx := context.Background()
+	c := Client{}
+	if ok, err := c.HasStoragePool(ctx, "default"); err != nil || !ok {
+		t.Fatalf("HasStoragePool(default) = %v, %v", ok, err)
+	}
+	if ok, err := c.HasStoragePool(ctx, "gone"); err != nil || ok {
+		t.Fatalf("HasStoragePool(gone) = %v, %v", ok, err)
+	}
+	if ok, err := c.HasNetwork(ctx, "incusbr0"); err != nil || ok {
+		t.Fatalf("HasNetwork before it's made = %v, %v", ok, err)
+	}
+	if err := c.CreateNetwork(ctx, "incusbr0", "ipv4.address=auto", "ipv6.address=none"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.networks["incusbr0"]; n == nil || n.Type != "bridge" || n.Config["ipv4.address"] != "auto" || n.Config["ipv6.address"] != "none" {
+		t.Fatalf("the network made = %+v", n)
+	}
+	if ok, err := c.HasNetwork(ctx, "incusbr0"); err != nil || !ok {
+		t.Fatalf("HasNetwork after it's made = %v, %v", ok, err)
+	}
+	if err := c.AddProfileDevice(ctx, "default", "root", "disk", "path=/", "pool=default"); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := c.ProfileDevices(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := devices["root"]; d["type"] != "disk" || d["path"] != "/" || d["pool"] != "default" {
+		t.Fatalf("ProfileDevices = %v", devices)
+	}
+	if err := c.AddProfileDevice(ctx, "default", "root", "disk", "path=/"); err == nil {
+		t.Fatal("adding a device the profile has should fail")
 	}
 }
 

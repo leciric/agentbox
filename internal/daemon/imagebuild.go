@@ -134,6 +134,7 @@ func (s *Server) startImageBuild(ctx context.Context, req api.BuildImageRequest)
 			// One the job's cancel stopped didn't fail.
 			if ctx.Err() == nil {
 				s.recordErr(errImageBuildFailed, "", err)
+				s.setImagePhase(func(w *imageWork) { w.failures++; w.failedAt = time.Now() })
 			}
 			s.setupStepFailed(context.WithoutCancel(ctx), ready, err)
 			return nil, err
@@ -193,6 +194,12 @@ func (s *Server) awaitImage(ctx context.Context, log io.Writer) error {
 		if ready, err := image.Ready(ctx, s.cfg.Incus); err != nil || ready {
 			return err
 		}
+		// Every agent queued behind a build that failed would otherwise
+		// start one of its own as soon as the last gave up, each failing the
+		// same way: until the wait is over, they fail with its error.
+		if err := s.imageRetryRefusal(); err != nil {
+			return err
+		}
 		started, err := s.startImageBuild(ctx, api.BuildImageRequest{})
 		if err != nil {
 			return fmt.Errorf("the base image isn't built, and building it couldn't start: %w", err)
@@ -221,6 +228,41 @@ func (s *Server) awaitImage(ctx context.Context, log io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(log, "==> The base image is ready")
 	return nil
+}
+
+// imageRetryWait is how long after a failed build what needs the image waits
+// before starting another itself, doubled for every failure in a row up to
+// imageRetryMax. A build you start (the top bar, agentbox image build) never
+// waits. Variables for tests.
+var (
+	imageRetryWait = time.Minute
+	imageRetryMax  = 30 * time.Minute
+)
+
+// imageRetryRefusal is why a build mustn't be started for what needs the
+// image yet, nil when it may.
+func (s *Server) imageRetryRefusal() error {
+	w := s.imageState()
+	if w.failures == 0 {
+		return nil
+	}
+	wait := imageRetryWait
+	for i := 1; i < w.failures && wait < imageRetryMax; i++ {
+		wait *= 2
+	}
+	wait = min(wait, imageRetryMax)
+	left := time.Until(w.failedAt.Add(wait))
+	if left <= 0 {
+		return nil
+	}
+	why := "no reason given"
+	id := ""
+	if j := s.lastImageBuild(); j != nil {
+		info := j.snapshot()
+		why, id = buildError(info), " (job "+info.ID+")"
+	}
+	return fmt.Errorf("the base image build failed%s: %s. AgentBox tries again by itself in %s; retry now from the top bar, or with agentbox image build",
+		id, why, left.Round(time.Second))
 }
 
 // buildError is the first line of why a build failed.

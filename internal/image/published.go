@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/hostincus"
 	"agentbox/internal/incus"
 )
 
@@ -241,16 +242,22 @@ func download(ctx context.Context, client *http.Client, bases []string, dir stri
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", Published{}, err
 	}
-	if a.zstd() {
-		_, _ = fmt.Fprintf(log, "%s: %d MB, compressed with zstd\n", a.File, a.Size>>20)
+	path, ok := reuse(dir, a, log)
+	if ok && strings.HasSuffix(path, ".tar") {
+		return path, p, nil
 	}
-	path, err := fetchArchive(ctx, client, m, dir, a, sums, log)
-	if err != nil {
-		return "", Published{}, err
+	if !ok {
+		if a.zstd() {
+			_, _ = fmt.Fprintf(log, "%s: %d MB, compressed with zstd\n", a.File, a.Size>>20)
+		}
+		var err error
+		if path, err = fetchArchive(ctx, client, m, dir, a, sums, log); err != nil {
+			return "", Published{}, err
+		}
 	}
 	if a.zstd() && !haveZstd() {
 		_, _ = fmt.Fprintln(log, "Decompressing it, since this machine has no zstd for Incus to unpack it with")
-		tar, err := unzstd(path)
+		tar, err := unzstd(path, a.SHA256)
 		if err != nil {
 			_ = os.Remove(path)
 			return "", Published{}, err
@@ -263,13 +270,13 @@ func download(ctx context.Context, client *http.Client, bases []string, dir stri
 // fetchManifest gets SHA256SUMS and image-<arch>.json from url and checks
 // that they describe an image this machine can download.
 func fetchManifest(ctx context.Context, client *http.Client, url string) (Published, map[string]string, error) {
-	sumsFile, err := fetchSmall(ctx, client, url+"SHA256SUMS")
+	sumsFile, err := fetchSmallRetrying(ctx, client, url+"SHA256SUMS")
 	if err != nil {
 		return Published{}, nil, err
 	}
 	sums := parseSums(sumsFile)
 	name := manifestFile(runtime.GOARCH)
-	manifest, err := fetchSmall(ctx, client, url+name)
+	manifest, err := fetchSmallRetrying(ctx, client, url+name)
 	if err != nil {
 		return Published{}, nil, err
 	}
@@ -324,6 +331,31 @@ func checkArchive(name string, a Archive, sums map[string]string) error {
 	return nil
 }
 
+// fetchSmallRetrying is fetchSmall tried again, after a wait growing each
+// time, when it fails for any reason but the file not being there.
+func fetchSmallRetrying(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	var err error
+	for attempt := range manifestAttempts {
+		if attempt > 0 {
+			if serr := sleep(ctx, backoff(attempt)); serr != nil {
+				return nil, serr
+			}
+		}
+		var b []byte
+		if b, err = fetchSmall(ctx, client, url); err == nil || errors.Is(err, errNotFound) || ctx.Err() != nil {
+			return b, err
+		}
+	}
+	return nil, err
+}
+
+// notPublished is a mirror answering 404 for a file of the image: errNotFound,
+// in words.
+type notPublished string
+
+func (e notPublished) Error() string        { return string(e) }
+func (e notPublished) Is(target error) bool { return target == errNotFound }
+
 // fetchSmall gets a small file whole, refusing one over a megabyte.
 func fetchSmall(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -337,7 +369,7 @@ func fetchSmall(ctx context.Context, client *http.Client, url string) ([]byte, e
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("none is published for image version %s on %s (%s answered 404)", Version, runtime.GOARCH, url)
+			return nil, notPublished(fmt.Sprintf("none is published for image version %s on %s (%s answered 404)", Version, runtime.GOARCH, url))
 		}
 		return nil, fmt.Errorf("downloading %s: %s", url, resp.Status)
 	}
@@ -383,21 +415,27 @@ func fromPublished(ctx context.Context, inc incus.Client, next string, u User, o
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(file) }()
 
 	alias := Base + "-download"
 	// One an interrupted build left behind.
 	_ = inc.DeleteImage(ctx, alias)
 	step("Importing it into Incus")
 	if err := inc.ImportImage(ctx, file, alias); err != nil {
-		return err
+		// The file is checked, so it stays for the next build (reuse):
+		// what failed is Incus.
+		return &importError{err}
 	}
 	defer func() { _ = inc.DeleteImage(context.WithoutCancel(ctx), alias) }()
-	_ = os.Remove(file)
 
 	step("Creating %s from it", next)
+	if err := inc.Init(ctx, alias, next, hostincus.DefaultProfile, Profile); err != nil {
+		return &importError{err}
+	}
+	// Only now is the download of no more use: until an instance is made
+	// from it, the next build would need it again.
+	_ = os.Remove(file)
+	_ = os.Remove(file + markerExt)
 	if err := all(
-		func() error { return inc.Init(ctx, alias, next, "default", Profile) },
 		func() error { return inc.SetConfig(ctx, next, "raw.idmap="+IDMap(u)) },
 		func() error { return inc.Start(ctx, next) },
 	); err != nil {
@@ -433,6 +471,15 @@ func fromPublished(ctx context.Context, inc incus.Client, next string, u User, o
 	return inc.Stop(ctx, next)
 }
 
+// importError is Incus failing to import the published image or make an
+// instance of it, after it downloaded and checked out: the image is fine, and
+// Incus would fail a local build at the same place when the cause is the
+// host's (hostProblem).
+type importError struct{ err error }
+
+func (e *importError) Error() string { return e.err.Error() }
+func (e *importError) Unwrap() error { return e.err }
+
 // BuildForPublishing builds the image CI publishes into dir: what Build makes
 // before it is made a machine's own, with no optional components and only
 // PublishedTools, exported as one file with the files that go next to it
@@ -440,6 +487,9 @@ func fromPublished(ctx context.Context, inc incus.Client, next string, u User, o
 // nothing behind in Incus. commit is AgentBox's commit, for image-<arch>.json.
 func BuildForPublishing(ctx context.Context, inc incus.Client, u User, dir, commit string, log io.Writer) error {
 	step := stepper(log)
+	if err := EnsureHost(ctx, inc, log); err != nil {
+		return err
+	}
 	if err := EnsureProfile(ctx, inc); err != nil {
 		return err
 	}

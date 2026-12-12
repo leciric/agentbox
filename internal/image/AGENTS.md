@@ -9,6 +9,16 @@ release-please and the update check never see it), and
 `agentbox image build` makes it on the user's machine from Debian and
 [`internal/image/provision.sh`](provision.sh) otherwise, or when the download fails.
 
+- **Before it downloads or builds**, `EnsureHost` (`internal/hostincus`, which `agentbox host setup` and
+  the doctor's `incus-root`/`incus-bridge`/`incus-nic` fixes run too) checks what host setup makes in
+  Incus (a storage pool, `incusbr0`, the default profile's root disk and eth0) and makes again what's
+  missing; on WSL with mirrored networking `incusbr0`'s dnsmasq serves DHCP only (`port=0`), handing
+  out Windows' own DNS servers (read through interop) before public ones, never WSL's DNS tunnel,
+  which containers can't reach there (`bridgecheck.DHCPOnlyRaw`, `bridgecheck.WindowsDNS`). What it can't make fails the build at once
+  with a `HostError`. A failure Incus has for every instance (no root disk) doesn't send the
+  published image to a local build, and the checked download (or the `.tar` unpacked from it
+  without zstd) stays for the next build to reuse. The daemon backs off retrying a failed build for
+  what needs the image (`imageRetryRefusal`).
 - **What may be published**: only what the [Published image](../../.github/workflows/published-image.yml)
   workflow builds on `main`, the image with no components and without `unpublished`
   (`published.go`): Claude Code, its ACP adapter (it bundles Anthropic's Agent SDK) and Cursor's

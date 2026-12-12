@@ -12,6 +12,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"agentbox/internal/bridgecheck"
+	"agentbox/internal/hostincus"
 	"agentbox/internal/incus"
 )
 
@@ -69,6 +70,9 @@ func RecompressWithGo(_ context.Context, gz, zst string) error {
 	return out.Close()
 }
 
+// PartAttempts is how many times a part is tried on each mirror.
+const PartAttempts = partAttempts
+
 // Recompress is BuildForPublishing's zstd step.
 var Recompress = recompress
 
@@ -86,5 +90,7 @@ func TestMain(m *testing.M) {
 	checkBridge = func(context.Context, incus.Client) (bridgecheck.Result, error) {
 		return bridgecheck.Result{}, nil
 	}
+	// Nor depend on whether it is WSL, mirrored or not.
+	hostincus.Pretend(hostincus.Detect{WSL: func() bool { return false }})
 	os.Exit(m.Run())
 }

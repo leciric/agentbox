@@ -71,6 +71,9 @@ type Env struct {
 	// Settle is how long the bridge gets to answer after raw.dnsmasq
 	// changes, while Incus restarts its dnsmasq.
 	Settle time.Duration
+	// WindowsDNS lists Windows' own DNS servers (WindowsDNS), offered to
+	// containers when the bridge can't serve DNS; nil is none.
+	WindowsDNS func(ctx context.Context) []string
 	// Probe checks the bridge from a namespace on it (RunProbe); nil skips
 	// it, leaving the DNS checks.
 	Probe func(ctx context.Context, spec Spec) (Report, error)
@@ -80,7 +83,7 @@ type Env struct {
 func System(n Network) Env {
 	return Env{
 		Net: n, Answers: answers, Listens: listens, BindIgnored: bindIgnored, Local: isLocal,
-		ReadFile: os.ReadFile, Settle: 10 * time.Second, Probe: probeAsRoot,
+		ReadFile: os.ReadFile, Settle: 10 * time.Second, Probe: probeAsRoot, WindowsDNS: WindowsDNS,
 	}
 }
 
@@ -107,10 +110,14 @@ func Check(ctx context.Context, env Env) (Result, error) {
 	var lines []string
 	changed := false
 	say := func() Result { return Result{Changed: changed, Message: strings.Join(lines, "\n")} }
-	mirrored := env.BindIgnored(gw)
-	if mirrored {
+	dhcpOnly := IsDHCPOnly(cfg[Key])
+	mirrored := dhcpOnly || env.BindIgnored(gw)
+	switch {
+	case dhcpOnly:
+		// Made so (mirrored.go): nothing to say unless something's off.
+	case mirrored:
 		lines = append(lines, fmt.Sprintf("This machine ignores binds to %s's address, %s (WSL's mirrored networking does), so its dnsmasq can't serve DNS there, though DHCP works.", Bridge, gw))
-	} else {
+	default:
 		res, err := EnsureDNS(ctx, env)
 		if err != nil {
 			return res, err
@@ -163,7 +170,7 @@ func probe(ctx context.Context, env Env, cfg Config, mirrored bool) (Report, boo
 		return Report{}, false, err
 	}
 	if mirrored {
-		spec.Candidates = dnsCandidates(env)
+		spec.Candidates = dnsCandidates(ctx, env)
 		if cfg.usersOwn(Nameservers) {
 			spec.Candidates = strings.Split(cfg[Nameservers], ",")
 		}
@@ -183,7 +190,7 @@ func decideAll(ctx context.Context, env Env, cfg Config, mirrored bool, report R
 	if mirrored {
 		answering := report.Answering
 		if !probed {
-			answering = answeringHere(ctx, env, dnsCandidates(env))
+			answering = answeringHere(ctx, env, dnsCandidates(ctx, env))
 		}
 		changes, said = DecideNameservers(cfg, env, answering)
 	}
@@ -202,6 +209,18 @@ func DecideNameservers(cfg Config, env Env, answering []string) ([]Change, []str
 	}
 	servers, what := chooseServers(env, answering)
 	want := strings.Join(servers, ",")
+	if IsDHCPOnly(cfg[Key]) {
+		// Its servers are in its raw.dnsmasq: dnsmasq serves DHCP alone.
+		switch want {
+		case "":
+			return nil, []string{"No DNS server answers from " + Bridge + ", neither this machine's nor public ones: containers have no DNS."}
+		case dhcpOnlyServers(cfg[Key]):
+			return nil, nil
+		}
+		return []Change{{Key, DHCPOnlyRaw(servers)}}, []string{fmt.Sprintf(
+			"%s's dnsmasq serves DHCP only, and gives containers the DNS servers that answer from it: %s, %s. Running agents pick them up when they restart.",
+			Bridge, want, what)}
+	}
 	switch want {
 	case "":
 		return nil, []string{"No DNS server answers from " + Bridge + ", neither this machine's nor public ones: containers have no DNS."}

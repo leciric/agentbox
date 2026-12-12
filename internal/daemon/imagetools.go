@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
@@ -35,6 +36,11 @@ type imageWork struct {
 	// build is the image-build job started last (imagebuild.go), which the
 	// top bar follows: the daemon's own updates leave it alone.
 	build string
+	// failures is how many builds in a row have failed, and failedAt when
+	// the last one did: what needs the image doesn't start another before
+	// imageRetryWait says (awaitImage). A build that succeeds clears them.
+	failures int
+	failedAt time.Time
 }
 
 type imagePhase int

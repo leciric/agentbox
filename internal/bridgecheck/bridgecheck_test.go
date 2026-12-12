@@ -275,7 +275,7 @@ func TestCheckMirrored(t *testing.T) {
 			report:    withDNS("192.168.1.1", "1.1.1.1", "8.8.8.8"),
 			want:      map[string]string{Nameservers: "192.168.1.1", Owned: Nameservers, Key: ""},
 			says:      "192.168.1.1, this machine's own",
-			candidate: "10.255.255.254",
+			candidate: "192.168.1.1",
 		},
 		{
 			name:   "only public servers answer",
@@ -378,5 +378,90 @@ func TestBindIgnored(t *testing.T) {
 func TestIsLocal(t *testing.T) {
 	if !isLocal("127.0.0.1") || isLocal("192.0.2.77") {
 		t.Error("isLocal is wrong about 127.0.0.1 or 192.0.2.77")
+	}
+}
+
+// A bridge made DHCP only (WSL, where dnsmasq can't bind the gateway at all):
+// its servers stay in its raw.dnsmasq, narrowed to those that answer from the
+// bridge, Windows' own first, and port 53 stays off.
+func TestCheckDHCPOnly(t *testing.T) {
+	report := good
+	report.Answering = []string{"10.0.0.53", "1.1.1.1"}
+	p := &probes{reports: []Report{report}}
+	w, env := working(p)
+	w.bridge = func(string) bool { return false }
+	w.windows = []string{"10.0.0.53", "10.0.0.54"}
+	w.resolvd = "nameserver 10.255.255.254\nnameserver 192.168.1.1\n"
+	w.net.config[Key] = DHCPOnlyRaw([]string{"10.0.0.53", "10.0.0.54", "192.168.1.1", "1.1.1.1", "8.8.8.8"})
+	res, err := Check(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.net.config[Key], DHCPOnlyRaw([]string{"10.0.0.53"}); got != want {
+		t.Errorf("raw.dnsmasq = %q, want %q", got, want)
+	}
+	if w.net.config[Nameservers] != "" {
+		t.Errorf("dns.nameservers = %q, which a DHCP-only dnsmasq doesn't need", w.net.config[Nameservers])
+	}
+	if !strings.Contains(res.Message, "serves DHCP only") || strings.Contains(res.Message, "ignores binds") {
+		t.Errorf("message %q", res.Message)
+	}
+	if len(p.specs) == 0 || !slices.Equal(p.specs[0].Candidates, []string{"10.0.0.53", "10.0.0.54", "192.168.1.1", "1.1.1.1", "8.8.8.8"}) {
+		t.Errorf("the namespace was asked about %+v: want Windows' first, WSL's tunnel never", p.specs)
+	}
+}
+
+// The real mirrored machine: WSL's tunnel times out from the bridge, the
+// network blocks public DNS, and only Windows' own server answers. Containers
+// get that one, and the tunnel is never offered.
+func TestCheckMirroredUsesWindowsDNS(t *testing.T) {
+	report := good
+	report.Answering = []string{"192.168.50.1"}
+	p := &probes{reports: []Report{report}}
+	w, env := mirrored(p)
+	w.resolvd = ""
+	w.windows = []string{"192.168.50.1"}
+	if _, err := Check(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.net.config[Nameservers]; got != "192.168.50.1" {
+		t.Errorf("dns.nameservers = %q, want Windows' own server", got)
+	}
+	if len(p.specs) == 0 || slices.Contains(p.specs[0].Candidates, WSLTunnel) || p.specs[0].Candidates[0] != "192.168.50.1" {
+		t.Errorf("candidates = %+v: want Windows' first, WSL's tunnel never", p.specs)
+	}
+}
+
+func TestDHCPOnlyRaw(t *testing.T) {
+	raw := DHCPOnlyRaw([]string{"10.0.0.53", "1.1.1.1"})
+	if !IsDHCPOnly(raw) || dhcpOnlyServers(raw) != "10.0.0.53,1.1.1.1" || !strings.Contains(raw, "\nport=0\n") {
+		t.Errorf("DHCPOnlyRaw = %q", raw)
+	}
+	if IsDHCPOnly("port=0") || IsDHCPOnly(Marker+" something\nno-resolv") {
+		t.Error("the user's own, or another of AgentBox's, reads as DHCP only")
+	}
+	files := func(name string) ([]byte, error) {
+		switch name {
+		case ResolvConf:
+			return []byte("nameserver 10.255.255.254\nnameserver 127.0.0.53\n"), nil
+		case ResolvedConf:
+			return []byte("nameserver 192.168.1.1\nnameserver 10.255.255.254\n"), nil
+		}
+		return nil, errors.New("no file")
+	}
+	windows := func(context.Context) []string { return []string{"10.0.0.53", "192.168.1.1"} }
+	got := ProvisionalServers(context.Background(), files, windows)
+	if want := []string{"10.0.0.53", "192.168.1.1", "1.1.1.1", "8.8.8.8"}; !slices.Equal(got, want) {
+		t.Errorf("ProvisionalServers = %v, want %v: Windows' first, the public ones last, WSL's tunnel never", got, want)
+	}
+	if got := ProvisionalServers(context.Background(), files, nil); !slices.Equal(got, []string{"192.168.1.1", "1.1.1.1", "8.8.8.8"}) {
+		t.Errorf("ProvisionalServers with no interop = %v", got)
+	}
+}
+
+func TestParseWindowsDNS(t *testing.T) {
+	out := "192.168.50.1\r\n10.0.0.53\r\n192.168.50.1\r\n127.0.0.1\r\n169.254.1.1\r\n10.255.255.254\r\nfec0:0:0:ffff::1\r\n\r\nnot an address\r\n"
+	if got, want := ParseWindowsDNS(out), []string{"192.168.50.1", "10.0.0.53"}; !slices.Equal(got, want) {
+		t.Errorf("ParseWindowsDNS = %v, want %v", got, want)
 	}
 }
