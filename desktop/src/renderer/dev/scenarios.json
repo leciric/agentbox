@@ -149,6 +149,34 @@
     "height": 800
   },
   {
+    "id": "windows-wsl-features-dark",
+    "description": "Windows' first screen, the Virtual Machine Platform off: Set up WSL, one administrator prompt — dark, xl width",
+    "query": "wsl=features&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-restart-dark",
+    "description": "Windows' first screen, a restart pending: Restart Windows — dark, xl width",
+    "query": "wsl=restart&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-firmware-dark",
+    "description": "Windows' first screen, virtualization off in the BIOS/UEFI on an AMD computer: the steps, and Restart into BIOS/UEFI settings — dark, xl width",
+    "query": "wsl=firmware&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "windows-wsl-nested-dark",
+    "description": "Windows' first screen, a Hyper-V guest without nested virtualization: what to do on the host — dark, xl width",
+    "query": "wsl=nested&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
     "id": "vm-resize-dark",
     "description": "Settings' panel for the Mac VM's CPUs and memory — dark",
     "query": "vm=resize&theme=dark",

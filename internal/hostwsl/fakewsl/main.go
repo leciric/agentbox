@@ -117,6 +117,14 @@ func run(args []string) int {
 			_ = os.WriteFile(filepath.Join(root(), "installed"), nil, 0o644)
 		}
 		return 0
+	case "--update", "--set-default-version":
+		_ = os.MkdirAll(root(), 0o755)
+		f, err := os.OpenFile(filepath.Join(root(), "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = fmt.Fprintln(f, strings.Join(args, " "))
+			_ = f.Close()
+		}
+		return 0
 	case "--version":
 		if os.Getenv("FAKEWSL_NOT_INSTALLED") != "" {
 			if _, err := os.Stat(filepath.Join(root(), "installed")); err != nil {
