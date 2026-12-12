@@ -3089,6 +3089,15 @@ export function installDevBridge(): void {
         const tools = devState.toolInstalls ?? toolInstallRows(() => true);
         return { status: 200, body: JSON.stringify({ tools } satisfies T.ToolInstalls), contentType: 'application/json' };
       }
+      // A Claude Code login that starts and waits there: no page to approve in
+      // the preview (the first run's login step, right after installing).
+      if (method === 'POST' && path === '/v1/auth/claude/login') {
+        const job: T.Job = { id: 'job-claude-login', kind: 'claude-login', target: 'default', status: 'running', createdAt: new Date().toISOString() };
+        return { status: 202, body: JSON.stringify(job), contentType: 'application/json' };
+      }
+      if (method === 'GET' && path === '/v1/auth/claude/login/job-claude-login') {
+        return { status: 200, body: JSON.stringify({ job: 'job-claude-login', account: 'default', status: 'running' } satisfies T.ClaudeLogin), contentType: 'application/json' };
+      }
       const installing = method === 'POST' ? /^\/v1\/tools\/([^/]+)\/install$/.exec(path) : null;
       if (installing) {
         // An install that prints a few lines and is done a few seconds later,
