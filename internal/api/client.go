@@ -914,6 +914,19 @@ func (c *Client) StartGeminiLogin(ctx context.Context, account string) (Job, err
 	return job, c.do(ctx, http.MethodPost, "/v1/auth/gemini/login", ClaudeLoginRequest{Account: account}, &job)
 }
 
+// ToolInstalls says which AI tools AgentBox's machine has installed.
+func (c *Client) ToolInstalls(ctx context.Context) (ToolInstalls, error) {
+	var out ToolInstalls
+	return out, c.do(ctx, http.MethodGet, "/v1/tools/installs", nil, &out)
+}
+
+// InstallTool starts installing an AI tool in AgentBox's machine, or returns
+// the install already running.
+func (c *Client) InstallTool(ctx context.Context, tool string) (Job, error) {
+	var job Job
+	return job, c.do(ctx, http.MethodPost, "/v1/tools/"+url.PathEscape(tool)+"/install", nil, &job)
+}
+
 // GeminiLogin is how far a Gemini CLI sign-in has got.
 func (c *Client) GeminiLogin(ctx context.Context, job string) (ClaudeLogin, error) {
 	var login ClaudeLogin

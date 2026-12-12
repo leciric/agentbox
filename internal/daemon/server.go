@@ -120,6 +120,11 @@ type Server struct {
 	// doctorFixes is the job fixing each check the doctor was asked to,
 	// under mu.
 	doctorFixes map[string]string
+	// toolInstallJobs is the job installing each AI tool (toolinstall.go),
+	// and toolInstallerFor stands in for the Manager's installs in tests;
+	// both under mu.
+	toolInstallJobs  map[string]string
+	toolInstallerFor toolInstaller
 	// crashSend is held while crash records are sent, crashesSent how many
 	// this daemon sent (crashes.go).
 	crashSend   sync.Mutex
@@ -1536,6 +1541,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/auth/github/{account}/default", s.setDefaultGitHubAccount)
 	h("POST /v1/auth/github/{account}/rename", s.renameGitHubAccount)
 	h("GET /v1/setup", s.setup)
+	h("GET /v1/tools/installs", s.toolInstalls)
+	h("POST /v1/tools/{tool}/install", s.installTool)
 	h("GET /v1/doctor", s.doctor)
 	h("POST /v1/doctor/fix", s.doctorFix)
 	h("POST /v1/doctor/home", s.doctorHome)
