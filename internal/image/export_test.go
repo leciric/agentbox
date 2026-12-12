@@ -69,6 +69,9 @@ func RecompressWithGo(_ context.Context, gz, zst string) error {
 	return out.Close()
 }
 
+// PartAttempts is how many times a part is tried on each mirror.
+const PartAttempts = partAttempts
+
 // Recompress is BuildForPublishing's zstd step.
 var Recompress = recompress
 

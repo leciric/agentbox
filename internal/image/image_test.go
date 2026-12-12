@@ -37,6 +37,7 @@ case "$1" in
   list) echo '[{"name":"agentbox-base-next","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}}]' ;;
   query) case "$*" in
     *recover/validate*) echo '{"UnknownVolumes":null,"DependencyErrors":null}' ;;
+    */1.0/profiles/default) cat "$(dirname "$0")/profile.json" ;;
     *storage-pools*) echo '[]' ;;
     *) echo '["/1.0/instances/agentbox-base/snapshots/generic","/1.0/instances/agentbox-base/snapshots/ready"]' ;;
   esac ;;
@@ -48,7 +49,19 @@ exit 0
 		t.Fatal(err)
 	}
 	f.Client = incus.Client{Bin: path}
+	f.setProfile(t, setUpProfile)
 	return f
+}
+
+// setUpProfile is the default profile as host setup leaves it.
+const setUpProfile = `{"devices":{"root":{"type":"disk","path":"/","pool":"default"},"eth0":{"type":"nic","network":"incusbr0","name":"eth0"}}}`
+
+// setProfile is what the fake answers for the default profile.
+func (f *fake) setProfile(t *testing.T, json string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.log), "profile.json"), []byte(json), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // commands is every incus invocation so far, in order.
