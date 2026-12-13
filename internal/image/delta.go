@@ -311,13 +311,14 @@ func writeDelta(base, target io.Reader, out io.Writer, tmp string) (deltaResult,
 	}
 	res.TarSize, res.TarSHA256 = rec.n, hex.EncodeToString(whole.Sum(nil))
 
+	// A bufio.Writer keeps its first error, which Flush returns.
 	head := bufio.NewWriter(out)
-	head.WriteString(deltaMagic)
+	_, _ = head.WriteString(deltaMagic)
 	var v [binary.MaxVarintLen64]byte
-	head.Write(v[:binary.PutUvarint(v[:], uint64(len(table)))])
+	_, _ = head.Write(v[:binary.PutUvarint(v[:], uint64(len(table)))])
 	for _, r := range table {
-		head.Write(r.sum[:])
-		head.Write(v[:binary.PutUvarint(v[:], uint64(r.size))])
+		_, _ = head.Write(r.sum[:])
+		_, _ = head.Write(v[:binary.PutUvarint(v[:], uint64(r.size))])
 	}
 	if err := head.Flush(); err != nil {
 		return res, err

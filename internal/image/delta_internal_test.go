@@ -272,7 +272,7 @@ func TestMakeDeltaPublishesADelta(t *testing.T) {
 	if d == nil || d.From != previous || d.FromTarSHA256 != sha256Hex(old) || d.TarSHA256 != sha256Hex(new) || d.TarSize != int64(len(new)) {
 		t.Fatalf("image-<arch>.json has delta %+v", d)
 	}
-	if !slices.Equal(p.Archive.Parts, before.Parts) {
+	if !slices.Equal(p.Parts, before.Parts) {
 		t.Error("the image's own entry changed")
 	}
 	if d.File != deltaFile(runtime.GOARCH) || d.Size >= p.Size/2 {
