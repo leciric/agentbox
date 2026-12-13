@@ -83,7 +83,7 @@ export interface MachineRun {
 // or ready.
 export type MachineState =
   | { kind: 'idle' }
-  | { kind: 'running'; line: string; since?: number }
+  | { kind: 'running'; line: string; since?: number; download?: MachineDownload }
   | { kind: 'failed'; error: string }
   | { kind: 'ready' };
 
@@ -103,13 +103,46 @@ export function machineState(o: { run: MachineRun; host: HostSetupStatus | undef
   if (o.connection.state === 'connected') return { kind: 'ready' };
   const { run, host } = o;
   if (run.state === 'running' || (run.state === 'idle' && host?.running && !host.resizing && !host.remaking))
-    return { kind: 'running', line: lastLine(run.lines), since: run.since };
+    return withDownload({ kind: 'running', line: lastLine(run.lines), since: run.since }, run.lines);
   if (run.state === 'failed') return { kind: 'failed', error: run.error ?? '' };
   if (o.connection.starting) return { kind: 'running', line: o.connection.starting.step, since: o.connection.starting.since };
   if (run.state === 'done') return { kind: 'running', line: lastLine(run.lines), since: run.since };
   const problem = host?.vm?.problem ?? host?.wsl?.problem ?? host?.chv?.problem;
   if (machineMade(host) && problem) return { kind: 'failed', error: problem };
   return { kind: 'idle' };
+}
+
+// MachineDownload is what `agentbox wsl init` downloads at once, Ubuntu and
+// the base image, as one bar: its meter's latest line (hostwsl's meter).
+// image is whether the base image is among them.
+export interface MachineDownload {
+  percent: number;
+  doneMB: number;
+  totalMB: number;
+  image: boolean;
+}
+
+const meterLine = /^Downloading (.+): (\d+)% \((\d+) of (\d+) MB\)$/;
+
+// downloadProgress is the downloads' progress, from the latest meter line a
+// run printed, until they are done or the daemon starts and takes the base
+// image's over.
+export function downloadProgress(lines: readonly string[]): MachineDownload | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].replace(ansi, '').replace(/^==>\s*/, '').trim();
+    if (line.startsWith('Starting the daemon')) return undefined;
+    const m = meterLine.exec(line);
+    if (!m) continue;
+    const percent = Number(m[2]);
+    if (percent >= 100) return undefined;
+    return { percent, doneMB: Number(m[3]), totalMB: Number(m[4]), image: m[1].includes('base image') };
+  }
+  return undefined;
+}
+
+function withDownload(state: { kind: 'running'; line: string; since?: number }, lines: readonly string[]): MachineState {
+  const download = downloadProgress(lines);
+  return download ? { ...state, download } : state;
 }
 
 // machineStarted is whether the first run is past the machine step: its

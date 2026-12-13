@@ -631,8 +631,13 @@ function windowsBeforeSetupBridge(): void {
 // ?machine= (main/hostsetup.ts streams it to the app as it is printed).
 const windowsInit = [
   '> agentbox wsl init\n',
-  '==> Downloading Ubuntu 24.04 for WSL (340 MB)\n',
-  '  12% of 340 MB\r  38% of 340 MB\r  61% of 340 MB\r',
+  '==> WSL 2.4.13.0\n',
+  '==> Downloading https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz\n',
+  '==> Downloading the base image: 0% (0 of 1184 MB)\n',
+  '==> Downloading Ubuntu and the base image: 0% (0 of 1524 MB)\n',
+  '==> Downloading Ubuntu and the base image: 22% (342 of 1524 MB)\n',
+  '==> Downloading Ubuntu and the base image: 41% (630 of 1524 MB)\n',
+  '==> Making the AgentBox distro in C:\\Users\\ana\\AppData\\Local\\AgentBox\\wsl\n',
 ];
 const linuxInit = [
   '> agentbox vm init --cpus 8 --memory-cap 24GiB\n',
