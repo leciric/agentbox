@@ -73,9 +73,6 @@ func TestNewAgentRunsTheLeadsTool(t *testing.T) {
 			account: func(r api.CreateAgentRequest) string { return r.CursorAccount }, want: "team"},
 		{name: "codex", choice: state.Chat{Tool: "codex"},
 			setup: func(t *testing.T, d testDaemon) {
-				if err := d.srv.store.SetFlag(ctx, state.SettingImageCodex, true); err != nil {
-					t.Fatal(err)
-				}
 				if err := (credentials.Store{Dir: d.paths.Credentials()}).SaveToolAccount("codex", "", "", []byte(`{"tokens":{}}`)); err != nil {
 					t.Fatal(err)
 				}
@@ -156,12 +153,7 @@ func TestNewAgentFallsBackToClaude(t *testing.T) {
 					t.Fatal(err)
 				}
 			}, reason: "base image has no OpenCode"},
-		{name: "codex, no login", choice: state.Chat{Tool: "codex"},
-			setup: func(t *testing.T, d testDaemon) {
-				if err := d.srv.store.SetFlag(context.Background(), state.SettingImageCodex, true); err != nil {
-					t.Fatal(err)
-				}
-			}, reason: "Codex"},
+		{name: "codex, no login", choice: state.Chat{Tool: "codex"}, reason: "Codex"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

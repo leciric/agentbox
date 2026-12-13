@@ -129,13 +129,26 @@ var unpublished = []string{"claude", "npm:@agentclientprotocol/claude-agent-acp"
 // native modules, @github/keytar (MIT, with node-addon-api, MIT) and
 // node-pty/@lydell/node-pty (MIT, with nan, MIT). Check again when the pin
 // moves to another minor version.
+//
+// Codex was checked at 0.155.0 (aqua installs OpenAI's release binary): the
+// repository is Apache-2.0, its NOTICE credits Ratatui (MIT), and the Rust
+// crates in the binary are held by codex-rs/deny.toml to Apache-2.0, MIT,
+// BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0, BSL-1.0,
+// OpenSSL, CDLA-Permissive-2.0, MPL-2.0 (whose source is the crates', on
+// crates.io) and 0BSD. Its ACP adapter was checked as published on npm at
+// 1.11.0: Apache-2.0, with @agentclientprotocol/sdk and @openai/codex (and
+// its platform package, OpenAI's same binary) Apache-2.0, diff BSD-3-Clause,
+// and zod, vscode-jsonrpc, open and open's own dependencies MIT. Check again
+// when either pin moves to another minor version.
 var toolLicenses = map[string]struct{ License, Source string }{
-	"go":                     {"BSD-3-Clause", "https://go.googlesource.com/go"},
-	"node":                   {"MIT, with its bundled dependencies' permissive licenses", "https://github.com/nodejs/node"},
-	"pnpm":                   {"MIT", "https://github.com/pnpm/pnpm"},
-	"gh":                     {"MIT", "https://github.com/cli/cli"},
-	"npm:@playwright/mcp":    {"Apache-2.0", "https://github.com/microsoft/playwright-mcp"},
-	"npm:@google/gemini-cli": {"Apache-2.0, with its bundled dependencies' permissive licenses", "https://github.com/google-gemini/gemini-cli"},
+	"go":                                 {"BSD-3-Clause", "https://go.googlesource.com/go"},
+	"node":                               {"MIT, with its bundled dependencies' permissive licenses", "https://github.com/nodejs/node"},
+	"pnpm":                               {"MIT", "https://github.com/pnpm/pnpm"},
+	"gh":                                 {"MIT", "https://github.com/cli/cli"},
+	"npm:@playwright/mcp":                {"Apache-2.0", "https://github.com/microsoft/playwright-mcp"},
+	"npm:@google/gemini-cli":             {"Apache-2.0, with its bundled dependencies' permissive licenses", "https://github.com/google-gemini/gemini-cli"},
+	"codex":                              {"Apache-2.0, with its Rust crates' permissive and MPL-2.0 licenses", "https://github.com/openai/codex"},
+	"npm:@agentclientprotocol/codex-acp": {"Apache-2.0, with its dependencies' Apache-2.0, MIT and BSD-3-Clause licenses", "https://github.com/agentclientprotocol/codex-acp"},
 }
 
 // PublishedTools are the tools the published image has: every image's tools

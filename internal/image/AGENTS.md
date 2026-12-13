@@ -1,7 +1,7 @@
 # The base image
 
-Setup downloads it (`internal/image/published.go`), adding the Codex and OpenCode tools on top when they
-are on, unless Android, dev caches or Incus are (`Components.NeedsLocalBuild`), from the
+Setup downloads it (`internal/image/published.go`), adding the OpenCode tools on top when it
+is on, unless Android, dev caches or Incus are (`Components.NeedsLocalBuild`), from the
 `image-<version>` prerelease on this repository's GitHub releases, compressed with zstd and split in
 128 MiB parts that Setup downloads at once, resumes, joins and checks (`internal/image/download.go`;
 `scripts/github-images.sh` publishes it, and keeps only the newest image release; app releases,
@@ -23,7 +23,8 @@ release-please and the update check never see it), and
   workflow builds on `main`, the image with no components and without `unpublished`
   (`published.go`): Claude Code, its ACP adapter (it bundles Anthropic's Agent SDK) and Cursor's
   SDK, which we may not redistribute, and which each machine installs itself. Every other tool in
-  `tools.txt` must be in `toolLicenses` with a license that allows it (`TestEveryToolIsPublishedOrNot`).
+  `tools.txt` must be in `toolLicenses` with a license that allows it (`TestEveryToolIsPublishedOrNot`):
+  Codex, its ACP adapter and Gemini CLI are, so they are in every image, published one included.
   Its Debian packages are GPL and others, so the exact package list and where their sources are
   (snapshot.debian.org) go next to it, as the GPL asks. **Never publish an image built any other
   way**, such as a user's own, which has Claude Code in it.
@@ -34,6 +35,10 @@ release-please and the update check never see it), and
   (`image.UpdateTools`, `internal/daemon/imagetools.go`), swapping the copy in only when every tool
   checks out (`image.UseBase`); on failure the base stays and Setup offers a rebuild.
   `internal/agent/chat.go` takes the ACP adapters' versions from the same file.
+- **Codex was a component** (`Components.Codex`, `--codex`, `state.SettingImageCodex`) and is in every
+  image now: the field, flag and setting are still read but change nothing, so an older setting or a
+  saved project base never asks for a rebuild or a local build. A base built before gets Codex from
+  its tools update in place; until then `Installed.HasCodex` refuses `--ai codex` with `CodexComing`.
 - **OpenCode 2 is the exception**: it is not in `tools.txt` nor in the image. Each agent installs its
   npm platform package at its first OpenCode 2 start (`ensureOpenCode2InAgent`,
   `internal/agent/toolaccounts.go`), pinned by `image.OpenCode2Version` and linked as `opencode2`

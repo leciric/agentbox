@@ -108,7 +108,7 @@ func leadAgentLogins(tool string, choice LeadChoice) Logins {
 }
 
 // agentsCanRun says why an agent of p can't run tool on want's accounts: nil
-// when it can. Codex and OpenCode must be in the base image too; Cursor's SDK
+// when it can. OpenCode must be in the base image too; Codex, Cursor's SDK
 // and Gemini CLI are in every one (CursorReady, GeminiReady), and Copilot
 // is installed by every machine (CopilotReady).
 func (m *Manager) agentsCanRun(ctx context.Context, p state.Project, tool string, want Logins) error {
@@ -117,23 +117,18 @@ func (m *Manager) agentsCanRun(ctx context.Context, p state.Project, tool string
 		// failure it has always been, reported by Create as before.
 		return nil
 	}
-	if tool == "codex" || tool == "opencode" {
+	if tool == "opencode" {
 		// The component chosen for the base image, not the image itself: a
 		// rebuild is already asked for when a component is turned on, and
 		// Create's own check is what refuses an agent whose machine lacks the
 		// tool (checkImageTool).
-		flag := map[string]string{"codex": state.SettingImageCodex, "opencode": state.SettingImageOpenCode}[tool]
-		skip := false
-		if tool == "opencode" {
-			version, err := m.openCodeVersion(ctx)
-			if err != nil {
-				return err
-			}
-			// OpenCode 2 is installed by each agent on demand, not by the image.
-			skip = version == opencode.V2
+		version, err := m.openCodeVersion(ctx)
+		if err != nil {
+			return err
 		}
-		if !skip {
-			on, err := m.Store.Flag(ctx, flag)
+		// OpenCode 2 is installed by each agent on demand, not by the image.
+		if version != opencode.V2 {
+			on, err := m.Store.Flag(ctx, state.SettingImageOpenCode)
 			if err != nil {
 				return err
 			}

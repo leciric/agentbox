@@ -2123,7 +2123,8 @@ func (s *Server) cpuUsage(w http.ResponseWriter, r *http.Request) error {
 // includes, and remembers them. The ones the request names become the
 // installation's choice; the ones it leaves out stay as they were, so a
 // rebuild after a version bump never silently drops a component someone
-// turned on.
+// turned on. Codex, in every image now, is no choice: a request that still
+// names it changes nothing.
 func (s *Server) chooseImageComponents(ctx context.Context, req api.BuildImageRequest) (image.Components, error) {
 	components, err := s.imageComponents(ctx)
 	if err != nil {
@@ -2135,7 +2136,6 @@ func (s *Server) chooseImageComponents(ctx context.Context, req api.BuildImageRe
 		setting string
 	}{
 		{req.Android, &components.Android, state.SettingImageAndroid},
-		{req.Codex, &components.Codex, state.SettingImageCodex},
 		{req.OpenCode, &components.OpenCode, state.SettingImageOpenCode},
 		{req.DevCaches, &components.DevCaches, state.SettingImageDevCaches},
 		{req.Incus, &components.Incus, state.SettingImageIncus},

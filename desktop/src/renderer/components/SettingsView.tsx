@@ -460,17 +460,11 @@ export function useSetupSteps() {
       <ToolInstall tool="codex">
       <div className="grid gap-3">
         <ToolAccountList tool="codex" accounts={auth.data?.codexAccounts ?? []} />
-        {check("codex")?.fix !== "agentbox image build --codex" && (
-          <ToolKeyForm tool="codex" accounts={auth.data?.codexAccounts ?? []} />
-        )}
+        <ToolKeyForm tool="codex" accounts={auth.data?.codexAccounts ?? []} />
         <p className="text-ui text-muted">
-          {check("codex")?.fix === "agentbox image build --codex" ? (
-            t("settings.setup.codexNoImage")
-          ) : (
-            t.rich("settings.setup.codexBody", {
-              code: (c) => <Code>{c}</Code>,
-            })
-          )}
+          {t.rich("settings.setup.codexBody", {
+            code: (c) => <Code>{c}</Code>,
+          })}
         </p>
         <CommandBox command={check("codex")?.fix ?? "agentbox auth codex"} />
       </div>

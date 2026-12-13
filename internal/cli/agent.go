@@ -36,22 +36,21 @@ func newImageCmd(a *app) *cobra.Command {
 		Short: "Build the base image (replaces an existing one; existing agents are unaffected)",
 		Long: `Makes the base image agents are copied from. With no optional component, it
 downloads the image AgentBox publishes for this version (Debian and the agent tools
-it may redistribute), then installs the rest, Claude Code first of all, here, and
-so does it with --codex or --opencode, whose tools it installs the same way. With
---android, --dev-caches or --incus, with --local, or when there is no published
-image to download, it builds the image here from Debian instead, which takes a few
-minutes longer.
+it may redistribute, Codex and Gemini CLI among them), then installs the rest,
+Claude Code first of all, here, and so does it with --opencode, whose tools it
+installs the same way. With --android, --dev-caches or --incus, with --local, or
+when there is no published image to download, it builds the image here from Debian
+instead, which takes a few minutes longer.
 
-Five components are optional and off until you ask, because most agents use
+Four components are optional and off until you ask, because most agents use
 none of them: --android adds scrcpy, which mirrors an Android emulator's screen,
---codex adds the Codex CLI and the adapter the app's chat drives it with,
 --opencode adds the OpenCode CLI, which is its own adapter, --dev-caches
 fills the Go, npm and Electron caches from AgentBox's own repository, for a
 machine whose agents work on AgentBox itself, and --incus adds Incus itself, for
 a project whose agents need to run a real Incus daemon of their own (its
 "nesting" setting). What you choose is remembered, so a later rebuild keeps it;
-turn one off again with --android=false, --codex=false, --opencode=false,
---dev-caches=false or --incus=false.`,
+turn one off again with --android=false, --opencode=false, --dev-caches=false or
+--incus=false. Codex is in every image.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client(cmd)
@@ -62,9 +61,6 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 			f := cmd.Flags()
 			if f.Changed("android") {
 				req.Android = &android
-			}
-			if f.Changed("codex") {
-				req.Codex = &codex
 			}
 			if f.Changed("opencode") {
 				req.OpenCode = &withOpenCode
@@ -106,7 +102,9 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 	}
 	build.Flags().BoolVar(&local, "local", false, "build the image here from Debian rather than download the published one")
 	build.Flags().BoolVar(&android, "android", false, "build in scrcpy, for watching an agent's Android emulator")
+	// Codex is in every image now: the flag stays so older scripts still run.
 	build.Flags().BoolVar(&codex, "codex", false, "build in the Codex CLI and its chat adapter")
+	_ = build.Flags().MarkDeprecated("codex", "Codex is in every base image now")
 	build.Flags().BoolVar(&withOpenCode, "opencode", false, "build in the OpenCode CLI, which is its own chat adapter")
 	build.Flags().BoolVar(&devCaches, "dev-caches", false, "fill the Go, npm and Electron caches from AgentBox's own repository, for agents that work on AgentBox")
 	build.Flags().BoolVar(&withIncus, "incus", false, "build in Incus, for a project whose agents run a real Incus daemon of their own")
@@ -158,16 +156,12 @@ func buildComponents(ctx context.Context, c *api.Client, req api.BuildImageReque
 	}
 	components := image.Components{
 		Android:   status.Image.Components.Android,
-		Codex:     status.Image.Components.Codex,
 		OpenCode:  status.Image.Components.OpenCode,
 		DevCaches: status.Image.Components.DevCaches,
 		Incus:     status.Image.Components.Incus,
 	}
 	if req.Android != nil {
 		components.Android = *req.Android
-	}
-	if req.Codex != nil {
-		components.Codex = *req.Codex
 	}
 	if req.OpenCode != nil {
 		components.OpenCode = *req.OpenCode

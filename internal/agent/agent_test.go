@@ -837,32 +837,33 @@ func codexLogin(t *testing.T, f fixture) {
 // Codex is optional in the base image, so an agent asking for it on an image
 // built without it is refused before anything is copied, with the words Setup
 // uses for the same thing.
+// Codex is in every image; a base from before has it once its tools update
+// added it, and an agent asking for it before then is refused.
 func TestCreateChecksCodexIsInTheImage(t *testing.T) {
-	base := func(codex string) incus.Client {
+	base := func(tools string) incus.Client {
 		return fakeIncus(t, `case "$1" in
   query)
     case "$2" in
       */snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
-      *) echo '{"config": {"user.agentbox.with-codex": "`+codex+`"}, "devices": {}}' ;;
+      *) echo '{"config": {"user.agentbox.with-codex": "0", "user.agentbox.tools": "`+tools+`"}, "devices": {}}' ;;
     esac ;;
-  list) echo '[{"name": "agentbox-base", "config": {"user.agentbox.with-codex": "`+codex+`"}}]' ;;
+  list) echo '[{"name": "agentbox-base", "config": {"user.agentbox.with-codex": "0", "user.agentbox.tools": "`+tools+`"}}]' ;;
   copy) echo "Error: copied, which is as far as this test goes" >&2; exit 1 ;;
 esac
 exit 0`)
 	}
 	ctx := context.Background()
 
-	f := setup(t, base("0"))
+	f := setup(t, base(image.Pin("claude")))
 	codexLogin(t, f)
 	_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"})
-	if err == nil || !strings.Contains(err.Error(), image.CodexMissing) {
+	if err == nil || !strings.Contains(err.Error(), image.CodexComing) {
 		t.Errorf("Codex on an image without it: %v", err)
 	}
-	// A tool the image always has is not refused, and neither is Codex once
-	// the image has been built with it.
-	f = setup(t, base("1"))
+	// Once the tools update added it, whatever with-codex says, it isn't.
+	f = setup(t, base(image.Pin("claude")+" "+image.Pin("codex")))
 	codexLogin(t, f)
-	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"}); err == nil || strings.Contains(err.Error(), image.CodexMissing) {
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"}); err == nil || strings.Contains(err.Error(), image.CodexComing) {
 		t.Errorf("Codex on an image with it: %v", err)
 	}
 }
