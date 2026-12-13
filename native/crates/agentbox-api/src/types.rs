@@ -167,6 +167,8 @@ pub struct AddProjectRequest {
     pub commit_files: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub init: bool,
+    #[serde(rename = "agentPRs", skip_serializing_if = "Option::is_none")]
+    pub agent_p_rs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -229,6 +231,8 @@ pub struct CloneProjectRequest {
     pub commit_files: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub init: bool,
+    #[serde(rename = "agentPRs", skip_serializing_if = "Option::is_none")]
+    pub agent_p_rs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -89,6 +89,7 @@ export interface AddProjectRequest {
   create?: boolean;
   commitFiles?: boolean;
   init?: boolean;
+  agentPRs?: boolean;
 }
 
 export interface SkippedPath {
@@ -124,6 +125,7 @@ export interface CloneProjectRequest {
   create?: boolean;
   commitFiles?: boolean;
   init?: boolean;
+  agentPRs?: boolean;
 }
 
 export interface UpdateProjectRequest {

@@ -146,8 +146,9 @@ type Project struct {
 	// localhost too.
 	IOSForwardPorts []int `json:"iosForwardPorts"`
 	// AgentPRs is whether this project's agents push their own branch and
-	// open their own pull request when they finish. Off by default: a push
-	// publishes, with the user's GitHub token.
+	// open their own pull request when they finish. On for a project added with
+	// a remote, off for one added without; a push publishes, with the user's
+	// GitHub token. Projects added before this was on by default keep theirs.
 	AgentPRs bool `json:"agentPRs"`
 	// NoRemote is whether its repository has no remote at all, such as one
 	// AgentBox made from a plain folder: nothing can be pushed, so there are
@@ -511,6 +512,10 @@ type AddProjectRequest struct {
 	// and the folders above it are refused either way, as is a folder too
 	// big to read in one request.
 	Init bool `json:"init,omitempty"`
+	// AgentPRs is whether the project's agents push their own branch and open
+	// their own pull request (Project.AgentPRs). Absent means on when the
+	// repository has a remote, off when it has none; false turns it off.
+	AgentPRs *bool `json:"agentPRs,omitempty"`
 }
 
 // SkippedPath is a folder or file a new repository's initial commit leaves

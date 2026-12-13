@@ -540,7 +540,8 @@ func newAgentPRsCmd(a *app) *cobra.Command {
 own pull request when they finish, rather than leaving both to you or the
 project's chat, which then only retires an agent once its PR is open. They
 still never push to the base branch, merge, close, or force-push someone else's
-branch. Off by default: a push publishes, with your GitHub token.`,
+branch. On for a project added with a GitHub remote, off for one added without;
+projects added earlier keep their setting. A push publishes, with your GitHub token.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client(cmd)
