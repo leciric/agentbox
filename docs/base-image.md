@@ -134,5 +134,9 @@ end to end. It publishes nothing.
 The [Published image workflow](../.github/workflows/published-image.yml) builds the image that is
 downloaded, for amd64 and arm64, on pushes to `main` that touch `internal/image/`, and publishes
 it with [`scripts/github-images.sh`](../scripts/github-images.sh) as the `image-<version>` release, which
-deletes the previous image release and its tag. GitHub caps an asset at 2 GiB, so the image is split
+deletes older image releases and their tags, keeping the newest of the version before. Next to the
+image goes a delta from that one ([`scripts/github-image-delta.sh`](../scripts/github-image-delta.sh)):
+a machine that kept the image it last downloaded (`published-<arch>.tar.zst` in its download
+directory, about 1 GB) downloads only what changed, rebuilds the new image from the two and checks
+it against the full image's sum, falling back to the whole image on anything wrong. GitHub caps an asset at 2 GiB, so the image is split
 into parts of 1 GiB that Setup joins.
