@@ -201,9 +201,7 @@ func TestUnpackedDownloadIsReused(t *testing.T) {
 	if p.requests.Load()-requests != 2 {
 		t.Errorf("the second build made %d requests, want SHA256SUMS and the manifest", p.requests.Load()-requests)
 	}
-	if entries, _ := os.ReadDir(opts.DownloadDir); len(entries) != 0 {
-		t.Errorf("nothing should be left once the image is made: %v", entries)
-	}
+	keptOnly(t, opts.DownloadDir)
 }
 
 // A mirror that fails for a moment doesn't cost the published image: the

@@ -114,7 +114,7 @@ func cleanDownloads(dir, keep string) {
 		path := filepath.Join(dir, e.Name())
 		// agentbox-base-…: a joined image, or one unpacked, that a failed
 		// import or a stopped daemon left behind.
-		if path != keep && (strings.HasPrefix(e.Name(), "download-") || strings.HasPrefix(e.Name(), "agentbox-base-") || strings.HasSuffix(e.Name(), ".part")) {
+		if path != keep && (strings.HasPrefix(e.Name(), "download-") || strings.HasPrefix(e.Name(), "agentbox-base-") || strings.HasPrefix(e.Name(), "updated-") || strings.HasSuffix(e.Name(), ".part")) {
 			_ = os.RemoveAll(path)
 		}
 	}
@@ -424,7 +424,7 @@ const markerExt = ".sha256"
 // unzstd decompresses a .tar.zst into a plain .tar next to it, which Incus
 // imports without the zstd command, and removes the .tar.zst. It returns the
 // .tar's path. sum is the .tar.zst's, which it writes next to the .tar
-// (reuse).
+// (reuse). The .tar.zst stays, for keepBase.
 func unzstd(path, sum string) (_ string, err error) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -457,7 +457,6 @@ func unzstd(path, sum string) (_ string, err error) {
 		return "", err
 	}
 	_ = os.WriteFile(tar+markerExt, []byte(sum+"\n"), 0o644)
-	_ = os.Remove(path)
 	return tar, nil
 }
 

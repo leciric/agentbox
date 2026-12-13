@@ -8,8 +8,9 @@
 # where their sources are (SOURCES-<arch>.md), as the GPL asks.
 #
 # On pushes to main that change what goes into the image, or by hand from main.
-# Only the newest image release is kept (scripts/github-images.sh): an older
-# AgentBox then finds nothing to download and builds its image itself.
+# Only the newest image release is kept (scripts/github-images.sh), and the one
+# its delta is made from: an AgentBox of any other version finds nothing to
+# download and builds its image itself.
 # The PR-only Base image workflow still checks that a local build works.
 name: Published image
 
@@ -22,6 +23,7 @@ on:
       - '!internal/image/**_test.go'
       - .github/workflows/published-image.yml
       - scripts/github-images.sh
+      - scripts/github-image-delta.sh
 
 permissions:
   contents: read
@@ -80,6 +82,14 @@ jobs:
         env:
           AGENTBOX_FRONT_END: host
         run: sg incus-admin -c "$PWD/bin/agentbox image build-for-publishing out/${{ matrix.arch }} --commit $GITHUB_SHA"
+
+      # A machine that still has the image published before downloads only
+      # what changed (internal/image/delta.go). No delta, whatever the reason,
+      # only means the whole image for everyone, so it never fails the build.
+      - name: Make the delta from the image published before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/github-image-delta.sh bin/agentbox out/${{ matrix.arch }} || echo "::warning::No delta from the image published before"
 
       - name: What it holds
         run: |

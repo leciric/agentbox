@@ -37,14 +37,16 @@ import (
 //
 //	agentbox-base-<arch>.tar.zst.000, .001, …  the image, compressed with zstd, in parts
 //	agentbox-base-<arch>.tar.gz.000, .001, …   the same as `incus image export` writes it, gzipped (GitHub only, see gzipUntil)
+//	agentbox-base-<arch>.tardelta.zst.000, …   the delta from the image published before, when there is one (delta.go)
 //	image-<arch>.json                          what it is (Published)
 //	packages-<arch>.txt                        its Debian packages, with their versions
 //	SOURCES-<arch>.md                          where their sources are, and the tools' licenses
 //	SHA256SUMS                                 the sums of all of the above, for every architecture
 //
-// Only the newest image release is kept (scripts/github-images.sh): an
-// AgentBox whose version is gone falls back to building its own, as one does
-// when the download fails or a component is on.
+// Only the newest image release is kept (scripts/github-images.sh), and the
+// newest of the version before, which its delta is made from: an AgentBox
+// whose version is gone falls back to building its own, as one does when the
+// download fails or a component is on.
 
 // DefaultImagesURLs are where published images are, the first preferred,
 // unless the daemon's AGENTBOX_IMAGES_URL says otherwise: GitHub's release
@@ -180,6 +182,9 @@ type Published struct {
 	// whatever differs.
 	Tools        []string `json:"tools"`
 	ToolsVersion string   `json:"toolsVersion"`
+	// Delta, when there is one, makes the zstd archive's tarball from the
+	// image published before it, for a machine that still has that (delta.go).
+	Delta *Delta `json:"delta,omitempty"`
 	// Commit is the AgentBox commit that built it, and Built when.
 	Commit string    `json:"commit,omitempty"`
 	Built  time.Time `json:"built"`
@@ -248,6 +253,16 @@ func download(ctx context.Context, client *http.Client, bases []string, dir, pre
 	if ok && strings.HasSuffix(path, ".tar") {
 		return path, p, nil
 	}
+	if !ok && a.zstd() {
+		fetch := func(d Archive) (string, error) { return fetchArchive(ctx, client, m, dir, "", d, sums, log) }
+		updated, ok, err := update(ctx, fetch, dir, p, a, log)
+		if err != nil {
+			return "", Published{}, err
+		}
+		if ok {
+			return updated, p, nil
+		}
+	}
 	if !ok {
 		if a.zstd() {
 			_, _ = fmt.Fprintf(log, "%s: %d MB, compressed with zstd\n", a.File, a.Size>>20)
@@ -299,6 +314,10 @@ func fetchManifest(ctx context.Context, client *http.Client, url string) (Publis
 		if err := checkArchive(name, a, sums); err != nil {
 			return Published{}, nil, err
 		}
+	}
+	// A delta that doesn't check out is only of no use: the image still is.
+	if d := p.Delta; d != nil && (d.From == "" || len(d.TarSHA256) != 64 || d.TarSize <= 0 || !strings.HasSuffix(d.File, ".tardelta.zst") || checkArchive(name, d.Archive, sums) != nil) {
+		p.Delta = nil
 	}
 	return p, sums, nil
 }
@@ -433,9 +452,9 @@ func fromPublished(ctx context.Context, inc incus.Client, next string, u User, o
 		return &importError{err}
 	}
 	// Only now is the download of no more use: until an instance is made
-	// from it, the next build would need it again.
-	_ = os.Remove(file)
-	_ = os.Remove(file + markerExt)
+	// from it, the next build would need it again. Its .tar.zst stays, in
+	// place of the one before, for the next version's delta (keepBase).
+	keepBase(opts.DownloadDir, file, p)
 	if err := all(
 		func() error { return inc.SetConfig(ctx, next, "raw.idmap="+IDMap(u)) },
 		func() error { return inc.Start(ctx, next) },

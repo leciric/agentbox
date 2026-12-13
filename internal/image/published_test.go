@@ -219,9 +219,7 @@ func TestBuildFromThePublishedImage(t *testing.T) {
 	}
 	// It records every tool tools.txt pins, as a local build does.
 	inc.ran(t, "user.agentbox.tools-version="+image.ToolsVersion(image.ToolsFor(image.Components{}))+"|")
-	if entries, _ := os.ReadDir(opts.DownloadDir); len(entries) != 0 {
-		t.Errorf("the download should be gone once Incus has it, found %v", entries)
-	}
+	keptOnly(t, opts.DownloadDir)
 }
 
 // tools.txt moves on without a new image version, so the published image may

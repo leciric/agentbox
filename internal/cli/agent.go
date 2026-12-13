@@ -142,6 +142,17 @@ turn one off again with --android=false, --opencode=false, --dev-caches=false or
 	}
 	publish.Flags().StringVar(&commit, "commit", "", "the commit it is built from, for image.json")
 	cmd.AddCommand(publish)
+	// The Published image workflow, after build-for-publishing: the delta from
+	// the image published before, as GitHub has it.
+	cmd.AddCommand(&cobra.Command{
+		Use:    "make-delta <dir> <previous-dir>",
+		Short:  "Add to the image in dir a delta from the published image in previous-dir",
+		Hidden: true,
+		Args:   cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return image.MakeDelta(cmd.Context(), args[0], args[1], cmd.OutOrStdout())
+		},
+	})
 	return cmd
 }
 

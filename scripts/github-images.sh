@@ -5,6 +5,7 @@
 #   release image-<version>, a prerelease, never latest, with
 #   agentbox-base-<arch>.tar.zst.000, …       the image, compressed with zstd, in parts
 #   agentbox-base-<arch>.tar.gz.000, …        the same gzipped, while image.gzipUntil says
+#   agentbox-base-<arch>.tardelta.zst.000, …  the delta from the image published before, when there is one
 #   image-<arch>.json                         what it is
 #   packages-<arch>.txt                       its Debian packages, with versions
 #   SOURCES-<arch>.md                         where their sources are, the tools' licenses
@@ -16,7 +17,9 @@
 #   scripts/github-images.sh out/amd64 [out/arm64]
 #
 # Every image must be of the same version. Only the newest image release stays,
-# so an AgentBox built for an older version finds nothing to download and builds
+# and the newest of the version before, which scripts/github-image-delta.sh
+# makes this version's deltas from each time it is published again; an
+# AgentBox built for any other version finds nothing to download and builds
 # its image itself. An architecture not given keeps whatever image of this
 # version the release already has. SHA256SUMS goes last, and is removed first:
 # a machine downloading meanwhile finds nothing, and builds its own image.
@@ -79,9 +82,17 @@ done
 cp "$tmp/old" "$tmp/SHA256SUMS"
 gh release upload "$tag" "$tmp/SHA256SUMS" --clobber
 
-# Only the newest image release stays, with its tag.
-for old in $(gh release list --limit 200 --json tagName --jq '.[].tagName' | grep '^image-' || true); do
+# Only the newest image release stays, with its tag, and the newest of another
+# version, which deltas are made from.
+releases=$(gh release list --limit 200 --json tagName,createdAt \
+  --jq 'sort_by(.createdAt) | reverse | .[].tagName' | grep '^image-' || true)
+base=$(printf '%s\n' "$releases" | grep -vxF "$tag" | head -1 || true)
+for old in $releases; do
   [ "$old" = "$tag" ] && continue
+  if [ "$old" = "$base" ]; then
+    echo "==> Keeping $old, which deltas are made from"
+    continue
+  fi
   echo "==> Deleting $old"
   gh release delete "$old" --cleanup-tag -y
 done
