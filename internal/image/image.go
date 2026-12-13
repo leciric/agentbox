@@ -106,13 +106,14 @@ const Version = "2026.11.20.1"
 // platform binary the install links into place.
 const OpenCode2Version = "2.1.4"
 
-// CodexMissing is what Setup and agent creation say about an image built
-// without Codex. Both use the same words, because the fix is the same one.
-// OpenCodeMissing says it for OpenCode, which is optional the same way.
-const (
-	CodexMissing    = "not built into the image; enable it and rebuild"
-	OpenCodeMissing = CodexMissing
-)
+// OpenCodeMissing is what Setup and agent creation say about an image built
+// without OpenCode. Both use the same words, because the fix is the same one.
+const OpenCodeMissing = "not built into the image; enable it and rebuild"
+
+// CodexComing is what they say about a base image built before Codex was in
+// every image, whose agent tools haven't been updated in place yet
+// (UpdateTools adds it, with no rebuild).
+const CodexComing = "being added to the base image with its agent tools update"
 
 const (
 	versionKey   = "user.agentbox.image-version"
@@ -172,6 +173,17 @@ func InstalledFrom(config map[string]string) Installed {
 	}
 }
 
+// HasCodex reports whether the image has Codex. Every image made since Codex
+// is in all of them does, and an older one does once UpdateTools has added
+// it in place. One that doesn't record its tools has its tools all installed
+// again by that update, so it isn't held up here.
+func (i Installed) HasCodex() bool {
+	if i.Tools == nil {
+		return true
+	}
+	return slices.ContainsFunc(i.Tools, func(spec string) bool { return toolName(spec) == "codex" })
+}
+
 // Ready reports whether the base snapshot exists.
 //
 // It waits while a new base image is being swapped in, when for a moment
@@ -225,14 +237,16 @@ func EnsureProfile(ctx context.Context, inc incus.Client) error {
 }
 
 // Components are the parts of the base image that are only in it if you ask.
-// All are off by default: together they are about 650 MB on top of a 1.1 GB
+// All are off by default: together they are about 400 MB on top of a 1.6 GB
 // build, and most agents use none of them.
 type Components struct {
 	// Android adds scrcpy, which mirrors the screen of an agent's Android
 	// emulator. Only agents of Android projects ever use it.
 	Android bool
-	// Codex adds the Codex CLI and the ACP adapter the app's chat drives it
-	// with. An agent created with --ai codex needs them.
+	// Codex was the Codex CLI and its ACP adapter, which every image has
+	// now. It stays so older settings, requests and machines' records still
+	// read, and nothing in this package looks at it: turning it on asks for
+	// no rebuild and no local build.
 	Codex bool
 	// OpenCode adds the OpenCode CLI, which is its own ACP adapter
 	// (`opencode acp`). An agent created with --ai opencode needs it.
@@ -251,14 +265,22 @@ type Components struct {
 
 // Any reports whether any component is asked for.
 func (c Components) Any() bool {
-	return c.Android || c.Codex || c.OpenCode || c.DevCaches || c.Incus
+	return c.chosen() != Components{}
+}
+
+// chosen is the components without Codex, which is in every image: the ones
+// that make two images differ.
+func (c Components) chosen() Components {
+	c.Codex = false
+	return c
 }
 
 // NeedsLocalBuild reports whether a component asked for is one only a local
 // build makes, because provision.sh puts it in: scrcpy and its libraries, the
-// development caches, Incus and its packages. Codex and OpenCode are no more
+// development caches, Incus and its packages. OpenCode is no more
 // than tools.txt pins, which a machine installs on top of the published image
 // as it does the tools that image leaves out (fromPublished).
+// A published image from before Codex was in it gets Codex the same way.
 func (c Components) NeedsLocalBuild() bool {
 	return c.Android || c.DevCaches || c.Incus
 }
@@ -273,10 +295,7 @@ func (c Components) provisioned() Components {
 // these components, which AgentBox writes into later and so must belong to the
 // user rather than root: fromPublished makes them for the ones it installs.
 func (c Components) homeDirs() []string {
-	var dirs []string
-	if c.Codex {
-		dirs = append(dirs, "~/.codex")
-	}
+	dirs := []string{"~/.codex"}
 	if c.OpenCode {
 		dirs = append(dirs, "~/.local/share/opencode", "~/.config/opencode")
 	}
@@ -287,7 +306,8 @@ func (c Components) homeDirs() []string {
 func (c Components) Env() []string {
 	return []string{
 		"AGENTBOX_WITH_ANDROID=" + envFlag(c.Android),
-		"AGENTBOX_WITH_CODEX=" + envFlag(c.Codex),
+		// Codex is in every image: provision.sh then makes ~/.codex.
+		"AGENTBOX_WITH_CODEX=1",
 		"AGENTBOX_WITH_OPENCODE=" + envFlag(c.OpenCode),
 		"AGENTBOX_WITH_DEV_CACHES=" + envFlag(c.DevCaches),
 		"AGENTBOX_WITH_INCUS=" + envFlag(c.Incus),
@@ -299,9 +319,6 @@ func (c Components) Summary() string {
 	var on []string
 	if c.Android {
 		on = append(on, "the Android tools")
-	}
-	if c.Codex {
-		on = append(on, "Codex")
 	}
 	if c.OpenCode {
 		on = append(on, "OpenCode")
@@ -445,7 +462,7 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 			return inc.SetConfig(ctx, next, append([]string{
 				versionKey + "=" + Version,
 				androidKey + "=" + envFlag(opts.Components.Android),
-				codexKey + "=" + envFlag(opts.Components.Codex),
+				codexKey + "=1",
 				opencodeKey + "=" + envFlag(opts.Components.OpenCode),
 				devCachesKey + "=" + envFlag(opts.Components.DevCaches),
 				incusKey + "=" + envFlag(opts.Components.Incus)},

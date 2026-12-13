@@ -9,7 +9,6 @@ import (
 // in every build.
 const (
 	OptionAndroid   = "android"
-	OptionCodex     = "codex"
 	OptionOpenCode  = "opencode"
 	OptionDevCaches = "dev-caches"
 	OptionIncus     = "incus"
@@ -30,7 +29,7 @@ type Download struct {
 	// you will get exactly.
 	MB int
 	// Option is the image option that fetches it: "" for always, otherwise
-	// OptionAndroid, OptionCodex, OptionOpenCode or OptionDevCaches.
+	// OptionAndroid, OptionOpenCode, OptionDevCaches or OptionIncus.
 	Option string
 }
 
@@ -38,7 +37,7 @@ type Download struct {
 const DownloadsHint = "Debian's packages come from your closest mirror, so the time this takes depends on your connection"
 
 // Downloads is everything a base image build can fetch, in the order the build
-// fetches it: about 1.1 GB with no option, 1.7 GB with all of them. These are
+// fetches it: about 1.6 GB with no option, 2.1 GB with all of them. These are
 // compressed download sizes, and rather less than what ends up on disk.
 var Downloads = []Download{
 	{
@@ -125,13 +124,11 @@ var Downloads = []Download{
 		Name:    "Codex CLI",
 		Purpose: "OpenAI's Codex, for agents created with --ai codex.",
 		MB:      141,
-		Option:  OptionCodex,
 	},
 	{
 		Name:    "Codex ACP adapter",
 		Purpose: "Drives Codex for the app's Chat tab.",
 		MB:      132,
-		Option:  OptionCodex,
 	},
 	{
 		Name:    "OpenCode",
@@ -162,8 +159,6 @@ func (c Components) on(option string) bool {
 		return true
 	case OptionAndroid:
 		return c.Android
-	case OptionCodex:
-		return c.Codex
 	case OptionOpenCode:
 		return c.OpenCode
 	case OptionDevCaches:

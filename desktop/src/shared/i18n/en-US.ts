@@ -959,7 +959,6 @@ export const enUS = {
   'settings.setup.title.github': 'GitHub for agents',
   'settings.setup.buildImage': 'Build base image',
   'settings.setup.rebuildImage': 'Rebuild base image',
-  'settings.setup.codexNoImage': 'The base image was built without Codex. Make it again with Codex in, then log in.',
   'settings.setup.codexBody': 'Run this in a terminal. It needs the Codex CLI on this machine: <code>npm install -g @openai/codex</code>.',
   'settings.setup.opencodeNoImage': 'The base image was built without the OpenCode this installation runs. Make it again with it in, then log in.',
   'settings.setup.opencodeBody': 'Run this in a terminal and pick a provider. AgentBox installs the OpenCode CLI it needs itself.',

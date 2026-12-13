@@ -168,14 +168,16 @@ give_root_a_range() {
 
 step "Installing incus"
 # acl comes with them: the socket ACL below is what lets the session running
-# now use Incus, without logging in again.
+# now use Incus, without logging in again. So does zstd, which the published
+# base image (a .tar.zst) is imported with, rather than unpacked to a 3 GB
+# .tar first.
 if command -v pacman >/dev/null; then
-  pacman -S --needed --noconfirm incus btrfs-progs acl
+  pacman -S --needed --noconfirm incus btrfs-progs acl zstd
 elif command -v apt-get >/dev/null && dpkg -s incus-base >/dev/null 2>&1 && command -v incus >/dev/null; then
   # incus-base is Incus without its virtual machines (no QEMU, OVMF or
   # swtpm): what AgentBox's Cloud Hypervisor VM installs (internal/hostvm/chv),
   # since its agents are containers. Don't pull the rest in over it.
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q btrfs-progs acl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q btrfs-progs acl zstd
 elif command -v apt-get >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get update -q
   # Debian 13 has incus 6.0 and Ubuntu 24.04 has 6.0 in universe. Debian 12 has
@@ -191,9 +193,9 @@ elif command -v apt-get >/dev/null; then
       echo "warning: could not add the Zabbly repository, trying this release's own incus" >&2
     fi
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus btrfs-progs acl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus btrfs-progs acl zstd
 elif command -v dnf >/dev/null; then
-  dnf install -y incus btrfs-progs acl
+  dnf install -y incus btrfs-progs acl zstd
 else
   echo "no pacman, apt-get or dnf here: install incus, btrfs-progs and acl yourself, then run this again" >&2
   command -v incus >/dev/null || exit 1

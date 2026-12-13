@@ -15,8 +15,8 @@
 # `mise activate` or other shell setup. A tool with no shim at all, like a bare
 # `go` before Go was here, just isn't found.
 #
-# One tool a line: the component it belongs to ("-" for every image, or codex
-# or opencode, as in image.Components), mise's name for it with its version,
+# One tool a line: the component it belongs to ("-" for every image, or
+# opencode, as in image.Components), mise's name for it with its version,
 # and the rest of the line is a shell command, run as the user, that proves it
 # works.
 #
@@ -50,8 +50,8 @@
 -        npm:@cursor/sdk@1.0.35                            d="$(mise where npm:@cursor/sdk)" && ls "$d"/node_modules/@cursor/sdk/package.json "$d"/lib/node_modules/@cursor/sdk/package.json 2>/dev/null | grep -q .
 -        npm:@google/gemini-cli@0.64.0                     gemini --version && gemini --help | grep -q -- --acp
 -        npm:@github/copilot@1.0.102                       copilot --version && copilot --help | grep -q -- --acp
-codex    codex@0.155.0                                     codex --version
-codex    npm:@agentclientprotocol/codex-acp@1.11.0         command -v codex-acp
+-        codex@0.155.0                                     codex --version
+-        npm:@agentclientprotocol/codex-acp@1.11.0         command -v codex-acp
 # OpenCode is pinned as `opencode`, not `npm:opencode-ai`: the npm package
 # fetches its binary in a postinstall script, which mise's embedded aube
 # backend skips by default, leaving a stub that only prints an error. The

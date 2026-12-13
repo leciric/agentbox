@@ -26,7 +26,7 @@ type Tool struct {
 	// "npm:@playwright/mcp@0.0.79".
 	Spec string
 	// Option is the component it belongs to: "" for every image, otherwise
-	// OptionCodex or OptionOpenCode, or OptionHost for one no image has.
+	// OptionOpenCode, or OptionHost for one no image has.
 	Option string
 	// Check is a shell command, run as the user, that proves it works.
 	Check string
@@ -73,7 +73,7 @@ func parseTools(manifest string) ([]Tool, error) {
 		t := Tool{Spec: fields[1], Check: strings.Join(fields[2:], " ")}
 		switch fields[0] {
 		case "-":
-		case OptionCodex, OptionOpenCode, OptionHost:
+		case OptionOpenCode, OptionHost:
 			t.Option = fields[0]
 		default:
 			return nil, fmt.Errorf("line %d: %q is no component a tool can belong to", n+1, fields[0])
@@ -94,7 +94,7 @@ func parseTools(manifest string) ([]Tool, error) {
 func ToolsFor(c Components) []Tool {
 	var out []Tool
 	for _, t := range Tools {
-		if t.Option == "" || t.Option == OptionCodex && c.Codex || t.Option == OptionOpenCode && c.OpenCode {
+		if t.Option == "" || t.Option == OptionOpenCode && c.OpenCode {
 			out = append(out, t)
 		}
 	}
@@ -167,7 +167,7 @@ func PlanFor(built bool, installed Installed, wanted Components, overrides Overr
 	switch {
 	case !built:
 		return Plan{Action: NeedsBuild}
-	case installed.Version != Version, installed.Components != wanted:
+	case installed.Version != Version, installed.Components.chosen() != wanted.chosen():
 		return Plan{Action: NeedsRebuild}
 	}
 	want := overrides.Apply(ToolsFor(installed.Components))

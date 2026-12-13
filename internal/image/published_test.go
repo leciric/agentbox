@@ -389,20 +389,32 @@ func TestBuildFallsBackWhenTheToolsFail(t *testing.T) {
 	}
 }
 
-// Codex and OpenCode are only tools, so a build with them downloads the
-// published image as one without does, and installs their tools on top with
-// the ones it leaves out, at their pins, into home directories of the user's.
-func TestBuildWithCodexOrOpenCodeAddsThemToThePublishedImage(t *testing.T) {
-	for name, c := range map[string]image.Components{
-		"codex":    {Codex: true},
-		"opencode": {OpenCode: true},
-		"both":     {Codex: true, OpenCode: true},
+// OpenCode is only tools, so a build with it downloads the published image as
+// one without does, and installs its tools on top with the ones it leaves out,
+// at their pins, into home directories of the user's. Codex is in every image,
+// and a published image from before it was gets it the same way; the old Codex
+// component changes nothing.
+func TestBuildWithOpenCodeAddsItToThePublishedImage(t *testing.T) {
+	var noCodex []string
+	for _, s := range specs(image.PublishedTools()) {
+		if !strings.HasPrefix(s, "codex@") && !strings.HasPrefix(s, "npm:@agentclientprotocol/codex-acp@") {
+			noCodex = append(noCodex, s)
+		}
+	}
+	for name, c := range map[string]struct {
+		components image.Components
+		published  []string
+	}{
+		"opencode":                {image.Components{OpenCode: true}, specs(image.PublishedTools())},
+		"the old codex component": {image.Components{Codex: true}, specs(image.PublishedTools())},
+		"both":                    {image.Components{Codex: true, OpenCode: true}, specs(image.PublishedTools())},
+		"published without codex": {image.Components{}, noCodex},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := publish(t, specs(image.PublishedTools()), nil)
+			p := publish(t, c.published, nil)
 			inc := fakeIncus(t, "")
 			opts := publishedOptions(t, p)
-			opts.Components = c
+			opts.Components = c.components
 			var log bytes.Buffer
 			if err := image.Build(t.Context(), inc.Client, host, opts, &log); err != nil {
 				t.Fatalf("Build() = %v\n%s", err, log.String())
@@ -410,20 +422,20 @@ func TestBuildWithCodexOrOpenCodeAddsThemToThePublishedImage(t *testing.T) {
 			inc.ran(t, "image|import|")
 			inc.neverRan(t, "/root/provision.sh")
 			inc.neverRan(t, "init|"+image.Source)
-			dirs := inc.ran(t, "runuser|-l|agent|-c|mkdir -p ")
+			dirs := inc.ran(t, "runuser|-l|agent|-c|mkdir -p ~/.codex")
 			installed := inc.ran(t, "/root/tools.sh|install|agent|/root/tools.list|")
 			if dirs >= installed {
 				t.Errorf("the home directories should be made before the tools.sh run that cleans up:\n%s", strings.Join(inc.commands(t), "\n"))
 			}
-			for _, tool := range image.ToolsFor(c) {
-				if tool.Option != "" && !strings.Contains(log.String(), tool.Spec) {
+			for _, tool := range image.ToolsFor(c.components) {
+				if !slices.Contains(c.published, tool.Spec) && !strings.Contains(log.String(), tool.Spec) {
 					t.Errorf("the build should install %s:\n%s", tool.Spec, log.String())
 				}
 			}
 			// It records the components and their tools, as a local build
 			// does, so PlanFor finds it up to date.
-			inc.ran(t, "user.agentbox.with-codex="+map[bool]string{true: "1", false: "0"}[c.Codex]+"|user.agentbox.with-opencode="+map[bool]string{true: "1", false: "0"}[c.OpenCode]+"|")
-			inc.ran(t, "user.agentbox.tools-version="+image.ToolsVersion(image.ToolsFor(c))+"|")
+			inc.ran(t, "user.agentbox.with-codex=1|user.agentbox.with-opencode="+map[bool]string{true: "1", false: "0"}[c.components.OpenCode]+"|")
+			inc.ran(t, "user.agentbox.tools-version="+image.ToolsVersion(image.ToolsFor(c.components))+"|")
 		})
 	}
 }

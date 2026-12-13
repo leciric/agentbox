@@ -960,7 +960,6 @@ export const ptBR: Messages = {
   'settings.setup.title.github': 'GitHub para os agentes',
   'settings.setup.buildImage': 'Criar imagem base',
   'settings.setup.rebuildImage': 'Recriar imagem base',
-  'settings.setup.codexNoImage': 'A imagem base foi criada sem o Codex. Crie-a de novo com o Codex e depois entre.',
   'settings.setup.codexBody': 'Execute isto em um terminal. Ele precisa da CLI do Codex nesta máquina: <code>npm install -g @openai/codex</code>.',
   'settings.setup.opencodeNoImage': 'A imagem base foi criada sem o OpenCode que esta instalação usa. Crie-a de novo com ele e depois entre.',
   'settings.setup.opencodeBody': 'Execute isto em um terminal e escolha um provedor. O AgentBox instala sozinho a CLI do OpenCode de que precisa.',

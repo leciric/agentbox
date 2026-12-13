@@ -24,8 +24,9 @@ var optionalInMachine = map[string]bool{"codex": true, "opencode": true, "gemini
 
 // ToolsInMachine says, for each AI tool, why an agent's machine can't run
 // it, nil when it can: Claude Code is in every base image and Cursor's SDK is
-// installed by the chat when missing, but Codex and OpenCode are optional
-// components, there only when the image the machine was made from had them.
+// installed by the chat when missing, but OpenCode is an optional component,
+// there only when the image the machine was made from had it, and Codex is
+// missing from machines made before every image had it.
 // A machine that isn't running can't be asked: that is the error, and the map
 // is nil.
 func (m *Manager) ToolsInMachine(ctx context.Context, a state.Agent) (map[string]error, error) {
