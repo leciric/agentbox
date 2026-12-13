@@ -73,7 +73,7 @@ type Behind struct {
 	Image   bool
 	Changes []Change
 	// Components are the optional parts the image has and the machine was
-	// made without, for a person to read: "Incus", "Codex".
+	// made without, for a person to read: "Incus", "OpenCode".
 	Components []string
 	// Install are the pinned agent tools the machine doesn't have at their
 	// pinned version; Remove are the ones it has that tools.txt no longer pins
@@ -146,7 +146,6 @@ func BehindImage(machine, image Installed) Behind {
 		have, want bool
 	}{
 		{"the Android tools", have.Android, want.Android},
-		{"Codex", have.Codex, want.Codex},
 		{"OpenCode", have.OpenCode, want.OpenCode},
 		{"Incus", have.Incus, want.Incus},
 	} {
@@ -160,7 +159,6 @@ func BehindImage(machine, image Installed) Behind {
 	// its own.
 	b.components = Components{
 		Android:   have.Android || want.Android,
-		Codex:     have.Codex || want.Codex,
 		OpenCode:  have.OpenCode || want.OpenCode,
 		DevCaches: have.DevCaches,
 		Incus:     have.Incus || want.Incus,
@@ -195,7 +193,7 @@ func (b Behind) record() []string {
 	return append([]string{
 		versionKey + "=" + Version,
 		androidKey + "=" + envFlag(b.components.Android),
-		codexKey + "=" + envFlag(b.components.Codex),
+		codexKey + "=1",
 		opencodeKey + "=" + envFlag(b.components.OpenCode),
 		devCachesKey + "=" + envFlag(b.components.DevCaches),
 		incusKey + "=" + envFlag(b.components.Incus)},

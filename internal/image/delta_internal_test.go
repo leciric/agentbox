@@ -301,7 +301,7 @@ func TestDownloadUpdatesFromTheImageHere(t *testing.T) {
 	old, new := oldAndNew(t)
 	srv, asked, downloads, _ := withDelta(t, old, new)
 	var log bytes.Buffer
-	path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, &log)
+	path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, "", &log)
 	if err != nil {
 		t.Fatalf("download() = %v\n%s", err, log.String())
 	}
@@ -336,7 +336,7 @@ func TestDownloadUpdatesWithoutZstd(t *testing.T) {
 	old, new := oldAndNew(t)
 	srv, _, downloads, _ := withDelta(t, old, new)
 	var log bytes.Buffer
-	path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, &log)
+	path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, "", &log)
 	if err != nil {
 		t.Fatalf("download() = %v\n%s", err, log.String())
 	}
@@ -375,7 +375,7 @@ func TestDownloadFallsBackToTheWholeImage(t *testing.T) {
 			srv, asked, downloads, _ := withDelta(t, old, new)
 			spoil(downloads)
 			var log bytes.Buffer
-			path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, &log)
+			path, p, err := download(t.Context(), srv.Client(), []string{srv.URL}, downloads, "", &log)
 			if err != nil {
 				t.Fatalf("download() = %v\n%s", err, log.String())
 			}

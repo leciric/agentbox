@@ -1137,9 +1137,11 @@ func (e *CreateError) Error() string {
 func (e *CreateError) Unwrap() error { return e.Err }
 
 // checkImageTool reports that the base image has the agent's AI tool built
-// into it. Codex and OpenCode are optional in the image (image.Options), so an
-// agent asking for one on an image built without it is refused here, rather
-// than starting and failing to find the command. An image that can't be read at all is left
+// into it. OpenCode is optional in the image (image.Components), so an
+// agent asking for it on an image built without it is refused here, rather
+// than starting and failing to find the command. Codex is in every image,
+// and an older one gets it from its agent tools update: until then it is
+// refused the same way. An image that can't be read at all is left
 // to the checks that follow, which say that it isn't built.
 func (m *Manager) checkImageTool(ctx context.Context, ai string) error {
 	if ai != "codex" && ai != "opencode" {
@@ -1150,10 +1152,10 @@ func (m *Manager) checkImageTool(ctx context.Context, ai string) error {
 		return nil
 	}
 	if ai == "codex" {
-		if installed.Components.Codex {
+		if installed.HasCodex() {
 			return nil
 		}
-		return fmt.Errorf("this agent's Codex is %s: run agentbox image build --codex (or use --ai claude)", image.CodexMissing)
+		return fmt.Errorf("the base image's Codex is %s: try again once it's done (or use --ai claude)", image.CodexComing)
 	}
 	version, err := m.openCodeVersion(ctx)
 	if err != nil {

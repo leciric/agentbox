@@ -232,7 +232,7 @@ func (s *Server) baseImageCheck(plan image.Plan, installed image.Installed, want
 	default:
 		base.Status = api.SetupOK
 		base.Detail = "ready, version " + installed.Version + ", agent tools " + installed.ToolsVersion
-		if wanted != (image.Components{}) {
+		if wanted.Any() {
 			base.Detail += ", with " + wanted.Summary()
 		}
 	}

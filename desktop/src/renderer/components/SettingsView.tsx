@@ -460,17 +460,11 @@ export function useSetupSteps() {
       <ToolInstall tool="codex">
       <div className="grid gap-3">
         <ToolAccountList tool="codex" accounts={auth.data?.codexAccounts ?? []} />
-        {check("codex")?.fix !== "agentbox image build --codex" && (
-          <ToolKeyForm tool="codex" accounts={auth.data?.codexAccounts ?? []} />
-        )}
+        <ToolKeyForm tool="codex" accounts={auth.data?.codexAccounts ?? []} />
         <p className="text-ui text-muted">
-          {check("codex")?.fix === "agentbox image build --codex" ? (
-            t("settings.setup.codexNoImage")
-          ) : (
-            t.rich("settings.setup.codexBody", {
-              code: (c) => <Code>{c}</Code>,
-            })
-          )}
+          {t.rich("settings.setup.codexBody", {
+            code: (c) => <Code>{c}</Code>,
+          })}
         </p>
         <CommandBox command={check("codex")?.fix ?? "agentbox auth codex"} />
       </div>
@@ -1524,7 +1518,15 @@ function InstalledSettings({
               label: t("settings.entry.claude-code-update.label"),
               keywords: t("settings.entry.claude-code-update.keywords"),
               modified: changed((s) => s.claudeCodeUpdate.on),
-              render: () => <ClaudeCodeAutoUpdate />,
+              render: () => <ToolAutoUpdate tool="claude" />,
+            },
+            {
+              id: "codex-update",
+              description: t("settings.codexUpdate.description"),
+              label: t("settings.entry.codex-update.label"),
+              keywords: t("settings.entry.codex-update.keywords"),
+              modified: changed((s) => s.codexUpdate.on),
+              render: () => <ToolAutoUpdate tool="codex" />,
             },
           ],
         },
@@ -2242,17 +2244,20 @@ function UpdateCheck() {
   );
 }
 
-// ClaudeCodeAutoUpdate is "Keep Claude Code up to date"
-// (internal/daemon/toolupdates.go): the daemon moving agents' Claude Code and
+// ToolAutoUpdate is "Keep Claude Code up to date" or "Keep Codex up to date"
+// (internal/daemon/toolupdates.go): the daemon moving agents' tool and
 // its adapter past the versions this AgentBox pins, to npm's newest, once a
 // day. While a check or its update runs, the settings are read again until
 // it's done.
-function ClaudeCodeAutoUpdate() {
+function ToolAutoUpdate({ tool }: { tool: "claude" | "codex" }) {
   const t = useT();
+  const codex = tool === "codex";
+  const slug = codex ? "codex-update" : "claude-code-update";
+  const label = codex ? t("settings.entry.codex-update.label") : t("settings.entry.claude-code-update.label");
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: api.settings,
-    refetchInterval: (q) => (q.state.data?.claudeCodeUpdate.checking ? 2000 : false),
+    refetchInterval: (q) => ((codex ? q.state.data?.codexUpdate : q.state.data?.claudeCodeUpdate)?.checking ? 2000 : false),
   });
   const queryClient = useQueryClient();
   const save = useMutation({
@@ -2260,27 +2265,27 @@ function ClaudeCodeAutoUpdate() {
     onSuccess: (next) => queryClient.setQueryData(["settings"], next),
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const u = settings.data?.claudeCodeUpdate;
+  const u = codex ? settings.data?.codexUpdate : settings.data?.claudeCodeUpdate;
   const installed = u?.installed || u?.pinned || "";
   return (
     <SettingRow
-      label={t("settings.entry.claude-code-update.label")}
-      htmlFor="claude-code-update"
-      description={t("settings.claudeCodeUpdate.description")}
-      details={t("settings.claudeCodeUpdate.details", { pinned: u?.pinned ?? "" })}
+      label={label}
+      htmlFor={slug}
+      description={codex ? t("settings.codexUpdate.description") : t("settings.claudeCodeUpdate.description")}
+      details={(codex ? t("settings.codexUpdate.details", { pinned: u?.pinned ?? "" }) : t("settings.claudeCodeUpdate.details", { pinned: u?.pinned ?? "" }))}
       control={
         <Switch
-          id="claude-code-update"
-          data-claude-code-update
-          aria-label={t("settings.entry.claude-code-update.label")}
+          id={slug}
+          {...{ [`data-${slug}`]: true }}
+          aria-label={label}
           disabled={save.isPending || !u}
           checked={u?.on ?? false}
-          onCheckedChange={(claudeCodeAutoUpdate) => save.mutate({ claudeCodeAutoUpdate })}
+          onCheckedChange={(on) => save.mutate(codex ? { codexAutoUpdate: on } : { claudeCodeAutoUpdate: on })}
         />
       }
     >
       {u && (
-        <div data-claude-code-versions className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-caption text-muted">
+        <div data-tool-versions className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-caption text-muted">
           <span className="font-mono">{t("settings.claudeCodeUpdate.installed", { version: installed })}</span>
           {u.on && u.latest && <span className="font-mono">{t("settings.claudeCodeUpdate.latest", { version: u.latest })}</span>}
           {u.on && (
@@ -2293,9 +2298,9 @@ function ClaudeCodeAutoUpdate() {
           {u.on && (
             <Button
               size="sm"
-              data-claude-code-check
+              data-tool-check
               disabled={u.checking || save.isPending}
-              onClick={() => save.mutate({ checkClaudeCode: true })}
+              onClick={() => save.mutate(codex ? { checkCodex: true } : { checkClaudeCode: true })}
             >
               {u.checking ? t("settings.claudeCodeUpdate.checking") : t("settings.claudeCodeUpdate.checkNow")}
             </Button>
@@ -2303,10 +2308,10 @@ function ClaudeCodeAutoUpdate() {
         </div>
       )}
       {u?.on && !u.checking && u.error && (
-        <SettingNote tone="error">{t("settings.claudeCodeUpdate.failed", { reason: u.error, version: installed })}</SettingNote>
+        <SettingNote tone="error">{(codex ? t("settings.codexUpdate.failed", { reason: u.error, version: installed }) : t("settings.claudeCodeUpdate.failed", { reason: u.error, version: installed }))}</SettingNote>
       )}
       {u?.on && !u.checking && !u.error && u.latest && u.latest === u.installed && (
-        <SettingNote>{t("settings.claudeCodeUpdate.upToDate")}</SettingNote>
+        <SettingNote>{codex ? t("settings.codexUpdate.upToDate") : t("settings.claudeCodeUpdate.upToDate")}</SettingNote>
       )}
     </SettingRow>
   );

@@ -120,35 +120,42 @@ func cleanDownloads(dir, keep string) {
 	}
 }
 
+// findManifest gets SHA256SUMS and image-<arch>.json from the first of bases
+// that has them. It returns the mirrors to fetch the parts from, the one that
+// answered first.
+func findManifest(ctx context.Context, client *http.Client, bases []string) (mirrors, Published, map[string]string, error) {
+	m := newMirrors(bases)
+	if len(m) == 0 {
+		return nil, Published{}, nil, errors.New("no published images to download from")
+	}
+	var errs []error
+	for i, url := range m {
+		p, sums, err := fetchManifest(ctx, client, url)
+		if err == nil {
+			// Parts from the mirror that answered first, then from the
+			// others: they are checked against the same sums.
+			return append(mirrors{url}, append(m[:i:i], m[i+1:]...)...), p, sums, nil
+		}
+		if ctx.Err() != nil {
+			return nil, Published{}, nil, ctx.Err()
+		}
+		errs = append(errs, err)
+	}
+	return nil, Published{}, nil, errors.Join(errs...)
+}
+
 // fetchArchive downloads a's parts from m into dir, joins them into one file
 // and checks it against a's sum. It returns the joined file's path. Parts
 // already downloaded, whole or in part, by an earlier try are kept and only
-// what they lack is fetched.
-func fetchArchive(ctx context.Context, client *http.Client, m mirrors, dir string, a Archive, sums map[string]string, log io.Writer) (string, error) {
+// what they lack is fetched, as are those prefetched has (adopt).
+func fetchArchive(ctx context.Context, client *http.Client, m mirrors, dir, prefetched string, a Archive, sums map[string]string, log io.Writer) (string, error) {
 	parts := downloadDir(dir, a)
 	cleanDownloads(dir, parts)
 	if err := os.MkdirAll(parts, 0o755); err != nil {
 		return "", err
 	}
-	prog := &progress{log: log, total: a.Size}
-	for _, pt := range a.Parts {
-		if fi, err := os.Stat(filepath.Join(parts, pt.File)); err == nil && fi.Size() <= pt.Size {
-			prog.done += fi.Size()
-		}
-	}
-	if prog.done > 0 {
-		_, _ = fmt.Fprintf(log, "Resuming the download: %d of %d MB are already here\n", prog.done>>20, a.Size>>20)
-		prog.shown = int(prog.done * 100 / a.Size)
-	}
-
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(parallelParts)
-	for _, pt := range a.Parts {
-		g.Go(func() error {
-			return fetchPartFrom(gctx, client, m, filepath.Join(parts, pt.File), pt, sums[pt.File], prog)
-		})
-	}
-	if err := g.Wait(); err != nil {
+	adopt(prefetched, parts, a, log)
+	if err := fetchParts(ctx, client, m, parts, a, sums, &progress{log: log, total: a.Size}); err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, a.File)
@@ -156,6 +163,30 @@ func fetchArchive(ctx context.Context, client *http.Client, m mirrors, dir strin
 		return "", err
 	}
 	return path, nil
+}
+
+// fetchParts downloads a's parts from m into parts, parallelParts at once,
+// counting what's there already into prog first.
+func fetchParts(ctx context.Context, client *http.Client, m mirrors, parts string, a Archive, sums map[string]string, prog *progress) error {
+	var have int64
+	for _, pt := range a.Parts {
+		if fi, err := os.Stat(filepath.Join(parts, pt.File)); err == nil && fi.Size() <= pt.Size {
+			have += fi.Size()
+		}
+	}
+	if have > 0 {
+		_, _ = fmt.Fprintf(prog.log, "Resuming the download: %d of %d MB are already here\n", have>>20, a.Size>>20)
+		prog.shown = int(have * 100 / a.Size)
+		prog.add(have)
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(parallelParts)
+	for _, pt := range a.Parts {
+		g.Go(func() error {
+			return fetchPartFrom(gctx, client, m, filepath.Join(parts, pt.File), pt, sums[pt.File], prog)
+		})
+	}
+	return g.Wait()
 }
 
 // fetchPartFrom gets one part into path, from each mirror in turn until one
@@ -436,6 +467,8 @@ type progress struct {
 	log         io.Writer
 	total, done int64
 	shown       int
+	// report, when set, is told every change, under the lock.
+	report func(done, total int64)
 }
 
 func (p *progress) Write(b []byte) (int, error) {
@@ -448,6 +481,9 @@ func (p *progress) add(n int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.done += n
+	if p.report != nil {
+		p.report(p.done, p.total)
+	}
 	if p.total > 0 {
 		if pct := int(p.done * 100 / p.total); pct/progressEvery > p.shown/progressEvery && pct <= 100 {
 			p.shown = pct

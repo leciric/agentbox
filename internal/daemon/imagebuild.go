@@ -111,7 +111,7 @@ func (s *Server) startImageBuild(ctx context.Context, req api.BuildImageRequest)
 	if err != nil {
 		return api.Job{}, err
 	}
-	opts := image.Options{Components: components, DownloadDir: filepath.Join(s.cfg.Paths.Data, "images")}
+	opts := image.Options{Components: components, DownloadDir: filepath.Join(s.cfg.Paths.Data, "images"), PrefetchDir: image.PrefetchDir()}
 	if !req.Local {
 		opts.ImagesURLs = image.ImagesURLs()
 	}

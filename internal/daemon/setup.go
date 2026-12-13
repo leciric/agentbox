@@ -90,13 +90,12 @@ func (s *Server) setupStatus(ctx context.Context) (api.SetupStatus, error) {
 	// Whatever was said above is the last answer written down; this asks for a
 	// new one when that has aged out, for the next poll to show.
 	s.refreshClaudeTokens(creds)
-	// Codex is optional in the image as well as in the credentials, and the
-	// image comes first: a login is no use to an agent whose machine has no
-	// Codex to run. An image from before options were recorded reads as having
-	// none, which is fair — it is outdated, so it needs a rebuild either way.
+	// Codex is in every image, so only its login is optional. A base image
+	// from before that gets it from its agent tools update, with no rebuild;
+	// until then this says so rather than offering a login it can't use yet.
 	codex := api.SetupCheck{ID: "codex", Title: "Codex login", Status: api.SetupOptional, Detail: "optional: agents can't run Codex yet", Fix: "agentbox auth codex"}
-	if built && !installed.Components.Codex {
-		codex.Detail, codex.Fix = "optional: "+image.CodexMissing, "agentbox image build --codex"
+	if built && !installed.HasCodex() {
+		codex.Detail = "optional: Codex is " + image.CodexComing
 		checks = append(checks, codex)
 	} else {
 		check(codex, creds.HasCodexLogin(""), "AgentBox has its own login for agents")
@@ -255,12 +254,9 @@ func (s *Server) storagePoolCheck(ctx context.Context) api.SetupCheck {
 
 // imageComponents is the optional components chosen for this installation's
 // base image. Nothing chosen means none, so a first build is the smallest one.
+// Codex isn't read: it is in every image, whatever an older AgentBox stored.
 func (s *Server) imageComponents(ctx context.Context) (image.Components, error) {
 	android, err := s.store.Flag(ctx, state.SettingImageAndroid)
-	if err != nil {
-		return image.Components{}, err
-	}
-	codex, err := s.store.Flag(ctx, state.SettingImageCodex)
 	if err != nil {
 		return image.Components{}, err
 	}
@@ -276,11 +272,12 @@ func (s *Server) imageComponents(ctx context.Context) (image.Components, error) 
 	if err != nil {
 		return image.Components{}, err
 	}
-	return image.Components{Android: android, Codex: codex, OpenCode: opencode, DevCaches: devCaches, Incus: incus}, nil
+	return image.Components{Android: android, OpenCode: opencode, DevCaches: devCaches, Incus: incus}, nil
 }
 
 func toAPIImageComponents(c image.Components) api.ImageComponents {
-	return api.ImageComponents{Android: c.Android, Codex: c.Codex, OpenCode: c.OpenCode, DevCaches: c.DevCaches, Incus: c.Incus}
+	// Codex is in every image, so it always reads as on.
+	return api.ImageComponents{Android: c.Android, Codex: true, OpenCode: c.OpenCode, DevCaches: c.DevCaches, Incus: c.Incus}
 }
 
 func apiDownloads(downloads []image.Download) []api.ImageDownload {

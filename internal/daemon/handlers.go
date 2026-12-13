@@ -213,7 +213,8 @@ func (s *Server) addProjectRepo(ctx context.Context, req api.AddProjectRequest) 
 		repo = copied
 	}
 	return s.registerProject(ctx, state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
-		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount})
+		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount,
+		AgentPRs: newProjectAgentPRs(req, repo.Root)})
 }
 
 // initFolder is addProjectRepo for a folder that isn't a git repository
@@ -250,6 +251,18 @@ func (s *Server) initFolder(ctx context.Context, req api.AddProjectRequest, notA
 	}
 	repo, _, err := gitrepo.Create(abs, true)
 	return repo, err
+}
+
+// newProjectAgentPRs is whether a project being added has its agents push
+// their own branch and open their own pull request: on when the request
+// doesn't say and the repository has a remote to push to, off when it has
+// none, and whatever the request says when it says (still off with no remote,
+// where nothing can be pushed).
+func newProjectAgentPRs(req api.AddProjectRequest, root string) bool {
+	if gitrepo.NoRemote(root) {
+		return false
+	}
+	return req.AgentPRs == nil || *req.AgentPRs
 }
 
 // createProject is addProject for AddProjectRequest.Create: everything that
@@ -305,7 +318,8 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, req api.A
 		return err
 	}
 	p, err := s.registerProject(r.Context(), state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
-		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount})
+		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount,
+		AgentPRs: newProjectAgentPRs(req, repo.Root)})
 	if err != nil {
 		if created {
 			_ = os.RemoveAll(repo.Root)
@@ -2123,7 +2137,8 @@ func (s *Server) cpuUsage(w http.ResponseWriter, r *http.Request) error {
 // includes, and remembers them. The ones the request names become the
 // installation's choice; the ones it leaves out stay as they were, so a
 // rebuild after a version bump never silently drops a component someone
-// turned on.
+// turned on. Codex, in every image now, is no choice: a request that still
+// names it changes nothing.
 func (s *Server) chooseImageComponents(ctx context.Context, req api.BuildImageRequest) (image.Components, error) {
 	components, err := s.imageComponents(ctx)
 	if err != nil {
@@ -2135,7 +2150,6 @@ func (s *Server) chooseImageComponents(ctx context.Context, req api.BuildImageRe
 		setting string
 	}{
 		{req.Android, &components.Android, state.SettingImageAndroid},
-		{req.Codex, &components.Codex, state.SettingImageCodex},
 		{req.OpenCode, &components.OpenCode, state.SettingImageOpenCode},
 		{req.DevCaches, &components.DevCaches, state.SettingImageDevCaches},
 		{req.Incus, &components.Incus, state.SettingImageIncus},

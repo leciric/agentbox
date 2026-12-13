@@ -167,6 +167,8 @@ pub struct AddProjectRequest {
     pub commit_files: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub init: bool,
+    #[serde(rename = "agentPRs", skip_serializing_if = "Option::is_none")]
+    pub agent_p_rs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -229,6 +231,8 @@ pub struct CloneProjectRequest {
     pub commit_files: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub init: bool,
+    #[serde(rename = "agentPRs", skip_serializing_if = "Option::is_none")]
+    pub agent_p_rs: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -562,6 +566,8 @@ pub struct Settings {
     pub local_node_modules: bool,
     #[serde(rename = "claudeCodeUpdate")]
     pub claude_code_update: ToolAutoUpdate,
+    #[serde(rename = "codexUpdate")]
+    pub codex_update: ToolAutoUpdate,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -768,6 +774,10 @@ pub struct UpdateSettingsRequest {
     pub claude_code_auto_update: Option<bool>,
     #[serde(rename = "checkClaudeCode", skip_serializing_if = "is_empty")]
     pub check_claude_code: bool,
+    #[serde(rename = "codexAutoUpdate", skip_serializing_if = "Option::is_none")]
+    pub codex_auto_update: Option<bool>,
+    #[serde(rename = "checkCodex", skip_serializing_if = "is_empty")]
+    pub check_codex: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

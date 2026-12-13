@@ -550,17 +550,17 @@ function StepList({ steps }: { steps: Step[] }) {
 }
 
 // LoginStep signs the chosen tool in, and only it: Setup's own sign-in for
-// the tool. Codex and OpenCode run in the base image, so one built without
-// the tool gets it added first.
+// the tool. OpenCode runs in the base image, so one built without it gets it
+// added first (Codex is in every image).
 function LoginStep({ tool, step }: { tool: FirstRunTool; step?: Step }) {
   const t = useT();
   const queryClient = useQueryClient();
   const setup = useQuery({ queryKey: ["setup"], queryFn: api.setup });
   const check = setup.data?.checks.find((c) => c.id === tool);
-  const needsImage = (tool === "codex" || tool === "opencode") && check?.fix === `agentbox image build --${tool}`;
+  const needsImage = tool === "opencode" && check?.fix === "agentbox image build --opencode";
   const [job, setJob] = useState<string>();
   const build = useMutation({
-    mutationFn: () => api.buildImage(tool === "codex" ? { codex: true } : { opencode: true }),
+    mutationFn: () => api.buildImage({ opencode: true }),
     onSuccess: (started) => setJob(started.id),
   });
   if (!step) return <LoaderCircle className="size-5 animate-spin text-subtle" />;

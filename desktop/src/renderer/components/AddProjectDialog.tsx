@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, Input } from './ui/input';
 import { JobProgress } from './JobProgress';
 import { Select, SelectOption } from './ui/select';
+import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { ClaudeAccountState, ToolAccountState } from './ProjectAccounts';
 import { AIIcon, aiLabel } from './state';
@@ -77,6 +78,9 @@ export function AddProjectDialog({
   // The AI tool the project's agents run when they name none; "" keeps what
   // every project does without one (Project.agentTool).
   const [agentTool, setAgentTool] = useState('');
+  // Whether its agents push and open their own pull requests: on, and the
+  // daemon keeps it off for a repository with no remote (Project.agentPRs).
+  const [agentPRs, setAgentPRs] = useState(true);
   const codexAccounts = accountsOf(auth.data, 'codex');
   const cursorAccounts = accountsOf(auth.data, 'cursor');
   const geminiAccounts = accountsOf(auth.data, 'gemini');
@@ -104,6 +108,7 @@ export function AddProjectDialog({
     geminiAccount: geminiAccount || undefined,
     copilotAccount: copilotAccount || undefined,
     openCodeAccounts: Object.values(openCodeAccounts).some(Boolean) ? openCodeAccounts : undefined,
+    agentPRs: agentPRs ? undefined : false,
   };
   const added = async (project: T.Project) => {
     if (agentTool) {
@@ -464,6 +469,13 @@ export function AddProjectDialog({
               })}
             </p>
           )}
+          <label className="flex items-start justify-between gap-3" data-add-project-agent-prs>
+            <span className="grid min-w-0 gap-0.5">
+              <span className="text-sm font-medium">{t('project.add.agentPRs')}</span>
+              <span className="text-xs text-subtle">{t('project.add.agentPRsHint')}</span>
+            </span>
+            <Switch aria-label={t('project.add.agentPRs')} checked={agentPRs} onCheckedChange={setAgentPRs} />
+          </label>
           {cloneJob && <JobProgress key={cloneJob} jobId={cloneJob} header={false} logClassName="h-40" onDone={(job) => void cloneDone(job)} />}
           {notEmpty || notARepo ? (
             <Notice tone="info">

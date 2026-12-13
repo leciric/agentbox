@@ -2205,6 +2205,7 @@ let defaultsSettings = {
   packageCacheBytes: 3.1 * 1024 ** 3,
   localNodeModules: true,
   claudeCodeUpdate: { on: false, installed: '2.1.280', pinned: '2.1.280', latest: '', checking: false },
+  codexUpdate: { on: false, installed: '0.177.4', pinned: '0.177.4', latest: '', checking: false },
 } as T.Settings;
 
 // fixtureStoppedMachines is every stopped agent, each holding a machine of a
@@ -2279,6 +2280,12 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
     next.claudeCodeUpdate = on
       ? { ...next.claudeCodeUpdate, on, installed: '2.1.302', latest: '2.1.302', checkedAt: new Date().toISOString() }
       : { ...next.claudeCodeUpdate, on, installed: next.claudeCodeUpdate.pinned, latest: '', checkedAt: undefined };
+  }
+  if (req.codexAutoUpdate !== undefined || req.checkCodex) {
+    const on = req.codexAutoUpdate ?? next.codexUpdate.on;
+    next.codexUpdate = on
+      ? { ...next.codexUpdate, on, installed: '0.178.0', latest: '0.178.0', checkedAt: new Date().toISOString() }
+      : { ...next.codexUpdate, on, installed: next.codexUpdate.pinned, latest: '', checkedAt: undefined };
   }
   // Either answer, or dismissing, closes the one-time offer of the badge.
   if (req.builtWithBadge !== undefined || req.dismissBuiltWithBadgeOffer) next.builtWithBadgeOffer = false;

@@ -28,6 +28,8 @@ import (
 var fakeDir string
 
 func TestMain(m *testing.M) {
+	// Init never downloads the real base image in tests (prefetch.go).
+	imagesURLs = func() []string { return nil }
 	code := m.Run()
 	if fakeDir != "" {
 		_ = os.RemoveAll(fakeDir)

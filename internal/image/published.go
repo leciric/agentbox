@@ -131,13 +131,26 @@ var unpublished = []string{"claude", "npm:@agentclientprotocol/claude-agent-acp"
 // native modules, @github/keytar (MIT, with node-addon-api, MIT) and
 // node-pty/@lydell/node-pty (MIT, with nan, MIT). Check again when the pin
 // moves to another minor version.
+//
+// Codex was checked at 0.155.0 (aqua installs OpenAI's release binary): the
+// repository is Apache-2.0, its NOTICE credits Ratatui (MIT), and the Rust
+// crates in the binary are held by codex-rs/deny.toml to Apache-2.0, MIT,
+// BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0, BSL-1.0,
+// OpenSSL, CDLA-Permissive-2.0, MPL-2.0 (whose source is the crates', on
+// crates.io) and 0BSD. Its ACP adapter was checked as published on npm at
+// 1.11.0: Apache-2.0, with @agentclientprotocol/sdk and @openai/codex (and
+// its platform package, OpenAI's same binary) Apache-2.0, diff BSD-3-Clause,
+// and zod, vscode-jsonrpc, open and open's own dependencies MIT. Check again
+// when either pin moves to another minor version.
 var toolLicenses = map[string]struct{ License, Source string }{
-	"go":                     {"BSD-3-Clause", "https://go.googlesource.com/go"},
-	"node":                   {"MIT, with its bundled dependencies' permissive licenses", "https://github.com/nodejs/node"},
-	"pnpm":                   {"MIT", "https://github.com/pnpm/pnpm"},
-	"gh":                     {"MIT", "https://github.com/cli/cli"},
-	"npm:@playwright/mcp":    {"Apache-2.0", "https://github.com/microsoft/playwright-mcp"},
-	"npm:@google/gemini-cli": {"Apache-2.0, with its bundled dependencies' permissive licenses", "https://github.com/google-gemini/gemini-cli"},
+	"go":                                 {"BSD-3-Clause", "https://go.googlesource.com/go"},
+	"node":                               {"MIT, with its bundled dependencies' permissive licenses", "https://github.com/nodejs/node"},
+	"pnpm":                               {"MIT", "https://github.com/pnpm/pnpm"},
+	"gh":                                 {"MIT", "https://github.com/cli/cli"},
+	"npm:@playwright/mcp":                {"Apache-2.0", "https://github.com/microsoft/playwright-mcp"},
+	"npm:@google/gemini-cli":             {"Apache-2.0, with its bundled dependencies' permissive licenses", "https://github.com/google-gemini/gemini-cli"},
+	"codex":                              {"Apache-2.0, with its Rust crates' permissive and MPL-2.0 licenses", "https://github.com/openai/codex"},
+	"npm:@agentclientprotocol/codex-acp": {"Apache-2.0, with its dependencies' Apache-2.0, MIT and BSD-3-Clause licenses", "https://github.com/agentclientprotocol/codex-acp"},
 }
 
 // PublishedTools are the tools the published image has: every image's tools
@@ -219,40 +232,29 @@ const progressEvery = 10
 // that doesn't match is an error. A download that fails leaves what it got
 // in dir, and the next one carries on from there. It returns the image's
 // path, ready for Incus.
-func download(ctx context.Context, client *http.Client, bases []string, dir string, log io.Writer) (string, Published, error) {
+func download(ctx context.Context, client *http.Client, bases []string, dir, prefetched string, log io.Writer) (string, Published, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	m := newMirrors(bases)
-	var p Published
-	var sums map[string]string
-	var errs []error
-	for i, url := range m {
-		var err error
-		if p, sums, err = fetchManifest(ctx, client, url); err == nil {
-			// Parts from the mirror that answered first, then from the
-			// others: they are checked against the same sums.
-			m = append(mirrors{url}, append(m[:i:i], m[i+1:]...)...)
-			break
-		}
-		if ctx.Err() != nil {
-			return "", Published{}, ctx.Err()
-		}
-		errs = append(errs, err)
+	m, p, sums, err := findManifest(ctx, client, bases)
+	if err != nil {
+		return "", Published{}, err
 	}
-	if len(errs) == len(m) {
-		return "", Published{}, errors.Join(errs...)
-	}
-	a := p.pick(haveZstd())
+	// Parts another machine fetched are of the zstd archive (Prefetch),
+	// which is unpacked here when there's no zstd for Incus.
+	a := p.pick(haveZstd() || hasPrefetched(prefetched, p.Zstd))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", Published{}, err
 	}
 	path, ok := reuse(dir, a, log)
+	if ok {
+		dropPrefetched(prefetched)
+	}
 	if ok && strings.HasSuffix(path, ".tar") {
 		return path, p, nil
 	}
 	if !ok && a.zstd() {
-		fetch := func(d Archive) (string, error) { return fetchArchive(ctx, client, m, dir, d, sums, log) }
+		fetch := func(d Archive) (string, error) { return fetchArchive(ctx, client, m, dir, "", d, sums, log) }
 		updated, ok, err := update(ctx, fetch, dir, p, a, log)
 		if err != nil {
 			return "", Published{}, err
@@ -265,8 +267,7 @@ func download(ctx context.Context, client *http.Client, bases []string, dir stri
 		if a.zstd() {
 			_, _ = fmt.Fprintf(log, "%s: %d MB, compressed with zstd\n", a.File, a.Size>>20)
 		}
-		var err error
-		if path, err = fetchArchive(ctx, client, m, dir, a, sums, log); err != nil {
+		if path, err = fetchArchive(ctx, client, m, dir, prefetched, a, sums, log); err != nil {
 			return "", Published{}, err
 		}
 	}
@@ -430,7 +431,7 @@ func sha256Hex(b []byte) string {
 func fromPublished(ctx context.Context, inc incus.Client, next string, u User, opts Options, log io.Writer) error {
 	step := stepper(log)
 	step("Downloading the published base image %s for %s from %s", Version, runtime.GOARCH, strings.Join(opts.ImagesURLs, " or "))
-	file, p, err := download(ctx, opts.HTTP, opts.ImagesURLs, opts.DownloadDir, log)
+	file, p, err := download(ctx, opts.HTTP, opts.ImagesURLs, opts.DownloadDir, opts.PrefetchDir, log)
 	if err != nil {
 		return err
 	}

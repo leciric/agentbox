@@ -2434,8 +2434,10 @@ type Project struct {
 	Nesting bool
 	// AgentPRs is whether this project's agents push their own branch and
 	// open their own pull request when they finish, and so whether the lead
-	// stops doing it for them. Off by default: a push publishes, with the
-	// user's own GitHub token.
+	// stops doing it for them. The column defaults to off, so projects from before
+	// it was on by default keep their value; the daemon sets it on when it adds
+	// a project that has a remote. A push publishes, with the user's own GitHub
+	// token.
 	AgentPRs bool
 	// PRWatch is whether the daemon watches this project's agents' pull
 	// requests and tells an agent when its own breaks: "" follows the
