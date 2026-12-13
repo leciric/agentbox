@@ -214,35 +214,24 @@ const progressEvery = 10
 // that doesn't match is an error. A download that fails leaves what it got
 // in dir, and the next one carries on from there. It returns the image's
 // path, ready for Incus.
-func download(ctx context.Context, client *http.Client, bases []string, dir string, log io.Writer) (string, Published, error) {
+func download(ctx context.Context, client *http.Client, bases []string, dir, prefetched string, log io.Writer) (string, Published, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	m := newMirrors(bases)
-	var p Published
-	var sums map[string]string
-	var errs []error
-	for i, url := range m {
-		var err error
-		if p, sums, err = fetchManifest(ctx, client, url); err == nil {
-			// Parts from the mirror that answered first, then from the
-			// others: they are checked against the same sums.
-			m = append(mirrors{url}, append(m[:i:i], m[i+1:]...)...)
-			break
-		}
-		if ctx.Err() != nil {
-			return "", Published{}, ctx.Err()
-		}
-		errs = append(errs, err)
+	m, p, sums, err := findManifest(ctx, client, bases)
+	if err != nil {
+		return "", Published{}, err
 	}
-	if len(errs) == len(m) {
-		return "", Published{}, errors.Join(errs...)
-	}
-	a := p.pick(haveZstd())
+	// Parts another machine fetched are of the zstd archive (Prefetch),
+	// which is unpacked here when there's no zstd for Incus.
+	a := p.pick(haveZstd() || hasPrefetched(prefetched, p.Zstd))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", Published{}, err
 	}
 	path, ok := reuse(dir, a, log)
+	if ok {
+		dropPrefetched(prefetched)
+	}
 	if ok && strings.HasSuffix(path, ".tar") {
 		return path, p, nil
 	}
@@ -250,8 +239,7 @@ func download(ctx context.Context, client *http.Client, bases []string, dir stri
 		if a.zstd() {
 			_, _ = fmt.Fprintf(log, "%s: %d MB, compressed with zstd\n", a.File, a.Size>>20)
 		}
-		var err error
-		if path, err = fetchArchive(ctx, client, m, dir, a, sums, log); err != nil {
+		if path, err = fetchArchive(ctx, client, m, dir, prefetched, a, sums, log); err != nil {
 			return "", Published{}, err
 		}
 	}
@@ -411,7 +399,7 @@ func sha256Hex(b []byte) string {
 func fromPublished(ctx context.Context, inc incus.Client, next string, u User, opts Options, log io.Writer) error {
 	step := stepper(log)
 	step("Downloading the published base image %s for %s from %s", Version, runtime.GOARCH, strings.Join(opts.ImagesURLs, " or "))
-	file, p, err := download(ctx, opts.HTTP, opts.ImagesURLs, opts.DownloadDir, log)
+	file, p, err := download(ctx, opts.HTTP, opts.ImagesURLs, opts.DownloadDir, opts.PrefetchDir, log)
 	if err != nil {
 		return err
 	}

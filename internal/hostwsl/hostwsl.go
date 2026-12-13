@@ -43,6 +43,7 @@ import (
 	"golang.org/x/term"
 
 	"agentbox/internal/hostos"
+	"agentbox/internal/image"
 )
 
 const (
@@ -79,6 +80,8 @@ type Distro struct {
 	Binary string
 	// Log is where progress goes: the front end's stderr.
 	Log io.Writer
+	// downloads is init's progress line for what it downloads at once.
+	downloads *meter
 	// Env is added to every wsl.exe the front end runs: tests point the fake
 	// one at their files through it.
 	Env []string
@@ -787,8 +790,9 @@ var daemonStartWait = 10 * time.Minute
 
 // daemonEnv is what the daemon is told about Windows: where the install ID
 // is kept (hostos.InstallIDFileEnv), beside the distro's directory rather than
-// in it, so a new distro is still the same install; and the Windows user's
-// home (hostos.WindowsHomeEnv), where their own AI tools keep their skills.
+// in it, so a new distro is still the same install; the Windows user's
+// home (hostos.WindowsHomeEnv), where their own AI tools keep their skills;
+// and the base image's prefetch, while there is one (image.PrefetchDirEnv).
 func (d *Distro) daemonEnv() []string {
 	var env []string
 	if d.Dir != "" {
@@ -799,6 +803,13 @@ func (d *Distro) daemonEnv() []string {
 	if home, err := os.UserHomeDir(); err == nil {
 		if p, ok := LinuxPath(home, d.Name); ok {
 			env = append(env, hostos.WindowsHomeEnv+"="+p)
+		}
+	}
+	// The base image init began downloading on Windows (prefetch.go), for the
+	// daemon's build to take.
+	if d.hasPrefetch() {
+		if p, ok := LinuxPath(d.prefetchDir(), d.Name); ok {
+			env = append(env, image.PrefetchDirEnv+"="+p)
 		}
 	}
 	return env

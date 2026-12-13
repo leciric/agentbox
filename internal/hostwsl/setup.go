@@ -48,6 +48,15 @@ func (d *Distro) Init(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A first install downloads the base image on Windows meanwhile, or
+	// carries on with what an earlier init got (prefetch.go).
+	var pf *prefetch
+	if !st.Exists || d.hasPrefetch() {
+		d.downloads = newMeter(d.Log)
+		defer func() { d.downloads = nil }()
+		pf = d.startPrefetch(ctx, d.downloads)
+		defer pf.stop()
+	}
 	if !st.Exists {
 		if err := d.explainSetup(ctx, nil); err != nil {
 			return err
@@ -94,6 +103,9 @@ func (d *Distro) Init(ctx context.Context) error {
 		return fmt.Errorf("host setup in %s: %w", d.Name, err)
 	}
 	d.copyGitIdentity(ctx)
+	// The daemon builds the base image as soon as it starts: from here on
+	// the download is its, starting from what the prefetch got.
+	pf.handOver(d.Log)
 	_, _ = fmt.Fprintln(d.Log, "==> Starting the daemon")
 	if err := d.StartDaemon(ctx); err != nil {
 		return err
@@ -203,7 +215,7 @@ func (d *Distro) rootfs(ctx context.Context) (string, error) {
 	}
 	dst := filepath.Join(d.Dir, "rootfs.tar.gz")
 	_, _ = fmt.Fprintf(d.Log, "==> Downloading %s\n", src)
-	if err := download(ctx, src, dst); err != nil {
+	if err := download(ctx, src, dst, d.downloads); err != nil {
 		return "", err
 	}
 	if check {
@@ -260,7 +272,8 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
-func download(ctx context.Context, url, dst string) error {
+// download fetches url into dst, its progress going to m, which may be nil.
+func download(ctx context.Context, url, dst string, m *meter) error {
 	resp, err := get(ctx, url)
 	if err != nil {
 		return err
@@ -270,7 +283,11 @@ func download(ctx context.Context, url, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, resp.Body)
+	var w io.Writer = f
+	if m != nil && resp.ContentLength > 0 {
+		w = io.MultiWriter(f, &counting{m: m, name: meterUbuntu, total: resp.ContentLength})
+	}
+	_, err = io.Copy(w, resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -339,6 +356,15 @@ func (d *Distro) Unregister(ctx context.Context) error {
 	st, err := d.State(ctx)
 	if err != nil {
 		return err
+	}
+	// A first install downloads the base image on Windows meanwhile, or
+	// carries on with what an earlier init got (prefetch.go).
+	var pf *prefetch
+	if !st.Exists || d.hasPrefetch() {
+		d.downloads = newMeter(d.Log)
+		defer func() { d.downloads = nil }()
+		pf = d.startPrefetch(ctx, d.downloads)
+		defer pf.stop()
 	}
 	if !st.Exists {
 		return errors.New(d.Name + " doesn't exist")

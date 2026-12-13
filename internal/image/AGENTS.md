@@ -9,6 +9,11 @@ release-please and the update check never see it), and
 `agentbox image build` makes it on the user's machine from Debian and
 [`internal/image/provision.sh`](provision.sh) otherwise, or when the download fails.
 
+- **On a first Windows install** `agentbox wsl init` downloads the parts to
+  `%LOCALAPPDATA%\AgentBox\images` while it makes the distro (`image.Prefetch`, `internal/hostwsl/prefetch.go`),
+  and stops when the daemon starts, which is told the folder (`AGENTBOX_IMAGE_PREFETCH_DIR`, through `/mnt/c`):
+  its download copies in what's there, checks it like its own kept parts, fetches the rest and deletes
+  the Windows copy (`adopt`).
 - **Before it downloads or builds**, `EnsureHost` (`internal/hostincus`, which `agentbox host setup` and
   the doctor's `incus-root`/`incus-bridge`/`incus-nic` fixes run too) checks what host setup makes in
   Incus (a storage pool, `incusbr0`, the default profile's root disk and eth0) and makes again what's

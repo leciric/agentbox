@@ -337,6 +337,11 @@ type Options struct {
 	// imports it: a gigabyte or two, on a disk rather than a tmpfs. A
 	// download that fails leaves its parts there, for the next to resume.
 	DownloadDir string
+	// PrefetchDir is where another machine may have begun downloading the
+	// published image's parts (Prefetch): on Windows, the app's cache on
+	// Windows' own disk, seen through /mnt (PrefetchDirEnv). The download
+	// takes what it finds there and removes it. Empty for none.
+	PrefetchDir string
 	// HTTP downloads it; nil is http.DefaultClient.
 	HTTP *http.Client
 	// Source, when set, is told where the image comes from each time the
@@ -427,6 +432,9 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 	if err := makeNext(ctx, inc, next, u, opts, log); err != nil {
 		return fail(err)
 	}
+	// Made, from the published image or not: a prefetch of it has no more
+	// use, wherever this build got.
+	dropPrefetched(opts.PrefetchDir)
 
 	step("Snapshotting the image as %s, before it is made yours", Generic)
 	// The components are recorded next to the version, so Setup can ask for a

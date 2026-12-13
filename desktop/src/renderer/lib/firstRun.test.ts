@@ -8,6 +8,7 @@ import {
   firstRunTools,
   imageState,
   isFirstRunTool,
+  downloadProgress,
   lastLine,
   machineStarted,
   machineState,
@@ -110,6 +111,18 @@ test('after a reload the main process\'s run still counts, and a VM it left half
   assert.equal(machineState({ run: idle, host: { ...noVM, running: true, resizing: true }, connection: down }).kind, 'idle');
   const broken = host({ wsl: { wsl: '2', name: 'AgentBox', user: 'me', exists: true, problem: 'WSL 1 distro' } });
   assert.deepEqual(machineState({ run: idle, host: broken, connection: down }), { kind: 'failed', error: 'WSL 1 distro' });
+});
+
+test('Ubuntu and the base image downloading on Windows are one bar, until the daemon takes the image over', () => {
+  const lines = ['==> WSL 2.4', '==> Downloading Ubuntu and the base image: 12% (120 of 1000 MB)', '==> Downloading Ubuntu and the base image: 34% (340 of 1000 MB)', '==> Making the AgentBox distro', ''];
+  assert.deepEqual(downloadProgress(lines), { percent: 34, doneMB: 340, totalMB: 1000, image: true });
+  assert.deepEqual(downloadProgress(['==> Downloading Ubuntu: 50% (170 of 340 MB)']), { percent: 50, doneMB: 170, totalMB: 340, image: false });
+  // Done, or handed over to the daemon.
+  assert.equal(downloadProgress([...lines, '==> Downloading Ubuntu and the base image: 100% (1000 of 1000 MB)']), undefined);
+  assert.equal(downloadProgress([...lines, "==> The base image's download carries on in the distro, from where it got to", '==> Starting the daemon']), undefined);
+  assert.equal(downloadProgress(['==> Downloading Debian', '61%']), undefined);
+  const state = machineState({ run: { state: 'running', lines, since: 5 }, host: noVM, connection: down });
+  assert.deepEqual(state, { kind: 'running', line: 'Making the AgentBox distro', since: 5, download: { percent: 34, doneMB: 340, totalMB: 1000, image: true } });
 });
 
 test('one line of a run is its latest, without step markers or colours', () => {
