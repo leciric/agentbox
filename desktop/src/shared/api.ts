@@ -306,6 +306,7 @@ export interface Settings {
   packageCacheBytes: number;
   localNodeModules: boolean;
   claudeCodeUpdate: ToolAutoUpdate;
+  codexUpdate: ToolAutoUpdate;
 }
 
 export interface AgentPick {
@@ -392,6 +393,8 @@ export interface UpdateSettingsRequest {
   localNodeModules?: boolean;
   claudeCodeAutoUpdate?: boolean;
   checkClaudeCode?: boolean;
+  codexAutoUpdate?: boolean;
+  checkCodex?: boolean;
 }
 
 export interface Agent {
