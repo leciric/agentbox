@@ -521,6 +521,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 	if req.CheckClaudeCode {
 		s.checkToolUpdateNow(claudeAutoUpdate)
 	}
+	if req.CodexAutoUpdate != nil {
+		if err := s.setToolAutoUpdate(r.Context(), codexAutoUpdate, *req.CodexAutoUpdate); err != nil {
+			return err
+		}
+	}
+	if req.CheckCodex {
+		s.checkToolUpdateNow(codexAutoUpdate)
+	}
 	out, err := s.currentSettings(r)
 	if err != nil {
 		return err
@@ -859,6 +867,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	codexUpdate, err := s.toolAutoUpdate(r.Context(), codexAutoUpdate)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	cloneFolder, err := s.cloneFolder(r.Context())
 	if err != nil {
 		return api.Settings{}, err
@@ -964,6 +976,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		LocalNodeModules:            localNodeModules,
 
 		ClaudeCodeUpdate: claudeUpdate,
+		CodexUpdate:      codexUpdate,
 	}, nil
 }
 

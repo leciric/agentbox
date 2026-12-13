@@ -87,6 +87,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'models', group: 'settings.group.lead.title', id: 'lead-effort', label: 'settings.entry.lead-effort.label', keywords: 'settings.entry.lead-effort.keywords' },
   { section: 'models', group: 'settings.group.lead.title', id: 'lead-mode', label: 'settings.entry.lead-mode.label', keywords: 'settings.entry.lead-mode.keywords' },
   { section: 'models', group: 'settings.group.tool-versions.title', id: 'claude-code-update', label: 'settings.entry.claude-code-update.label', keywords: 'settings.entry.claude-code-update.keywords' },
+  { section: 'models', group: 'settings.group.tool-versions.title', id: 'codex-update', label: 'settings.entry.codex-update.label', keywords: 'settings.entry.codex-update.keywords' },
   { section: 'models', group: 'settings.group.chats.title', id: 'compact', label: 'settings.entry.compact.label', keywords: 'settings.entry.compact.keywords' },
   { section: 'models', group: 'settings.group.chats.title', id: 'compact-idle', label: 'settings.entry.compactIdle.label', keywords: 'settings.entry.compactIdle.keywords' },
   { section: 'models', group: 'settings.group.chats.title', id: 'resume', label: 'settings.entry.resume.label', keywords: 'settings.entry.resume.keywords' },

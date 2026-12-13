@@ -910,6 +910,8 @@ type Settings struct {
 	// Claude Code and its ACP adapter past the versions this AgentBox pins,
 	// to the newest on npm, without an AgentBox release.
 	ClaudeCodeUpdate ToolAutoUpdate `json:"claudeCodeUpdate"`
+	// CodexUpdate is "Keep Codex up to date": the same for Codex and codex-acp.
+	CodexUpdate ToolAutoUpdate `json:"codexUpdate"`
 }
 
 // ToolAutoUpdate is where keeping one AI tool up to date has got to. The
@@ -1101,6 +1103,9 @@ type UpdateSettingsRequest struct {
 	ClaudeCodeAutoUpdate *bool `json:"claudeCodeAutoUpdate,omitempty"`
 	// CheckClaudeCode checks for a newer Claude Code now, while it's on.
 	CheckClaudeCode bool `json:"checkClaudeCode,omitempty"`
+	// CodexAutoUpdate and CheckCodex are the same for "Keep Codex up to date".
+	CodexAutoUpdate *bool `json:"codexAutoUpdate,omitempty"`
+	CheckCodex      bool  `json:"checkCodex,omitempty"`
 }
 
 // DefaultLanguage is Settings.Language when nobody chose one.

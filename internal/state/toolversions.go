@@ -11,6 +11,10 @@ import (
 // is read with FlagOn.
 const SettingClaudeCodeAutoUpdate = "claude_code_auto_update"
 
+// SettingCodexAutoUpdate is the same for Codex and its ACP adapter: on until
+// somebody turns it off.
+const SettingCodexAutoUpdate = "codex_auto_update"
+
 // ToolVersion is what the daemon knows of one agent tool it keeps up to date
 // past its pin (tool_versions).
 type ToolVersion struct {

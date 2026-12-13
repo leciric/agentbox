@@ -18,9 +18,10 @@ import (
 	"agentbox/internal/state"
 )
 
-// "Keep Claude Code up to date" (on by default): new Claude Code releases
-// without an AgentBox release. While it's on, the daemon asks npm for the
-// newest Claude Code and claude-agent-acp as it starts, once a day and when
+// "Keep Claude Code up to date" and "Keep Codex up to date" (each on by
+// default): new releases without an AgentBox release. While one is on, the
+// daemon asks npm for the newest Claude Code and claude-agent-acp (or Codex
+// and codex-acp) as it starts, once a day and when
 // you press Check now, and moves the base image's copies on in place the way
 // a tools.txt bump is (image.UpdateTools): a copy of the base gets them, every
 // tool's check from tools.txt runs, and the copy is swapped in only if all
@@ -34,10 +35,10 @@ import (
 // Agents made after an update start on the new base. One that already exists
 // gets the versions when its chat starts its adapter (agent.ChatCommand), and
 // a running chat restarts on them before its next turn, never during one
-// (chat.ToolUpdated). Leads run the host's Claude Code and stay as they are.
+// (chat.ToolUpdated). Leads run the host's tools and stay as they are.
 
-// autoUpdate is an AI tool AgentBox can keep up to date past its pins. Codex
-// and OpenCode could join with an entry each, and a setting.
+// autoUpdate is an AI tool AgentBox can keep up to date past its pins.
+// OpenCode could join with an entry, and a setting.
 type autoUpdate struct {
 	tool    string // as agents name it: "claude"
 	setting string // the flag that turns it on, on unless turned off (FlagOn)
@@ -57,7 +58,18 @@ var claudeAutoUpdate = autoUpdate{
 	},
 }
 
-var autoUpdates = []autoUpdate{claudeAutoUpdate}
+// codexAutoUpdate: mise's "codex" is the aqua build of OpenAI's GitHub
+// releases, which carry the same version numbers as @openai/codex on npm.
+var codexAutoUpdate = autoUpdate{
+	tool:    "codex",
+	setting: state.SettingCodexAutoUpdate,
+	packages: []autoPackage{
+		{"codex", "@openai/codex"},
+		{"npm:@agentclientprotocol/codex-acp", "@agentclientprotocol/codex-acp"},
+	},
+}
+
+var autoUpdates = []autoUpdate{claudeAutoUpdate, codexAutoUpdate}
 
 func (u autoUpdate) names() []string {
 	names := make([]string, 0, len(u.packages))
@@ -233,7 +245,7 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		}
 		if on, err := s.store.FlagOn(ctx, u.setting); err == nil && !on {
 			revert = true
-			return nil, errors.New("keeping Claude Code up to date was turned off while it updated")
+			return nil, fmt.Errorf("keeping %s up to date was turned off while it updated", u.tool)
 		}
 		s.recordToolVersions(ctx, u, want, latest, now, nil)
 		s.chat.ToolUpdated(u.tool)
