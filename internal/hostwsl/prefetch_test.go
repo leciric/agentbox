@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentbox/internal/image"
@@ -153,5 +154,22 @@ func TestUbuntuDownloadReports(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "==> Downloading Ubuntu: 100% (3 of 3 MB)") {
 		t.Errorf("Ubuntu's download should report its progress:\n%s", log.String())
+	}
+}
+
+// Only init prefetches: deleting the distro, there or not, downloads nothing,
+// even with an earlier prefetch's folder beside it.
+func TestUnregisterDoesntPrefetch(t *testing.T) {
+	d := fakeDistro(t)
+	if err := os.MkdirAll(filepath.Join(d.prefetchDir(), "download-0123456789abcdef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ran atomic.Bool
+	fakePrefetch(t, func(context.Context, string, func(done, total int64)) error { ran.Store(true); return nil })
+	if err := d.Unregister(t.Context()); err == nil || !strings.Contains(err.Error(), "doesn't exist") {
+		t.Fatalf("Unregister() = %v", err)
+	}
+	if ran.Load() {
+		t.Error("Unregister started a prefetch")
 	}
 }

@@ -357,15 +357,6 @@ func (d *Distro) Unregister(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// A first install downloads the base image on Windows meanwhile, or
-	// carries on with what an earlier init got (prefetch.go).
-	var pf *prefetch
-	if !st.Exists || d.hasPrefetch() {
-		d.downloads = newMeter(d.Log)
-		defer func() { d.downloads = nil }()
-		pf = d.startPrefetch(ctx, d.downloads)
-		defer pf.stop()
-	}
 	if !st.Exists {
 		return errors.New(d.Name + " doesn't exist")
 	}
