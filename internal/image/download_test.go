@@ -58,6 +58,28 @@ func manifestOf(t *testing.T, p *published) image.Published {
 	return m
 }
 
+// keptOnly checks that once Incus has the image, only the .tar.zst it is (or
+// was unpacked from) is left in dir, kept for the next version's delta.
+func keptOnly(t *testing.T, dir string) {
+	t.Helper()
+	var names []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := []string{"published-" + runtime.GOARCH + ".json", "published-" + runtime.GOARCH + ".tar.zst"}
+	if !slices.Equal(names, want) {
+		t.Errorf("the download directory has %v once Incus has the image, want %v", names, want)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, want[0]))
+	if !strings.Contains(string(b), `"version":"`+image.Version+`"`) {
+		t.Errorf("%s = %s", want[0], b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, want[1])); !bytes.Equal(b, zstdOf(t, tarball)) {
+		t.Errorf("%s isn't the published zstd archive", want[1])
+	}
+}
+
 // partsDir is where the download keeps a's parts until they are joined.
 func partsDir(opts image.Options, a image.Archive) string {
 	return filepath.Join(opts.DownloadDir, "download-"+a.SHA256[:16])
@@ -99,9 +121,7 @@ func TestDownloadWithoutZstdUnpacksTheZstdArchive(t *testing.T) {
 	if want := strings.TrimSuffix(zstdName, ".zst"); name != want || !bytes.Equal(content, tarball) {
 		t.Errorf("imported %s, %d bytes; want %s, the tarball unpacked", name, len(content), want)
 	}
-	if entries, _ := os.ReadDir(opts.DownloadDir); len(entries) != 0 {
-		t.Errorf("the download should be gone once Incus has it, found %v", entries)
-	}
+	keptOnly(t, opts.DownloadDir)
 }
 
 // What image versions published before zstd have: the gzipped archive alone.

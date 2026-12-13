@@ -70,6 +70,19 @@ func RecompressWithGo(_ context.Context, gz, zst string) error {
 	return out.Close()
 }
 
+func compressWithGo(_ context.Context, src, dst string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = enc.Close() }()
+	return os.WriteFile(dst, enc.EncodeAll(b, nil), 0o644)
+}
+
 // PartAttempts is how many times a part is tried on each mirror.
 const PartAttempts = partAttempts
 
@@ -82,6 +95,7 @@ func TestMain(m *testing.M) {
 	// The zstd command may not be on the machine running the tests
 	// (TestRecompress runs it when it is).
 	recompress = RecompressWithGo
+	compressDelta = compressWithGo
 	// Build must not change the firewall of the machine running the tests.
 	firewall = func(context.Context, string, ...string) ([]byte, error) {
 		return nil, errors.New("no firewall in tests")

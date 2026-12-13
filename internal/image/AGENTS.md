@@ -4,11 +4,18 @@ Setup downloads it (`internal/image/published.go`), adding the Codex and OpenCod
 are on, unless Android, dev caches or Incus are (`Components.NeedsLocalBuild`), from the
 `image-<version>` prerelease on this repository's GitHub releases, compressed with zstd and split in
 128 MiB parts that Setup downloads at once, resumes, joins and checks (`internal/image/download.go`;
-`scripts/github-images.sh` publishes it, and keeps only the newest image release; app releases,
-release-please and the update check never see it), and
+`scripts/github-images.sh` publishes it, and keeps only the newest image release and the newest of the
+version before; app releases, release-please and the update check never see it), and
 `agentbox image build` makes it on the user's machine from Debian and
 [`internal/image/provision.sh`](provision.sh) otherwise, or when the download fails.
 
+- **Delta updates** (`delta.go`): CI publishes next to the image a delta from the newest image of the
+  version before (`scripts/github-image-delta.sh`, `agentbox image make-delta`): the new tarball with
+  every regular file the old one also has named by its SHA256 instead, zstd-compressed, and left out
+  when it isn't under 75% of the image. A machine keeps the `.tar.zst` it last made its base from as
+  `published-<arch>.tar.zst` in the download directory (about 1 GB), rebuilds the new tarball from it
+  and the delta, checks it against `delta.tarSha256`, and imports that; anything wrong means the whole
+  image. Only machines whose kept image is of `delta.from`'s version try.
 - **Before it downloads or builds**, `EnsureHost` (`internal/hostincus`, which `agentbox host setup` and
   the doctor's `incus-root`/`incus-bridge`/`incus-nic` fixes run too) checks what host setup makes in
   Incus (a storage pool, `incusbr0`, the default profile's root disk and eth0) and makes again what's
