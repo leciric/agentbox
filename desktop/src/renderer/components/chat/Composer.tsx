@@ -747,7 +747,7 @@ export function Composer({
         }}
         onDrop={onDrop}
         className={cn(
-          'relative z-10 rounded-2xl border border-line-faint bg-composer transition-colors focus-within:border-brand-400',
+          'chat-composer relative z-10 rounded-2xl border border-line-faint bg-composer transition-colors focus-within:border-brand-400',
           dragging && 'border-brand-400/80 bg-brand-500/5',
         )}
       >
