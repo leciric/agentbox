@@ -170,3 +170,53 @@ func TestFirstRealPageSkipsAboutBlank(t *testing.T) {
 		t.Errorf("firstRealPage = %v, %v; want the real page", got, ok)
 	}
 }
+
+func TestCheckClaims(t *testing.T) {
+	got, err := checkClaims([]string{" Tabs-Wrap", "saves", "tabs-wrap"})
+	if err != nil || len(got) != 2 || got[0] != "tabs-wrap" || got[1] != "saves" {
+		t.Errorf("checkClaims = %v (%v)", got, err)
+	}
+	for _, bad := range []string{"", "c1", "c12", "two words", "9lives", "tabs/wrap"} {
+		if _, err := checkClaims([]string{bad}); err == nil {
+			t.Errorf("checkClaims(%q) passed", bad)
+		}
+	}
+	if err := CheckClaimID("c1x"); err != nil {
+		t.Errorf("c1x is a name, not a reviewer's number: %v", err)
+	}
+}
+
+// --focus is a box in pixels when it is four numbers, and a selector
+// otherwise; a box becomes fractions of the picture, cut to it.
+func TestFocusBox(t *testing.T) {
+	for _, c := range []struct {
+		in      string
+		isBox   bool
+		wantErr bool
+	}{
+		{"[role=tablist]", false, false},
+		{"a, b, c, d", false, false},
+		{"10,20,100,50", true, false},
+		{" 10 , 20 , 100.5 , 50 ", true, false},
+		{"10,20,0,50", true, true},
+		{"-1,20,10,50", true, true},
+	} {
+		_, isBox, err := parseFocusBox(c.in)
+		if isBox != c.isBox || (err != nil) != c.wantErr {
+			t.Errorf("parseFocusBox(%q) = box %v, err %v", c.in, isBox, err)
+		}
+	}
+	f, err := boxFocus([4]float64{100, 50, 200, 100}, 400, 200)
+	if err != nil || *f != (MediaFocus{X: 0.25, Y: 0.25, W: 0.5, H: 0.5}) {
+		t.Errorf("boxFocus = %+v (%v)", f, err)
+	}
+	if f, err = boxFocus([4]float64{300, 0, 200, 100}, 400, 200); err != nil || f.W != 0.25 {
+		t.Errorf("a box past the edge = %+v (%v), want cut to it", f, err)
+	}
+	if _, err := boxFocus([4]float64{500, 0, 10, 10}, 400, 200); err == nil {
+		t.Error("a box outside the picture was kept")
+	}
+	if _, ok := clipFocus(-0.5, 0.2, 0.4, 0.1); ok {
+		t.Error("a region left of the picture was kept")
+	}
+}

@@ -76,66 +76,102 @@ func (s *Server) ask(instance string) func(http.ResponseWriter, *http.Request) e
 		if req.Question == "" {
 			return errors.New("no question: say what you need decided")
 		}
-		q := state.Question{
-			ID: newID(), Project: a.Project, Agent: a.Name,
-			Text: req.Question, Context: req.Context,
-			Status: state.QuestionPending, CreatedAt: time.Now(),
-		}
-		// Waiting before the question is stored, where it can be answered: an
-		// answer that came in between would find nobody to give it to, and the
-		// agent would wait out askTimeout for one it had already been sent.
-		ch := s.waiting.add(q.ID)
-		defer s.waiting.remove(q.ID)
-		if err := s.store.AddQuestion(r.Context(), q); err != nil {
+		answered, err := s.askAndWait(r.Context(), a, req.Question, req.Context)
+		if err != nil {
 			return err
 		}
-		s.captureEvent(r.Context(), a.Project, a.Name, "question_asked", map[string]any{
-			"questionId": q.ID, "question": q.Text, "context": q.Context,
-		}, "")
-		s.events.publish(api.EventQuestion, toAPIQuestion(q))
-		s.record(r.Context(), questionEvent(q, a.Title, api.AgentAsked, q.CreatedAt))
-		s.logf("%s asks its project's chat: %s", a.Ref(), req.Question)
-		// Put it in front of the lead, and wake it: an agent waits on an answer,
-		// so a question always starts a turn whatever finishNotices says.
-		s.tellLead(r.Context(), a.Project, questionNotice(q), true)
-
-		select {
-		case answered := <-ch:
-			return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
-		case <-r.Context().Done():
-			return r.Context().Err()
-		case <-time.After(askTimeout):
-			q.Status = state.QuestionCancelled
-			_ = s.store.CancelQuestions(context.WithoutCancel(r.Context()), a.Project, a.Name)
-			return fmt.Errorf("nobody answered within %s: decide it yourself, and say what you chose", askTimeout)
-		}
+		return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
 	}
 }
 
-// askForTest runs the same path as the in-agent route, without HTTP.
-func (s *Server) askForTest(ctx context.Context, a state.Agent, question, about string) (api.Question, error) {
+// askAndWait puts an agent's question to its project's chat and waits for the
+// answer, as the in-agent route does.
+//
+// An agent that stops waiting has moved past its question: its ask was
+// stopped with its turn or its machine, or timed out in its tool's shell,
+// and whatever the lead or the user then says reaches it as a message. Left
+// waiting, the question would mark its session as needing the user for good
+// (sessionstatus.go), so it is closed there and then, unless the daemon is
+// the one stopping: a question then waits for the next one, whose answer is
+// told to the agent (answerQuestion).
+func (s *Server) askAndWait(ctx context.Context, a state.Agent, question, about string) (state.Question, error) {
 	q := state.Question{
-		ID: newID(), Project: a.Project, Agent: a.Name, Text: question, Context: about,
+		ID: newID(), Project: a.Project, Agent: a.Name,
+		Text: question, Context: about,
 		Status: state.QuestionPending, CreatedAt: time.Now(),
 	}
+	// Waiting before the question is stored, where it can be answered: an
+	// answer that came in between would find nobody to give it to, and the
+	// agent would wait out askTimeout for one it had already been sent.
 	ch := s.waiting.add(q.ID)
 	defer s.waiting.remove(q.ID)
 	if err := s.store.AddQuestion(ctx, q); err != nil {
-		return api.Question{}, err
+		return q, err
 	}
 	s.captureEvent(ctx, a.Project, a.Name, "question_asked", map[string]any{
 		"questionId": q.ID, "question": q.Text, "context": q.Context,
 	}, "")
+	s.events.publish(api.EventQuestion, toAPIQuestion(q))
 	s.record(ctx, questionEvent(q, a.Title, api.AgentAsked, q.CreatedAt))
-	s.tellLead(ctx, a.Project, questionNotice(q), true)
+	s.logf("%s asks its project's chat: %s", a.Ref(), question)
+	s.wakeSessionOf(ctx, a, "asks something")
+	// Put it in front of the lead, and wake it: an agent waits on an answer,
+	// so a question always starts a turn whatever finishNotices says.
+	s.tellLeadAbout(ctx, a, questionNotice(q), chat.NoticeOptions{Act: true}, peerEvent{Status: state.RemoteAsking, Summary: q.Text, Question: q.ID})
+
 	select {
 	case answered := <-ch:
-		return toAPIQuestion(answered), nil
+		if answered.Status == state.QuestionCancelled {
+			return answered, fmt.Errorf("the question was closed without an answer (%s): decide it yourself, and say what you chose", answered.Answer)
+		}
+		return answered, nil
 	case <-ctx.Done():
-		return api.Question{}, ctx.Err()
+		if s.runCtx == nil || s.runCtx.Err() == nil {
+			// Answered in the moment it stopped waiting, it stays answered.
+			if _, err := s.closeQuestion(context.WithoutCancel(ctx), q.ID, questionAbandoned); err != nil {
+				s.logf("closing %s's question %s nobody waits on: %v", a.Ref(), q.ID, err)
+			}
+		}
+		return q, ctx.Err()
 	case <-time.After(askTimeout):
-		return api.Question{}, errors.New("nobody answered")
+		_ = s.store.CancelQuestions(context.WithoutCancel(ctx), a.Project, a.Name)
+		// The app drops it from the questions waiting on the user.
+		q.Status = state.QuestionCancelled
+		s.events.publish(api.EventQuestion, toAPIQuestion(q))
+		return q, fmt.Errorf("nobody answered within %s: decide it yourself, and say what you chose", askTimeout)
 	}
+}
+
+// Why a question was closed without an answer, as its answer says.
+const (
+	questionAbandoned      = "the agent stopped waiting for an answer"
+	questionResolvedInChat = "resolved in chat"
+)
+
+// closeQuestion closes a question still waiting without an answer, with why,
+// wakes the agent if it still waits, and tells the app. A question already
+// settled is left as it is, and returned with an error.
+func (s *Server) closeQuestion(ctx context.Context, id, why string) (state.Question, error) {
+	q, err := s.store.CancelQuestion(ctx, id, why)
+	if err != nil {
+		return q, err
+	}
+	s.captureEvent(ctx, q.Project, q.Agent, "question_closed", map[string]any{
+		"questionId": q.ID, "question": q.Text, "why": why,
+	}, "")
+	s.closeAnchoredSoon(q.Project)
+	s.waiting.resolve(q)
+	s.events.publish(api.EventQuestion, toAPIQuestion(q))
+	return q, nil
+}
+
+// askForTest runs the same path as the in-agent route, without HTTP.
+func (s *Server) askForTest(ctx context.Context, a state.Agent, question, about string) (api.Question, error) {
+	q, err := s.askAndWait(ctx, a, question, about)
+	if err != nil {
+		return api.Question{}, err
+	}
+	return toAPIQuestion(q), nil
 }
 
 func questionNotice(q state.Question) string {
@@ -143,12 +179,18 @@ func questionNotice(q state.Question) string {
 	if q.Context != "" {
 		notice += "\n\nWhat it was doing: " + q.Context
 	}
-	return notice + fmt.Sprintf("\n\nanswer_question (id %s), or escalate_question if it is genuinely the user's call.", q.ID)
+	return notice + fmt.Sprintf("\n\nquestions answer (id %s), or escalate if it is genuinely the user's call.", q.ID)
 }
 
 // answerQuestion records an answer and hands it to the waiting agent.
 func (s *Server) answerQuestion(ctx context.Context, id, answer, by string) (state.Question, error) {
-	q, err := s.store.AnswerQuestion(ctx, id, answer, by)
+	var q state.Question
+	var err error
+	if who := shareAuthor(ctx); who != nil && by == "user" {
+		q, err = s.store.AnswerQuestionAs(ctx, id, answer, by, who.ID, who.Name)
+	} else {
+		q, err = s.store.AnswerQuestion(ctx, id, answer, by)
+	}
 	if err != nil {
 		return q, err
 	}
@@ -203,6 +245,10 @@ func (s *Server) leadAnswerQuestion(w http.ResponseWriter, r *http.Request) erro
 		return fmt.Errorf("question %s: %w", q.ID, state.ErrNotFound)
 	}
 	if q.Credential() {
+		if s.leadManaged(r.Context(), q) {
+			return fmt.Errorf("$%s is managed by you, but never answered with text: refresh it if needed, then call questions fulfil (id %s), "+
+				"which gives %s the stored value by name", q.SecretName, q.ID, q.Agent)
+		}
 		return errOnlyTheUser(q)
 	}
 	answered, err := s.answerQuestion(r.Context(), q.ID, req.Answer, "lead")
@@ -272,7 +318,35 @@ func (s *Server) answerAsUser(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.countFeature(api.FeatureQuestionAnswer)
+	if who := shareAuthor(r.Context()); who != nil {
+		// A paired AgentBox answered from its side: the lead that heard the
+		// question would answer it again (sharenotices.go).
+		s.tellAnswered(r.Context(), answered, who)
+	}
 	return writeJSON(w, http.StatusOK, toAPIQuestion(answered))
+}
+
+// dismissQuestion answers POST /v1/projects/{project}/questions/{id}/dismiss:
+// the user closes a question that waits on them, without an answer, because
+// it was settled in the chat some other way (the lead told the agent instead
+// of answering it, or the agent went on). An agent still waiting is told it
+// was closed, and decides for itself.
+func (s *Server) dismissQuestion(w http.ResponseWriter, r *http.Request) error {
+	q, err := s.store.Question(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if q.Project != r.PathValue("project") {
+		return fmt.Errorf("question %s: %w", q.ID, state.ErrNotFound)
+	}
+	if q.Credential() {
+		return fmt.Errorf("%s asks for %s: cancel it from its card in the app", q.Ref(), credentialWanted(q))
+	}
+	closed, err := s.closeQuestion(r.Context(), q.ID, questionResolvedInChat)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, toAPIQuestion(closed))
 }
 
 // errOnlyTheUser refuses the lead a credential request: the user answers it,
@@ -287,20 +361,25 @@ func errOnlyTheUser(q state.Question) error {
 func toAPIQuestion(q state.Question) api.Question {
 	out := api.Question{
 		ID: q.ID, Project: q.Project, Agent: q.Agent, Ref: q.Ref(),
-		Kind: q.Kind, SecretName: q.SecretName, Connector: q.Connector, ConnectorURL: q.ConnectorURL, Question: q.Text, Context: q.Context, Status: q.Status,
+		Kind: q.Kind, SecretName: q.SecretName, Connector: q.Connector, ConnectorURL: q.ConnectorURL, Ports: q.Ports, Question: q.Text, Context: q.Context, Status: q.Status,
 		Answer: q.Answer, AnsweredBy: q.AnsweredBy, Escalation: q.Escalation,
 		CreatedAt: q.CreatedAt,
 	}
 	if !q.AnsweredAt.IsZero() {
 		out.AnsweredAt = &q.AnsweredAt
 	}
+	if q.AuthorID != "" {
+		out.Author = &api.Person{ID: q.AuthorID, Name: q.AuthorName}
+	}
 	return out
 }
 
-// tellLead puts something in front of a project's chat. With act it starts a
-// turn too, so the lead reacts on its own; without, the notice waits in the
-// conversation and the lead reads it the next time the user writes — the
-// history still shows what happened, and nothing is spent on it.
+// tellLead puts something in front of a project's chat: of the session most
+// recently active, since it is about no agent a session made (tellOwner is
+// for one that is). With act it starts a turn too, so the lead reacts on its
+// own; without, the notice waits in the conversation and the lead reads it
+// the next time the user writes — the history still shows what happened, and
+// nothing is spent on it.
 //
 // Autonomy governs what the lead then *does* about a notice it acts on — act,
 // or propose and wait — not whether it notices at all: the lead's own brief
@@ -315,13 +394,26 @@ func (s *Server) tellLead(ctx context.Context, project, notice string, act bool)
 // tellLeadOf is tellLead with the notice's options: Finished, say, for the
 // app to show what the agents finished with. It is always hidden.
 func (s *Server) tellLeadOf(ctx context.Context, project, notice string, opts chat.NoticeOptions) {
-	if _, err := s.store.Project(ctx, project); err != nil {
+	s.tellSessionOf(ctx, project, "", notice, opts)
+}
+
+// tellSessionOf is tellLeadOf for one session of the project's chat: the one
+// that made the agent a notice is about (tellOwnerOf). One deleted, or ""
+// for none, is the session most recently active (leadOf). A project with no
+// session at all opens one for a notice that starts a turn, titled after it;
+// one that would only wait has nobody to read it.
+//
+// The Home chat's notices go the same way: to the session that caused them,
+// else the one most recently active.
+func (s *Server) tellSessionOf(ctx context.Context, project, session, notice string, opts chat.NoticeOptions) {
+	if err := s.chatProject(ctx, project); err != nil {
 		return
 	}
-	lead, err := s.manager(nil).Lead(ctx, project)
+	lead, err := s.leadOf(ctx, project, session, eventTopic(notice), opts.Act)
 	if err != nil {
-		// No chat yet: the notice would have nowhere to go. The question still
-		// waits, and the user sees it in the project's Questions.
+		if !errors.Is(err, state.ErrNotFound) {
+			s.logf("telling %s's chat: %v", project, err)
+		}
 		return
 	}
 	if opts.Act {
@@ -427,7 +519,11 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	case verdictCancelled:
 		// Stopped from its chat: whoever stopped it knows.
 		s.markToldWaiting(a, false)
-		s.setOutcome(a, api.AgentOutcomeIdle, "")
+		if !s.stopExpected(a.Ref()) {
+			// A stop, pause, retire or destroy cancels it too, and the agent
+			// keeps what its last turn left: done, with its pull request.
+			s.setOutcome(a, api.AgentOutcomeIdle, "")
+		}
 		return
 	case verdictPaused:
 		// Not a finish: leadWaits stays as it was, so the finish that follows
@@ -436,7 +532,15 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		return
 	case verdictFailed:
 		s.markToldWaiting(a, false)
+		if s.stopExpected(a.Ref()) {
+			// Its machine went down under it because somebody stopped,
+			// paused, retired or destroyed it (expectStop): not a failure,
+			// and the agent keeps the outcome of its last real turn.
+			s.logf("%s: its turn ended as it was stopped on purpose: %s", a.Ref(), headWords(note, 200))
+			return
+		}
 		s.setOutcome(a, api.AgentOutcomeFailed, note)
+		s.pushFailed(a, note)
 		if end.Lost {
 			return // agentLost says so, with the exit status
 		}
@@ -451,10 +555,16 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		// It wakes the lead when the lead waits on this agent, and stays
 		// still waiting for the finish. A turn somebody drove by hand is
 		// theirs to see, and the lead reads it when it next looks.
-		if s.leadIsWaiting(a) {
-			s.stallTell(ctx, a.Project, failedNotice(a, headWords(note, 300)))
-		} else {
-			s.tellLead(ctx, a.Project, failedNotice(a, headWords(note, 300)), false)
+		failed := peerEvent{Status: state.RemoteFailed, Summary: note}
+		switch {
+		case s.isPeerAgent(ctx, a):
+			s.tellLeadAbout(ctx, a, failedNotice(a, headWords(note, 300)), chat.NoticeOptions{Act: s.leadIsWaiting(a)}, failed)
+		case s.leadIsWaiting(a):
+			s.stallTell(ctx, a, failedNotice(a, headWords(note, 300)))
+			s.tellAsker(ctx, a, failed)
+		default:
+			s.tellOwner(ctx, a, failedNotice(a, headWords(note, 300)), false)
+			s.tellAsker(ctx, a, failed)
 		}
 		return
 	case verdictBackground:
@@ -463,16 +573,34 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		// finish. The lead hears now that it is waiting, and still waits:
 		// leadWaits stays set, so the finish that follows is news it acts on.
 		// Once: a monitor wakes the session at every line it prints, and
-		// each of those turns ends waiting too.
+		// each of those turns ends waiting too. Its goal is checked, though
+		// not sent back (goalWhileWaiting); one it says is blocked is the
+		// agent asking instead.
+		blocked, met := s.goalWhileWaiting(ctx, a, end)
+		if blocked {
+			return
+		}
+		// Its goal met is its work done, whatever it still waits on: it is
+		// recorded as a finish, to review, rather than left for a turn that
+		// may never end otherwise.
+		if met && s.lateFinish(ctx, a, lateGoalMet, false) {
+			return
+		}
 		s.setOutcome(a, "", "")
 		if s.markToldWaiting(a, true) {
-			s.tellLead(ctx, a.Project, backgroundNotice(a, end.Background), false)
+			s.tellLeadAbout(ctx, a, backgroundNotice(a, end.Background), chat.NoticeOptions{}, peerEvent{Status: state.RemoteWorking})
 		}
 		return
 	}
 	s.markToldWaiting(a, false)
+	// A goal the daemon drives sends the agent back while its checks fail,
+	// or stops it blocked, rather than reporting a finish (goals.go).
+	if s.goalAfterTurn(ctx, a, end) {
+		return
+	}
 	closing := closingWords(end.LastMessage)
-	changes, pr := changesOf(a), s.prFor(ctx, a)
+	pr := s.prFor(ctx, a)
+	changes := s.finishChanges(ctx, a, prBase(pr)...)
 	if v == verdictUnsure {
 		v = verdictEnded
 		if !shows(changes, pr) {
@@ -490,7 +618,7 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 			}
 		}
 		s.setOutcome(a, api.AgentOutcomeIdle, "Says it waits on work, and nothing will wake it")
-		s.tellLead(ctx, a.Project, unwokenNotice(a), s.leadWasWaiting(a))
+		s.tellLeadAbout(ctx, a, unwokenNotice(a), chat.NoticeOptions{Act: s.leadWasWaiting(a)}, peerEvent{Status: state.RemoteDone})
 		return
 	}
 	s.clearNudge(a)
@@ -507,14 +635,25 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 		// Only the lead's own request wakes it: a question asked in a chat
 		// somebody drives by hand is theirs to see.
 		// It still waits for the finish that follows the answer.
-		s.tellLead(ctx, a.Project, askingNotice(a, q), s.leadIsWaiting(a))
+		s.tellLeadAbout(ctx, a, askingNotice(a, q), chat.NoticeOptions{Act: s.leadIsWaiting(a)}, peerEvent{Status: state.RemoteAsking, Summary: q})
 		return
+	}
+	s.recordFinish(ctx, a, finishedEvent(a, changes, pr, end.LastMessage, time.Now()))
+}
+
+// recordFinish records ev, a's finish, and takes it on from there: the
+// review's headline, the chat's notice, the review of the work. A turn's end
+// comes here (noticeAgentFinished), and so does a finish recorded after it,
+// once the agent has work to review that its turn's end didn't (lateFinish).
+func (s *Server) recordFinish(ctx context.Context, a state.Agent, ev api.AgentEvent) {
+	changes, pr := api.AgentChanges{}, ev.PR
+	if ev.Changes != nil {
+		changes = *ev.Changes
 	}
 	// An agent that finished has often just pushed: the watch looks now, and
 	// the Pull requests tab re-reads GitHub rather than waiting out its cache.
 	s.prWatch.poke(a.Project)
 	s.pullsMoved(a.Project)
-	ev := finishedEvent(a, changes, pr, end.LastMessage, time.Now())
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone
@@ -522,6 +661,8 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	s.setOutcome(a, ev.Outcome, "")
 	ev = s.record(ctx, ev)
 	s.captureAgentFinished(ctx, a, changes, pr, ev.Summary)
+	// The review's title and description, made once (reviewheadline.go).
+	s.headlineAtFinish(a, ev)
 	if pr != nil {
 		s.setupStep(ctx, setupFirstPR)
 	}
@@ -530,14 +671,20 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	// only ever for work the lead asked for (D87). A turn somebody drove from
 	// the agent's own chat is theirs: it is recorded all the same, and waking
 	// the lead to read it would cost a turn of its whole context for nothing.
-	waiting := s.leadWasWaiting(a)
+	// Taking what the chat waited on and starting this finish's generation
+	// happen in one hold (acceptFinish): a review of an older finish handing
+	// its wait on (lose) sees either the wait still there or this finish.
+	gen, waiting := s.acceptFinishWaiting(a.Ref())
 	// One of a group's agents waits for the rest: the lead hears once, as
 	// the last one finishes (groupMaybeDone), rather than at each.
 	group := s.groupMemberFinished(ctx, a)
-	s.tellLeadOf(ctx, a.Project, finishNotice(ev), chat.NoticeOptions{Act: waiting && group == "" && s.finishStartsTurn(ctx, a), Finished: []string{a.Ref()}})
 	if group != "" {
-		s.groupMoved(ctx, group)
+		s.tellFinish(ctx, a, ev, waiting, group, nil, nil)
+		return
 	}
+	// Work it asked for is reviewed before the chat hears of it, and may go
+	// back to the agent first (finishreview.go).
+	s.finishWithReview(ctx, a, ev, waiting, gen)
 }
 
 // nudge claims the one reminder an agent gets to wait on its work inside a
@@ -568,6 +715,15 @@ func (s *Server) leadAsked(a state.Agent) {
 	defer s.mu.Unlock()
 	s.leadWaits[a.Ref()] = true
 	delete(s.nudged, a.Ref())
+	delete(s.adversarialSent, a.Ref())
+}
+
+// isToldWaiting reports whether a's chat was told it waits on background
+// work, and hasn't ended a turn otherwise since (markToldWaiting).
+func (s *Server) isToldWaiting(a state.Agent) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.toldWaiting[a.Ref()]
 }
 
 // leadWasWaiting reports whether the chat was waiting on the agent, and stops
@@ -594,6 +750,14 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 	if a.Branch == "" {
 		return nil
 	}
+	if onPool(a) {
+		// Its commits live in its runner pod and on GitHub: its branch here
+		// stays at its base until the pushed one is fetched, and a branch
+		// that hasn't moved has no commit of its own to find a pull request by.
+		if err := s.manager(nil).FetchPoolBranch(ctx, a); err != nil {
+			s.logf("%s: fetching its branch from GitHub: %v", a.Ref(), err)
+		}
+	}
 	p, err := s.store.Project(ctx, a.Project)
 	if err != nil {
 		return nil
@@ -617,20 +781,24 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 	// found by the agent's commits, whatever branch they were pushed to.
 	// Each of its branches, should it have opened a follow-up from another.
 	var best *api.PullRequest
-	for _, branch := range agentBranches(a, nil) {
+	branches, _ := agentBranches(a, nil) // what it could read; nil stays the safe answer
+	for _, branch := range branches {
 		h := agentHeadOf(p.Root, a, branch)
 		if h.tip == "" {
 			continue
 		}
 		l := lookUp(ctx, s.gitHub(token), repo, h)
 		for i := range l.prs {
-			if h.accepts(l.prs[i], l.via) {
+			if h.claims(l.prs[i]) {
 				if laterPR(&l.prs[i], best) {
 					best = &l.prs[i]
 				}
 				break
 			}
 		}
+	}
+	if best == nil {
+		best = prFromBranches(ctx, s.gitHub(token), repo, a, branches)
 	}
 	if best == nil {
 		return nil
@@ -665,4 +833,38 @@ func (s *Server) tellAnswer(ctx context.Context, q state.Question) {
 	if _, err := s.tellUnlessRetired(context.WithoutCancel(ctx), a, text); err != nil {
 		s.logf("%s: telling it the answer to its question: %v", a.Ref(), err)
 	}
+}
+
+// prOpenedBefore is how much earlier than its agent a pull request from the
+// agent's branch may say it was opened and still be the agent's: the two
+// clocks, GitHub's and this machine's, needn't agree.
+const prOpenedBefore = 5 * time.Minute
+
+// prFromBranches is prFor's last resort: the pull request GitHub has from one
+// of a's branches by name, when none was found by its commits — a pool
+// agent's branch that couldn't be fetched back here, or that came back
+// somewhere this machine's git doesn't count as the agent's own. Its
+// branch is its own (agentbox/<slug>), so a pull request from it opened
+// since the agent was made is its; an older one is from a branch of that
+// name before it, reused.
+func prFromBranches(ctx context.Context, client github.Client, repo github.Repo, a state.Agent, branches []string) *api.PullRequest {
+	var best *api.PullRequest
+	for _, branch := range branches {
+		if branch == "" || branch == a.BaseRef {
+			continue
+		}
+		found, err := client.PullRequestsFrom(ctx, repo, branch)
+		if err != nil {
+			continue
+		}
+		for i, pr := range toAPIPullRequests(found) {
+			if created := found[i].CreatedAt; created != nil && !a.CreatedAt.IsZero() && created.Before(a.CreatedAt.Add(-prOpenedBefore)) {
+				continue
+			}
+			if laterPR(&pr, best) {
+				best = &pr
+			}
+		}
+	}
+	return best
 }

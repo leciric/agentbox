@@ -3,6 +3,7 @@ package secrets_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -371,5 +372,146 @@ func TestSettingIsSealed(t *testing.T) {
 	}
 	if v, err := s.Setting(ctx, "tunnel_token"); err != nil || v != "" {
 		t.Fatalf("removed: %q, %v", v, err)
+	}
+}
+
+// TestPrecedenceAgentOverProjectOverGlobal is the rule every agent's
+// environment is built by: of secrets of one name, the agent's own wins over
+// its project's, which wins over the global one, and removing an override
+// gives back the next one out.
+func TestPrecedenceAgentOverProjectOverGlobal(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	set := func(project, agent, value string) {
+		t.Helper()
+		if _, err := s.Set(ctx, project, agent, "API_KEY", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := func(agent string) string {
+		t.Helper()
+		values, err := s.ForAgent(ctx, "pawly", agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := s.Resolve(ctx, "pawly", agent, "API_KEY")
+		for _, v := range values {
+			if v.Name == "API_KEY" {
+				if err != nil || resolved != v.Value {
+					t.Errorf("Resolve(%s) = %q, %v; ForAgent gives %q", agent, resolved, err, v.Value)
+				}
+				return v.Value
+			}
+		}
+		if err == nil {
+			t.Errorf("Resolve(%s) = %q; ForAgent gives nothing", agent, resolved)
+		}
+		return ""
+	}
+
+	set(state.GlobalProject, "", "global")
+	if v := got("agent-01"); v != "global" {
+		t.Errorf("global only: agent-01 gets %q, want the global value", v)
+	}
+	if names, err := s.NamesForAgent(ctx, "pawly", "agent-01"); err != nil || len(names) != 1 || names[0] != "API_KEY" {
+		t.Errorf("NamesForAgent() = %v, %v; want the global name", names, err)
+	}
+	if list, err := s.List(ctx, state.GlobalProject, ""); err != nil || len(list) != 1 || list[0].Scope() != state.ScopeGlobal {
+		t.Errorf("List(global) = %+v, %v", list, err)
+	}
+
+	set("pawly", "", "project")
+	if v := got("agent-01"); v != "project" {
+		t.Errorf("project over global: agent-01 gets %q, want the project's", v)
+	}
+	if v, _ := s.ForAgent(ctx, "other", "agent-01"); len(v) != 1 || v[0].Value != "global" {
+		t.Errorf("another project's agent = %+v; want the global value, untouched by pawly's", v)
+	}
+
+	set("pawly", "agent-01", "agent")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("agent over project and global: agent-01 gets %q, want its own", v)
+	}
+	if v := got("agent-02"); v != "project" {
+		t.Errorf("agent-02, with no own, gets %q; want the project's", v)
+	}
+	// Setting the global again doesn't climb over either override.
+	set(state.GlobalProject, "", "global-2")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("a changed global replaced the agent's own: %q", v)
+	}
+
+	// Removing each override falls back to the next scope out.
+	if err := s.Remove(ctx, "pawly", "agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "project" {
+		t.Errorf("after removing the agent's own: %q, want the project's", v)
+	}
+	if err := s.Remove(ctx, "pawly", "", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "global-2" {
+		t.Errorf("after removing the project's: %q, want the global", v)
+	}
+	// An agent override straight over the global, removed, also falls back.
+	set("pawly", "agent-01", "agent")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("agent over global: %q", v)
+	}
+	if err := s.Remove(ctx, "pawly", "agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "global-2" {
+		t.Errorf("after removing the agent's own over a global: %q, want the global", v)
+	}
+	if err := s.Remove(ctx, state.GlobalProject, "", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "" {
+		t.Errorf("after removing the global too: %q, want nothing", v)
+	}
+}
+
+// TestOwnDoesNotInherit keeps the code that copies a project's secrets from
+// taking a global one for the project's.
+func TestOwnDoesNotInherit(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, state.GlobalProject, "", "API_KEY", "global"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Own(ctx, "pawly", "", "API_KEY"); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("Own(project) = %v; want not found, the global isn't the project's", err)
+	}
+	if v, err := s.Resolve(ctx, "pawly", "", "API_KEY"); err != nil || v != "global" {
+		t.Errorf("Resolve(project) = %q, %v; want the global", v, err)
+	}
+	if _, err := s.Set(ctx, state.GlobalProject, "agent-01", "API_KEY", "x"); err == nil {
+		t.Error("an agent secret with no project was stored")
+	}
+}
+
+// TestWideConnectorTokenIsNotGlobal: an AgentBox-wide connector keeps its
+// token as the secret of no project (connectors.Service.SetSecret), which the
+// relay on the host sends as a header. It is not a global secret: no agent's
+// environment gets it, and the global list doesn't show it.
+func TestWideConnectorTokenIsNotGlobal(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, "", "", "NOTION_TOKEN", "connector-token"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.ForAgent(ctx, "pawly", "agent-01"); err != nil || len(v) != 0 {
+		t.Errorf("ForAgent() = %+v, %v; a wide connector's token reached an agent", v, err)
+	}
+	if names, _ := s.NamesForAgent(ctx, "pawly", "agent-01"); len(names) != 0 {
+		t.Errorf("NamesForAgent() = %v; want none", names)
+	}
+	if list, _ := s.List(ctx, state.GlobalProject, ""); len(list) != 0 {
+		t.Errorf("List(global) = %+v; the connector's token isn't a global secret", list)
+	}
+	if v, err := s.Resolve(ctx, "", "", "NOTION_TOKEN"); err != nil || v != "connector-token" {
+		t.Errorf("Resolve(wide connector) = %q, %v", v, err)
 	}
 }

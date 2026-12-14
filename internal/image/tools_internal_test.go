@@ -29,18 +29,20 @@ func TestToolsManifest(t *testing.T) {
 		return out
 	}
 	plain := names(ToolsFor(Components{}))
-	if slices.Contains(plain, "codex") || slices.Contains(plain, "opencode") || !slices.Contains(plain, "claude") {
+	// Codex is in every image; OpenCode only when asked for.
+	if !slices.Contains(plain, "codex") || !slices.Contains(plain, "npm:@agentclientprotocol/codex-acp") || slices.Contains(plain, "opencode") || !slices.Contains(plain, "claude") {
 		t.Errorf("an image with no components has %v", plain)
 	}
 	// Android and the dev caches aren't tools mise installs, so they change nothing here.
 	if got := names(ToolsFor(Components{Android: true, DevCaches: true})); !slices.Equal(got, plain) {
 		t.Errorf("Android and the dev caches changed the tools: %v", got)
 	}
-	all := names(ToolsFor(Components{Codex: true, OpenCode: true}))
-	for _, want := range []string{"codex", "npm:@agentclientprotocol/codex-acp", "opencode"} {
-		if !slices.Contains(all, want) {
-			t.Errorf("an image with Codex and OpenCode has no %s: %v", want, all)
-		}
+	// The Codex component of older settings changes nothing either.
+	if got := names(ToolsFor(Components{Codex: true})); !slices.Equal(got, plain) {
+		t.Errorf("the old Codex component changed the tools: %v", got)
+	}
+	if all := names(ToolsFor(Components{OpenCode: true})); !slices.Contains(all, "opencode") {
+		t.Errorf("an image with OpenCode has no opencode: %v", all)
 	}
 	// Nothing about the tools may be left in provision.sh, or bumping one
 	// there would slip past the tools version.
@@ -58,18 +60,19 @@ func TestParseToolsRefuses(t *testing.T) {
 		"- claude@ claude --version",       // an empty one
 		"- claude@latest claude --version", // not a pin
 		"android scrcpy@4 scrcpy --version",
+		"codex codex@1 codex --version", // in every image now
 		"- claude@1 claude --version\n- claude@2 claude --version",
 	} {
 		if _, err := parseTools(bad); err == nil {
 			t.Errorf("parseTools(%q) took it", bad)
 		}
 	}
-	tools, err := parseTools("# a comment\n\ncodex   npm:@openai/codex@0.1.0   codex --version && true\n")
+	tools, err := parseTools("# a comment\n\nopencode   npm:@opencode/cli@0.1.0   opencode --version && true\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Tool{Spec: "npm:@openai/codex@0.1.0", Option: OptionCodex, Check: "codex --version && true"}
-	if len(tools) != 1 || tools[0] != want || tools[0].Name() != "npm:@openai/codex" {
+	want := Tool{Spec: "npm:@opencode/cli@0.1.0", Option: OptionOpenCode, Check: "opencode --version && true"}
+	if len(tools) != 1 || tools[0] != want || tools[0].Name() != "npm:@opencode/cli" {
 		t.Errorf("parseTools = %+v", tools)
 	}
 }
@@ -117,7 +120,9 @@ func TestPlanFor(t *testing.T) {
 		{name: "up to date", built: true, installed: upToDate, action: UpToDate},
 		{name: "an older image version", built: true, installed: Installed{Version: "2020.01.01.1", ToolsVersion: upToDate.ToolsVersion, Tools: specs}, action: NeedsRebuild},
 		{name: "no version at all", built: true, action: NeedsRebuild},
-		{name: "a component turned on", built: true, installed: upToDate, wanted: Components{Codex: true}, action: NeedsRebuild},
+		{name: "a component turned on", built: true, installed: upToDate, wanted: Components{OpenCode: true}, action: NeedsRebuild},
+		// Codex is in every image: the old component asks for nothing.
+		{name: "the old Codex component turned on", built: true, installed: upToDate, wanted: Components{Codex: true}, action: UpToDate},
 		{
 			name: "tools moved on", built: true, action: NeedsTools,
 			installed: Installed{Version: Version, ToolsVersion: "0123456789ab", Tools: older},
@@ -150,10 +155,34 @@ func TestPlanFor(t *testing.T) {
 
 	// The tools an update puts in are the image's own components', not the
 	// ones someone just turned on: those ask for a rebuild above.
-	codex := ToolsFor(Components{Codex: true})
-	plan := PlanFor(true, Installed{Version: Version, Components: Components{Codex: true}, ToolsVersion: "old", Tools: specsOf(codex)[:1]}, Components{Codex: true}, nil)
-	if plan.Action != NeedsTools || !slices.Contains(specsOf(plan.Install), Pin("codex")) || ToolsVersion(plan.Tools) != ToolsVersion(codex) {
-		t.Errorf("an image with Codex plans %+v", plan)
+	withOpenCode := ToolsFor(Components{OpenCode: true})
+	plan := PlanFor(true, Installed{Version: Version, Components: Components{OpenCode: true}, ToolsVersion: "old", Tools: specsOf(withOpenCode)[:1]}, Components{OpenCode: true}, nil)
+	if plan.Action != NeedsTools || !slices.Contains(specsOf(plan.Install), Pin("opencode")) || ToolsVersion(plan.Tools) != ToolsVersion(withOpenCode) {
+		t.Errorf("an image with OpenCode plans %+v", plan)
+	}
+
+	// Codex is in every image: an image built before, without it, gets it
+	// from an update in place, and the Codex component of older settings
+	// (or of the image's own record) asks for no rebuild either way.
+	plain := ToolsFor(Components{})
+	var noCodex []string
+	for _, s := range specsOf(plain) {
+		if toolName(s) != "codex" && toolName(s) != "npm:@agentclientprotocol/codex-acp" {
+			noCodex = append(noCodex, s)
+		}
+	}
+	for _, c := range []struct{ installed, wanted Components }{{Components{}, Components{Codex: true}}, {Components{Codex: true}, Components{}}, {Components{}, Components{}}} {
+		old := Installed{Version: Version, Components: c.installed, ToolsVersion: "old", Tools: noCodex}
+		plan := PlanFor(true, old, c.wanted, nil)
+		if plan.Action != NeedsTools || !slices.Contains(specsOf(plan.Install), Pin("codex")) || !slices.Contains(specsOf(plan.Install), Pin("npm:@agentclientprotocol/codex-acp")) {
+			t.Errorf("an image without Codex (%+v, wanting %+v) plans %+v", c.installed, c.wanted, plan)
+		}
+		if old.HasCodex() {
+			t.Error("an image without Codex in its tools has it")
+		}
+	}
+	if !(Installed{Tools: specsOf(plain)}).HasCodex() || !(Installed{}).HasCodex() {
+		t.Error("an image with Codex, or one that doesn't record its tools, hasn't it")
 	}
 }
 

@@ -1,0 +1,4 @@
+database:
+  mode: sqlite
+runnerSecret:
+  value: abx_q_ci

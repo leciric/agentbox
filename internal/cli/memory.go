@@ -264,6 +264,12 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"description": "what is still wrong or unfinished, one line each"},
 				"artifacts": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "what you produced: artifact ids from record_artifact, or plain references like a branch or a pull request"},
+				"claims": map[string]any{"type": "array", "items": object([]string{"id", "text"}, map[string]any{
+					"id":   str("a short name in lower case, like tabs-wrap: the one you gave --claim on its media"),
+					"text": str("one sentence a reviewer can check, like \"Settings' tabs wrap onto two rows at 800x600\""),
+					"kind": choiceOf("visual (something people see), behaviour (something that happens when used) or code", "visual", "behaviour", "code"),
+				}), "description": "what your work does, one claim each, as agentbox claim add keeps them (the same id rewrites one): " +
+					"the review lists them first, with the media you took with --claim <id> as their proof"},
 			}),
 			Run: func(args json.RawMessage) (string, error) {
 				var in struct {
@@ -272,12 +278,20 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					Decisions             []string
 					RemainingIssues       []string `json:"remaining_issues"`
 					Artifacts             []string
+					Claims                []api.AddClaimRequest
 				}
 				if err := decode(args, &in); err != nil {
 					return "", err
 				}
 				if strings.TrimSpace(in.Summary) == "" {
 					return "", errors.New("a report needs a summary: what happened, in a few sentences")
+				}
+				// The claims first: one that can't be kept is said before
+				// the report is filed, so it can be filed again whole.
+				for _, cl := range in.Claims {
+					if _, err := c.AddClaim(ctx, "", cl); err != nil {
+						return "", fmt.Errorf("claim %q: %w (nothing was reported; fix it and report again)", cl.ID, err)
+					}
 				}
 				r, err := m.AddReport(ctx, api.AddReportRequest{
 					Task: in.Task, Status: in.Status, Summary: in.Summary,
@@ -290,6 +304,9 @@ func agentMemoryTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				left := ""
 				if len(r.RemainingIssues) > 0 {
 					left = fmt.Sprintf(" %d thing(s) left undone are recorded with it.", len(r.RemainingIssues))
+				}
+				if len(in.Claims) > 0 {
+					left += fmt.Sprintf(" %d claim(s) kept for the review.", len(in.Claims))
 				}
 				return fmt.Sprintf("Reported as %s (%s). The project's chat and every agent after you can read it.%s",
 					r.ID, r.Status, left), nil

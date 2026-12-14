@@ -35,7 +35,10 @@ type jobs struct {
 
 	mu   sync.Mutex
 	byID map[string]*job
-	wg   sync.WaitGroup
+	// latest is the newest job of each kind, by kind: kept in byID once
+	// finished, for what reads the last of a kind back (lastImageBuild).
+	latest map[string]string
+	wg     sync.WaitGroup
 }
 
 // wait blocks until every job has finished, including rollbacks after a cancel.
@@ -47,13 +50,23 @@ type job struct {
 	mu      sync.Mutex
 	info    api.Job
 	lines   []string
+	logGone bool // dropLog has let lines go: the store has them
 	partial string
 	changed chan struct{} // closed and replaced whenever lines or status change
 	cancel  context.CancelFunc
 }
 
+// jobKey is the context key of the ID of the job a context runs (jobOf).
+type jobKey struct{}
+
+// jobOf is the ID of the job ctx is running, "" outside of one.
+func jobOf(ctx context.Context) string {
+	id, _ := ctx.Value(jobKey{}).(string)
+	return id
+}
+
 func newJobs(base context.Context, store jobStore, events *broker) *jobs {
-	return &jobs{base: base, store: store, events: events, byID: map[string]*job{}}
+	return &jobs{base: base, store: store, events: events, byID: map[string]*job{}, latest: map[string]string{}}
 }
 
 // start runs fn in the background as a job. Its log is fn's writer; its
@@ -72,6 +85,10 @@ func (js *jobs) start(kind, target string, fn func(ctx context.Context, log io.W
 	}
 	js.mu.Lock()
 	js.byID[j.info.ID] = j
+	if prev, ok := js.byID[js.latest[kind]]; ok && prev.dropped() {
+		delete(js.byID, prev.info.ID) // kept only for being the latest
+	}
+	js.latest[kind] = j.info.ID
 	js.mu.Unlock()
 	js.events.publish(api.EventJob, j.snapshot())
 
@@ -80,7 +97,7 @@ func (js *jobs) start(kind, target string, fn func(ctx context.Context, log io.W
 		defer js.wg.Done()
 		defer cancel()
 		ctx, span := trace.Start(ctx, "job "+kind, "target", target)
-		result, err := fn(ctx, j)
+		result, err := fn(context.WithValue(ctx, jobKey{}, j.info.ID), j)
 		span.End(err)
 		info, record := j.prepareFinish(result, err, ctx.Err())
 		// Persist before this job's terminal status becomes visible to
@@ -89,8 +106,27 @@ func (js *jobs) start(kind, target string, fn func(ctx context.Context, log io.W
 		_ = js.store.FinishJob(context.WithoutCancel(ctx), record)
 		j.commitFinish(info)
 		js.events.publish(api.EventJob, info)
+		// Its log is in the store now, and read from there once dropped:
+		// not at once, for whoever is still following it.
+		time.AfterFunc(jobKept, func() { js.drop(j) })
 	}()
 	return j, nil
+}
+
+// jobKept is how long a finished job stays in memory, log and all. Every job
+// used to stay for the daemon's life; after this it is read from the store,
+// where it went as it finished. The newest of each kind keeps its info.
+const jobKept = 5 * time.Minute
+
+// drop lets a finished job go from memory (jobKept): its log, and the job
+// itself unless it is the newest of its kind.
+func (js *jobs) drop(j *job) {
+	j.dropLog()
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if id := j.info.ID; js.latest[j.info.Kind] != id && js.byID[id] == j {
+		delete(js.byID, id)
+	}
 }
 
 func (js *jobs) get(id string) (*job, bool) {
@@ -120,7 +156,9 @@ func (js *jobs) list(ctx context.Context, limit int) ([]api.Job, error) {
 // lookup returns a job's info and log, from memory or from the store.
 func (js *jobs) lookup(ctx context.Context, id string) (api.Job, []string, error) {
 	if j, ok := js.get(id); ok {
-		return j.snapshot(), j.logLines(), nil
+		if lines, kept := j.keptLog(); kept {
+			return j.snapshot(), lines, nil
+		}
 	}
 	r, err := js.store.Job(ctx, id)
 	if err != nil {
@@ -221,6 +259,27 @@ func (j *job) snapshot() api.Job {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.info
+}
+
+// dropLog lets a finished job's log go from memory (jobKept).
+func (j *job) dropLog() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.lines, j.logGone = nil, true
+}
+
+// dropped is whether dropLog has run.
+func (j *job) dropped() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.logGone
+}
+
+// keptLog is the job's log, unless dropLog has let it go.
+func (j *job) keptLog() ([]string, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return append([]string(nil), j.lines...), !j.logGone
 }
 
 func (j *job) logLines() []string {
