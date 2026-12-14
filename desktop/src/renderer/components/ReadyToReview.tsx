@@ -961,7 +961,7 @@ function ReviewCarousel({
                   }}
                   placeholder={t('review.deck.everythingPlaceholder', { mod: isMac ? '⌘' : 'Ctrl' })}
                   aria-label={t('review.deck.everything')}
-                  className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-ui text-primary outline-none ring-1 ring-line"
+                  className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-ui text-primary border border-line outline-none focus:border-focus"
                   data-review-changes-input
                 />
               ) : (
