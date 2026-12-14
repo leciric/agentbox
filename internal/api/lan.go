@@ -98,10 +98,6 @@ type LANPhone struct {
 	// Connect says it signed in through AgentBox Connect rather than with
 	// a QR code: signing this machine out of Connect ends its session.
 	Connect bool `json:"connect,omitempty"`
-	// Hub is the hub account the phone signed in to, when it reaches this
-	// machine through the hub rather than the local network: removing it
-	// here keeps that sign-in out of this machine.
-	Hub string `json:"hub,omitempty"`
 }
 
 // UpdateLANPhoneRequest is PATCH /v1/lan/phones/{id}: what the phone may do

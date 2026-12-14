@@ -2150,8 +2150,8 @@ var migrations = []string{
 	// (reviewrounds.go): until they do, the work it came back with is
 	// "Updated" in the list.
 	`ALTER TABLE review_rounds ADD COLUMN seen TEXT NOT NULL DEFAULT ''`,
-	// A phone signed in to this machine's hub account reaches it through the
-	// hub (hubphones.go): hub_session is the hub's ID of its session, which
+	// A phone signed in to this machine's hub account reached it through the
+	// hub (removed; see the DROP of phones_hub_revoked below): hub_session is the hub's ID of its session, which
 	// the hub tells the daemon on each of its requests, and hub_account who
 	// signed in. A revoked one is remembered, so its session can't come back.
 	`ALTER TABLE phones ADD COLUMN hub_session TEXT NOT NULL DEFAULT ''`,
@@ -2190,6 +2190,10 @@ var migrations = []string{
 		name        TEXT NOT NULL,
 		approved_at INTEGER NOT NULL
 	)`,
+	// The hub's phone sign-in is gone (AgentBox Connect replaced it): nothing
+	// reads phones_hub_revoked any more. The hub_session and hub_account
+	// columns of phones, and their index, stay, unused.
+	`DROP TABLE phones_hub_revoked`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
