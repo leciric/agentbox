@@ -158,15 +158,15 @@ func (s *Server) dropRemovedGoalChecks(ctx context.Context) {
 		g := stored.AgentGoal
 		g.Checks = kept
 		blocked := g.Status == api.GoalBlocked
-		clear := false
+		clearIt := false
 		switch g.Status {
 		case api.GoalActive:
-			clear = len(kept) == 0
+			clearIt = len(kept) == 0
 		case api.GoalBlocked:
 			saidSo := strings.HasPrefix(g.LastUnmet, "The agent says: ")
-			clear = len(kept) == 0 || (!saidSo && !slices.ContainsFunc(kept, func(c api.GoalCheck) bool { return c.Met == nil || !*c.Met }))
+			clearIt = len(kept) == 0 || (!saidSo && !slices.ContainsFunc(kept, func(c api.GoalCheck) bool { return c.Met == nil || !*c.Met }))
 		}
-		if clear {
+		if clearIt {
 			g.Status, g.LastUnmet, g.UpdatedAt = api.GoalCleared, "", time.Now()
 		}
 		if err := s.store.SetAgentGoal(ctx, state.AgentGoal{Project: stored.Project, Agent: stored.Agent, AgentGoal: g}); err != nil {
@@ -174,7 +174,7 @@ func (s *Server) dropRemovedGoalChecks(ctx context.Context) {
 			continue
 		}
 		a, err := s.store.Agent(ctx, stored.Project, stored.Agent)
-		if !clear || err != nil {
+		if !clearIt || err != nil {
 			continue // nothing to show, or no agent to show it to
 		}
 		if _, err := s.chat.ShowGoal(a, g, api.GoalCleared); err != nil {
