@@ -209,7 +209,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
   return (
     <div className="@container h-full">
       <div className="flex h-full min-h-0 flex-col @3xl:flex-row">
-        <aside className="flex shrink-0 flex-col gap-3 border-b border-line-heavy px-3 pb-3 pt-4 @3xl:w-60 @3xl:overflow-y-auto @3xl:border-b-0 @3xl:border-r @3xl:pb-6 @3xl:pt-7">
+        <aside className="flex shrink-0 flex-col gap-3 border-b border-line-faint px-3 pb-3 pt-4 @3xl:w-60 @3xl:overflow-y-auto @3xl:border-b-0 @3xl:border-r @3xl:pb-6 @3xl:pt-7">
           <button
             type="button"
             data-settings-back

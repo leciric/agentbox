@@ -669,7 +669,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   );
 
   return (
-    <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-heavy bg-rail backdrop-blur-xl" data-sidebar-v2>
+    <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-faint bg-rail backdrop-blur-xl" data-sidebar-v2>
       <div className={cn('box-masthead flex h-14 shrink-0 items-center gap-2 px-4', nightly && 'nightly-sky')} data-nightly={nightly || undefined}>
         <Logo className="size-9" />
         <span className="text-display font-extrabold tracking-tight text-title">AgentBox</span>

@@ -217,7 +217,7 @@ export function RightPanelHost({ view, onSelect, onNewAgent }: { view: View; onS
         <aside
           style={{ width: narrow ? listStrip : box.width }}
           aria-label={t('panel.label')}
-          className="relative flex h-full shrink-0 border-l border-line-heavy bg-rail"
+          className="relative flex h-full shrink-0 border-l border-line-faint bg-rail"
           data-right-panel={narrow ? 'strip' : 'beside'}
         >
           {!narrow && !(list && state.listFolded) && <WidthHandle width={box.width} which={list ? 'list' : lead ? 'lead' : 'agent'} />}
