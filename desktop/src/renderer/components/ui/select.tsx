@@ -85,6 +85,7 @@ export function Select({
         <button
           type="button"
           id={id}
+          data-field=""
           disabled={disabled}
           aria-label={ariaLabel}
           {...rest}
