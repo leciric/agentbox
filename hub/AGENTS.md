@@ -1,0 +1,18 @@
+# The hub
+
+The hub, the server half (D44), is its own program in [`hub/`](./), in this module:
+`hub/cmd/agentbox-hub` and `hub/internal/hub`, with the npm launcher `npx agentbox-hub` in
+`hub/npm/` (`hub/scripts/npm-build.sh` builds it, `hub/npm/PUBLISHING.md` publishes it). It was
+lintingdotdev/agentbox-hub until #547 brought it back. The two halves share only
+[`hubapi/`](../hubapi/), the protocol: the hub imports it, and nothing else of AgentBox
+(`TestHubImportsOnlyHubapi`). `internal/` can't import the hub, which Go's `internal/` rule
+enforces, and `hubapi/` must never import `internal/` or the rest of this module.
+
+```bash
+go test ./hub/... ./hubapi/...
+go build -o bin/agentbox-hub ./hub/cmd/agentbox-hub
+hub/scripts/npm-build.sh 0.0.0-dev     # the npm packages, in hub/npm/dist/
+```
+
+CI runs no Go tests, the hub's included; a change to `hub/`, `hubapi/` or `go.mod`
+builds its npm packages and runs `npx agentbox-hub --version` from them (the Hub job).

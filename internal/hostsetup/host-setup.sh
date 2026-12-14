@@ -168,14 +168,16 @@ give_root_a_range() {
 
 step "Installing incus"
 # acl comes with them: the socket ACL below is what lets the session running
-# now use Incus, without logging in again.
+# now use Incus, without logging in again. So does zstd, which the published
+# base image (a .tar.zst) is imported with, rather than unpacked to a 3 GB
+# .tar first.
 if command -v pacman >/dev/null; then
-  pacman -S --needed --noconfirm incus btrfs-progs acl
+  pacman -S --needed --noconfirm incus btrfs-progs acl zstd
 elif command -v apt-get >/dev/null && dpkg -s incus-base >/dev/null 2>&1 && command -v incus >/dev/null; then
   # incus-base is Incus without its virtual machines (no QEMU, OVMF or
   # swtpm): what AgentBox's Cloud Hypervisor VM installs (internal/hostvm/chv),
   # since its agents are containers. Don't pull the rest in over it.
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q btrfs-progs acl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q btrfs-progs acl zstd
 elif command -v apt-get >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get update -q
   # Debian 13 has incus 6.0 and Ubuntu 24.04 has 6.0 in universe. Debian 12 has
@@ -191,9 +193,9 @@ elif command -v apt-get >/dev/null; then
       echo "warning: could not add the Zabbly repository, trying this release's own incus" >&2
     fi
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus btrfs-progs acl
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus btrfs-progs acl zstd
 elif command -v dnf >/dev/null; then
-  dnf install -y incus btrfs-progs acl
+  dnf install -y incus btrfs-progs acl zstd
 else
   echo "no pacman, apt-get or dnf here: install incus, btrfs-progs and acl yourself, then run this again" >&2
   command -v incus >/dev/null || exit 1
@@ -330,8 +332,77 @@ step "Network bridge 'incusbr0'"
 # ping, which is what keeps it off a LAN or VPN range reached through the
 # default route. Lima's user-mode network, which AgentBox's VM on a Mac runs on,
 # answers a ping to anywhere, so there Incus finds nothing and the VM names one.
-incus network show incusbr0 >/dev/null 2>&1 ||
-  incus network create incusbr0 "ipv4.address=${flag_bridge_subnet:-auto}" ipv4.nat=true ipv6.address=none
+#
+# WSL with mirrored networking is the exception: there dnsmasq can't listen on
+# the bridge's address (the bind fails with EINVAL, or succeeds without
+# binding), so Incus fails to make a bridge that serves DNS, with or without
+# dns.mode=none. There the bridge's dnsmasq serves DHCP only (port=0) and
+# hands containers DNS servers to ask directly: Windows' own first (WSL's DNS
+# tunnel doesn't answer from the bridge in mirrored mode), public ones last. agentbox host setup then
+# keeps those that answer from the bridge (internal/bridgecheck), and the same
+# bridge is what the daemon makes when it finds none (internal/hostincus).
+make_bridge() {
+  incus network create incusbr0 "ipv4.address=${flag_bridge_subnet:-auto}" ipv4.nat=true ipv6.address=none "$@"
+}
+wsl_mirrored() {
+  if command -v wslinfo >/dev/null; then
+    [[ "$(wslinfo --networking-mode 2>/dev/null)" == mirrored ]]
+  else
+    ip link show loopback0 >/dev/null 2>&1
+  fi
+}
+# windows_dns: Windows' own IPv4 DNS servers, of its adapters that are up, one
+# a line, through interop (Windows' PATH is kept out of the distro's).
+windows_dns() {
+  local ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+  [[ -x $ps ]] || ps=$(command -v powershell.exe) || return 0
+  timeout 15 "$ps" -NoProfile -NonInteractive -Command \
+    '$up = Get-NetAdapter | Where-Object Status -eq "Up" | ForEach-Object ifIndex
+     Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $up -contains $_.InterfaceIndex } | ForEach-Object { $_.ServerAddresses }' \
+    2>/dev/null | tr -d '\r' || true
+}
+# dns_servers: the servers a DHCP-only bridge hands out, comma-separated:
+# Windows' own, then systemd-resolved's and resolv.conf's, then public ones
+# last, which some networks block. Never loopback, link-local or WSL's DNS
+# tunnel (10.255.255.254), which containers on a mirrored machine can't reach.
+# agentbox host setup then keeps only those that answer from the bridge.
+dns_servers() {
+  local f s out=()
+  while read -r s; do
+    s=${s%$'\r'}
+    [[ $s =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    [[ $s == 127.* || $s == 169.254.* || $s == 10.255.255.254 ]] && continue
+    [[ " ${out[*]} " == *" $s "* ]] || out+=("$s")
+  done < <(
+    windows_dns
+    for f in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+      [[ -r $f ]] && awk '$1 == "nameserver" { print $2 }' "$f"
+    done
+    echo 1.1.1.1
+    echo 8.8.8.8
+  )
+  local IFS=,
+  echo "${out[*]}"
+}
+make_dhcp_only_bridge() {
+  make_bridge dns.mode=none "raw.dnsmasq=# agentbox: DHCP only, as dnsmasq can't listen on the gateway here (WSL's mirrored networking): containers ask these DNS servers directly
+port=0
+dhcp-option=6,$(dns_servers)"
+}
+if ! incus network show incusbr0 >/dev/null 2>&1; then
+  if [[ $wsl == yes ]] && wsl_mirrored; then
+    echo "WSL's networking is mirrored: incusbr0's dnsmasq serves DHCP only"
+    make_dhcp_only_bridge
+  elif ! bridge_err=$(make_bridge 2>&1); then
+    if [[ $wsl == yes ]] && grep -qE 'failed to create listening socket|dnsmasq.*Invalid argument' <<<"$bridge_err"; then
+      echo "dnsmasq can't listen on incusbr0 here ($bridge_err): its dnsmasq serves DHCP only"
+      make_dhcp_only_bridge
+    else
+      echo "$bridge_err" >&2
+      exit 1
+    fi
+  fi
+fi
 
 step "Default profile devices"
 incus profile device show default | grep -q '^root:' ||

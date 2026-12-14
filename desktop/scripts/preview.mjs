@@ -1,5 +1,5 @@
-// Serves src/renderer/dev/preview.tsx — the standing preview of the rail and
-// sidebar under wide content — and, with --shots, drives it headlessly
+// Serves src/renderer/dev/preview.tsx — the standing preview of the sidebar
+// and the right-hand panel under wide content — and, with --shots, drives it headlessly
 // through Playwright and saves one screenshot per scenario in
 // src/renderer/dev/scenarios.json.
 //
@@ -26,11 +26,12 @@
 // Elsewhere it uses Playwright's own: run `npx playwright install chromium`
 // once if launching it fails.
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeReleaseNotes } from './release-notes.mjs';
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(desktopDir, '..');
@@ -63,10 +64,10 @@ function freePort() {
 // startVite serves dev/preview.html for the tree at cwd (the working tree, or
 // a worktree's desktop/ directory), and resolves once it's actually
 // answering — vite prints "ready" before its HTTP server necessarily is.
-// The What's new view imports CHANGELOG.md from where build.mjs copies it,
-// so it's copied in here too: a fresh checkout doesn't have it.
+// The What's new view imports CHANGELOG.md and the nightly notes from where
+// build.mjs writes them, so they're written here too: a fresh checkout has neither.
 async function startVite(cwd, port) {
-  copyFileSync(join(cwd, '../CHANGELOG.md'), join(cwd, 'src/renderer/changelog.md'));
+  writeReleaseNotes(cwd);
   const bin = join(cwd, 'node_modules/.bin/vite');
   const proc = spawn(bin, ['--config', 'vite.config.mts', '--port', String(port), '--strictPort'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
@@ -117,7 +118,7 @@ function removeWorktree(desktop) {
 }
 
 // overflowing lists what sticks out of the page's fixed-width columns — the
-// rail and the sidebar are <aside>s — so a shot that breaks one says so
+// sidebar and the right-hand panel are <aside>s — so a shot that breaks one says so
 // without anybody having to spot it in the picture.
 function overflowing() {
   const scrolls = (el, until) => {
@@ -178,6 +179,9 @@ async function capture(baseUrl, outDir, lang, only) {
       const missing = [];
       const miss = (selector) => () => missing.push(selector);
       await page.goto(`${baseUrl}/dev/preview.html?${s.query}${lang ? `&lang=${lang}` : ''}`, { waitUntil: 'networkidle' });
+      // A scenario can wait, "wait": ms, for what a fixture makes as the page
+      // runs (a recording drawn in real time).
+      if (s.wait) await page.waitForTimeout(s.wait);
       // A scenario can click an element, to show a popover it opens.
       // Or a list of them, one after the other: a row in the popover.
       for (const click of s.click ? [s.click].flat() : []) {

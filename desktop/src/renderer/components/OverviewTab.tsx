@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, ExternalLink, FileDiff, FolderOpen } from 'lucide-react';
+import { Copy, ExternalLink, FileDiff } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
+import { poolOf, runsOn } from '../lib/placement';
 import { formatDateTime, useT } from '../lib/i18n';
 import { cn, errorMessage, humanBytes, humanRate, shortCommit, shortRate } from '../lib/utils';
 import { aiLabel, StateBadge } from './state';
@@ -23,6 +24,11 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
   const events = useQuery({ queryKey: ['agentEvents', agent.project], queryFn: () => api.agentEvents(agent.project) });
   const idleStop = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'idle_stopped');
   const dockerPruned = events.data?.find((ev) => ev.ref === agent.ref && ev.kind === 'docker_pruned');
+  // The project's lifecycle hooks that failed for this agent (internal/daemon/hooks.go).
+  const hookFailures = events.data?.filter((ev) => ev.ref === agent.ref && ev.kind === 'hook_failed') ?? [];
+  // A pool agent's runner taken away: replaced by itself, or given up on.
+  const machine = events.data?.find((ev) => ev.ref === agent.ref && (ev.kind === 'machine_replaced' || ev.kind === 'machine_lost'));
+  const machineShown = machine && (machine.kind === 'machine_lost' ? agent.state === 'stopped' : agent.state !== 'stopped');
   const mine = usage.data?.agents?.find((a) => a.ref === agent.ref);
   const cpu = mine?.cpu ?? 0;
   const cores = usage.data?.host.cores ?? 0;
@@ -38,12 +44,28 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
               <Row label={t('agent.overview.state')}>
                 <StateBadge state={agent.state} />
                 {agent.state === 'stopped' && idleStop && <span className="text-tertiary ml-2 text-sm">{idleStop.summary}</span>}
+                {machineShown && (
+                  <span data-machine-event className="text-tertiary ml-2 text-sm">
+                    {machine.summary}
+                  </span>
+                )}
                 {agent.state === 'stopped' && dockerPruned && (
                   <span data-docker-pruned className="text-tertiary ml-2 text-sm">
                     {dockerPruned.summary}
                   </span>
                 )}
               </Row>
+              {hookFailures.length > 0 && (
+                <Row label={t('agent.overview.hooks')}>
+                  <span data-hook-failures className="grid min-w-0 gap-0.5 text-sm text-rose-300">
+                    {hookFailures.map((ev) => (
+                      <span key={ev.id} className="break-words">
+                        {ev.summary}
+                      </span>
+                    ))}
+                  </span>
+                </Row>
+              )}
               <Row label={t('agent.overview.ip')} mono>
                 {agent.ip || '—'}
               </Row>
@@ -53,6 +75,24 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
               <Row label={t('agent.overview.instance')} mono>
                 {agent.instance}
               </Row>
+              <Row label={t('agent.pool.runsOn')}>
+                <span data-agent-runs-on={poolOf(agent.placement) ?? 'local'}>{poolOf(agent.placement) ? `${t('agent.pool.onPool', { pool: poolOf(agent.placement)! })} · ${runsOn(agent).label}` : t('agent.pool.thisMachine')}</span>
+              </Row>
+              {agent.poolRunner && (
+                <>
+                  <Row label={t('agent.runsOn.pod')} mono>
+                    {agent.poolRunner.pod}
+                  </Row>
+                  <Row label={t('agent.runsOn.node')} mono>
+                    {agent.poolRunner.node || t('agent.runsOn.nodeUnknown')}
+                  </Row>
+                </>
+              )}
+              {poolOf(agent.placement) && (
+                <p className="mt-3 text-caption leading-relaxed text-subtle" data-agent-pool-missing>
+                  {t('agent.pool.missing')}
+                </p>
+              )}
               <Row label={t('agent.overview.startedFrom')} mono>
                 {agent.source || '—'}
               </Row>
@@ -115,18 +155,13 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
                     <Copy />
                   </Button>
                 </Tip>
-                <Tip label={t('agent.overview.openFolder')}>
-                  <Button variant="ghost" size="icon-sm" aria-label={t('agent.view.openWorktree')} onClick={() => void window.agentbox.openPath(agent.worktree)}>
-                    <FolderOpen />
-                  </Button>
-                </Tip>
               </Row>
               <div className="mt-4">
-                <div className="mb-2 flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-subtle">
+                <div className="mb-2 flex items-center gap-1.5 text-caption text-subtle">
                   <FileDiff className="size-3.5" />
                   {t('agent.overview.changesSince', { ref: agent.baseRef })}
                 </div>
-                <pre className="overflow-x-auto rounded-xl border border-line-faint bg-sunken p-3.5 font-mono text-[12px] leading-relaxed text-tertiary" aria-label={t('agent.overview.diffSummary')}>
+                <pre className="overflow-x-auto rounded-xl border border-line-faint bg-sunken p-3.5 font-mono text-caption leading-relaxed text-tertiary" aria-label={t('agent.overview.diffSummary')}>
                   {diff.isPending ? t('common.loading') : diff.data?.trim() || t('agent.overview.noChanges')}
                 </pre>
               </div>
@@ -149,7 +184,7 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
                   <ClaudeAccountPicker agent={agent} />
                 </Row>
               )}
-              {(agent.ai === 'claude' || agent.ai === 'codex' || agent.ai === 'opencode') && (
+              {(agent.ai === 'claude' || agent.ai === 'codex' || agent.ai === 'opencode' || agent.ai === 'gemini' || agent.ai === 'copilot') && (
                 <Row label={t('agent.credential.label')}>
                   <AgentToolCredential agentRef={agent.ref} />
                 </Row>
@@ -184,7 +219,7 @@ function ClaudeAccountPicker({ agent }: { agent: T.Agent }) {
   });
 
   if (accounts.length < 2) {
-    return <span className="font-mono text-[12.5px]">{agent.claudeAccount || '—'}</span>;
+    return <span className="font-mono text-ui">{agent.claudeAccount || '—'}</span>;
   }
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-2">
@@ -222,7 +257,7 @@ function InterfacePicker({ agent }: { agent: T.Agent }) {
   });
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="inline-flex rounded-lg border border-line bg-rail p-0.5" role="radiogroup" aria-label={t('agent.overview.interface')}>
+      <span className="inline-flex rounded-lg bg-surface p-0.5" role="radiogroup" aria-label={t('agent.overview.interface')}>
         {[
           ['chat', t('agent.tab.chat')],
           ['cli', t('agent.tab.terminal')],
@@ -233,7 +268,7 @@ function InterfacePicker({ agent }: { agent: T.Agent }) {
             aria-checked={agent.interface === value}
             disabled={change.isPending}
             onClick={() => agent.interface !== value && change.mutate(value)}
-            className={cn('h-7 rounded-md px-2.5 text-[12.5px] text-muted transition hover:text-primary', agent.interface === value && 'bg-surface-strong text-title')}
+            className={cn('h-7 rounded-md px-2.5 text-ui text-muted transition hover:text-primary', agent.interface === value && 'bg-surface-strong text-title')}
           >
             {label}
           </button>
@@ -247,9 +282,9 @@ function InterfacePicker({ agent }: { agent: T.Agent }) {
 function Metric({ label, value, detail, fraction, hint }: { label: string; value: string; detail?: ReactNode; fraction?: number; hint?: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-line-faint bg-surface-faint p-3" title={hint}>
-      <div className="text-[11px] uppercase tracking-wider text-subtle">{label}</div>
-      <div className="mt-1 font-mono text-lg tabular-nums text-primary">{value}</div>
-      {detail && <div className="mt-1 font-mono text-[10.5px] tabular-nums text-subtle">{detail}</div>}
+      <div className="text-caption text-subtle">{label}</div>
+      <div className="mt-1 font-mono text-heading tabular-nums text-primary">{value}</div>
+      {detail && <div className="mt-1 font-mono text-caption tabular-nums text-subtle">{detail}</div>}
       {fraction !== undefined && (
         <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-raised">
           <div className="h-full rounded-full bg-gradient-to-r from-brand-400 to-sky-400" style={{ width: `${Math.max(fraction * 100, 3)}%` }} />
@@ -272,7 +307,7 @@ function PreviewLink({ agent }: { agent: T.Agent }) {
     <>
       <input
         aria-label={t('agent.overview.previewPort')}
-        className="w-14 rounded-md border border-line-strong bg-well px-1.5 py-0.5 text-[12px] text-primary outline-none focus:border-brand-400/50"
+        className="w-14 rounded-md border border-line-strong bg-well px-1.5 py-0.5 text-caption text-primary outline-none focus:border-brand-400/50"
         value={port}
         onChange={(event) => setPort(event.target.value.replace(/\D/g, '').slice(0, 5))}
       />

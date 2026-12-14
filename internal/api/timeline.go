@@ -32,7 +32,8 @@ type TimelineStep struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
 	// Status is passed or failed for tests, failed for anything else that
-	// failed, running while it still is, and empty otherwise.
+	// failed, running while it still is, removed or restored for a
+	// lifecycle step, and empty otherwise.
 	Status string `json:"status,omitempty"`
 	// Calls is how many tool calls the step gathers.
 	Calls int `json:"calls,omitempty"`
@@ -71,6 +72,10 @@ const (
 	TimelineKindDesktop = "desktop" // checking its work on the desktop, the browser or the phone
 	TimelineKindPage    = "page"    // a page published on Hatch
 	TimelineKindPR      = "pr"      // opening or updating its pull request
+	// TimelineKindLifecycle is something that happened to the agent itself:
+	// cleanup removed it, or it was restored. Its Status is the
+	// ChatLifecycle* the chat's notice carries.
+	TimelineKindLifecycle = "lifecycle"
 )
 
 // AgentTimeline is what the agent ref did, as steps (a live agent or a past one).
@@ -81,4 +86,11 @@ func (c *Client) AgentTimeline(ctx context.Context, ref string) (Timeline, error
 	}
 	var out Timeline
 	return out, c.do(ctx, http.MethodGet, path+"/timeline", nil, &out)
+}
+
+// AgentShare is the agent ref's run as one self-contained HTML page, redacted,
+// to send anyone (internal/share).
+func (c *Client) AgentShare(ctx context.Context, ref string) (string, error) {
+	var out string
+	return out, c.agentDo(ctx, http.MethodGet, ref, "/share", nil, &out)
 }
