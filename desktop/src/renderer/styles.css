@@ -530,6 +530,19 @@
     background: var(--ab-panel-top);
   }
 
+  /* The logo's eyes (components/Logo.tsx): shut for a moment every few seconds. */
+  @media (prefers-reduced-motion: no-preference) {
+    .brand-eyes {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: brand-blink 6s infinite;
+    }
+  }
+  @keyframes brand-blink {
+    0%, 93%, 100% { transform: scaleY(1); }
+    96% { transform: scaleY(0.1); }
+  }
+
   .brand-gradient {
     background-image: linear-gradient(135deg, var(--color-brand-400), var(--ab-brand-mid) 55%, var(--ab-brand-far));
   }

@@ -7,13 +7,13 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Image } from 'expo-image';
 import { ScanQrCode, Smartphone } from '../../ui/lucide.tsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPlainHTTP, parsePairingLink } from '../../connection/pairing.ts';
 import { pair } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
+import { Logo } from '../../ui/Logo.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { HubConnect } from './HubConnect.tsx';
 import { colors, mono } from '../../ui/theme.ts';
@@ -53,7 +53,9 @@ export function PairScreen() {
   return (
     <View style={styles.root}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
-        <Image source={require('../../../assets/icon.png')} style={styles.logo} accessibilityIgnoresInvertColors />
+        <View style={styles.logo}>
+          <Logo size={32} />
+        </View>
         <Text style={styles.title}>{t('mobile.pair.title')}</Text>
         <HubConnect />
         <Text style={[styles.label, { marginTop: 12 }]}>{t('mobile.pair.orQR')}</Text>
@@ -111,7 +113,7 @@ export function PairScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 24, gap: 16, maxWidth: 480, width: '100%', alignSelf: 'center' },
-  logo: { width: 48, height: 48, borderRadius: 12 },
+  logo: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.title, fontSize: 22, fontWeight: '600' },
   body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
   camera: { height: 260, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000' },
