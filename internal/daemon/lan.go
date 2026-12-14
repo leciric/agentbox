@@ -248,7 +248,7 @@ func (s *Server) lanStatus(ctx context.Context) (api.LANStatus, error) {
 }
 
 func lanPhone(p state.Phone) api.LANPhone {
-	return api.LANPhone{ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr, Scopes: p.Scopes}
+	return api.LANPhone{ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr, Scopes: p.Scopes, Connect: p.ConnectKey != ""}
 }
 
 // publishLAN says something in GET /v1/lan changed, without saying what: the
@@ -514,7 +514,15 @@ const (
 	// lanViaTunnel is cloudflared, from the internet, over https: it says
 	// in Cf-Connecting-IP who it came from.
 	lanViaTunnel
+	// lanViaConnect is cloudflared too, on the AgentBox Connect tunnel
+	// (connect.go): served while this machine is linked, whether chatting
+	// from a phone on the network is on or not, and with Connect's own
+	// endpoints under /connect/.
+	lanViaConnect
 )
+
+// https says requests come over https, through a tunnel.
+func (v lanVia) https() bool { return v == lanViaTunnel || v == lanViaConnect }
 
 // lanHandler is what a phone reaches: the web app, pairing, and the chat's
 // part of the API.
@@ -525,8 +533,12 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		on, err := s.store.Flag(r.Context(), state.SettingLAN)
-		if err != nil || !on {
+		if via == lanViaConnect {
+			if !s.connectLinked(r.Context()) {
+				http.Error(w, "This computer isn't signed in to AgentBox Connect.", http.StatusServiceUnavailable)
+				return
+			}
+		} else if on, err := s.store.Flag(r.Context(), state.SettingLAN); err != nil || !on {
 			http.Error(w, "Chatting from a phone is off in AgentBox.", http.StatusServiceUnavailable)
 			return
 		}
@@ -537,15 +549,21 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 				parts := strings.Split(fwd, ",")
 				addr = strings.TrimSpace(parts[len(parts)-1])
 			}
-		case via == lanViaTunnel && r.Header.Get("Cf-Connecting-IP") != "":
+		case via.https() && r.Header.Get("Cf-Connecting-IP") != "":
 			addr = r.Header.Get("Cf-Connecting-IP")
 		default:
 			if host, _, err := net.SplitHostPort(addr); err == nil {
 				addr = host
 			}
 		}
-		if via == lanViaTunnel {
+		if via.https() {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if via == lanViaConnect && strings.HasPrefix(r.URL.Path, "/connect/") {
+			// The service's relay requests and devices' redeems: no cookie,
+			// each checked by its own signature (connect.go).
+			s.connectEndpoint(w, r, addr)
+			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r, viaSocket) {
 			writeLANError(w, http.StatusForbidden, "this request didn't come from AgentBox's own page")
@@ -565,7 +583,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 				return
 			}
 			_ = s.store.RemovePhone(r.Context(), p.ID)
-			http.SetCookie(w, &http.Cookie{Name: lanCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: via == lanViaTunnel, SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: lanCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: via.https(), SameSite: http.SameSiteStrictMode})
 			s.publishLAN(r.Context())
 			w.WriteHeader(http.StatusNoContent)
 		case strings.HasPrefix(r.URL.Path, "/api/"):
@@ -642,7 +660,7 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	// 400 days is the longest a browser keeps a cookie.
 	// Secure over the tunnel, which is https: the cookie then never goes out
 	// in the clear. On the local network there's only plain HTTP.
-	http.SetCookie(w, &http.Cookie{Name: lanCookie, Value: token, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: via == lanViaTunnel, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: lanCookie, Value: token, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: via.https(), SameSite: http.SameSiteStrictMode})
 	s.logf("phones: paired %s (%s) from %s", p.Name, p.ID, addr)
 	s.publishLAN(r.Context())
 	out := api.LANSession{Phone: lanPhone(p)}

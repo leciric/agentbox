@@ -61,6 +61,8 @@ flowchart LR
   Agent Client Protocol, and how a turn becomes chat history.
 - [Chatting from your phone](phone.md) — reading and answering your chats from a phone's browser
   on the same network: pairing it, unpairing it, and what it can reach.
+- [AgentBox Connect](connect.md) — signing in to an AgentBox account to reach your computers from
+  your phone and other computers, from anywhere, with no hub of your own.
 - [Project memory](memory.md) — events, memories, tasks, artifacts, reports, consolidation, and
   the context builder that assembles what an agent is told.
 - [The token ledger and Claude accounts](tokens.md) — `token_usage`, `agentbox tokens`, multiple

@@ -57,6 +57,7 @@ jobs:
       go: ${{ steps.paths.outputs.go }}
       desktop: ${{ steps.paths.outputs.desktop }}
       mobile: ${{ steps.paths.outputs.mobile }}
+      connect: ${{ steps.paths.outputs.connect }}
       vuln: ${{ steps.paths.outputs.vuln }}
       macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
@@ -398,6 +399,32 @@ jobs:
       - run: npm --prefix mobile run typecheck
 
       - run: npm --prefix mobile test
+
+  # AgentBox Connect's Worker (connect/): its tests run inside workerd with D1.
+  connect:
+    name: Connect service
+    needs: changes
+    if: needs.changes.outputs.connect == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-connect-${{ runner.os }}-${{ hashFiles('connect/package-lock.json') }}
+          restore-keys: npm-connect-${{ runner.os }}-
+
+      - run: npm --prefix connect ci --no-audit --no-fund
+
+      - run: npm --prefix connect run typecheck
+
+      - run: npm --prefix connect test
 
   # The macOS agentbox, as a release builds it: with cgo, which the
   # experimental vz driver's bindings to Apple's Virtualization framework need

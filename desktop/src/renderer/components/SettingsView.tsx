@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Globe,
   Sparkles,
   SquareTerminal,
   Sun,
@@ -85,6 +86,7 @@ import { ConnectorsTab } from "./ConnectorsTab";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { phoneGroups } from "./PhoneSettings";
+import { connectGroups } from "./ConnectSettings";
 import { SettingsPage, keepScroll, openSettingsSection, type SectionIcons } from "./SettingsPage";
 import { SettingNote, SettingRow } from "./ui/settings";
 import { EnvironmentSwitcher } from "./EnvironmentSwitcher";
@@ -1140,6 +1142,13 @@ function InstalledSettings({
             scope: "installation" as const,
             groups: phoneGroups(),
           },
+          {
+            id: "connect",
+            title: t("settings.section.connect.title"),
+            description: t("settings.section.connect.description"),
+            scope: "installation" as const,
+            groups: connectGroups(),
+          },
         ]
       : []),
     {
@@ -1646,6 +1655,7 @@ const sectionIcons: SectionIcons = {
   connectors: Plug,
   memory: Brain,
   phone: Smartphone,
+  connect: Globe,
   agents: Bot,
   resources: Cpu,
   accounts: KeyRound,

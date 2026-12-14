@@ -1309,6 +1309,16 @@ var migrations = []string{
 		resolved_at INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX review_notes_agent ON review_notes (project, agent)`,
+	// AgentBox Connect (connect.go): the session a Connect device redeemed
+	// is a phone like any other, marked with its device key, so revoking
+	// the device or signing out of Connect ends it. connect_keys are the
+	// device keys approved while new devices need approval.
+	`ALTER TABLE phones ADD COLUMN connect_key TEXT NOT NULL DEFAULT ''`,
+	`CREATE TABLE connect_keys (
+		jkt         TEXT PRIMARY KEY,
+		name        TEXT NOT NULL,
+		approved_at INTEGER NOT NULL
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

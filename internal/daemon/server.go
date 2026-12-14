@@ -219,6 +219,7 @@ type Server struct {
 	imageWaiters    int               // jobs waiting for the base image to be built (imagebuild.go)
 	remote          *remote.Connector // the connection to a hub, when this machine is an environment
 	lan             *lanState         // phones chatting from the local network or a tunnel (lan.go)
+	connect         *connectState     // AgentBox Connect, the hosted sign-in (connect.go)
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
@@ -336,6 +337,7 @@ func New(cfg Config) (*Server, error) {
 		toolUpdates:      newToolUpdates(),
 		terminalActivity: map[string]time.Time{},
 		lan:              newLANState(),
+		connect:          newConnectState(),
 		usageEvery:       usageInterval,
 		heavy:            newHeavyRuns(),
 		pressureEvery:    pressureInterval,
@@ -452,6 +454,8 @@ func (s *Server) Run(ctx context.Context) error {
 	s.serveImageCache(ctx)
 	s.applyLAN(ctx)
 	defer s.closeLAN()
+	s.startConnect(ctx)
+	defer s.closeConnect()
 	s.watchTheme(ctx)
 	defer s.fileWatches.closeAll()
 	// Run's own loops end with it, and it waits for them: deferred after the
@@ -958,6 +962,13 @@ func (s *Server) routes() http.Handler {
 	h("PATCH /v1/lan/phones/{id}", s.updateLANPhone)
 	h("GET /v1/lan/phones/{id}/audit", s.lanPhoneAudit)
 	h("PUT /v1/lan/host", s.lanHostReport)
+	h("GET /v1/connect", s.getConnect)
+	h("PATCH /v1/connect", s.updateConnect)
+	h("DELETE /v1/connect", s.unlinkConnect)
+	h("POST /v1/connect/link", s.linkConnect)
+	h("DELETE /v1/connect/link", s.cancelConnectLink)
+	h("POST /v1/connect/approve", s.approveConnect)
+	h("DELETE /v1/connect/devices/{key}", s.removeConnectDevice)
 	h("PUT /v1/lan/web/{version}/files/{path...}", s.putLANWebFile)
 	h("POST /v1/lan/web/{version}", s.installLANWeb)
 	mux.Handle(lanNetPrefix+"/", http.StripPrefix(lanNetPrefix, s.lanHandler(lanViaSocket)))

@@ -173,6 +173,11 @@ export function connectEvents(queryClient: QueryClient): void {
         // Phones: turned on or off, one paired or revoked (Settings, Phone).
         void queryClient.invalidateQueries({ queryKey: ['lan'] });
         break;
+      case T.EventConnect:
+        // AgentBox Connect: signed in or out, its tunnel, a device waiting
+        // for approval (Settings, Connect).
+        void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        break;
       case T.EventProject:
         void queryClient.invalidateQueries({ queryKey: ['projects'] });
         // The project's notes change with it: the lead writes them too.

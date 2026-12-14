@@ -84,6 +84,9 @@ type LANPhone struct {
 	// "merge" (pull requests, each confirmed on the phone). Pairing gives the
 	// first three; merge is only ever turned on in the app.
 	Scopes []string `json:"scopes"`
+	// Connect says it signed in through AgentBox Connect rather than with
+	// a QR code: signing this machine out of Connect ends its session.
+	Connect bool `json:"connect,omitempty"`
 }
 
 // UpdateLANPhoneRequest is PATCH /v1/lan/phones/{id}: what the phone may do

@@ -157,6 +157,13 @@ function providerQuery(provider?: string): string {
 export const api = {
   settings: () => call<T.Settings>('GET', '/v1/settings'),
   // Chatting from a phone on the local network.
+  connect: () => call<T.ConnectStatus>('GET', '/v1/connect'),
+  linkConnect: (req: T.ConnectLinkRequest) => call<T.ConnectStatus>('POST', '/v1/connect/link', req),
+  cancelConnectLink: () => call<void>('DELETE', '/v1/connect/link'),
+  unlinkConnect: () => call<T.ConnectStatus>('DELETE', '/v1/connect'),
+  updateConnect: (req: T.UpdateConnectRequest) => call<T.ConnectStatus>('PATCH', '/v1/connect', req),
+  approveConnect: (code: string) => call<T.ConnectStatus>('POST', '/v1/connect/approve', { code } satisfies T.ConnectApproveRequest),
+  removeConnectDevice: (key: string) => call<void>('DELETE', `/v1/connect/devices/${encodeURIComponent(key)}`),
   lan: () => call<T.LANStatus>('GET', '/v1/lan'),
   updateLAN: (req: T.UpdateLANRequest) => call<T.LANStatus>('PATCH', '/v1/lan', req),
   pairLAN: () => call<T.LANPairing>('POST', '/v1/lan/pairings'),
