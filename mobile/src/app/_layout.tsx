@@ -5,8 +5,8 @@
 // hand-built native stack.
 //
 //   /                      projects and their leads and agents (features/home)
-//   /pair                  signing in through a hub, or pairing by QR code or pasted link (features/pairing)
-//   /hub-connect           where the hub's sign-in comes back to (connection/hub.ts)
+//   /pair                  signing in to AgentBox Connect, or pairing by QR code or pasted link (features/pairing)
+//   /connect               where AgentBox Connect's sign-in comes back to (connection/connectSession.ts)
 //   /chat/<project>        a project's chat, its lead's (features/threads)
 //   /chat/<project>/<name> an agent's chat
 //   /review/<project>      ready to review, with media, and Merge (features/review)
@@ -24,7 +24,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { api } from '../connection/api.ts';
 import { bootState, recordCrash, startBoot } from '../connection/boot.ts';
 import { connect } from '../connection/events.ts';
-import { loadHub } from '../connection/hubSession.ts';
+import { loadConnect } from '../connection/connectSession.ts';
 import { loadSession, refreshPhone, unpair, useSession } from '../connection/session.ts';
 import { usePushRegistration } from '../features/notifications/push.ts';
 import { setLanguage, speakPhoneLanguage, useT } from '../lib/i18n.tsx';
@@ -38,9 +38,9 @@ speakPhoneLanguage();
 if (Platform.OS === 'web' && typeof document !== 'undefined') document.body.style.backgroundColor = colors.bg;
 // How the last start ended comes first: after a crash on start, what was
 // kept of the computer's data is cleared before anything is read (boot.ts).
-// The hub's sign-in first: without a machine, the pairing screen lists its
-// machines rather than asking to sign in.
-void startBoot().then(loadHub).then(loadSession);
+// The Connect account first: without a computer open, the pairing screen
+// lists its computers rather than asking to sign in.
+void startBoot().then(loadConnect).then(loadSession);
 
 // Paired: the events, the computer's language, the phone's scopes.
 function Paired({ queryClient }: { queryClient: QueryClient }) {
@@ -107,7 +107,7 @@ export default function RootLayout() {
               <Stack.Protected guard={!session}>
                 <Stack.Screen name="pair" />
               </Stack.Protected>
-              <Stack.Screen name="hub-connect" />
+              <Stack.Screen name="connect" />
             </Stack>
           </KeyboardAvoidingView>
         </ErrorBoundary>
