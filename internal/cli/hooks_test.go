@@ -91,7 +91,7 @@ func startFakeHooksDaemon(t *testing.T) *fakeHooksDaemon {
 	mux.HandleFunc("POST /v1/projects/{p}/hooks/{id}/test", func(w http.ResponseWriter, r *http.Request) {
 		var req api.HookTestRequest
 		body(r, "test", &req)
-		reply(w, api.HookRun{Name: "ticket", Agent: "sample", DryRun: !req.Call, OK: true, Arguments: `{"title":"x"}`, At: time.Now()})
+		reply(w, api.HookRun{Name: "ticket", Agent: "sample", DryRun: !req.Call, OK: req.Vars["fail"] != "1", Error: "boom", Arguments: `{"title":"x"}`, At: time.Now()})
 	})
 	srv := &http.Server{Handler: mux}
 	go func() { _ = srv.Serve(ln) }()
@@ -177,6 +177,22 @@ func TestHooksCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain(t, out, "Called for sample")
+	for _, extra := range [][]string{nil, {"--json"}} {
+		out, err = run(t, "", append([]string{"hooks", "test", "web", "ticket", "--call", "--var", "fail=1"}, extra...)...)
+		if err == nil {
+			t.Errorf("a failed test exited 0 (%v)", extra)
+		}
+		mustContain(t, out, "sample")
+	}
+	if _, err := run(t, "", "hooks", "create", "web", "big", "--event", "before_create", "--connector", "c", "--tool", "t",
+		"--args-file", "-"); err == nil {
+		t.Error("empty arguments were accepted")
+	}
+	huge := "{}" + strings.Repeat(" ", 1<<20) + "junk"
+	out, err = run(t, huge, "hooks", "create", "web", "big", "--event", "before_create", "--connector", "c", "--tool", "t", "--args-file", "-")
+	if err == nil || !strings.Contains(out+err.Error(), "over") {
+		t.Errorf("oversized stdin was accepted: %v", err)
+	}
 	if _, err := run(t, "", "hooks", "test", "web", "ticket", "--before", "novalue"); err == nil {
 		t.Error("a --before with no = was accepted")
 	}

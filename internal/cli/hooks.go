@@ -151,6 +151,9 @@ func newHooksShowCmd(a *app) *cobra.Command {
 	return cmd
 }
 
+// maxHookArgs is the most a hook's arguments may be, read from a file or stdin.
+const maxHookArgs = 1 << 20
+
 // hookFlags are the fields create and edit share.
 type hookFlags struct {
 	event, connector, tool, args, argsFile, when string
@@ -197,12 +200,15 @@ func (h *hookFlags) request(cmd *cobra.Command) (api.HookRequest, error) {
 		var b []byte
 		var err error
 		if h.argsFile == "-" {
-			b, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), 1<<20))
+			b, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxHookArgs+1))
 		} else {
 			b, err = os.ReadFile(h.argsFile)
 		}
 		if err != nil {
 			return req, err
+		}
+		if len(b) > maxHookArgs {
+			return req, fmt.Errorf("the arguments are over %d bytes", maxHookArgs)
 		}
 		text = string(b)
 	}
@@ -331,10 +337,15 @@ one of the agent's hook variables.`,
 				return err
 			}
 			if asJSON {
-				return printJSON(cmd, run)
+				err = printJSON(cmd, run)
+			} else {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), describeHookTest(run))
 			}
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), describeHookTest(run))
-			return nil
+			if err == nil && !run.OK {
+				// The daemon answers 200 for a test that failed: say so to a script.
+				return exitCodeError(1)
+			}
+			return err
 		},
 	}
 	f := cmd.Flags()
