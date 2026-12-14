@@ -44,6 +44,7 @@ func (r Results) Empty() bool {
 // matching no memory at all, and the memories are the part that was worth
 // asking for.
 func (s *Store) Search(ctx context.Context, project, query string, limit int) (Results, error) {
+	s.syncRepo(ctx, project)
 	limit = limitOf(limit)
 	out, err := s.searchBM25(ctx, project, query, rerankPoolFor(limit))
 	if err != nil {
@@ -320,6 +321,11 @@ const (
 	// restatements it is worth about one point of importance, and no count
 	// is worth more than two. Memories only.
 	weightConfirmed = 0.05
+	// weightAuthor puts a person's word, the user's or a lead's, a little
+	// ahead of an agent's and a distillation's (author.go): at most what
+	// one kind step is worth, so it settles near-ties and nothing more.
+	// Memories only.
+	weightAuthor = 0.05
 
 	// recencyHalfLife is how old a row has to be before recency's contribution
 	// to its score halves. 14 days: short enough that this week outranks last
@@ -347,7 +353,8 @@ func rerank(r Results, limit int) Results {
 		return m.CreatedAt, weightRecency*recencyScore(m.CreatedAt) +
 			weightImportance*importanceScore(m.Importance) +
 			weightKind*kindScore(m.Kind) +
-			weightConfirmed*confirmationScore(m.Confirmations)
+			weightConfirmed*confirmationScore(m.Confirmations) +
+			weightAuthor*authorScore(m.Author)
 	})
 	r.Events = rerankRows(r.Events, limit, func(e Event) (time.Time, float64) {
 		return e.At, 0
@@ -426,7 +433,7 @@ func importanceScore(importance int) float64 {
 // happened — the least likely of the five to be the answer to a fresh query.
 func kindScore(kind string) float64 {
 	switch kind {
-	case KindProject, KindDecision:
+	case KindInstruction, KindProject, KindDecision:
 		return 1
 	case KindDiscovery, KindIssue:
 		return 0.6

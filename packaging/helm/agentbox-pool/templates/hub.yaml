@@ -1,0 +1,273 @@
+{{- $fullname := include "agentbox-pool.fullname" . }}
+{{- $sqlite := eq .Values.database.mode "sqlite" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  type: {{ .Values.hub.service.type }}
+  selector:
+    {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.hub.service.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  {{- if $sqlite }}
+  # One hub on SQLite: the volume is ReadWriteOnce, and SQLite takes one
+  # writer, so the old pod must be gone before the new one starts. Upgrades
+  # without downtime need Postgres (database.mode postgres or external).
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  # Several replicas on Postgres (the hub's cluster.go): each runner's and
+  # environment's tunnel is in one of them, the database says which, and the
+  # others pass requests for it there on the internal port. A rolling update
+  # adds a new pod before it takes an old one away (maxSurge 1,
+  # maxUnavailable 0), and the old one hands its tunnels over as it drains.
+  replicas: {{ .Values.hub.replicas }}
+  strategy:
+    {{- toYaml .Values.hub.strategy | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 8 }}
+      {{- $annotations := deepCopy (.Values.hub.podAnnotations | default dict) }}
+      {{- if .Values.hub.metrics.enabled }}
+      {{- $annotations = merge $annotations (dict "prometheus.io/scrape" "true" "prometheus.io/port" (toString .Values.hub.metrics.port) "prometheus.io/path" "/metrics") }}
+      {{- end }}
+      {{- with $annotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # The hub never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.hub.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      # Long enough for the drain (hub.drain.timeout) and a margin: the hub
+      # hands its tunnels over and finishes what is in flight, then exits.
+      terminationGracePeriodSeconds: {{ .Values.hub.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hub
+          image: {{ include "agentbox-pool.hubImage" . | quote }}
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          args:
+            - --listen
+            - 0.0.0.0:8080
+            {{- with .Values.hub.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          env:
+            - name: AGENTBOX_HUB_DB
+              {{- if $sqlite }}
+              value: sqlite:/data/hub.db
+              {{- else }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "agentbox-pool.databaseSecretName" . }}
+                  key: {{ include "agentbox-pool.databaseSecretKey" . }}
+              {{- end }}
+            {{- with .Values.keda.maxReplicaCount }}
+            # The pool's size, which the hub's console shows it against.
+            - name: AGENTBOX_HUB_POOL_MAX
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.hub.cost }}
+            {{- if .spotPerHour }}
+            # What the pool's machines cost, and a runner's requests (as
+            # runner.yaml makes them), which the console estimates it from.
+            {{- $runner := deepCopy $.Values.runner.resources }}
+            {{- if $.Values.runner.docker.enabled }}
+            {{- $runner = mergeOverwrite $runner (deepCopy ($.Values.runner.docker.resources | default dict)) }}
+            {{- end }}
+            - name: AGENTBOX_HUB_POOL_COST
+              value: {{ dict
+                  "hubPerHour" (.hubPerHour | default 0 | float64)
+                  "hubDiskPerMonth" (.hubDiskPerMonth | default 0 | float64)
+                  "databasePerMonth" (.databasePerMonth | default 0 | float64)
+                  "nodeSize" (.nodeSize | default "")
+                  "spotPerHour" (.spotPerHour | float64)
+                  "payAsYouGoPerHour" (.payAsYouGoPerHour | default 0 | float64)
+                  "minNodes" (.minNodes | default 0 | int)
+                  "maxNodes" (.maxNodes | default 0 | int)
+                  "node" (.node | default dict)
+                  "runner" ($runner.requests | default dict)
+                  "budgetPerMonth" (.budgetPerMonth | default 0 | float64)
+                | toJson | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.hub.poolRetention }}
+            # How long ended placements are kept; unset: for ever.
+            - name: AGENTBOX_HUB_POOL_RETENTION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.hub.metrics.enabled }}
+            - name: AGENTBOX_HUB_METRICS_LISTEN
+              value: {{ printf "0.0.0.0:%v" .Values.hub.metrics.port | quote }}
+            {{- end }}
+            {{- with .Values.hub.url }}
+            - name: AGENTBOX_HUB_URL
+              value: {{ . | trimSuffix "/" | quote }}
+            {{- end }}
+            {{- if .Values.hub.auth.everyoneAdmin }}
+            # Every signed-in user has the owner's rights.
+            - name: AGENTBOX_HUB_EVERYONE_ADMIN
+              value: "true"
+            {{- end }}
+            {{- with .Values.hub.auth.entra }}
+            {{- if .enabled }}
+            - name: AGENTBOX_HUB_ENTRA_TENANT
+              value: {{ required "hub.auth.entra.tenantId: the directory (tenant) ID, when hub.auth.entra.enabled" .tenantId | quote }}
+            - name: AGENTBOX_HUB_ENTRA_CLIENT_ID
+              value: {{ required "hub.auth.entra.clientId: the application (client) ID, when hub.auth.entra.enabled" .clientId | quote }}
+            - name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "hub.auth.entra.clientSecret.existingSecret: the Secret with the client secret, when hub.auth.entra.enabled" .clientSecret.existingSecret | quote }}
+                  key: {{ .clientSecret.key | default "client-secret" | quote }}
+            {{- end }}
+            {{- end }}
+            # Told to stop: unready at once, serving as before for drain.delay
+            # while the Service drops it (the image has no shell for a
+            # preStop sleep), then hands its tunnels over, for up to
+            # drain.timeout in all.
+            - name: AGENTBOX_HUB_DRAIN_DELAY
+              value: {{ .Values.hub.drain.delay | quote }}
+            - name: AGENTBOX_HUB_DRAIN_TIMEOUT
+              value: {{ .Values.hub.drain.timeout | quote }}
+            {{- if not $sqlite }}
+            # One replica of several (cluster.go): the others reach it on the
+            # internal port at its pod's IP, with the secret they share.
+            - name: AGENTBOX_HUB_INTERNAL_LISTEN
+              value: "0.0.0.0:8081"
+            - name: AGENTBOX_HUB_REPLICA_ID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: AGENTBOX_HUB_REPLICA_HOST
+              valueFrom:
+                fieldRef: {fieldPath: status.podIP}
+            - name: AGENTBOX_HUB_INTERNAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "agentbox-pool.internalSecretName" . }}
+                  key: {{ include "agentbox-pool.internalSecretKey" . }}
+            {{- end }}
+            {{- with .Values.hub.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if not $sqlite }}
+            - name: internal
+              containerPort: 8081
+            {{- end }}
+            {{- if .Values.hub.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.hub.metrics.port }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 150
+          # Ready while the database answers and the hub isn't going away:
+          # what the Service sends requests by. Alive is /healthz.
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.hub.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $sqlite }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $sqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-hub-data" $fullname) .Values.database.sqlite.persistence.existingClaim }}
+        {{- end }}
+      {{- with .Values.hub.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.hub.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.hub.affinity }}
+      affinity:
+        {{- toYaml .Values.hub.affinity | nindent 8 }}
+      {{- else if and (not $sqlite) .Values.hub.spread }}
+      # Apart where they can be: one node going takes one replica, not all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 20 }}
+      {{- end }}
+      {{- if .Values.hub.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml .Values.hub.topologySpreadConstraints | nindent 8 }}
+      {{- else if and (not $sqlite) .Values.hub.spread }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
+      {{- end }}

@@ -93,6 +93,20 @@ func (b *builder) add(it api.ChatItem) {
 		return
 	}
 	switch it.Kind {
+	case "notice":
+		// Only what happened to the agent itself: removed, restored.
+		if it.Lifecycle == "" {
+			return
+		}
+		b.steps = append(b.steps, api.TimelineStep{
+			Kind:   api.TimelineKindLifecycle,
+			Title:  firstLine(it.Text),
+			Start:  it.CreatedAt,
+			End:    it.CreatedAt,
+			Lines:  clip(strings.Split(strings.TrimSpace(it.Text), "\n")),
+			Status: it.Lifecycle,
+			Item:   it.ID,
+		})
 	case "user", "aside":
 		if it.Woken || strings.TrimSpace(it.Text) == "" {
 			return

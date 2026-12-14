@@ -488,6 +488,15 @@ func TestPrintAgent(t *testing.T) {
 	if strings.Contains(out, "Chat with it") {
 		t.Errorf("an AI-less agent shouldn't be offered chat:\n%s", out)
 	}
+
+	// A pool agent's machine is a runner pod, copied from nothing here, with
+	// no address on this machine's network.
+	buf.Reset()
+	printAgent(cmd, api.Agent{Ref: "pawly/agent-03", AI: "claude", Interface: "chat", Placement: "pool:aks", Branch: "agentbox/agent-03", BaseRef: "main", Worktree: "/workspace"}, time.Second)
+	out = buf.String()
+	if !strings.Contains(out, "a runner pod of the pool aks") || strings.Contains(out, "copy of") || strings.Contains(out, "  ip") {
+		t.Errorf("printAgent of a pool agent:\n%s", out)
+	}
 }
 
 func TestNotRunning(t *testing.T) {

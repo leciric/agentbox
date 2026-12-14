@@ -60,6 +60,14 @@ test('a daemon being started is starting, whatever the last attempt said', () =>
   assert.equal(machineStatus(vm('off'), { state: 'connecting', starting }).tone, 'busy');
 });
 
+test('a daemon that is there but slow is slow: not starting, and not lost', () => {
+  const slow = { state: 'connecting', slow: true, error: 'slow to answer' } as const;
+  assert.deepEqual([machineStatus(vm('running'), slow).kind, machineStatus(vm('running'), slow).tone], ['slow', 'warn']);
+  assert.equal(machineStatus(null, slow).kind, 'slow');
+  // The VM's own state still comes first.
+  assert.equal(machineStatus(vm('paused'), slow).kind, 'paused');
+});
+
 test('elapsed reads as a clock', () => {
   assert.equal(elapsed(-5), '0:00');
   assert.equal(elapsed(42_900), '0:42');

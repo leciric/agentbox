@@ -151,6 +151,15 @@ type ConnectResult struct {
 	Connector Connector `json:"connector"`
 }
 
+// ConnectorTool is one of a connector's tools, as GET
+// /v1/projects/{project}/connectors/{name}/tools lists them: what the app's
+// hook editor picks a hook's tool from.
+type ConnectorTool struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 // SelfConnector is a connector as the agent it is given to sees it, on the
 // in-agent socket: GET /v1/self/connectors.
 type SelfConnector struct {
@@ -206,7 +215,8 @@ const (
 // ScanConnectorsRequest is the body of POST /v1/connectors/scan: the MCP
 // servers the user's own AI tools have, as they would be imported into
 // Project ("" for AgentBox-wide): Claude Code (~/.claude.json, and its
-// projects'), Claude Desktop, Codex, OpenCode, Cursor and Gemini CLI.
+// projects'), Claude Desktop, Codex, OpenCode, Cursor, Gemini CLI and GitHub
+// Copilot CLI.
 type ScanConnectorsRequest struct {
 	Project string `json:"project,omitempty"`
 }
@@ -261,8 +271,8 @@ type ConnectorCandidate struct {
 
 // ConnectorSource is one AI tool that has a server.
 type ConnectorSource struct {
-	// Tool is "claude", "claude-desktop", "codex", "opencode", "cursor" or
-	// "gemini".
+	// Tool is "claude", "claude-desktop", "codex", "opencode", "cursor",
+	// "gemini" or "copilot".
 	Tool string `json:"tool"`
 	// Name is what the tool calls it.
 	Name string `json:"name"`

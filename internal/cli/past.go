@@ -127,7 +127,7 @@ func newPastShowCmd(a *app) *cobra.Command {
 			if p.Task != "" {
 				_, _ = fmt.Fprintf(out, "\nTask:\n%s\n", p.Task)
 			}
-			_, _ = fmt.Fprintf(out, "\nRead its chat with: agentbox chat %s\nContinue it with: agentbox past continue %s\n", p.Ref, p.Ref)
+			_, _ = fmt.Fprintf(out, "\nRead its chat with: agentbox chat %s\nRestore it with: agentbox restore %s\nContinue it with: agentbox past continue %s\n", p.Ref, p.Ref, p.Ref)
 			return nil
 		},
 	}

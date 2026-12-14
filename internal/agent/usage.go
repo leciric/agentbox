@@ -3,14 +3,19 @@ package agent
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"agentbox/internal/agentrt"
+	"agentbox/internal/incus"
+	"agentbox/internal/runnerapi"
 	"agentbox/internal/state"
 )
 
@@ -24,6 +29,9 @@ type AgentUsage struct {
 	// disks over the sample, in bytes a second, from its cgroup's io.stat.
 	DiskRead  int64
 	DiskWrite int64
+	// Pod is the runner's report for an agent whose machine is a pool's
+	// pod, which no cgroup on this host has: what the rest was read from.
+	Pod *runnerapi.Usage
 }
 
 type HostUsage struct {
@@ -43,86 +51,194 @@ type HostUsage struct {
 
 // Usage samples the host and every agent twice, interval apart, to measure CPU use.
 func (m *Manager) Usage(ctx context.Context, interval time.Duration) (HostUsage, []AgentUsage, error) {
-	agents, err := m.Store.Agents(ctx, "")
+	before, err := m.sampleUsage(ctx)
 	if err != nil {
 		return HostUsage{}, nil, err
 	}
-	hostBefore, err := hostCPU()
-	if err != nil {
-		return HostUsage{}, nil, err
-	}
-	// Disk IO is a rate the same way CPU is: counters read on both sides of
-	// the interval. A host or agent whose counters can't be read shows none.
-	diskBefore, diskErr := hostDiskIO("/proc/diskstats", sysRoot)
-	ioBefore := map[string]ioBytes{}
-	for _, a := range agents {
-		if io, ok := cgroupIO(agentCgroup(cgroupRoot, a.Instance), sysRoot); ok {
-			ioBefore[a.Instance] = io
-		}
-	}
-	before, err := m.Incus.Instances(ctx)
-	if err != nil {
-		return HostUsage{}, nil, err
-	}
-	start := time.Now()
 	select {
 	case <-ctx.Done():
 		return HostUsage{}, nil, ctx.Err()
 	case <-time.After(interval):
 	}
-	after, err := m.Incus.Instances(ctx)
-	if err != nil {
-		return HostUsage{}, nil, err
-	}
-	hostAfter, err := hostCPU()
-	if err != nil {
-		return HostUsage{}, nil, err
-	}
-	diskAfter, diskAfterErr := hostDiskIO("/proc/diskstats", sysRoot)
-	elapsed := time.Since(start)
+	host, usage, _, err := m.UsageSince(ctx, before)
+	return host, usage, err
+}
 
-	host := HostUsage{Cores: HostCores()}
-	if total := hostAfter.total - hostBefore.total; total > 0 {
-		host.CPU = 100 * (1 - float64(hostAfter.idle-hostBefore.idle)/float64(total))
+// UsageSample is what one look at the host and its agents read: the
+// counters a rate is measured between, and Incus's listing of every instance,
+// which ListFrom reads the agents' states from as well.
+type UsageSample struct {
+	Instances []incus.Instance
+	agents    []state.Agent
+	at        time.Time
+	cpu       cpuTimes
+	disk      ioBytes
+	diskErr   error
+	io        map[string]ioBytes
+	pods      map[string]runnerapi.Usage // reports of machines that are pods, by instance
+}
+
+// podUsageAge is how old a pod's report may be for the usage loop: a little
+// less than the loop's own interval, so each tick asks for a fresh one.
+const podUsageAge = 10 * time.Second
+
+// readPods asks every pod among agents for its report, all at once: each is
+// a round trip through a hub. A pod that doesn't answer has none.
+func readPods(ctx context.Context, rt agentrt.Reported, agents []state.Agent) map[string]runnerapi.Usage {
+	out := map[string]runnerapi.Usage{}
+	if rt == nil {
+		return out
 	}
-	if diskErr == nil && diskAfterErr == nil {
-		host.DiskRead, host.DiskWrite = ioRate(diskBefore, diskAfter, elapsed.Seconds())
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, a := range agents {
+		if a.Instance == "" || !rt.Has(a.Instance) {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u, err := rt.Usage(ctx, a.Instance, podUsageAge)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			out[a.Instance] = u
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// withPod is inst with what its pod reported in place of the Incus state it
+// has none of.
+func withPod(inst incus.Instance, u runnerapi.Usage) incus.Instance {
+	if inst.Status != "Running" {
+		return inst
+	}
+	st := &incus.InstanceState{}
+	st.CPU.Usage = u.CPUUsec * 1000
+	st.Memory.Usage = u.Memory
+	st.Processes = u.Processes
+	inst.State = st
+	return inst
+}
+
+// UsageSince measures use from since to now, with one more look, which it
+// returns for the next call to measure from. Called on a timer, that is one
+// listing of Incus's instances a tick, where Usage takes two and waits
+// between them. A nil since is Usage over a second.
+func (m *Manager) UsageSince(ctx context.Context, since *UsageSample) (HostUsage, []AgentUsage, *UsageSample, error) {
+	if since == nil {
+		before, err := m.sampleUsage(ctx)
+		if err != nil {
+			return HostUsage{}, nil, nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return HostUsage{}, nil, nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+		since = before
+	}
+	now, err := m.sampleUsage(ctx)
+	if err != nil {
+		return HostUsage{}, nil, nil, err
+	}
+	host, usage, err := m.usageBetween(ctx, since, now)
+	return host, usage, now, err
+}
+
+// sampleUsage reads every counter a rate is measured between, and lists
+// Incus's instances.
+func (m *Manager) sampleUsage(ctx context.Context) (*UsageSample, error) {
+	agents, err := m.Store.Agents(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	smp := &UsageSample{agents: agents, io: map[string]ioBytes{}}
+	if smp.cpu, err = hostCPU(); err != nil {
+		return nil, err
+	}
+	// Disk IO is a rate the same way CPU is: counters read on both sides of
+	// the interval. A host or agent whose counters can't be read shows none.
+	smp.disk, smp.diskErr = hostDiskIO("/proc/diskstats", sysRoot)
+	for _, a := range agents {
+		if io, ok := cgroupIO(agentCgroup(cgroupRoot, a.Instance), sysRoot); ok {
+			smp.io[a.Instance] = io
+		}
+	}
+	if smp.Instances, err = m.Runtime.Instances(incus.Fresh(ctx)); err != nil {
+		return nil, err
+	}
+	smp.pods = readPods(ctx, agentrt.ReportedOf(m.Runtime), agents)
+	for i, inst := range smp.Instances {
+		if u, ok := smp.pods[inst.Name]; ok {
+			smp.Instances[i] = withPod(inst, u)
+			smp.io[inst.Name] = ioBytes{read: uint64(u.DiskRead), write: uint64(u.DiskWrite)}
+		}
+	}
+	smp.at = time.Now()
+	return smp, nil
+}
+
+// usageBetween is the host's and each agent's use between two samples, the
+// agents being after's.
+func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) (HostUsage, []AgentUsage, error) {
+	elapsed := after.at.Sub(before.at)
+	host := HostUsage{Cores: HostCores()}
+	if total := after.cpu.total - before.cpu.total; total > 0 && after.cpu.total > before.cpu.total {
+		host.CPU = 100 * (1 - float64(after.cpu.idle-before.cpu.idle)/float64(total))
+	}
+	if before.diskErr == nil && after.diskErr == nil && elapsed > 0 {
+		host.DiskRead, host.DiskWrite = ioRate(before.disk, after.disk, elapsed.Seconds())
 	}
 	if p, ok := hostPressure("/proc/pressure"); ok {
 		host.Pressure = &p
 	}
+	var err error
 	if host.MemTotal, host.MemUsed, err = hostMemory(); err != nil {
 		return HostUsage{}, nil, err
 	}
-	if host.PoolUsed, host.PoolTotal, err = m.Incus.PoolSpace(ctx, "default"); err != nil {
+	// A runtime with no storage pool of its own has none to show.
+	if host.PoolUsed, host.PoolTotal, err = m.storage().PoolSpace(ctx, "default"); err != nil && !errors.Is(err, agentrt.ErrUnsupported) {
 		return HostUsage{}, nil, err
 	}
 
 	cpuBefore := map[string]int64{}
-	for _, inst := range before {
+	for _, inst := range before.Instances {
 		if inst.State != nil {
 			cpuBefore[inst.Name] = inst.State.CPU.Usage
 		}
 	}
 	current := map[string]int{}
-	for i, inst := range after {
+	for i, inst := range after.Instances {
 		current[inst.Name] = i
 	}
-	usage := make([]AgentUsage, 0, len(agents))
-	for _, a := range agents {
+	usage := make([]AgentUsage, 0, len(after.agents))
+	for _, a := range after.agents {
 		u := AgentUsage{Agent: a, State: "missing"}
 		if i, ok := current[a.Instance]; ok {
-			inst := after[i]
+			inst := after.Instances[i]
 			u.State = displayState(inst.Status)
 			if inst.State != nil {
 				u.Memory = agentMemory(cgroupRoot, a.Instance, inst.State.Memory.Usage)
 				u.Processes = inst.State.Processes
-				if prev, ok := cpuBefore[a.Instance]; ok && inst.State.CPU.Usage >= prev {
+				if prev, ok := cpuBefore[a.Instance]; ok && inst.State.CPU.Usage >= prev && elapsed > 0 {
 					u.CPU = 100 * float64(inst.State.CPU.Usage-prev) / float64(elapsed.Nanoseconds())
 				}
-				if prev, ok := ioBefore[a.Instance]; ok {
-					if io, ok := cgroupIO(agentCgroup(cgroupRoot, a.Instance), sysRoot); ok {
+				if prev, ok := before.io[a.Instance]; ok && elapsed > 0 {
+					if io, ok := after.io[a.Instance]; ok {
 						u.DiskRead, u.DiskWrite = ioRate(prev, io, elapsed.Seconds())
+					}
+				}
+				if pod, ok := after.pods[a.Instance]; ok {
+					u.Pod = &pod
+					// The same report both times (Usage's second apart, within
+					// the runner's interval): its own measure of its last one.
+					if prev, ok := before.pods[a.Instance]; ok && prev.At.Equal(pod.At) {
+						u.CPU = pod.CPU
 					}
 				}
 			}
@@ -152,6 +268,19 @@ func HostMemory() int64 {
 	if n, err := strconv.ParseInt(os.Getenv(VMMemoryCapEnv), 10, 64); err == nil && n > 0 {
 		return n
 	}
+	total, _, err := hostMemory()
+	if err != nil {
+		return 0
+	}
+	return total
+}
+
+// MemoryNow is the memory this machine has right now, in bytes:
+// /proc/meminfo's MemTotal, less what a balloon holds of it. In a Cloud
+// Hypervisor VM it moves as the host plugs memory in and takes it back
+// (virtio-mem), where HostMemory is the cap it may grow to. 0 when
+// /proc/meminfo can't be read.
+func MemoryNow() int64 {
 	total, _, err := hostMemory()
 	if err != nil {
 		return 0
@@ -197,14 +326,20 @@ func hostCPU() (cpuTimes, error) {
 }
 
 // cgroupRoot is where cgroup2 is mounted. Incus runs each container in
-// lxc.payload.<instance> under it, or, until it restarts, in
+// lxc.payload.<instance> under it or in its agentbox.agents, or, until it restarts, in
 // agentbox/<instance> inside an earlier release's shared budget (agentCgroup).
 const cgroupRoot = "/sys/fs/cgroup"
 
 // agentCgroup is the directory of an agent's cgroup: lxc.payload.<instance>
-// at the root, or inside the shared budget's parent for a machine an earlier
-// release started there and nothing has restarted since.
+// in the agents' parent (sharedmemory.go), or at the root for a machine
+// started before it was placed there, or inside the shared budget's parent
+// for a machine an earlier release started there and nothing has restarted
+// since.
 func agentCgroup(root, instance string) string {
+	shared := filepath.Join(root, AgentsCgroup, "lxc.payload."+instance)
+	if _, err := os.Stat(shared); err == nil {
+		return shared
+	}
 	inside := filepath.Join(root, oldBudgetCgroup, instance)
 	if _, err := os.Stat(inside); err == nil {
 		return inside

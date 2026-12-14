@@ -15,7 +15,7 @@ import (
 	"agentbox/internal/report"
 )
 
-// fakeReports stands in for agentbox.linting.dev's report endpoint, and keeps
+// fakeReports stands in for useagentbox.dev's report endpoint, and keeps
 // what it's sent.
 type fakeReports struct {
 	mu   sync.Mutex

@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import type * as T from '../../shared/api';
 import { api } from './api.ts';
@@ -12,6 +12,9 @@ import { searchMedia } from './media.ts';
 // in where it sorts, a changed one is replaced, a deleted one taken out.
 
 export const mediaPageSize = 40;
+
+// mediaCacheTime is how long a closed Media view's items and counts stay cached.
+export const mediaCacheTime = 30 * 60_000;
 
 // MediaScope is one Media list: whose items, and what its filters keep.
 export interface MediaScope {
@@ -54,22 +57,59 @@ export function mediaQuery(scope: MediaScope, cursor = ''): URLSearchParams {
   return q;
 }
 
-// useMediaPages is a Media list, loaded a page at a time: fetchNextPage reads
-// the next. It isn't refetched on a timer: the media events keep it current.
-export function useMediaPages(scope: MediaScope) {
-  return useInfiniteQuery({
+// mediaPagesOptions is a Media list's query, shared by the view and what
+// reads its first page ahead of it (prefetchMedia).
+function mediaPagesOptions(scope: MediaScope, enabled = true) {
+  return {
+    enabled,
     queryKey: ['mediaPages', scopeKey(scope)],
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam }: { pageParam: string }) => {
       const q = mediaQuery(scope, pageParam);
       q.set('limit', String(mediaPageSize));
       return api.mediaPage(q);
     },
     initialPageParam: '',
-    getNextPageParam: (last) => last.next || undefined,
+    getNextPageParam: (last: T.MediaPage | undefined) => last?.next || undefined,
     staleTime: Infinity,
+    // Kept while closed, so opening a view again shows its items at once
+    // rather than after the daemon answers again: half an hour, not the
+    // five minutes queries get.
+    gcTime: mediaCacheTime,
+  };
+}
+
+function mediaCountsOptions(scope: MediaScope) {
+  return { queryKey: ['mediaCounts', scopeKey(scope)], queryFn: () => api.mediaCounts(mediaQuery(scope)), gcTime: mediaCacheTime };
+}
+
+// useMediaPages is a Media list, loaded a page at a time: fetchNextPage reads
+// the next. It isn't refetched on a timer: the media events keep it current.
+// enabled false reads nothing, for a view showing only Hatch pages.
+export function useMediaPages(scope: MediaScope, enabled = true) {
+  return useInfiniteQuery({
+    ...mediaPagesOptions(scope, enabled),
     // A new filter or search keeps the last one's items until its own come.
     placeholderData: keepPreviousData,
   });
+}
+
+// prefetchMedia reads a Media view's first page and its counts before it
+// opens, when the pointer comes to its tab or the tab is focused: a person's
+// click follows their hover by a few hundred ms, which is longer than the
+// daemon takes to answer, so the view opens on items already there. One that
+// has them, or is reading them, isn't asked again.
+export function prefetchMedia(queryClient: QueryClient, scope: MediaScope): void {
+  void queryClient.prefetchInfiniteQuery(mediaPagesOptions(scope));
+  void queryClient.prefetchQuery({ ...mediaCountsOptions(scope), staleTime: 10_000 });
+}
+
+// usePrefetchMedia is prefetchMedia as a tab's handlers.
+// Pointer-down too: a touch, or a click with no pointer moving to it first,
+// still starts the read before the click lands.
+export function usePrefetchMedia(scope: MediaScope): { onPointerEnter: () => void; onPointerDown: () => void; onFocus: () => void } {
+  const queryClient = useQueryClient();
+  const prefetch = () => prefetchMedia(queryClient, scope);
+  return { onPointerEnter: prefetch, onPointerDown: prefetch, onFocus: prefetch };
 }
 
 // useNextPageNear reads the next page when the viewer, open on item index of
@@ -83,7 +123,7 @@ export function useNextPageNear(pages: { hasNextPage: boolean; isFetchingNextPag
 
 // useMediaCounts is the counts on a Media list's filters.
 export function useMediaCounts(scope: MediaScope) {
-  return useQuery({ queryKey: ['mediaCounts', scopeKey(scope)], queryFn: () => api.mediaCounts(mediaQuery(scope)), placeholderData: keepPreviousData });
+  return useQuery({ ...mediaCountsOptions(scope), placeholderData: keepPreviousData });
 }
 
 // inScope is whether a list's filters keep an item. Unseen isn't asked: an
@@ -97,7 +137,7 @@ export function inScope(scope: MediaScope, item: T.MediaItem): boolean {
     (!scope.kinds?.length || scope.kinds.includes(item.kind)) &&
     (!scope.only || scope.only === item.kind) &&
     (!scope.favorite || item.favorite === true) &&
-    searchMedia([item], scope.q ?? '').length > 0
+    (!scope.q?.trim() || searchMedia([item], scope.q).length > 0)
   );
 }
 
@@ -107,8 +147,14 @@ function newer(a: T.MediaItem, b: T.MediaItem): boolean {
   return at > 0 || (at === 0 && a.id > b.id);
 }
 
+// pageItems is a page's items, [] when the page or its list didn't arrive
+// (the daemon sends a nil list as null), and without holes.
+export function pageItems(page: T.MediaPage | undefined): T.MediaItem[] {
+  return Array.isArray(page?.items) ? page.items.filter(Boolean) : [];
+}
+
 function mapItems(data: MediaPages, fn: (items: T.MediaItem[]) => T.MediaItem[]): MediaPages {
-  return { ...data, pages: data.pages.map((page) => ({ ...page, items: fn(page.items) })) };
+  return { ...data, pages: (data.pages ?? []).map((page) => ({ ...page, items: fn(pageItems(page)) })) };
 }
 
 // withMediaItem is a list's pages once an item from a media event is in
@@ -116,21 +162,21 @@ function mapItems(data: MediaPages, fn: (items: T.MediaItem[]) => T.MediaItem[])
 // where it sorts when it's new and the list keeps it, if the pages loaded
 // reach that far (an older item comes with its own page).
 export function withMediaItem(data: MediaPages, scope: MediaScope, item: T.MediaItem): MediaPages {
-  const has = data.pages.some((page) => page.items.some((i) => i.id === item.id));
+  const has = (data.pages ?? []).some((page) => pageItems(page).some((i) => i.id === item.id));
   if (item.removed) return has ? mapItems(data, (items) => items.filter((i) => i.id !== item.id)) : data;
   if (has) return mapItems(data, (items) => items.map((i) => (i.id === item.id ? { ...item, unseen: item.unseen || i.unseen } : i)));
   if (!inScope(scope, item)) return data;
-  const pages = data.pages;
+  const pages = data.pages ?? [];
   for (let p = 0; p < pages.length; p++) {
-    const at = pages[p].items.findIndex((i) => newer(item, i));
+    const at = pageItems(pages[p]).findIndex((i) => newer(item, i));
     if (at >= 0) {
-      const items = [...pages[p].items.slice(0, at), item, ...pages[p].items.slice(at)];
+      const items = [...pageItems(pages[p]).slice(0, at), item, ...pageItems(pages[p]).slice(at)];
       return { ...data, pages: pages.map((page, i) => (i === p ? { ...page, items } : page)) };
     }
   }
   const last = pages.at(-1);
   if (!last || last.next) return data; // older than what's loaded
-  return { ...data, pages: [...pages.slice(0, -1), { ...last, items: [...last.items, item] }] };
+  return { ...data, pages: [...pages.slice(0, -1), { ...last, items: [...pageItems(last), item] }] };
 }
 
 // eachMediaList calls fn with every Media list in the cache, and stores what
@@ -155,7 +201,7 @@ export function applyMediaEvent(queryClient: QueryClient, item: T.MediaItem): vo
 export function setMediaUnseen(queryClient: QueryClient, unseen: boolean, ids: ReadonlySet<string>, all = false): void {
   eachMediaList(queryClient, (data) => {
     const hit = (m: T.MediaItem) => (all || ids.has(m.id)) && (m.unseen ?? false) !== unseen;
-    if (!data.pages.some((page) => page.items.some(hit))) return data;
+    if (!(data.pages ?? []).some((page) => pageItems(page).some(hit))) return data;
     return mapItems(data, (items) => items.map((m) => (hit(m) ? { ...m, unseen } : m)));
   });
   void queryClient.invalidateQueries({ queryKey: ['mediaCounts'] });
@@ -165,10 +211,10 @@ export function setMediaUnseen(queryClient: QueryClient, unseen: boolean, ids: R
 export function isMediaUnseen(queryClient: QueryClient, id: string): boolean {
   return queryClient
     .getQueriesData<MediaPages>({ queryKey: ['mediaPages'] })
-    .some(([, data]) => data?.pages.some((page) => page.items.some((m) => m.id === id && m.unseen)));
+    .some(([, data]) => data?.pages?.some((page) => pageItems(page).some((m) => m.id === id && m.unseen)));
 }
 
 // loadedItems is a list's pages as one list.
 export function loadedItems(data: InfiniteData<T.MediaPage, unknown> | undefined): T.MediaItem[] {
-  return data?.pages.flatMap((page) => page.items) ?? [];
+  return data?.pages?.flatMap((page) => pageItems(page)) ?? [];
 }
