@@ -30,13 +30,11 @@ const (
 	GoalCleared = "cleared"
 )
 
-// The checks the daemon can verify itself (GoalCheck.Kind).
+// The checks the daemon can verify itself (GoalCheck.Kind). There were two
+// more, pr_open and ci_green: they are refused now, and ignored in goals kept
+// from before (the pull request watcher already tells an agent when its
+// pull request's checks fail or it conflicts).
 const (
-	// GoalCheckPROpen passes when the agent has an open pull request.
-	GoalCheckPROpen = "pr_open"
-	// GoalCheckCIGreen passes when the agent's pull request has checks and
-	// every one of them passed.
-	GoalCheckCIGreen = "ci_green"
 	// GoalCheckCommand passes when Command exits 0, run in the agent's
 	// worktree in its own machine.
 	GoalCheckCommand = "command"
@@ -64,13 +62,13 @@ type GoalSpec struct {
 
 // GoalCheck is one thing the daemon verifies of a goal.
 type GoalCheck struct {
-	Kind string `json:"kind"` // pr_open, ci_green or command
+	Kind string `json:"kind"` // command
 	// Command is a command's shell line.
 	Command string `json:"command,omitempty"`
 	// Met is how it went the last time it ran; absent before it has.
 	Met *bool `json:"met,omitempty"`
-	// Detail is what was found the last time: the pull request, the checks
-	// still running, the end of the command's output.
+	// Detail is what was found the last time: the end of the command's
+	// output.
 	Detail string `json:"detail,omitempty"`
 }
 

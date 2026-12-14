@@ -21,7 +21,13 @@ import (
 
 // wakeIncus is statefulIncus that logs every command it is given, in order,
 // so a test can see when the machine started against what came after.
-const wakeIncus = "exec 9>\"$INCUS_INSTANCES_FILE.lock\"; flock 9\necho \"incus $*\" >> \"$INCUS_LOG\"\n" + statefulIncus
+// A goal's command check naming failingGoalCheck fails in it; every other
+// exec passes.
+const wakeIncus = "exec 9>\"$INCUS_INSTANCES_FILE.lock\"; flock 9\necho \"incus $*\" >> \"$INCUS_LOG\"\n" +
+	"case \"$*\" in exec*\"" + failingGoalCheck + "\"*) echo 'not there yet' >&2; exit 1 ;; esac\n" + statefulIncus
+
+// failingGoalCheck is a goal command check that fails under wakeIncus.
+const failingGoalCheck = "test -e done.txt"
 
 // promptTool is an AI tool that starts a session and ends every turn at
 // once, keeping the prompts it was given.

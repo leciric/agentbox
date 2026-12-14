@@ -27,7 +27,6 @@ its turns, runs the --check checks, sending it back with what is missing until t
 out. An idle or finished agent goes back to work on it; a working one reads it mid-turn. A new goal
 replaces the one it had. --clear stops AgentBox checking it.`,
 		Example: `  agentbox goal pawly/agent-01
-  agentbox goal pawly/agent-01 "the reminders page is merged-ready" --check pr_open --check ci_green
   agentbox goal pawly/agent-01 "tests pass" --check "go test ./..." --budget 5
   agentbox goal pawly/agent-01 --clear`,
 		Args: cobra.RangeArgs(1, 2),
@@ -76,7 +75,7 @@ replaces the one it had. --clear stops AgentBox checking it.`,
 				return err
 			}
 			if ag.Goal == nil || ag.Goal.Status == api.GoalCleared {
-				_, _ = fmt.Fprintf(out, "%s has no goal. Set one with: agentbox goal %s \"<what done looks like>\" --check pr_open\n", ref, ref)
+				_, _ = fmt.Fprintf(out, "%s has no goal. Set one with: agentbox goal %s \"<what done looks like>\" --check \"<command>\"\n", ref, ref)
 				return nil
 			}
 			printGoal(out, ag.Goal)
@@ -84,7 +83,7 @@ replaces the one it had. --clear stops AgentBox checking it.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringArrayVar(&checks, "check", nil, "pr_open, ci_green (its pull request's checks all passed), or a shell command that must exit 0 in its worktree; repeat it for several")
+	f.StringArrayVar(&checks, "check", nil, "a shell command that must exit 0 in its worktree; repeat it for several")
 	f.IntVar(&budget, "budget", 0, fmt.Sprintf("the most times the agent is sent back (default %d, at most %d)", api.DefaultGoalBudget, api.MaxGoalBudget))
 	f.BoolVar(&clear, "clear", false, "clear its goal: AgentBox stops checking it")
 	return cmd

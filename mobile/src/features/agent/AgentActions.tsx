@@ -10,7 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ellipsis, Moon, Pause, Play, Square, Target, X, type LucideIcon } from '../../ui/lucide.tsx';
 import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type * as T from '../../shared/api.ts';
 import { api } from '../../connection/api.ts';
 import { useT } from '../../lib/i18n.tsx';
@@ -166,15 +166,6 @@ function GoalForm({ agent, name, back, close }: Props) {
         />
         <Text style={styles.hint}>{t('goal.edit.objectiveHint')}</Text>
         <Text style={styles.label}>{t('goal.edit.checks')}</Text>
-        {(['prOpen', 'ciGreen'] as const).map((key) => {
-          const label = t(key === 'prOpen' ? 'goal.check.pr_open' : 'goal.check.ci_green');
-          return (
-            <View key={key} style={styles.switchRow}>
-              <Text style={styles.goalText}>{label}</Text>
-              <Switch value={draft[key]} onValueChange={(v) => set(key, v)} accessibilityLabel={label} trackColor={{ true: colors.brand500 }} />
-            </View>
-          );
-        })}
         {/* Command checks the goal already has are kept and shown; adding one is the computer's. */}
         {commands.map((c) => (
           <Text key={c} style={styles.hint}>
@@ -319,7 +310,6 @@ const styles = StyleSheet.create({
   row: { gap: 4 },
   goalBox: { borderRadius: 12, backgroundColor: colors.surface, padding: 12, gap: 4 },
   goalText: { color: colors.primary, fontSize: 14, lineHeight: 19, flexShrink: 1 },
-  switchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   input: { minHeight: 90, maxHeight: 200, borderRadius: 12, backgroundColor: colors.raised, color: colors.primary, padding: 12, fontSize: 15, textAlignVertical: 'top' },
   budget: { minHeight: 44 },
   checking: { flexDirection: 'row', alignItems: 'center', gap: 8 },

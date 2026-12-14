@@ -18,7 +18,7 @@ func TestAgentTasksAreKeptUntilHandedOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := "Move agents' worktrees onto the VM's disk.\n\n- keep Open in editor working\n- leave the hub alone"
-	goal := &api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}, Budget: 3}
+	goal := &api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckCommand, Command: "go test ./..."}}, Budget: 3}
 	at := time.Now().Truncate(time.Millisecond)
 	for _, tk := range []AgentTask{
 		{Project: "pawly", Agent: "agent-02", Text: "second", CreatedAt: at.Add(time.Second)},

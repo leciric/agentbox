@@ -15,7 +15,6 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
-	"agentbox/internal/credentials"
 	"agentbox/internal/state"
 )
 
@@ -200,73 +199,6 @@ func cmpEnv(name, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// TestGoalChecksAgainstARealPullRequest runs a goal's pr_open and ci_green
-// checks the way goalAfterTurn does, against a real pull request on GitHub:
-// an agent whose branch is at the pull request's head, in a clone of this
-// repository. No model runs. It needs AGENTBOX_GOAL_PR (the pull request's
-// number), AGENTBOX_GOAL_SHA (its head commit, which this repository must
-// have) and GH_TOKEN; AGENTBOX_GOAL_REPO is the repository, owner/name
-// (leciric/agentbox by default).
-func TestGoalChecksAgainstARealPullRequest(t *testing.T) {
-	number, sha, token := os.Getenv("AGENTBOX_GOAL_PR"), os.Getenv("AGENTBOX_GOAL_SHA"), cmpEnv("GH_TOKEN", os.Getenv("GITHUB_TOKEN"))
-	if number == "" || sha == "" || token == "" {
-		t.Skip("set AGENTBOX_GOAL_PR, AGENTBOX_GOAL_SHA and GH_TOKEN to check a real pull request")
-	}
-	ctx := context.Background()
-	here, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	d := startTestDaemon(t, root, statefulIncus, testConfig{instances: `[` + liveInstanceOf("agentbox", "agent-01") + `]`})
-	d.setGitHub(t, "https://api.github.com")
-	if err := (credentials.Store{Dir: d.paths.Credentials()}).SaveGitHubToken("", token); err != nil {
-		t.Fatal(err)
-	}
-	repo := filepath.Join(root, "repos", "agentbox")
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	if out, err := exec.Command("git", "clone", "--quiet", "--shared", "--branch", "main", strings.TrimSpace(string(here)), repo).CombinedOutput(); err != nil {
-		t.Fatalf("clone: %v\n%s", err, out)
-	}
-	git(repo, "remote", "set-url", "origin", "https://github.com/"+cmpEnv("AGENTBOX_GOAL_REPO", "leciric/agentbox")+".git")
-	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
-		t.Fatal(err)
-	}
-	worktree := d.paths.Worktree("agentbox", "agent-01")
-	git(repo, "worktree", "add", "--quiet", "-b", "agentbox/goal-check", worktree, sha)
-	a := state.Agent{
-		Project: "agentbox", Name: "agent-01", Title: "Goal checks", Instance: "ab-agentbox-agent-01",
-		AI: "claude", Branch: "agentbox/goal-check", BaseRef: "main", BaseCommit: git(repo, "merge-base", "main", sha),
-		Worktree: worktree, Status: state.AgentReady, CreatedAt: time.Now(), Interface: state.InterfaceChat,
-	}
-	if err := d.srv.store.AddAgent(ctx, a); err != nil {
-		t.Fatal(err)
-	}
-	g := api.AgentGoal{Objective: "PR #" + number + " is open and green", Source: api.GoalSourceAgentBox, Status: api.GoalActive, Budget: 1,
-		Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}, {Kind: api.GoalCheckCIGreen}}}
-	missing := d.srv.runGoalChecks(ctx, a, &g)
-	for _, c := range g.Checks {
-		t.Logf("%s: met=%v, %s", c.Kind, *c.Met, c.Detail)
-	}
-	t.Logf("missing: %q", missing)
-	if !*g.Checks[0].Met || !strings.Contains(g.Checks[0].Detail, "#"+number) {
-		t.Errorf("pr_open = %+v, want #%s open", g.Checks[0], number)
-	}
-	if !strings.Contains(g.Checks[1].Detail, "#"+number) {
-		t.Errorf("ci_green = %+v, want a verdict on #%s", g.Checks[1], number)
-	}
-	if want := os.Getenv("AGENTBOX_GOAL_CI"); want != "" && fmt.Sprint(*g.Checks[1].Met) != want {
-		t.Errorf("ci_green met = %v, want %s", *g.Checks[1].Met, want)
-	}
 }
 
 func liveInstanceOf(project, name string) string {

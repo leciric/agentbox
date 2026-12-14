@@ -1,5 +1,6 @@
 import { Check, CircleAlert, CircleCheck, CircleSlash, Target, X } from 'lucide-react';
 import type * as T from '../../shared/api';
+import { commandChecks } from '../lib/goal';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn } from '../lib/utils';
 import { aiLabel } from './state';
@@ -60,6 +61,7 @@ function GoalDetails({ goal, ai }: { goal: T.AgentGoal; ai?: string }) {
 // checks, how far it got, and what is missing.
 function GoalFacts({ goal, ai }: { goal: T.AgentGoal; ai?: string }) {
   const t = useT();
+  const checks = commandChecks(goal.checks);
   const facts = [
     goal.source === 'agentbox' ? t('goal.source.agentbox') : t('goal.source.tool', { tool: ai ? aiLabel(ai) : 'AI' }),
     goal.checked > 0 && t('goal.checked', { count: goal.checked }),
@@ -67,13 +69,13 @@ function GoalFacts({ goal, ai }: { goal: T.AgentGoal; ai?: string }) {
   ].filter(Boolean);
   return (
     <>
-      {(goal.checks ?? []).length > 0 && (
+      {checks.length > 0 && (
         <ul className="space-y-0.5" data-goal-checks>
-          {goal.checks!.map((c, i) => (
+          {checks.map((c, i) => (
             <li key={i} className="flex min-w-0 items-start gap-1.5" data-goal-check={c.kind} data-met={c.met === undefined ? 'unknown' : String(c.met)}>
               {c.met === undefined ? <Target className="mt-0.5 size-3 shrink-0 opacity-60" /> : c.met ? <Check className="mt-0.5 size-3 shrink-0 text-emerald-300" /> : <X className="mt-0.5 size-3 shrink-0 text-rose-300" />}
               <span className="min-w-0 break-words">
-                {c.kind === 'command' ? t('goal.check.command', { command: c.command ?? '' }) : t(c.kind === 'ci_green' ? 'goal.check.ci_green' : 'goal.check.pr_open')}
+                {t('goal.check.command', { command: c.command ?? '' })}
                 {c.detail && <span className="opacity-70"> — {c.detail}</span>}
               </span>
             </li>
@@ -83,7 +85,7 @@ function GoalFacts({ goal, ai }: { goal: T.AgentGoal; ai?: string }) {
       <p className="opacity-70">{facts.join(' · ')}</p>
       {/* What is missing, when the checks above don't already say: a tool's
           own check's reason, or why it is blocked. */}
-      {goal.lastUnmet && goal.status !== 'met' && (goal.status === 'blocked' || !(goal.checks ?? []).length) && (
+      {goal.lastUnmet && goal.status !== 'met' && (goal.status === 'blocked' || !checks.length) && (
         <p className="break-words opacity-80">{t('goal.lastUnmet', { why: goal.lastUnmet })}</p>
       )}
     </>

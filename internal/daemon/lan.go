@@ -960,10 +960,10 @@ var lanGoalRoute = regexp.MustCompile(`^/v1/agents/([^/]+)/([^/]+)/goal$`)
 func lanGoalRefusal(spec api.GoalSpec, have *api.AgentGoal) string {
 	for _, c := range spec.Checks {
 		// Read as checkGoal will store it, trimmed: " command " is a command.
-		// Only the two named checks pass freely; anything else is held to
-		// being a command check the goal already has.
+		// A removed kind passes here for checkGoal to refuse with why; anything
+		// else is held to being a command check the goal already has.
 		kind, command := strings.TrimSpace(c.Kind), strings.TrimSpace(c.Command)
-		if kind == api.GoalCheckPROpen || kind == api.GoalCheckCIGreen {
+		if removedGoalCheck(kind) {
 			continue
 		}
 		kept := kind == api.GoalCheckCommand && have != nil && have.Status != api.GoalCleared && slices.ContainsFunc(have.Checks, func(h api.GoalCheck) bool {

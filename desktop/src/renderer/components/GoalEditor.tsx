@@ -12,8 +12,7 @@ import { Button } from './ui/button';
 import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input, Textarea } from './ui/input';
-import { Switch } from './ui/switch';
-import { budgetOK, draftOf, emptyGoal, GoalMaxBudget, specOf, type GoalDraft } from '../lib/goal';
+import { budgetOK, commandChecks, draftOf, emptyGoal, GoalMaxBudget, specOf, type GoalDraft } from '../lib/goal';
 
 export { budgetOK, emptyGoal, specOf, type GoalDraft };
 
@@ -36,18 +35,6 @@ export function GoalFields({ value, onChange, autoFocus }: { value: GoalDraft; o
           data-goal-objective-input
         />
       </Field>
-      <div className="grid gap-2">
-        <span className="text-ui font-medium text-tertiary">{t('goal.edit.checks')}</span>
-        <label className="flex items-center justify-between gap-3 text-ui text-secondary">
-          <span>{t('goal.check.pr_open')}</span>
-          <Switch checked={value.prOpen} onCheckedChange={(v) => set('prOpen', v)} aria-label={t('goal.check.pr_open')} data-goal-check-input="pr_open" />
-        </label>
-        <label className="flex items-center justify-between gap-3 text-ui text-secondary">
-          <span>{t('goal.check.ci_green')}</span>
-          <Switch checked={value.ciGreen} onCheckedChange={(v) => set('ciGreen', v)} aria-label={t('goal.check.ci_green')} data-goal-check-input="ci_green" />
-        </label>
-        <p className="text-xs text-subtle">{t('goal.edit.checksHint')}</p>
-      </div>
       <Field label={t('goal.edit.commands')} htmlFor={`${id}-commands`} hint={t('goal.edit.commandsHint')}>
         <Textarea
           id={`${id}-commands`}
@@ -157,7 +144,7 @@ export function GoalBar({ agent, onEdit }: { agent: T.Agent; onEdit: () => void 
   if (!goal || goal.status === 'cleared') return null;
   const s = styleOf(goal.status);
   const Icon = s.icon;
-  const checks = goal.checks ?? [];
+  const checks = commandChecks(goal.checks);
   const passed = checks.filter((c) => c.met === true).length;
   const facts = [
     checks.length > 0 && t('goal.bar.checks', { passed, total: checks.length }),
@@ -182,7 +169,7 @@ export function GoalBar({ agent, onEdit }: { agent: T.Agent; onEdit: () => void 
           {checks.map((c, i) => (
             <span key={`c${i}`} className="inline-flex min-w-0 items-center gap-1" data-agent-goal-check={c.kind} data-met={c.met === undefined ? 'unknown' : String(c.met)}>
               <span className={cn(c.met === true ? 'text-emerald-300' : c.met === false ? 'text-rose-300' : 'opacity-60')}>{c.met === true ? '✓' : c.met === false ? '✗' : '·'}</span>
-              <span className="min-w-0 truncate">{c.kind === 'command' ? t('goal.check.command', { command: c.command ?? '' }) : t(c.kind === 'ci_green' ? 'goal.check.ci_green' : 'goal.check.pr_open')}</span>
+              <span className="min-w-0 truncate">{t('goal.check.command', { command: c.command ?? '' })}</span>
             </span>
           ))}
         </div>
