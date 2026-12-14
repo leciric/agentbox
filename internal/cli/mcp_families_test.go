@@ -70,7 +70,7 @@ func TestLeadToolsDoWhatTheOldOnesDid(t *testing.T) {
 		{"compare_group", "compare_group", `{"group":"g"}`, "GET /v1/project/groups/g"},
 		{"recommend_agent", "compare_group", `{"group":"g","recommend":"agent-01","why":"w"}`, "POST /v1/project/groups/g/recommend"},
 		{"tell_agent", "tell_agent", `{"agent":"agent-01","message":"m"}`, "POST /v1/project/agents/agent-01/chat/messages"},
-		{"set_goal", "tell_agent", `{"agent":"agent-01","goal":"g","goal_checks":["pr_open"]}`, "PUT /v1/project/agents/agent-01/goal"},
+		{"set_goal", "tell_agent", `{"agent":"agent-01","goal":"g","goal_checks":["make check"]}`, "PUT /v1/project/agents/agent-01/goal"},
 		{"clear_goal", "tell_agent", `{"agent":"agent-01","clear_goal":true}`, "DELETE /v1/project/agents/agent-01/goal"},
 		{"read_agent", "read_agent", `{"agent":"agent-01"}`, "GET /v1/project/agents/agent-01/chat"},
 		{"agent_diff", "read_agent", `{"agent":"agent-01","show":"diff"}`, "GET /v1/project/agents/agent-01/diff"},

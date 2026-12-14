@@ -903,6 +903,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 		// totals are in agentbox github usage either way.
 		github.DebugLog = s.logf
 	}
+	// Goals kept from before pr_open and ci_green were removed lose them.
+	loops.Go(func() { s.dropRemovedGoalChecks(ctx) })
 	loops.Go(func() { s.watchPullRequests(ctx) })
 	// Scheduled tasks, starting with any that fell due while it was down.
 	loops.Go(func() { s.runSchedules(ctx) })

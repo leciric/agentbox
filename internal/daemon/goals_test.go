@@ -26,12 +26,19 @@ func TestCheckGoal(t *testing.T) {
 			t.Errorf("%+v was taken", bad)
 		}
 	}
-	g, err := checkGoal(&api.GoalSpec{Objective: " Ship ", Checks: []api.GoalCheck{{Kind: "ci_green", Command: "ignored"}, {Kind: "command", Command: " go test ./x "}}})
+	g, err := checkGoal(&api.GoalSpec{Objective: " Ship ", Checks: []api.GoalCheck{{Kind: " command", Command: " go test ./x "}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Objective != "Ship" || g.Budget != api.DefaultGoalBudget || g.Checks[0].Command != "" || g.Checks[1].Command != "go test ./x" {
+	if g.Objective != "Ship" || g.Budget != api.DefaultGoalBudget || g.Checks[0].Kind != "command" || g.Checks[0].Command != "go test ./x" {
 		t.Errorf("goal = %+v", g)
+	}
+	// The pull request and CI checks were removed, and asking for one says so.
+	for _, kind := range []string{"pr_open", " ci_green "} {
+		_, err := checkGoal(&api.GoalSpec{Objective: "x", Checks: []api.GoalCheck{{Kind: kind}, {Kind: "command", Command: "true"}}})
+		if err == nil || !strings.Contains(err.Error(), strings.TrimSpace(kind)+" was removed") {
+			t.Errorf("%q: %v, want it refused as removed", kind, err)
+		}
 	}
 }
 
@@ -67,7 +74,7 @@ func TestAGoalSendsTheAgentBackUntilItsBudgetIsSpent(t *testing.T) {
 	lead := leadReadyToChat(t, d, "hello-stack")
 	a := addAgent(t, d, repo, "hello-stack", "agent-01", "Open the PR")
 	g := api.AgentGoal{Objective: "a PR is open", Source: api.GoalSourceAgentBox, Status: api.GoalActive, Budget: 2,
-		Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}}
+		Checks: []api.GoalCheck{{Kind: api.GoalCheckCommand, Command: failingGoalCheck}}}
 	if err := d.srv.store.SetAgentGoal(ctx, state.AgentGoal{Project: a.Project, Agent: a.Name, AgentGoal: g}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +89,7 @@ func TestAGoalSendsTheAgentBackUntilItsBudgetIsSpent(t *testing.T) {
 	if n := tool.got("your goal isn't met yet"); n != 2 {
 		t.Errorf("sent back %d times, want 2", n)
 	}
-	if n := tool.got("no pull request from your branch yet"); n != 2 {
+	if n := tool.got("`" + failingGoalCheck + "` exits 0 in your worktree: failed"); n != 2 {
 		t.Errorf("told what is missing %d times, want 2", n)
 	}
 	got := d.srv.goalOf(ctx, a.Project, a.Name)
@@ -176,7 +183,7 @@ func TestAGoalSetOnARunningAgent(t *testing.T) {
 		t.Error("an agent with no goal had one cleared")
 	}
 
-	res, err := d.client.SetGoal(ctx, a.Ref(), api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}, Budget: 1})
+	res, err := d.client.SetGoal(ctx, a.Ref(), api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckCommand, Command: failingGoalCheck}}, Budget: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +313,7 @@ func TestAGoalIsCheckedWhenATurnEndsOnBackgroundWork(t *testing.T) {
 		return info.Goal
 	}
 
-	set(api.GoalCheck{Kind: api.GoalCheckPROpen})
+	set(api.GoalCheck{Kind: api.GoalCheckCommand, Command: failingGoalCheck})
 	d.srv.leadAsked(a)
 	waiting("Started the dev server; the PR comes next.", false)
 	g := goal()
@@ -333,7 +340,7 @@ func TestAGoalIsCheckedWhenATurnEndsOnBackgroundWork(t *testing.T) {
 	}
 
 	// It says it is blocked with work still running: blocked, and the user hears.
-	set(api.GoalCheck{Kind: api.GoalCheckPROpen})
+	set(api.GoalCheck{Kind: api.GoalCheckCommand, Command: failingGoalCheck})
 	waiting("I can't push.\n\nGOAL BLOCKED: I need a GitHub token", false)
 	if g := goal(); g.Status != api.GoalBlocked || g.LastUnmet != "The agent says: I need a GitHub token" {
 		t.Errorf("goal = %+v, want blocked on what it said", g)
@@ -358,7 +365,7 @@ func TestClearingABlockedGoalEndsItsAsking(t *testing.T) {
 	leadReadyToChat(t, d, "hello-stack")
 	a := addAgent(t, d, repo, "hello-stack", "agent-58", "Open the PR")
 	lead := api.NewClient(d.srv.leadSocketPath("hello-stack"))
-	if _, err := lead.SetAgentGoal(ctx, a.Name, api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}, Budget: 1}); err != nil {
+	if _, err := lead.SetAgentGoal(ctx, a.Name, api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckCommand, Command: failingGoalCheck}}, Budget: 1}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the goal to be blocked", func() bool {
@@ -382,6 +389,71 @@ func TestClearingABlockedGoalEndsItsAsking(t *testing.T) {
 	}
 	if o := d.srv.outcomesFromEvents(ctx, a.Project)[a.Ref()]; o.kind == api.AgentOutcomeAsking {
 		t.Errorf("a daemon started now would read it asking again: %+v", o)
+	}
+}
+
+// Goals kept from before pr_open and ci_green were removed lose them as the
+// daemon starts. One blocked with nothing else to check is cleared, and its
+// agent stops asking the user, now and in the events; one with a command
+// check keeps it and stays active.
+func TestRemovedGoalChecksAreDropped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tool := &sayTool{replies: []string{"Pushed and opened the PR."}}
+	d := restartDaemon(t, t.TempDir(), "Running", tool.launch)
+	repo := d.fixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	leadReadyToChat(t, d, "hello-stack")
+	a := addAgent(t, d, repo, "hello-stack", "agent-58", "Open the PR")
+	b := addAgent(t, d, repo, "hello-stack", "agent-59", "Fix the tests")
+	lead := api.NewClient(d.srv.leadSocketPath("hello-stack"))
+	if _, err := lead.SetAgentGoal(ctx, a.Name, api.GoalSpec{Objective: "a PR is open", Checks: []api.GoalCheck{{Kind: api.GoalCheckCommand, Command: failingGoalCheck}}, Budget: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent to ask", func() bool {
+		info, err := d.client.Agent(ctx, a.Ref())
+		return err == nil && info.Goal != nil && info.Goal.Status == api.GoalBlocked && info.Outcome == api.AgentOutcomeAsking && !d.srv.chat.Busy(a)
+	})
+	// As an earlier release kept them: a's blocked on pr_open alone, b's
+	// active on ci_green and a command.
+	legacy := func(ag state.Agent, status string, checks ...api.GoalCheck) {
+		t.Helper()
+		g, _, err := d.srv.store.AgentGoalOf(ctx, ag.Project, ag.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.Project, g.Agent, g.Source, g.Status, g.Checks = ag.Project, ag.Name, api.GoalSourceAgentBox, status, checks
+		if g.Objective == "" {
+			g.Objective, g.Budget = "tests pass", 5
+		}
+		if err := d.srv.store.SetAgentGoal(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	no := false
+	legacy(a, api.GoalBlocked, api.GoalCheck{Kind: "pr_open", Met: &no, Detail: "no pull request from your branch yet"})
+	legacy(b, api.GoalActive, api.GoalCheck{Kind: "ci_green"}, api.GoalCheck{Kind: api.GoalCheckCommand, Command: "go test ./..."})
+
+	d.srv.dropRemovedGoalChecks(ctx)
+
+	info, err := d.client.Agent(ctx, a.Ref())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Goal == nil || info.Goal.Status != api.GoalCleared || len(info.Goal.Checks) != 0 {
+		t.Errorf("a's goal = %+v, want cleared with no checks", info.Goal)
+	}
+	if info.Outcome == api.AgentOutcomeAsking || info.Outcome == "" {
+		t.Errorf("a's outcome is %q (%q), want it no longer asking", info.Outcome, info.OutcomeNote)
+	}
+	if o := d.srv.outcomesFromEvents(ctx, a.Project)[a.Ref()]; o.kind == api.AgentOutcomeAsking {
+		t.Errorf("a daemon started now would read it asking again: %+v", o)
+	}
+	gb := d.srv.goalOf(ctx, b.Project, b.Name)
+	if gb == nil || gb.Status != api.GoalActive || len(gb.Checks) != 1 || gb.Checks[0].Command != "go test ./..." {
+		t.Errorf("b's goal = %+v, want active with its command check alone", gb)
 	}
 }
 

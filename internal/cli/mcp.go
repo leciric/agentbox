@@ -320,7 +320,7 @@ func goalParams() map[string]any {
 	return map[string]any{
 		"goal": str("what done looks like, when AgentBox should hold it to that: " + goalHeld),
 		"goal_checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-			"description": "with goal: \"pr_open\", \"ci_green\" (its pull request's checks all passed), or a shell command that must exit 0 in its worktree"},
+			"description": "with goal: shell commands that must each exit 0 in its worktree"},
 		"goal_budget": map[string]any{"type": "integer", "description": "with goal: the most times it is sent back, 10 by default"},
 	}
 }
@@ -335,7 +335,9 @@ func goalSpec(goal string, checks []string, budget int) *api.GoalSpec {
 	for _, c := range checks {
 		switch c = strings.TrimSpace(c); c {
 		case "":
-		case api.GoalCheckPROpen, api.GoalCheckCIGreen:
+		case "pr_open", "ci_green":
+			// Removed: sent as the kind it was, for the daemon to refuse
+			// saying so, rather than run as a command that doesn't exist.
 			spec.Checks = append(spec.Checks, api.GoalCheck{Kind: c})
 		default:
 			spec.Checks = append(spec.Checks, api.GoalCheck{Kind: api.GoalCheckCommand, Command: c})

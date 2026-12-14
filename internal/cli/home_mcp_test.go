@@ -124,11 +124,12 @@ func TestHomeTools(t *testing.T) {
 
 	// Goals: at create, and on an agent that exists.
 	run("create_agent", `{"project":"pawly","title":"x","task":"y","goal":"CI is green","goal_checks":["ci_green","go test ./..."],"goal_budget":3}`)
+	// ci_green was removed: it goes as its kind, for the daemon to refuse, not as a command.
 	if g := created.Goal; g == nil || g.Objective != "CI is green" || g.Budget != 3 || len(g.Checks) != 2 ||
-		g.Checks[0].Kind != api.GoalCheckCIGreen || g.Checks[1].Command != "go test ./..." {
+		g.Checks[0].Kind != "ci_green" || g.Checks[0].Command != "" || g.Checks[1].Command != "go test ./..." {
 		t.Errorf("create_agent sent goal %+v", created.Goal)
 	}
-	if out := run("set_goal", `{"project":"pawly","agent":"agent-01","goal":"a PR is open","goal_checks":["pr_open"]}`); !strings.Contains(out, "working towards it now") || !strings.Contains(out, "a PR is open") {
+	if out := run("set_goal", `{"project":"pawly","agent":"agent-01","goal":"a PR is open","goal_checks":["gh pr view"]}`); !strings.Contains(out, "working towards it now") || !strings.Contains(out, "a PR is open") {
 		t.Errorf("set_goal said %q", out)
 	}
 	if out := run("set_goal", `{"project":"pawly","agent":"agent-01","clear_goal":true}`); !strings.Contains(out, "Cleared") {

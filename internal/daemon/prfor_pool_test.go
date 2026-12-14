@@ -22,8 +22,8 @@ import (
 )
 
 // A pool agent's commits live in its runner pod and on GitHub: its branch in
-// the project's repository stays at its base. prFor, which the goal's
-// pr_open and ci_green checks read, must bring the pushed branch back before
+// the project's repository stays at its base. prFor, which its finish and
+// review read, must bring the pushed branch back before
 // it looks for the pull request by the branch's commits, or a pool agent never
 // has one.
 func TestPrForFindsAPoolAgentsPullRequestFromItsPushedBranch(t *testing.T) {
@@ -141,9 +141,5 @@ func TestPrForFallsBackToTheAgentsBranchByName(t *testing.T) {
 	got := d.srv.prFor(ctx, a)
 	if got == nil || got.Number != 750 || got.State != "open" {
 		t.Fatalf("prFor = %+v; want #750, open, found by the agent's branch", got)
-	}
-	g := api.AgentGoal{Objective: "PR open", Checks: []api.GoalCheck{{Kind: api.GoalCheckPROpen}}}
-	if missing := d.srv.runGoalChecks(ctx, a, &g); len(missing) != 0 {
-		t.Errorf("pr_open still missing: %v", missing)
 	}
 }
