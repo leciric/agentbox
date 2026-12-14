@@ -525,7 +525,7 @@
   outline: 2px solid var(--ab-focus);
   outline-offset: 2px;
 }
-input:focus-visible,
+input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=button], [type=submit], [type=reset], [type=color], [type=image]):focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 [data-field]:focus-visible {
