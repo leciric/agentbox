@@ -217,7 +217,7 @@ function CandidateRow({
           onClick={onToggle}
           className={cn(
             'mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-md border transition-colors disabled:cursor-default',
-            checked ? 'border-transparent bg-brand-500 text-white' : 'border-line-vivid bg-sunken',
+            checked ? 'border-transparent bg-brand-500 text-on-brand' : 'border-line-vivid bg-sunken',
           )}
         >
           {checked && <Check className="size-3" strokeWidth={3} />}

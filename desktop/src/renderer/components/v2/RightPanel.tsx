@@ -352,7 +352,7 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
   if (!whose && !over && state.listFolded && !drawer) return <AgentStrip project={project} chat={chat} onSelect={onSelect} onUnfold={() => setPanel({ listFolded: false })} />;
   return (
     <div className="flex min-w-0 flex-1 flex-col" data-panel-view={preview ? 'preview' : (view ?? listTarget)} data-panel-whose={ref}>
-      <div ref={fit.row} className={cn('flex h-11 shrink-0 items-center overflow-hidden border-b border-line-faint pl-2 pr-1.5', fit.named ? 'gap-1.5' : 'gap-1')}>
+      <div ref={fit.row} className={cn('@container/panel-header flex h-11 shrink-0 items-center overflow-hidden border-b border-line-faint pl-2 pr-1.5', fit.named ? 'gap-1.5' : 'gap-1')}>
         {(whose || over) && !home && (
           <Tip label={t('panel.back')}>
             <Button
@@ -471,7 +471,7 @@ function WhoseTitle({ project, chat, whose, roomy, onSelect }: { project: string
 // ready to review), Files, Evidence and Schedules, in ViewSwitch's look.
 // Files is lit only while the repository shows its files: its Browser or
 // Timeline, from the ⋯, lights none.
-// Only the lit one is named, at any width, the others by their icon and count
+// Only the lit one is named where it fits, the others by their icon and count
 // (Pull requests by those ready only, when some are: how many are open is
 // in its tooltip). A project that turned Pull requests off has no such tab,
 // and nothing asks for its counts.
@@ -517,16 +517,16 @@ function LeadSwitch({ project, tab, files, count, pullsTab }: { project: string;
             aria-checked={on}
             aria-label={tip ?? label}
             onClick={() => setLeadTab(project, v)}
-            className={cn('relative flex h-7 min-w-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', named ? 'px-2.5' : 'shrink-0 px-2', on ? 'bg-surface-raised text-title' : 'text-subtle hover:text-title')}
+            className={cn('relative flex h-7 min-w-0 items-center gap-1 rounded-md text-micro font-medium transition-colors', named ? 'px-1.5' : 'shrink-0 px-1', on ? 'bg-surface-strong text-title' : 'text-subtle hover:text-title')}
             data-panel-lead-tab={v}
           >
             {dot && <FeatureDot dot={dot} />}
             <Icon className="size-3.5 shrink-0" />
-            {named && <span className="truncate">{label}</span>}
-            {v === 'agents' && count > 0 && <span className="shrink-0 rounded-full bg-surface-strong px-1.5 text-micro tabular-nums text-subtle">{count}</span>}
-            {v === 'pulls' && open > 0 && (named || !ready) && <span className="shrink-0 rounded-full bg-surface-strong px-1.5 text-micro tabular-nums text-subtle" data-panel-pulls-open={open}>{open}</span>}
+            {named && <span className="hidden truncate @min-[24rem]/panel-header:inline">{label}</span>}
+            {v === 'agents' && count > 0 && <span className="shrink-0 rounded-full bg-current/10 px-1 text-micro tabular-nums">{count}</span>}
+            {v === 'pulls' && open > 0 && (named || !ready) && <span className="shrink-0 rounded-full bg-current/10 px-1 text-micro tabular-nums" data-panel-pulls-open={open}>{open}</span>}
             {v === 'pulls' && ready > 0 && (
-              <span className="shrink-0 rounded-full bg-brand-500/15 px-1.5 text-micro font-medium tabular-nums text-brand-300 [:root[data-appearance=light]_&]:text-brand-600" data-panel-pulls-ready={ready}>
+              <span className="shrink-0 rounded-full bg-brand-500 px-1 text-micro font-medium tabular-nums text-on-brand" data-panel-pulls-ready={ready}>
                 {named ? t('v2.header.ready', { count: ready }) : ready}
               </span>
             )}
@@ -628,7 +628,7 @@ function ViewSwitch({ chat, whose, views, view, named, booted }: { chat: string;
             aria-checked={on}
             aria-label={label}
             onClick={() => setView(chat, whoseRef(whose), v)}
-            className={cn('relative flex h-7 shrink-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', shown ? 'px-2.5' : 'w-7 justify-center', on ? 'bg-surface-raised text-title' : 'text-subtle hover:text-title')}
+            className={cn('relative flex h-7 shrink-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', shown ? 'px-2.5' : 'w-7 justify-center', on ? 'bg-surface-strong text-title' : 'text-subtle hover:text-title')}
             data-panel-switch-view={v}
           >
             <Icon className="size-3.5 shrink-0" />

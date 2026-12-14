@@ -150,7 +150,7 @@ export function ReviewRow({ item, isNew, now, projects, onOpen }: { item: T.Revi
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex min-w-0 items-baseline gap-2">
             <span className={cn('truncate text-ui font-medium', done ? 'text-secondary' : 'text-primary', !item.title && 'font-mono')}>{item.title || item.agent}</span>
-            {isNew && <span className="shrink-0 rounded-full bg-brand-500 px-1.5 text-caption font-medium leading-4 text-white">{t('review.new')}</span>}
+            {isNew && <span className="shrink-0 rounded-full bg-brand-500 px-1.5 text-caption font-medium leading-4 text-on-brand">{t('review.new')}</span>}
             <span className="ml-auto shrink-0 text-caption text-subtle">{done && item.reviewedAt ? <VerdictText item={item} now={now} /> : timeAgo(item.finishedAt, now)}</span>
           </span>
           <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted">

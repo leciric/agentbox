@@ -605,6 +605,14 @@ export function ChatMenu({ agent }: { agent: T.Agent }) {
   );
 }
 
+function ChatMachines({ ai }: { ai: T.Agent['ai'] }) {
+  return (
+    <div className="chat-machines mb-5 flex h-12 w-40 items-center justify-center pt-2">
+      <AIIcon ai={ai} className="size-5 text-on-bright" />
+    </div>
+  );
+}
+
 function Hero({ agent }: { agent: T.Agent }) {
   const t = useT();
   const projectName = useProjectName(agent.project);
@@ -612,13 +620,8 @@ function Hero({ agent }: { agent: T.Agent }) {
   if (isHomeChat(agent.ref)) return <HomeHero agent={agent} />;
   return (
     <div className="flex min-h-[42vh] animate-slide-up flex-col items-center justify-center pt-6 text-center" data-chat-hero>
-      <div className="relative mb-5">
-        <div className="brand-gradient absolute inset-0 rounded-2xl opacity-25 blur-xl" />
-        <div className="relative flex size-12 items-center justify-center rounded-2xl border border-line-strong bg-overlay">
-          <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
-        </div>
-      </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
+      <ChatMachines ai={agent.ai} />
+      <h2 className="text-balance text-display font-semibold tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t.rich('chat.hero.project', {
           project: projectName,
@@ -633,13 +636,8 @@ function HomeHero({ agent }: { agent: T.Agent }) {
   const t = useT();
   return (
     <div className="flex min-h-[42vh] animate-slide-up flex-col items-center justify-center pt-6 text-center" data-chat-hero>
-      <div className="relative mb-5">
-        <div className="brand-gradient absolute inset-0 rounded-2xl opacity-25 blur-xl" />
-        <div className="relative flex size-12 items-center justify-center rounded-2xl border border-line-strong bg-overlay">
-          <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
-        </div>
-      </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.homeTitle')}</h2>
+      <ChatMachines ai={agent.ai} />
+      <h2 className="text-balance text-display font-semibold tracking-tight text-primary">{t('chat.hero.homeTitle')}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t('chat.hero.home')}
       </p>
@@ -652,13 +650,8 @@ function AgentHero({ agent }: { agent: T.Agent }) {
   const projectName = useProjectName(agent.project);
   return (
     <div className="flex min-h-[42vh] animate-slide-up flex-col items-center justify-center pt-6 text-center" data-chat-hero>
-      <div className="relative mb-5">
-        <div className="brand-gradient absolute inset-0 rounded-2xl opacity-25 blur-xl" />
-        <div className="relative flex size-12 items-center justify-center rounded-2xl border border-line-strong bg-overlay">
-          <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
-        </div>
-      </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
+      <ChatMachines ai={agent.ai} />
+      <h2 className="text-balance text-display font-semibold tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t.rich('chat.hero.agent', { tool: aiLabel(agent.ai), branch: <span className="font-mono text-ui text-muted">{agent.branch}</span> })}
       </p>

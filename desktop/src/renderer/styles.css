@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "@fontsource-variable/bricolage-grotesque";
 
 /* AgentBox's look. Its values are in tokens.css, generated from
    src/shared/design-tokens.json, which the native app's palette is generated
@@ -20,7 +21,7 @@
    zinc, slate or neutral utility: a component asks for the role it wants
    (text-muted, bg-surface-raised, border-line) and gets the mode's value.
 
-   The direction is a quiet one, after macOS:
+   Warm paper, ink and the orange of the box mark:
 
    - The window (ink) is one neutral, and the conversation is the same colour:
      content is not a card on a page. The chrome either side (rail) is a tint
@@ -29,14 +30,14 @@
      at least 4.5:1 on the window, the chat and a raised surface in both modes.
      Ghost is for what isn't read: a grip, a chevron, a divider's dash.
    - Surfaces (faint to vivid) are tints of the opposite of the ink, for hover,
-     selection and controls. A selected row is a surface, not the accent.
+     selection and controls. Active navigation uses an outline or inverted fill.
    - Lines (faint to heavy) are hairlines. Reach for line-faint between
      regions and line around a control; a box is the exception.
    - A panel is flat: one tint and a hairline, no gradient, and no shadow.
-     Only what floats casts one: shadow-pop under a menu or a popover,
-     shadow-modal under a dialog.
+     Menus and dialogs have soft shadows. The hard offset on a primary
+     action echoes the button on the homepage.
    - The brand is the one accent: a primary button, a link, a focus ring.
-     500 is the button's fill (white on it reads 4.6:1); 100 to 400 are text.
+     500 to 700 pair with on-brand for controls. Use 100 to 400 for text.
    - The status hues don't move with a theme, but light darkens each to stay
      4.5:1 on white.
    - Sunken, well, overlay, modal and scrim are depths: an input, a block of
@@ -73,6 +74,21 @@
   --ab-term-green: #047857;
   --ab-term-yellow: #a16207;
   --ab-term-red: #be123c;
+}
+
+/* Keep named palettes neutral where the default themes use warm paper. */
+:root:is([data-appearance="dracula"], [data-appearance="deep-ocean"]) {
+  --ab-rail: rgb(255 255 255 / 0.025);
+  --ab-surface-raised: rgb(255 255 255 / 0.06);
+  --ab-surface-strong: rgb(255 255 255 / 0.085);
+  --ab-surface-vivid: rgb(255 255 255 / 0.13);
+  --ab-line-faint: rgb(255 255 255 / 0.045);
+  --ab-line: rgb(255 255 255 / 0.07);
+  --ab-line-strong: rgb(255 255 255 / 0.1);
+  --ab-line-vivid: rgb(255 255 255 / 0.15);
+  --ab-line-heavy: rgb(255 255 255 / 0.25);
+  --ab-panel-top: rgb(255 255 255 / 0.03);
+  --ab-panel-bottom: var(--ab-panel-top);
 }
 
 /* Dracula (VS Code's Dracula Official), which AgentBox carries itself. Its
@@ -269,9 +285,7 @@
 }
 
 @theme {
-  /* The system's face where it is San Francisco, and Inter, the nearest to
-     it, everywhere else. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif;
+  --font-sans: "Bricolage Grotesque Variable", -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
 
   --color-brand-100: var(--ab-brand-100);
@@ -495,16 +509,18 @@
     scrollbar-width: thin;
     scrollbar-color: var(--ab-line-vivid) transparent;
   }
+}
 
-  /* Two pixels, offset, in the brand colour: rings drawn with Tailwind's
-     ring utilities at half strength were hard to see, in the review most. */
-  :focus-visible {
-    outline: 2px solid var(--ab-brand-400);
-    outline-offset: 2px;
-  }
-  :root[data-appearance="light"] :focus-visible {
-    outline-color: var(--ab-brand-600, #7c3aed);
-  }
+/* Outside the utility layer so controls which previously set outline-none
+   still show keyboard focus. Frame the whole composer for its text area. */
+:root :focus-visible:not(.chat-composer textarea),
+.chat-composer:has(textarea:focus-visible) {
+  outline: 3px solid var(--ab-brand-300);
+  outline-offset: 3px;
+}
+
+.chat-machines {
+  background: url("./components/chat/machines.svg") center / contain no-repeat;
 }
 
 @layer components {
@@ -521,6 +537,24 @@
       transform-origin: center;
       animation: brand-blink 6s infinite;
     }
+    /* Keep the hit area still while the box hops, including over the wordmark. */
+    .sidebar-brand:hover > svg {
+      transform-origin: bottom;
+      animation: sidebar-box-hop 640ms ease-in-out;
+    }
+    .sidebar-brand:hover .brand-eyes {
+      animation: sidebar-box-blink 640ms, brand-blink 6s 640ms infinite;
+    }
+  }
+  @keyframes sidebar-box-hop {
+    18% { transform: rotate(-7deg); }
+    46% { transform: translateY(-10px) rotate(9deg); }
+    72% { transform: rotate(-4deg); }
+    86% { transform: translateY(-2px) rotate(2deg); }
+  }
+  @keyframes sidebar-box-blink {
+    36%, 58% { transform: scaleY(1); }
+    45%, 49% { transform: scaleY(0.12); }
   }
   @keyframes brand-blink {
     0%, 93%, 100% { transform: scaleY(1); }
@@ -1058,11 +1092,13 @@ html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
   }
 }
 
-/* A nightly build (lib/nightly.ts): a few stars over a dusk wash behind the
-   sidebar's header, and the Nightly badge beside the name. The stars are dots
-   of --ab-star, pale on dark and indigo on light, and a handful twinkle unless
-   motion is reduced. The wash fades out before the header ends, so nothing
-   below it changes. */
+/* The header keeps its sky behind the controls. The channel badge and
+   twinkling stars are exclusive to nightly builds. */
+.box-masthead {
+  position: relative;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 65% 100%, color-mix(in srgb, var(--ab-brand-500) 20%, transparent), transparent 70%);
+}
 :root {
   --ab-star: rgb(255 255 255 / 0.7);
   --ab-night: rgb(99 102 241 / 0.16);
@@ -1074,8 +1110,7 @@ html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
 }
 
 .nightly-sky {
-  position: relative;
-  isolation: isolate;
+  background: radial-gradient(ellipse at 65% 100%, var(--ab-night), transparent 85%);
 }
 .nightly-sky::before,
 .nightly-sky::after {
@@ -1605,4 +1640,23 @@ body:has([data-office-chat]) [data-sonner-toaster][data-x-position="right"] {
    the messages: they stay in the app's own chat. */
 [data-office-chat] [data-page-stack] {
   display: none;
+}
+
+@layer components {
+  .box-action {
+    box-shadow: 3px 3px var(--ab-brand-500);
+  }
+  .box-action:hover {
+    box-shadow: 3px 3px var(--ab-inverted);
+  }
+}
+
+:root:not([data-appearance]) .box-action {
+  background-color: var(--ab-brand-500);
+  color: var(--ab-on-brand);
+  box-shadow: 3px 3px var(--ab-shadow-deep);
+}
+:root:not([data-appearance]) .box-action:hover {
+  background-color: var(--ab-surface-strong);
+  color: var(--ab-title);
 }

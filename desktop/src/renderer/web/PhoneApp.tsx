@@ -801,7 +801,7 @@ function ScreenHeader({ title, subtitle, status, header, action }: { title: stri
           <span
             className={cn(
               'flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 text-caption font-semibold tabular-nums',
-              header.urgent ? 'bg-amber-400 text-black' : 'bg-brand-500 text-white',
+              header.urgent ? 'bg-amber-400 text-black' : 'bg-brand-500 text-on-brand',
             )}
             aria-label={t('web.phone.waitingElsewhere', { count: header.waiting })}
             data-phone-waiting={header.waiting}

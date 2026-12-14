@@ -353,7 +353,7 @@ function SheetButton({
       {...rest}
       className={cn(
         'flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-4 text-body font-medium disabled:opacity-50',
-        primary ? 'bg-brand-500 text-white active:bg-brand-600' : 'border border-line bg-surface-faint text-primary active:bg-surface-raised',
+        primary ? 'bg-brand-500 text-on-brand active:bg-brand-600' : 'border border-line bg-surface-faint text-primary active:bg-surface-raised',
       )}
     >
       {icon}

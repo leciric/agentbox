@@ -27,12 +27,17 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-test('every text role reads 4.5:1 on the window, the chat and the composer', () => {
+test('every text role reads 4.5:1 on the window, chat, composer and highlights', () => {
   const { color } = JSON.parse(readFileSync(new URL('./design-tokens.json', import.meta.url), 'utf8'));
   for (const mode of ['dark', 'light']) {
     const c = { ...color.dark, ...color[mode] };
+    assert.ok(contrast(c['on-inverted'], c.inverted) >= 4.5, mode + ' inverted controls');
+    for (const fill of ['brand-500', 'brand-600', 'brand-700']) {
+      const ratio = contrast(c['on-brand'], c[fill]);
+      assert.ok(ratio >= 4.5, `${mode}: on-brand on ${fill} is ${ratio.toFixed(2)}:1`);
+    }
     const text = ['title', 'primary', 'secondary', 'tertiary', 'muted', 'subtle', 'faint', 'brand-100', 'brand-200', 'brand-300', 'brand-400', 'emerald-300', 'amber-300', 'rose-300', 'sky-300'];
-    for (const ground of ['ink', 'chat', 'composer']) {
+    for (const ground of ['ink', 'chat', 'composer', 'surface-raised', 'surface-strong']) {
       for (const role of text) {
         const ratio = contrast(c[role], c[ground]);
         assert.ok(ratio >= 4.5, `${mode}: ${role} on ${ground} is ${ratio.toFixed(2)}:1`);

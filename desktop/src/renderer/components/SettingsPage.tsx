@@ -4,6 +4,7 @@ import * as T from '../../shared/api';
 import { countFeature, settingsSectionFeatures } from '../lib/usageStats';
 import { countEntries, essentialsId, essentialsSection, search, splitEssentials, type SettingEntry, type SettingGroup, type SettingSection } from '../lib/settingsSearch';
 import { cn } from '../lib/utils';
+import { Logo } from './Logo';
 import { Kbd, Notice, Panel } from './ui/card';
 import { ScrollRow } from './ui/scroll-row';
 import { SettingsGroup } from './ui/settings';
@@ -175,19 +176,19 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
         }}
         className={cn(
           'flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 @3xl:max-w-none @3xl:py-[7px]',
-          active ? 'bg-surface-raised text-title' : 'text-muted hover:bg-surface hover:text-primary',
+          active ? 'bg-inverted text-on-inverted' : 'text-muted hover:bg-surface hover:text-primary',
           searching && hits === 0 && 'opacity-40 hover:bg-transparent hover:text-muted',
         )}
       >
-        <Icon className={cn('size-4 shrink-0', active ? 'text-brand-300' : 'text-subtle')} />
+        <Icon className={cn('size-4 shrink-0', active ? 'text-on-inverted' : 'text-subtle')} />
         <span className="min-w-0 truncate">{section.title}</span>
         <FeatureDot dot={dot} className="static size-1.5 shrink-0" />
         {searching ? (
-          hits > 0 && <span className="ml-auto rounded-full bg-surface-raised px-1.5 text-caption tabular-nums text-tertiary">{hits}</span>
+          hits > 0 && <span className="ml-auto rounded-full bg-current/10 px-1.5 text-caption tabular-nums">{hits}</span>
         ) : (
           (section.attention ?? 0) > 0 && (
             <span
-              className="ml-auto flex items-center gap-1 rounded-full bg-amber-400/15 px-1.5 text-caption font-medium tabular-nums text-amber-300"
+              className={cn('ml-auto flex items-center gap-1 rounded-full px-1.5 text-caption font-medium tabular-nums', active ? 'bg-current/10' : 'bg-amber-400/15 text-amber-300')}
               title={t('settings.page.toLookAt', { n: section.attention ?? 0 })}
             >
               {section.attention}
@@ -219,7 +220,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
             {t('common.back')}
             <Kbd>Esc</Kbd>
           </button>
-          <h1 className="px-2 text-xl font-semibold tracking-tight text-title">{t('common.settings')}</h1>
+          <h1 className="flex items-center gap-2 px-2 text-display font-extrabold tracking-tight text-title"><Logo />{t('common.settings')}</h1>
           <div className="grid gap-1.5">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
@@ -357,11 +358,11 @@ function SectionView({ section, icon: Icon, children }: { section: SettingSectio
     <div className="grid grid-cols-1 gap-8" data-settings-section={section.id}>
       <header className="grid gap-3">
         <div className="flex items-start gap-3">
-          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border border-line-strong bg-overlay">
-            <Icon className="size-[18px] text-brand-300" />
+          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand-500 inset-ring-2 inset-ring-on-brand">
+            <Icon className="size-[18px] text-on-brand" />
           </span>
           <div className="min-w-0">
-            <h2 className="break-words text-heading font-semibold tracking-tight text-title">{section.title}</h2>
+            <h2 className="break-words text-heading font-bold tracking-tight text-title">{section.title}</h2>
             <p className="mt-0.5 text-ui leading-relaxed text-muted">{section.description}</p>
           </div>
         </div>

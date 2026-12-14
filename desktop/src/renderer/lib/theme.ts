@@ -72,15 +72,12 @@ function readable(c: Rgb, background: Rgb, toward: Rgb): Rgb {
 // dark.
 export type Mode = 'dark' | 'light';
 
-// modeOf is the mode the app should be in. Following the host means taking the
-// theme's, and pinning means what was pinned. A machine with no theme to
-// follow, or a theme that says nothing about its mode, is dark: that is
-// AgentBox's own look.
-export function modeOf(theme: T.Theme | undefined): Mode {
-  if (!theme) return 'dark';
-  if (theme.appearance === 'light' || theme.appearance === 'dark') return theme.appearance;
-  if (worn(theme) && theme.mode === 'light') return 'light';
-  return 'dark';
+// A host palette carries its own mode. Without one, Follow desktop listens
+// to the operating system. Explicit choices always win.
+export function modeOf(theme: T.Theme | undefined, system: Mode = 'dark'): Mode {
+  if (theme?.appearance === 'follow' && !theme.available) return system;
+  if (theme?.appearance === 'light' || theme?.appearance === 'dark') return theme.appearance;
+  return worn(theme) && theme?.mode === 'light' ? 'light' : 'dark';
 }
 
 // Look is the mode, or a theme AgentBox carries itself and colours more of the
@@ -93,9 +90,9 @@ export type Look = Mode | Carried;
 
 const carried = (appearance: string | undefined): appearance is Carried => appearance === 'dracula' || appearance === 'deep-ocean';
 
-export function lookOf(theme: T.Theme | undefined): Look {
+export function lookOf(theme: T.Theme | undefined, system?: Mode): Look {
   const appearance = theme?.appearance;
-  return carried(appearance) ? appearance : modeOf(theme);
+  return carried(appearance) ? appearance : modeOf(theme, system);
 }
 
 // worn says the palette the daemon reported is what the app should wear: the
@@ -215,7 +212,7 @@ export function onMode(fn: () => void): () => void {
 // properties because that is what styles.css keys its light block on: one
 // attribute flips every role at once, and nothing here has to know what any of
 // them are.
-export function applyTheme(theme: T.Theme | undefined): void {
+export function applyTheme(theme: T.Theme | undefined, system?: Mode): void {
   const accent = palette(theme);
   const style = document.documentElement.style;
   for (const property of properties) {
@@ -224,7 +221,7 @@ export function applyTheme(theme: T.Theme | undefined): void {
     else style.removeProperty(property);
   }
 
-  const next = lookOf(theme);
+  const next = lookOf(theme, system);
   setLook(next);
   painted++;
   for (const listener of paintListeners) listener();
@@ -293,6 +290,15 @@ export function usePageTheme(): PageTheme {
 // control writes into it too, for the same reason.
 export function useHostTheme(): T.Theme | undefined {
   const theme = useQuery({ queryKey: ['theme'], queryFn: api.theme });
-  useEffect(() => applyTheme(theme.data), [theme.data]);
+  useEffect(() => {
+    const current = theme.data;
+    if (!current) return; // Keep the remembered look until the daemon answers.
+    if (current.appearance !== 'follow' || current.available) return applyTheme(current);
+    const light = window.matchMedia('(prefers-color-scheme: light)');
+    const sync = () => applyTheme(current, light.matches ? 'light' : 'dark');
+    sync();
+    light.addEventListener('change', sync);
+    return () => light.removeEventListener('change', sync);
+  }, [theme.data]);
   return theme.data;
 }

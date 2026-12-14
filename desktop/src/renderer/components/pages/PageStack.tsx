@@ -148,7 +148,7 @@ export function PageStack({ agent }: { agent: T.Agent }) {
       )}
       {!more && list.length > 1 && !fanned && (
         <span
-          className="pointer-events-none absolute z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-brand-500 px-1 text-caption font-semibold tabular-nums text-white shadow"
+          className="pointer-events-none absolute z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-brand-500 px-1 text-caption font-semibold tabular-nums text-on-brand shadow"
           style={{ right: -7, bottom: cardW * 0.625 * piled - 11 }}
         >
           {list.length}
@@ -209,7 +209,7 @@ function MoreList({
             'pointer-events-auto absolute z-10 flex items-center justify-center rounded-full font-semibold tabular-nums transition-all duration-300',
             fanned
               ? 'h-8 border border-line-strong bg-composer/90 px-3 text-caption text-secondary shadow-pop backdrop-blur-xl hover:border-line-vivid hover:text-title'
-              : 'h-[22px] min-w-[26px] bg-brand-500 px-1.5 text-caption text-white shadow',
+              : 'h-[22px] min-w-[26px] bg-brand-500 px-1.5 text-caption text-on-brand shadow',
           )}
           style={style}
         >

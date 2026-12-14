@@ -237,7 +237,7 @@ export function MediaView({ agent, project, onSelect, heading, onAskLead }: { ag
             <FilterChip icon={PageIcon} active={filter.kind === pageKind} count={scopePages.length} onClick={() => set({ kind: filter.kind === pageKind ? '' : pageKind, favorite: false })}>
               {t('media.view.pages')}
               {freshPages.length > 0 && (
-                <span className="rounded-full bg-brand-500 px-1.5 text-caption font-semibold tabular-nums text-white" data-media-pages-new={freshPages.length}>
+                <span className="rounded-full bg-brand-500 px-1.5 text-caption font-semibold tabular-nums text-on-brand" data-media-pages-new={freshPages.length}>
                   {t('pages.media.newCount', { count: freshPages.length })}
                 </span>
               )}
@@ -392,7 +392,7 @@ function Fresh({ fresh, children, ...rest }: { fresh: boolean; children: ReactNo
   return (
     <div className={cn('relative rounded-xl', fresh && 'ring-2 ring-brand-400/60 ring-offset-2 ring-offset-[var(--color-ink)]')} {...rest}>
       {children}
-      {fresh && <span className="pointer-events-none absolute -right-1.5 -top-1.5 rounded-full bg-brand-500 px-1.5 py-px text-caption font-semibold text-white">{t('shell.allMedia.new')}</span>}
+      {fresh && <span className="pointer-events-none absolute -right-1.5 -top-1.5 rounded-full bg-brand-500 px-1.5 py-px text-caption font-semibold text-on-brand">{t('shell.allMedia.new')}</span>}
     </div>
   );
 }

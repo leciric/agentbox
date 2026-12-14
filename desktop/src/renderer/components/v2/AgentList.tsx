@@ -358,7 +358,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
           in it, which a screen reader takes as one control. */}
       <div
         ref={watch}
-        className={cn('group relative flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-brand-400', active ? 'bg-surface-raised' : 'hover:bg-surface')}
+        className={cn('group relative flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-brand-400', active ? 'bg-surface-strong' : 'hover:bg-surface')}
         data-list-agent={agent.ref}
         data-list-st={st}
         data-list-live={live || undefined}
@@ -511,7 +511,7 @@ export function AgentStrip({ project, chat, onSelect, onUnfold }: { project: str
               type="button"
               aria-label={label}
               onClick={() => onSelect({ kind: 'agent', ref: agent.ref })}
-              className={cn('group relative rounded-lg px-0.5 pb-0.5 pt-1.5 transition hover:bg-surface-strong', chat === agent.ref && 'bg-surface-raised ring-2 ring-brand-400/60')}
+              className={cn('group relative rounded-lg px-0.5 pb-0.5 pt-1.5 transition hover:bg-surface-strong', chat === agent.ref && 'bg-surface-strong')}
               data-strip-agent={agent.ref}
               data-strip-st={st}
             >
@@ -619,7 +619,7 @@ function RailEmpty({ project, onNewAgent }: { project: string; onNewAgent: () =>
   return (
     <div className="mt-2 grid justify-items-center gap-2 px-2 py-8 text-center">
       <p className="text-ui leading-relaxed text-subtle">{t('agent.rail.empty', { project })}</p>
-      <button className="flex items-center gap-1.5 rounded-lg border border-line-strong px-2.5 py-1.5 text-ui text-tertiary transition hover:bg-surface-raised" onClick={onNewAgent}>
+      <button className="flex items-center gap-1.5 rounded-lg border border-line-faint px-2.5 py-1.5 text-ui text-tertiary transition hover:bg-surface-raised" onClick={onNewAgent}>
         <Plus className="size-3.5" />
         {t('agent.rail.newAgent')}
       </button>

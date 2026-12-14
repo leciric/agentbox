@@ -63,7 +63,7 @@ export function ProjectCrumb({ project, then, agent, onProject }: { project: T.P
         </button>
       </Tip>
       <ChevronRight className="size-3.5 shrink-0 text-faint" />
-      <h1 className={`min-w-0 truncate text-heading font-semibold ${then === T.LeadName ? 'text-secondary' : 'text-title'}`} data-crumb-title>
+      <h1 className={`min-w-0 truncate text-heading font-bold tracking-tight ${then === T.LeadName ? 'text-secondary' : 'text-title'}`} data-crumb-title>
         {then === T.LeadName ? t('v2.header.lead') : then}
       </h1>
       <HerePeople project={project} agent={agent} />

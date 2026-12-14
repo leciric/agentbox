@@ -627,7 +627,7 @@ export function Composer({
             <LogIn className="size-3.5 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 break-words leading-relaxed text-amber-100/90">{t('chat.composer.signedOut')}</p>
             <button
-              className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-brand-500/90 px-2.5 text-caption font-medium text-white transition hover:bg-brand-500"
+              className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-brand-500 px-2.5 text-caption font-medium text-on-brand transition hover:bg-brand-600"
               onClick={() => openSettingsSection('accounts')}
             >
               {t('chat.composer.logIn')}
@@ -640,7 +640,7 @@ export function Composer({
             {asleep.starting || inFlight ? <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted" /> : <Moon className="size-3.5 shrink-0 text-muted" />}
             <p className="min-w-0 flex-1 break-words leading-relaxed text-tertiary">{t('chat.composer.asleep', { state: asleep.state, name: agent.name })}</p>
             <button
-              className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-brand-500/90 px-2.5 text-caption font-medium text-white transition hover:bg-brand-500 disabled:opacity-60"
+              className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-brand-500 px-2.5 text-caption font-medium text-on-brand transition hover:bg-brand-600 disabled:opacity-60"
               disabled={asleep.starting || inFlight}
               onClick={asleep.onStart}
             >
@@ -747,7 +747,7 @@ export function Composer({
         }}
         onDrop={onDrop}
         className={cn(
-          'relative z-10 rounded-2xl border border-line bg-composer shadow-[0_8px_24px_-12px_var(--ab-shadow-soft)] transition-colors focus-within:border-line-vivid',
+          'chat-composer relative z-10 rounded-2xl border border-line-faint bg-composer transition-colors focus-within:border-brand-400',
           dragging && 'border-brand-400/80 bg-brand-500/5',
         )}
       >
@@ -968,7 +968,7 @@ export function Composer({
                 disabled={!canSend && !signedOut}
                 aria-disabled={!canSend || undefined}
                 onClick={submit}
-                className={cn('flex size-8 items-center justify-center rounded-full bg-brand-500 text-on-brand transition-colors hover:bg-brand-600 active:bg-brand-700 disabled:opacity-30', signedOut && 'opacity-30')}
+                className={cn('flex size-8 items-center justify-center box-action rounded-lg bg-inverted text-on-inverted transition-colors hover:bg-brand-500 hover:text-on-brand disabled:opacity-30', signedOut && 'opacity-30')}
               >
                 <ArrowUp className="size-4" strokeWidth={2.2} />
               </button>

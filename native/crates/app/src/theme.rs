@@ -1286,8 +1286,8 @@ mod tests {
     fn own_looks_are_the_tokens() {
         let dark = palette_of(&agentbox_api::Theme::default());
         assert_eq!(dark, DARK);
-        assert_eq!(DARK.brand[4], 0x8455f0ff);
-        assert_eq!(LIGHT.primary, 0x18181bff);
+        assert_eq!(DARK.brand[4], 0xff6936ff);
+        assert_eq!(LIGHT.primary, 0x191915ff);
         assert_eq!(DARK.chat, DARK.ink, "the conversation is the window");
         assert_eq!(LIGHT.chat, LIGHT.ink);
         assert_eq!(DRACULA.chat, 0x282a36ff);

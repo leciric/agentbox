@@ -402,7 +402,7 @@ function Tick({ checked }: { checked: boolean }) {
     <span
       className={cn(
         'flex size-[18px] items-center justify-center rounded-md border backdrop-blur transition',
-        checked ? 'border-brand-400 bg-brand-500 text-white' : 'border-line-heavy bg-black/60 text-transparent',
+        checked ? 'border-brand-400 bg-brand-500 text-on-brand' : 'border-line-heavy bg-black/60 text-transparent',
       )}
     >
       <Check className="size-3" />

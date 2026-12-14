@@ -45,7 +45,7 @@ const shades = (c: string, prefix: string) => ({ [`${prefix}-200`]: c, [`${prefi
 // AgentBox's own faces (styles.css's @theme), which a customized font goes in
 // front of, so a font this computer lacks falls back to them.
 export const ownFonts = {
-  ui: '-apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif',
+  ui: '"Bricolage Grotesque Variable", -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif',
   mono: '"JetBrains Mono Variable", "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace',
 };
 

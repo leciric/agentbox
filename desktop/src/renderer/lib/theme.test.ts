@@ -20,7 +20,19 @@ test('modeOf follows the host theme when set to follow', () => {
   assert.equal(modeOf(theme({ appearance: 'follow', mode: 'dark' })), 'dark');
 });
 
-test('modeOf is dark for a theme with nothing usable to follow', () => {
+test('only Follow desktop without a host palette uses the system preference', () => {
+  const follow = theme({ available: false });
+  assert.equal(lookOf(follow, 'light'), 'light');
+  assert.equal(lookOf(follow, 'dark'), 'dark');
+  assert.equal(lookOf(theme({ mode: 'dark' }), 'light'), 'dark');
+  for (const appearance of ['light', 'dark', 'dracula', 'deep-ocean']) {
+    const pinned = theme({ appearance, available: false });
+    assert.equal(lookOf(pinned, 'light'), appearance);
+    assert.equal(lookOf(pinned, 'dark'), appearance);
+  }
+});
+
+test('modeOf defaults to dark without a system preference', () => {
   assert.equal(modeOf(theme({ appearance: 'follow', available: false })), 'dark');
 });
 
