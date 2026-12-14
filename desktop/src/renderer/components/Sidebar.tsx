@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Box, ChevronRight, CircleArrowUp, FolderPlus, FolderTree, GripVertical, House, Images, ListChecks, MessagesSquare, MoonStar, MoreHorizontal, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
+import { Archive, ChevronRight, CircleArrowUp, FolderPlus, FolderTree, GripVertical, House, Images, ListChecks, MessagesSquare, MoonStar, MoreHorizontal, Pencil, Plus, Settings, Trash2 } from 'lucide-react';
 import type { ComponentType, DragEvent, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -37,12 +37,14 @@ const toneDot: Record<StatusTone, string> = {
   muted: '',
 };
 
+// Logo is the AgentBox mark, drawn from desktop/build/logo.svg (keep the two in step):
+// the outline is currentColor, so it follows the theme.
 export function Logo({ className }: { className?: string }) {
   return (
-    <span className={cn('brand-gradient relative flex size-8 items-center justify-center rounded-[10px] shadow-[0_8px_24px_-8px_rgb(139_92_246/0.8)]', className)}>
-      <span className="absolute inset-px rounded-[9px] bg-gradient-to-b from-gloss to-transparent" />
-      <Box className="relative size-[18px] text-white" strokeWidth={2.2} />
-    </span>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 38" fill="none" className={cn('size-8 shrink-0 text-title', className)} aria-hidden>
+      <path fill="#ff6936" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" d="M2 10 18 2 34 10V28L18 36 2 28Z M2 10 18 18 34 10 M18 18V36" />
+      <path stroke="currentColor" strokeWidth="3" d="M7 17v5m6-2v5" />
+    </svg>
   );
 }
 

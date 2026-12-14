@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPlainHTTP, parsePairingLink } from '../../connection/pairing.ts';
 import { pair } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
+import { Logo } from '../../ui/Logo.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 
@@ -51,7 +52,7 @@ export function PairScreen() {
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 32, paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
         <View style={styles.logo}>
-          <Text style={styles.logoText}>A</Text>
+          <Logo size={32} />
         </View>
         <Text style={styles.title}>{t('mobile.pair.title')}</Text>
         <Text style={styles.body}>{t.rich('mobile.pair.steps', { hl })}</Text>
@@ -109,7 +110,6 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 24, gap: 16, maxWidth: 480, width: '100%', alignSelf: 'center' },
   logo: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
-  logoText: { color: colors.brand300, fontSize: 22, fontWeight: '700' },
   title: { color: colors.title, fontSize: 22, fontWeight: '600' },
   body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
   camera: { height: 260, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000' },
