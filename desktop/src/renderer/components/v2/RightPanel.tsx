@@ -504,7 +504,7 @@ function LeadSwitch({ project, tab, files, count, pullsTab }: { project: string;
   };
   return (
     <>
-    <div role="radiogroup" aria-label={t('panel.lead.switch')} className="flex min-w-0 shrink items-center rounded-lg bg-composer p-0.5 inset-ring inset-ring-line-strong" data-panel-lead-switch={tab}>
+    <div role="radiogroup" aria-label={t('panel.lead.switch')} className="flex min-w-0 shrink items-center rounded-lg bg-surface p-0.5" data-panel-lead-switch={tab}>
       {leadTabs.filter((v) => (v !== 'pulls' || pullsTab) && !hidden.includes(v as PanelView)).map((v) => {
         const { icon: Icon, label, on, tip } = tabs[v];
         const named = on;
@@ -517,7 +517,7 @@ function LeadSwitch({ project, tab, files, count, pullsTab }: { project: string;
             aria-checked={on}
             aria-label={tip ?? label}
             onClick={() => setLeadTab(project, v)}
-            className={cn('relative flex h-7 min-w-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', named ? 'px-2.5' : 'shrink-0 px-2', on ? 'bg-inverted text-on-inverted' : 'text-subtle hover:text-title')}
+            className={cn('relative flex h-7 min-w-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', named ? 'px-2.5' : 'shrink-0 px-2', on ? 'bg-brand-500/15 text-title' : 'text-subtle hover:text-title')}
             data-panel-lead-tab={v}
           >
             {dot && <FeatureDot dot={dot} />}
@@ -614,7 +614,7 @@ function ViewSwitch({ chat, whose, views, view, named, booted }: { chat: string;
   const t = useT();
   const hidden = useHiddenNav();
   return (
-    <div role="radiogroup" aria-label={t('panel.switch')} className="flex shrink-0 items-center rounded-lg bg-composer p-0.5 inset-ring inset-ring-line-strong" data-panel-switch={named ? 'named' : 'icons'}>
+    <div role="radiogroup" aria-label={t('panel.switch')} className="flex shrink-0 items-center rounded-lg bg-surface p-0.5" data-panel-switch={named ? 'named' : 'icons'}>
       {views.filter((v) => v === view || !hidden.includes(panelNav(v))).map((v) => {
         const Icon = viewIcon[v];
         const on = view === v;
@@ -628,7 +628,7 @@ function ViewSwitch({ chat, whose, views, view, named, booted }: { chat: string;
             aria-checked={on}
             aria-label={label}
             onClick={() => setView(chat, whoseRef(whose), v)}
-            className={cn('relative flex h-7 shrink-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', shown ? 'px-2.5' : 'w-7 justify-center', on ? 'bg-inverted text-on-inverted' : 'text-subtle hover:text-title')}
+            className={cn('relative flex h-7 shrink-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', shown ? 'px-2.5' : 'w-7 justify-center', on ? 'bg-brand-500/15 text-title' : 'text-subtle hover:text-title')}
             data-panel-switch-view={v}
           >
             <Icon className="size-3.5 shrink-0" />
