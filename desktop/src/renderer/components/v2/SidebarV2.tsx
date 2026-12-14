@@ -98,6 +98,32 @@ const countKeys: { st: AgentSt; key: MessageKey }[] = [
   { st: 'working', key: 'v2.count.working' },
 ];
 
+// Keep the skyline below the text baseline and the sun between the title
+// and the two actions. The SVG scales with the sidebar, including in a drawer.
+function HeaderLandscape({ nightly }: { nightly: boolean }) {
+  return (
+    <svg aria-hidden className="pointer-events-none absolute inset-0 -z-10 size-full" viewBox="0 0 288 56" preserveAspectRatio="none" fill="currentColor">
+      {nightly ? (
+        <>
+          <path fill="var(--ab-star)" d="M195 12a10 10 0 1 0 11 13 10 10 0 0 1-11-13Z" />
+          <path stroke="var(--ab-star)" strokeLinecap="round" d="m126 14 23-10m-21 10 9-4" />
+          <path fill="var(--ab-star)" d="m168 7 1 3 3 1-3 1-1 3-1-3-3-1 3-1Zm48 19 1 2 2 1-2 1-1 2-1-2-2-1 2-1Z" />
+        </>
+      ) : (
+        <>
+          <circle cx="190" cy="30" r="13" fill="var(--ab-brand-500)" />
+          <path fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity=".5" d="M190 8v4m-16 2 3 3m26 0 3-3m-39 16h5m36 0h4" />
+        </>
+      )}
+      <g className={nightly ? 'text-violet-400' : 'text-brand-500'}>
+        <path opacity=".22" d="M0 47 28 52 55 44 83 52 131 43 151 46 173 32 192 43 212 35 245 48 265 42 288 49V56H0Z" />
+        <path opacity=".42" d="M0 54 42 48 90 54 127 49 145 52 169 41 183 47 205 33 223 44 244 51 270 47 288 52V56H0Z" />
+        <path opacity=".75" d="m91 56 49-3 26-5 17 3 25-10 30 12 19 3Z" />
+      </g>
+    </svg>
+  );
+}
+
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
   const hiddenNav = useHiddenNav();
@@ -671,8 +697,9 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   return (
     <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-faint bg-rail backdrop-blur-xl" data-sidebar-v2>
       <div className={cn('box-masthead flex h-14 shrink-0 items-center gap-2 px-4', nightly && 'nightly-sky')} data-nightly={nightly || undefined}>
-        <Logo className="size-9" />
-        <span className="text-display font-extrabold tracking-tight text-title">AgentBox</span>
+        <HeaderLandscape nightly={nightly} />
+        <Logo className="size-7" />
+        <span className="text-heading font-bold tracking-tight text-title">AgentBox</span>
         {nightly && (
           <Tip label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>
             <span className="nightly-badge inline-flex shrink-0 items-center rounded-full p-1" aria-label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>

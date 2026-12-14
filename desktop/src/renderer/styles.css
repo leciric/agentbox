@@ -1041,11 +1041,13 @@ html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
   }
 }
 
-/* A nightly build (lib/nightly.ts): a few stars over a dusk wash behind the
-   sidebar's header, and the Nightly badge beside the name. The stars are dots
-   of --ab-star, pale on dark and indigo on light, and a handful twinkle unless
-   motion is reduced. The wash fades out before the header ends, so nothing
-   below it changes. */
+/* The header keeps its sky behind the controls. The channel badge and
+   twinkling stars are exclusive to nightly builds. */
+.box-masthead {
+  position: relative;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 65% 100%, color-mix(in srgb, var(--ab-brand-500) 20%, transparent), transparent 70%);
+}
 :root {
   --ab-star: rgb(255 255 255 / 0.7);
   --ab-night: rgb(99 102 241 / 0.16);
@@ -1057,8 +1059,7 @@ html[data-blurred] :is(.animate-glow, .nightly-sky)::after {
 }
 
 .nightly-sky {
-  position: relative;
-  isolation: isolate;
+  background: radial-gradient(ellipse at 65% 100%, var(--ab-night), transparent 85%);
 }
 .nightly-sky::before,
 .nightly-sky::after {
@@ -1590,14 +1591,7 @@ body:has([data-office-chat]) [data-sonner-toaster][data-x-position="right"] {
   display: none;
 }
 
-/* The homepage's dot grid stays behind the wordmark, clear of reading areas.
-   Keep the named palettes' own chrome and the nightly sky. */
 @layer components {
-  :root:is(:not([data-appearance]), [data-appearance="light"]) .box-masthead:not(.nightly-sky) {
-    background-image: radial-gradient(var(--ab-line-faint) 1px, transparent 1.3px);
-    background-size: 19px 19px;
-  }
-
   .box-action {
     box-shadow: 3px 3px var(--ab-brand-500);
   }
