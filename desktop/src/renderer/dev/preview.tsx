@@ -92,6 +92,9 @@
 //   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub)
+//   ?connect=linked         with ?settings=connect: signed in to AgentBox Connect,
+//                           a device waiting for approval and one approved
+//                           (?connect=link: a sign-in waiting for its code)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
 //                           (Settings' "Detailed top bar") rather than the bubble
 //   ?conn=connecting|disconnected
@@ -1131,12 +1134,34 @@ function settingsBridge(): void {
     lan = { ...lan, enabled: true, listening: true, tunnel: { ...lan.tunnel, enabled: true, state: 'running', hub, namedHostname: 'chat.example.com' } };
     lan = withMode(hub ? 'hub' : 'quick');
   }
+  const connectMode = params.get('connect');
+  const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+  const connectStatus: T.ConnectStatus = {
+    linked: connectMode === 'linked',
+    service: 'https://connect.useagentbox.dev',
+    tunnel: connectMode === 'linked' ? 'running' : 'off',
+    requireApproval: connectMode === 'linked',
+    pending: connectMode === 'linked' ? [{ code: 'K7M-3QX', name: 'Pixel 9', key: 'p9', expires: soon }] : [],
+    approved: connectMode === 'linked' ? [{ key: 'mb', name: 'MacBook Air', approved: '2026-12-10T12:00:00Z' }] : [],
+    ...(connectMode === 'linked'
+      ? {
+          account: { id: 'acct_1', email: 'ana@example.com', name: 'Ana Souza' },
+          machineId: 'k3x9w2m7qa',
+          hostname: 'ab-k3x9w2m7qa.useagentbox.dev',
+          url: 'https://ab-k3x9w2m7qa.useagentbox.dev',
+        }
+      : {}),
+    ...(connectMode === 'link'
+      ? { link: { userCode: 'BCDF-GHJK', verificationUri: 'https://connect.useagentbox.dev/link?code=BCDF-GHJK', expires: soon } }
+      : {}),
+  };
   // The lists Skills, Connectors, Memory and a project's accounts and
   // credentials read, empty.
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
+    if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
     if (method === 'GET' && lists.test(path)) return answer([]);
     if (phone && method === 'PATCH' && path === '/v1/lan') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateLANRequest;

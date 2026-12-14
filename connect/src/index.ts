@@ -518,8 +518,15 @@ async function authorizePage(req: Request, env: Env, url: URL): Promise<Response
     'Sign in a device',
     `<h1>Sign in ${esc(p.device_name)}?</h1><p class="muted">As ${esc(acct.email)}.</p>
 <div class="card"><p>${esc(p.device_name)} will be able to reach every computer linked to this account. You can sign it out on your account page at any time.</p>
+<p class="muted">Only continue if you started this sign-in yourself. The sign-in goes back to ${esc(redirectLabel(p.redirect_uri))}.</p>
 <div class="row">${form('/oauth/authorize', { ...p, decision: 'allow' }, 'Sign in', 'primary')}${form('/oauth/authorize', { ...p, decision: 'deny' }, 'Cancel')}</div></div>`,
   );
+}
+
+function redirectLabel(uri: string): string {
+  if (uri.startsWith('agentbox:')) return 'the AgentBox app on this device';
+  const u = new URL(uri);
+  return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]' ? `an app on this computer (port ${u.port})` : u.host;
 }
 
 async function authorizeDecide(req: Request, env: Env): Promise<Response> {
