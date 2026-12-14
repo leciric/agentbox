@@ -48,6 +48,8 @@ var Version = func() string {
 var sums = map[string]string{
 	"0.155.0/codex-x86_64-unknown-linux-musl.tar.gz":  "e415cc3adb94ade16e8d44b4dd58a9201cc34b2ee51a5d6eddf2a3a00aecb6c0",
 	"0.155.0/codex-aarch64-unknown-linux-musl.tar.gz": "8b4a9c356916c515f7c93f918a01b8fa1371bcc9758addbfa723b85fbec5694b",
+	"0.177.4/codex-x86_64-unknown-linux-musl.tar.gz":  "ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c",
+	"0.177.4/codex-aarch64-unknown-linux-musl.tar.gz": "191243322a421a9d6004051abae7258438566b726ac748d91a10c6aaf01bfeff",
 }
 
 // Releases is where Codex's release tarballs are downloaded from.

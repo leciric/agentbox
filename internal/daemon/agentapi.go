@@ -110,6 +110,7 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	// Asking its project's chat: the one thing an agent may do that reaches
 	// beyond itself, and it only ever reaches its own project's chat.
 	handle("POST /v1/self/ask", s.ask(instance))
+	handle("GET /v1/self/tests", s.testPolicy(instance))
 	handle("POST /v1/self/heavy", s.startHeavy(instance))
 	handle("POST /v1/self/heavy/{key}/join", s.joinHeavy(instance))
 	handle("DELETE /v1/self/heavy/{key}", s.endHeavy(instance))
@@ -127,6 +128,11 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	for _, action := range []string{"start", "stop", "install"} {
 		handle("POST /v1/self/android/"+action, s.android(action, self, "agent"))
 	}
+	// The Mac's iOS Simulator, which it drives as the app's view does.
+	handle("GET /v1/self/ios", s.ios("status", self))
+	for _, action := range iosActions {
+		handle("POST /v1/self/ios/"+action, s.ios(action, self))
+	}
 	// Its own media: it can add and delete items, but not export them.
 	for _, route := range mediaRoutes {
 		if route.action != "export" {
@@ -135,6 +141,16 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	}
 	handle("GET /v1/self/media/{id}/file", s.selfMediaFile(self))
 	handle("DELETE /v1/self/media/{id}", s.selfDeleteMedia(self))
+	// What it claims its work does, which its media names as proof and the
+	// review is built around (claims.go).
+	handle("GET /v1/self/claims", s.claims("list", self))
+	handle("POST /v1/self/claims", s.claims("add", self))
+	handle("DELETE /v1/self/claims/{id}", s.claims("remove", self))
+	// The title and description its review opens on, when its work changed
+	// (reviewheadline.go).
+	handle("PUT /v1/self/headline", s.setHeadline(state.HeadlineAgent, self))
+	// What it did about each note the user sent it back with (reviewround.go).
+	handle("POST /v1/self/review-notes/{id}/answer", s.answerNote(self))
 	// Its project's memory: it reads all of it, and appends what it found,
 	// what it produced and how its task went. Writing a memory down and
 	// saying what the project is doing now are not an agent's to do.
@@ -154,4 +170,29 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: "not available inside an agent"})
 	})
 	return traceAPI("agent", mux, false)
+}
+
+// testPolicy tells the agent's heavy-hook whether a whole test suite is
+// refused: while the installation blocks them (SettingBlockFullSuite) and the
+// agent's project doesn't allow them (internal/cli/fullsuite.go). It asks
+// only when a command is one.
+func (s *Server) testPolicy(instance string) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := s.store.AgentByInstance(r.Context(), instance)
+		if err != nil {
+			return err
+		}
+		block, err := s.store.Flag(r.Context(), state.SettingBlockFullSuite)
+		if err != nil {
+			return err
+		}
+		if block {
+			p, err := s.store.Project(r.Context(), a.Project)
+			if err != nil {
+				return err
+			}
+			block = !p.FullTestSuite
+		}
+		return writeJSON(w, http.StatusOK, api.TestPolicy{BlockFullSuite: block, Base: a.BaseCommit})
+	}
 }

@@ -1,0 +1,20 @@
+# The default database, with every optional piece on.
+hub:
+  url: https://pool.example.com
+  ingress:
+    enabled: true
+    className: nginx
+    host: pool.example.com
+    tls:
+      - secretName: pool-tls
+        hosts: [pool.example.com]
+runnerSecret:
+  value: abx_q_ci
+runner:
+  tolerations:
+    - key: agentbox.dev/pool
+      operator: Equal
+      value: runners
+      effect: NoSchedule
+  workspace:
+    sizeLimit: 20Gi

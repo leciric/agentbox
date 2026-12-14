@@ -1,0 +1,340 @@
+# Builds what a Kubernetes agent pool runs and pushes it to GHCR:
+#
+#   ghcr.io/<owner>/agentbox-hub:<version>      packaging/hub/Dockerfile
+#   ghcr.io/<owner>/agentbox-runner:<version>   packaging/runner/Dockerfile
+#   oci://ghcr.io/<owner>/charts/agentbox-pool  packaging/helm/agentbox-pool
+#
+# both images for linux/amd64 and linux/arm64, one manifest list each. The
+# chart's version and appVersion are the release's or the nightly's, and its
+# image tags default to its appVersion, so a chart always deploys the images
+# that were built with it.
+#
+# What starts it:
+# - A release or a nightly (workflow_run on Release and Nightly). GITHUB_TOKEN
+#   publishes both, and what it does starts no other workflow, `on: release`
+#   included: so this one waits for theirs to end, and builds the release they
+#   published (a nightly's dry run, or a push to main that only updates
+#   release-please's PR, publishes none and so builds none).
+# - By hand, with `tag` and `push`: to make a release's pool images again, or
+#   one that failed here. Without `tag` it builds the branch and pushes
+#   nothing.
+# - A PR that touches the images, the chart or this file builds both images
+#   and packages the chart, and pushes nothing.
+#
+# Never baked into the runner image: Claude Code, its ACP adapter, Cursor's SDK
+# and Copilot CLI (internal/image/published.go `unpublished`, AGENTS.md: we may
+# not redistribute them). The runner installs them when its pod starts.
+#
+# Each architecture builds on a native runner (the arm64 one is how
+# published-image.yml makes the agents' arm64 image), not under QEMU: the
+# runner image is Chromium, ffmpeg and a toolchain, and emulating that takes
+# an hour. A tag that already exists is left alone, so a re-run or a second
+# trigger never changes what a version means.
+name: Pool images
+
+on:
+  pull_request:
+    paths:
+      - packaging/runner/**
+      - packaging/hub/**
+      - packaging/helm/**
+      - internal/image/tools.txt
+      - .github/workflows/pool-images.yml
+  workflow_run:
+    workflows: [Release, Nightly]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'A release or nightly tag to build, like v0.18.0 (empty: build this branch, push nothing)'
+        type: string
+        default: ''
+      push:
+        description: Push the images and the chart for that tag (needs tag)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A PR's newer push cancels its older run; a release's build never is.
+concurrency:
+  group: pool-images-${{ github.event.pull_request.number || github.event.workflow_run.id || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # What to build, and whether to push it. Nothing here runs code from the
+  # repository: every input reaches the script as an environment variable.
+  resolve:
+    name: What to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.v.outputs.build }}
+      push: ${{ steps.v.outputs.push }}
+      ref: ${{ steps.v.outputs.ref }}
+      version: ${{ steps.v.outputs.version }}
+      registry: ${{ steps.v.outputs.registry }}
+    steps:
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          STARTED: ${{ github.event.workflow_run.run_started_at }}
+          PR: ${{ github.event.pull_request.number }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUSH: ${{ inputs.push }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          build=true push=false ref=$REF tag=
+          case "$EVENT" in
+            pull_request)
+              version="0.0.0-pr.$PR" ;;
+            workflow_dispatch)
+              if [ -n "$INPUT_TAG" ]; then
+                tag=$INPUT_TAG
+                push=$INPUT_PUSH
+              elif [ "$INPUT_PUSH" = true ]; then
+                echo "::error::push needs a tag: a branch's images have no version to be pushed as"
+                exit 1
+              else
+                version="0.0.0-dev"
+              fi ;;
+            workflow_run)
+              # The release the run that ended published, if it published one:
+              # a stable release for Release, a nightly prerelease for Nightly.
+              if [ "$TRIGGER" = Release ]; then
+                pick='select(.isPrerelease | not)'
+              else
+                pick='select(.isPrerelease and (.tagName | contains("-nightly.")))'
+              fi
+              row=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 10 \
+                --json tagName,isPrerelease,publishedAt \
+                --jq "[.[] | $pick] | sort_by(.publishedAt) | last // empty | [.tagName, .publishedAt] | @tsv")
+              published=${row#*$'\t'}
+              if [ -z "$row" ] || [[ ! "$published" > "$STARTED" ]]; then
+                echo "$TRIGGER published no release: nothing to build"
+                build=false
+              else
+                tag=${row%%$'\t'*}
+                push=true
+              fi ;;
+          esac
+          if [ -n "$tag" ]; then
+            version=${tag#v}
+            ref=refs/tags/$tag
+          fi
+          if [ "$build" = true ] && [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$version isn't a semantic version"
+            exit 1
+          fi
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          {
+            echo "build=$build"
+            echo "push=$push"
+            echo "ref=$ref"
+            echo "version=${version:-}"
+            echo "registry=ghcr.io/$owner"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # One image for one architecture, on a runner of that architecture. Pushed by
+  # digest only: the manifest job names them once both are there.
+  images:
+    name: ${{ matrix.image }} (${{ matrix.arch }})
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [hub, runner]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH: ${{ needs.resolve.outputs.push }}
+      IMAGE: ${{ needs.resolve.outputs.registry }}/agentbox-${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+
+      # The commit that was checked out, which is not github.sha when a
+      # release's tag is what is being built.
+      - id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: packaging/${{ matrix.image }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          build-args: VERSION=${{ needs.resolve.outputs.version }}
+          # org.opencontainers.image.source links the package to this
+          # repository on GHCR.
+          labels: |
+            org.opencontainers.image.title=agentbox-${{ matrix.image }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
+            org.opencontainers.image.licenses=MIT
+          # A manifest list of plain images: the attestations would be extra
+          # entries in it, which `imagetools create` below doesn't carry over.
+          provenance: false
+          sbom: false
+          outputs: ${{ env.PUSH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || '' }}
+
+      - name: Keep the digest for the manifest
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v7
+        if: env.PUSH == 'true'
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # The two architectures' images as one: <image>:<version>.
+  manifest:
+    name: ${{ matrix.image }} manifest
+    needs: [resolve, images]
+    if: needs.resolve.outputs.push == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [hub, runner]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.resolve.outputs.registry }}/agentbox-${{ matrix.image }}
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-${{ matrix.image }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Make the manifest list
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          [ "$(ls | wc -l)" -eq 2 ] || { echo "::error::expected one digest per architecture, found: $(ls)"; exit 1; }
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "$IMAGE:$VERSION is already published: leaving it as it is"
+          else
+            sources=()
+            for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
+            docker buildx imagetools create -t "$IMAGE:$VERSION" "${sources[@]}"
+          fi
+
+      - name: What it holds
+        run: docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  # The chart, checked and packaged at the version of what was built. It builds
+  # beside the images, whatever the event: a PR that only touches the chart
+  # finds out here, and in CI's Helm job, that it packages.
+  chart:
+    name: Chart
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.resolve.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.1
+
+      - run: scripts/helm-check.sh
+
+      - name: Package it at the version of the images
+        run: |
+          helm package packaging/helm/agentbox-pool --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP/chart"
+          helm show chart "$RUNNER_TEMP/chart/agentbox-pool-$VERSION.tgz" | grep -E '^(version|appVersion):'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chart
+          path: ${{ runner.temp }}/chart/agentbox-pool-*.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Last, and only once both images are up: a chart never names an image that
+  # isn't there.
+  publish-chart:
+    name: Push the chart
+    needs: [resolve, chart, manifest]
+    if: needs.resolve.outputs.push == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CHARTS: oci://${{ needs.resolve.outputs.registry }}/charts
+      VERSION: ${{ needs.resolve.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      ACTOR: ${{ github.actor }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: chart
+          path: ${{ runner.temp }}/chart
+
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.22.1
+
+      - name: Log in to GHCR
+        run: echo "$GH_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Push the chart
+        run: |
+          if helm show chart "$CHARTS/agentbox-pool" --version "$VERSION" >/dev/null 2>&1; then
+            echo "$CHARTS/agentbox-pool:$VERSION is already published: leaving it as it is"
+          else
+            helm push "$RUNNER_TEMP/chart/agentbox-pool-$VERSION.tgz" "$CHARTS"
+          fi

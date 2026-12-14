@@ -1,0 +1,49 @@
+# Resources: what each environment will apply, as a PR comment, so a reviewer
+# sees the objects (kinds, images, node pools, requests) rather than values.
+name: resources
+on:
+  pull_request:
+    paths: ["apps/**"]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.22.1
+      - name: Log in to the chart registry
+        env:
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
+        run: echo "$ACR_PASSWORD" | helm registry login acrinnovationcloud.azurecr.io -u "$ACR_USERNAME" --password-stdin
+      - name: Summarise each environment's objects
+        run: |
+          set -euo pipefail
+          ns=$(yq '.namespace' argocd.yaml)
+          {
+            echo "### Recursos por ambiente"
+            for dir in apps/*/*/; do
+              [ -f "$dir/Chart.yaml" ] || continue
+              app=$(basename "$(dirname "$dir")")
+              helm dependency build "$dir" >/dev/null
+              out=$(helm template "$app" "$dir" -n "$ns" -f "$dir/values.yaml")
+              echo "#### $dir"
+              echo '```'
+              echo "$out" | yq -N 'select(.kind) | .kind + "/" + .metadata.name' | sort
+              echo "-- images"
+              echo "$out" | grep -E '^\s+image:' | sort -u
+              echo "-- nodeSelector / requests"
+              echo "$out" | yq -N '.. | select(has("nodeSelector")) | .nodeSelector' 2>/dev/null | sort -u
+              echo "$out" | yq -N '.. | select(has("requests")) | .requests' 2>/dev/null | sort -u
+              echo '```'
+            done
+          } > resources.md
+          cat resources.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: resources
+          path: resources.md

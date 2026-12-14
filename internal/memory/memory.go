@@ -75,10 +75,17 @@ const (
 	KindDiscovery = "discovery"
 	// KindIssue is a known problem nobody has fixed yet.
 	KindIssue = "issue"
+	// KindInstruction is something the user told the lead to always (or
+	// never) do about how it works: "always merge my PRs", "one agent at a
+	// time". Every live one is rendered into the lead's own brief
+	// (Instructions), not searched for, so it is followed on every turn; it
+	// is the lead's, so an agent's context leaves it out. Only the lead and
+	// the Home chat write one, on the user's word: distillation never does.
+	KindInstruction = "instruction"
 )
 
 // Kinds are the memory kinds, in the order they are worth reading.
-var Kinds = []string{KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
+var Kinds = []string{KindInstruction, KindProject, KindDecision, KindDiscovery, KindIssue, KindEpisodic}
 
 // Report statuses: how an agent's task ended.
 const (
@@ -165,9 +172,25 @@ type Memory struct {
 	SupersedesID string `json:"supersedesId,omitempty"`
 	// SourceEventID is the event this was learned from, when it came from one.
 	SourceEventID string `json:"sourceEventId,omitempty"`
+	// Loss is set by AddMemory, never stored: what replacing SupersedesID
+	// leaves out of the old text. When it is Held, SupersedesID is empty.
+	Loss *SupersedeLoss `json:"loss,omitempty"`
 	// Origin is where an AgentBox-wide memory was written: the project whose
 	// chat or user wrote it, or the Home chat's key. Empty for a project's own.
 	Origin string `json:"origin,omitempty"`
+	// Author is who wrote it, one of Authors (author.go): what search and the
+	// context builder weigh it by, and what decides whether a later memory
+	// may replace it.
+	Author string `json:"author,omitempty"`
+	// HeldSupersede is set on what AddMemory answers, never stored: the
+	// memory this one said it replaces, which its author may not replace
+	// (author.go), so both stay live and an EventSupersedeHeld says so.
+	HeldSupersede string `json:"heldSupersede,omitempty"`
+	// Source is where it came from: "" for AgentBox's own, SourceRepository
+	// for one read from the project's checkout (repo.go), and SourcePath is
+	// that file, relative to the checkout.
+	Source     string `json:"source,omitempty"`
+	SourcePath string `json:"sourcePath,omitempty"`
 	// Superseded is true when a later memory names this one. It is derived,
 	// not stored: supersedes_id is the only record, so the two can't disagree.
 	Superseded bool `json:"superseded,omitempty"`
