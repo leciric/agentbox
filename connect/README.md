@@ -69,6 +69,29 @@ You need a Cloudflare login (`npx wrangler login`) on the AgentBox account
 To limit who may sign in, set `vars.ALLOWED_EMAILS` to a comma-separated list of addresses and
 `@domains`.
 
+## Running it locally
+
+`wrangler dev` runs the Worker against a local D1. GitHub and Google can't call back to it, and
+tunnels can't be made without the real Cloudflare API, so a local run needs a web session put into
+D1 by hand, and a fake Cloudflare API, which `CF_API_URL` points the Worker at:
+
+```bash
+printf 'SIGNING_KEY=%s\nGITHUB_CLIENT_SECRET=x\nGOOGLE_CLIENT_SECRET=x\nCF_API_TOKEN=x\n' "$(node scripts/keygen.mjs)" > .dev.vars
+npx wrangler d1 migrations apply agentbox-connect --local
+npx wrangler dev --port 8787 --local-upstream localhost:8787 \
+  --var PUBLIC_URL:http://localhost:8787 --var CF_API_URL:http://127.0.0.1:8790 \
+  --var GITHUB_CLIENT_ID:dev --var GOOGLE_CLIENT_ID:dev
+```
+
+- `--local-upstream` matters: without it, wrangler rewrites the `Origin` header to the route's
+  host, and every form the pages post is refused as coming from another site.
+- The fake Cloudflare API only has to answer `{success: true, result}`: an `id` for
+  `POST …/cfd_tunnel` and `POST …/dns_records`, and a string for `GET …/token`.
+- Sign a daemon in with `AGENTBOX_CONNECT_URL=http://localhost:8787`. Its tunnel's token is a fake
+  one, so to reach it, run `cloudflared tunnel --url http://127.0.0.1:7783` and put the quick
+  tunnel's hostname in both the `machines` row and the daemon's `connect_hostname` setting.
+- The phone app takes the service's address from `EXPO_PUBLIC_AGENTBOX_CONNECT_URL`.
+
 ## The client API
 
 This is for the phone app and other AgentBox clients. Every call after sign-in carries a
