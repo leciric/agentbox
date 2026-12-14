@@ -150,6 +150,12 @@ answers `{machine}` when the computer is up.
 | `POST /v1/machine/heartbeat` | machine signature | marks the machine seen, and answers `unlinked` (404) once it is gone |
 | `GET /v1/machine/tunnel-token` | machine signature | the tunnel token again |
 | `DELETE /v1/machine` | machine signature | unlinks itself |
+| `GET /v1/machine/machines` | machine signature | `{machines}`: the account's other computers, as `GET /v1/machines` lists them |
+| `POST /v1/machine/machines/{id}/bootstrap` | machine signature and a DPoP proof (no `ath`) | a credential for that computer, as `POST /v1/machines/{id}/bootstrap` gives a device, bound to the proof's P-256 key |
+
+The last two let the desktop app open the account's other computers with no sign-in of its
+own: the computer is the client, known to the others as `machine_<id>`. The service remembers its
+key's thumbprint, so unlinking it tells the others to end the sessions they gave it.
 
 A machine signature is `Authorization: AgentBox-Machine <JWS>`. The JWS has typ
 `agentbox-machine-auth+jwt` and is signed with the machine's Ed25519 key. Its claims are `iss`
