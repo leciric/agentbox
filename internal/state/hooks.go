@@ -69,6 +69,13 @@ type HookRun struct {
 	ResultJSON string
 	At         time.Time
 	Duration   time.Duration
+	// Pending, on a run claimed (ClaimHookRun) but not yet finished, is what
+	// the daemon needs to make it, opaque here; "" once it is finished.
+	// Pending runs are no hook's last run, aren't counted and aren't an
+	// agent's results.
+	Pending string
+	// Started, on a pending run, is one whose call began (StartHookRun).
+	Started bool
 }
 
 const hookColumns = `id, project, name, event, connector, tool, arguments, required, timeout_s, created_by, created_at, updated_at, run_when`
@@ -156,7 +163,7 @@ func (s *Store) queryHooks(ctx context.Context, where string, args ...any) ([]Ho
 	return out, rows.Err()
 }
 
-const hookRunColumns = `id, project, hook, hook_name, event, agent, test, ok, error, arguments, result, result_json, at, duration_ms`
+const hookRunColumns = `id, project, hook, hook_name, event, agent, test, ok, error, arguments, result, result_json, at, duration_ms, pending, started`
 
 // AddHookRun records one call a hook made, and returns its id.
 func (s *Store) AddHookRun(ctx context.Context, r HookRun) (int64, error) {
@@ -170,15 +177,68 @@ func (s *Store) AddHookRun(ctx context.Context, r HookRun) (int64, error) {
 	return res.LastInsertId()
 }
 
+// ClaimHookRun stores r, which carries Pending, as the one run of its hook for
+// its agent and event, unless that agent already has one, pending or not:
+// what keeps an after_retire hook to at most one run per agent. claimed is
+// false when it had one, and id the new row's otherwise.
+func (s *Store) ClaimHookRun(ctx context.Context, r HookRun) (id int64, claimed bool, err error) {
+	if r.Pending == "" {
+		return 0, false, fmt.Errorf("claiming %s's run for %s: nothing pending", r.HookName, r.Agent)
+	}
+	// One statement, so two retirings of the same agent can't both claim it.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO hook_runs (project, hook, hook_name, event, agent, test, ok, error, arguments, result, result_json, at, duration_ms, pending)
+		SELECT ?, ?, ?, ?, ?, 0, 0, '', '', '', '', ?, 0, ?
+		WHERE NOT EXISTS (SELECT 1 FROM hook_runs WHERE project = ? AND agent = ? AND event = ? AND hook = ? AND test = 0)`,
+		r.Project, r.Hook, r.HookName, r.Event, r.Agent, r.At.UnixMilli(), r.Pending,
+		r.Project, r.Agent, r.Event, r.Hook)
+	if err != nil {
+		return 0, false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return 0, false, nil
+	}
+	id, err = res.LastInsertId()
+	return id, err == nil, err
+}
+
+// StartHookRun marks a claimed run's call as begun: a daemon that stops
+// before FinishHookRun leaves it pending and started, and the next one
+// doesn't make it again.
+func (s *Store) StartHookRun(ctx context.Context, id int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE hook_runs SET started = 1 WHERE id = ? AND pending != ''`, id)
+	return err
+}
+
+// FinishHookRun writes what a claimed run (r.ID) did over it, and so ends its
+// being pending.
+func (s *Store) FinishHookRun(ctx context.Context, r HookRun) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE hook_runs SET hook_name = ?, ok = ?, error = ?, arguments = ?, result = ?, result_json = ?, at = ?, duration_ms = ?, pending = ''
+		WHERE id = ?`,
+		r.HookName, r.OK, r.Error, r.Arguments, r.Result, r.ResultJSON, r.At.UnixMilli(), r.Duration.Milliseconds(), r.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("hook run %d: %w", r.ID, ErrNotFound)
+	}
+	return nil
+}
+
+// PendingHookRuns are every project's runs claimed but not finished, oldest
+// first: the ones a daemon that stopped didn't get to make.
+func (s *Store) PendingHookRuns(ctx context.Context) ([]HookRun, error) {
+	return s.queryHookRuns(ctx, `WHERE pending != '' ORDER BY id`)
+}
+
 // AgentHookRuns are the runs an agent's hooks of one event made for it,
-// oldest first; tests are left out.
+// oldest first; tests and pending runs are left out.
 func (s *Store) AgentHookRuns(ctx context.Context, project, agent, event string) ([]HookRun, error) {
-	return s.queryHookRuns(ctx, `WHERE project = ? AND agent = ? AND event = ? AND test = 0 ORDER BY id`, project, agent, event)
+	return s.queryHookRuns(ctx, `WHERE project = ? AND agent = ? AND event = ? AND test = 0 AND pending = '' ORDER BY id`, project, agent, event)
 }
 
 // LastHookRuns is each of a project's hooks' newest run, by hook id.
 func (s *Store) LastHookRuns(ctx context.Context, project string) (map[string]HookRun, error) {
-	list, err := s.queryHookRuns(ctx, `WHERE id IN (SELECT max(id) FROM hook_runs WHERE project = ? GROUP BY hook)`, project)
+	list, err := s.queryHookRuns(ctx, `WHERE id IN (SELECT max(id) FROM hook_runs WHERE project = ? AND pending = '' GROUP BY hook)`, project)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +252,7 @@ func (s *Store) LastHookRuns(ctx context.Context, project string) (map[string]Ho
 // HookRunCounts is how many times each of a project's hooks ran, tests left
 // out, and how many of those failed, by hook id.
 func (s *Store) HookRunCounts(ctx context.Context, project string) (runs, failed map[string]int, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT hook, count(*), sum(ok = 0) FROM hook_runs WHERE project = ? AND test = 0 GROUP BY hook`, project)
+	rows, err := s.db.QueryContext(ctx, `SELECT hook, count(*), sum(ok = 0) FROM hook_runs WHERE project = ? AND test = 0 AND pending = '' GROUP BY hook`, project)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,7 +280,7 @@ func (s *Store) queryHookRuns(ctx context.Context, where string, args ...any) ([
 		var r HookRun
 		var at, ms int64
 		if err := rows.Scan(&r.ID, &r.Project, &r.Hook, &r.HookName, &r.Event, &r.Agent, &r.Test, &r.OK, &r.Error,
-			&r.Arguments, &r.Result, &r.ResultJSON, &at, &ms); err != nil {
+			&r.Arguments, &r.Result, &r.ResultJSON, &at, &ms, &r.Pending, &r.Started); err != nil {
 			return nil, err
 		}
 		r.At, r.Duration = time.UnixMilli(at), time.Duration(ms)*time.Millisecond

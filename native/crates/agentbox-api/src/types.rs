@@ -6514,6 +6514,8 @@ pub struct Hook {
     pub when: String,
     #[serde(rename = "timeoutSeconds")]
     pub timeout_seconds: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub warning: String,
     #[serde(rename = "lastRun", skip_serializing_if = "Option::is_none")]
     pub last_run: Option<HookRun>,
     pub runs: i64,
@@ -6550,6 +6552,8 @@ pub struct HookRun {
     pub at: String,
     #[serde(rename = "durationMs")]
     pub duration_ms: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub warning: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

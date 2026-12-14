@@ -3920,6 +3920,7 @@ export interface Hook {
   required?: boolean;
   when?: string;
   timeoutSeconds: number;
+  warning?: string;
   lastRun?: HookRun;
   runs: number;
   failed: number;
@@ -3942,6 +3943,7 @@ export interface HookRun {
   result?: string;
   at: string;
   durationMs: number;
+  warning?: string;
 }
 
 export interface HookRequest {
