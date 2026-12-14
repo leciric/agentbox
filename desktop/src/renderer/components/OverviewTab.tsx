@@ -307,7 +307,7 @@ function PreviewLink({ agent }: { agent: T.Agent }) {
     <>
       <input
         aria-label={t('agent.overview.previewPort')}
-        className="w-14 rounded-md border border-line-strong bg-well px-1.5 py-0.5 text-caption text-primary outline-none focus:border-brand-400/50"
+        className="w-14 rounded-md border border-line-strong bg-well px-1.5 py-0.5 text-caption text-primary outline-none focus:border-focus"
         value={port}
         onChange={(event) => setPort(event.target.value.replace(/\D/g, '').slice(0, 5))}
       />

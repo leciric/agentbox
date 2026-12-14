@@ -532,7 +532,7 @@ export function HelpMenu() {
           <button
             type="button"
             aria-label={t('tour.help.menu')}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-strong hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-surface-strong hover:text-primary "
             data-v2-help
           >
             <CircleHelp className="size-4" />

@@ -747,7 +747,7 @@ export function Composer({
         }}
         onDrop={onDrop}
         className={cn(
-          'chat-composer relative z-10 rounded-2xl border border-line-faint bg-composer transition-colors focus-within:border-brand-400',
+          'chat-composer relative z-10 rounded-2xl border border-line-faint bg-composer transition-colors focus-within:border-focus',
           dragging && 'border-brand-400/80 bg-brand-500/5',
         )}
       >
@@ -1367,7 +1367,7 @@ function SetupChip({
           type="button"
           aria-label={label}
           title={runner?.next ? t('chat.runner.nextTip', { tool: aiLabel(runner.next) }) : label}
-          className="flex min-w-0 shrink rounded-lg transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 data-[state=open]:bg-surface-raised"
+          className="flex min-w-0 shrink rounded-lg transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised"
           data-chat-setup
           data-runner-picker={runner ? '' : undefined}
         >
@@ -1467,7 +1467,7 @@ function PlanToggle({ option, onPick }: { option: T.ChatOption; onPick: (value: 
         data-chat-option={option.id}
         onClick={() => onPick(on ? 'false' : 'true')}
         className={cn(
-          'flex h-7 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&_svg]:size-4 [&_svg]:shrink-0',
+          'flex h-7 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors [&_svg]:size-4 [&_svg]:shrink-0',
           on ? 'bg-brand-500/15 text-brand-200 hover:bg-brand-500/25' : 'text-muted hover:bg-surface hover:text-primary',
         )}
       >
@@ -1505,7 +1505,7 @@ function OptionMenu({
           data-chat-option={option.id}
           title={option.description || option.name}
           className={cn(
-            'flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 data-[state=open]:bg-surface-raised data-[state=open]:text-primary [&_svg]:size-4 [&_svg]:shrink-0',
+            'flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-ui transition-colors hover:bg-surface hover:text-primary data-[state=open]:bg-surface-raised data-[state=open]:text-primary [&_svg]:size-4 [&_svg]:shrink-0',
             missing ? 'text-amber-300' : 'text-muted',
           )}
         >

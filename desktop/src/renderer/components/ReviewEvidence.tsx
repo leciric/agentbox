@@ -366,7 +366,7 @@ export function EvidenceReview({ item, work, onNext, onReopen }: { item: T.Revie
               }}
               placeholder={t('review.evidence.askPlaceholder', { agent: item.agent })}
               aria-label={t('review.evidence.ask')}
-              className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-body text-primary outline-none ring-1 ring-line focus:ring-brand-400"
+              className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-body text-primary outline-none border border-line"
               data-review-changes-input
             />
           )}
@@ -502,7 +502,7 @@ function TileCard({ tile, glance, fresh, changedSince, onOpen }: { tile: Tile; g
     <button
       type="button"
       onClick={onOpen}
-      className="group grid w-full min-w-0 overflow-hidden rounded-xl border border-line bg-surface text-left transition-colors hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+      className="group grid w-full min-w-0 overflow-hidden rounded-xl border border-line bg-surface text-left transition-colors hover:border-line-strong"
       data-review-tile={tile.kind}
       data-review-tile-key={tile.key}
     >

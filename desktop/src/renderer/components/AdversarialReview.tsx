@@ -64,7 +64,7 @@ export function AdversarialChip({ review, className }: { review: T.AdversarialRe
       {/* A button, so the keyboard reaches it and its tooltip. */}
       <button
         type="button"
-        className={cn('inline-flex shrink-0 cursor-default items-center gap-1 rounded-full px-1.5 py-px text-caption leading-4 ring-1 ring-inset outline-none focus-visible:ring-2 focus-visible:ring-brand-400', tone, className)}
+        className={cn('inline-flex shrink-0 cursor-default items-center gap-1 rounded-full px-1.5 py-px text-caption leading-4 ring-1 ring-inset outline-none', tone, className)}
         data-adversarial-verdict={review.verdict}
         aria-label={`${t('adversarial.title')}: ${label}`}
         onClick={(e) => e.stopPropagation()}

@@ -141,7 +141,7 @@ export function NoteBox({ title, initial = '', saveLabel, onSave, onCancel }: { 
         }}
         placeholder={t('review.notes.placeholder')}
         aria-label={t('review.notes.add')}
-        className="w-full resize-y rounded-md bg-surface-faint px-2.5 py-2 text-ui whitespace-pre-wrap text-primary outline-none ring-1 ring-line focus:ring-brand-400"
+        className="w-full resize-y rounded-md bg-surface-faint px-2.5 py-2 text-ui whitespace-pre-wrap text-primary border border-line outline-none focus:border-focus"
         data-review-note-input
       />
       <div className="flex justify-end gap-2">

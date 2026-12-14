@@ -442,7 +442,7 @@ export function NBox({ card, reason, text, onReason, onText, onKeep, onSendNow, 
         }}
         placeholder={pinnable ? t('review.deck.nPlaceholderPin') : t('review.deck.nPlaceholder')}
         aria-label={t('review.deck.nTitle')}
-        className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-ui text-primary outline-none ring-1 ring-line focus:ring-brand-400"
+        className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-ui text-primary outline-none border border-line"
         data-review-note-input
       />
       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-subtle">

@@ -20,7 +20,7 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsP
     <TabsPrimitive.Trigger
       data-tab={props.value}
       className={cn(
-        'relative inline-flex h-7 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-ui font-medium text-muted transition-all hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 data-[state=active]:bg-surface-strong data-[state=active]:text-title data-[state=active]:shadow-[0_1px_2px_var(--ab-shadow-soft)] [&_svg]:size-[15px]',
+        'relative inline-flex h-7 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-ui font-medium text-muted transition-all hover:text-primary data-[state=active]:bg-surface-strong data-[state=active]:text-title data-[state=active]:shadow-[0_1px_2px_var(--ab-shadow-soft)] [&_svg]:size-[15px]',
         className,
       )}
       {...props}
@@ -29,5 +29,5 @@ export function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsP
 }
 
 export function TabsContent({ className, ...props }: ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content className={cn('min-h-0 flex-1 focus-visible:outline-none', className)} {...props} />;
+  return <TabsPrimitive.Content className={cn('min-h-0 flex-1', className)} {...props} />;
 }

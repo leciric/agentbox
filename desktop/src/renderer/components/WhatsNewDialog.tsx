@@ -60,7 +60,7 @@ export function WhatsNewDialog({ open, onOpenChange, version, since }: { open: b
                 <li key={f.id}>
                   <button
                     type="button"
-                    className="w-full rounded-md px-2 py-1 text-left text-caption text-tertiary hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+                    className="w-full rounded-md px-2 py-1 text-left text-caption text-tertiary hover:bg-surface hover:text-primary"
                     onClick={() => {
                       onOpenChange(false);
                       revealFeature(f);

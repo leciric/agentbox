@@ -431,7 +431,7 @@ function PeerCard({
         type="button"
         aria-expanded={open}
         data-share-peer-toggle
-        className="flex w-full min-w-0 items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-400"
+        className="flex w-full min-w-0 items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-surface/60"
         onClick={onToggle}
       >
         <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
@@ -753,7 +753,7 @@ function ProjectPicker({
 
 const segment = (on: boolean) =>
   cn(
-    "inline-flex h-7 items-center whitespace-nowrap rounded-md px-2.5 text-caption font-medium tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400",
+    "inline-flex h-7 items-center whitespace-nowrap rounded-md px-2.5 text-caption font-medium tabular-nums transition-all",
     on
       ? "bg-surface-strong text-title shadow-[0_1px_2px_var(--ab-shadow-soft)]"
       : "text-muted hover:text-primary",

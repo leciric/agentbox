@@ -134,7 +134,7 @@ export function FileBrowser({ fileRef, root, width, split, onClose }: { fileRef:
             onKeyDown={onFilterKey}
             placeholder={t('files.panel.find')}
             aria-label={t('files.panel.findLabel')}
-            className="h-7 w-full rounded-md border border-line bg-well pl-7 pr-2 text-ui text-primary outline-none placeholder:text-faint focus:border-brand-400/50"
+            className="h-7 w-full rounded-md border border-line bg-well pl-7 pr-2 text-ui text-primary outline-none placeholder:text-faint focus:border-focus"
             data-file-find
           />
         </div>

@@ -283,7 +283,7 @@ function PhoneTunnel() {
                       save.mutate({ tunnelMode: m });
                     }}
                     className={cn(
-                      'grid gap-0.5 rounded-xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:cursor-not-allowed disabled:opacity-60',
+                      'grid gap-0.5 rounded-xl border px-4 py-3 text-left transition  disabled:cursor-not-allowed disabled:opacity-60',
                       tunnel.mode === m ? 'border-brand-500/60 bg-brand-500/10' : 'border-line bg-surface-faint enabled:hover:bg-surface-raised',
                     )}
                   >

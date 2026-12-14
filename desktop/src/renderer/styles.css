@@ -44,6 +44,10 @@
      code, a menu, a dialog and what dims behind it. The stage frames another
      machine's screen and stays dark in both modes. */
 :root {
+  /* Keyboard focus: a field's own border turns this, and other controls get an
+     outline of it. brand-400 is the legible shade in both modes (a light
+     brand-400 is dark), and follows a theme's accent. */
+  --ab-focus: var(--ab-brand-400);
   /* The terminal's palette, read by lib/terminals.ts rather than by a class:
      xterm.js is a canvas, and takes its colours as strings. */
   --ab-term-background: #0a0a0f;
@@ -295,6 +299,7 @@
   --color-brand-500: var(--ab-brand-500);
   --color-brand-600: var(--ab-brand-600);
   --color-brand-700: var(--ab-brand-700);
+  --color-focus: var(--ab-focus);
   --color-on-brand: var(--ab-on-brand);
   /* Claude's own orange, for the top bar's Claude usage: told apart from the machine's meters. */
   --color-claude: #d97757;
@@ -511,12 +516,21 @@
   }
 }
 
-/* Outside the utility layer so controls which previously set outline-none
-   still show keyboard focus. Frame the whole composer for its text area. */
-:root :focus-visible:not(.chat-composer textarea),
-.chat-composer:has(textarea:focus-visible) {
-  outline: 3px solid var(--ab-brand-300);
-  outline-offset: 3px;
+/* Keyboard focus, quiet, outside the utility layer so controls which set
+   outline-none elsewhere still show it. Buttons, links and other controls get a
+   2px outline offset by 2px; fields (and the composer, which frames its text
+   area, and the Select trigger, marked data-field) show it as their own 1px border turning --ab-focus, with no outline,
+   offset or glow. */
+:focus-visible {
+  outline: 2px solid var(--ab-focus);
+  outline-offset: 2px;
+}
+input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=button], [type=submit], [type=reset], [type=color], [type=image]):focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[data-field]:focus-visible {
+  outline: none;
+  border-color: var(--ab-focus);
 }
 
 .chat-machines {

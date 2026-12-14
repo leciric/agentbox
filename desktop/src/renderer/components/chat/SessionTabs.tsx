@@ -364,7 +364,7 @@ export function SessionTabs({
                 setMenu({ group: g.id, editing: true });
               }}
               className={cn(
-                'mb-1.5 flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 px-2 text-ui text-secondary outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400',
+                'mb-1.5 flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 px-2 text-ui text-secondary outline-none transition-colors',
                 joined ? 'rounded-l-md' : 'rounded-md',
                 open ? 'bg-surface-strong text-primary' : 'bg-surface hover:bg-surface-raised',
                 into && 'outline outline-2 outline-brand-400',
@@ -649,7 +649,7 @@ function GroupEditor({ group, onUpdate, onDone }: { group: T.LeadSessionGroup; o
             }
           }}
           onBlur={keep}
-          className="h-8 w-full rounded-lg border border-line-strong bg-sunken px-2.5 text-ui text-primary outline-none placeholder:text-faint focus:border-brand-400"
+          className="h-8 w-full rounded-lg border border-line-strong bg-sunken px-2.5 text-ui text-primary outline-none placeholder:text-faint focus:border-focus"
           data-session-group-name
         />
       </div>
@@ -662,7 +662,7 @@ function GroupEditor({ group, onUpdate, onDone }: { group: T.LeadSessionGroup; o
               aria-checked={c === group.color}
               aria-label={t('shell.sidebar.colorName', { color: c })}
               onClick={() => onUpdate({ color: c })}
-              className={cn('size-5 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand-400', c === group.color && 'outline outline-2 outline-offset-2 outline-brand-400')}
+              className={cn('size-5 rounded-full outline-none', c === group.color && 'outline outline-2 outline-offset-2 outline-brand-400')}
               style={{ background: `var(--ab-session-${c})` }}
               data-session-group-color={c}
             />
@@ -739,7 +739,7 @@ export function TopicInput({ initial = '', label, placeholder, onDone }: { initi
         if (e.key === 'Escape') finish('');
       }}
       onBlur={() => finish(value === initial ? '' : value)}
-      className="h-7 w-56 shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-ui text-primary outline-none placeholder:text-faint focus:border-brand-400"
+      className="h-7 w-56 shrink-0 rounded-lg border border-line-strong bg-surface px-2.5 text-ui text-primary outline-none placeholder:text-faint focus:border-focus"
     />
   );
 }

@@ -848,7 +848,7 @@ function Kbd({ children, onBrand }: { children: ReactNode; onBrand?: boolean }) 
 
 function BarButton({ children, className, ...props }: React.ComponentProps<'button'>) {
   return (
-    <button type="button" className={cn('flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-secondary transition-colors hover:bg-surface-strong hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 [&_svg]:size-4 [&_svg]:shrink-0', className)} {...props}>
+    <button type="button" className={cn('flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-secondary transition-colors hover:bg-surface-strong hover:text-primary [&_svg]:size-4 [&_svg]:shrink-0', className)} {...props}>
       {children}
     </button>
   );
@@ -897,7 +897,7 @@ function WalkRow({ item, sub, label, onClick, active }: { item: BoardItem; sub?:
       type="button"
       onClick={onClick}
       aria-label={label}
-      className={cn('group flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400', active && 'bg-surface-strong ring-1 ring-amber-300/40')}
+      className={cn('group flex w-full min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-strong', active && 'bg-surface-strong ring-1 ring-amber-300/40')}
       aria-current={active ? 'true' : undefined}
       data-office-walk={item.ref}
     >

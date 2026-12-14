@@ -504,7 +504,7 @@ function StatusDetails({ agent, pr }: { agent: T.Agent; pr?: T.PullRequest }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand-400" aria-label={t('agent.view.details')} title={statusTip(agent) ?? t('agent.view.details')} data-agent-status={status.tone}>
+        <button type="button" className="rounded-full outline-none" aria-label={t('agent.view.details')} title={statusTip(agent) ?? t('agent.view.details')} data-agent-status={status.tone}>
           <Badge variant={toneVariant[status.tone]} className="cursor-pointer gap-1 transition hover:brightness-125">
             <StatusDot state={agent.state} className="size-1.5" />
             {status.text}

@@ -358,7 +358,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
           in it, which a screen reader takes as one control. */}
       <div
         ref={watch}
-        className={cn('group relative flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-brand-400', active ? 'bg-surface-strong' : 'hover:bg-surface')}
+        className={cn('group relative flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors', active ? 'bg-surface-strong' : 'hover:bg-surface')}
         data-list-agent={agent.ref}
         data-list-st={st}
         data-list-live={live || undefined}

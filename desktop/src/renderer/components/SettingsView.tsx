@@ -2243,7 +2243,7 @@ function UpdateCheck() {
         <SettingNote>
           {t("settings.updateCheck.isOut", { version: available.version })}{" "}
           <button
-            className="rounded text-brand-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="rounded text-brand-300 hover:underline"
             onClick={() => void openLatestRelease(api.latestRelease, window.agentbox.openExternal, available.url)}
           >
             {t("settings.updateCheck.seeWhatsNew")}
@@ -2381,7 +2381,7 @@ function UpdateChannel() {
             disabled={set.isPending || update.data === undefined || !!update.data.blocked}
             onClick={() => set.mutate(value)}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition disabled:opacity-50",
               current === value
                 ? "bg-surface-strong text-title"
                 : "text-muted hover:text-primary",
@@ -2397,7 +2397,7 @@ function UpdateChannel() {
         <SettingNote>
           {t("settings.channel.backToStable", { version: available.version })}{" "}
           <button
-            className="rounded text-brand-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="rounded text-brand-300 hover:underline"
             title={updateHint(appUpdate.support, available.version)}
             disabled={appUpdate.updating}
             onClick={() => void appUpdate.start(available.url)}
@@ -2892,7 +2892,7 @@ function PagesStackSetting() {
             data-pages-stack={m}
             onClick={() => setPageStackMode(m)}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50",
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition",
               mode === m
                 ? "bg-surface-strong text-title"
                 : "text-muted hover:text-primary",
@@ -2934,7 +2934,7 @@ function EditorSetting() {
               data-editor={e.id}
               onClick={() => setPickedEditor(e.id)}
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50",
+                "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition",
                 current?.id === e.id ? "bg-surface-strong text-title" : "text-muted hover:text-primary",
               )}
             >
@@ -3137,7 +3137,7 @@ function LanguageSetting() {
             disabled={set.isPending || settings.data === undefined}
             onClick={() => set.mutate(tag)}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition disabled:opacity-50",
               current === tag
                 ? "bg-surface-strong text-title"
                 : "text-muted hover:text-primary",
@@ -3214,7 +3214,7 @@ function Appearance() {
             disabled={set.isPending || theme.data === undefined}
             onClick={() => set.mutate(value)}
             className={cn(
-              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-7 items-center gap-1.5 rounded-md px-3 text-ui font-medium transition disabled:opacity-50",
               current === value
                 ? "bg-surface-strong text-title"
                 : "text-muted hover:text-primary",

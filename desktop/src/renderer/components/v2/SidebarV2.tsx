@@ -655,7 +655,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
               ? { onPointerEnter: () => prefetchWork(queryClient), onFocus: () => prefetchWork(queryClient) }
               : {})}
           className={cn(
-            'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
+            'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary',
             active && 'bg-composer inset-ring-2 inset-ring-brand-500 text-title',
           )}
           data-v2-foot-item={kind}
@@ -676,7 +676,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         aria-expanded={runningOpen}
         onClick={() => openRunning(runningProject)}
         className={cn(
-          'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
+          'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary',
           runningOpen && 'bg-composer inset-ring-2 inset-ring-brand-500 text-title',
         )}
         data-v2-foot-item="running"
@@ -1012,7 +1012,7 @@ function Lead({ active, onClick, onMove, children, data, className, ...props }: 
         onClick();
       }}
       aria-keyshortcuts={onMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400', active ? 'bg-composer inset-ring-2 inset-ring-brand-500' : 'hover:bg-surface', className)}
+      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors', active ? 'bg-composer inset-ring-2 inset-ring-brand-500' : 'hover:bg-surface', className)}
       {...data}
     >
       {children}

@@ -185,7 +185,7 @@ function GoalForm({ agent, onDone, onSaved }: { agent: T.Agent; onDone: () => vo
           value={draft.objective}
           placeholder={t('goal.edit.objectivePlaceholder')}
           onChange={(e) => set('objective', e.target.value)}
-          className="min-h-20 w-full resize-none rounded-2xl border border-line bg-surface-faint px-3 py-2.5 text-body text-primary placeholder:text-subtle focus:border-brand-500 focus:outline-none"
+          className="min-h-20 w-full resize-none rounded-2xl border border-line bg-surface-faint px-3 py-2.5 text-body text-primary placeholder:text-subtle focus:border-focus focus:outline-none"
           data-phone-goal-objective
         />
       </label>

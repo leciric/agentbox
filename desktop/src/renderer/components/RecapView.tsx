@@ -198,7 +198,7 @@ function Days({ recap }: { recap: T.Recap }) {
               role="img"
               tabIndex={0}
               aria-label={`${dayName(d.date)}: ${t('recap.dayTip', { work: duration(d.workSeconds), away: duration(d.awaySeconds), count: d.agents })}`}
-              className="group relative flex h-full flex-col items-center justify-end gap-1.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-brand-400"
+              className="group relative flex h-full flex-col items-center justify-end gap-1.5 rounded-md outline-none"
               title={t('recap.dayTip', { work: duration(d.workSeconds), away: duration(d.awaySeconds), count: d.agents })}
             >
               <span className="text-caption tabular-nums text-subtle opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">{d.workSeconds ? duration(d.workSeconds) : ''}</span>
