@@ -153,6 +153,9 @@ is kept short: a family of operations on one thing is one tool, with an `action`
   escalate one to the user.
 - `skills` — list, read, create, edit, switch on or off, and delete skills.
 - `schedules` — create, list, edit, pause, resume and delete scheduled tasks.
+- `hooks` — list, create, edit, delete and test the project's agent lifecycle hooks: a connector's tool
+  AgentBox calls before each agent is created or after it is retired. The same from a shell with
+  `agentbox hooks` (`list`, `show`, `create`, `edit`, `delete`, `test`).
 - `message_project` — message another project's lead, align with it on a topic, reply in a
   thread, settle an alignment, and list the threads.
 
