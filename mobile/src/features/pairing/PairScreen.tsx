@@ -113,7 +113,7 @@ export function PairScreen() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   content: { paddingHorizontal: 24, gap: 16, maxWidth: 480, width: '100%', alignSelf: 'center' },
-  logo: { width: 48, height: 48, borderRadius: 16, backgroundColor: '#f7f5f0', alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 48, height: 48, borderRadius: 16, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
   title: { color: colors.title, fontSize: 22, fontWeight: '600' },
   body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
   camera: { height: 260, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000' },

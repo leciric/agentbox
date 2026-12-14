@@ -1,6 +1,6 @@
 // Generates every raster and fixed-colour icon from build/logo.svg, the one
-// source of the logo (it keeps currentColor, so the app's own copies follow the
-// theme; see Logo in components/Sidebar.tsx and mobile/src/ui/Logo.tsx).
+// source of the logo (fixed colours and a cream halo so it reads on dark; the
+// app's own copies are components/Logo.tsx and mobile/src/ui/Logo.tsx).
 //
 //   node desktop/scripts/build-icons.mjs [--preview <dir>]
 //
@@ -16,16 +16,20 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const logo = readFileSync(join(root, 'desktop/build/logo.svg'), 'utf8');
+const rootTag = logo.match(/<svg[^>]*>/)[0];
 const inner = logo.replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
-const STROKE = '#1a1916'; // fixed: raster icons can't follow a theme
-const PAPER = '#f7f5f0'; // the light tile behind the mark
-const MARK_W = 36;
-const MARK_H = 38;
+const [MIN_X, , MARK_W, MARK_H] = rootTag.match(/viewBox="([^"]+)"/)[1].split(/\s+/).map(Number);
+// The root's presentation attributes (fill, stroke…) apply to everything inside it.
+const rootAttrs = ['fill', 'stroke', 'stroke-width', 'stroke-linejoin'].map((a) => `${a}="${rootTag.match(new RegExp(` ${a}="([^"]+)"`))[1]}"`).join(' ');
+const PAPER = '#faf8ef'; // the light tile behind the mark (the logo's halo colour)
 
-// mark places the logo centred at (cx, cy), `h` tall.
-const mark = (cx, cy, h, color = STROKE) => {
+// mark places the logo centred at (cx, cy), `h` tall. mono draws an outline in black only (Android's
+// themed layer is used as an alpha mask).
+const mark = (cx, cy, h, mono = false) => {
   const k = h / MARK_H;
-  return `<g transform="translate(${cx - (MARK_W * k) / 2} ${cy - h / 2}) scale(${k})">${inner.replaceAll('currentColor', color)}</g>`;
+  const body = mono ? inner.replace(/<path stroke="#faf8ef"[^>]*\/>/, '').replaceAll('#191915', '#000') : inner;
+  const attrs = mono ? rootAttrs.replace('fill="#ff6936"', 'fill="none"').replace('stroke="#191915"', 'stroke="#000"') : rootAttrs;
+  return `<g transform="translate(${cx - (MARK_W * k) / 2 - MIN_X * k} ${cy - h / 2}) scale(${k})" ${attrs}>${body}</g>`;
 };
 const svgDoc = (size, body) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${body}</svg>`;
 
@@ -43,7 +47,7 @@ const designs = {
   // Android adaptive: layers are 108dp with the middle 66% always visible.
   androidFg: svgDoc(C, mark(C / 2, C / 2, 440)),
   androidBg: svgDoc(C, `<rect width="${C}" height="${C}" fill="${PAPER}"/>`),
-  androidMono: svgDoc(C, mark(C / 2, C / 2, 440, '#000')),
+  androidMono: svgDoc(C, mark(C / 2, C / 2, 440, true)),
 };
 
 const find = () => {

@@ -1,12 +1,16 @@
-import Svg, { Path } from 'react-native-svg';
+import Svg, { G, Path } from 'react-native-svg';
 
-// Logo is the AgentBox mark from desktop/build/logo.svg (keep the two in step).
-// The outline is the icon's fixed dark; callers put it on the light tile (PairScreen).
-export function Logo({ size = 48, color = '#1a1916' }: { size?: number; color?: string }) {
+// Logo is the AgentBox mark from desktop/build/logo.svg (keep the two in step): fixed colours and a
+// cream halo, so it reads on the phone app's dark background.
+export function Logo({ size = 48 }: { size?: number }) {
   return (
-    <Svg width={size} height={(size * 38) / 36} viewBox="0 0 36 38" fill="none">
-      <Path fill="#ff6936" stroke={color} strokeWidth={2.5} strokeLinejoin="round" d="M2 10 18 2 34 10V28L18 36 2 28Z M2 10 18 18 34 10 M18 18V36" />
-      <Path stroke={color} strokeWidth={3} d="M7 17v5m6-2v5" />
+    <Svg width={size} height={size} viewBox="-1 0 38 38" fill="#ff6936" stroke="#191915" strokeWidth={2.5} strokeLinejoin="round">
+      <Path stroke="#faf8ef" strokeWidth={4} d="M2 10 18 2 34 10V28L18 36 2 28Z" />
+      <Path d="M2 10 18 2 34 10V28L18 36 2 28Z M2 10 18 18 34 10 M18 18V36" />
+      <G strokeWidth={3}>
+        <Path d="M7 17v5" />
+        <Path d="M13 20v5" />
+      </G>
     </Svg>
   );
 }
