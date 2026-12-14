@@ -111,3 +111,10 @@ func (c *Client) ImportConnectors(ctx context.Context, req ImportConnectorsReque
 	var out ImportConnectorsResult
 	return out, c.do(ctx, http.MethodPost, "/v1/connectors/import", req, &out)
 }
+
+// ConnectorTools lists a project's connector's tools, with the project's
+// credentials.
+func (c *Client) ConnectorTools(ctx context.Context, project, name string) ([]ConnectorTool, error) {
+	var out []ConnectorTool
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/connectors/"+url.PathEscape(name)+"/tools", nil, &out)
+}

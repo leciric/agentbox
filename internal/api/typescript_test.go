@@ -40,7 +40,7 @@ var tsTypes = []any{
 	SnapRequest{}, Snap{}, SnapSendRequest{},
 	TransferCategory{}, InstanceExportPreview{}, InstanceExportProjectPreview{}, InstanceExportLoginPreview{}, InstanceExportRequest{}, InstanceExportProjectChoice{}, InstanceExportResult{},
 	InstanceImportInspectRequest{}, InstanceImportContents{}, InstanceImportProjectContents{}, InstanceImportRequest{}, InstanceImportProjectChoice{}, InstanceImportReport{}, InstanceImportEntryReport{}, TransferConflict{}, TransferConflictField{},
-	Connector{}, SetConnectorRequest{}, ConnectorOverrideRequest{}, ConnectResult{}, SelfConnector{}, ConnectorRequest{},
+	Connector{}, SetConnectorRequest{}, ConnectorOverrideRequest{}, ConnectResult{}, SelfConnector{}, ConnectorTool{}, ConnectorRequest{},
 	ScanConnectorsRequest{}, ConnectorScan{}, ConnectorUnreadable{}, ConnectorCandidate{}, ConnectorSource{}, ImportConnectorsRequest{}, ImportConnector{}, ImportConnectorsResult{}, ImportConnectorFailure{},
 	PullRequest{}, Label{}, ProjectLabels{}, EditLabelsRequest{}, GitHubError{}, ProjectPullRequests{}, Issue{}, IssueHandoff{}, IssuePullRequest{}, ProjectIssues{}, MergePullRequestRequest{}, MergeWhenGreenRequest{}, MergeWhenGreen{}, PullRequestDetail{}, PullCheck{}, PullRequestFiles{}, PullFile{}, PullFileDiff{}, AgentChanges{}, RetireAdvice{}, FleetAgent{}, Fleet{}, RemoteAgent{}, Machine{}, RemoteAgentsChange{},
 	RetireRequest{}, RetiredAgent{}, RetireResult{},

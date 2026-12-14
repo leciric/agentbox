@@ -2246,6 +2246,12 @@ export interface SelfConnector {
   error?: string;
 }
 
+export interface ConnectorTool {
+  name: string;
+  title?: string;
+  description?: string;
+}
+
 export interface ConnectorRequest {
   name: string;
   url?: string;

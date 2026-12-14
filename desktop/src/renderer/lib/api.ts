@@ -505,8 +505,12 @@ export const api = {
     call<T.SQLiteQuery>('GET', `${filesBase(ref)}/sqlite?${new URLSearchParams({ path, ...(table ? { table, offset: String(offset), limit: String(limit) } : {}) })}`),
   fileStatus: (ref: string, fresh = false) => call<T.FileStatus>('GET', `${filesBase(ref)}/status${fresh ? '?fresh=1' : ''}`),
 
-  // Agent lifecycle hooks (internal/daemon/hooks.go): the project's chat makes them; the app shows them.
+  // Agent lifecycle hooks (internal/daemon/hooks.go): the project's chat or its Settings make them.
   hooks: (projectName: string) => call<T.Hook[]>('GET', `${project(projectName)}/hooks`),
+  addHook: (projectName: string, req: T.HookRequest) => call<T.Hook>('POST', `${project(projectName)}/hooks`, req),
+  updateHook: (projectName: string, id: string, req: T.HookRequest) => call<T.Hook>('PATCH', `${project(projectName)}/hooks/${encodeURIComponent(id)}`, req),
+  removeHook: (projectName: string, id: string) => call<void>('DELETE', `${project(projectName)}/hooks/${encodeURIComponent(id)}`),
+  testHook: (projectName: string, id: string, req: T.HookTestRequest) => call<T.HookRun>('POST', `${project(projectName)}/hooks/${encodeURIComponent(id)}/test`, req),
   // Scheduled tasks (internal/daemon/schedules.go): a project's, and their runs.
   schedules: (projectName: string) => call<T.Schedule[]>('GET', `${project(projectName)}/schedules`),
   addSchedule: (projectName: string, req: T.ScheduleRequest) => call<T.Schedule>('POST', `${project(projectName)}/schedules`, req),
@@ -588,6 +592,8 @@ export const api = {
   connectors: (target: string) => call<T.Connector[]>('GET', connectorsBase(target)),
   setConnector: (target: string, name: string, req: T.SetConnectorRequest) => call<T.Connector>('PUT', connectorPath(target, name), req),
   removeConnector: (target: string, name: string) => call<void>('DELETE', connectorPath(target, name)),
+  // A project's connector's tools, listed with the project's credentials: a hook's tool is picked from them.
+  connectorTools: (projectName: string, name: string) => call<T.ConnectorTool[]>('GET', `${connectorPath(projectName, name)}/tools`),
   connectConnector: (target: string, name: string) => call<T.ConnectResult>('POST', `${connectorPath(target, name)}/connect`),
   disconnectConnector: (target: string, name: string) => call<T.Connector>('POST', `${connectorPath(target, name)}/disconnect`),
   // A project's say on an AgentBox-wide connector: 'on', 'off', or '' to follow AgentBox's.

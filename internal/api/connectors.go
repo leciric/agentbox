@@ -151,6 +151,15 @@ type ConnectResult struct {
 	Connector Connector `json:"connector"`
 }
 
+// ConnectorTool is one of a connector's tools, as GET
+// /v1/projects/{project}/connectors/{name}/tools lists them: what the app's
+// hook editor picks a hook's tool from.
+type ConnectorTool struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
 // SelfConnector is a connector as the agent it is given to sees it, on the
 // in-agent socket: GET /v1/self/connectors.
 type SelfConnector struct {
