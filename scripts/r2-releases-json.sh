@@ -9,8 +9,13 @@
 #                   html_url its GitHub page and each asset's
 #                   browser_download_url its GitHub download
 #
-# Only the list is on R2. Every file downloads from the release on GitHub
-# (https://github.com/leciric/agentbox/releases/download/<tag>/<file>): the
+#   index.html      the downloads page useagentbox.dev/downloads serves
+#                   (scripts/r2-page.py), made from the same list: the newest
+#                   stable and nightly with a link per platform, then any older
+#                   releases in it
+#
+# Only the list and its page are on R2. Every file downloads from the release
+# on GitHub (https://github.com/leciric/agentbox/releases/download/<tag>/<file>): the
 # repository is public. The list stays on our own domain because GitHub's API
 # allows an address 60 unauthenticated requests an hour, and because every
 # installation already out there reads it here.
@@ -21,7 +26,7 @@
 #
 #   scripts/r2-releases-json.sh v0.11.0
 #
-# It needs gh with read access to the repository, the AWS CLI, jq, and an R2
+# It needs gh with read access to the repository, the AWS CLI, jq, python3, and an R2
 # API token's S3 credentials: R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and
 # CLOUDFLARE_ACCOUNT_ID. Writing an older release than the one listed (by
 # published_at) leaves the newer one.
@@ -62,7 +67,7 @@ jq --arg base "https://github.com/$repo/releases/download/$tag/" '{
   assets: [.assets[] | {name, size, browser_download_url: ($base + (.name | @uri))}]
 }' "$tmp/release.json" >"$tmp/entry.json"
 
-echo "==> Rewriting releases.json"
+echo "==> Rewriting releases.json and index.html"
 if ! aws s3 cp "s3://$bucket/releases.json" "$tmp/old.json" --only-show-errors 2>/dev/null; then
   echo '[]' >"$tmp/old.json"
 fi
@@ -75,7 +80,12 @@ jq --slurpfile entry "$tmp/entry.json" --arg nightly "$nightly" --arg gh "https:
   map(.tag_name as $t | .html_url = "\($gh)/tag/\($t)" |
     .assets |= map(.browser_download_url = "\($gh)/download/\($t)/\(.name | @uri)"))
 ' "$tmp/old.json" >"$tmp/new.json"
+# The page comes from the new list, and is made before either is uploaded, so
+# that a failure here leaves the old list and the old page.
+python3 -I "$(dirname "$0")/r2-page.py" "$tmp/new.json" >"$tmp/index.html"
 aws s3 cp "$tmp/new.json" "s3://$bucket/releases.json" \
   --content-type application/json --cache-control 'max-age=60' --only-show-errors
+aws s3 cp "$tmp/index.html" "s3://$bucket/index.html" \
+  --content-type 'text/html; charset=utf-8' --cache-control 'max-age=60' --only-show-errors
 
 echo "Listed $tag at https://downloads.useagentbox.dev/releases.json"
