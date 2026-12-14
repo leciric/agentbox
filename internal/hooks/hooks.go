@@ -48,7 +48,7 @@ var Variables = []struct{ Name, About string }{
 	{"title", "the agent's title"},
 	{"task", "the task it was given"},
 	{"branch", "its branch"},
-	{"model", "the model it was asked to start on; empty for the project's default"},
+	{"model", "the model it starts on: the one asked for, else the project's or AgentBox's default; empty only for a tool that picks its own (Codex)"},
 	{"ai", "its AI tool: claude, codex, opencode or cursor"},
 	{"event", "before_create or after_retire"},
 	{"vars.<name>", "its hook_vars value, or empty"},

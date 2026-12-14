@@ -1672,9 +1672,16 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 				send = note + "\n\n---\n\n" + send
 			}
 		}
+		// The model it started on, chosen or the default (its chat's), which
+		// its after_retire hooks read as {{model}}.
 		model := ""
 		if req.Model != nil {
 			model = *req.Model
+		}
+		if model == "" {
+			if stored, err := s.store.Chat(made, a.Project, a.Name); err == nil {
+				model = stored.Options["model"]
+			}
 		}
 		s.captureEvent(made, a.Project, a.Name, "agent_created", map[string]any{
 			"title": a.Title, "task": task, "model": model, "branch": a.Branch,

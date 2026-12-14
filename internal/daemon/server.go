@@ -925,6 +925,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	loops.Go(func() { s.tellShareAddresses(ctx) })
 	s.runCtx = ctx
 	loops.Go(func() { s.resumePairedLeads(ctx) })
+	// After_retire hooks a stopped daemon claimed but didn't make.
+	loops.Go(func() { s.resumeHookRuns(ctx) })
 	// Agents placed on pools are where they were: their sockets come back.
 	if err := s.manager(s.cfg.Log).KeepPoolAgents(ctx); err != nil {
 		s.logf("pool agents: %v", err)

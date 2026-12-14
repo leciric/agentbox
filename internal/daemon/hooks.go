@@ -1,14 +1,17 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/api"
@@ -28,7 +31,9 @@ import (
 // .BeforeCreate), so every way of making an agent — the lead's create_agent
 // and fan_out, the app, the command line, a schedule — runs them. after_retire
 // runs from agentRetired, which every retiring that stops or destroys an
-// agent goes through, in the background: nothing waits on it.
+// agent goes through, in the background: nothing waits on it. Its runs are
+// claimed first (hook_runs, pending), so a daemon that stops before making
+// them leaves them for the next one to make when it starts.
 //
 // A failed hook is recorded, shown on the agent (an AgentHookFailed event)
 // and told to the lead in a line; the agent carries on. Only a before_create
@@ -144,6 +149,12 @@ func (s *Server) keepHookRun(ctx context.Context, run state.HookRun, a state.Age
 	if _, err := s.store.AddHookRun(ctx, run); err != nil {
 		s.logf("hooks: keeping %s's run for %s: %v", run.HookName, a.Ref(), err)
 	}
+	s.hookRunKept(ctx, run, a, carriesOn)
+}
+
+// hookRunKept says a run was kept, and when it failed for an agent says so
+// where the agent is shown and to the lead.
+func (s *Server) hookRunKept(ctx context.Context, run state.HookRun, a state.Agent, carriesOn string) {
 	s.events.publish(api.EventHooks, api.ScheduleChange{Project: run.Project})
 	if run.OK || run.Test {
 		return
@@ -166,39 +177,85 @@ func hookOneLine(s string) string {
 }
 
 // beforeCreate is the project's before_create hooks for one create, for
-// agent.CreateOptions.BeforeCreate: run in order, each kept for the agent; a
-// required one's failure refuses the create.
+// agent.CreateOptions.BeforeCreate. They run at the same time — none can read
+// another's result — so the create waits for the slowest, not for all of them
+// in turn; their runs are kept for the agent in the hooks' order. A required
+// one's failure refuses the create (the first to fail, by its error), and
+// cuts short the others still running.
 func (s *Server) beforeCreate(req api.CreateAgentRequest) func(context.Context, state.Agent) error {
 	return func(ctx context.Context, a state.Agent) error {
 		list, err := s.store.Hooks(ctx, a.Project, state.HookBeforeCreate)
-		if err != nil || len(list) == 0 {
+		if err != nil {
 			return err
+		}
+		list = slices.DeleteFunc(list, func(h state.Hook) bool { return !hooks.Runs(h.When, req.HookVars) })
+		if len(list) == 0 {
+			return nil
 		}
 		f := hooks.Facts{
 			Project: a.Project, Agent: a.Name, Title: a.Title, Task: strings.TrimSpace(req.Task), Branch: a.Branch,
-			AI: a.AI, Event: hooks.BeforeCreate, Vars: req.HookVars,
+			AI: a.AI, Event: hooks.BeforeCreate, Vars: req.HookVars, Model: s.startingModel(ctx, a, req.Model),
 		}
-		if req.Model != nil {
-			f.Model = *req.Model
-		}
-		for _, h := range list {
-			if !hooks.Runs(h.When, f.Vars) {
-				continue
-			}
-			run := s.runHook(ctx, h, f, false)
-			if !run.OK && h.Required {
-				// Kept, for the hook's last run, but not shown on an agent
-				// that now won't be made: the create's own error says it.
-				if _, err := s.store.AddHookRun(context.WithoutCancel(ctx), run); err != nil {
-					s.logf("hooks: keeping %s's run for %s: %v", h.Name, a.Ref(), err)
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		runs := make([]state.HookRun, len(list))
+		// failed is the required hook whose failure, first, refused the
+		// create; the runs it cut short say so.
+		var mu sync.Mutex
+		failed := -1
+		var wg sync.WaitGroup
+		for i, h := range list {
+			wg.Go(func() {
+				run := s.runHook(runCtx, h, f, false)
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case run.OK:
+				case failed < 0 && h.Required:
+					failed = i
+					cancel()
+				case failed >= 0:
+					run.Error = fmt.Sprintf("cut short when the required hook %s failed: %s", list[failed].Name, run.Error)
 				}
-				s.events.publish(api.EventHooks, api.ScheduleChange{Project: a.Project})
-				return fmt.Errorf("the required before_create hook %s failed: %s", h.Name, run.Error)
+				runs[i] = run
+			})
+		}
+		wg.Wait()
+		keep := context.WithoutCancel(ctx)
+		if failed >= 0 {
+			// Kept, for each hook's last run, but not shown on an agent
+			// that now won't be made: the create's own error says it.
+			for _, run := range runs {
+				if _, err := s.store.AddHookRun(keep, run); err != nil {
+					s.logf("hooks: keeping %s's run for %s: %v", run.HookName, a.Ref(), err)
+				}
 			}
-			s.keepHookRun(context.WithoutCancel(ctx), run, a, "The agent was created anyway.")
+			s.events.publish(api.EventHooks, api.ScheduleChange{Project: a.Project})
+			return fmt.Errorf("the required before_create hook %s failed: %s", list[failed].Name, runs[failed].Error)
+		}
+		for _, run := range runs {
+			s.keepHookRun(keep, run, a, "The agent was created anyway.")
 		}
 		return nil
 	}
+}
+
+// startingModel is the model a new agent starts on, for {{model}}: the one
+// its create asked for, else its project's or the installation's default
+// (agent.Manager.StartingModel).
+func (s *Server) startingModel(ctx context.Context, a state.Agent, asked *string) string {
+	if asked != nil && strings.TrimSpace(*asked) != "" {
+		return strings.TrimSpace(*asked)
+	}
+	p, err := s.store.Project(ctx, a.Project)
+	if err != nil {
+		return ""
+	}
+	model, err := s.manager(io.Discard).StartingModel(ctx, p, a.AI, nil)
+	if err != nil {
+		s.logf("hooks: %s's model: %v", a.Ref(), err)
+	}
+	return model
 }
 
 // agentRetired records an agent being retired — how (stop or destroy) and
@@ -214,35 +271,125 @@ func (s *Server) agentRetired(ctx context.Context, a state.Agent, how, reason st
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
-	s.hookRuns.Add(1)
-	go func() {
-		defer s.hookRuns.Done()
-		s.afterRetire(ctx, a, how, reason)
-	}()
+	claims := s.claimAfterRetire(ctx, a, how, reason)
+	if len(claims) == 0 {
+		return
+	}
+	s.hookRuns.Go(func() { s.afterRetire(ctx, a, how, reason, claims) })
 }
 
-// afterRetire runs the project's after_retire hooks for a retired agent,
-// each at most once: an agent stopped and later destroyed has them run when
-// it is stopped.
-func (s *Server) afterRetire(ctx context.Context, a state.Agent, how, reason string) {
+// retiredHook is what a claimed after_retire run keeps (HookRun.Pending) to
+// be made by a daemon that starts after this one stopped: the agent may be
+// gone by then.
+type retiredHook struct {
+	Title  string            `json:"title,omitempty"`
+	Branch string            `json:"branch,omitempty"`
+	AI     string            `json:"ai,omitempty"`
+	Vars   map[string]string `json:"vars,omitempty"`
+	How    string            `json:"how"`
+	Reason string            `json:"reason,omitempty"`
+}
+
+// claimAfterRetire claims the runs of the project's after_retire hooks for a
+// retired agent, each at most once (an agent stopped and later destroyed has
+// them run when it is stopped), before any of them is made: a daemon that
+// stops first makes them when it starts again (resumeHookRuns).
+func (s *Server) claimAfterRetire(ctx context.Context, a state.Agent, how, reason string) []state.HookRun {
 	list, err := s.store.Hooks(ctx, a.Project, state.HookAfterRetire)
 	if err != nil || len(list) == 0 {
-		return
+		return nil
 	}
-	ran, err := s.store.AgentHookRuns(ctx, a.Project, a.Name, state.HookAfterRetire)
+	pending, err := json.Marshal(retiredHook{Title: a.Title, Branch: a.Branch, AI: a.AI, Vars: a.HookVars, How: how, Reason: reason})
 	if err != nil {
-		s.logf("hooks: %s: %v", a.Ref(), err)
-		return
+		return nil
 	}
-	list = slices.DeleteFunc(list, func(h state.Hook) bool {
-		return !hooks.Runs(h.When, a.HookVars) || slices.ContainsFunc(ran, func(r state.HookRun) bool { return r.Hook == h.ID })
-	})
-	if len(list) == 0 {
-		return
-	}
-	f := s.retiredFacts(ctx, a, how, reason)
+	var claims []state.HookRun
 	for _, h := range list {
-		s.keepHookRun(ctx, s.runHook(ctx, h, f, false), a, "")
+		if !hooks.Runs(h.When, a.HookVars) {
+			continue
+		}
+		run := state.HookRun{Project: a.Project, Hook: h.ID, HookName: h.Name, Event: h.Event, Agent: a.Name, At: time.Now(), Pending: string(pending)}
+		id, claimed, err := s.store.ClaimHookRun(ctx, run)
+		if err != nil {
+			s.logf("hooks: claiming %s's run for %s: %v", h.Name, a.Ref(), err)
+			continue
+		}
+		if claimed {
+			run.ID = id
+			claims = append(claims, run)
+		}
+	}
+	return claims
+}
+
+// afterRetire makes an agent's claimed after_retire runs, in turn.
+func (s *Server) afterRetire(ctx context.Context, a state.Agent, how, reason string, claims []state.HookRun) {
+	f := s.retiredFacts(ctx, a, how, reason)
+	for _, claim := range claims {
+		var run state.HookRun
+		h, err := s.store.Hook(ctx, a.Project, claim.Hook)
+		switch {
+		case errors.Is(err, state.ErrNotFound):
+			run = claim
+			run.Error = "the hook was deleted before it ran"
+		case err != nil:
+			run = claim
+			run.Error = err.Error()
+		default:
+			if err := s.store.StartHookRun(ctx, claim.ID); err != nil {
+				s.logf("hooks: starting %s's run for %s: %v", h.Name, a.Ref(), err)
+			}
+			run = s.runHook(ctx, h, f, false)
+		}
+		run.ID = claim.ID
+		if err := s.store.FinishHookRun(ctx, run); err != nil {
+			s.logf("hooks: keeping %s's run for %s: %v", run.HookName, a.Ref(), err)
+		}
+		s.hookRunKept(ctx, run, a, "")
+	}
+}
+
+// resumeHookRuns makes the after_retire runs a daemon claimed but stopped
+// before making. A run whose call had begun isn't made again — the call may
+// have been made — and is kept as failed, saying so.
+func (s *Server) resumeHookRuns(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
+	pending, err := s.store.PendingHookRuns(ctx)
+	if err != nil {
+		s.logf("hooks: pending runs: %v", err)
+		return
+	}
+	type agentKey struct{ project, agent string }
+	var order []agentKey
+	byAgent := map[agentKey][]state.HookRun{}
+	for _, run := range pending {
+		var r retiredHook
+		if err := json.Unmarshal([]byte(run.Pending), &r); err != nil || run.Started {
+			a := state.Agent{Project: run.Project, Name: run.Agent, Title: r.Title}
+			run.Error = "AgentBox stopped during the call, which may or may not have been made: it isn't made again"
+			if err != nil {
+				run.Error = "what it was to run with couldn't be read: " + err.Error()
+			}
+			run.At = time.Now()
+			if err := s.store.FinishHookRun(ctx, run); err != nil {
+				s.logf("hooks: keeping %s's run for %s: %v", run.HookName, a.Ref(), err)
+			}
+			s.hookRunKept(ctx, run, a, "")
+			continue
+		}
+		k := agentKey{run.Project, run.Agent}
+		if _, ok := byAgent[k]; !ok {
+			order = append(order, k)
+		}
+		byAgent[k] = append(byAgent[k], run)
+	}
+	for _, k := range order {
+		claims := byAgent[k]
+		var r retiredHook
+		_ = json.Unmarshal([]byte(claims[0].Pending), &r)
+		a := state.Agent{Project: k.project, Name: k.agent, Title: r.Title, Branch: r.Branch, AI: r.AI, HookVars: r.Vars}
+		s.logf("hooks: making %d after_retire run(s) for %s that a stopped daemon left", len(claims), a.Ref())
+		s.hookRuns.Go(func() { s.afterRetire(ctx, a, r.How, r.Reason, claims) })
 	}
 }
 
@@ -265,6 +412,13 @@ func (s *Server) retiredFacts(ctx context.Context, a state.Agent, how, reason st
 				f.Task = created.Task
 			}
 			f.Model = created.Model
+		}
+	}
+	if f.Model == "" {
+		// Made before the event kept the default it started on: its chat's,
+		// while it has one.
+		if stored, err := s.store.Chat(ctx, a.Project, a.Name); err == nil {
+			f.Model = stored.Options["model"]
 		}
 	}
 	if pr.Number == 0 && a.Branch != "" {
@@ -331,6 +485,7 @@ func (s *Server) listHooks(w http.ResponseWriter, r *http.Request) error {
 			a.LastRun = &ar
 		}
 		a.Runs, a.Failed = runs[h.ID], failed[h.ID]
+		a.Warning = s.hookWarning(ctx, h)
 		out = append(out, a)
 	}
 	return writeJSON(w, http.StatusOK, out)
@@ -358,7 +513,9 @@ func (s *Server) addHook(createdBy string) func(http.ResponseWriter, *http.Reque
 			return err
 		}
 		s.hookChanged(r.Context(), h, "hook_added")
-		return writeJSON(w, http.StatusCreated, toAPIHook(h))
+		out := toAPIHook(h)
+		out.Warning = s.hookWarning(r.Context(), h)
+		return writeJSON(w, http.StatusCreated, out)
 	}
 }
 
@@ -379,7 +536,9 @@ func (s *Server) updateHook(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.hookChanged(r.Context(), h, "hook_changed")
-	return writeJSON(w, http.StatusOK, toAPIHook(h))
+	out := toAPIHook(h)
+	out.Warning = s.hookWarning(r.Context(), h)
+	return writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) removeHook(w http.ResponseWriter, r *http.Request) error {
@@ -483,8 +642,9 @@ func (s *Server) testHook(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	warning := s.hookWarning(ctx, h)
 	if !hooks.Runs(h.When, f.Vars) {
-		return writeJSON(w, http.StatusOK, api.HookRun{Hook: h.ID, Name: h.Name, Event: h.Event, Agent: sample.Name, Test: true, DryRun: !req.Call, OK: true, Skipped: true, At: time.Now()})
+		return writeJSON(w, http.StatusOK, api.HookRun{Hook: h.ID, Name: h.Name, Event: h.Event, Agent: sample.Name, Test: true, DryRun: !req.Call, OK: true, Skipped: true, At: time.Now(), Warning: warning})
 	}
 	run := s.runHook(ctx, h, f, !req.Call)
 	if req.Call {
@@ -495,7 +655,9 @@ func (s *Server) testHook(w http.ResponseWriter, r *http.Request) error {
 		s.events.publish(api.EventHooks, api.ScheduleChange{Project: h.Project})
 	}
 	run.Agent = sample.Name
-	return writeJSON(w, http.StatusOK, toAPIHookRun(run, !req.Call))
+	out := toAPIHookRun(run, !req.Call)
+	out.Warning = warning
+	return writeJSON(w, http.StatusOK, out)
 }
 
 // sampleFacts are what a test renders a hook with: a real agent's when req
@@ -564,6 +726,29 @@ func (s *Server) sampleFacts(ctx context.Context, h state.Hook, req api.HookTest
 		}
 	}
 	return f, sample, nil
+}
+
+// hookWarning is why h's calls will fail as things stand, though it may be
+// kept: its connector is gone, turned off or not signed in (a connector
+// that is signed in later needs no change to the hook). "" for none.
+func (s *Server) hookWarning(ctx context.Context, h state.Hook) string {
+	c, err := s.hookConnector(ctx, h.Project, h.Connector)
+	if err != nil {
+		return err.Error() + ": its calls fail until it has"
+	}
+	if s.connectors == nil {
+		return ""
+	}
+	status, why := s.connectors.Status(ctx, c, "")
+	switch status {
+	case api.ConnectorConnected:
+		return ""
+	case api.ConnectorDisconnected:
+		return fmt.Sprintf("the connector %s isn't connected: nobody has signed in to it yet, and its calls fail until somebody does", c.Name)
+	case api.ConnectorConnecting:
+		return fmt.Sprintf("the connector %s isn't connected yet: a sign-in is waiting on the browser, and its calls fail until it is finished", c.Name)
+	}
+	return fmt.Sprintf("the connector %s can't be used: %s; its calls fail until that is fixed", c.Name, cmp.Or(why, status))
 }
 
 func toAPIHook(h state.Hook) api.Hook {

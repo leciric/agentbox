@@ -9,7 +9,7 @@ import (
 func TestRender(t *testing.T) {
 	f := Facts{
 		Project: "shop", Agent: "agent-07", Title: `Fix "login"`, Task: "line one\nline two", Branch: "agentbox/fix-login",
-		Event: AfterRetire, How: "destroy", Reason: "merged",
+		Model: "opus", AI: "claude", Event: AfterRetire, How: "destroy", Reason: "merged",
 		PR: &PR{URL: "https://github.com/o/r/pull/12", Number: 12, Title: "fix: login", State: "merged"},
 		Before: map[string]Result{
 			"ticket": {OK: true, Text: `{"issue":{"id":"LIN-4","labels":["a","b"]}}`, JSON: json.RawMessage(`{"issue":{"id":"LIN-4","labels":["a","b"]}}`)},
@@ -25,6 +25,7 @@ func TestRender(t *testing.T) {
 		{"missing is null or empty", `{"a":"{{before.nope.result}}","b":"x{{before.nope.json.id}}y","c":"{{before.note.json.id}}"}`, `{"a":null,"b":"xy","c":null}`},
 		{"nested and arrays", `{"l":["{{how}}",{"r":"{{reason}}"}],"keep":3,"t":true}`, `{"keep":3,"l":["destroy",{"r":"merged"}],"t":true}`},
 		{"newlines stay inside the string", `{"task":"{{task}}"}`, `{"task":"line one\nline two"}`},
+		{"model and tool", `{"m":"{{model}} on {{ai}}"}`, `{"m":"opus on claude"}`},
 		{"empty template", ``, `{}`},
 	}
 	for _, tt := range tests {

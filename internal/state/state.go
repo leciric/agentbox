@@ -2173,6 +2173,13 @@ var migrations = []string{
 	`ALTER TABLE agents ADD COLUMN hook_vars TEXT NOT NULL DEFAULT ''`,
 	// A hook's condition on those (Hook.When): "" always runs.
 	`ALTER TABLE hooks ADD COLUMN run_when TEXT NOT NULL DEFAULT ''`,
+	// An after_retire run claimed but not yet made (HookRun.Pending): what
+	// the daemon needs to make it, so one a restart interrupted still runs.
+	// "" is a finished run.
+	`ALTER TABLE hook_runs ADD COLUMN pending TEXT NOT NULL DEFAULT ''`,
+	// A pending run whose call began (HookRun.Started): a restart doesn't
+	// make it again, since the call may have been made.
+	`ALTER TABLE hook_runs ADD COLUMN started INTEGER NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

@@ -143,6 +143,9 @@ func describeHook(h api.Hook) string {
 		b.WriteString("; when " + h.When)
 	}
 	fmt.Fprintf(&b, "; timeout %ds", h.TimeoutSeconds)
+	if h.Warning != "" {
+		b.WriteString("; WARNING: " + h.Warning)
+	}
 	if h.Runs > 0 {
 		fmt.Fprintf(&b, "; ran %d times, %d failed", h.Runs, h.Failed)
 	}
@@ -164,6 +167,14 @@ func describeHook(h api.Hook) string {
 }
 
 func describeHookTest(r api.HookRun) string {
+	out := describeHookTestRun(r)
+	if r.Warning != "" {
+		out += "\nWarning: " + r.Warning + "."
+	}
+	return out
+}
+
+func describeHookTestRun(r api.HookRun) string {
 	var b strings.Builder
 	switch {
 	case r.Skipped:

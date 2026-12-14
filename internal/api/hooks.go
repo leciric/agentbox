@@ -43,6 +43,9 @@ type Hook struct {
 	When string `json:"when,omitempty"`
 	// TimeoutSeconds is how long one call may take.
 	TimeoutSeconds int `json:"timeoutSeconds"`
+	// Warning is why its calls will fail as things stand, though it was
+	// saved: its connector isn't signed in, say. Empty when nothing is wrong.
+	Warning string `json:"warning,omitempty"`
 	// LastRun is its newest call, a test's included; Runs and Failed count
 	// its calls for agents.
 	LastRun   *HookRun  `json:"lastRun,omitempty"`
@@ -76,6 +79,8 @@ type HookRun struct {
 	Result     string    `json:"result,omitempty"`
 	At         time.Time `json:"at"`
 	DurationMs int64     `json:"durationMs"`
+	// Warning, on a test, is the hook's (Hook.Warning).
+	Warning string `json:"warning,omitempty"`
 }
 
 // HookRequest makes a hook (POST) or changes one (PATCH, where an absent

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentbox/internal/api"
 	"agentbox/internal/connectors"
@@ -419,5 +420,264 @@ func TestFanOutHookVars(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "hook_vars") {
 		t.Errorf("fan_out with a bad hook variable = %v", err)
+	}
+}
+
+// before_create hooks run at the same time: three that each wait for the
+// other two finish, which one after another they never would. Their runs are
+// kept in the hooks' order all the same.
+func TestHooksBeforeCreateRunTogether(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemon(t)
+	var mu sync.Mutex
+	arrived := 0
+	all := make(chan struct{})
+	d.srv.hookCall = func(ctx context.Context, _ state.Connector, tool string, args json.RawMessage) (connectors.ToolResult, error) {
+		mu.Lock()
+		if arrived++; arrived == 3 {
+			close(all)
+		}
+		mu.Unlock()
+		select {
+		case <-all:
+		case <-ctx.Done():
+			return connectors.ToolResult{}, ctx.Err()
+		}
+		b, _ := json.Marshal(map[string]string{"type": "text", "text": tool + " done"})
+		return connectors.ToolResult{Content: []json.RawMessage{b}}, nil
+	}
+	for _, name := range []string{"one", "two", "three"} {
+		if _, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr(name), Event: ptr(api.HookBeforeCreate), Connector: ptr("notion"),
+			Tool: ptr(name), Required: ptr(true), TimeoutSeconds: ptr(5)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if j := createForHooks(t, d, "agent-01", "Together", ""); j.Status != api.JobSucceeded {
+		t.Fatalf("creating agent-01 = %s: %s", j.Status, j.Error)
+	}
+	runs, _ := d.srv.store.AgentHookRuns(ctx, "hello-stack", "agent-01", state.HookBeforeCreate)
+	if len(runs) != 3 {
+		t.Fatalf("runs = %+v", runs)
+	}
+	for i, name := range []string{"one", "two", "three"} {
+		if runs[i].HookName != name || !runs[i].OK || runs[i].Result != name+" done" {
+			t.Errorf("run %d = %+v, want %s's", i, runs[i], name)
+		}
+	}
+}
+
+// A required before_create hook's failure refuses the create at once,
+// cutting short the hooks still running, and leaves no agent.
+func TestHooksRequiredFailureCutsTheOthersShort(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemon(t)
+	fake := &fakeTools{}
+	d.srv.hookCall = fake.call
+	add := func(name, tool string, required bool, timeout int) {
+		t.Helper()
+		if _, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr(name), Event: ptr(api.HookBeforeCreate), Connector: ptr("notion"),
+			Tool: ptr(tool), Required: ptr(required), TimeoutSeconds: ptr(timeout)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("slow", "hang", false, 300)
+	add("open", "open", false, 5)
+	add("must", "boom", true, 5)
+	start := time.Now()
+	j := createForHooks(t, d, "agent-01", "Refused", "")
+	if j.Status != api.JobFailed || !strings.Contains(j.Error, "required before_create hook must failed: the server is down") {
+		t.Fatalf("creating agent-01 = %s: %s", j.Status, j.Error)
+	}
+	if took := time.Since(start); took > time.Minute {
+		t.Errorf("the create took %s: the hanging hook wasn't cut short", took)
+	}
+	if _, err := d.srv.store.Agent(ctx, "hello-stack", "agent-01"); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("agent-01 = %v, want it never made", err)
+	}
+	last, _ := d.srv.store.LastHookRuns(ctx, "hello-stack")
+	if r := last[hookID(t, lead, "slow")]; r.OK || !strings.Contains(r.Error, "cut short when the required hook must failed") {
+		t.Errorf("slow's run = %+v", r)
+	}
+	if r := last[hookID(t, lead, "must")]; r.OK || r.Error != "the server is down" {
+		t.Errorf("must's run = %+v", r)
+	}
+	// Not shown on an agent that was never made.
+	if runs, _ := d.srv.store.AgentHookRuns(ctx, "hello-stack", "agent-01", state.HookBeforeCreate); len(runs) != 3 {
+		t.Errorf("kept runs = %+v", runs)
+	}
+}
+
+func hookID(t *testing.T, lead *api.Client, name string) string {
+	t.Helper()
+	list, err := lead.LeadHooks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range list {
+		if h.Name == name {
+			return h.ID
+		}
+	}
+	t.Fatalf("no hook %s in %+v", name, list)
+	return ""
+}
+
+// after_retire runs are claimed before they are made: a daemon that stops
+// first leaves them pending, and the next one makes those whose call hadn't
+// begun — for an agent that is gone by then — and not the one that had, all
+// still at most once.
+func TestHooksAfterRetireResumeAfterRestart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemon(t)
+	fake := &fakeTools{}
+	d.srv.hookCall = fake.call
+	for _, name := range []string{"close", "notify", "archive"} {
+		if _, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr(name), Event: ptr(api.HookAfterRetire), Connector: ptr("notion"),
+			Tool: ptr(name), Arguments: ptr(`{"what": "{{title}} {{vars.card}} ({{how}}, {{reason}})"}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What agentRetired claims before its goroutine runs anything; this
+	// daemon then "stops" in the middle of notify's call.
+	gone := state.Agent{Project: "hello-stack", Name: "agent-09", Title: "Gone", Branch: "agentbox/gone", AI: "none", HookVars: map[string]string{"card": "C-1"}}
+	claims := d.srv.claimAfterRetire(ctx, gone, api.RetireDestroy, "done")
+	if len(claims) != 3 {
+		t.Fatalf("claims = %+v", claims)
+	}
+	if err := d.srv.store.StartHookRun(ctx, claims[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if again := d.srv.claimAfterRetire(ctx, gone, api.RetireStop, ""); len(again) != 0 {
+		t.Errorf("claimed twice: %+v", again)
+	}
+	if list, _ := lead.LeadHooks(ctx); list[0].Runs != 0 || list[0].LastRun != nil {
+		t.Errorf("a pending run shows as made: %+v", list[0])
+	}
+
+	// The next daemon.
+	d.srv.resumeHookRuns(ctx)
+	d.srv.hookRuns.Wait()
+	want := `{"what":"Gone C-1 (destroy, done)"}`
+	if got := fake.of("close"); len(got) != 1 || got[0] != want {
+		t.Errorf("close was called with %v", got)
+	}
+	if got := fake.of("archive"); len(got) != 1 || got[0] != want {
+		t.Errorf("archive was called with %v", got)
+	}
+	if got := fake.of("notify"); len(got) != 0 {
+		t.Errorf("notify, whose call had begun, was made again: %v", got)
+	}
+	runs, _ := d.srv.store.AgentHookRuns(ctx, "hello-stack", "agent-09", state.HookAfterRetire)
+	if len(runs) != 3 || !runs[0].OK || runs[1].OK || !strings.Contains(runs[1].Error, "stopped during the call") || !runs[2].OK {
+		t.Errorf("runs = %+v", runs)
+	}
+	if pending, _ := d.srv.store.PendingHookRuns(ctx); len(pending) != 0 {
+		t.Errorf("still pending: %+v", pending)
+	}
+
+	// Resuming again, or retiring it again, makes nothing more.
+	d.srv.resumeHookRuns(ctx)
+	d.srv.agentRetired(ctx, gone, api.RetireDestroy, "again")
+	d.srv.hookRuns.Wait()
+	if got := fake.of("close"); len(got) != 1 {
+		t.Errorf("close was called %d times", len(got))
+	}
+}
+
+// {{model}} is the model the agent starts on when its create named none:
+// its project's or the installation's default; after it is retired, the
+// model its chat was made with.
+func TestHooksModelIsTheDefault(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemon(t)
+	fake := &fakeTools{}
+	d.srv.hookCall = fake.call
+
+	a := state.Agent{Project: "hello-stack", Name: "agent-05", AI: "claude"}
+	if got := d.srv.startingModel(ctx, a, nil); got != state.DefaultClaudeModel {
+		t.Errorf("claude's starting model = %q, want %q", got, state.DefaultClaudeModel)
+	}
+	if err := d.srv.store.SetSetting(ctx, state.SettingDefaultClaudeModel, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.srv.startingModel(ctx, a, nil); got != "sonnet" {
+		t.Errorf("with the installation's default = %q", got)
+	}
+	if got := d.srv.startingModel(ctx, a, ptr("haiku")); got != "haiku" {
+		t.Errorf("asked for haiku = %q", got)
+	}
+	if got := d.srv.startingModel(ctx, state.Agent{Project: "hello-stack", AI: "codex"}, nil); got != "" {
+		t.Errorf("codex, which starts on its own = %q", got)
+	}
+
+	// Made before agent_created kept the default: its chat's model.
+	if _, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr("close"), Event: ptr(api.HookAfterRetire), Connector: ptr("notion"),
+		Tool: ptr("close"), Arguments: ptr(`{"model": "{{model}}"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if j := createForHooks(t, d, "agent-01", "Modelled", ""); j.Status != api.JobSucceeded {
+		t.Fatalf("creating agent-01 = %s: %s", j.Status, j.Error)
+	}
+	if err := d.srv.store.SaveChat(ctx, "hello-stack", "agent-01", state.Chat{Options: map[string]string{"model": "sonnet"}}); err != nil {
+		t.Fatal(err)
+	}
+	made, err := d.srv.store.Agent(ctx, "hello-stack", "agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.srv.retireOne(ctx, d.srv.manager(nil), made, api.RetireStop); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.hookRuns.Wait()
+	if got := fake.of("close"); len(got) != 1 || got[0] != `{"model":"sonnet"}` {
+		t.Errorf("close was called with %v", got)
+	}
+}
+
+// A hook whose connector isn't signed in is saved, tested and listed with a
+// warning saying so, rather than refused.
+func TestHooksWarnAboutDisconnectedConnector(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d, lead := hooksDaemon(t)
+	now := time.Now()
+	if err := d.srv.store.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "linear", URL: "https://mcp.linear.invalid/mcp",
+		Auth: api.ConnectorOAuth, Enabled: true, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	h, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr("ticket"), Event: ptr(api.HookBeforeCreate), Connector: ptr("linear"), Tool: ptr("create_issue")})
+	if err != nil {
+		t.Fatalf("a hook on a disconnected connector was refused: %v", err)
+	}
+	if !strings.Contains(h.Warning, "the connector linear isn't connected") {
+		t.Errorf("saved with warning %q", h.Warning)
+	}
+	if ok, err := lead.LeadAddHook(ctx, api.HookRequest{Name: ptr("search"), Event: ptr(api.HookBeforeCreate), Connector: ptr("notion"), Tool: ptr("notion-search")}); err != nil || ok.Warning != "" {
+		t.Errorf("a signed-in connector's hook = %+v, %v", ok, err)
+	}
+	changed, err := lead.LeadUpdateHook(ctx, "ticket", api.HookRequest{TimeoutSeconds: ptr(10)})
+	if err != nil || changed.Warning == "" {
+		t.Errorf("changed = %+v, %v", changed, err)
+	}
+	run, err := lead.LeadTestHook(ctx, "ticket", api.HookTestRequest{})
+	if err != nil || !run.DryRun || run.Warning == "" {
+		t.Errorf("test = %+v, %v", run, err)
+	}
+	list, err := d.client.Hooks(ctx, "hello-stack")
+	if err != nil || len(list) != 2 || list[0].Warning == "" || list[1].Warning != "" {
+		t.Errorf("listed = %+v, %v", list, err)
+	}
+	// Signed in afterwards, the warning goes without touching the hook.
+	c, _ := d.srv.store.Connector(ctx, "hello-stack", "", "linear")
+	c.AccessToken = []byte("sealed")
+	if err := d.srv.store.UpdateConnector(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := d.client.Hooks(ctx, "hello-stack"); list[0].Warning != "" {
+		t.Errorf("after signing in: %q", list[0].Warning)
 	}
 }
