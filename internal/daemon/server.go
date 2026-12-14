@@ -191,6 +191,7 @@ type Server struct {
 	previewAddr  string                   // where the preview proxy listens; empty when it's off
 	previewIPs   map[string]previewTarget // agents' addresses, cached for the preview proxy
 	claudeLogins map[string]*claudeLogin  // in-app Claude Code logins, by job
+	codexLogins  map[string]*codexLogin   // in-app Codex logins, by job
 	distilling   map[string]bool          // projects with a distillation running, by name
 	leadCaches   map[string]*leadCache    // leads' prompt caches and their cards, by project (cachecard.go)
 	snaps        snapStore                // SnapShots waiting for the app's composer (snaps.go)
@@ -321,6 +322,7 @@ func New(cfg Config) (*Server, error) {
 		lastStates:       map[string]api.AgentChange{},
 		previewIPs:       map[string]previewTarget{},
 		claudeLogins:     map[string]*claudeLogin{},
+		codexLogins:      map[string]*codexLogin{},
 		distilling:       map[string]bool{},
 		leadWaits:        map[string]bool{},
 		toldWaiting:      map[string]bool{},
@@ -940,6 +942,8 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/auth/accounts/{tool}/{account}/rename", s.renameToolAccount)
 	h("POST /v1/auth/cursor", s.saveCursorKey)
 	h("DELETE /v1/auth/cursor", s.removeCursorLogin)
+	h("POST /v1/auth/codex/login", s.startCodexLogin)
+	h("GET /v1/auth/codex/login/{job}", s.codexLoginStatus)
 	h("POST /v1/auth/cursor/login", s.startCursorLogin)
 	h("GET /v1/auth/cursor/login", s.cursorLoginStatus)
 	h("POST /v1/auth/github", s.saveGitHubToken)

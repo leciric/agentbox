@@ -20,7 +20,9 @@ import (
 	"golang.org/x/term"
 
 	"agentbox/internal/api"
+	"agentbox/internal/codex"
 	"agentbox/internal/credentials"
+	"agentbox/internal/hostos"
 	"agentbox/internal/opencode"
 )
 
@@ -205,7 +207,7 @@ the token was written into them when they were created.`,
 }
 
 func newAuthCodexCmd(a *app) *cobra.Command {
-	var apiKey bool
+	var apiKey, deviceAuth bool
 	var account string
 	cmd := &cobra.Command{
 		Use:   "codex",
@@ -214,38 +216,46 @@ func newAuthCodexCmd(a *app) *cobra.Command {
 separate from your host's ~/.codex, and keeps it as a named account. New agents
 get a copy of their project's account, or the default one.
 
+In AgentBox's VM the Codex it runs is AgentBox's own, the version agents run,
+downloaded the first time, and it signs in with a one-time code to enter on
+OpenAI's page in any browser (codex login --device-auth): the browser login's
+callback listens inside the VM, where your browser can't reach it. Device code
+login may need turning on first, in ChatGPT's security settings.
+
 Run it once per account, with --account, to keep several.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			args := []string{"login"}
-			if apiKey {
-				args = append(args, "--with-api-key")
-			}
 			creds := a.credentials()
 			account = cmp.Or(account, credentials.DefaultAccount)
 			if err := credentials.ValidateAccount(account); err != nil {
 				return err
 			}
-			if err := os.MkdirAll(creds.Dir, 0o700); err != nil {
-				return err
+			login := codex.Login{Command: codex.Command, DeviceAuth: deviceAuth, Output: cmd.OutOrStdout()}
+			if apiKey {
+				login.APIKey = cmd.InOrStdin()
 			}
-			home, err := os.MkdirTemp(creds.Dir, ".codex-login-")
-			if err != nil {
-				return err
-			}
-			defer func() { _ = os.RemoveAll(home) }()
-			login := exec.CommandContext(cmd.Context(), "codex", args...)
-			login.Env = append(os.Environ(), "CODEX_HOME="+home)
-			login.Stdin, login.Stdout, login.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-			if err := login.Run(); err != nil {
-				if errors.Is(err, exec.ErrNotFound) {
-					return errors.New("logging agents in to Codex needs the Codex CLI on this machine, and it isn't installed: install it (npm install -g @openai/codex, or a release from https://github.com/openai/codex/releases), then run agentbox auth codex again")
+			if hostos.InVM() {
+				// The VM has no Codex of its own: AgentBox fetches the
+				// version agents run, once. Its browser login calls back to
+				// 127.0.0.1:1455 inside the VM, which the host's browser is
+				// refused, so the login is by device code.
+				command, err := codex.Installer{Dir: a.paths.Tools()}.Ensure(cmd.Context(), func(s string) {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), s)
+				})
+				if err != nil {
+					return fmt.Errorf("logging agents in to Codex needs the Codex CLI: %w", err)
 				}
-				return fmt.Errorf("codex %s: %w", strings.Join(args, " "), err)
+				login.Command = command
+				login.DeviceAuth = true
+			} else if _, err := exec.LookPath(codex.Command); err != nil {
+				return errors.New("logging agents in to Codex needs the Codex CLI on this machine, and it isn't installed: install it (npm install -g @openai/codex, or a release from https://github.com/openai/codex/releases), then run agentbox auth codex again")
 			}
-			auth, err := os.ReadFile(filepath.Join(home, "auth.json"))
+			if login.DeviceAuth && !apiKey {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), codex.DeviceAuthNote)
+			}
+			auth, err := login.Run(cmd.Context(), creds.Dir)
 			if err != nil {
-				return fmt.Errorf("codex stored no login: run agentbox auth codex again and finish it (%w)", err)
+				return err
 			}
 			if err := creds.SaveToolAccount(credentials.ToolCodex, "", account, auth); err != nil {
 				return err
@@ -254,7 +264,9 @@ Run it once per account, with --account, to keep several.`,
 		},
 	}
 	cmd.Flags().BoolVar(&apiKey, "api-key-stdin", false, "read an OpenAI API key from stdin instead of logging in with ChatGPT")
+	cmd.Flags().BoolVar(&deviceAuth, "device-auth", false, "sign in with a one-time code entered on OpenAI's page, for a browser that can't reach this machine")
 	cmd.Flags().StringVar(&account, "account", "", `store it under this name (default "`+credentials.DefaultAccount+`")`)
+	cmd.MarkFlagsMutuallyExclusive("api-key-stdin", "device-auth")
 	addToolAccountCmds(cmd, a, credentials.ToolCodex)
 	return cmd
 }
