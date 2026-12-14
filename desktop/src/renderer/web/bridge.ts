@@ -304,6 +304,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   showItem: unavailable('web.bridge.showItem'),
   // The editor runs where the files are: on the machine itself.
   editors: { list: async () => [], open: unavailable('web.bridge.openPath') },
+  openConnectMachine: unavailable('web.bridge.openConnectMachine'),
   openExternal: (url) => {
     window.open(url, '_blank', 'noopener');
     return Promise.resolve();

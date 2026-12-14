@@ -3305,6 +3305,7 @@ export function installDevBridge(): void {
       open: async () => ({ name: 'VS Code' }),
     },
     openExternal: async () => {},
+    openConnectMachine: async () => {},
     notify: async () => false,
     hostPower: async () => ({ onBattery: false }),
     onHostPower: () => () => {},
