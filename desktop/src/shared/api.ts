@@ -3446,6 +3446,27 @@ export interface ConnectRedeemRefusal {
   approvalCode?: string;
 }
 
+export interface ConnectMachines {
+  machines: ConnectMachine[];
+}
+
+export interface ConnectMachine {
+  id: string;
+  name: string;
+  hostname: string;
+  url: string;
+  version?: string;
+  lastSeen: string;
+  connected: boolean;
+  approvalCode?: string;
+}
+
+export interface ConnectOpen {
+  url?: string;
+  token?: string;
+  approvalCode?: string;
+}
+
 export interface ShareStatus {
   name: string;
   slots: number;

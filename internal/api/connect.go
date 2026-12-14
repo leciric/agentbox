@@ -146,3 +146,50 @@ func (c *Client) ApproveConnect(ctx context.Context, code string) (ConnectStatus
 func (c *Client) RemoveConnectDevice(ctx context.Context, key string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/connect/devices/"+url.PathEscape(key), nil, nil)
 }
+
+// ConnectMachines is GET /v1/connect/machines: the other computers of the
+// account this machine is linked to, which the app can open as the phone
+// app does (POST /v1/connect/machines/{id}/open).
+type ConnectMachines struct {
+	Machines []ConnectMachine `json:"machines"`
+}
+
+// ConnectMachine is one of the account's other computers.
+type ConnectMachine struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+	URL      string `json:"url"`
+	Version  string `json:"version,omitempty"`
+	// LastSeen is when the service last heard from it; zero when never.
+	LastSeen time.Time `json:"lastSeen,omitzero"`
+	// Connected is whether this machine has a session there already.
+	Connected bool `json:"connected"`
+	// ApprovalCode, while that computer waits for someone there to approve
+	// this one, is the code to approve.
+	ApprovalCode string `json:"approvalCode,omitempty"`
+}
+
+// ConnectOpen is POST /v1/connect/machines/{id}/open: a session with that
+// computer's phone API, as a phone signed in to Connect gets (URL, and Token
+// for "Authorization: Bearer"), or the code someone there must approve first,
+// after which the app asks again.
+type ConnectOpen struct {
+	URL          string `json:"url,omitempty"`
+	Token        string `json:"token,omitempty"`
+	ApprovalCode string `json:"approvalCode,omitempty"`
+}
+
+// ConnectMachines lists the account's other computers.
+func (c *Client) ConnectMachines(ctx context.Context) (ConnectMachines, error) {
+	var out ConnectMachines
+	err := c.do(ctx, http.MethodGet, "/v1/connect/machines", nil, &out)
+	return out, err
+}
+
+// OpenConnectMachine gets a session with one of them.
+func (c *Client) OpenConnectMachine(ctx context.Context, id string) (ConnectOpen, error) {
+	var out ConnectOpen
+	err := c.do(ctx, http.MethodPost, "/v1/connect/machines/"+url.PathEscape(id)+"/open", nil, &out)
+	return out, err
+}

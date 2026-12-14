@@ -1095,7 +1095,7 @@ var lanNever = []struct {
 	{"connectors", regexp.MustCompile(`^\S+ .*/connectors?(/|$)`)},
 	{"terminals", regexp.MustCompile(`^\S+ .*/terminal(/|$)`)},
 	{"the browser and Android views", regexp.MustCompile(`^\S+ /v1/agents/[^/]+/[^/]+/(browser|android)(/|$)`)},
-	{"pairing and the phone, share, remote and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share)(/|$)`)},
+	{"pairing and the phone, share, remote, Connect and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share|connect)(/|$)`)},
 	// Retiring one agent (POST /v1/projects/{project}/retire) isn't here: a
 	// phone may stop one named agent that way (lanRetireRefusal), which keeps
 	// its worktree and branch. Destroying one is here.

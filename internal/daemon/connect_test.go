@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +32,8 @@ type fakeConnect struct {
 	machine  string // the machine's public key, once it asked to link
 	unlinked bool
 	gone     bool // answers heartbeats with "unlinked"
+	// other answers what this fake doesn't: the account's other computers.
+	other http.HandlerFunc
 }
 
 func newFakeConnect(t *testing.T) *fakeConnect {
@@ -78,6 +82,10 @@ func newFakeConnect(t *testing.T) *fakeConnect {
 			}
 			_ = json.NewEncoder(w).Encode(connect.Self{Machine: connect.Machine{ID: "m1abcdefgh"}, Account: &connect.Account{ID: "acct_1", Email: "ana@example.com", Name: "Ana"}})
 		default:
+			if f.other != nil {
+				f.other(w, r)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
@@ -330,3 +338,142 @@ func TestConnectRefusesAPlainHTTPService(t *testing.T) {
 		t.Error("approval codes aren't read as typed")
 	}
 }
+
+// TestConnectOpensTheAccountsOtherComputers has computer A open computer B
+// as the desktop app does: A lists B through the service, gets a credential
+// bound to its own P-256 key that B mints, redeems it with B, and keeps the
+// session; once B asks for approval, A shows the code until it's approved;
+// a session B ends is asked for again.
+func TestConnectOpensTheAccountsOtherComputers(t *testing.T) {
+	t.Parallel()
+	b, fb, originB, _ := linkedDaemon(t)
+	a, fa, _, _ := linkedDaemon(t)
+	ctx := context.Background()
+	var minted []connect.Device
+	fa.other = func(w http.ResponseWriter, r *http.Request) {
+		auth := strings.TrimPrefix(r.Header.Get("Authorization"), "AgentBox-Machine ")
+		var p map[string]any
+		if err := connect.Verify(auth, connect.TypMachineAuth, fa.machine, &p); err != nil {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/machine/machines":
+			_ = json.NewEncoder(w).Encode(map[string]any{"machines": []connect.Peer{{ID: "m2", Name: "Laptop", Hostname: connectHost, URL: "https://" + connectHost, LastSeenAt: time.Now().Unix()}}})
+		case "POST /v1/machine/machines/m2/bootstrap":
+			proof, err := connect.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, fa.srv.URL+r.URL.Path, time.Now(), &connect.Nonces{})
+			if err != nil {
+				w.WriteHeader(401)
+				_, _ = io.WriteString(w, `{"error":"invalid_dpop_proof"}`)
+				return
+			}
+			dev := connect.Device{ID: "machine_m1abcdefgh", Name: "Desk", JKT: proof.JKT}
+			minted = append(minted, dev)
+			msg, _ := connect.TestRelay(fb.key, fb.link(), "mint", &dev, time.Now())
+			resp, body := connectPost(t, originB, "/connect/relay", msg, nil)
+			var reply connect.Reply
+			if resp.StatusCode != 200 || connect.Verify(body, connect.TypReply, fb.machine, &reply) != nil {
+				w.WriteHeader(502)
+				return
+			}
+			out := connect.Bootstrap{Credential: reply.Credential, ExpiresAt: reply.ExpiresAt, RedeemURL: "https://" + connectHost + "/connect/redeem"}
+			if reply.Approval != nil {
+				out.ApprovalRequired, out.ApprovalCode = true, reply.Approval.Code
+			}
+			_ = json.NewEncoder(w).Encode(out)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+	// A reaches B's tunnel address at B's listener.
+	target, _ := url.Parse(originB)
+	a.srv.connect.mu.Lock()
+	a.srv.connect.http = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if strings.HasPrefix(addr, connectHost+":") {
+			addr = target.Host
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}}}
+	a.srv.connect.mu.Unlock()
+	httpsToHTTP(a.srv.connect.http, connectHost)
+
+	list, err := a.client.ConnectMachines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Machines) != 1 || list.Machines[0].Name != "Laptop" || list.Machines[0].Connected {
+		t.Fatalf("the other computers: %+v", list)
+	}
+	open, err := a.client.OpenConnectMachine(ctx, "m2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open.URL != "https://"+connectHost || open.Token == "" {
+		t.Fatalf("opened: %+v", open)
+	}
+	p, err := b.srv.store.PhoneByToken(ctx, open.Token)
+	if err != nil || p.Name != "Desk" {
+		t.Fatalf("B's session for A: %+v %v", p, err)
+	}
+	// Again: the same session, with nothing minted.
+	again, err := a.client.OpenConnectMachine(ctx, "m2")
+	if err != nil || again.Token != open.Token || len(minted) != 1 {
+		t.Fatalf("opened again: %+v %v (%d minted)", again, err, len(minted))
+	}
+	if list, _ := a.client.ConnectMachines(ctx); !list.Machines[0].Connected {
+		t.Fatalf("not connected: %+v", list)
+	}
+
+	// B ends the session and asks for approval: A shows B's code until
+	// someone there approves it, then gets a new session.
+	if err := b.srv.store.RemovePhone(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	if _, err := b.client.UpdateConnect(ctx, api.UpdateConnectRequest{RequireApproval: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := a.client.OpenConnectMachine(ctx, "m2")
+	if err != nil || waiting.ApprovalCode == "" || waiting.Token != "" {
+		t.Fatalf("waiting for approval: %+v %v", waiting, err)
+	}
+	if list, _ := a.client.ConnectMachines(ctx); list.Machines[0].ApprovalCode != waiting.ApprovalCode || list.Machines[0].Connected {
+		t.Fatalf("the list while waiting: %+v", list)
+	}
+	if _, err := b.client.ApproveConnect(ctx, waiting.ApprovalCode); err != nil {
+		t.Fatal(err)
+	}
+	after, err := a.client.OpenConnectMachine(ctx, "m2")
+	if err != nil || after.Token == "" || after.Token == open.Token || len(minted) != 2 {
+		t.Fatalf("after approval: %+v %v (%d minted)", after, err, len(minted))
+	}
+	if minted[0].JKT != minted[1].JKT {
+		t.Fatal("A's key changed between credentials")
+	}
+
+	// Signing A out forgets its sessions with the others.
+	if _, err := a.client.UnlinkConnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if peers := a.srv.connectPeers(ctx); len(peers) != 0 {
+		t.Fatalf("sessions kept after signing out: %+v", peers)
+	}
+}
+
+// httpsToHTTP makes c speak plain HTTP to host's https:// addresses, as the
+// tunnel does in front of a machine's listener.
+func httpsToHTTP(c *http.Client, host string) {
+	next := c.Transport
+	c.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == host && r.URL.Scheme == "https" {
+			r = r.Clone(r.Context())
+			r.URL.Scheme = "http"
+			r.Header.Set("Cf-Connecting-IP", "203.0.113.10")
+		}
+		return next.RoundTrip(r)
+	})
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

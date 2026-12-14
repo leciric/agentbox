@@ -74,6 +74,9 @@ type connectState struct {
 
 	creds  map[string]*connectCred // by credential
 	nonces connect.Nonces
+	// peerWaits are credentials for the account's other computers waiting
+	// for someone there to approve this one, by machine id (connectpeers.go).
+	peerWaits map[string]connect.Bootstrap
 
 	// Fields for tests: where cloudflared is, the tunnel's port (0 is any),
 	// the HTTP client for the service, and the heartbeat's period.
@@ -99,7 +102,7 @@ type connectCred struct {
 }
 
 func newConnectState() *connectState {
-	return &connectState{creds: map[string]*connectCred{}, port: state.DefaultConnectTunnelPort, every: connectHeartbeat}
+	return &connectState{creds: map[string]*connectCred{}, peerWaits: map[string]connect.Bootstrap{}, port: state.DefaultConnectTunnelPort, every: connectHeartbeat}
 }
 
 // connectInfo is the link as stored.
@@ -311,6 +314,7 @@ func (s *Server) clearConnect(ctx context.Context) {
 		_ = s.store.SetSetting(ctx, k, "")
 	}
 	_ = s.secrets().SetSetting(ctx, state.SettingConnectTunnelToken, "")
+	s.forgetConnectPeers(ctx)
 	s.endConnectSessions(ctx, "")
 	_ = s.store.RemoveConnectKey(ctx, "")
 	s.connect.mu.Lock()

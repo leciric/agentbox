@@ -53,6 +53,10 @@ func (c *Client) service() string {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, signed bool, body, out any) error {
+	return c.doWith(ctx, method, path, signed, nil, body, out)
+}
+
+func (c *Client) doWith(ctx context.Context, method, path string, signed bool, headers map[string]string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -66,6 +70,9 @@ func (c *Client) do(ctx context.Context, method, path string, signed bool, body,
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	if signed {
 		auth, err := Sign(c.Key, TypMachineAuth, map[string]any{
 			"iss": c.Machine, "aud": c.service(), "htm": method, "htu": c.service() + path,
