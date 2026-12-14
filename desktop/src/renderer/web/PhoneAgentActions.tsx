@@ -12,7 +12,6 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { styleOf } from '../components/GoalChip';
-import { Switch } from '../components/ui/switch';
 import { lifecycleActions, type LifecycleAction } from '../lib/agentActions';
 import { api } from '../lib/api';
 import { draftOf, specOf, type GoalDraft } from '../lib/goal';
@@ -148,9 +147,9 @@ function GoalSection({ agent, onEdit }: { agent: T.Agent; onEdit: () => void }) 
   );
 }
 
-// GoalForm is a goal's objective and its two named checks. Command checks
-// the goal already has are kept as they are, and shown; adding one is the
-// computer's (the daemon refuses it from a phone).
+// GoalForm is a goal's objective. Command checks the goal already has are
+// kept as they are, and shown; adding one is the computer's (the daemon
+// refuses it from a phone).
 function GoalForm({ agent, onDone, onSaved }: { agent: T.Agent; onDone: () => void; onSaved: () => void }) {
   const t = useT();
   const id = useId();
@@ -192,12 +191,6 @@ function GoalForm({ agent, onDone, onSaved }: { agent: T.Agent; onDone: () => vo
       </label>
       <div className="grid gap-1">
         <SectionLabel>{t('goal.edit.checks')}</SectionLabel>
-        {(['prOpen', 'ciGreen'] as const).map((key) => (
-          <label key={key} className="flex min-h-11 items-center justify-between gap-3 px-1 text-body text-secondary">
-            <span>{t(key === 'prOpen' ? 'goal.check.pr_open' : 'goal.check.ci_green')}</span>
-            <Switch checked={draft[key]} onCheckedChange={(v) => set(key, v)} aria-label={t(key === 'prOpen' ? 'goal.check.pr_open' : 'goal.check.ci_green')} />
-          </label>
-        ))}
         {commands.map((c) => (
           <p key={c} className="truncate px-1 text-caption text-tertiary">
             {t('goal.check.command', { command: c })}

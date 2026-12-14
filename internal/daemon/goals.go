@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,21 +27,27 @@ import (
 // the app, the lead's set_goal, `agentbox goal`), is the daemon's to drive
 // (source "agentbox"). The agent is told it with its task, or as a message
 // when it is set later. Each time it ends a turn, the daemon
-// runs the goal's checks itself — an open pull request, green CI, a command
-// that must exit 0 in the agent's machine — and, while one fails, sends the
+// runs the goal's checks itself — commands that must exit 0 in the agent's
+// machine — and, while one fails, sends the
 // agent back with what is missing instead of reporting a finish, like the
 // "carry on" nudge for a turn that ended waiting on work. It stops when every
 // check passes (met: the ordinary finish notice follows), when the agent says
 // it is blocked, or when the budget of continuations runs out (blocked: the
 // one time a goal counts as needing the user). Uniform for every tool: for
 // Claude Code AgentBox doesn't also set its /goal, whose check reads only the
-// transcript and can't see CI.
+// transcript.
+//
+// A goal's pull request and CI are not among its checks: pr_open and
+// ci_green were removed (removedGoalChecks). They read the pull request
+// wrongly often enough to leave agents blocked on goals that were met, and
+// added nothing to the pull request watcher, which already sends an agent
+// back when its pull request's checks fail or it conflicts.
 
 // goalBlockedLine is how an agent working towards a goal says it can't go on
 // without the user: a line of its last message starting "GOAL BLOCKED:".
 var goalBlockedLine = regexp.MustCompile(`(?im)^[\s>*_` + "`" + `]*GOAL BLOCKED:?\s*(.*)$`)
 
-// goalCheckTimeout bounds one check: a command, a GitHub read.
+// goalCheckTimeout bounds one check: a command.
 const goalCheckTimeout = 5 * time.Minute
 
 // goalOf is an agent's goal for the API: nil when it has none.
@@ -97,19 +104,87 @@ func checkGoal(spec *api.GoalSpec) (*api.GoalSpec, error) {
 	for _, c := range spec.Checks {
 		c.Kind, c.Command = strings.TrimSpace(c.Kind), strings.TrimSpace(c.Command)
 		c.Met, c.Detail = nil, ""
-		switch c.Kind {
-		case api.GoalCheckPROpen, api.GoalCheckCIGreen:
-			c.Command = ""
-		case api.GoalCheckCommand:
+		switch {
+		case c.Kind == api.GoalCheckCommand:
 			if c.Command == "" {
 				return nil, errors.New("a command check needs its command: a shell line that exits 0 once the goal is met")
 			}
+		case removedGoalCheck(c.Kind):
+			return nil, fmt.Errorf("the goal check %s was removed: AgentBox's pull request watcher already tells the agent when its pull request's checks fail or it conflicts. "+
+				"Leave it out, or use a command check (a shell line that exits 0 in the agent's worktree)", c.Kind)
 		default:
-			return nil, fmt.Errorf("a goal check is %q: it is pr_open, ci_green or command", c.Kind)
+			return nil, fmt.Errorf("a goal check is %q: the only kind is command, a shell line that exits 0 in the agent's worktree", c.Kind)
 		}
 		out.Checks = append(out.Checks, c)
 	}
 	return &out, nil
+}
+
+// removedGoalChecks are the check kinds goals had once: the agent's pull
+// request open, and its CI green. A goal asking for one is refused
+// (checkGoal); one kept from before has them dropped (dropRemovedGoalChecks).
+var removedGoalChecks = []string{"pr_open", "ci_green"}
+
+func removedGoalCheck(kind string) bool { return slices.Contains(removedGoalChecks, kind) }
+
+// withoutRemovedChecks is checks less any of a removed kind, and whether it
+// had one.
+func withoutRemovedChecks(checks []api.GoalCheck) ([]api.GoalCheck, bool) {
+	kept := slices.DeleteFunc(slices.Clone(checks), func(c api.GoalCheck) bool { return removedGoalCheck(strings.TrimSpace(c.Kind)) })
+	if len(kept) == 0 {
+		kept = nil
+	}
+	return kept, len(kept) != len(checks)
+}
+
+// dropRemovedGoalChecks takes the removed checks out of the goals kept from
+// before they were, once as the daemon starts. A goal left with no checks is
+// cleared, not left to be met by the agent saying so: it was given to be
+// checked. A goal blocked only on them (its other checks all passed when
+// last run) is cleared too, and its agent no longer reads as needing the
+// user. A goal the agent itself said it is blocked on stays blocked, unless
+// nothing of it is left to check.
+func (s *Server) dropRemovedGoalChecks(ctx context.Context) {
+	goals, err := s.store.AgentGoals(ctx)
+	if err != nil {
+		s.logf("goals: reading them to drop pr_open and ci_green: %v", err)
+		return
+	}
+	for _, stored := range goals {
+		kept, had := withoutRemovedChecks(stored.Checks)
+		if !had || ctx.Err() != nil {
+			continue
+		}
+		g := stored.AgentGoal
+		g.Checks = kept
+		blocked := g.Status == api.GoalBlocked
+		clearIt := false
+		switch g.Status {
+		case api.GoalActive:
+			clearIt = len(kept) == 0
+		case api.GoalBlocked:
+			saidSo := strings.HasPrefix(g.LastUnmet, "The agent says: ")
+			clearIt = len(kept) == 0 || (!saidSo && !slices.ContainsFunc(kept, func(c api.GoalCheck) bool { return c.Met == nil || !*c.Met }))
+		}
+		if clearIt {
+			g.Status, g.LastUnmet, g.UpdatedAt = api.GoalCleared, "", time.Now()
+		}
+		if err := s.store.SetAgentGoal(ctx, state.AgentGoal{Project: stored.Project, Agent: stored.Agent, AgentGoal: g}); err != nil {
+			s.logf("%s/%s: dropping its goal's removed checks: %v", stored.Project, stored.Agent, err)
+			continue
+		}
+		a, err := s.store.Agent(ctx, stored.Project, stored.Agent)
+		if !clearIt || err != nil {
+			continue // nothing to show, or no agent to show it to
+		}
+		if _, err := s.chat.ShowGoal(a, g, api.GoalCleared); err != nil {
+			s.logf("%s: showing its goal: %v", a.Ref(), err)
+		}
+		if blocked {
+			s.goalNoLongerAsks(ctx, a, "Its goal's pull request and CI checks were removed from AgentBox")
+		}
+		s.logf("%s: goal cleared: its pr_open/ci_green checks were removed from AgentBox", a.Ref())
+	}
 }
 
 // startGoal keeps a new agent's goal and shows it in its chat, and returns
@@ -119,6 +194,11 @@ func (s *Server) startGoal(ctx context.Context, a state.Agent, spec *api.GoalSpe
 		return task
 	}
 	g := newGoal(*spec, time.Now())
+	if g.Checks == nil && len(spec.Checks) > 0 {
+		// A task queued before pr_open and ci_green were removed, with no
+		// other checks: its goal has nothing left to check.
+		return firstMessage(task, nil)
+	}
 	if err := s.store.SetAgentGoal(ctx, state.AgentGoal{Project: a.Project, Agent: a.Name, AgentGoal: g}); err != nil {
 		s.logf("%s: keeping its goal: %v", a.Ref(), err)
 		return task
@@ -130,10 +210,13 @@ func (s *Server) startGoal(ctx context.Context, a state.Agent, spec *api.GoalSpe
 }
 
 // newGoal is the goal spec asks for, as an agent is given it.
+// A task queued before pr_open and ci_green were removed may still name
+// them: they are left out.
 func newGoal(spec api.GoalSpec, at time.Time) api.AgentGoal {
+	checks, _ := withoutRemovedChecks(spec.Checks)
 	return api.AgentGoal{
 		Objective: spec.Objective, Source: api.GoalSourceAgentBox, Status: api.GoalActive,
-		Checks: spec.Checks, Budget: spec.Budget, UpdatedAt: at,
+		Checks: checks, Budget: spec.Budget, UpdatedAt: at,
 	}
 }
 
@@ -164,14 +247,7 @@ func goalBrief(g api.AgentGoal) string {
 }
 
 func describeCheck(c api.GoalCheck) string {
-	switch c.Kind {
-	case api.GoalCheckPROpen:
-		return "your branch has an open pull request (pr_open)"
-	case api.GoalCheckCIGreen:
-		return "every CI check on your pull request passed (ci_green)"
-	default:
-		return fmt.Sprintf("`%s` exits 0 in your worktree", c.Command)
-	}
+	return fmt.Sprintf("`%s` exits 0 in your worktree", c.Command)
 }
 
 // goalAfterTurn is an agent's turn ending as its goal sees it. It reports
@@ -339,70 +415,18 @@ func (s *Server) saveGoal(ctx context.Context, a state.Agent, g api.AgentGoal, e
 // what is missing: nothing when every one passed.
 func (s *Server) runGoalChecks(ctx context.Context, a state.Agent, g *api.AgentGoal) []string {
 	var missing []string
-	var pr *api.PullRequest
-	prRead := false
-	readPR := func() *api.PullRequest {
-		if !prRead {
-			prRead = true
-			pr = s.prFor(ctx, a)
-		}
-		return pr
-	}
 	for i := range g.Checks {
 		c := &g.Checks[i]
-		met, detail := false, ""
-		switch c.Kind {
-		case api.GoalCheckPROpen:
-			switch p := readPR(); {
-			case p == nil:
-				detail = "no pull request from your branch yet"
-			case p.State != "open":
-				detail = fmt.Sprintf("pull request #%d is %s", p.Number, p.State)
-			default:
-				met, detail = true, fmt.Sprintf("#%d is open", p.Number)
-			}
-		case api.GoalCheckCIGreen:
-			met, detail = s.ciGreen(ctx, a, readPR())
-		case api.GoalCheckCommand:
-			met, detail = s.goalCommand(ctx, a, c.Command)
+		if c.Kind != api.GoalCheckCommand {
+			continue // removed, and dropped as the daemon started
 		}
+		met, detail := s.goalCommand(ctx, a, c.Command)
 		c.Met, c.Detail = &met, detail
 		if !met {
 			missing = append(missing, describeCheck(*c)+": "+detail)
 		}
 	}
 	return missing
-}
-
-// ciGreen checks the agent's pull request's CI.
-func (s *Server) ciGreen(ctx context.Context, a state.Agent, pr *api.PullRequest) (bool, string) {
-	if pr == nil {
-		return false, "no pull request from your branch yet"
-	}
-	p, err := s.store.Project(ctx, a.Project)
-	if err != nil {
-		return false, "its project couldn't be read: " + err.Error()
-	}
-	client, repo, err := s.githubFor(p)
-	if err != nil {
-		return false, "GitHub couldn't be reached: " + err.Error()
-	}
-	read, cancel := context.WithTimeout(ctx, goalCheckTimeout)
-	defer cancel()
-	got, err := client.PullRequestByNumber(read, repo, pr.Number)
-	if err != nil {
-		return false, fmt.Sprintf("#%d couldn't be read from GitHub: %v", pr.Number, err)
-	}
-	switch got.Checks {
-	case "passing":
-		return true, fmt.Sprintf("#%d's checks passed", pr.Number)
-	case "pending":
-		return false, fmt.Sprintf("#%d's checks are still running", pr.Number)
-	case "failing":
-		return false, fmt.Sprintf("#%d's checks failed (`gh pr checks %d`)", pr.Number, pr.Number)
-	default:
-		return false, fmt.Sprintf("no checks have reported on #%d yet", pr.Number)
-	}
 }
 
 // goalCommand runs a command check in the agent's worktree.

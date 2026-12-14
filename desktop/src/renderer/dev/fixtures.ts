@@ -1490,19 +1490,18 @@ export function pairedShareStatus(): T.ShareStatus {
 // agent99Chat is agent-99's session as its info card reads it (model, effort,
 // context): nothing it says, since only session.options is read there.
 // agent99Goal is a goal AgentBox drives (agent goals), sent back twice so far:
-// its pull request is open, its CI isn't green yet.
+// its typecheck passes, its tests don't yet.
 export function agent99Goal(status: string = 'active'): T.AgentGoal {
   return {
-    objective: 'PR #78 is open and its CI is green',
+    objective: 'The settings page saves, with its tests passing',
     source: 'agentbox',
     status,
     checks: [
-      { kind: 'pr_open', met: true, detail: '#78 is open' },
-      { kind: 'ci_green', met: false, detail: "#78's checks failed (`gh pr checks 78`)" },
       { kind: 'command', command: 'npm --prefix desktop run typecheck', met: true, detail: 'exited 0' },
+      { kind: 'command', command: 'npm --prefix desktop test', met: false, detail: 'failed (exit status 1): 2 tests failed' },
     ],
     checked: 2,
-    lastUnmet: "every CI check on your pull request passed (ci_green): #78's checks failed (`gh pr checks 78`)",
+    lastUnmet: '`npm --prefix desktop test` exits 0 in your worktree: failed (exit status 1): 2 tests failed',
     budget: 10,
     continuations: 2,
     updatedAt: new Date().toISOString(),
