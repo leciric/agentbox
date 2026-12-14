@@ -83,7 +83,7 @@ func (i Installer) target() (string, error) {
 	case "arm64":
 		return "aarch64-unknown-linux-musl", nil
 	}
-	return "", fmt.Errorf("Codex publishes no linux/%s build AgentBox knows", arch)
+	return "", fmt.Errorf("no Codex build for linux/%s: its releases publish only amd64 and arm64", arch)
 }
 
 // Ensure returns the path of a Codex CLI to run: the pinned one, downloaded
