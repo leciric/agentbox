@@ -15,7 +15,6 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
-	"agentbox/internal/credentials"
 	"agentbox/internal/state"
 )
 
