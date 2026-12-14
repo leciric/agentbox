@@ -24,6 +24,7 @@
   --ab-brand-400: #a78bfa;
   --ab-brand-500: #8b5cf6;
   --ab-brand-600: #7c3aed;
+  --ab-focus: var(--ab-brand-400);
   --ab-ink: #07070b;
   /* The two washes across the top of the window, and the selection: an
      accent's alpha forms, because a colour-mix of a runtime variable is the
@@ -193,6 +194,7 @@
   --ab-line: rgb(9 9 11 / 0.11);
   --ab-line-strong: rgb(9 9 11 / 0.16);
   --ab-line-vivid: rgb(9 9 11 / 0.24);
+  --ab-focus: var(--ab-brand-600);
   --ab-line-heavy: rgb(9 9 11 / 0.38);
 
   --ab-rail: rgb(255 255 255 / 0.58);
@@ -290,6 +292,7 @@
   --color-line: var(--ab-line);
   --color-line-strong: var(--ab-line-strong);
   --color-line-vivid: var(--ab-line-vivid);
+  --color-focus: var(--ab-focus);
   --color-line-heavy: var(--ab-line-heavy);
 
   --color-rail: var(--ab-rail);
@@ -445,14 +448,20 @@
     scrollbar-color: var(--ab-line-vivid) transparent;
   }
 
-  /* Two pixels, offset, in the brand colour: rings drawn with Tailwind's
-     ring utilities at half strength were hard to see, in the review most. */
+  /* Keyboard focus, quiet. Buttons, links and other controls get a 2px
+     outline offset by 2px; fields show it as their own 1px border turning
+     --ab-focus (no outline, offset or glow). --ab-focus is brand-400 on dark
+     and brand-600 on light: both clear 3:1 against their surfaces, which the
+     translucent --ab-line-vivid does not. */
   :focus-visible {
-    outline: 2px solid var(--ab-brand-400);
+    outline: 2px solid var(--ab-focus);
     outline-offset: 2px;
   }
-  :root[data-appearance="light"] :focus-visible {
-    outline-color: var(--ab-brand-600, #7c3aed);
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: none;
+    border-color: var(--ab-focus);
   }
 }
 

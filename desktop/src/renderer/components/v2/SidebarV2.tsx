@@ -366,7 +366,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onSelect({ kind })}
                 className={cn(
-                  'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
+                  'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary ',
                   active && 'bg-surface-raised text-title',
                 )}
                 data-v2-foot-item={kind}
@@ -544,7 +544,7 @@ function Lead({ active, onClick, children, data, ...props }: { active: boolean; 
         onClick();
       }}
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onClick())}
-      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400', active ? 'bg-surface-raised' : 'hover:bg-surface')}
+      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors', active ? 'bg-surface-raised' : 'hover:bg-surface')}
       {...data}
     >
       {children}

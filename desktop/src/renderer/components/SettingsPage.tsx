@@ -145,7 +145,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
           document.getElementById(`settings-found-${section.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         }}
         className={cn(
-          'flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 @3xl:max-w-none @3xl:py-[7px]',
+          'flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors  @3xl:max-w-none @3xl:py-[7px]',
           active ? 'bg-surface-raised text-title' : 'text-muted hover:bg-surface hover:text-primary',
           searching && hits === 0 && 'opacity-40 hover:bg-transparent hover:text-muted',
         )}
@@ -176,7 +176,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
             type="button"
             data-settings-back
             onClick={closeSettings}
-            className="flex w-fit items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="flex w-fit items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-surface hover:text-primary "
           >
             <ArrowLeft className="size-4" />
             {t('common.back')}
@@ -200,7 +200,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
                     setQuery('');
                   }
                 }}
-                className="h-8 w-full rounded-lg border border-line-strong bg-sunken pl-8 pr-8 text-[13px] text-primary transition-colors placeholder:text-faint hover:border-line-vivid focus-visible:border-brand-400/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/25 [&::-webkit-search-cancel-button]:hidden"
+                className="h-8 w-full rounded-lg border border-line-strong bg-sunken pl-8 pr-8 text-[13px] text-primary transition-colors placeholder:text-faint hover:border-line-vivid focus-visible:border-focus  [&::-webkit-search-cancel-button]:hidden"
               />
               {query ? (
                 <button
@@ -383,7 +383,7 @@ function Advanced({ entries }: { entries: SettingEntry[] }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-fit items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold text-primary transition hover:text-title focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+        className="flex w-fit items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold text-primary transition hover:text-title "
       >
         <ChevronRight className={cn('size-4 text-subtle transition-transform', open && 'rotate-90')} />
         {t('settings.page.advanced')}
@@ -426,7 +426,7 @@ function SearchResults({ found, query, icons, onOpen }: { found: SettingSection[
             <button
               type="button"
               onClick={() => onOpen(section.id)}
-              className="group flex min-w-0 max-w-full items-center gap-2 rounded-md text-left text-[15px] font-semibold text-title focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+              className="group flex min-w-0 max-w-full items-center gap-2 rounded-md text-left text-[15px] font-semibold text-title "
             >
               <Icon className="size-4 shrink-0 text-brand-300" />
               {section.scope === 'project' && <span className="shrink-0 font-normal text-subtle">{t('settings.page.project')}</span>}

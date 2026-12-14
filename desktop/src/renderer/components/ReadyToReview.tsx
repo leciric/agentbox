@@ -700,7 +700,7 @@ function ReviewCarousel({
                 }}
                 placeholder={pendingNotes.length > 0 ? t('review.notes.extra') : t('review.changesPlaceholder')}
                 aria-label={t('review.requestChanges')}
-                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-[13px] text-primary outline-none ring-1 ring-line focus:ring-brand-400"
+                className="w-full resize-none rounded-lg bg-surface-faint px-2.5 py-2 text-[13px] text-primary border border-line outline-none focus:border-focus"
                 data-review-changes-input
               />
               <div className="flex justify-end gap-2">

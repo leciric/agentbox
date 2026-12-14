@@ -607,7 +607,7 @@ function LabelPicker({ project, applied, onToggle }: { project: string; applied:
             if (e.key === 'Enter' && shown[0]) onToggle(shown[0], !has(shown[0]));
           }}
           placeholder={t('memory.pulls.labels.search')}
-          className="h-8 w-full rounded-md border border-line-strong bg-sunken px-2.5 text-[12.5px] text-primary placeholder:text-faint focus-visible:border-brand-400/60 focus-visible:outline-none"
+          className="h-8 w-full rounded-md border border-line-strong bg-sunken px-2.5 text-[12.5px] text-primary placeholder:text-faint focus-visible:border-focus focus-visible:outline-none"
         />
       </div>
       <div className="max-h-72 overflow-y-auto p-1">

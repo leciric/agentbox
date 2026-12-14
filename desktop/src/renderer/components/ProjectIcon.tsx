@@ -130,7 +130,7 @@ export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.
               onChange={(e) => setEmoji(e.target.value)}
               placeholder={t('projectIcon.emojiPlaceholder')}
               aria-label={t('projectIcon.emoji')}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-sunken px-2.5 text-[13px] text-primary outline-none placeholder:text-faint focus:border-brand-400/60"
+              className="h-8 min-w-0 flex-1 rounded-lg border border-line-strong bg-sunken px-2.5 text-[13px] text-primary outline-none placeholder:text-faint focus:border-focus"
             />
             <Button size="sm" type="submit" disabled={busy || !emoji.trim()}>
               {t('projectIcon.useEmoji')}

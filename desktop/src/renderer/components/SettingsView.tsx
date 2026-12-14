@@ -1742,7 +1742,7 @@ function UpdateCheck() {
         <SettingNote>
           {t("settings.updateCheck.isOut", { version: available.version })}{" "}
           <button
-            className="rounded text-brand-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="rounded text-brand-300 hover:underline "
             onClick={() => void openLatestRelease(api.latestRelease, window.agentbox.openExternal, available.url)}
           >
             {t("settings.updateCheck.seeWhatsNew")}
@@ -1877,7 +1877,7 @@ function UpdateChannel() {
             disabled={set.isPending || update.data === undefined || !!update.data.blocked}
             onClick={() => set.mutate(value)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition  disabled:opacity-50",
               current === value
                 ? "bg-surface-strong text-title shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]"
                 : "text-muted hover:text-primary",
@@ -1893,7 +1893,7 @@ function UpdateChannel() {
         <SettingNote>
           {t("settings.channel.backToStable", { version: available.version })}{" "}
           <button
-            className="rounded text-brand-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50"
+            className="rounded text-brand-300 hover:underline "
             title={updateHint(appUpdate.support, available.version)}
             disabled={appUpdate.updating}
             onClick={() => void appUpdate.start(available.url)}
@@ -2146,7 +2146,7 @@ function LayoutSetting() {
             data-layout={v2 ? "v2" : "classic"}
             onClick={() => choose(v2)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50",
+              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition ",
               on === v2 ? "bg-surface-strong text-title shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]" : "text-muted hover:text-primary",
             )}
           >
@@ -2226,7 +2226,7 @@ function PagesStackSetting() {
             data-pages-stack={m}
             onClick={() => setPageStackMode(m)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50",
+              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition ",
               mode === m
                 ? "bg-surface-strong text-title shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]"
                 : "text-muted hover:text-primary",
@@ -2368,7 +2368,7 @@ function LanguageSetting() {
             disabled={set.isPending || settings.data === undefined}
             onClick={() => set.mutate(tag)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition  disabled:opacity-50",
               current === tag
                 ? "bg-surface-strong text-title shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]"
                 : "text-muted hover:text-primary",
@@ -2442,7 +2442,7 @@ function Appearance() {
             disabled={set.isPending || theme.data === undefined}
             onClick={() => set.mutate(value)}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 disabled:opacity-50",
+              "inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[12.5px] font-medium transition  disabled:opacity-50",
               current === value
                 ? "bg-surface-strong text-title shadow-[inset_0_1px_0_rgb(255_255_255/0.08)]"
                 : "text-muted hover:text-primary",

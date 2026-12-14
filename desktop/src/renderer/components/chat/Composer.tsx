@@ -594,7 +594,7 @@ export function Composer({
         }}
         onDrop={onDrop}
         className={cn(
-          'relative z-10 rounded-[22px] border border-line-strong bg-composer/85 shadow-[0_24px_60px_-28px_var(--ab-shadow-deep),inset_0_1px_0_rgb(255_255_255/0.04)] backdrop-blur-xl transition-colors focus-within:border-line-vivid focus-within:ring-2 focus-within:ring-brand-400/60',
+          'relative z-10 rounded-[22px] border border-line-strong bg-composer/85 shadow-[0_24px_60px_-28px_var(--ab-shadow-deep),inset_0_1px_0_rgb(255_255_255/0.04)] backdrop-blur-xl transition-colors focus-within:border-focus',
           dragging && 'border-brand-400/80 bg-brand-500/5',
         )}
       >
@@ -1109,7 +1109,7 @@ function SetupChip({
           type="button"
           aria-label={label}
           title={runner?.next ? t('chat.runner.nextTip', { tool: aiLabel(runner.next) }) : label}
-          className="flex min-w-0 shrink rounded-lg transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 data-[state=open]:bg-surface-raised"
+          className="flex min-w-0 shrink rounded-lg transition-colors hover:bg-surface hover:text-primary  data-[state=open]:bg-surface-raised"
           data-chat-setup
           data-runner-picker={runner ? '' : undefined}
         >
@@ -1212,7 +1212,7 @@ function OptionMenu({
           data-chat-option={option.id}
           title={option.description || option.name}
           className={cn(
-            'flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400 data-[state=open]:bg-surface-raised data-[state=open]:text-primary [&_svg]:size-4 [&_svg]:shrink-0',
+            'flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[12.5px] transition-colors hover:bg-surface hover:text-primary  data-[state=open]:bg-surface-raised data-[state=open]:text-primary [&_svg]:size-4 [&_svg]:shrink-0',
             missing ? 'text-amber-300' : 'text-muted',
           )}
         >

@@ -190,7 +190,7 @@ function Segmented<Id extends string>({
           data-segment={o.id}
           onClick={() => onChange(o.id)}
           className={cn(
-            'rounded-md px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
+            'rounded-md px-2.5 py-1 text-[12px] font-medium tabular-nums transition-colors ',
             o.id === value ? 'bg-surface-strong text-title shadow-sm' : 'text-muted hover:text-primary',
           )}
         >

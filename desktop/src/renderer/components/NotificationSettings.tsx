@@ -100,7 +100,7 @@ export function NotificationModeChoice() {
           data-notify-mode={m}
           onClick={() => setMode(m)}
           className={cn(
-            'grid gap-0.5 rounded-xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
+            'grid gap-0.5 rounded-xl border px-4 py-3 text-left transition ',
             mode === m ? 'border-brand-500/60 bg-brand-500/10' : 'border-line bg-surface-faint hover:bg-surface-raised',
           )}
         >

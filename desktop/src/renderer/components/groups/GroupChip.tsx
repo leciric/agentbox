@@ -38,7 +38,7 @@ function GroupChip({ group: g, active }: { group: T.Group; active: boolean }) {
       onClick={() => openCompare(g.id)}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'group flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400',
+        'group flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] outline-none transition-colors',
         active ? 'bg-surface-raised' : 'hover:bg-surface',
       )}
       title={t('group.chip.tip', { title: g.title })}
