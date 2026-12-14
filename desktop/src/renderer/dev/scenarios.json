@@ -557,7 +557,7 @@
   },
   {
     "id": "settings-hooks-dark",
-    "description": "Settings searched for \"hooks\": a project's agent lifecycle hooks, read-only, with each one's last run, a failed one among them — dark",
+    "description": "Settings searched for \"hooks\": a project's agent lifecycle hooks, each with its last run and its Test, Edit and Delete buttons, a failed one among them — dark",
     "query": "settings=project:agentbox&theme=dark",
     "width": 1280,
     "height": 1000,
@@ -576,6 +576,66 @@
       "[data-settings-search]",
       "hooks"
     ]
+  },
+  {
+    "id": "settings-hooks-empty-dark",
+    "description": "Settings searched for \"hooks\" on a project with none yet: the empty note and the Add hook button — dark",
+    "query": "settings=project:agentbox&hooks=empty&theme=dark",
+    "width": 1280,
+    "height": 800,
+    "fill": [
+      "[data-settings-search]",
+      "hooks"
+    ]
+  },
+  {
+    "id": "settings-hooks-new-dark",
+    "description": "Add hook on a project with none: the empty form, the tool picker waiting on a connector — dark",
+    "query": "settings=project:agentbox&hooks=empty&theme=dark",
+    "width": 1280,
+    "height": 1400,
+    "click": "[data-hook-add]"
+  },
+  {
+    "id": "settings-hooks-editing-dark",
+    "description": "linear-ticket open in the hook editor: name, event, connector, tool picked from Linear's tools, timeout, condition, required and the arguments template — dark",
+    "query": "settings=project:agentbox&hooks=editor&theme=dark",
+    "width": 1280,
+    "height": 1400,
+    "click": "[data-hook=linear-ticket] [data-hook-edit]"
+  },
+  {
+    "id": "settings-hooks-editing-narrow-light",
+    "description": "The hook editor in a narrow window: its fields stack in one column and the template wraps — light",
+    "query": "settings=project:agentbox&hooks=editor&theme=light",
+    "width": 480,
+    "height": 2000,
+    "click": "[data-hook=linear-ticket] [data-hook-edit]"
+  },
+  {
+    "id": "settings-hooks-server-error-light",
+    "description": "Saving a hook the daemon refuses: its error for a placeholder that names no variable, shown under the arguments template — light",
+    "query": "settings=project:agentbox&hooks=editor&hookError=1&theme=light",
+    "width": 1280,
+    "height": 1100,
+    "click": [
+      "[data-hook=linear-ticket] [data-hook-edit]",
+      "[data-hook-save]"
+    ],
+    "wait": 300
+  },
+  {
+    "id": "settings-hooks-test-result-dark",
+    "description": "Test on linear-ticket with the real call opted into: the rendered arguments and the tool's result — dark",
+    "query": "settings=project:agentbox&hooks=editor&theme=dark",
+    "width": 1280,
+    "height": 1300,
+    "click": [
+      "[data-hook=linear-ticket] [data-hook-test]",
+      "[data-hook-test-call]",
+      "[data-hook-test-run]"
+    ],
+    "wait": 300
   },
   {
     "id": "settings-search-narrow-dark",

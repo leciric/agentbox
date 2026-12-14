@@ -163,6 +163,11 @@
 //                           saves (fixtures.ts)
 //   ?enforce=1              with ?settings=project:<name>: "Enforce this model" on, so the
 //                           project's model picker warns that Settings' model wins
+//   ?hooks=editor           with ?settings=project:<name>: the hook editor's
+//                           connectors (Linear, Slack, a signed-out GitHub) and
+//                           tools; =empty with no hooks yet; &hookError=1
+//                           refuses every save as the daemon would a bad
+//                           placeholder (fixtures.ts's hooksRequest)
 //   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
 //   ?share=many             with ?settings=phone: Share with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
@@ -1928,7 +1933,10 @@ function settingsBridge(): void {
       const url = route === 'hub' ? mcpApps.url! : route === 'tunnel' ? mcpApps.tunnel!.url! : mcpApps.local!.url;
       return answer({ pairing, url, ...(route === 'hub' ? { code: 'K7Q-2MX', expires: new Date(Date.now() + 10 * 60_000).toISOString() } : { token: 'abx_m_preview0123456789abcdef' }) } as T.MCPPairingSecret);
     }
-    if (method === 'GET' && lists.test(path)) return answer([]);
+    // ?hooks= (editor or empty): the hook editor's scenarios, whose project
+    // has connectors to pick from (dev/fixtures.ts's hooksRequest).
+    const hookConnectors = params.get('hooks') && /^\/v1\/projects\/[^/]+\/connectors$/.test(path);
+    if (method === 'GET' && lists.test(path) && !hookConnectors) return answer([]);
     if (phone && method === 'PATCH' && path === '/v1/lan') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateLANRequest;
       if (req.tunnelMode) lan = withMode(req.tunnelMode);

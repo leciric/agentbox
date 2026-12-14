@@ -3161,8 +3161,9 @@ export function installDevBridge(): void {
         devState.agents = devState.agents.map((a) => (a.ref === ref ? { ...a, state: 'running', chat: 'ready' } : a));
         return { status: 200, body: JSON.stringify(devState.agents.find((a) => a.ref === ref)), contentType: 'application/json' };
       }
-      // The project's lifecycle hooks, in its Settings.
-      if (method === 'GET' && /^\/v1\/projects\/[^/]+\/hooks$/.test(path)) return { status: 200, body: JSON.stringify(hookFixtures()), contentType: 'application/json' };
+      // The project's lifecycle hooks, in its Settings, and their editor.
+      const hooked = hooksRequest(method, path, body);
+      if (hooked) return hooked;
       // An agent's goal set or cleared (internal/daemon/goals.go): kept on
       // the agent, as the daemon's next agents list would have it.
       const goalOf = method === 'PUT' || method === 'DELETE' ? /^\/v1\/agents\/([^/]+)\/([^/]+)\/goal$/.exec(path) : null;
@@ -3371,6 +3372,93 @@ export function richStreamText(which: 'open' | 'tall'): string {
   const rows = Array.from({ length: which === 'tall' ? 40 : 6 }, (_, i) => `<div style="padding:6px 0;border-bottom:1px solid #8884">Row ${i + 1}</div>`);
   return ['Here is the page:', '', `${fence}html preview`, '<!doctype html><html><body><h3>Tall page</h3>', ...rows, ...(which === 'tall' ? ['</body></html>', fence, '', 'And that was all.'] : [])].join('\n');
 }
+
+// hooksRequest answers the hook editor (components/ProjectHooks.tsx) the
+// way internal/daemon/hooks.go would, on a list kept for the page's life:
+// ?hooks=empty starts it empty, and ?hookError=1 makes every save refused
+// with the daemon's error for a placeholder that names no variable. The
+// project's connectors are Linear and Slack, signed in, and a signed-out
+// GitHub whose tools can't be listed.
+let devHooks: T.Hook[] | undefined;
+function hooksRequest(method: string, path: string, body: unknown): { status: number; body: string; contentType: string } | undefined {
+  const json = (status: number, value: unknown) => ({ status, body: JSON.stringify(value), contentType: 'application/json' });
+  const q = new URLSearchParams(location.search);
+  devHooks ??= q.get('hooks') === 'empty' ? [] : hookFixtures();
+  if (method === 'GET' && /^\/v1\/projects\/[^/]+\/connectors$/.test(path)) return json(200, hookConnectorFixtures());
+  const tools = method === 'GET' ? /^\/v1\/projects\/[^/]+\/connectors\/([^/]+)\/tools$/.exec(path) : null;
+  if (tools) {
+    const list = hookToolFixtures[decodeURIComponent(tools[1])];
+    return list ? json(200, list) : json(400, { error: 'github: the connector is signed out: sign in again under Settings → Connectors' });
+  }
+  if (method === 'GET' && /^\/v1\/projects\/[^/]+\/hooks$/.test(path)) return json(200, devHooks);
+  const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.HookRequest & T.HookTestRequest;
+  const refused = () => json(400, { error: '{{ticket}} names no variable: use one of agent, title, task, branch, model, ai, project, how, pr.url, pr.number, vars.<name>, or alternatives like {{a | b}}' });
+  if (method === 'POST' && /^\/v1\/projects\/[^/]+\/hooks$/.test(path)) {
+    if (q.get('hookError')) return refused();
+    const now = new Date().toISOString();
+    const hook: T.Hook = {
+      id: `h${devHooks.length + 10}`,
+      project: PROJECT,
+      name: req.name ?? '',
+      event: req.event ?? 'before_create',
+      connector: req.connector ?? '',
+      tool: req.tool ?? '',
+      arguments: req.arguments ?? '{}',
+      required: req.required,
+      when: req.when || undefined,
+      timeoutSeconds: req.timeoutSeconds || 30,
+      runs: 0,
+      failed: 0,
+      createdBy: 'user',
+      createdAt: now,
+      updatedAt: now,
+    };
+    devHooks = [...devHooks, hook];
+    return json(201, hook);
+  }
+  const one = /^\/v1\/projects\/[^/]+\/hooks\/([^/]+)(\/test)?$/.exec(path);
+  const hook = one && devHooks.find((h) => h.id === decodeURIComponent(one[1]));
+  if (!one || !hook) return undefined;
+  if (method === 'PATCH') {
+    if (q.get('hookError')) return refused();
+    const changed: T.Hook = { ...hook, ...req, when: req.when || undefined, updatedAt: new Date().toISOString() };
+    devHooks = devHooks.map((h) => (h.id === hook.id ? changed : h));
+    return json(200, changed);
+  }
+  if (method === 'DELETE') {
+    devHooks = devHooks.filter((h) => h.id !== hook.id);
+    return { status: 204, body: '', contentType: 'application/json' };
+  }
+  if (method === 'POST' && one[2]) {
+    const agent = req.agent || 'agent-sample';
+    const title = req.agent ? 'Reminders page' : 'Sample agent';
+    const args = hook.arguments.replaceAll('{{title}}', title).replaceAll('{{agent}}', agent).replaceAll('{{task}}', 'The task the agent would be given.').replaceAll('{{branch}}', `agentbox/${agent}`);
+    const run: T.HookRun = { hook: hook.id, name: hook.name, event: hook.event, agent, test: true, dryRun: !req.call, ok: true, arguments: args, at: new Date().toISOString(), durationMs: req.call ? 912 : 3 };
+    if (req.call) run.result = '{"issue":{"id":"AGB-1302","url":"https://linear.app/acme/issue/AGB-1302/sample-agent","state":"Todo"}}';
+    return json(200, run);
+  }
+  return undefined;
+}
+
+function hookConnectorFixtures(): T.Connector[] {
+  const at = new Date(Date.now() - 86_400_000).toISOString();
+  const base = { scope: 'project', project: PROJECT, auth: 'oauth', enabled: true, status: 'connected', updatedAt: at, agents: [] };
+  return [
+    { ...base, name: 'linear', url: 'https://mcp.linear.app/mcp' },
+    { ...base, name: 'slack', url: 'https://mcp.slack.com/mcp' },
+    { ...base, name: 'github', url: 'https://api.githubcopilot.com/mcp/', status: 'signed_out' },
+  ];
+}
+
+const hookToolFixtures: Record<string, T.ConnectorTool[]> = {
+  linear: [
+    { name: 'create_issue', title: 'Create issue', description: 'Create an issue in a team' },
+    { name: 'update_issue', title: 'Update issue', description: 'Change an issue’s state, title or description' },
+    { name: 'create_comment', title: 'Comment on issue' },
+    { name: 'list_teams' },
+  ],
+  slack: [{ name: 'post_message', title: 'Post a message' }, { name: 'add_reaction' }],
+};
 
 // hookFixtures are a project's lifecycle hooks: a ticket opened for every
 // agent, a required one that last failed, and the ticket closed with the
