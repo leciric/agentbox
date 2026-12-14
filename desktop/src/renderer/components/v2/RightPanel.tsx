@@ -517,16 +517,16 @@ function LeadSwitch({ project, tab, files, count, pullsTab }: { project: string;
             aria-checked={on}
             aria-label={tip ?? label}
             onClick={() => setLeadTab(project, v)}
-            className={cn('relative flex h-7 min-w-0 items-center gap-1.5 rounded-md text-micro font-medium transition-colors', named ? 'px-2.5' : 'shrink-0 px-2', on ? 'bg-brand-500/15 text-title' : 'text-subtle hover:text-title')}
+            className={cn('relative flex h-7 min-w-0 items-center gap-1 rounded-md text-micro font-medium transition-colors', named ? 'px-1.5' : 'shrink-0 px-1', on ? 'bg-brand-500/15 text-title' : 'text-subtle hover:text-title')}
             data-panel-lead-tab={v}
           >
             {dot && <FeatureDot dot={dot} />}
             <Icon className="size-3.5 shrink-0" />
             {named && <span className="truncate">{label}</span>}
-            {v === 'agents' && count > 0 && <span className="shrink-0 rounded-full bg-current/10 px-1.5 text-micro tabular-nums">{count}</span>}
-            {v === 'pulls' && open > 0 && (named || !ready) && <span className="shrink-0 rounded-full bg-current/10 px-1.5 text-micro tabular-nums" data-panel-pulls-open={open}>{open}</span>}
+            {v === 'agents' && count > 0 && <span className="shrink-0 rounded-full bg-current/10 px-1 text-micro tabular-nums">{count}</span>}
+            {v === 'pulls' && open > 0 && (named || !ready) && <span className="shrink-0 rounded-full bg-current/10 px-1 text-micro tabular-nums" data-panel-pulls-open={open}>{open}</span>}
             {v === 'pulls' && ready > 0 && (
-              <span className="shrink-0 rounded-full bg-brand-500 px-1.5 text-micro font-medium tabular-nums text-on-brand" data-panel-pulls-ready={ready}>
+              <span className="shrink-0 rounded-full bg-brand-500 px-1 text-micro font-medium tabular-nums text-on-brand" data-panel-pulls-ready={ready}>
                 {named ? t('v2.header.ready', { count: ready }) : ready}
               </span>
             )}
