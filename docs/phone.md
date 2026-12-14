@@ -60,6 +60,10 @@ itself, on Linux, on a Mac and on Windows alike, and passes what the phone sends
 
 ## From anywhere
 
+The simplest way is [AgentBox Connect](connect.md): sign the computer in under **Settings →
+Connect**, then sign in to the same account in the AgentBox app on your phone, with nothing to pair.
+The rest of this section is for doing it without an account.
+
 On the local network only, the phone stops working once you leave the house. **Reach from anywhere**
 puts the same page on an https address on the internet, through a
 [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)

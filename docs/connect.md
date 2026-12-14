@@ -40,13 +40,32 @@ that computer.
 
 ## Signing in on your phone
 
-Sign in to AgentBox Connect in the AgentBox app on your phone, with the same account. Your computers
-show up in the app, and it connects to them by itself. (Signing in on the phone comes with the
-phone app's next update. Until then, pair a phone with a QR code.)
+In the AgentBox app on your phone, tap **Sign in with GitHub or Google** above the QR code scanner,
+and sign in with the same account. The app lists every computer on the account and connects to each
+by itself. Tap a computer to open it, and **Settings → Switch computer** to go back to the list.
+
+- A computer that is off, or isn't running AgentBox, says so. Tap it to try again.
+- A computer that requires approval for new devices shows a code next to it. Approve that code on
+  the computer (see below), and the phone connects as soon as you do.
+- **Settings → Sign out of AgentBox Connect** removes the phone from every computer on the account
+  and signs it out.
 
 Your phone gets a session on each computer, like the one pairing with a QR code gives. It is listed
 under **Settings → Phone → Paired phones**. A phone that came through Connect has the same
-permissions as a paired phone, and you change or revoke them there the same way.
+permissions as a paired phone, and you change them there the same way. If you remove it there, it
+connects again the next time it lists your computers, unless that computer requires approval for new
+devices. To keep a device out, sign it out on your account page (see below).
+
+## Opening your other computers from the app
+
+On a computer signed in to Connect, **Settings → Connect → Your other computers** lists the other
+computers on the same account. Click **Open** to open one in a window of its own. The window shows
+the same page your phone uses, so you can read and answer that computer's chats and review its
+agents' work.
+
+The computer you open from is a device of that computer, as a phone is. It is listed there under
+**Settings → Phone → Paired phones**, with its own name, and it asks for approval if that computer
+requires it. Signing the computer you open from out of Connect ends its sessions on the others.
 
 ## Requiring approval for new devices
 
