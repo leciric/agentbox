@@ -2987,6 +2987,27 @@ pub struct ClaudeLoginCodeRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CodexLoginRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub account: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodexLogin {
+    pub job: String,
+    pub account: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RenameClaudeAccountRequest {
     pub name: String,
 }

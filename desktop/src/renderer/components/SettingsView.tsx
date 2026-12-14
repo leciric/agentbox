@@ -460,6 +460,16 @@ export function useSetupSteps() {
       <ToolInstall tool="codex">
       <div className="grid gap-3">
         <ToolAccountList tool="codex" accounts={auth.data?.codexAccounts ?? []} />
+        <CodexLogin
+          accounts={auth.data?.codexAccounts ?? []}
+          onSaved={async () => {
+            await Promise.all(
+              ["auth", "setup", "settings", "chatRunners"].map((k) =>
+                queryClient.invalidateQueries({ queryKey: [k] }),
+              ),
+            );
+          }}
+        />
         <ToolKeyForm tool="codex" accounts={auth.data?.codexAccounts ?? []} />
         <p className="text-ui text-muted">
           {t.rich("settings.setup.codexBody", {
@@ -3709,6 +3719,180 @@ function ClaudeLogin({
               if (finished.status !== "succeeded") return;
               toast(
                 t(flow.saved, {
+                  account: login.data?.account ?? "default",
+                }),
+              );
+              setAccount("");
+              void onSaved();
+            }}
+          />
+        </div>
+      )}
+      {error && <Notice>{errorMessage(error)}</Notice>}
+    </div>
+  );
+}
+
+// CodexLogin runs `codex login` on the daemon's machine and keeps the login it
+// writes, so signing in with ChatGPT needs no terminal. In a Linux host's VM,
+// whose localhost the browser can't reach, it is a one-time code to enter on
+// OpenAI's page; elsewhere approving the page is the whole login.
+function CodexLogin({
+  accounts,
+  onSaved,
+}: {
+  accounts: T.ToolAccount[];
+  onSaved: () => Promise<void>;
+}) {
+  const t = useT();
+  const [account, setAccount] = useState("");
+  const [job, setJob] = useState<string | null>(null);
+  const opened = useRef<string | null>(null);
+
+  const start = useMutation({
+    mutationFn: () => api.startCodexLogin(account.trim() || undefined),
+    onSuccess: (started) => {
+      opened.current = null;
+      setJob(started.id);
+    },
+  });
+  const login = useQuery({
+    queryKey: ["codex-login", job],
+    queryFn: () => api.codexLogin(job!),
+    enabled: job !== null,
+    refetchInterval: (query) =>
+      query.state.data && query.state.data.status !== "running" ? false : 1_000,
+  });
+  const cancel = useMutation({ mutationFn: () => api.cancelJob(job!) });
+  // A login outlives this component, as Claude Code's does: pick a running
+  // one back up rather than leave "already running" a dead end.
+  const jobs = useQuery({
+    queryKey: ["jobs"],
+    queryFn: api.jobs,
+    enabled: job === null,
+  });
+  useEffect(() => {
+    if (job !== null) return;
+    const running = jobs.data?.find(
+      (j) => j.kind === "codex-login" && j.status === "running",
+    );
+    if (running) setJob(running.id);
+  }, [job, jobs.data]);
+
+  const url = login.data?.url;
+  const code = login.data?.code;
+  // The browser login's page is opened as soon as it is known, once. A device
+  // code's page waits for you: the code has to be seen before it is entered.
+  useEffect(() => {
+    if (!url || code || opened.current === url) return;
+    opened.current = url;
+    void window.agentbox.openExternal(url);
+  }, [url, code]);
+
+  const running =
+    job !== null && (!login.data || login.data.status === "running");
+  const error = start.error ?? cancel.error;
+
+  return (
+    <div
+      className="grid gap-3"
+      data-codex-login={login.data?.status ?? (job ? "running" : "idle")}
+    >
+      <p className="text-[13px] text-muted">
+        {t.rich("settings.codexLogin.intro", { code: (c) => <Code>{c}</Code> })}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="codex-login-account">{t("settings.accounts.account")}</Label>
+          <Input
+            id="codex-login-account"
+            placeholder={accounts.length === 0 ? "default" : "work"}
+            value={account}
+            onChange={(event) => setAccount(event.target.value)}
+            disabled={running}
+            className="w-32 font-mono"
+          />
+        </div>
+        <Button
+          variant="primary"
+          disabled={running || start.isPending}
+          onClick={() => start.mutate()}
+        >
+          {running || start.isPending ? (
+            <LoaderCircle className="animate-spin" />
+          ) : (
+            <LogIn />
+          )}
+          {accounts.length === 0
+            ? t("settings.codexLogin.logIn")
+            : t("settings.codexLogin.addAccount")}
+        </Button>
+        {running && (
+          <Button
+            variant="ghost"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            {t("common.cancel")}
+          </Button>
+        )}
+      </div>
+
+      {job && (
+        <div className="grid gap-3 rounded-xl border border-line bg-surface-faint p-3.5">
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            {running ? (
+              <LoaderCircle className="size-4 animate-spin text-brand-400" />
+            ) : (
+              <StepIcon
+                status={login.data?.status === "succeeded" ? "ok" : "missing"}
+                small
+              />
+            )}
+            <span className="text-secondary">
+              {login.data?.status === "succeeded"
+                ? t("settings.codexLogin.saved", { account: login.data.account })
+                : login.data?.status === "cancelled"
+                  ? t("settings.codexLogin.cancelled")
+                  : login.data?.status === "failed"
+                    ? t("settings.codexLogin.failed")
+                    : code
+                      ? t("settings.codexLogin.enterCode")
+                      : url
+                        ? t("settings.codexLogin.waiting")
+                        : t("settings.codexLogin.starting")}
+            </span>
+            {url && running && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="ml-auto"
+                onClick={() => void window.agentbox.openExternal(url)}
+              >
+                <ExternalLink />
+                {code ? t("settings.codexLogin.openPage") : t("settings.codexLogin.openAgain")}
+              </Button>
+            )}
+          </div>
+          {running && code && (
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className="select-all rounded-lg border border-line bg-surface px-3 py-1.5 font-mono text-lg tracking-widest text-primary"
+                data-codex-code
+              >
+                {code}
+              </span>
+              <span className="text-xs text-subtle">{t("settings.codexLogin.codeNote")}</span>
+            </div>
+          )}
+          <JobProgress
+            jobId={job}
+            header={false}
+            logClassName="h-28"
+            onDone={(finished) => {
+              if (finished.status !== "succeeded") return;
+              toast(
+                t("settings.codexLogin.saved", {
                   account: login.data?.account ?? "default",
                 }),
               );

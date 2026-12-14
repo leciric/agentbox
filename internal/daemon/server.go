@@ -346,6 +346,7 @@ type Server struct {
 	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
 	previewPools   map[string]*http.Transport // the preview proxy's connections to pool machines, by machine name
 	claudeLogins   map[string]*claudeLogin    // in-app Claude Code logins, by job
+	codexLogins    map[string]*codexLogin     // in-app Codex logins, by job
 	githubLogins   map[string]*githubLogin    // GitHub sign-ins through gh, by job
 	githubGH       github.GHLogin             // the gh they sign in with (githublogin.go)
 	installGH      bool                       // whether a sign-in installs a missing gh: in AgentBox's own VM
@@ -628,6 +629,7 @@ func New(cfg Config) (*Server, error) {
 		previewIPs:       map[string]previewTarget{},
 		previewPools:     map[string]*http.Transport{},
 		claudeLogins:     map[string]*claudeLogin{},
+		codexLogins:      map[string]*codexLogin{},
 		githubLogins:     map[string]*githubLogin{},
 		installGH:        hostos.InVM(),
 		geminiLogins:     map[string]*claudeLogin{},
@@ -1534,6 +1536,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/auth/accounts/{tool}/{account}/rename", s.renameToolAccount)
 	h("POST /v1/auth/cursor", s.saveCursorKey)
 	h("DELETE /v1/auth/cursor", s.removeCursorLogin)
+	h("POST /v1/auth/codex/login", s.startCodexLogin)
+	h("GET /v1/auth/codex/login/{job}", s.codexLoginStatus)
 	h("POST /v1/auth/cursor/login", s.startCursorLogin)
 	h("GET /v1/auth/cursor/login", s.cursorLoginStatus)
 	h("POST /v1/auth/github", s.saveGitHubToken)

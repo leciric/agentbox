@@ -906,6 +906,20 @@ func (c *Client) ClaudeLogin(ctx context.Context, job string) (ClaudeLogin, erro
 	return login, c.do(ctx, http.MethodGet, "/v1/auth/claude/login/"+url.PathEscape(job), nil, &login)
 }
 
+// StartCodexLogin runs `codex login` on the daemon's machine, as a job: the
+// page to sign in on comes back from CodexLogin, and the login is stored under
+// the account when it finishes.
+func (c *Client) StartCodexLogin(ctx context.Context, req CodexLoginRequest) (Job, error) {
+	var job Job
+	return job, c.do(ctx, http.MethodPost, "/v1/auth/codex/login", req, &job)
+}
+
+// CodexLogin is how far a Codex login has got, and which page to open for it.
+func (c *Client) CodexLogin(ctx context.Context, job string) (CodexLogin, error) {
+	var login CodexLogin
+	return login, c.do(ctx, http.MethodGet, "/v1/auth/codex/login/"+url.PathEscape(job), nil, &login)
+}
+
 // StartGeminiLogin runs Gemini CLI's Google sign-in on the daemon's machine,
 // as a job: the page to approve comes back from GeminiLogin as CodeURL, and
 // the sign-in is stored under the account when it finishes.

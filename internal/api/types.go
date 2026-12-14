@@ -4769,6 +4769,30 @@ type ClaudeLoginCodeRequest struct {
 	Code string `json:"code"`
 }
 
+// CodexLoginRequest starts an in-app Codex login: AgentBox runs `codex login`
+// itself, on the daemon's machine, and stores the login it writes.
+type CodexLoginRequest struct {
+	// Account names the login; empty means the account called "default".
+	Account string `json:"account,omitempty"`
+}
+
+// CodexLogin is how far a Codex login has got, and what it needs from you. It
+// is polled while its job runs: Status is the job's, and the page appears a
+// moment after it starts.
+type CodexLogin struct {
+	Job     string `json:"job"`
+	Account string `json:"account"`
+	// Status is the login job's: running, succeeded, failed or cancelled.
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+	// URL is the page to sign in on, empty until Codex has printed it.
+	URL string `json:"url,omitempty"`
+	// Code is the one-time code to enter on URL, when the login is by device
+	// code: whenever the daemon runs in AgentBox's VM, whose localhost the
+	// host's browser is refused. Empty when approving URL finishes the login.
+	Code string `json:"code,omitempty"`
+}
+
 // AndroidStatus describes an agent's Android emulator.
 type AndroidStatus struct {
 	Available bool     `json:"available"`         // this machine can run emulators: KVM and an Android SDK

@@ -496,6 +496,27 @@ func TestClientMethodsEncodeRequestsAndDecodeResponses(t *testing.T) {
 			},
 		},
 		{
+			name: "StartCodexLogin", method: http.MethodPost, path: "/v1/auth/codex/login",
+			body: `{"account":"work"}`,
+			resp: `{"id":"job-2","status":"running"}`,
+			run: func(t *testing.T, c *Client) {
+				job, err := c.StartCodexLogin(context.Background(), CodexLoginRequest{Account: "work"})
+				if err != nil || job.ID != "job-2" {
+					t.Errorf("StartCodexLogin() = %+v, %v; want ID job-2, nil", job, err)
+				}
+			},
+		},
+		{
+			name: "CodexLogin", method: http.MethodGet, path: "/v1/auth/codex/login/job-2",
+			resp: `{"url":"https://auth.openai.com/codex/device","code":"ABCD-EFGHI"}`,
+			run: func(t *testing.T, c *Client) {
+				login, err := c.CodexLogin(context.Background(), "job-2")
+				if err != nil || login.URL != "https://auth.openai.com/codex/device" || login.Code != "ABCD-EFGHI" {
+					t.Errorf("CodexLogin() = %+v, %v; want the page and code, nil", login, err)
+				}
+			},
+		},
+		{
 			name: "ClaudeLoginCode", method: http.MethodPost, path: "/v1/auth/claude/login/job-1/code",
 			body: `{"code":"123456"}`,
 			resp: ``,

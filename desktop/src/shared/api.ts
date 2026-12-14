@@ -1764,6 +1764,19 @@ export interface ClaudeLoginCodeRequest {
   code: string;
 }
 
+export interface CodexLoginRequest {
+  account?: string;
+}
+
+export interface CodexLogin {
+  job: string;
+  account: string;
+  status: string;
+  error?: string;
+  url?: string;
+  code?: string;
+}
+
 export interface RenameClaudeAccountRequest {
   name: string;
 }
