@@ -24,10 +24,10 @@ export function SettingsGroup({
   return (
     <section className={cn('grid grid-cols-[minmax(0,1fr)] gap-2.5', className)}>
       <header className="px-1">
-        <h2 className="text-ui font-semibold text-primary">{title}</h2>
+        <h2 className="text-body font-bold text-title">{title}</h2>
         {description && <p className="mt-0.5 text-caption leading-relaxed text-subtle">{description}</p>}
       </header>
-      <Panel className="divide-y divide-line-faint">{children}</Panel>
+      <Panel className="divide-y divide-line-faint border-line-vivid">{children}</Panel>
     </section>
   );
 }

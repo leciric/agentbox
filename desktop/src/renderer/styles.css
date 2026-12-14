@@ -30,12 +30,12 @@
      at least 4.5:1 on the window, the chat and a raised surface in both modes.
      Ghost is for what isn't read: a grip, a chevron, a divider's dash.
    - Surfaces (faint to vivid) are tints of the opposite of the ink, for hover,
-     selection and controls. Active navigation uses a light tint of the accent.
+     selection and controls. Active navigation uses an outline or inverted fill.
    - Lines (faint to heavy) are hairlines. Reach for line-faint between
      regions and line around a control; a box is the exception.
    - A panel is flat: one tint and a hairline, no gradient, and no shadow.
-     Only what floats casts one: shadow-pop under a menu or a popover,
-     shadow-modal under a dialog.
+     Menus and dialogs have soft shadows. The hard offset on a primary
+     action echoes the button on the homepage.
    - The brand is the one accent: a primary button, a link, a focus ring.
      500 to 700 pair with on-brand for controls. Use 100 to 400 for text.
    - The status hues don't move with a theme, but light darkens each to stay
@@ -270,10 +270,7 @@
 }
 
 @theme {
-  /* The system's face where it is San Francisco, and Inter, the nearest to
-     it, everywhere else. */
-  --font-display: "Bricolage Grotesque Variable", var(--font-sans);
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif;
+  --font-sans: "Bricolage Grotesque Variable", -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
 
   --color-brand-100: var(--ab-brand-100);
@@ -1591,4 +1588,20 @@ body:has([data-office-chat]) [data-sonner-toaster][data-x-position="right"] {
    the messages: they stay in the app's own chat. */
 [data-office-chat] [data-page-stack] {
   display: none;
+}
+
+/* The homepage's dot grid stays behind the wordmark, clear of reading areas.
+   Keep the named palettes' own chrome and the nightly sky. */
+@layer components {
+  :root:is(:not([data-appearance]), [data-appearance="light"]) .box-masthead:not(.nightly-sky) {
+    background-image: radial-gradient(var(--ab-line-faint) 1px, transparent 1.3px);
+    background-size: 19px 19px;
+  }
+
+  .box-action {
+    box-shadow: 3px 3px var(--ab-brand-500);
+  }
+  .box-action:hover {
+    box-shadow: 3px 3px var(--ab-inverted);
+  }
 }

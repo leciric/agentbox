@@ -31,6 +31,7 @@ test('every text role reads 4.5:1 on the window, the chat and the composer', () 
   const { color } = JSON.parse(readFileSync(new URL('./design-tokens.json', import.meta.url), 'utf8'));
   for (const mode of ['dark', 'light']) {
     const c = { ...color.dark, ...color[mode] };
+    assert.ok(contrast(c['on-inverted'], c.inverted) >= 4.5, mode + ' inverted controls');
     for (const fill of ['brand-500', 'brand-600', 'brand-700']) {
       const ratio = contrast(c['on-brand'], c[fill]);
       assert.ok(ratio >= 4.5, `${mode}: on-brand on ${fill} is ${ratio.toFixed(2)}:1`);

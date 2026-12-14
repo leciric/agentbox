@@ -600,7 +600,7 @@ function UserMessage({ item, chatRef, author }: { item: T.ChatItem; chatRef: str
       {split.picks.length > 0 && <SentPicks chatRef={chatRef} picks={split.picks} images={images} />}
       {split.text && (
         <div
-          className={cn('max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed text-primary', author ? 'person-line rounded-l-md bg-surface' : 'rounded-br-md bg-brand-500/10 inset-ring inset-ring-brand-500/25')}
+          className={cn('max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed text-primary', author ? 'person-line rounded-l-md bg-surface' : 'rounded-br-md bg-composer inset-ring inset-ring-line-heavy')}
           data-person-color={author ? personColor(author) : undefined}
           data-chat-text
         >

@@ -630,7 +630,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
               : {})}
           className={cn(
             'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
-            active && 'bg-brand-500/12 inset-ring inset-ring-brand-500/35 text-title',
+            active && 'bg-composer inset-ring-2 inset-ring-brand-500 text-title',
           )}
           data-v2-foot-item={kind}
         >
@@ -651,7 +651,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         onClick={() => openRunning(runningProject)}
         className={cn(
           'relative flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50',
-          runningOpen && 'bg-brand-500/12 inset-ring inset-ring-brand-500/35 text-title',
+          runningOpen && 'bg-composer inset-ring-2 inset-ring-brand-500 text-title',
         )}
         data-v2-foot-item="running"
       >
@@ -669,10 +669,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   );
 
   return (
-    <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-faint bg-rail backdrop-blur-xl" data-sidebar-v2>
-      <div className={cn('flex h-14 shrink-0 items-center gap-2 px-4', nightly && 'nightly-sky')} data-nightly={nightly || undefined}>
-        <Logo className="size-7" />
-        <span className="text-body font-semibold tracking-tight text-title">AgentBox</span>
+    <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-heavy bg-rail backdrop-blur-xl" data-sidebar-v2>
+      <div className={cn('box-masthead flex h-14 shrink-0 items-center gap-2 px-4', nightly && 'nightly-sky')} data-nightly={nightly || undefined}>
+        <Logo className="size-9" />
+        <span className="text-display font-extrabold tracking-tight text-title">AgentBox</span>
         {nightly && (
           <Tip label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>
             <span className="nightly-badge inline-flex shrink-0 items-center rounded-full p-1" aria-label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>
@@ -983,7 +983,7 @@ function Lead({ active, onClick, onMove, children, data, className, ...props }: 
         onClick();
       }}
       aria-keyshortcuts={onMove ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400', active ? 'bg-brand-500/12 inset-ring inset-ring-brand-500/35' : 'hover:bg-surface', className)}
+      className={cn('group relative flex min-w-0 cursor-pointer items-start gap-2 rounded-lg px-2 py-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand-400', active ? 'bg-composer inset-ring-2 inset-ring-brand-500' : 'hover:bg-surface', className)}
       {...data}
     >
       {children}

@@ -747,7 +747,7 @@ export function Composer({
         }}
         onDrop={onDrop}
         className={cn(
-          'relative z-10 rounded-2xl border border-line-strong bg-composer transition-colors focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-500/15',
+          'relative z-10 rounded-2xl border border-line-heavy bg-composer inset-ring inset-ring-line-heavy transition-colors focus-within:border-brand-500 focus-within:inset-ring-brand-500',
           dragging && 'border-brand-400/80 bg-brand-500/5',
         )}
       >
@@ -968,7 +968,7 @@ export function Composer({
                 disabled={!canSend && !signedOut}
                 aria-disabled={!canSend || undefined}
                 onClick={submit}
-                className={cn('flex size-8 items-center justify-center rounded-lg bg-brand-500 text-on-brand inset-ring inset-ring-on-brand/75 transition-colors hover:bg-brand-600 active:bg-brand-700 disabled:opacity-30', signedOut && 'opacity-30')}
+                className={cn('flex size-8 items-center justify-center box-action rounded-lg bg-inverted text-on-inverted transition-colors hover:bg-brand-500 hover:text-on-brand disabled:opacity-30', signedOut && 'opacity-30')}
               >
                 <ArrowUp className="size-4" strokeWidth={2.2} />
               </button>

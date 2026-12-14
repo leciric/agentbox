@@ -7,7 +7,7 @@ use super::{Look, Palette, a, op};
 
 /// SOURCE_HASH is FNV-1a of the JSON this was generated from; a test compares
 /// it with the file's, so a stale copy fails.
-pub const SOURCE_HASH: u32 = 0x777c0f64;
+pub const SOURCE_HASH: u32 = 0x58def79e;
 
 /// DARK is AgentBox's own look, and the default.
 pub const DARK: Palette = Palette {
@@ -22,53 +22,53 @@ pub const DARK: Palette = Palette {
         op(0xf45c28),
     ],
     on_brand: op(0x1a1916),
-    ink: op(0x1a1916),
-    wash_near: a(0xff6936, 0.045),
-    wash_far: a(0xffb85c, 0.02),
+    ink: op(0x171719),
+    wash_near: a(0xff6936, 0.0),
+    wash_far: a(0xffb85c, 0.0),
     selection: a(0xff6936, 0.25),
     brand_mid: op(0xff6936),
     brand_deep: op(0xe34e20),
     brand_far: op(0xffb85c),
-    title: op(0xfffdf5),
-    primary: op(0xfaf8ef),
-    secondary: op(0xece9e0),
-    tertiary: op(0xddd9ce),
-    muted: op(0xc3bfb4),
-    subtle: op(0xb9b5a9),
-    faint: op(0xb1ada1),
-    ghost: op(0x57544b),
+    title: op(0xffffff),
+    primary: op(0xf6f6f7),
+    secondary: op(0xeaeaec),
+    tertiary: op(0xd9d9dc),
+    muted: op(0xc4c4ca),
+    subtle: op(0xbbbbc1),
+    faint: op(0xb2b2ba),
+    ghost: op(0x535358),
     surface_faint: a(0xffffff, 0.025),
     surface: a(0xffffff, 0.04),
     surface_raised: a(0xffffff, 0.06),
     surface_strong: a(0xffffff, 0.085),
     surface_vivid: a(0xffffff, 0.13),
-    line_faint: a(0xfff6da, 0.09),
-    line: a(0xfff6da, 0.14),
-    line_strong: a(0xfff6da, 0.22),
-    line_vivid: a(0xffffff, 0.15),
-    line_heavy: a(0xffffff, 0.25),
-    rail: a(0xfff6da, 0.035),
+    line_faint: a(0xffffff, 0.14),
+    line: a(0xffffff, 0.2),
+    line_strong: a(0xffffff, 0.32),
+    line_vivid: a(0xffffff, 0.44),
+    line_heavy: a(0xffffff, 0.66),
+    rail: a(0xffffff, 0.025),
     sunken: a(0x000000, 0.22),
     well: a(0x000000, 0.3),
-    overlay: a(0x292721, 0.98),
-    modal: a(0x22201c, 0.99),
+    overlay: a(0x29292c, 0.98),
+    modal: a(0x202023, 0.99),
     scrim: a(0x000000, 0.5),
     gloss: a(0xffffff, 0.25),
-    chat: op(0x1a1916),
-    composer: op(0x26241f),
+    chat: op(0x171719),
+    composer: op(0x232326),
     stage: op(0x0a0a0c),
     attached_warning: op(0x1d1810),
     attached_danger: op(0x1f1014),
-    attached_neutral: op(0x23211d),
-    panel_top: a(0xfff6da, 0.035),
-    panel_bottom: a(0xfff6da, 0.035),
+    attached_neutral: op(0x222225),
+    panel_top: a(0xffffff, 0.025),
+    panel_bottom: a(0xffffff, 0.025),
     panel_edge: a(0xffffff, 0.0),
     shadow_deep: a(0x000000, 0.6),
     shadow_soft: a(0x000000, 0.3),
-    inverted: op(0xfaf8ef),
-    inverted_hover: op(0xfffdf7),
-    on_inverted: op(0x1a1916),
-    on_bright: op(0x09090b),
+    inverted: op(0xf6f6f7),
+    inverted_hover: op(0xffffff),
+    on_inverted: op(0x171719),
+    on_bright: op(0x1a1916),
     emerald: [
         op(0xa7f3d0),
         op(0x6ee7b7),
@@ -113,8 +113,8 @@ pub const LIGHT: Palette = Palette {
     ],
     on_brand: op(0x1a1916),
     ink: op(0xfaf8ef),
-    wash_near: a(0xff6936, 0.045),
-    wash_far: a(0xffb85c, 0.02),
+    wash_near: a(0xff6936, 0.0),
+    wash_far: a(0xffb85c, 0.0),
     selection: a(0xff6936, 0.25),
     brand_mid: op(0xff6936),
     brand_deep: op(0xe34e20),
@@ -132,12 +132,12 @@ pub const LIGHT: Palette = Palette {
     surface_raised: a(0x1a1916, 0.06),
     surface_strong: a(0x1a1916, 0.085),
     surface_vivid: a(0x1a1916, 0.14),
-    line_faint: a(0x1a1916, 0.11),
-    line: a(0x1a1916, 0.16),
-    line_strong: a(0x1a1916, 0.24),
-    line_vivid: a(0x1a1916, 0.22),
-    line_heavy: a(0x1a1916, 0.36),
-    rail: a(0x493311, 0.045),
+    line_faint: a(0x1a1916, 0.18),
+    line: a(0x1a1916, 0.22),
+    line_strong: a(0x1a1916, 0.32),
+    line_vivid: a(0x1a1916, 0.55),
+    line_heavy: a(0x1a1916, 0.85),
+    rail: op(0xfaf8ef),
     sunken: a(0x1a1916, 0.02),
     well: a(0x1a1916, 0.035),
     overlay: a(0xfffef9, 0.98),
@@ -153,12 +153,12 @@ pub const LIGHT: Palette = Palette {
     panel_top: a(0x493311, 0.04),
     panel_bottom: a(0x493311, 0.04),
     panel_edge: a(0xffffff, 0.0),
-    shadow_deep: a(0x1a1916, 0.16),
+    shadow_deep: a(0x1a1916, 0.22),
     shadow_soft: a(0x1a1916, 0.08),
     inverted: op(0x1a1916),
     inverted_hover: op(0x35332b),
     on_inverted: op(0xfaf8ef),
-    on_bright: op(0x09090b),
+    on_bright: op(0x1a1916),
     emerald: [
         op(0x065f46),
         op(0x056040),
@@ -196,9 +196,9 @@ pub mod radius {
     pub const SM: Pixels = px(4.);
     pub const MD: Pixels = px(6.);
     pub const LG: Pixels = px(8.);
-    pub const XL: Pixels = px(12.);
-    pub const XXL: Pixels = px(16.);
-    pub const XXXL: Pixels = px(20.);
+    pub const XL: Pixels = px(8.);
+    pub const XXL: Pixels = px(10.);
+    pub const XXXL: Pixels = px(12.);
 }
 
 /// The type scale, six sizes and nothing between.
@@ -208,8 +208,8 @@ pub mod text {
     pub const CAPTION: Pixels = px(12.);
     pub const UI: Pixels = px(13.);
     pub const BODY: Pixels = px(14.);
-    pub const HEADING: Pixels = px(17.);
-    pub const DISPLAY: Pixels = px(22.);
+    pub const HEADING: Pixels = px(18.);
+    pub const DISPLAY: Pixels = px(24.);
 }
 
 /// Spacing, a 4px grid.
