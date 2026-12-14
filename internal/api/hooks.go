@@ -146,3 +146,26 @@ func (c *Client) LeadTestHook(ctx context.Context, idOrName string, req HookTest
 	var out HookRun
 	return out, c.do(ctx, http.MethodPost, c.leadPath("/hooks/"+url.PathEscape(idOrName)+"/test"), req, &out)
 }
+
+// AddHook makes a hook in a project.
+func (c *Client) AddHook(ctx context.Context, project string, req HookRequest) (Hook, error) {
+	var out Hook
+	return out, c.do(ctx, http.MethodPost, hooksPath(project), req, &out)
+}
+
+// UpdateHook changes a hook, by id or name; a field left out stays.
+func (c *Client) UpdateHook(ctx context.Context, project, idOrName string, req HookRequest) (Hook, error) {
+	var out Hook
+	return out, c.do(ctx, http.MethodPatch, hooksPath(project)+"/"+url.PathEscape(idOrName), req, &out)
+}
+
+// RemoveHook deletes a hook, by id or name.
+func (c *Client) RemoveHook(ctx context.Context, project, idOrName string) error {
+	return c.do(ctx, http.MethodDelete, hooksPath(project)+"/"+url.PathEscape(idOrName), nil, nil)
+}
+
+// TestHook tries a hook out on a sample agent.
+func (c *Client) TestHook(ctx context.Context, project, idOrName string, req HookTestRequest) (HookRun, error) {
+	var out HookRun
+	return out, c.do(ctx, http.MethodPost, hooksPath(project)+"/"+url.PathEscape(idOrName)+"/test", req, &out)
+}
