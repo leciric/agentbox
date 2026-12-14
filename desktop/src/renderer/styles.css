@@ -537,6 +537,24 @@
       transform-origin: center;
       animation: brand-blink 6s infinite;
     }
+    /* Keep the hit area still while the box hops, including over the wordmark. */
+    .sidebar-brand:hover > svg {
+      transform-origin: bottom;
+      animation: sidebar-box-hop 640ms ease-in-out;
+    }
+    .sidebar-brand:hover .brand-eyes {
+      animation: sidebar-box-blink 640ms, brand-blink 6s 640ms infinite;
+    }
+  }
+  @keyframes sidebar-box-hop {
+    18% { transform: rotate(-7deg); }
+    46% { transform: translateY(-10px) rotate(9deg); }
+    72% { transform: rotate(-4deg); }
+    86% { transform: translateY(-2px) rotate(2deg); }
+  }
+  @keyframes sidebar-box-blink {
+    36%, 58% { transform: scaleY(1); }
+    45%, 49% { transform: scaleY(0.12); }
   }
   @keyframes brand-blink {
     0%, 93%, 100% { transform: scaleY(1); }

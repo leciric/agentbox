@@ -698,8 +698,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
     <aside className="flex w-[288px] shrink-0 flex-col border-r border-line-faint bg-rail backdrop-blur-xl" data-sidebar-v2>
       <div className={cn('box-masthead flex h-14 shrink-0 items-center gap-2 px-4', nightly && 'nightly-sky')} data-nightly={nightly || undefined}>
         <HeaderLandscape nightly={nightly} />
-        <Logo className="size-7" />
-        <span className="text-heading font-bold tracking-tight text-title">AgentBox</span>
+        <span className="sidebar-brand flex items-center gap-2">
+          <Logo className="size-7" />
+          <span className="text-heading font-bold tracking-tight text-title">AgentBox</span>
+        </span>
         {nightly && (
           <Tip label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>
             <span className="nightly-badge inline-flex shrink-0 items-center rounded-full p-1" aria-label={t('shell.sidebar.nightlyTip', { version: info.data?.version ? `, ${info.data.version}` : '' })}>
