@@ -618,7 +618,7 @@ function Hero({ agent }: { agent: T.Agent }) {
           <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
         </div>
       </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
+      <h2 className="text-balance font-display text-display font-semibold tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t.rich('chat.hero.project', {
           project: projectName,
@@ -639,7 +639,7 @@ function HomeHero({ agent }: { agent: T.Agent }) {
           <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
         </div>
       </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.homeTitle')}</h2>
+      <h2 className="text-balance font-display text-display font-semibold tracking-tight text-primary">{t('chat.hero.homeTitle')}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t('chat.hero.home')}
       </p>
@@ -658,7 +658,7 @@ function AgentHero({ agent }: { agent: T.Agent }) {
           <AIIcon ai={agent.ai} className="size-5 text-brand-300" />
         </div>
       </div>
-      <h2 className="text-balance text-display font-normal tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
+      <h2 className="text-balance font-display text-display font-semibold tracking-tight text-primary">{t('chat.hero.title', { project: projectName })}</h2>
       <p className="mt-2 max-w-md text-balance text-sm leading-relaxed text-subtle">
         {t.rich('chat.hero.agent', { tool: aiLabel(agent.ai), branch: <span className="font-mono text-ui text-muted">{agent.branch}</span> })}
       </p>

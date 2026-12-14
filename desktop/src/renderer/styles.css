@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "@fontsource-variable/bricolage-grotesque";
 
 /* AgentBox's look. Its values are in tokens.css, generated from
    src/shared/design-tokens.json, which the native app's palette is generated
@@ -20,7 +21,7 @@
    zinc, slate or neutral utility: a component asks for the role it wants
    (text-muted, bg-surface-raised, border-line) and gets the mode's value.
 
-   The direction is a quiet one, after macOS:
+   Warm paper, ink and the orange of the box mark:
 
    - The window (ink) is one neutral, and the conversation is the same colour:
      content is not a card on a page. The chrome either side (rail) is a tint
@@ -29,14 +30,14 @@
      at least 4.5:1 on the window, the chat and a raised surface in both modes.
      Ghost is for what isn't read: a grip, a chevron, a divider's dash.
    - Surfaces (faint to vivid) are tints of the opposite of the ink, for hover,
-     selection and controls. A selected row is a surface, not the accent.
+     selection and controls. Active navigation uses a light tint of the accent.
    - Lines (faint to heavy) are hairlines. Reach for line-faint between
      regions and line around a control; a box is the exception.
    - A panel is flat: one tint and a hairline, no gradient, and no shadow.
      Only what floats casts one: shadow-pop under a menu or a popover,
      shadow-modal under a dialog.
    - The brand is the one accent: a primary button, a link, a focus ring.
-     500 is the button's fill (white on it reads 4.6:1); 100 to 400 are text.
+     500 to 700 pair with on-brand for controls. Use 100 to 400 for text.
    - The status hues don't move with a theme, but light darkens each to stay
      4.5:1 on white.
    - Sunken, well, overlay, modal and scrim are depths: an input, a block of
@@ -271,6 +272,7 @@
 @theme {
   /* The system's face where it is San Francisco, and Inter, the nearest to
      it, everywhere else. */
+  --font-display: "Bricolage Grotesque Variable", var(--font-sans);
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Inter", "Noto Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
 
@@ -501,9 +503,6 @@
   :focus-visible {
     outline: 2px solid var(--ab-brand-400);
     outline-offset: 2px;
-  }
-  :root[data-appearance="light"] :focus-visible {
-    outline-color: var(--ab-brand-600, #7c3aed);
   }
 }
 

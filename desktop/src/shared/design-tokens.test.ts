@@ -31,6 +31,10 @@ test('every text role reads 4.5:1 on the window, the chat and the composer', () 
   const { color } = JSON.parse(readFileSync(new URL('./design-tokens.json', import.meta.url), 'utf8'));
   for (const mode of ['dark', 'light']) {
     const c = { ...color.dark, ...color[mode] };
+    for (const fill of ['brand-500', 'brand-600', 'brand-700']) {
+      const ratio = contrast(c['on-brand'], c[fill]);
+      assert.ok(ratio >= 4.5, `${mode}: on-brand on ${fill} is ${ratio.toFixed(2)}:1`);
+    }
     const text = ['title', 'primary', 'secondary', 'tertiary', 'muted', 'subtle', 'faint', 'brand-100', 'brand-200', 'brand-300', 'brand-400', 'emerald-300', 'amber-300', 'rose-300', 'sky-300'];
     for (const ground of ['ink', 'chat', 'composer']) {
       for (const role of text) {

@@ -81,7 +81,7 @@ export function DiffTable({ path, lines, tokens }: { path: string; lines: DiffLi
                   {lineIsCode && (
                     <button
                       type="button"
-                      className="mt-px flex size-[17px] items-center justify-center rounded bg-brand-500 text-white opacity-0 shadow transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
+                      className="mt-px flex size-[17px] items-center justify-center rounded bg-brand-500 text-on-brand opacity-0 shadow transition-opacity focus-visible:opacity-100 group-hover:opacity-100"
                       title={t('review.notes.addHint')}
                       aria-label={t('review.notes.add')}
                       onMouseDown={(e) => {

@@ -10,7 +10,7 @@ const buttonVariants = cva(
       variant: {
         // Flat fills: a button says what it is by its colour, and hovering or
         // pressing it moves that colour a step, rather than lighting it up.
-        primary: 'bg-brand-500 text-on-brand hover:bg-brand-600 active:bg-brand-700',
+        primary: 'bg-brand-500 font-semibold text-on-brand inset-ring inset-ring-on-brand/75 hover:bg-brand-600 active:bg-brand-700',
         default: 'bg-inverted text-on-inverted hover:bg-inverted-hover active:bg-inverted',
         secondary: 'border border-line bg-surface-raised text-primary hover:bg-surface-strong active:bg-surface-vivid',
         outline: 'border border-line-strong text-secondary hover:border-line-heavy hover:bg-surface active:bg-surface-strong',

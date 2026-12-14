@@ -334,7 +334,7 @@ function PlayButton({ playing, onClick, className }: { playing: boolean; onClick
     <button
       type="button"
       onClick={onClick}
-      className={cn('flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-strong text-title hover:bg-brand-500 hover:text-white', className)}
+      className={cn('flex size-7 shrink-0 items-center justify-center rounded-full bg-surface-strong text-title hover:bg-brand-500 hover:text-on-brand', className)}
       aria-label={playing ? t('timeline.pause') : t('timeline.play')}
       data-timeline-play
     >
@@ -352,7 +352,7 @@ function MediaThumb({ m, onJump }: { m: T.MediaItem; onJump: (ms: number) => voi
         <span className="relative block aspect-[16/10] overflow-hidden rounded-md bg-black ring-1 ring-line group-hover:ring-brand-400">
           <video src={`${mediaUrl(m)}#t=0.5`} muted preload="metadata" className="size-full object-cover" />
           <span className="absolute inset-0 flex items-center justify-center">
-            <span className="flex size-7 items-center justify-center rounded-full bg-black/60 text-white group-hover:bg-brand-500">
+            <span className="flex size-7 items-center justify-center rounded-full bg-black/60 text-white group-hover:bg-brand-500 group-hover:text-on-brand">
               <Play className="size-3.5 translate-x-px" />
             </span>
           </span>

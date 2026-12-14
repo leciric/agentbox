@@ -611,7 +611,7 @@ function CommandPreview({ command, forWhom, onRun }: { command: PaletteCommand; 
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line-faint px-4 py-2.5">
-        <button type="button" className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-400" onClick={() => onRun(false)} data-palette-run>
+        <button type="button" className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-2.5 py-1 text-caption font-medium text-on-brand hover:bg-brand-600" onClick={() => onRun(false)} data-palette-run>
           {action ? t('palette.run') : t('palette.openSetting')}
           <kbd className="font-mono text-caption opacity-80">↵</kbd>
         </button>
@@ -734,7 +734,7 @@ function Preview({
         )}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line-faint px-4 py-2.5">
-        <button type="button" className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-2.5 py-1 text-caption font-medium text-white hover:bg-brand-400" onClick={() => onOpen(false)} data-search-open>
+        <button type="button" className="flex items-center gap-1.5 rounded-lg bg-brand-500 px-2.5 py-1 text-caption font-medium text-on-brand hover:bg-brand-600" onClick={() => onOpen(false)} data-search-open>
           {kind === T.SearchChats || kind === T.SearchSessions ? t('search.openInChat') : t('search.open.item')}
           <kbd className="font-mono text-caption opacity-80">↵</kbd>
         </button>

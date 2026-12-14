@@ -349,7 +349,7 @@ const examples: Record<Example, (t: Tr, anchored: boolean) => ReactNode> = {
         <div className="absolute left-3 right-3 top-3 h-2.5 rounded bg-surface-strong" />
         <div className="absolute left-3 top-8 h-2 w-1/2 rounded bg-surface-strong/70" />
         <span className="absolute bottom-3 left-3 rounded-md bg-emerald-500/70 px-2.5 py-1 text-caption font-medium text-white outline outline-2 outline-offset-2 outline-brand-400">Save</span>
-        <span className="absolute bottom-[38px] left-2 rounded bg-brand-500 px-1 font-mono text-caption text-white">button.save</span>
+        <span className="absolute bottom-[38px] left-2 rounded bg-brand-500 px-1 font-mono text-caption text-on-brand">button.save</span>
       </div>
       <div className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-surface px-2 py-1.5 text-caption">
         <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-brand-400/40 bg-brand-500/10 px-1.5 py-0.5 font-mono text-primary">
@@ -454,7 +454,7 @@ const examples: Record<Example, (t: Tr, anchored: boolean) => ReactNode> = {
       <div className="flex flex-wrap items-center gap-1.5 text-caption">
         <span className="rounded-md border border-line-strong px-2 py-0.5 text-secondary">← {t('common.back')}</span>
         <span className="ml-auto rounded-md border border-line-strong px-2 py-0.5 text-secondary">{t('review.requestChanges')}</span>
-        <span className="inline-flex items-center gap-0.5 rounded-md bg-brand-500 px-2 py-0.5 font-medium text-white">
+        <span className="inline-flex items-center gap-0.5 rounded-md bg-brand-500 px-2 py-0.5 font-medium text-on-brand">
           {t('tour.ex.merge')}
           <ChevronDown className="size-3" />
         </span>
@@ -472,7 +472,7 @@ const examples: Record<Example, (t: Tr, anchored: boolean) => ReactNode> = {
           ['14', '+', '  write(draft);', 'bg-brand-500/20'],
         ].map(([n, sign, code, tint], i) => (
           <div key={n} className={cn('flex items-center gap-2 px-1.5', tint || (sign === '+' && 'bg-emerald-500/10'))}>
-            <span className={cn('flex size-3.5 items-center justify-center rounded bg-brand-500 text-white', i !== 1 && 'invisible')}>
+            <span className={cn('flex size-3.5 items-center justify-center rounded bg-brand-500 text-on-brand', i !== 1 && 'invisible')}>
               <Plus className="size-2.5" strokeWidth={3} />
             </span>
             <span className="w-4 text-right text-faint">{n}</span>

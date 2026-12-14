@@ -175,7 +175,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
         }}
         className={cn(
           'flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 @3xl:max-w-none @3xl:py-[7px]',
-          active ? 'bg-surface-raised text-title' : 'text-muted hover:bg-surface hover:text-primary',
+          active ? 'bg-brand-500/12 inset-ring inset-ring-brand-500/35 text-title' : 'text-muted hover:bg-surface hover:text-primary',
           searching && hits === 0 && 'opacity-40 hover:bg-transparent hover:text-muted',
         )}
       >
@@ -219,7 +219,7 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
             {t('common.back')}
             <Kbd>Esc</Kbd>
           </button>
-          <h1 className="px-2 text-xl font-semibold tracking-tight text-title">{t('common.settings')}</h1>
+          <h1 className="px-2 font-display text-display font-bold tracking-tight text-title">{t('common.settings')}</h1>
           <div className="grid gap-1.5">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-subtle" />
@@ -361,7 +361,7 @@ function SectionView({ section, icon: Icon, children }: { section: SettingSectio
             <Icon className="size-[18px] text-brand-300" />
           </span>
           <div className="min-w-0">
-            <h2 className="break-words text-heading font-semibold tracking-tight text-title">{section.title}</h2>
+            <h2 className="break-words font-display text-heading font-bold tracking-tight text-title">{section.title}</h2>
             <p className="mt-0.5 text-ui leading-relaxed text-muted">{section.description}</p>
           </div>
         </div>

@@ -863,7 +863,7 @@ function ImportDialog({ project, onClose }: { project?: string; onClose: () => v
                               }
                               className={cn(
                                 'mt-2 flex size-[18px] shrink-0 items-center justify-center rounded-md border transition-colors',
-                                checked ? 'border-transparent bg-brand-500 text-white' : 'border-line-vivid bg-sunken',
+                                checked ? 'border-transparent bg-brand-500 text-on-brand' : 'border-line-vivid bg-sunken',
                               )}
                             >
                               {checked && <Check className="size-3" strokeWidth={3} />}

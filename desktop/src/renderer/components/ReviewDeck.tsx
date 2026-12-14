@@ -25,7 +25,7 @@ const tagTone: Record<TagTone, string> = {
   ok: 'bg-emerald-400/10 text-emerald-300 [:root[data-appearance=light]_&]:text-emerald-700',
   warn: 'bg-amber-400/10 text-amber-200 [:root[data-appearance=light]_&]:text-amber-700',
   bad: 'bg-rose-500/10 text-rose-300 [:root[data-appearance=light]_&]:text-rose-700',
-  acc: 'bg-brand-500/15 text-brand-300 [:root[data-appearance=light]_&]:text-brand-700',
+  acc: 'bg-brand-500/15 text-brand-300',
   none: 'bg-surface-raised text-secondary',
 };
 
@@ -212,7 +212,7 @@ export function Answered({ note, agent }: { note: T.ReviewNote; agent: string })
           {note.body}
         </p>
         <p className="text-secondary [overflow-wrap:anywhere]">
-          <span className="font-medium text-brand-300 [:root[data-appearance=light]_&]:text-brand-700">{agent}: </span>
+          <span className="font-medium text-brand-300">{agent}: </span>
           {note.answer || <span className="text-subtle">{t('review.deck.noAnswer')}</span>}
         </p>
       </div>
