@@ -3558,6 +3558,15 @@ export function remoteAgents(): T.RemoteAgent[] {
   ];
 }
 
+// syncedAgents is GET …/synced-agents: remoteAgents' synced one, on the
+// laptop, which Continue here carries on here.
+export function syncedAgents(): T.SyncedAgent[] {
+  const at = new Date(Date.now() - 3 * 60_000).toISOString();
+  return [
+    { id: 'agt_7f3a', name: 'agent-05', title: 'Sync fixtures', ai: 'claude', branch: 'agentbox/sync-fixtures', status: 'ready', activity: 'working', computer: 'm2laptop', computerName: 'Laptop', updatedAt: at, syncedAt: at, wip: '3e1f0c2d9a7b' },
+  ];
+}
+
 // The chats' sessions, by project, as the dev bridge keeps them: the
 // fixtures' project has the one it always had, an incident's and a quiet
 // one's, each in its colour; any other has its chat alone. A session opened here joins them.

@@ -2235,6 +2235,25 @@ var migrations = []string{
 		approval    TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (sync_id, machine_id)
 	)`,
+	// Continuing an agent another computer ran (the daemon's continuehere.go):
+	// this computer's own say on a synced agent's line, by its id. generation
+	// is when it took the agent on, which is how every computer tells the
+	// copy that carries on from those it superseded; continued_from the
+	// computer it took it from and took the commit it started from. On the
+	// computer it left, handed_to and left_ref say where it went and where the
+	// work it had there went; left_noted is the left_ref the computer carrying
+	// on has told its chat of.
+	`CREATE TABLE sync_agents (
+		sync_id        TEXT NOT NULL,
+		agent_id       TEXT NOT NULL,
+		generation     INTEGER NOT NULL DEFAULT 0,
+		continued_from TEXT NOT NULL DEFAULT '',
+		took           TEXT NOT NULL DEFAULT '',
+		handed_to      TEXT NOT NULL DEFAULT '',
+		left_ref       TEXT NOT NULL DEFAULT '',
+		left_noted     TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (sync_id, agent_id)
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

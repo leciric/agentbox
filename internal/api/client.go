@@ -1573,6 +1573,14 @@ func (c *Client) Move(ctx context.Context, ref string, req MoveRequest) (Job, er
 	return out, c.agentDo(ctx, http.MethodPost, ref, "/move", req, &out)
 }
 
+// SyncedAgents lists the agents the user's other computers carry on in
+// project, when it is synced with them; Move with To "local" carries one on
+// here.
+func (c *Client) SyncedAgents(ctx context.Context, project string) ([]SyncedAgent, error) {
+	var out []SyncedAgent
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/synced-agents", nil, &out)
+}
+
 // CheckMigration compares the daemon's state with the state.db it was made from.
 func (c *Client) CheckMigration(ctx context.Context, req MigrationCheckRequest) (MigrationCheck, error) {
 	var out MigrationCheck

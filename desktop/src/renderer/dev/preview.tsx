@@ -462,7 +462,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -739,7 +739,16 @@ function linuxBeforeSetupBridge(kvmProblem: 'denied' | 'module' | 'novirt' | nul
 const chat = params.get('chat');
 const asleepRef = `${PROJECT}/asleep`;
 const fixtures = buildFixtures();
-if (params.get('remote') === '1') fixtures.fleet.remote = remoteAgents();
+if (params.get('remote') === '1') {
+  fixtures.fleet.remote = remoteAgents();
+  // Continue here: the copies of the user's other computers' agents.
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => {
+    if (method === 'GET' && path === `/v1/projects/${PROJECT}/synced-agents`) return { status: 200, body: JSON.stringify(syncedAgents()), contentType: 'application/json' };
+    return inner(method, path, body);
+  };
+}
 if (github) {
   // Two GitHub accounts, and a project that picked the second one while it
   // limits its Claude Code accounts to one called "work".

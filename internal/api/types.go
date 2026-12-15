@@ -1678,6 +1678,33 @@ type MoveResult struct {
 	Ref      string `json:"ref,omitempty"`
 }
 
+// SyncedAgent is an agent of a project synced with the user's other computers
+// that another of them carries on, as this computer last heard of it
+// (GET /v1/projects/{project}/synced-agents). Moving it "local" carries it on
+// here ("Continue here"), whether or not that computer is on.
+type SyncedAgent struct {
+	// ID is the agent's own, the same on every computer; Name its name there.
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Title  string `json:"title,omitempty"`
+	AI     string `json:"ai"`
+	Branch string `json:"branch"`
+	// Status is its status there, and Activity what it was doing (working,
+	// asking, done, failed), when last heard.
+	Status   string `json:"status"`
+	Activity string `json:"activity,omitempty"`
+	// Computer is the computer that runs it (its Connect machine id), and
+	// ComputerName how it reads.
+	Computer     string `json:"computer"`
+	ComputerName string `json:"computerName"`
+	// UpdatedAt is when that computer last wrote its record, and SyncedAt
+	// when this one last synced with it: how old the copy here is.
+	UpdatedAt time.Time `json:"updatedAt"`
+	SyncedAt  time.Time `json:"syncedAt,omitzero"`
+	// WIP is the work in progress it last pushed to GitHub.
+	WIP string `json:"wip,omitempty"`
+}
+
 // MigrationCheckRequest asks the daemon to compare what it has with a copy of
 // another installation's state.db it was made from (POST /v1/migration/check).
 type MigrationCheckRequest struct {
@@ -3663,6 +3690,10 @@ type Fleet struct {
 	// its hub account, as their notices last described them.
 	Remote          []RemoteAgent `json:"remote,omitempty"`
 	PullsRefreshing bool          `json:"pullsRefreshing,omitempty"`
+	// Elsewhere are the agents the user's other computers carry on in this
+	// project, when it is synced with them: move_agent "local" carries one
+	// on here.
+	Elsewhere []SyncedAgent `json:"elsewhere,omitempty"`
 }
 
 // RemoteAgentsChange is EventRemoteAgents' data.

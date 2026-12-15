@@ -42,4 +42,21 @@ func TestRehomeSession(t *testing.T) {
 	if _, err := m.rehomeSession(Arrival{AI: "claude", Session: sent, SessionID: "other"}, "/x"); err == nil {
 		t.Error("a session that wasn't sent was found")
 	}
+
+	// A Codex rollout, as computer sync carries it, goes back as it was.
+	rollout := filepath.Join(sent, ".codex", "sessions", "2026", "12", "15", "rollout-x-abc-123.jsonl")
+	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rollout, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home, err = m.rehomeSession(Arrival{AI: "codex", Session: sent, SessionID: "abc-123"}, "/x")
+	if err != nil || home == "" {
+		t.Fatalf("rehomeSession(codex) = %q, %v", home, err)
+	}
+	defer removeHome(home)
+	if _, err := os.Stat(filepath.Join(home, ".codex", "sessions", "2026", "12", "15", "rollout-x-abc-123.jsonl")); err != nil {
+		t.Errorf("the rollout here: %v", err)
+	}
 }
