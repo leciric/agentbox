@@ -472,7 +472,7 @@ function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAge
       toast.error(t('connect.openFailed', { name: a.machine }), { description: errorMessage(err) });
     }
   };
-  return (
+  const row = (
     <Tip side="left" className="max-w-72" label={[a.title || a.name, a.summary, a.prUrl].filter(Boolean).join('\n')}>
       <div
         className={cn('flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5', a.synced && 'cursor-pointer hover:bg-surface-raised')}
@@ -512,8 +512,13 @@ function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAge
           </span>
         </span>
       </div>
-      {continuing && <ContinueHereDialog project={project} agent={a} open={continuing} onOpenChange={setContinuing} />}
     </Tip>
+  );
+  return (
+    <>
+      {row}
+      {continuing && <ContinueHereDialog project={project} agent={a} open={continuing} onOpenChange={setContinuing} />}
+    </>
   );
 }
 
