@@ -32,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/redact"
 	"agentbox/internal/state"
 )
 
@@ -147,6 +148,7 @@ func (s Store) Set(ctx context.Context, project, agent, secretName, value string
 	if err := s.State.SetSecret(ctx, stored); err != nil {
 		return Secret{}, err
 	}
+	redact.Learn([]redact.Known{{Name: secretName, Value: value}})
 	return Secret{Project: project, Agent: agent, Name: secretName, UpdatedAt: stored.UpdatedAt}, nil
 }
 
@@ -320,6 +322,39 @@ func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, er
 	}
 	slices.SortFunc(values, func(a, b Value) int { return strings.Compare(a.Name, b.Name) })
 	return values, nil
+}
+
+// LearnAll tells internal/redact every stored value, of every scope and
+// project, so chat transcripts, events and memory show each as
+// ‹secret:NAME› (redact.Mask). Set teaches it each new value as it is stored;
+// the daemon calls this once as it starts. A value that can't be opened is
+// skipped: its name is all an error could say, and the rest still count.
+func (s Store) LearnAll(ctx context.Context) error {
+	if err := s.ready(); err != nil {
+		return err
+	}
+	all, err := s.State.AllSecrets(ctx)
+	if err != nil {
+		return err
+	}
+	known := make([]redact.Known, 0, len(all))
+	var failed []string
+	for _, sec := range all {
+		if !envName.MatchString(sec.Name) {
+			continue // browser cookies, kept as one document, never in a transcript whole
+		}
+		value, err := s.open(sec.Value)
+		if err != nil {
+			failed = append(failed, sec.Name+" of "+scopeName(sec))
+			continue
+		}
+		known = append(known, redact.Known{Name: sec.Name, Value: value})
+	}
+	redact.Learn(known)
+	if len(failed) > 0 {
+		return fmt.Errorf("couldn't open %s to mask in transcripts", strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 func scopeName(sec state.Secret) string {

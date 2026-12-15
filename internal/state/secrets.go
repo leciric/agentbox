@@ -117,6 +117,21 @@ func (s *Store) SecretsNamed(ctx context.Context, name string) ([]Secret, error)
 	return s.querySecrets(ctx, `WHERE name = ? ORDER BY project, agent`, name)
 }
 
+// AllSecrets is every stored secret, of every scope and project: what the
+// daemon masks in transcripts (redact.Learn).
+func (s *Store) AllSecrets(ctx context.Context) ([]Secret, error) {
+	return s.querySecrets(ctx, `ORDER BY project, agent, name`)
+}
+
+// SecretsVersion changes whenever a secret is added, changed or removed: the
+// number of them and the newest change, to the second. It says nothing about
+// any value.
+func (s *Store) SecretsVersion(ctx context.Context) (string, error) {
+	var n, newest int64
+	err := s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(max(updated_at), 0) FROM secrets`).Scan(&n, &newest)
+	return fmt.Sprintf("%d/%d", n, newest), err
+}
+
 func (s *Store) RemoveSecret(ctx context.Context, project, agent, name string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM secrets WHERE project = ? AND agent = ? AND name = ?`, project, agent, name)
 	if err != nil {

@@ -147,7 +147,7 @@ func dumpWhere(ctx context.Context, q querier, spec tableSpec, args ...any) (tab
 			return t, err
 		}
 		for i, v := range vals {
-			vals[i] = encodeValue(v)
+			vals[i] = encodeValue(maskText(spec.table, t.Columns[i], t.Key, v))
 		}
 		t.Rows = append(t.Rows, vals)
 	}
@@ -266,7 +266,7 @@ func merge(ctx context.Context, tx execer, t importedRows, rewrite rowRewrite, c
 			if err != nil {
 				return fmt.Errorf("%s.%s: %w", t.Table, name, err)
 			}
-			row[name] = v
+			row[name] = maskText(t.Table, name, t.Key, v)
 		}
 		if rewrite != nil && !rewrite(row) {
 			continue

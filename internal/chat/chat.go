@@ -25,6 +25,7 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/hatch"
 	"agentbox/internal/incus"
+	"agentbox/internal/redact"
 	"agentbox/internal/state"
 	"agentbox/internal/trace"
 )
@@ -1420,6 +1421,7 @@ func (m *Manager) Clear(a state.Agent) error {
 	c.items, c.byID = nil, map[string]*api.ChatItem{}
 	c.dirty, c.unsaved, c.appends = map[string]bool{}, map[string]bool{}, nil
 	c.turn, c.tools, c.plan, c.open, c.openMessage = nil, map[string]*api.ChatItem{}, nil, nil, ""
+	c.streams = nil
 	c.queued, c.outbox, c.compaction = nil, nil, nil
 	c.clearLimit()
 	c.stopCacheClock()
@@ -1591,6 +1593,9 @@ func (m *Manager) Wait() { m.background.Wait() }
 
 // conversation is one agent's chat. Everything in it is guarded by mu.
 type conversation struct {
+	// streams hold back, per open message, the end of its streamed text that
+	// could still turn into a secret's value (mask.go).
+	streams map[string]*redact.Stream
 	// awaitingAdopt is a conversation whose adapter runs on in a pool
 	// agent's runner, which the daemon is reattaching to (adopt.go): what an
 	// earlier daemon left open stays so until it has, or has given up.
@@ -3426,12 +3431,15 @@ func (c *conversation) appendText(kind, messageID, text string) {
 			return // don't open a message with blank space
 		}
 		it = c.add(kind, c.turn.id)
-		it.Text, it.Streaming = text, true
+		it.Text, it.Streaming = c.streamed(it.ID, text), true
 		c.open, c.openMessage = it, messageID
 		return
 	}
 	if kind == "thought" && len(it.Text) >= maxThought {
 		return
+	}
+	if text = c.streamed(it.ID, text); text == "" {
+		return // held back until the next piece says whether it's a secret
 	}
 	it.Text += text
 	it.UpdatedAt = time.Now()
@@ -3447,6 +3455,7 @@ func (c *conversation) closeOpen() {
 		return
 	}
 	c.open.Streaming = false
+	c.releaseHeld(c.open)
 	c.touch(c.open)
 	c.open, c.openMessage = nil, ""
 }
@@ -3627,6 +3636,7 @@ func (c *conversation) schedule(d time.Duration) {
 }
 
 func (c *conversation) emit(ev api.ChatEvent) {
+	maskEvent(&ev)
 	c.seq++
 	ev.Agent, ev.Seq = c.agent.Ref(), c.seq
 	if c.m.Publish == nil {
@@ -3645,6 +3655,7 @@ func (c *conversation) flush(save bool) {
 		c.timer.Stop()
 		c.timer = nil
 	}
+	c.maskItems()
 	c.keepListing()
 	if c.pageCallDone() {
 		// The app reads the project's pages again from the store the moment

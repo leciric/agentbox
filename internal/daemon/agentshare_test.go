@@ -71,7 +71,7 @@ func TestAgentShare(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"Fix the footer", "The footer is fixed.", "data:image/png;base64,", "Made with", "./deploy --key [redacted]"} {
+		for _, want := range []string{"Fix the footer", "The footer is fixed.", "data:image/png;base64,", "Made with", "./deploy --key ‹secret:DEPLOY_KEY›"} {
 			if !strings.Contains(page, want) {
 				t.Errorf("past %v: the page lacks %q", past, want)
 			}
