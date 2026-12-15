@@ -3708,6 +3708,34 @@
     "height": 2000
   },
   {
+    "id": "server-settings-resources-dark",
+    "description": "Settings → Resources on an AgentBox server: the VM's disk, caches and size left out, one line saying why — dark",
+    "query": "app=settings&settings=resources&server=team&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "local-settings-resources-dark",
+    "description": "The same Settings → Resources on this machine's own daemon, for the server's before/after — dark",
+    "query": "app=settings&settings=resources&server=team&env=local&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "server-project-dark",
+    "description": "A project on an AgentBox server: the top bar's pool in place of the VM, Clone from GitHub, no base — dark",
+    "query": "app=project&server=team&theme=dark",
+    "width": 1280,
+    "height": 900
+  },
+  {
+    "id": "server-add-project-dark",
+    "description": "Adding a project on an AgentBox server is cloning from GitHub, with no folder to pick — dark",
+    "query": "addproject=existing&server=team&theme=dark",
+    "width": 900,
+    "height": 800
+  },
+  {
     "id": "chat-people-banner-dark",
     "description": "The project's chat with Kelvin present and agents ready to review — dark: the review banner stays docked to the composer, the presence line above it",
     "query": "app=project&people=here&theme=dark",

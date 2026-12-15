@@ -1,4 +1,5 @@
 // The right-hand panel opens on its project's agents, beside the lead's
+
 // chat, as the old agent rail had them, in one narrow column of rows (AgentLine): its
 // name, then why it's where it is, in its state's colour, then what it runs
 // on and has made. Each row leads with a tiny monitor (AgentMonitor) acting
@@ -46,6 +47,7 @@ import { latestAdversarial } from '../../lib/review';
 import { FrozenBadge } from '../FrozenBadge';
 import { monitorScreen, typingPace } from '../../../shared/monitor';
 import { AgentMonitor } from './AgentMonitor';
+import { useServer } from '../ServerOff';
 
 const groupLabel: Record<PanelGroup, MessageKey> = {
   needs: 'panel.group.needs',
@@ -573,10 +575,12 @@ function useRailAgents(project: string | null) {
   // it is read only when there are some, and slowly.
   const stopped = finished.filter((a) => a.state === 'stopped');
   const done = finished.filter((a) => a.state !== 'stopped');
+  const server = useServer();
   const machines = useQuery({
     queryKey: ['stoppedMachines', project],
     queryFn: () => api.stoppedMachines(project as string, false),
-    enabled: enabled && stopped.length > 0,
+    // An AgentBox server keeps no stopped machines (lib/server.ts).
+    enabled: enabled && stopped.length > 0 && !server,
     refetchInterval: 60_000,
   });
   const disk = new Map((machines.data?.machines ?? []).map((m) => [m.ref, m.machine]));

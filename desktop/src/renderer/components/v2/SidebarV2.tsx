@@ -81,6 +81,7 @@ import { openRunning, useRunningRequest } from '../../lib/running';
 import { useRunningCount } from '../RunningProcesses';
 import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt } from '../../lib/sessions';
 import { wakeTime } from '../chat/SessionHeader';
+import { useServer } from '../ServerOff';
 
 const stLabel: Record<AgentSt, MessageKey> = {
   needs: 'v2.st.needs',
@@ -132,6 +133,8 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const activity = useQuery({ queryKey: ['projectActivity'], queryFn: api.projectActivity, refetchInterval: 60_000 });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: 15_000 });
+  // An AgentBox server adds projects from GitHub only (AddProjectDialog).
+  const server = useServer();
   const footDots = { settings: useFeatureDot('foot:settings'), work: useFeatureDot('foot:work'), media: useFeatureDot('foot:media') };
   // Running opens what the agents still have running (the Running dialog),
   // on the open project's agents or, on Home, on every project's, and its
@@ -711,8 +714,8 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         )}
         <span className="ml-auto" />
         <HelpMenu />
-        <Tip label={t('shell.home.addProject')}>
-          <button type="button" className="flex shrink-0 items-center rounded-md p-1.5 text-subtle transition hover:bg-surface-strong hover:text-primary" onClick={onAddProject} aria-label={t('shell.home.addProject')} data-v2-add-project>
+        <Tip label={server ? t('shell.home.cloneFromGitHub') : t('shell.home.addProject')}>
+          <button type="button" className="flex shrink-0 items-center rounded-md p-1.5 text-subtle transition hover:bg-surface-strong hover:text-primary" onClick={onAddProject} aria-label={server ? t('shell.home.cloneFromGitHub') : t('shell.home.addProject')} data-v2-add-project>
             <FolderPlus className="size-4" />
           </button>
         </Tip>
@@ -745,7 +748,7 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         {projects.data?.length === 0 && (
           <button className="mx-2 mt-1 flex w-[calc(100%-1rem)] items-center gap-2 rounded-lg border border-dashed border-line-strong px-3 py-3 text-left text-ui text-subtle hover:border-line-heavy hover:text-tertiary" onClick={onAddProject}>
             <FolderPlus className="size-4" />
-            {t('shell.sidebar.addFirst')}
+            {server ? t('shell.home.cloneFromGitHub') : t('shell.sidebar.addFirst')}
           </button>
         )}
         {loaded && where !== 'remote' && top.map(section)}

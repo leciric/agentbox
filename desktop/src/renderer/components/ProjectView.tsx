@@ -29,6 +29,7 @@ import { InTopBar, ProjectMenu } from './v2/ProjectHeader';
 import { AgentMentionsProvider } from './pip/Mentions';
 import { PanelButton } from './v2/PanelButton';
 import { openPanelOn, setPanel } from '../lib/rightPanel';
+import { useServer } from './ServerOff';
 
 // The project's notes: what every agent of it is told, over and above the brief
 // AgentBox writes. The user writes them here, and the project's chat adds what
@@ -257,6 +258,7 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
   const name = project.name;
   const [iconOpen, setIconOpen] = useState(false);
   const [showBrief, setShowBrief] = useState(false);
+  const server = useServer();
   const brief = useQuery({ queryKey: ['brief', name], queryFn: () => api.brief(name), enabled: section === 'brief' && showBrief });
   // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this tab asks for them.
   const detail = useQuery({ queryKey: ['project', name], queryFn: () => api.project(name), enabled: section === 'repository' });
@@ -279,7 +281,8 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
               {envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone')}
             </Row>
           </Card>
-          <ProjectBasePanel project={project} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
+          {/* A base is a machine's image, which an AgentBox server has none of. */}
+          {!server && <ProjectBasePanel project={project} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />}
         </div>
       )}
       {section === 'general' && (

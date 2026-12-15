@@ -7,6 +7,7 @@ import * as T from '../../shared/api';
 import type { View } from '../App';
 import { canOpenDesktop, lifecycleActions, type LifecycleAction } from '../lib/agentActions';
 import { onPool } from '../lib/placement';
+import { useServer } from './ServerOff';
 import { api, type AgentAction } from '../lib/api';
 import { useT, type MessageKey } from '../lib/i18n';
 import { countFeature, type AppFeature } from '../lib/usageStats';
@@ -95,7 +96,9 @@ export function AgentContextMenu({
   // Somewhere else to continue: a pool for an agent here, this machine for
   // one on a pool. Only an agent that has its machine moves.
   const pools = usePools();
-  const canMove = agent.state !== 'initializing' && agent.state !== 'incomplete' && agent.state !== 'missing' && (onPool(agent) || (pools.data?.length ?? 0) > 0);
+  // An AgentBox server has nowhere else: one pool, and no machine of its own.
+  const server = useServer();
+  const canMove = !server && agent.state !== 'initializing' && agent.state !== 'incomplete' && agent.state !== 'missing' && (onPool(agent) || (pools.data?.length ?? 0) > 0);
   // Pause, Resume and Start are in the menu, and Stop under More: Retire,
   // beside it, stops the agent and frees its machine too.
   const shown = actions.filter((a) => a !== 'stop');

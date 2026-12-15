@@ -139,6 +139,8 @@ import { CHVSize, VMSize } from "./VMSize";
 import { hasVMSwap, VMSwap } from "./VMSwap";
 import { kvmFixable, MoveToVM, moveToVMKeywords } from "./RunInVM";
 import { ExportSettings, ImportSettings } from "./TransferSettings";
+import { withoutServerSettings } from "../lib/server";
+import { ServerNote, useServer } from "./ServerOff";
 
 export type Status =
   | "ok"
@@ -207,6 +209,7 @@ const descriptions: Record<string, MessageKey> = {
   github: "settings.setup.desc.github",
   android: "settings.setup.desc.android",
   preview: "settings.setup.desc.preview",
+  pool: "settings.setup.desc.pool",
 };
 
 // checkTitles name the daemon's checks by id; one the app doesn't know keeps
@@ -224,12 +227,15 @@ const checkTitles: Record<string, MessageKey> = {
   copilot: "settings.setup.title.copilot",
   android: "settings.setup.title.android",
   preview: "settings.setup.title.preview",
+  pool: "settings.setup.title.pool",
 };
 
 // The two groups the tabbed page sorts steps into, once the wizard is behind
 // you. Everything else (Agents) is the app's own defaults, not a daemon check.
 const environmentIds = new Set([
   "cli",
+  // An AgentBox server's one check, in place of Incus and the image.
+  "pool",
   "incus",
   "host",
   "image",
@@ -535,7 +541,10 @@ export function useSetupSteps() {
   // The steps, in the order the daemon reports its checks, with the app's own
   // two put where they belong: its command-line tool first, because the Incus
   // step is a command you run with it, and GitHub next to the other logins.
-  const steps: Step[] = [cliStep];
+  // On an AgentBox server there is no Incus step to run it for, and this
+  // computer's command-line tool doesn't reach the server's daemon.
+  const server = useServer();
+  const steps: Step[] = server ? [] : [cliStep];
   for (const c of setup.data?.checks ?? []) {
     steps.push({
       id: c.id,
@@ -935,6 +944,7 @@ function InstalledSettings({
   const pickedEditor = usePickedEditor();
   const pageStack = usePageStackMode();
   const hatchConnected = useHatchConnected();
+  const server = useServer();
   // On a Mac, the VM everything runs in, whose size can be changed here.
   const hostSetup = useQuery({
     queryKey: ["host-setup"],
@@ -2138,10 +2148,23 @@ function InstalledSettings({
     },
     ...(projects.data ?? []).map((p) => projectSection(p, agents.data)),
   ];
+  // An AgentBox server has no VM, base image or Incus: what needs them is
+  // left out, and a section that lost some says why (lib/server.ts).
+  const shown = server
+    ? withoutServerSettings(sections, (section) => ({
+        ...section,
+        header: (
+          <>
+            {section.header}
+            <ServerNote server={server} />
+          </>
+        ),
+      }))
+    : sections;
 
   return (
     <SettingsPage
-      sections={sections.map((section) => ({
+      sections={shown.map((section) => ({
         ...section,
         groups: section.groups.filter((g) => g.entries.length > 0),
       }))}

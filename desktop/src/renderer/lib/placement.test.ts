@@ -134,3 +134,12 @@ test('a pool agent in any state gets an accurate label, never "asking" unless it
   assert.equal(runsOn({ placement: 'pool:team', state: 'weird' }).label, 'Its pod’s state isn’t known (weird)');
   assert.equal(runsOn({ placement: 'pool:team', state: 'stopped', poolRunner: r }).pod, undefined);
 });
+
+test('an AgentBox server offers its pool alone, whatever else is connected', () => {
+  const got = places({ name: 'app', githubRepo: 'acme/app', placement: '' }, pools, true, { pool: 'team', hub: 'https://hub.acme.dev/' });
+  assert.deepEqual(
+    got.map((p) => [p.kind, p.value, p.unavailable]),
+    [['pool', 'pool:team', undefined]],
+  );
+  assert.equal(got[0].detail.includes('hub.acme.dev'), true);
+});

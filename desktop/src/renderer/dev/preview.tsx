@@ -53,6 +53,11 @@
 //                           its agents are waiting on at its end
 //   ?orgskills=1            Settings → Skills with the Claude organization's
 //                           skills of the "work" account (orgSkillsFixture)
+//   ?server=team            the app on an AgentBox server whose agents run on
+//                           the pool "team" (dev/server.ts): Incus's features
+//                           hidden, its refusals answered 501; &env=local starts
+//                           on this machine instead, and Settings → General →
+//                           Environment switches between the two
 //   ?vm=create|lima|vz      a Mac's first screen in the middle: the VM to set up,
 //                           or Lima to install first, or the experimental vz
 //                           driver's VM, made and not finished (no Lima needed)

@@ -18,6 +18,7 @@ import { pastRequest } from './pastAgents';
 import { recapRequest } from './recap';
 import { SESSION_COLORS, sessionsSettled, sortTabs } from '../lib/sessions';
 import { withGroup } from '../lib/tabGroups';
+import { devEnvironments, devHubs, devServerInfo, devTarget, serverPlaced, serverRequest } from './server';
 
 export const PROJECT = 'agentbox';
 
@@ -1775,6 +1776,15 @@ export function seedQueryClient(queryClient: QueryClient, data: FixtureData): vo
   queryClient.setQueryData(['setup'], { ready: true });
   queryClient.setQueryData(['target'], { kind: 'local' });
   queryClient.setQueryData(['hubs'], []);
+  // ?server=team: the server's own view of them, every one on its pool, and
+  // the environment the switcher starts on (dev/server.ts).
+  if (devServerInfo) {
+    queryClient.removeQueries({ queryKey: ['target'] });
+    queryClient.removeQueries({ queryKey: ['hubs'] });
+    queryClient.removeQueries({ queryKey: ['setup'] });
+    queryClient.setQueryData(['projects'], data.projects.map(serverPlaced));
+    queryClient.setQueryData(['agents'], (data.agents ?? []).map(serverPlaced));
+  }
   devState.auth = {
     claude: true,
     codex: false,
@@ -2959,6 +2969,9 @@ const usageStatsPending: T.UsageStatsPending = {
 export function installDevBridge(): void {
   (window as unknown as { agentbox: unknown }).agentbox = {
     request: async (method: string, path: string, body?: unknown) => {
+      // ?server=team: an AgentBox server's answers (dev/server.ts).
+      const server = serverRequest(method, path);
+      if (server) return server;
       // ?mergeDelay=<ms> makes GitHub slow to answer a merge, and ?mergeFail=1
       // makes it refuse: the review should have moved on either way.
       if (method === 'POST' && /\/pulls\/\d+\/merge$/.test(path)) {
@@ -3180,8 +3193,8 @@ export function installDevBridge(): void {
       }
       // No checkpoints: Timeline filters what it gets, and {} isn't a list.
       if (method === 'GET' && path.endsWith('/checkpoints')) return { status: 200, body: '[]', contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/agents' && devState.agents) return { status: 200, body: JSON.stringify(devState.agents), contentType: 'application/json' };
-      if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(devState.projects), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/agents' && devState.agents) return { status: 200, body: JSON.stringify(devState.agents.map(serverPlaced)), contentType: 'application/json' };
+      if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(devState.projects.map(serverPlaced)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/auth') return { status: 200, body: JSON.stringify(devState.auth), contentType: 'application/json' };
       // Picking a project's GitHub account, and renaming one (?github=1),
       // change what the two above answer, the way the daemon's would.
@@ -3261,10 +3274,10 @@ export function installDevBridge(): void {
     vmMigrate: { status: async () => devState.migration ?? null, run: async () => {}, removeOld: async () => {}, onOutput: () => () => {} },
     vm: fakeVM(),
     hubs: {
-      list: async () => [],
+      list: async () => devHubs,
       login: async () => ({}),
       logout: async () => {},
-      environments: async () => [],
+      environments: devEnvironments,
       connect: async () => ({}),
       pairWait: async () => ({}),
       pairCancel: async () => {},
@@ -3273,7 +3286,7 @@ export function installDevBridge(): void {
       devices: async () => [],
       revokeDevice: async () => {},
     },
-    target: { get: async () => ({ kind: 'local' }), set: async (t: unknown) => t, onChange: () => () => {} },
+    target: devServerInfo ? devTarget : { get: async () => ({ kind: 'local' }), set: async (t: unknown) => t, onChange: () => () => {} },
     mediaUrl: (id: string) => mediaFiles.get(id) ?? '',
     mediaThumbUrl: (id: string) => mediaThumbs.get(id) ?? mediaFiles.get(id) ?? '',
     chatImageUrl: (path: string) => (path.includes('/chat/files/') ? toneUrl() : (pagePageUrl(path) ?? '')),

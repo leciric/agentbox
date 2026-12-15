@@ -881,6 +881,9 @@ export const api = {
   addLogs: (ref: string, req: T.LogsRequest) => call<T.MediaItem>('POST', `${agent(ref)}/media/logs`, req),
   exportMedia: (ref: string) => call<T.ExportResult>('POST', `${agent(ref)}/media/export`, {}),
 
+  // version says which daemon this is, and whether it is an AgentBox server
+  // (T.VersionInfo.server), whose Incus features the app hides (lib/server.ts).
+  version: () => call<T.VersionInfo>('GET', '/v1/version'),
   usage: () => call<T.Usage>('GET', '/v1/usage?interval=500ms'),
   // Presence (lib/presence.ts): this window's lease on what it shows, and an
   // agent's live resources, sampled while a lease asks for them.

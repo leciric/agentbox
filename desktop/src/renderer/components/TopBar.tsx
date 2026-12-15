@@ -21,6 +21,7 @@ import { openSettingsSection } from './SettingsPage';
 import { ImageBuildChip } from './ImageBuildChip';
 import { MachineChip } from './SetupProgress';
 import { MachineStatus } from './MachineStatus';
+import { ServerChip, useServer } from './ServerOff';
 import { useCurrentSession } from './ProjectChatPanel';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
@@ -60,6 +61,7 @@ export function TopBar({
   const connection = useConnection();
   const making = run.state !== 'idle' && connection.state !== 'connected';
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  const server = useServer();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: 15_000 });
 
@@ -177,11 +179,13 @@ export function TopBar({
           </button>
         )}
         {machine && <MachineChip machine={machine} />}
-        <ImageBuildChip />
-        <DiskGuardPill onSelect={onSelect} />
+        {/* An AgentBox server has no base image, VM or disk of its own to
+            show: the pool it runs agents on stands in for them. */}
+        {!server && <ImageBuildChip />}
+        {!server && <DiskGuardPill onSelect={onSelect} />}
         <ClaudeUsage view={view} agents={agents.data ?? []} />
         <BusyMarks />
-        {!making && <MachineStatus agents={agents.data ?? []} project={crumbProject?.name} onSelect={onSelect} />}
+        {server ? <ServerChip server={server} /> : !making && <MachineStatus agents={agents.data ?? []} project={crumbProject?.name} onSelect={onSelect} />}
         {/* No inbox: what needs you is where it's answered, the lead chat's
             cards and the sidebar's rows, and review is the sidebar's. In its
             place, the page's ⋯ and Panel, at the far right. */}

@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
 import { ClaudeAccountState, ToolAccountState } from './ProjectAccounts';
 import { AIIcon, aiLabel } from './state';
 import { accountsOf } from './ToolAccounts';
+import { useServer } from './ServerOff';
 
 // A project is a repository that's already there, one AgentBox starts (a
 // new folder, git init on main and an initial commit, so agents have
@@ -48,7 +49,12 @@ export function AddProjectDialog({
   const claudeAccounts = auth.data?.claudeAccounts ?? [];
   const githubAccounts = auth.data?.githubAccounts ?? [];
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
-  const [mode, setMode] = useState<Mode>('existing');
+  // An AgentBox server adds projects from GitHub only: a folder would be the
+  // server's, not yours, and its pool's runners clone from GitHub. It clones
+  // under its own data directory, so there is no folder to name either.
+  const server = useServer();
+  const [chosenMode, setMode] = useState<Mode>('existing');
+  const mode: Mode = server ? 'clone' : chosenMode;
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   // A new repository is a parent folder and a name; the name is the new
@@ -65,7 +71,7 @@ export function AddProjectDialog({
   const [cloneParent, setCloneParent] = useState('');
   const [cloneJob, setCloneJob] = useState<string>();
   // Only a link has a folder to show; anything else is the daemon's to refuse.
-  const clonePath = looksLikeLink(url.trim()) ? joinPath(cloneParent.trim(), repoName(url.trim())) : '';
+  const clonePath = !server && looksLikeLink(url.trim()) ? joinPath(cloneParent.trim(), repoName(url.trim())) : '';
   // "" is this machine's default account, which is what a project gets until
   // it picks one; the accounts only show up when there is a choice to make.
   const [claudeAccount, setClaudeAccount] = useState('');
@@ -148,7 +154,7 @@ export function AddProjectDialog({
   const cloneDone = async (job: T.Job) => {
     if (job.status !== 'succeeded') return;
     const folder = cloneParent.trim();
-    if (settings.data && folder !== settings.data.cloneFolder) {
+    if (!server && settings.data && folder !== settings.data.cloneFolder) {
       // Not worth failing the clone over: the next one starts in the old folder.
       await api.updateSettings({ cloneFolder: folder }).then(
         () => queryClient.invalidateQueries({ queryKey: ['settings'] }),
@@ -234,9 +240,9 @@ export function AddProjectDialog({
           to its widest child, and overflow-x-hidden then cuts every row. */}
       <DialogContent className="max-w-2xl grid-cols-[minmax(0,1fr)] overflow-x-hidden">
         <DialogHeader>
-          <DialogTitle>{t('project.add.title')}</DialogTitle>
+          <DialogTitle>{server ? t('project.add.serverTitle') : t('project.add.title')}</DialogTitle>
           <DialogDescription>
-            {t.rich('project.add.description', {
+            {server ? t('project.add.serverDescription', { pool: server.pool }) : t.rich('project.add.description', {
               kind: creating ? 'new' : cloning ? 'clone' : 'existing',
               where: remote ? <span className="text-secondary">{remote}</span> : t('project.add.thisMachine'),
               code: (c) => <Code>{c}</Code>,
@@ -244,7 +250,7 @@ export function AddProjectDialog({
             })}
           </DialogDescription>
         </DialogHeader>
-        <Tabs
+        {!server && <Tabs
           value={mode}
           onValueChange={(value) => {
             if (cloneRunning && !cloneFailed) return;
@@ -269,7 +275,7 @@ export function AddProjectDialog({
               {t('project.add.clone')}
             </TabsTrigger>
           </TabsList>
-        </Tabs>
+        </Tabs>}
         <form
           className="grid grid-cols-[minmax(0,1fr)] gap-4 break-words"
           onSubmit={(event) => {
@@ -296,7 +302,7 @@ export function AddProjectDialog({
                 />
                 {badLink && <Notice>{errorMessage(clone.error)}</Notice>}
               </Field>
-              <Field
+              {!server && <Field
                 label={t('project.add.cloneFolderLabel')}
                 htmlFor="project-clone-folder"
                 hint={clonePath ? t.rich('project.add.cloneHint', { code: (c) => <Code>{c}</Code>, path: clonePath }) : t('project.add.cloneHintEmpty')}
@@ -316,7 +322,7 @@ export function AddProjectDialog({
                     </Button>
                   )}
                 </div>
-              </Field>
+              </Field>}
               <Field label={t('project.add.nameLabel')} htmlFor="project-clone-name" hint={t('project.add.cloneNameHint')}>
                 <Input id="project-clone-name" placeholder={repoName(url.trim()) || 'my-app'} value={name} onChange={(event) => setName(event.target.value)} />
               </Field>

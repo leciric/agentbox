@@ -6713,6 +6713,15 @@ export const enUS = {
   'share.leads.none': 'no project yet',
   'share.leads.choose': 'Choose',
   'share.leads.done': 'Done',
+  // An AgentBox server (lib/server.ts)
+  'server.reason': 'Not on an AgentBox server: it has no Incus, and every agent runs on its pool {pool}.',
+  'server.chip': 'Pool {pool}',
+  'settings.setup.title.pool': 'Pool',
+  'settings.setup.desc.pool': 'Runs every agent of this AgentBox server in a pod of its Kubernetes cluster.',
+  'project.add.serverTitle': 'Clone from GitHub',
+  'project.add.serverDescription': 'This AgentBox server clones the repository and runs its agents on the pool {pool}, whose machines clone it from GitHub: a folder of yours can’t be added here.',
+  'shell.home.cloneFromGitHub': 'Clone from GitHub',
+  'pastAgents.readOnlyServer': 'A past agent: its chat is read-only. An AgentBox server can’t bring its machine back, but Continue picks up its branch.',
 };
 
 export type MessageKey = keyof typeof enUS;

@@ -31,6 +31,7 @@ import { cn } from '../../lib/utils';
 import type { DeskModel, DeskTone } from '../../office/model';
 import { useOffice } from '../../office/useOffice';
 import { AndroidTab } from '../AndroidTab';
+import { onPool } from '../../lib/placement';
 import { BrowserTab } from '../BrowserTab';
 import { ChatTab } from '../chat/ChatTab';
 import { Composer } from '../chat/Composer';
@@ -599,8 +600,10 @@ function FocusProject({ project, office, staged, onStage, onSelect }: { project:
 function useVisual(agent: T.Agent): Visual {
   const running = agent.state === 'running';
   const info = useQuery({ queryKey: ['app-info'], queryFn: () => window.agentbox.info(), staleTime: Infinity });
-  const android = useQuery({ queryKey: ['android', agent.ref], queryFn: () => api.android(agent.ref), enabled: running, refetchInterval: 15_000 });
-  const ios = useQuery({ queryKey: ['ios', agent.ref], queryFn: () => api.ios(agent.ref), enabled: running && info.data?.platform === 'darwin', refetchInterval: 30_000 });
+  // A pool's pod (every agent's, on an AgentBox server) has neither.
+  const pooled = onPool(agent);
+  const android = useQuery({ queryKey: ['android', agent.ref], queryFn: () => api.android(agent.ref), enabled: running && !pooled, refetchInterval: 15_000 });
+  const ios = useQuery({ queryKey: ['ios', agent.ref], queryFn: () => api.ios(agent.ref), enabled: running && !pooled && info.data?.platform === 'darwin', refetchInterval: 30_000 });
   const display = useDeskUp(agent);
   return visualOf({ android: android.data, ios: ios.data, display });
 }

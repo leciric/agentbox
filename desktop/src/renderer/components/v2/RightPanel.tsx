@@ -116,6 +116,7 @@ import { RichBeside } from '../chat/RichBlock';
 import { titleOf } from '../../lib/rich';
 import { IssuesPanel } from '../IssuesPanel';
 import { AgentResources } from './AgentResources';
+import { useServer } from '../ServerOff';
 
 const viewIcon: Record<PanelView, LucideIcon> = {
   desktop: Monitor,
@@ -322,8 +323,10 @@ function RightPanel({ project, chat, width, drawer, onSelect, onNewAgent }: { pr
   // when there's Xcode or it's an iOS project (hasIOS).
   const info = useQuery({ queryKey: ['app-info'], queryFn: () => window.agentbox.info(), staleTime: Infinity });
   const mac = info.data?.platform === 'darwin';
-  const iosStatus = useQuery({ queryKey: ['ios', live?.ref], queryFn: () => api.ios(live!.ref), enabled: mac && !!live, refetchInterval: 30_000 });
-  const ios = hasIOS(info.data?.platform, projects.data?.find((p) => p.name === project), iosStatus.data);
+  // The iOS Simulator is a Mac's, which an AgentBox server's agents aren't on.
+  const server = useServer();
+  const iosStatus = useQuery({ queryKey: ['ios', live?.ref], queryFn: () => api.ios(live!.ref), enabled: mac && !!live && !server, refetchInterval: 30_000 });
+  const ios = !server && hasIOS(info.data?.platform, projects.data?.find((p) => p.name === project), iosStatus.data);
   let view: PanelView | undefined = panel.wide ?? (whose && viewOf(state, whose));
   // Browser, Android and Evidence are on the switch once there's something
   // in them (a port its Chromium has open, a running emulator, media or a

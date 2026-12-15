@@ -6714,4 +6714,13 @@ export const ptBR: Messages = {
   'share.leads.none': 'nenhum projeto ainda',
   'share.leads.choose': 'Escolher',
   'share.leads.done': 'Pronto',
+  // An AgentBox server (lib/server.ts)
+  'server.reason': 'Indisponível num servidor AgentBox: ele não tem Incus, e todo agente roda no pool {pool}.',
+  'server.chip': 'Pool {pool}',
+  'settings.setup.title.pool': 'Pool',
+  'settings.setup.desc.pool': 'Roda cada agente deste servidor AgentBox num pod do cluster Kubernetes dele.',
+  'project.add.serverTitle': 'Clonar do GitHub',
+  'project.add.serverDescription': 'Este servidor AgentBox clona o repositório e roda os agentes no pool {pool}, cujas máquinas o clonam do GitHub: uma pasta sua não pode ser adicionada aqui.',
+  'shell.home.cloneFromGitHub': 'Clonar do GitHub',
+  'pastAgents.readOnlyServer': 'Um agente anterior: o chat é somente leitura. Um servidor AgentBox não traz a máquina de volta, mas Continuar retoma o branch.',
 };

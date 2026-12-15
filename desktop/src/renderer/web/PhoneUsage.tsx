@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { MemoryBreakdown } from '../components/MachineStatus';
 import { TokensPanel } from '../components/TokensPanel';
+import { ServerNote, useServer } from '../components/ServerOff';
 import { Card, Notice } from '../components/ui/card';
 import { api } from '../lib/api';
 import { formatNumber, useT } from '../lib/i18n';
@@ -61,8 +62,17 @@ export function PhoneUsageScreen({
 // popovers show them, and the agents holding the most, each opening its chat.
 function MachineCard({ onOpenAgent }: { onOpenAgent: (ref: string) => void }) {
   const t = useT();
-  const memory = useQuery({ queryKey: ['memoryUsage'], queryFn: api.memoryUsage, refetchInterval: 10_000 });
-  const cpu = useQuery({ queryKey: ['cpuUsage'], queryFn: api.cpuUsage, refetchInterval: 10_000 });
+  // An AgentBox server has no VM: its agents' pods are the pool's to show.
+  const server = useServer();
+  const memory = useQuery({ queryKey: ['memoryUsage'], queryFn: api.memoryUsage, refetchInterval: 10_000, enabled: !server });
+  const cpu = useQuery({ queryKey: ['cpuUsage'], queryFn: api.cpuUsage, refetchInterval: 10_000, enabled: !server });
+  if (server) {
+    return (
+      <Card title={t('web.phone.usageMachine')} icon={Cpu}>
+        <ServerNote server={server} />
+      </Card>
+    );
+  }
   const error = memory.error ?? cpu.error;
   return (
     <Card title={t('web.phone.usageMachine')} icon={Cpu} description={t('web.phone.usageMachineDescription')}>

@@ -29,6 +29,7 @@ import { openPanelOn } from '../../lib/rightPanel';
 import { useChatWindow, useRevealItem, type ChatOpenAt } from './reveal';
 import { Timeline } from './Timeline';
 import { ImageWait } from '../ImageWait';
+import { isNotOnServer } from '../../lib/server';
 
 // requestChatFind opens the find bar on a chat, as Ctrl+F (⌘F) does, for its
 // ⋯ menu: after the menu has closed and handed focus back to its trigger, so
@@ -42,7 +43,8 @@ export function requestChatFind(ref: string): void {
 // now: reading it failed on the way there (shareremote.go answers 502).
 function ownerAway(ref: string, error: unknown): boolean {
   const status = (error as { status?: number } | null | undefined)?.status ?? 0;
-  return isRemoteRef(ref) && status >= 500;
+  // A server's 501 not-on-server is an answer, which says why (lib/server.ts).
+  return isRemoteRef(ref) && status >= 500 && !isNotOnServer(error);
 }
 
 // emptyThread stands in for a shared project's chat never read before its

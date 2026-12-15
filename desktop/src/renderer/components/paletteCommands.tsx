@@ -50,6 +50,8 @@ import * as T from '../../shared/api';
 import type { View } from '../App';
 import { lifecycleActions } from '../lib/agentActions';
 import { onPool } from '../lib/placement';
+import { serverSettings, withoutServerGroups } from '../lib/server';
+import { useServer } from './ServerOff';
 import { api, isProjectChat } from '../lib/api';
 import { openFanOut } from '../lib/groups';
 import { t as tNow, useT, type MessageKey } from '../lib/i18n';
@@ -181,7 +183,9 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   // project (asked for, any agent may be).
   const hereProject = here ? projects.data?.find((p) => p.name === here.split('/')[0]) : undefined;
   // A pool's machine has neither Android nor snapshots.
-  const pooled = here ? onPool(agentOf(here)) : false;
+  // On an AgentBox server every machine is a pool's (lib/server.ts).
+  const server = useServer();
+  const pooled = !!server || (here ? onPool(agentOf(here)) : false);
   const android = !pooled && (!here || !!hereProject?.android);
 
   const actions: PaletteAction[] = [
@@ -255,10 +259,14 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     }),
     // Nesting is switched on where it lives, in the project's settings; one
     // already on is only shown, never switched off from here.
-    project('nesting', Layers, (name) => {
-      const on = projects.data?.find((p) => p.name === name)?.nesting;
-      openSetting(`project:${name}`, 'nesting', { click: !on });
-    }),
+    ...(server
+      ? []
+      : [
+          project('nesting', Layers, (name) => {
+            const on = projects.data?.find((p) => p.name === name)?.nesting;
+            openSetting(`project:${name}`, 'nesting', { click: !on });
+          }),
+        ]),
 
     // AgentBox's places.
     action('home', House, () => select({ kind: 'home' })),
@@ -289,6 +297,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   const settings: PaletteSetting[] = [
     ...catalog
       .filter((s) => (s.section !== 'phone' && s.section !== 'agentboxes' && s.section !== 'apps') || local)
+      .filter((s) => !server || !serverSettings.has(s.id))
       .map(
         (s): PaletteSetting => ({
           id: `setting:${s.section}:${s.id}`,
@@ -307,7 +316,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
       ...(local ? shareGroups().map((g) => ({ g, section: 'agentboxes', where: `${t('settings.section.agentboxes.title')} · ${g.title}`, icon: Network })) : []),
       // A project another AgentBox shares keeps its settings there.
       ...(projects.data ?? []).filter((p) => !p.remote).flatMap((p) =>
-        projectSettingGroups(p, agents.data).map((g) => ({ g, section: `project:${p.name}`, where: `${projectLabel(p.name, projects.data)} · ${g.title}`, icon: FolderGit2 })),
+        (server ? withoutServerGroups(projectSettingGroups(p, agents.data)) : projectSettingGroups(p, agents.data)).map((g) => ({ g, section: `project:${p.name}`, where: `${projectLabel(p.name, projects.data)} · ${g.title}`, icon: FolderGit2 })),
       ),
     ].flatMap(({ g, section, where, icon }) =>
       g.entries.map(
