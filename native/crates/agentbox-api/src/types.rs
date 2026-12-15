@@ -5735,6 +5735,40 @@ pub struct ConnectRedeemRefusal {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ConnectMachines {
+    #[serde(deserialize_with = "nullable")]
+    pub machines: Vec<ConnectMachine>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectMachine {
+    pub id: String,
+    pub name: String,
+    pub hostname: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub version: String,
+    #[serde(rename = "lastSeen")]
+    pub last_seen: String,
+    pub connected: bool,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectOpen {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub token: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShareStatus {
     pub name: String,
     pub slots: i64,
