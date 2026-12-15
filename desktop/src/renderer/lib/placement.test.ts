@@ -164,3 +164,20 @@ test('other computers are places, greyed with the reason when off or without the
   const all = places({ name: 'app', githubRepo: 'a/b' }, pools, false, undefined, got);
   assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
 });
+
+test('hubRows lists signed-in hubs and token-only hubs once each, with their pools', async () => {
+  const { hubRows } = await import('./placement.ts');
+  const rows = hubRows(
+    [{ url: 'https://hub.example.com', email: 'a@b.c' }],
+    [
+      { name: 'team', hub: 'https://hub.example.com/', projects: [] },
+      { name: 'dev', hub: 'https://agentbox.dev.example.ai', projects: ['x'] },
+      { name: 'dev2', hub: 'https://AgentBox.dev.example.ai', projects: [] },
+    ],
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].account?.email, 'a@b.c');
+  assert.deepEqual(rows[0].pools.map((p) => p.name), ['team']);
+  assert.equal(rows[1].account, undefined);
+  assert.deepEqual(rows[1].pools.map((p) => p.name), ['dev', 'dev2']);
+});

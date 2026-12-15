@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { formatDate, t, useT } from '../lib/i18n';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
+import { openSettingsSection } from './SettingsPage';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Select, SelectOption } from './ui/select';
@@ -39,6 +40,14 @@ function useSave() {
   return (next: T.ConnectStatus) => queryClient.setQueryData(['connect'], next);
 }
 
+// openHubSignIn opens Settings → Computers at the Connect account with this
+// hub's address filled in, for a hub the daemon knows by its token alone.
+let pendingHub: string | undefined;
+export function openHubSignIn(url: string): void {
+  pendingHub = url;
+  openSettingsSection('computers', 'connect-account');
+}
+
 export function ConnectAccount() {
   const t = useT();
   const q = useConnect();
@@ -46,8 +55,12 @@ export function ConnectAccount() {
   const st = q.data;
   const [confirming, setConfirming] = useState(false);
   const [service, setService] = useState('');
-  const [adding, setAdding] = useState(false);
-  const [hubURL, setHubURL] = useState('');
+  const [adding, setAdding] = useState(() => pendingHub !== undefined);
+  const [hubURL, setHubURL] = useState(() => {
+    const url = pendingHub ?? '';
+    pendingHub = undefined;
+    return url;
+  });
   const services = st?.services ?? [defaultService];
   const chosen = services.includes(service) ? service : services[0];
   const link = useMutation({

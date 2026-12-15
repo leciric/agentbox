@@ -1,18 +1,21 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, Laptop, LoaderCircle, LogIn, LogOut, Monitor, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck } from 'lucide-react';
+import { Check, ChevronsUpDown, Cloud, Unplug, Laptop, LoaderCircle, LogIn, LogOut, Monitor, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { EnvironmentTarget, HubAccount } from '../../preload';
+import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { currentComputer, hostOf, listComputers, type Computer } from '../lib/computers';
 import { formatDate, t, useT } from '../lib/i18n';
-import { poolsOnHub } from '../lib/placement';
+import { hubRows } from '../lib/placement';
 import type { SettingGroup } from '../lib/settingsSearch';
 import { cn, errorMessage } from '../lib/utils';
 import { appsGroups } from './AppsSettings';
-import { ConnectAccount, ConnectApproval, useConnect } from './ConnectSettings';
+import { ConfirmDialog } from './ConfirmDialog';
+import { ConnectAccount, ConnectApproval, openHubSignIn, useConnect } from './ConnectSettings';
 import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
 import { PairedPhones, PhoneChat, PhoneTunnel } from './PhoneSettings';
+import { ConnectPool, PoolUsers } from './PoolSettings';
 import { openSettingsSection } from './SettingsPage';
 import { SharePair, ShareSelf } from './ShareSettings';
 import { Button } from './ui/button';
@@ -292,23 +295,31 @@ function ComputerList() {
   );
 }
 
-// HubAccounts: the hubs this app signed in to, each with what can be done
-// there: approve a device, list the devices, connect this computer to it, sign
-// out. Signing in to another one adds its computers to the list.
+// HubAccounts: every hub this computer knows, from two places that need not
+// agree: the ones this app signed in to (window.agentbox.hubs), and the ones
+// the daemon reaches for their pools (GET /v1/pools: `agentbox pool connect
+// --token`, which needs no sign-in at all). A row is a hub by its address, with
+// its pools and the projects using them. Signed in, it also offers what the
+// account allows: approve a device, list the devices, connect this computer,
+// sign out. Not signed in, it offers to; signing in is never required.
 function HubAccounts() {
   const t = useT();
   const queryClient = useQueryClient();
   const target = useTarget();
   const local = target?.kind === 'local';
   const hubs = useQuery({ queryKey: ['hubs'], queryFn: () => window.agentbox.hubs.list(), staleTime: Infinity });
-  const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: (hubs.data?.length ?? 0) > 0 });
-  const remote = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && (hubs.data?.length ?? 0) > 0, refetchInterval: 10_000 });
+  const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools });
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  const signedIn = hubs.data ?? [];
+  const remote = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && signedIn.length > 0, refetchInterval: 10_000 });
   const [approving, setApproving] = useState<string | null>(null);
   const [listing, setListing] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<T.Pool | null>(null);
   const logout = useMutation({
     mutationFn: (url: string) => window.agentbox.hubs.logout(url),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['hubs'] }),
   });
+  const rows = hubRows(signedIn, pools.data ?? []);
   return (
     <SettingRow
       label={t('computers.hubLabel')}
@@ -319,38 +330,57 @@ function HubAccounts() {
         </Button>
       }
     >
-      {!!hubs.data?.length && (
+      {rows.length > 0 && (
         <ul className="grid gap-2" data-computers-hubs>
-          {hubs.data.map((hub) => {
-            const onPools = poolsOnHub(hub.url, pools.data);
-            const joined = remote.data?.configured && remote.data.hub === hub.url;
+          {rows.map((hub) => {
+            const joined = hub.account && remote.data?.configured && remote.data.hub === hub.account.url;
             return (
-              <li key={hub.url} className="grid gap-2 rounded-lg border border-line p-2.5" data-computers-hub={hub.url}>
+              <li key={hub.key} className="grid gap-2 rounded-lg border border-line p-2.5" data-computers-hub={hub.url} data-computers-hub-signed-in={hub.account ? '' : undefined}>
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Server className="size-4 shrink-0 text-tertiary" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-ui font-medium text-title">{hostOf(hub.url)}</p>
-                    <p className="truncate text-caption text-subtle">
-                      {hub.email}
-                      {onPools.length > 0 && ` · ${t('computers.hubPools', { pools: onPools.join(', '), count: onPools.length })}`}
-                    </p>
+                    <p className="truncate text-caption text-subtle">{hub.account ? hub.account.email : t('computers.hubNotSignedIn')}</p>
                   </div>
                 </div>
+                {hub.pools.map((pool) => (
+                  <div key={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-surface-faint px-2.5 py-2" data-computers-hub-pool={pool.name}>
+                    <Cloud className="size-3.5 shrink-0 text-sky-300" />
+                    <span className="min-w-0 flex-1 truncate font-mono text-caption text-primary">{pool.name}</span>
+                    <Button size="sm" variant="ghost" onClick={() => setLeaving(pool)} data-pool-disconnect>
+                      <Unplug className="size-3.5" /> {t('pools.disconnect')}
+                    </Button>
+                    <PoolUsers pool={pool} projects={projects.data ?? []} />
+                  </div>
+                ))}
                 <div className="flex flex-wrap gap-1.5">
                   {local && joined && (
                     <span className="inline-flex items-center gap-1.5 px-1 text-caption text-subtle">
                       <OnlineDot online={remote.data?.connected} /> {t('shell.env.thisConnected')}
                     </span>
                   )}
-                  <Button size="sm" variant="ghost" onClick={() => setApproving(hub.url)}>
-                    <ShieldCheck className="size-3.5" /> {t('shell.env.approve')}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setListing(hub.url)}>
-                    <MonitorSmartphone className="size-3.5" /> {t('shell.env.devices')}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => logout.mutate(hub.url)}>
-                    <LogOut className="size-3.5" /> {t('shell.env.signOut')}
-                  </Button>
+                  {hub.account ? (
+                    <>
+                      <Button size="sm" variant="ghost" onClick={() => setApproving(hub.account!.url)}>
+                        <ShieldCheck className="size-3.5" /> {t('shell.env.approve')}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setListing(hub.account!.url)}>
+                        <MonitorSmartphone className="size-3.5" /> {t('shell.env.devices')}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => logout.mutate(hub.account!.url)}>
+                        <LogOut className="size-3.5" /> {t('shell.env.signOut')}
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="ghost" onClick={() => openHubSignIn(hub.url)} data-computers-hub-signin-row>
+                      <LogIn className="size-3.5" /> {t('computers.hubSignInRow')}
+                    </Button>
+                  )}
+                  {hub.pools.length > 0 && (
+                    <Button size="sm" variant="ghost" onClick={() => openSettingsSection('general', 'pools')} data-computers-pools-link>
+                      <Cloud className="size-3.5" /> {t('computers.hubPoolsSettings')}
+                    </Button>
+                  )}
                 </div>
               </li>
             );
@@ -359,8 +389,30 @@ function HubAccounts() {
       )}
       <ApproveDeviceDialog hub={approving} onClose={() => setApproving(null)} />
       <DevicesDialog hub={listing} onClose={() => setListing(null)} />
+      <ConfirmDialog
+        open={leaving !== null}
+        onOpenChange={(open) => !open && setLeaving(null)}
+        title={t('pools.disconnect.title', { name: leaving?.name ?? '' })}
+        description={t('pools.disconnect.body')}
+        confirmLabel={t('pools.disconnect')}
+        destructive
+        onConfirm={async () => {
+          if (!leaving) return;
+          await api.disconnectPool(leaving.name);
+          toast(t('pools.disconnect.done', { name: leaving.name }));
+          await queryClient.invalidateQueries({ queryKey: ['pools'] });
+        }}
+      />
     </SettingRow>
   );
+}
+
+// TokenHub connects a hub with a pool token and no sign-in, as `agentbox pool
+// connect <name> <hub URL> --token` does; disconnecting is on the hub's row.
+function TokenHub() {
+  const t = useT();
+  const queryClient = useQueryClient();
+  return <ConnectPool title={t('computers.tokenTitle')} description={t('computers.tokenDescription')} onConnected={() => queryClient.invalidateQueries({ queryKey: ['pools'] })} />;
 }
 
 // computersGroups is Settings → Computers. local: the window manages this
@@ -404,6 +456,13 @@ export function computersGroups(local: boolean, server = false): SettingGroup[] 
         description: t('computers.hubDescription'),
         keywords: t('computers.hubKeywords'),
         render: () => <HubAccounts />,
+      },
+      {
+        id: 'computers-token-hub',
+        label: t('computers.tokenTitle'),
+        description: t('computers.tokenDescription'),
+        keywords: t('computers.tokenKeywords'),
+        render: () => <TokenHub />,
       },
       ...(phones
         ? [
