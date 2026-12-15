@@ -1,10 +1,11 @@
 // This phone: the AgentBox it's paired with, what its scopes let it do (set
 // on the computer, under Settings, Phone), its notifications, and
 // unpairing, which revokes it in AgentBox too.
-import { ArrowLeftRight, Check, Minus, Unplug } from '../../ui/lucide.tsx';
+import { ArrowLeftRight, Check, LogOut, Minus, Unplug } from '../../ui/lucide.tsx';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isPlainHTTP } from '../../connection/pairing.ts';
-import { forget, unpair, useSession } from '../../connection/session.ts';
+import { signOut } from '../../connection/connectSession.ts';
+import { leave, unpair, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
@@ -21,8 +22,8 @@ export function SettingsScreen() {
       <ScreenHeader title={t('mobile.settings.title')} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.body}>{t.rich('web.phone.pairedAs', { name: <Text style={{ color: colors.secondary }}>{session.phone.name}</Text> })}</Text>
-        {session.hub ? (
-          <Text style={styles.body}>{t('mobile.hub.through', { name: session.hub.name, host: new URL(session.hub.url).host })}</Text>
+        {session.connect ? (
+          <Text style={styles.body}>{t('mobile.connect.through', { name: session.connect.name })}</Text>
         ) : (
           <Text style={[mono, styles.origin]}>{session.origin}</Text>
         )}
@@ -40,18 +41,25 @@ export function SettingsScreen() {
         <Text style={styles.small}>{t('mobile.settings.scopesHint')}</Text>
         <Text style={styles.label}>{t('mobile.settings.notifications')}</Text>
         <PushSettings />
-        {session.hub && (
-          <Button kind="secondary" label={t('mobile.hub.switch')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void forget()} />
+        {session.connect && (
+          <Button kind="secondary" label={t('mobile.connect.switch')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void leave()} />
         )}
+        {/* Through Connect, unpairing one computer would only last until
+            the next list of computers connects to it again: the way out is
+            signing out of the account, which removes the phone from all. */}
         <Button
           kind="danger"
-          label={session.hub ? t('mobile.hub.signOutHere') : t('web.phone.unpair')}
-          icon={Unplug}
+          label={session.connect ? t('mobile.connect.signOut') : t('web.phone.unpair')}
+          icon={session.connect ? LogOut : Unplug}
           style={{ marginTop: 16 }}
           onPress={() =>
-            Alert.alert(session.hub ? t('mobile.hub.signOutHere') : t('web.phone.unpair'), session.hub ? t('mobile.hub.signOutBody', { name: session.hub.name }) : t('mobile.settings.unpairBody'), [
+            Alert.alert(session.connect ? t('mobile.connect.signOut') : t('web.phone.unpair'), session.connect ? t('mobile.connect.signOutBody') : t('mobile.settings.unpairBody'), [
               { text: t('common.cancel'), style: 'cancel' },
-              { text: session.hub ? t('mobile.hub.signOutHere') : t('web.phone.unpair'), style: 'destructive', onPress: () => void unpair() },
+              {
+                text: session.connect ? t('mobile.connect.signOut') : t('web.phone.unpair'),
+                style: 'destructive',
+                onPress: () => void (session.connect ? signOut().then(leave) : unpair()),
+              },
             ])
           }
         />

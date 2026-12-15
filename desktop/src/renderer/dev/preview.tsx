@@ -181,6 +181,9 @@
 //                           Windows, its port open with Windows Firewall's
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
+//   ?connect=linked         with ?settings=connect: signed in to AgentBox Connect,
+//                           a device waiting for approval and one approved
+//                           (?connect=link: a sign-in waiting for its code)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
 //                           (Settings' "Detailed top bar") rather than the bubble
 //   ?conn=connecting|disconnected|slow|starting
@@ -1909,6 +1912,27 @@ function settingsBridge(): void {
             { id: 'm2', label: 'Poke on my phone', client: 'poke', access: 'read', projects: ['agentbox'], createdAt: '2026-11-05T10:00:00Z', route: 'hub' },
           ],
         };
+  const connectMode = params.get('connect');
+  const soon = new Date(Date.now() + 9 * 60_000).toISOString();
+  const connectStatus: T.ConnectStatus = {
+    linked: connectMode === 'linked',
+    service: 'https://connect.useagentbox.dev',
+    tunnel: connectMode === 'linked' ? 'running' : 'off',
+    requireApproval: connectMode === 'linked',
+    pending: connectMode === 'linked' ? [{ code: 'K7M-3QX', name: 'Pixel 9', key: 'p9', expires: soon }] : [],
+    approved: connectMode === 'linked' ? [{ key: 'mb', name: 'MacBook Air', approved: '2026-12-10T12:00:00Z' }] : [],
+    ...(connectMode === 'linked'
+      ? {
+          account: { id: 'acct_1', email: 'ana@example.com', name: 'Ana Souza' },
+          machineId: 'k3x9w2m7qa',
+          hostname: 'ab-k3x9w2m7qa.useagentbox.dev',
+          url: 'https://ab-k3x9w2m7qa.useagentbox.dev',
+        }
+      : {}),
+    ...(connectMode === 'link'
+      ? { link: { userCode: 'BCDF-GHJK', verificationUri: 'https://connect.useagentbox.dev/link?code=BCDF-GHJK', expires: soon } }
+      : {}),
+  };
   // The lists Skills, Connectors, Memory and a project's accounts and
   // credentials read, empty.
   const lists = /^\/v1\/(skills|connectors|global\/memory\/memories|limits)(\?|$)|^\/v1\/projects\/[^/]+\/(skills|connectors|credentials)(\?|$)/;
@@ -1919,6 +1943,18 @@ function settingsBridge(): void {
     if (shared) return shared;
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
+    if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
+    if (method === 'GET' && path === '/v1/connect/machines') {
+      const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+      const machines: T.ConnectMachine[] = connectStatus.linked
+        ? [
+            { id: 'k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', url: 'https://ab-k3d9x2m1pq.useagentbox.dev', lastSeen: ago(2), connected: true },
+            { id: 'z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', url: 'https://ab-z8w4n6b2rt.useagentbox.dev', lastSeen: ago(90), connected: false, approvalCode: 'QX4-7KP' },
+            { id: 'h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', url: 'https://ab-h5c1v7l9ds.useagentbox.dev', lastSeen: ago(60 * 26), connected: false },
+          ]
+        : [];
+      return answer({ machines } satisfies T.ConnectMachines);
+    }
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
     if (method === 'PATCH' && path === '/v1/remote/mcp') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateMCPRequest;

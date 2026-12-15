@@ -439,6 +439,7 @@ type Server struct {
 	syncs     syncState      // the sync with paired AgentBoxes waiting for the user's choices (sync.go)
 	health    healthStats    // what the next health event counts (healthevent.go)
 	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
+	connect   *connectState  // AgentBox Connect, the hosted sign-in (connect.go)
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
@@ -656,6 +657,7 @@ func New(cfg Config) (*Server, error) {
 		toolUpdates:      newToolUpdates(),
 		terminalActivity: map[string]time.Time{},
 		lan:              newLANState(),
+		connect:          newConnectState(),
 		peering:          newPeeringState(),
 		usageEvery:       usageInterval,
 		heavy:            newHeavyRuns(),
@@ -859,6 +861,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)
 	defer s.closeMCPLocal()
+	s.startConnect(ctx)
+	defer s.closeConnect()
 	s.watchTheme(ctx)
 	defer s.fileWatches.closeAll()
 	// Run's own loops end with it, and it waits for them: deferred after the
@@ -1606,6 +1610,15 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PATCH /v1/lan/phones/{id}", s.updateLANPhone)
 	h("GET /v1/lan/phones/{id}/audit", s.lanPhoneAudit)
 	h("PUT /v1/lan/host", s.lanHostReport)
+	h("GET /v1/connect", s.getConnect)
+	h("PATCH /v1/connect", s.updateConnect)
+	h("DELETE /v1/connect", s.unlinkConnect)
+	h("POST /v1/connect/link", s.linkConnect)
+	h("DELETE /v1/connect/link", s.cancelConnectLink)
+	h("POST /v1/connect/approve", s.approveConnect)
+	h("DELETE /v1/connect/devices/{key}", s.removeConnectDevice)
+	h("GET /v1/connect/machines", s.listConnectMachines)
+	h("POST /v1/connect/machines/{id}/open", s.openConnectMachine)
 	h("PUT /v1/vm/share", s.shareReport)
 	h("PUT /v1/lan/web/{version}/files/{path...}", s.putLANWebFile)
 	h("POST /v1/lan/web/{version}", s.installLANWeb)

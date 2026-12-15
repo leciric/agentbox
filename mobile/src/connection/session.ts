@@ -11,18 +11,17 @@ import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
 import type * as T from '../shared/api.ts';
 import { t } from '../shared/i18n.ts';
-import { machineOrigin } from './hub.ts';
-import { signOut } from './hubSession.ts';
+import { dropSession, type MachineSession } from './connectSession.ts';
 import { isTailnet, parsePairingLink } from './pairing.ts';
 
 export interface Session {
   origin: string;
   token: string;
   phone: T.LANPhone;
-  // hub is set when the phone reaches the machine through its hub account
-  // (hub.ts) rather than a pairing: origin is then the machine below the hub,
-  // and token the hub's session.
-  hub?: { url: string; environment: string; name: string };
+  // connect is set when the phone reaches the computer through its AgentBox
+  // Connect account (connectSession.ts) rather than a QR code: the session
+  // is the same kind, kept per computer there too.
+  connect?: { machine: string; name: string };
 }
 
 const key = 'agentbox.session';
@@ -102,18 +101,10 @@ export async function pair(link: string): Promise<Session> {
   return next;
 }
 
-// connectThroughHub reaches one of the hub account's machines (hub.ts): the
-// machine adds this phone, with the scopes a new pairing gets, the first time
-// it asks.
-export async function connectThroughHub(hub: { url: string; token: string }, machine: { id: string; name: string }): Promise<Session> {
-  const origin = machineOrigin(hub.url, machine.id);
-  const res = await fetch(`${origin}/lan/session`, { headers: { Authorization: `Bearer ${hub.token}` } }).catch(() => {
-    throw unreachable(hub.url);
-  });
-  if (res.status === 404) throw new Error(t('mobile.hub.tooOld', { name: machine.name }));
-  if (!res.ok) throw new Error(await errorOf(res));
-  const { phone } = (await res.json()) as T.LANSession;
-  const next: Session = { origin, token: hub.token, phone, hub: { url: hub.url, environment: machine.id, name: machine.name } };
+// openMachine makes one of the Connect account's computers this phone's,
+// with the session it already has there (connectSession.ts).
+export async function openMachine(machine: { id: string; name: string }, m: MachineSession): Promise<Session> {
+  const next: Session = { origin: m.origin, token: m.token, phone: m.phone, connect: { machine: machine.id, name: machine.name } };
   await storage.set(JSON.stringify(next));
   set(next);
   return next;
@@ -129,19 +120,26 @@ export function unreachable(origin: string): Error {
   return new Error(t('mobile.unreachable', { host }));
 }
 
-// forget drops the pairing on this phone only: the daemon revoked it, or it
-// is being unpaired.
-export async function forget(): Promise<void> {
+// leave goes back to the list of the Connect account's computers, keeping
+// the session with this one for coming back.
+export async function leave(): Promise<void> {
   await storage.remove();
   set(null);
 }
 
-// unpair revokes this phone in AgentBox, then forgets it. Through a hub, it
-// signs out of the hub too: the machine keeps that session out for good.
+// forget drops the pairing on this phone only: the daemon revoked it, or it
+// is being unpaired. Through Connect, the next list of computers asks that
+// one for a new session.
+export async function forget(): Promise<void> {
+  const id = current?.connect?.machine;
+  await leave();
+  if (id) await dropSession(id);
+}
+
+// unpair revokes this phone in AgentBox, then forgets it.
 export async function unpair(): Promise<void> {
   const s = current;
   if (s) await fetch(`${s.origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
-  if (s?.hub) await signOut();
   await forget();
 }
 

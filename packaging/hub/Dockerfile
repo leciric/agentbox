@@ -16,7 +16,7 @@
 # subcommands work with `docker exec` / `kubectl exec`: the binary is the
 # entrypoint.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # ---- the hub, built natively and cross-compiled for the target ----
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS build

@@ -1,6 +1,6 @@
 [tools]
 # The patch release, the one go.mod names: move both together.
-go = "1.27.4"
+go = "1.27.5"
 node = "lts"
 pnpm = "latest"
 ttyd = "latest"

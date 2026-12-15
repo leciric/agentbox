@@ -1,4 +1,5 @@
-// Pairing, as the web phone app does it (desktop/src/renderer/web/PhonePair.tsx)
+// Signing in to AgentBox Connect (ConnectMachines) above, and pairing below,
+// as the web phone app does it (desktop/src/renderer/web/PhonePair.tsx)
 // but in the app: the QR code AgentBox shows on the computer (Settings, Phone,
 // or `agentbox phone pair`) is scanned here with expo-camera, or its link
 // pasted, and its one-time secret posted to the daemon for this phone's own
@@ -15,7 +16,7 @@ import { pair } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
 import { Logo } from '../../ui/Logo.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
-import { HubConnect } from './HubConnect.tsx';
+import { ConnectMachines } from './ConnectMachines.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 
 export function PairScreen() {
@@ -57,7 +58,7 @@ export function PairScreen() {
           <Logo size={32} />
         </View>
         <Text style={styles.title}>{t('mobile.pair.title')}</Text>
-        <HubConnect />
+        <ConnectMachines />
         <Text style={[styles.label, { marginTop: 12 }]}>{t('mobile.pair.orQR')}</Text>
         <Text style={styles.body}>{t.rich('mobile.pair.steps', { hl })}</Text>
         <Text style={styles.body}>{t.rich('web.pair.terminal', { mono: (c) => <Text style={[mono, { color: colors.primary, fontSize: 13 }]}>{c}</Text> })}</Text>

@@ -3116,7 +3116,6 @@ export interface HubDevice {
   createdAt: string;
   lastSeenAt?: string;
   current?: boolean;
-  phone?: boolean;
 }
 
 export interface HubEnvironment {
@@ -3308,7 +3307,7 @@ export interface LANPhone {
   lastSeen?: string;
   lastAddr?: string;
   scopes: string[];
-  hub?: string;
+  connect?: boolean;
 }
 
 export interface PhonePush {
@@ -3379,6 +3378,93 @@ export interface LANAuditEntry {
 export interface LANAudit {
   entries: LANAuditEntry[];
   more?: boolean;
+}
+
+export interface ConnectStatus {
+  linked: boolean;
+  service: string;
+  account?: ConnectAccount;
+  machineId?: string;
+  hostname?: string;
+  url?: string;
+  tunnel: string;
+  tunnelError?: string;
+  error?: string;
+  link?: ConnectLink;
+  requireApproval: boolean;
+  pending: ConnectPending[];
+  approved: ConnectDevice[];
+}
+
+export interface ConnectAccount {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface ConnectLink {
+  userCode: string;
+  verificationUri: string;
+  expires: string;
+  error?: string;
+}
+
+export interface ConnectPending {
+  code: string;
+  name: string;
+  key: string;
+  expires: string;
+}
+
+export interface ConnectDevice {
+  key: string;
+  name: string;
+  approved: string;
+}
+
+export interface ConnectLinkRequest {
+  service?: string;
+  name?: string;
+}
+
+export interface UpdateConnectRequest {
+  requireApproval?: boolean;
+}
+
+export interface ConnectApproveRequest {
+  code: string;
+}
+
+export interface ConnectRedeemRequest {
+  credential: string;
+  bearer?: boolean;
+}
+
+export interface ConnectRedeemRefusal {
+  error: string;
+  approvalRequired?: boolean;
+  approvalCode?: string;
+}
+
+export interface ConnectMachines {
+  machines: ConnectMachine[];
+}
+
+export interface ConnectMachine {
+  id: string;
+  name: string;
+  hostname: string;
+  url: string;
+  version?: string;
+  lastSeen: string;
+  connected: boolean;
+  approvalCode?: string;
+}
+
+export interface ConnectOpen {
+  url?: string;
+  token?: string;
+  approvalCode?: string;
 }
 
 export interface ShareStatus {
@@ -5299,6 +5385,7 @@ export const ShareDidOpenDesktop = "open-desktop";
 export const ShareDidOpenTerminal = "open-terminal";
 export const EventSnap = "snap";
 export const EventFiles = "files";
+export const EventConnect = "connect";
 export const PushFinished = "finished";
 export const PushNeedsYou = "needs_you";
 export const PushPRReady = "pr_ready";

@@ -5209,8 +5209,6 @@ pub struct HubDevice {
     pub last_seen_at: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub current: bool,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub phone: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5513,7 +5511,7 @@ pub struct LANPhone {
     #[serde(deserialize_with = "nullable")]
     pub scopes: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
-    pub hub: String,
+    pub connect: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5628,6 +5626,145 @@ pub struct LANAudit {
     pub entries: Vec<LANAuditEntry>,
     #[serde(skip_serializing_if = "is_empty")]
     pub more: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectStatus {
+    pub linked: bool,
+    pub service: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<ConnectAccount>,
+    #[serde(rename = "machineId", skip_serializing_if = "is_empty")]
+    pub machine_id: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hostname: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    pub tunnel: String,
+    #[serde(rename = "tunnelError", skip_serializing_if = "is_empty")]
+    pub tunnel_error: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<ConnectLink>,
+    #[serde(rename = "requireApproval")]
+    pub require_approval: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub pending: Vec<ConnectPending>,
+    #[serde(deserialize_with = "nullable")]
+    pub approved: Vec<ConnectDevice>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectAccount {
+    pub id: String,
+    pub email: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectLink {
+    #[serde(rename = "userCode")]
+    pub user_code: String,
+    #[serde(rename = "verificationUri")]
+    pub verification_uri: String,
+    pub expires: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectPending {
+    pub code: String,
+    pub name: String,
+    pub key: String,
+    pub expires: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectDevice {
+    pub key: String,
+    pub name: String,
+    pub approved: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectLinkRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub service: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateConnectRequest {
+    #[serde(rename = "requireApproval", skip_serializing_if = "Option::is_none")]
+    pub require_approval: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectApproveRequest {
+    pub code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectRedeemRequest {
+    pub credential: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub bearer: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectRedeemRefusal {
+    pub error: String,
+    #[serde(rename = "approvalRequired", skip_serializing_if = "is_empty")]
+    pub approval_required: bool,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectMachines {
+    #[serde(deserialize_with = "nullable")]
+    pub machines: Vec<ConnectMachine>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectMachine {
+    pub id: String,
+    pub name: String,
+    pub hostname: String,
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub version: String,
+    #[serde(rename = "lastSeen")]
+    pub last_seen: String,
+    pub connected: bool,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectOpen {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub token: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -8733,6 +8870,7 @@ pub const SHARE_DID_OPEN_DESKTOP: &str = "open-desktop";
 pub const SHARE_DID_OPEN_TERMINAL: &str = "open-terminal";
 pub const EVENT_SNAP: &str = "snap";
 pub const EVENT_FILES: &str = "files";
+pub const EVENT_CONNECT: &str = "connect";
 pub const PUSH_FINISHED: &str = "finished";
 pub const PUSH_NEEDS_YOU: &str = "needs_you";
 pub const PUSH_PR_READY: &str = "pr_ready";
