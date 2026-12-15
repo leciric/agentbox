@@ -194,6 +194,7 @@ func (s *Server) shareRemoteInfo(r state.ShareRemote) api.ShareRemote {
 		c.mu.Lock()
 		out.Projects, out.Error = len(c.projects), cmp.Or(c.gone, c.err)
 		out.Machine, out.MachineError = c.machineUp, c.machineErr
+		out.Access = ownerAccess(c.projects)
 		c.mu.Unlock()
 	}
 	return out
@@ -204,11 +205,11 @@ func (s *Server) shareRemoteInfo(r state.ShareRemote) api.ShareRemote {
 func shareLink(link string) (base, secret string, err error) {
 	u, err := url.Parse(strings.TrimSpace(link))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", "", errors.New("that isn't a pairing link: copy the whole link from Settings → Share on the other AgentBox")
+		return "", "", errors.New("that isn't a pairing link: copy the whole link from Settings → Other AgentBoxes on the other AgentBox")
 	}
 	frag, _ := url.ParseQuery(u.Fragment)
 	if secret = frag.Get("share"); secret == "" {
-		return "", "", errors.New("that link has no pairing code in it: make a new one in Settings → Share on the other AgentBox, under Paired AgentBoxes")
+		return "", "", errors.New("that link has no pairing code in it: make a new one in Settings → Other AgentBoxes on the other AgentBox, under Pair another AgentBox")
 	}
 	u.Fragment, u.RawQuery = "", ""
 	return strings.TrimRight(u.String(), "/"), secret, nil
@@ -572,6 +573,20 @@ func (s *Server) remoteLists(ctx context.Context, c *remoteConn) (projects, agen
 	c.projects, c.agents, c.listedAt, c.err = projects, agents, time.Now(), ""
 	c.retryAt, c.backoff = time.Time{}, 0
 	return projects, agents
+}
+
+// ownerAccess is the access an owner gives this AgentBox, as the projects it
+// last listed carry it (withRemote): one level per peer, so the first says.
+func ownerAccess(projects []json.RawMessage) string {
+	for _, p := range projects {
+		var v struct {
+			Remote api.ProjectRemote `json:"remote"`
+		}
+		if json.Unmarshal(p, &v) == nil {
+			return v.Remote.Access
+		}
+	}
+	return ""
 }
 
 func withRemote(project json.RawMessage, r api.ProjectRemote) json.RawMessage {

@@ -5859,6 +5859,8 @@ pub struct ShareRemote {
     pub machine_error: String,
     #[serde(rename = "leadProjects", deserialize_with = "nullable")]
     pub lead_projects: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub access: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

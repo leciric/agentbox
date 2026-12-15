@@ -3526,6 +3526,7 @@ export interface ShareRemote {
   machine: boolean;
   machineError?: string;
   leadProjects: string[];
+  access?: string;
 }
 
 export interface AddShareRemoteRequest {
