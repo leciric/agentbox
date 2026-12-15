@@ -5794,6 +5794,40 @@ pub struct ConnectOpen {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ProjectSync {
+    pub enabled: bool,
+    pub linked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ProjectSyncComputer>,
+    #[serde(rename = "ownerHere", skip_serializing_if = "is_empty")]
+    pub owner_here: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub computers: Vec<ProjectSyncComputer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSyncComputer {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "lastSynced", skip_serializing_if = "Option::is_none")]
+    pub last_synced: Option<String>,
+    #[serde(rename = "lastTry", skip_serializing_if = "Option::is_none")]
+    pub last_try: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSyncRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShareStatus {
     pub name: String,
     pub slots: i64,

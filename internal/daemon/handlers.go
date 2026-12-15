@@ -811,6 +811,8 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer s.stopLeadAPI(project)
 	name := r.PathValue("project")
+	// Synced with other computers, it isn't taken on again here.
+	s.syncDecline(r.Context(), name)
 	if err := s.store.RemoveProject(r.Context(), name); err != nil {
 		return err
 	}

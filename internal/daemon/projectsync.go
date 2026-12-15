@@ -78,6 +78,13 @@ import (
 // end to end. A secrets record holds names alone; the values travel sealed
 // with each pull and are never written to a record.
 //
+// Only a computer that syncs a project talks to the others: one that doesn't
+// would open sessions (and approval prompts) with every computer of the
+// account for nothing. A computer that syncs tells each of the others so
+// (POST /sync/nudge) when it writes something and every syncNudgeEvery; one
+// told so talks to it from then on, takes on what it syncs, and pulls at
+// once. A project removed here is declined: it isn't taken on again.
+//
 // Work in progress. While a project syncs, each of its agents' worktrees is
 // pushed every syncWIPEvery to refs/agentbox/wip/<branch> (agent.PushWIP),
 // as a pool runner's is, when it changed; its "agent" record says which
@@ -96,6 +103,18 @@ const (
 	syncPageRecords = 500
 	syncPageBytes   = 16 << 20
 	syncMaxBody     = 96 << 20
+	// A record whose chat alone changed is written again at most every
+	// syncChatEvery, its session every syncWIPEvery: each carries the whole
+	// conversation, and packing a session copies it out of the machine.
+	syncChatEvery = 2 * time.Minute
+	// syncNudgeEvery is how often a computer that syncs reminds the others
+	// it does, besides whenever it wrote something.
+	syncNudgeEvery = 10 * time.Minute
+	// Settings: the computers that told this one they sync (partners), and
+	// the projects removed here that aren't to be taken on again (declined),
+	// both JSON lists.
+	settingSyncPartners = "sync_partners"
+	settingSyncDeclined = "sync_declined"
 	// syncConnectPrefix is a synced computer in a remote agent's MachineID.
 	syncConnectPrefix = "connect:"
 	// syncDevicePrefix is how the service names a computer as a device.
@@ -125,6 +144,10 @@ type projectSyncState struct {
 	wip   map[string]string
 	wipAt map[string]time.Time
 	kick  chan struct{}
+	// nudged is when each computer was last told this one syncs.
+	nudged map[string]time.Time
+	// wrote says this round wrote records, so the others are told.
+	wrote bool
 	// pullHook, for tests, replaces the HTTP client.
 	http *http.Client
 }
@@ -133,7 +156,7 @@ func (st *projectSyncState) init() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.wip == nil {
-		st.wip, st.wipAt = map[string]string{}, map[string]time.Time{}
+		st.wip, st.wipAt, st.nudged = map[string]string{}, map[string]time.Time{}, map[string]time.Time{}
 		st.kick = make(chan struct{}, 1)
 	}
 }
@@ -259,11 +282,15 @@ func (s *Server) setProjectSync(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		// Another computer may sync this repository already: join it.
-		if found, ok := s.syncListedFor(ctx, p.Name); ok {
+		look, cancel := context.WithTimeout(ctx, 20*time.Second)
+		found, ok := s.syncListedFor(look, p.Name)
+		cancel()
+		if ok {
 			sp = state.SyncProject{Project: p.Name, SyncID: found.SyncID, Owner: found.Owner, OwnerName: found.OwnerName, Enabled: true, CreatedAt: found.CreatedAt}
 		} else {
 			sp = state.SyncProject{Project: p.Name, SyncID: newSyncID(), Owner: self, Enabled: true}
 		}
+		s.syncUndecline(ctx, sp.SyncID)
 		if err := s.store.SaveSyncProject(ctx, sp); err != nil {
 			return err
 		}
@@ -388,6 +415,11 @@ func (s *Server) syncServe(w http.ResponseWriter, r *http.Request, addr string) 
 			out.Projects = append(out.Projects, l)
 		}
 		_ = writeJSON(w, http.StatusOK, out)
+	case r.URL.Path == "/sync/nudge" && r.Method == http.MethodPost:
+		// The asker syncs projects: talk to it from now on, and now.
+		s.syncAddTo(ctx, settingSyncPartners, asker)
+		s.kickProjectSync()
+		_ = writeJSON(w, http.StatusOK, struct{}{})
 	case r.URL.Path == "/sync/pull" && r.Method == http.MethodPost:
 		var req syncPullRequest
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -497,13 +529,22 @@ func (s *Server) syncRound(ctx context.Context) {
 		s.logf("sync: %v", err)
 		return
 	}
+	syncing := false
+	s.projectSync.mu.Lock()
+	s.projectSync.wrote = false
+	s.projectSync.mu.Unlock()
 	for _, sp := range list {
 		if !sp.Enabled {
 			continue
 		}
+		syncing = true
 		if err := s.syncPublish(ctx, sp, self); err != nil {
 			s.logf("sync: writing %s's records: %v", sp.Project, err)
 		}
+	}
+	partners := s.syncList(ctx, settingSyncPartners)
+	if !syncing && len(partners) == 0 {
+		return
 	}
 	peers, err := s.syncComputers(ctx)
 	if err != nil {
@@ -514,7 +555,44 @@ func (s *Server) syncRound(ctx context.Context) {
 		if err := ctx.Err(); err != nil {
 			return
 		}
-		s.syncWith(ctx, self, p)
+		if !syncing && !slices.Contains(partners, p.ID) {
+			continue
+		}
+		s.syncWith(ctx, self, p, syncing)
+	}
+}
+
+// syncList and syncAddTo keep a JSON list of strings in a setting.
+func (s *Server) syncList(ctx context.Context, setting string) []string {
+	raw, _ := s.store.Setting(ctx, setting)
+	var out []string
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out
+}
+
+func (s *Server) syncAddTo(ctx context.Context, setting, v string) {
+	list := s.syncList(ctx, setting)
+	if slices.Contains(list, v) {
+		return
+	}
+	b, _ := json.Marshal(append(list, v))
+	_ = s.store.SetSetting(ctx, setting, string(b))
+}
+
+// syncUndecline takes a project back: turned on here again.
+func (s *Server) syncUndecline(ctx context.Context, id string) {
+	list := s.syncList(ctx, settingSyncDeclined)
+	if i := slices.Index(list, id); i >= 0 {
+		b, _ := json.Marshal(slices.Delete(list, i, i+1))
+		_ = s.store.SetSetting(ctx, settingSyncDeclined, string(b))
+	}
+}
+
+// syncDecline is a synced project removed here: it isn't taken on again.
+func (s *Server) syncDecline(ctx context.Context, project string) {
+	if sp, err := s.store.SyncProjectOf(ctx, project); err == nil {
+		s.syncAddTo(ctx, settingSyncDeclined, sp.SyncID)
+		_ = s.store.RemoveSyncProject(ctx, project)
 	}
 }
 
@@ -655,11 +733,25 @@ func (c *syncConnTo) projects(ctx context.Context) (syncProjectsReply, error) {
 
 // syncWith syncs every project this computer and p both sync, taking on
 // those p syncs that this one hasn't heard of.
-func (s *Server) syncWith(ctx context.Context, self string, p connect.Peer) {
+func (s *Server) syncWith(ctx context.Context, self string, p connect.Peer, syncing bool) {
 	conn, err := s.syncConn(ctx, p.ID)
 	var listed syncProjectsReply
 	if err == nil {
 		listed, err = conn.projects(ctx)
+	}
+	if err == nil && syncing {
+		st := &s.projectSync
+		st.mu.Lock()
+		due := st.wrote || time.Since(st.nudged[p.ID]) > syncNudgeEvery
+		st.mu.Unlock()
+		if due {
+			var ok struct{}
+			if err := conn.do(ctx, http.MethodPost, "/sync/nudge", struct{}{}, &ok); err == nil {
+				st.mu.Lock()
+				st.nudged[p.ID] = time.Now()
+				st.mu.Unlock()
+			}
+		}
 	}
 	if errors.Is(err, errResession) {
 		// Its session predates sync, or it ended it: forget it, and the
@@ -722,6 +814,9 @@ func (s *Server) syncAdopt(ctx context.Context, l syncListed, from connect.Peer)
 			_ = s.store.SaveSyncProject(ctx, sp)
 		}
 		return sp, err
+	}
+	if slices.Contains(s.syncList(ctx, settingSyncDeclined), l.SyncID) {
+		return state.SyncProject{SyncID: l.SyncID}, nil // removed here: not taken on again
 	}
 	p, cloned, err := s.peerProjectFor(ctx, l.Repo, true)
 	if err != nil {
@@ -929,6 +1024,9 @@ func (s *Server) syncApplySecrets(ctx context.Context, sp state.SyncProject, r s
 type ownRecord struct {
 	fp    string
 	build func() ([]byte, error)
+	// every, when set, is how often the record is written again when only
+	// the part of its fingerprint after the last "|" changed.
+	every time.Duration
 }
 
 // syncPublish writes a new version of each of this computer's records of sp
@@ -962,6 +1060,9 @@ func (s *Server) syncPublish(ctx context.Context, sp state.SyncProject, self str
 		if ok && !h.Deleted && h.FP == w.fp {
 			continue
 		}
+		if ok && !h.Deleted && w.every > 0 && time.Since(h.UpdatedAt) < w.every && fpHead(h.FP) == fpHead(w.fp) {
+			continue // only its chat moved, and it was written lately
+		}
 		body, err := w.build()
 		if errors.Is(err, errSyncKeep) {
 			continue
@@ -988,7 +1089,20 @@ func (s *Server) syncPublish(ctx context.Context, sp state.SyncProject, self str
 		out = append(out, state.SyncRecord{SyncID: sp.SyncID, Owner: self, Kind: h.Kind, Key: h.Key, Seq: seq, Deleted: true})
 		seq++
 	}
+	if len(out) > 0 {
+		s.projectSync.mu.Lock()
+		s.projectSync.wrote = true
+		s.projectSync.mu.Unlock()
+	}
 	return s.store.PutSyncRecords(ctx, out)
+}
+
+// fpHead is a fingerprint without its last "|" part.
+func fpHead(fp string) string {
+	if i := strings.LastIndex(fp, "|"); i >= 0 {
+		return fp[:i]
+	}
+	return ""
 }
 
 // syncOwnsKind says this computer makes records of kind itself, so one it no
@@ -1011,6 +1125,11 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 	out := map[string]ownRecord{}
 	add := func(kind, key, fp string, build func() ([]byte, error)) {
 		out[kind+"\x00"+key] = ownRecord{fp: fp, build: build}
+	}
+	throttle := func(kind, key string, every time.Duration) {
+		r := out[kind+"\x00"+key]
+		r.every = every
+		out[kind+"\x00"+key] = r
 	}
 	project := sp.Project
 	in := s.transferInstance()
@@ -1078,13 +1197,14 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 			return nil, err
 		}
 		if a.IsLead() {
-			add(syncKindLead, a.Name, chatFP, func() ([]byte, error) {
+			add(syncKindLead, a.Name, "|"+chatFP, func() ([]byte, error) {
 				items, err := s.syncItems(ctx, project, a.Name)
 				if err != nil {
 					return nil, err
 				}
 				return json.Marshal(syncLead{Name: a.Name, Chat: items})
 			})
+			throttle(syncKindLead, a.Name, syncChatEvery)
 			continue
 		}
 		if a.Status == state.AgentDestroying || a.ID == "" {
@@ -1092,7 +1212,7 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 		}
 		sa := syncAgent{ID: a.ID, Name: a.Name, Title: a.Title, AI: a.AI, Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit,
 			Status: a.Status, Activity: s.syncActivity(ctx, a), Computer: self, WIP: s.syncWIPOf(a.ID), CreatedAt: a.CreatedAt}
-		fp := strings.Join([]string{chatFP, sa.Title, sa.Branch, sa.Status, sa.Activity, sa.WIP}, "\x00")
+		fp := strings.Join([]string{sa.Title, sa.Branch, sa.Status, sa.Activity, sa.WIP}, "\x00") + "|" + chatFP
 		add(syncKindAgent, a.ID, fp, func() ([]byte, error) {
 			items, err := s.syncItems(ctx, project, a.Name)
 			if err != nil {
@@ -1101,13 +1221,15 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 			sa.Chat = items
 			return json.Marshal(sa)
 		})
-		add(syncKindSession, a.ID, chatFP, func() ([]byte, error) {
+		throttle(syncKindAgent, a.ID, syncChatEvery)
+		add(syncKindSession, a.ID, "|"+chatFP, func() ([]byte, error) {
 			packed, err := s.manager(io.Discard).PackSession(ctx, a)
 			if err != nil {
 				return nil, errSyncKeep
 			}
 			return json.Marshal(packed)
 		})
+		throttle(syncKindSession, a.ID, syncWIPEvery)
 	}
 	return out, nil
 }

@@ -146,6 +146,14 @@ func TestComputerSyncKeepsAProjectInStepAcrossTwoComputers(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Nobody syncs anything yet: neither computer reaches the other.
+	c.round()
+	for _, d := range []testDaemon{a, b} {
+		if phones, _ := d.srv.store.Phones(ctx); len(phones) != 0 {
+			t.Fatalf("a computer opened a session with no project synced: %+v", phones)
+		}
+	}
+
 	st, err := a.client.SetProjectSync(ctx, "hello-stack", api.ProjectSyncRequest{Enabled: true})
 	if err != nil || !st.Enabled || !st.OwnerHere || !st.Linked {
 		t.Fatalf("turning sync on: %+v %v", st, err)
@@ -233,6 +241,18 @@ func TestComputerSyncKeepsAProjectInStepAcrossTwoComputers(t *testing.T) {
 	c.round()
 	if n, _ := b.client.Notes(ctx, "hello-stack"); strings.Contains(n.Text, "Not synced") {
 		t.Fatal("A's notes reached B with sync off")
+	}
+
+	// Removed on B, it isn't cloned back.
+	if err := b.client.RemoveProject(ctx, "hello-stack"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.client.SetProjectSync(ctx, "hello-stack", api.ProjectSyncRequest{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.round()
+	if _, err := b.srv.store.Project(ctx, "hello-stack"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("B took a project it removed on again: %v", err)
 	}
 }
 

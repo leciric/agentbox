@@ -3482,6 +3482,27 @@ export interface ConnectOpen {
   approvalCode?: string;
 }
 
+export interface ProjectSync {
+  enabled: boolean;
+  linked: boolean;
+  owner?: ProjectSyncComputer;
+  ownerHere?: boolean;
+  computers: ProjectSyncComputer[];
+}
+
+export interface ProjectSyncComputer {
+  id: string;
+  name: string;
+  lastSynced?: string;
+  lastTry?: string;
+  error?: string;
+  approvalCode?: string;
+}
+
+export interface ProjectSyncRequest {
+  enabled: boolean;
+}
+
 export interface ShareStatus {
   name: string;
   slots: number;
