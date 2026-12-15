@@ -1,11 +1,11 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, ExternalLink, Laptop, Link2, LoaderCircle, LogIn, LogOut, MonitorSmartphone, Server, ShieldCheck } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, ExternalLink, LoaderCircle } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import type { EnvironmentTarget, HubAppPairing } from '../../preload';
-import type { HubDevice, HubPairingInfo, RemoteStatus } from '../../shared/api';
+import type { HubAppPairing } from '../../preload';
+import type { HubDevice, HubPairingInfo } from '../../shared/api';
 import { api } from '../lib/api';
-import { poolsOnHub } from '../lib/placement';
+import { hostOf } from '../lib/computers';
 import { useT } from '../lib/i18n';
 import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { QRCode } from './PhoneSettings';
@@ -13,191 +13,12 @@ import { Button } from './ui/button';
 import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Input } from './ui/input';
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
-function OnlineDot({ online }: { online?: boolean }) {
-  const t = useT();
-  return <span className={cn('size-2 shrink-0 rounded-full', online ? 'bg-emerald-400' : 'bg-faint')} aria-label={online ? t('shell.env.online') : t('shell.env.offline')} />;
-}
-
-// EnvironmentSwitcher picks what the app manages: this machine, or an
-// environment on a hub this app is connected to. Connecting is pairing: the
-// app asks the hub, and a device already connected approves it; a hub's
-// setup link connects at once. From here the app approves other devices, lists
-// and revokes them, and connects this machine's AgentBox to a hub in one click.
-export function EnvironmentSwitcher() {
-  const t = useT();
-  // In a browser the hub serving the page is the only hub, and there's no machine of your own to manage.
-  const web = 'web' in window.agentbox;
-  const queryClient = useQueryClient();
-  const target = useQuery({ queryKey: ['target'], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
-  const hubs = useQuery({ queryKey: ['hubs'], queryFn: () => window.agentbox.hubs.list(), staleTime: Infinity });
-  const environments = useQueries({
-    queries: (hubs.data ?? []).map((hub) => ({
-      queryKey: ['hub-environments', hub.url],
-      queryFn: () => window.agentbox.hubs.environments(hub.url),
-      refetchInterval: 10_000,
-    })),
-  });
-  const [connecting, setConnecting] = useState(false);
-  const [approving, setApproving] = useState<string | null>(null);
-  const [listing, setListing] = useState<string | null>(null);
-  const [connectingThis, setConnectingThis] = useState<string | null>(null);
-
-  useEffect(() => window.agentbox.target.onChange((t) => queryClient.setQueryData(['target'], t)), [queryClient]);
-
-  const select = useMutation({
-    mutationFn: (next: EnvironmentTarget) => window.agentbox.target.set(next),
-    onError: (err) => toast(t('shell.env.switchFailed'), { description: errorMessage(err) }),
-  });
-  const logout = useMutation({
-    mutationFn: (url: string) => window.agentbox.hubs.logout(url),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['hubs'] }),
-  });
-
-  const current = target.data;
-  const remote = current?.kind === 'hub';
-  const hubIndex = remote ? (hubs.data ?? []).findIndex((h) => h.url === current.hub) : -1;
-  const currentEnvironment = hubIndex >= 0 ? environments[hubIndex]?.data?.find((e) => e.id === current?.environmentId) : undefined;
-  // This machine's own connection to a hub, which only the app managing it
-  // can change.
-  const local = !web && current?.kind === 'local';
-  // A hub with no environment is often only a pool's (Settings → General →
-  // Pools): it is listed as that, not as an AgentBox to manage.
-  const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: !web && (hubs.data?.length ?? 0) > 0 });
-  const remoteStatus = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && (hubs.data?.length ?? 0) > 0, refetchInterval: 10_000 });
-
-  return (
-    <>
-      <Menu>
-        <MenuTrigger asChild>
-          <button
-            data-environment-switcher={remote ? current.environmentName : 'local'}
-            className="flex w-full items-center gap-2.5 rounded-xl border border-line bg-surface-faint px-2.5 py-2 text-left transition hover:border-line-vivid hover:bg-surface"
-          >
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-tertiary ring-1 ring-inset ring-line">
-              {remote ? <Server className="size-3.5" /> : <Laptop className="size-3.5" />}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ui font-medium text-primary">{remote ? current.environmentName : t('shell.env.thisMachine')}</span>
-              <span className="block truncate text-caption text-subtle">{remote ? hostOf(current.hub ?? '') : t('shell.env.local')}</span>
-            </span>
-            {remote && <OnlineDot online={currentEnvironment?.online} />}
-            <ChevronsUpDown className="size-3.5 shrink-0 text-subtle" />
-          </button>
-        </MenuTrigger>
-        <MenuContent align="start" className="w-[256px]">
-          <MenuLabel>{t('shell.env.environments')}</MenuLabel>
-          {!web && (
-            <MenuItem icon={Laptop} data-environment-option="local" onSelect={() => select.mutate({ kind: 'local' })} hint={!remote ? <Check className="size-3.5 text-brand-300" /> : t('shell.env.local')}>
-              {t('shell.env.thisMachine')}
-            </MenuItem>
-          )}
-          {hubs.data?.map((hub, i) => {
-            const empty = environments[i]?.data?.length === 0;
-            const onPools = poolsOnHub(hub.url, pools.data);
-            if (empty) {
-              // Nothing to manage on it: one line says what it is, and this
-              // machine can still become its first environment.
-              return (
-                <Fragment key={hub.url}>
-                  {(!web || i > 0) && <MenuSeparator />}
-                  <MenuLabel>
-                    <span className="flex min-w-0 items-center gap-1.5" data-hub-no-environments={onPools.length ? 'pool' : 'empty'}>
-                      {onPools.length > 0 && <Cloud className="size-3 shrink-0" />}
-                      <span className="truncate">{hostOf(hub.url)}</span>
-                    </span>
-                  </MenuLabel>
-                  <div className="px-2.5 pb-1.5 text-xs leading-snug text-subtle">{onPools.length > 0 ? t('shell.env.poolHub', { pools: onPools.join(', '), count: onPools.length }) : t('shell.env.none')}</div>
-                  {local && <ConnectThisItem hub={hub.url} status={remoteStatus.data} onSelect={() => setConnectingThis(hub.url)} />}
-                  <MenuItem icon={LogOut} onSelect={() => logout.mutate(hub.url)} hint={hub.email}>
-                    {t('shell.env.signOut')}
-                  </MenuItem>
-                </Fragment>
-              );
-            }
-            return (
-            <Fragment key={hub.url}>
-              {(!web || i > 0) && <MenuSeparator />}
-              <MenuLabel>{hostOf(hub.url)}</MenuLabel>
-              {environments[i]?.isPending && <div className="px-2.5 py-1.5 text-xs text-subtle">{t('common.loading')}</div>}
-              {environments[i]?.error && <div className="px-2.5 py-1.5 text-xs text-rose-300">{errorMessage(environments[i].error)}</div>}
-              {environments[i]?.data?.map((env) => {
-                const selected = remote && current.hub === hub.url && current.environmentId === env.id;
-                return (
-                  <MenuItem
-                    key={env.id}
-                    icon={Server}
-                    data-environment-option={env.name}
-                    data-online={env.online}
-                    onSelect={() => select.mutate({ kind: 'hub', hub: hub.url, environmentId: env.id, environmentName: env.name })}
-                    hint={selected ? <Check className="size-3.5 text-brand-300" /> : <OnlineDot online={env.online} />}
-                  >
-                    <span className="flex flex-col">
-                      <span>{env.name}</span>
-                      <span className="text-caption text-subtle">{env.online ? `${t('shell.env.online')}${env.hostname ? ` · ${env.hostname}` : ''}` : t('shell.env.offline')}</span>
-                    </span>
-                  </MenuItem>
-                );
-              })}
-              {local && <ConnectThisItem hub={hub.url} status={remoteStatus.data} onSelect={() => setConnectingThis(hub.url)} />}
-              <MenuItem icon={ShieldCheck} data-hub-approve onSelect={() => setApproving(hub.url)}>
-                {t('shell.env.approve')}
-              </MenuItem>
-              <MenuItem icon={MonitorSmartphone} data-hub-devices onSelect={() => setListing(hub.url)}>
-                {t('shell.env.devices')}
-              </MenuItem>
-              <MenuItem icon={LogOut} onSelect={() => logout.mutate(hub.url)} hint={hub.email}>
-                {t('shell.env.signOut')}
-              </MenuItem>
-            </Fragment>
-            );
-          })}
-          {!web && (
-            <>
-              <MenuSeparator />
-              <MenuItem icon={LogIn} onSelect={() => setConnecting(true)}>
-                {t('shell.env.connect')}
-              </MenuItem>
-            </>
-          )}
-        </MenuContent>
-      </Menu>
-      <ConnectHubDialog open={connecting} onOpenChange={setConnecting} />
-      <ApproveDeviceDialog hub={approving} onClose={() => setApproving(null)} />
-      <DevicesDialog hub={listing} onClose={() => setListing(null)} />
-      <ConnectThisDialog hub={connectingThis} onClose={() => setConnectingThis(null)} />
-    </>
-  );
-}
-
-// ConnectThisItem connects the AgentBox this app manages to a hub, or says
-// that it is.
-function ConnectThisItem({ hub, status, onSelect }: { hub: string; status?: RemoteStatus; onSelect: () => void }) {
-  const t = useT();
-  if (status?.configured && status.hub === hub) {
-    return (
-      <MenuItem icon={Laptop} disabled data-hub-connected-this hint={<OnlineDot online={status.connected} />}>
-        {t('shell.env.thisConnected')}
-      </MenuItem>
-    );
-  }
-  return (
-    <MenuItem icon={Link2} data-hub-connect-this onSelect={onSelect}>
-      {t('shell.env.connectThis')}
-    </MenuItem>
-  );
-}
-
-function ConnectHubDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+// The dialogs Settings → Computers (Computers.tsx) opens for a hub: signing in
+// to one, approving a device there, its devices, and connecting this
+// computer's AgentBox to it. Connecting is pairing: the app asks the hub, and a
+// device already connected approves it; a hub's setup link connects at once.
+export function ConnectHubDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [input, setInput] = useState('https://');
@@ -377,7 +198,7 @@ function PairingDetails({ info }: { info: HubPairingInfo }) {
 
 // ApproveDeviceDialog approves a device or an environment asking to connect
 // to a hub, by the code it shows.
-function ApproveDeviceDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
+export function ApproveDeviceDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [code, setCode] = useState('');
@@ -460,7 +281,7 @@ function ApproveDeviceDialog({ hub, onClose }: { hub: string | null; onClose: ()
 }
 
 // DevicesDialog lists what's signed in to a hub, and revokes it.
-function DevicesDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
+export function DevicesDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const devices = useQuery({ queryKey: ['hub-devices', hub], queryFn: () => window.agentbox.hubs.devices(hub ?? ''), enabled: hub !== null });
@@ -525,7 +346,7 @@ function DevicesDialog({ hub, onClose }: { hub: string | null; onClose: () => vo
 // ConnectThisDialog connects the AgentBox this app manages to a hub as an
 // environment, in one click: its daemon asks the hub, and this app, connected
 // to the hub, approves the code it was given, as any device would.
-function ConnectThisDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
+export function ConnectThisDialog({ hub, onClose }: { hub: string | null; onClose: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [step, setStep] = useState<'asking' | 'approving' | 'connecting' | 'done'>('asking');

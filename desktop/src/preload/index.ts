@@ -230,6 +230,10 @@ export interface HubEnvironment {
   version?: string;
   hostname?: string;
   createdAt: string;
+  // Where its devices reach it directly, when the hub gave it an address
+  // (hubapi.HubEnvironment); an AgentBox server the hub runs itself has none.
+  transport?: string;
+  address?: string;
 }
 
 function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void): () => void {
