@@ -97,3 +97,12 @@ func TestOriginOf(t *testing.T) {
 		}
 	}
 }
+
+// The clients compute the same proof (desktop/src/shared/computers/hello.test.ts).
+func TestHelloProofVector(t *testing.T) {
+	t.Parallel()
+	sum := sha256.Sum256([]byte("tok"))
+	if got := api.HelloProof(hex.EncodeToString(sum[:]), "comp-1", "n"); got != "a7c0ad5315747f2c3d9e03cd369e811aa1999c8671f30c5b12535ef24638b569" {
+		t.Errorf("HelloProof = %s", got)
+	}
+}
