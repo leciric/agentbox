@@ -47,7 +47,7 @@ import { useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
 import { useConnection } from '../lib/events';
 import { cn, errorMessage } from '../lib/utils';
-import { reconnectNow } from './bridge';
+import { lanRoot, reconnectNow } from './bridge';
 import { parseRoute, routeHash, type Route } from './route';
 import { InstallNote } from './Install';
 import { PlainHTTPNote } from './PhonePair';
@@ -596,10 +596,10 @@ function ChatList({ phone, chats, onOpen }: { phone: T.LANPhone; chats: Chats; o
   const offline = useConnection().state !== 'connected';
   const unpair = useMutation({
     mutationFn: async () => {
-      const res = await fetch('/lan/unpair', { method: 'POST', credentials: 'same-origin' });
+      const res = await fetch(`${lanRoot}lan/unpair`, { method: 'POST', credentials: 'same-origin' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
     },
-    onSuccess: () => location.replace('/'),
+    onSuccess: () => location.replace(lanRoot),
     onError: (err) => toast.error(errorMessage(err)),
   });
 

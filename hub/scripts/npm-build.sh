@@ -28,7 +28,7 @@ for p in "${platforms[@]}"; do
   mkdir -p "$dir/bin"
   echo "building @agentbox-hub/$key"
   (cd "$root" && CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath \
-    -ldflags "-s -w -X main.version=$version" -o "$dir/bin/$exe" ./cmd/agentbox-hub)
+    -tags noagentbox -ldflags "-s -w -X main.version=$version" -o "$dir/bin/$exe" ./cmd/agentbox-hub)
   chmod +x "$dir/bin/$exe"
   echo "The $os $cpu binary of agentbox-hub, the AgentBox hub. Install agentbox-hub instead." > "$dir/README.md"
   node -e '

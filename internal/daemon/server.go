@@ -109,6 +109,13 @@ type Config struct {
 	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
 	// saved as the pool as the daemon starts, replacing one of that name.
 	PoolHub, PoolToken string
+	// PhoneURL is where phones reach this daemon through the program that
+	// embeds it (the hub of an AgentBox server, at its /phone/), which
+	// passes their requests on to hubapi.EnvironmentPhonePath on the
+	// daemon's own listener, saying in X-Forwarded-For, -Host and -Proto
+	// who asked and where. It is then the address phones pair with, in
+	// place of a port of the daemon's own. Empty: none.
+	PhoneURL string
 }
 
 type Server struct {
@@ -1726,7 +1733,11 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/lan/web/{version}/files/{path...}", s.putLANWebFile)
 	h("POST /v1/lan/web/{version}", s.installLANWeb)
 	patterns = append(patterns, lanNetPrefix+"/")
-	mux.Handle(lanNetPrefix+"/", http.StripPrefix(lanNetPrefix, s.lanHandler(lanViaSocket)))
+	netVia := lanViaSocket
+	if s.cfg.PhoneURL != "" {
+		netVia = lanViaHub
+	}
+	mux.Handle(lanNetPrefix+"/", http.StripPrefix(lanNetPrefix, s.lanHandler(netVia)))
 
 	h("POST /v1/snaps", s.takeSnap)
 	h("GET /v1/snaps", s.listSnaps)

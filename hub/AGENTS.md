@@ -8,6 +8,12 @@ lintingdotdev/agentbox-hub until #547 brought it back. The two halves share only
 (`TestHubImportsOnlyHubapi`). `internal/` can't import the hub, which Go's `internal/` rule
 enforces, and `hubapi/` must never import `internal/` or the rest of this module.
 
+The one exception is `agentbox-hub --agentbox` (an AgentBox server): the hub runs AgentBox's
+daemon in its own process, and only `cmd/agentbox-hub/agentbox_daemon.go`, built on Linux,
+imports it. The daemon is served as one more environment of the hub's owner, through a tunnel
+made in memory (`hub.ServeLocal`, `internal/hub/local.go`), and phones reach it at `/phone/`. The
+npm packages are built with `-tags noagentbox`, which leaves it out (half the binary's size).
+
 ```bash
 go test ./hub/... ./hubapi/...
 go build -o bin/agentbox-hub ./hub/cmd/agentbox-hub

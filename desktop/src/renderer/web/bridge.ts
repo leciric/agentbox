@@ -20,6 +20,12 @@ import { webStreams } from './streams.ts';
 // lan says a daemon serves this page to a phone, not a hub.
 export const lan = document.querySelector('meta[name="agentbox-lan"]') !== null;
 
+// lanRoot is where the daemon serves a phone this page: / on its own port or
+// tunnel, or a path of the hub that serves the daemon (/phone/ on an
+// AgentBox server). The page is always at its root, as the app routes in the
+// fragment, so /lan and /api are under it.
+export const lanRoot = new URL('./', location.href).pathname;
+
 const storageKey = 'agentbox.environment';
 
 function loadTarget(): EnvironmentTarget {
@@ -35,7 +41,7 @@ function loadTarget(): EnvironmentTarget {
 
 let target = loadTarget();
 const targetListeners = new Set<(t: EnvironmentTarget) => void>();
-const apiBase = () => (lan ? '/api' : `/v1/environments/${encodeURIComponent(target.environmentId ?? '')}/api`);
+const apiBase = () => (lan ? `${lanRoot}api` : `/v1/environments/${encodeURIComponent(target.environmentId ?? '')}/api`);
 
 async function hubCall<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
@@ -107,7 +113,7 @@ function followEvents() {
     if (lan) {
       // A phone that was unpaired meanwhile is sent back to pairing.
       setConnection({ state: 'disconnected', error: t('web.phone.unreachable') });
-      void fetch('/lan/session', { credentials: 'same-origin' })
+      void fetch(`${lanRoot}lan/session`, { credentials: 'same-origin' })
         .then((res) => {
           if (res.status === 401) location.reload();
         })

@@ -43,6 +43,9 @@ const usageSample = time.Second
 
 // sampleUsage measures what every agent uses now, and keeps it.
 func (s *Server) sampleUsage(ctx context.Context) {
+	if s.onServer() {
+		return // its agents' machines are pods, which no Incus lists
+	}
 	host, agents, err := s.manager(nil).Usage(ctx, usageSample)
 	if err != nil {
 		s.logf("sampling usage: %v", err)

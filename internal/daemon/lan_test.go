@@ -422,6 +422,71 @@ func TestPhoneThroughTheVMsHost(t *testing.T) {
 	}
 }
 
+// Embedded in the hub of an AgentBox server (Config.PhoneURL), the daemon
+// opens no port: phones pair with the hub's address, and come through the
+// hub, which says who they are and where they asked, over https.
+func TestPhoneThroughTheHub(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{phoneURL: "https://hub.example.com/phone/"})
+	ctx := context.Background()
+	on := true
+	st, err := d.client.UpdateLAN(ctx, api.UpdateLANRequest{Enabled: &on})
+	if err != nil || !st.Listening || st.Error != "" || len(st.URLs) != 1 || st.URLs[0] != "https://hub.example.com/phone/" {
+		t.Fatalf("on = %+v, %v", st, err)
+	}
+	d.srv.lan.mu.Lock()
+	opened := d.srv.lan.srv != nil
+	d.srv.lan.mu.Unlock()
+	if opened {
+		t.Error("the daemon opened a port of its own behind the hub")
+	}
+	pairing, err := d.client.PairLAN(ctx)
+	if err != nil || !strings.HasPrefix(pairing.URLs[0], "https://hub.example.com/phone/#pair=") {
+		t.Fatalf("pairing = %+v, %v", pairing, err)
+	}
+	via := []string{"X-Forwarded-For", "203.0.113.9", "X-Forwarded-Host", "hub.example.com", "X-Forwarded-Proto", "https"}
+	phone := newPhone(t, "http://daemon"+lanNetPrefix, d.client.HTTPClient().Transport)
+	// Another site's page can't pair.
+	if code, _ := phone.do("POST", "/lan/pair", `{"secret":"x","name":"iPhone"}`, append(via, "Origin", "https://evil.example")...); code != http.StatusForbidden {
+		t.Errorf("pairing from another origin = %d", code)
+	}
+	req, _ := http.NewRequest("POST", "http://daemon"+lanNetPrefix+"/lan/pair", strings.NewReader(`{"secret":"`+secretOf(t, pairing)+`","name":"iPhone"}`))
+	for i := 0; i+1 < len(via); i += 2 {
+		req.Header.Set(via[i], via[i+1])
+	}
+	req.Header.Set("Origin", "https://hub.example.com")
+	resp, err := phone.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Strict-Transport-Security") == "" {
+		t.Fatalf("pairing through the hub = %d, %v", resp.StatusCode, resp.Header)
+	}
+	var cookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == lanCookie {
+			cookie = c
+		}
+	}
+	if cookie == nil || !cookie.Secure {
+		t.Errorf("the phone's cookie over the hub's https = %+v", cookie)
+	}
+	// The jar keeps a Secure cookie off plain http: send it by hand.
+	req, _ = http.NewRequest("GET", "http://daemon"+lanNetPrefix+"/api/v1/agents", nil)
+	req.AddCookie(&http.Cookie{Name: lanCookie, Value: cookie.Value})
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if resp, err := phone.http.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("paired GET through the hub = %v, %v", resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	st, _ = d.client.LAN(ctx)
+	if len(st.Phones) != 1 || st.Phones[0].LastAddr != "203.0.113.9" {
+		t.Errorf("Phones = %+v", st.Phones)
+	}
+}
+
 // In a VM on a Mac or Windows, the daemon leaves the port to the process on
 // that computer that opens it there (lan.Forward), whose report is what
 // phones reach, firewall warning included.
