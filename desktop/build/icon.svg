@@ -12,7 +12,7 @@
   </defs>
   <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)"/>
   <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#shine)"/>
-  <g transform="translate(106 106) scale(12.5)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(67.6 67.6) scale(15.7)" fill="none" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
     <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
     <path d="m3.3 7 8.7 5 8.7-5"/>
     <path d="M12 22V12"/>
