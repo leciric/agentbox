@@ -1,0 +1,1200 @@
+package daemon
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"agentbox/internal/api"
+	"agentbox/internal/connect"
+	"agentbox/internal/state"
+
+	"github.com/coder/websocket"
+)
+
+// The account's other AgentBox Connect computers, shown by the app as this
+// one's own: their agents and, in a synced project, their lead's chat
+// sessions sit in this computer's project, and open in the app's own views,
+// with every request about them sent there over this computer's Connect
+// session with it (connectpeers.go), as shared projects' are sent to their
+// owner (shareremote.go). And a whole computer, which the app switches a
+// window to as it does to a hub's environment.
+//
+// Mounted. In a project here, a thing of computer <id> is named "<name>@<id>":
+// agent-03@k3j2h1g0f9 (ref pawly/agent-03@k3j2h1g0f9), and a session of its
+// lead's chat "<session>@<id>" (ref pawly/lead.<session>@<id>; its main
+// session is "main@<id>"). Connect machine ids are lower-case letters and
+// digits, and no agent's name or session's id has an "@". mountProxy, in
+// front of the socket's API:
+//
+//   - adds them to GET /v1/agents and GET /v1/projects/{p}/sessions, with
+//     api.Agent.Computer and api.LeadSession.Computer set. What is listed
+//     is what the computer last answered, read again in the background when
+//     older than mountFresh, so a list never waits on another computer;
+//     before it first answers, and while it can't be reached, they are made
+//     from what this computer already holds: the remote agents its notices
+//     and sync keep (state.RemoteAgent), and the synced "lead" records.
+//   - sends every route about one of them to its computer, as
+//     /lan/peer/api/<route> there with the project and name as it knows
+//     them (the project found by its repository, as its lead's routes are),
+//     and names them as they are known here in what comes back.
+//   - while one is opened, follows that computer's events of the project
+//     (/lan/peer/stream?project=), renamed and published here, so its chat
+//     streams; until mountIdle after the last request about it.
+//   - while the computer can't be reached, answers a chat's read from its last
+//     synced copy (the "agent" and "lead" records), and refuses the rest,
+//     saying it is offline.
+//
+// A whole computer: /v1/connect/machines/{id}/api/<route> is <route> on that
+// computer, its events as server-sent events like this daemon's own
+// (connectEnvironment); main/connection.ts sends a window's requests there.
+//
+// The other computer serves /lan/peer/api/ (connectPeerServeAPI) and
+// /lan/peer/stream only for a session the service asked for on behalf of
+// one of the account's computers (state.Phone.ConnectMachine), as its lead's
+// routes: the account's computers are the same person's. It refuses what
+// would reach further than that computer's own agents and projects
+// (connectNever): its credentials and secrets, its Connect sign-in, pairing
+// and the sessions of other devices.
+
+const (
+	// mountSep is between the name of another computer's agent or session
+	// and that computer's Connect id.
+	mountSep = "@"
+	// connectAPIPath is what another computer's routes are reached under.
+	connectAPIPath = connectPeerPath + "/api"
+	// connectStreamPath is another computer's events.
+	connectStreamPath = connectPeerPath + "/stream"
+	// mountFresh is how old a computer's list may be before it is read
+	// again; mountIdle how long its events are followed after the last
+	// request about it; mountDownFor how long one that couldn't be reached
+	// is taken for off before it is tried again for a request.
+	mountFresh   = 5 * time.Second
+	mountIdle    = 3 * time.Minute
+	mountDownFor = 15 * time.Second
+)
+
+var connectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// splitMount is a name here split into the name on its computer and that
+// computer's id.
+func splitMount(name string) (base, machine string, ok bool) {
+	i := strings.LastIndex(name, mountSep)
+	if i <= 0 {
+		return "", "", false
+	}
+	base, machine = name[:i], name[i+1:]
+	if !connectIDPattern.MatchString(machine) {
+		return "", "", false
+	}
+	return base, machine, true
+}
+
+// mounts is what this computer keeps of the others' agents and sessions.
+type mounts struct {
+	mu       sync.Mutex
+	lists    map[string]*mountList    // by mountKey
+	projects map[string]mountProject  // the project's name there, by mountKey
+	down     map[string]time.Time     // computers that couldn't be reached, and when
+	relays   map[string]*mountRelay   // by mountKey
+	fetch    func(m, project string)  // tests: replaces refreshMount
+}
+
+type mountList struct {
+	agents   []api.Agent
+	sessions []api.LeadSession
+	at       time.Time // when it last answered
+	tried    time.Time // when it was last asked
+	busy     bool
+}
+
+type mountProject struct {
+	name string
+	at   time.Time
+}
+
+type mountRelay struct {
+	touched time.Time
+}
+
+func mountKey(machine, project string) string { return machine + "\x00" + project }
+
+// mountMachine is another computer with something in a project here.
+type mountMachine struct {
+	ID, Name string
+	// Synced says the project is synced with it, which shows its sessions.
+	Synced bool
+	// Agents are its agents in the project this computer knows of.
+	Agents []state.RemoteAgent
+}
+
+func (m mountMachine) peer() connect.Peer { return connect.Peer{ID: m.ID, Name: m.Name} }
+
+func (m mountMachine) on(online bool) *api.OnComputer {
+	return &api.OnComputer{ID: m.ID, Name: m.Name, Online: online}
+}
+
+// mountMachines are the other computers with agents or sessions in project.
+func (s *Server) mountMachines(ctx context.Context, project string) []mountMachine {
+	if project == "" || strings.Contains(project, remoteSep) || project == state.HomeProject {
+		return nil
+	}
+	var out []mountMachine
+	at := map[string]int{}
+	get := func(id, name string) *mountMachine {
+		i, ok := at[id]
+		if !ok {
+			i = len(out)
+			at[id] = i
+			out = append(out, mountMachine{ID: id, Name: cmp.Or(name, id)})
+		}
+		if name != "" {
+			out[i].Name = name
+		}
+		return &out[i]
+	}
+	if rows, err := s.store.RemoteAgents(ctx, project); err == nil {
+		for _, a := range rows {
+			id, ok := strings.CutPrefix(a.MachineID, connectOriginPrefix)
+			if !ok || !connectIDPattern.MatchString(id) {
+				continue
+			}
+			m := get(id, a.MachineName)
+			if a.Status != "retired" {
+				m.Agents = append(m.Agents, a)
+			}
+		}
+	}
+	if sp, err := s.store.SyncProjectOf(ctx, project); err == nil && sp.Enabled {
+		self := s.syncSelf(ctx)
+		if peers, err := s.store.SyncPeers(ctx, sp.SyncID); err == nil {
+			for _, p := range peers {
+				if p.MachineID == "" || p.MachineID == self || !connectIDPattern.MatchString(p.MachineID) {
+					continue
+				}
+				get(p.MachineID, p.Name).Synced = true
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) mountMachine(ctx context.Context, project, id string) (mountMachine, bool) {
+	for _, m := range s.mountMachines(ctx, project) {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return mountMachine{}, false
+}
+
+func (s *Server) mountIsDown(id string) bool {
+	s.mounts.mu.Lock()
+	defer s.mounts.mu.Unlock()
+	at, ok := s.mounts.down[id]
+	return ok && time.Since(at) < mountDownFor
+}
+
+// mountWasDown says whether computer id was taken for off last time.
+func (s *Server) mountWasDown(id string) bool {
+	s.mounts.mu.Lock()
+	defer s.mounts.mu.Unlock()
+	_, ok := s.mounts.down[id]
+	return ok
+}
+
+// mountReached records whether computer id answered, and reports whether
+// that changed.
+func (s *Server) mountReached(id string, ok bool) bool {
+	s.mounts.mu.Lock()
+	defer s.mounts.mu.Unlock()
+	if s.mounts.down == nil {
+		s.mounts.down = map[string]time.Time{}
+	}
+	_, was := s.mounts.down[id]
+	if ok {
+		delete(s.mounts.down, id)
+		return was
+	}
+	s.mounts.down[id] = time.Now()
+	return !was
+}
+
+// mountProjectName is what project is called on computer m, found by its
+// repository.
+func (s *Server) mountProjectName(ctx context.Context, m mountMachine, project string) (string, error) {
+	key := mountKey(m.ID, project)
+	s.mounts.mu.Lock()
+	p, ok := s.mounts.projects[key]
+	s.mounts.mu.Unlock()
+	if ok && time.Since(p.at) < 10*time.Minute {
+		return p.name, nil
+	}
+	repo, err := s.projectRepo(ctx, project)
+	if err != nil {
+		return "", err
+	}
+	h := http.Header{}
+	h.Set(headerPeerRepo, repo)
+	var found peerProjectAnswer
+	if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectPeerPath+"/project", h, nil, &found); err != nil {
+		return "", err
+	}
+	if !found.Has {
+		return "", fmt.Errorf("%s has no project cloned from %s", m.Name, repo)
+	}
+	s.mounts.mu.Lock()
+	if s.mounts.projects == nil {
+		s.mounts.projects = map[string]mountProject{}
+	}
+	s.mounts.projects[key] = mountProject{name: found.Project, at: time.Now()}
+	s.mounts.mu.Unlock()
+	return found.Project, nil
+}
+
+// mountList is what computer m last listed of project, read again in the
+// background when stale. ok is false when it never answered.
+func (s *Server) mountListOf(m mountMachine, project string) (mountList, bool) {
+	key := mountKey(m.ID, project)
+	s.mounts.mu.Lock()
+	if s.mounts.lists == nil {
+		s.mounts.lists = map[string]*mountList{}
+	}
+	l := s.mounts.lists[key]
+	if l == nil {
+		l = &mountList{}
+		s.mounts.lists[key] = l
+	}
+	got, ok := *l, !l.at.IsZero()
+	refresh := !l.busy && time.Since(l.tried) >= mountFresh
+	if refresh {
+		l.busy, l.tried = true, time.Now()
+	}
+	fetch := s.mounts.fetch
+	s.mounts.mu.Unlock()
+	if refresh {
+		if fetch != nil {
+			go fetch(m.ID, project)
+		} else {
+			go s.refreshMount(m, project)
+		}
+	}
+	return got, ok
+}
+
+// refreshMount reads computer m's agents (and sessions, when synced) of
+// project, and tells the app when what it shows changed.
+func (s *Server) refreshMount(m mountMachine, project string) {
+	ctx := s.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	agents, sessions, err := s.fetchMount(ctx, m, project)
+	key := mountKey(m.ID, project)
+	s.mounts.mu.Lock()
+	l := s.mounts.lists[key]
+	if l == nil {
+		l = &mountList{}
+		s.mounts.lists[key] = l
+	}
+	l.busy = false
+	var changed bool
+	if err == nil {
+		changed = !sameJSON(l.agents, agents) || !sameJSON(l.sessions, sessions) || l.at.IsZero()
+		l.agents, l.sessions, l.at = agents, sessions, time.Now()
+	}
+	s.mounts.mu.Unlock()
+	flipped := s.mountReached(m.ID, err == nil)
+	if err != nil && flipped {
+		s.logf("connect: %s can't be reached for %s's agents: %v", m.Name, project, err)
+	}
+	if changed || flipped {
+		s.publishMountChange(project, m.ID)
+	}
+}
+
+// publishMountChange tells the app a project's mounted agents and sessions
+// changed: an agent change for a ref it has no agent by makes it read the
+// list again (renderer/lib/events.ts).
+func (s *Server) publishMountChange(project, machine string) {
+	s.events.publish(api.EventAgent, api.AgentChange{Ref: project + "/" + mountSep + machine, State: "unknown"})
+	s.events.publish(api.EventLeadSessions, api.LeadSessionsChange{Project: project})
+}
+
+func sameJSON(a, b any) bool {
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string) ([]api.Agent, []api.LeadSession, error) {
+	rp, err := s.mountProjectName(ctx, m, project)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := mountRenamer{local: project, remote: rp, machine: m.ID, on: m.on(true)}
+	var raw json.RawMessage
+	if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectAPIPath+"/v1/agents?project="+url.QueryEscape(rp), nil, nil, &raw); err != nil {
+		return nil, nil, err
+	}
+	known := map[string]bool{}
+	for _, a := range m.Agents {
+		known[a.Agent] = true
+	}
+	var all []api.Agent
+	if err := json.Unmarshal(r.rename(raw), &all); err != nil {
+		return nil, nil, err
+	}
+	agents := []api.Agent{}
+	for _, a := range all {
+		base, _, _ := splitMount(a.Name)
+		if a.Project == project && (known[base] || m.Synced) && a.Computer != nil {
+			agents = append(agents, a)
+		}
+	}
+	sessions := []api.LeadSession{}
+	if m.Synced {
+		raw = nil
+		if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectAPIPath+"/v1/projects/"+url.PathEscape(rp)+"/sessions", nil, nil, &raw); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(r.rename(raw), &sessions); err != nil {
+			return nil, nil, err
+		}
+	}
+	return agents, sessions, nil
+}
+
+// mountedAgents are the other computers' agents in project, as listed here.
+func (s *Server) mountedAgents(ctx context.Context, project string) []api.Agent {
+	var out []api.Agent
+	for _, m := range s.mountMachines(ctx, project) {
+		l, ok := s.mountListOf(m, project)
+		online := !s.mountWasDown(m.ID)
+		if ok {
+			for _, a := range l.agents {
+				a.Computer = m.on(online)
+				out = append(out, a)
+			}
+			continue
+		}
+		out = append(out, s.syncedAgents(ctx, project, m, online)...)
+	}
+	return out
+}
+
+// syncedAgents are computer m's agents in project as this computer last
+// knew them, before it answers or while it can't be reached.
+func (s *Server) syncedAgents(ctx context.Context, project string, m mountMachine, online bool) []api.Agent {
+	var out []api.Agent
+	for _, a := range m.Agents {
+		name := a.Agent + mountSep + m.ID
+		st := "stopped"
+		if a.Status == "creating" || a.Status == "working" || a.Status == "asking" {
+			st = "running"
+		}
+		out = append(out, api.Agent{
+			Ref: project + "/" + name, Project: project, Name: name, Title: a.Title, Branch: a.Branch,
+			State: st, CreatedAt: a.UpdatedAt, Computer: m.on(online),
+		})
+	}
+	if sa, ok := s.syncedAgentRecords(ctx, project, m.ID); ok {
+		for i := range out {
+			base, _, _ := splitMount(out[i].Name)
+			if r, ok := sa[base]; ok {
+				out[i].AI, out[i].BaseRef, out[i].BaseCommit = r.AI, r.BaseRef, r.BaseCommit
+				out[i].Autonomous, out[i].CreatedAt = r.Autonomous, r.CreatedAt
+				if out[i].AI != "" {
+					out[i].Interface = cmp.Or(r.Interface, "chat")
+				}
+			}
+		}
+	}
+	return out
+}
+
+// syncedAgentRecords are computer m's synced "agent" records of project, by
+// the agent's name.
+func (s *Server) syncedAgentRecords(ctx context.Context, project, machine string) (map[string]syncAgent, bool) {
+	sp, err := s.store.SyncProjectOf(ctx, project)
+	if err != nil {
+		return nil, false
+	}
+	recs, err := s.store.SyncRecordsOfOwnerKind(ctx, sp.SyncID, machine, syncKindAgent)
+	if err != nil {
+		return nil, false
+	}
+	out := map[string]syncAgent{}
+	for _, r := range recs {
+		if r.Kind != syncKindAgent || r.Deleted {
+			continue
+		}
+		var a syncAgent
+		if json.Unmarshal(r.Body, &a) == nil && a.Name != "" {
+			out[a.Name] = a
+		}
+	}
+	return out, true
+}
+
+// mountedSessions are the sessions of the other computers' leads in
+// project, which is synced with them.
+func (s *Server) mountedSessions(ctx context.Context, project string) []api.LeadSession {
+	var out []api.LeadSession
+	for _, m := range s.mountMachines(ctx, project) {
+		if !m.Synced {
+			continue
+		}
+		l, ok := s.mountListOf(m, project)
+		online := !s.mountWasDown(m.ID)
+		if ok {
+			for _, ls := range l.sessions {
+				ls.Computer = m.on(online)
+				out = append(out, ls)
+			}
+			continue
+		}
+		out = append(out, s.syncedSessions(ctx, project, m, online)...)
+	}
+	return out
+}
+
+// syncedSessions are computer m's lead sessions as its synced "lead"
+// records hold them.
+func (s *Server) syncedSessions(ctx context.Context, project string, m mountMachine, online bool) []api.LeadSession {
+	sp, err := s.store.SyncProjectOf(ctx, project)
+	if err != nil {
+		return nil
+	}
+	recs, err := s.store.SyncRecordsOfOwnerKind(ctx, sp.SyncID, m.ID, syncKindLead)
+	if err != nil {
+		return nil
+	}
+	var out []api.LeadSession
+	for _, r := range recs {
+		if r.Kind != syncKindLead || r.Deleted {
+			continue
+		}
+		var l syncLead
+		if json.Unmarshal(r.Body, &l) != nil {
+			continue
+		}
+		session := cmp.Or(api.SessionOfRef(project+"/"+cmp.Or(l.Name, r.Key)), "main")
+		ls := api.LeadSession{
+			Project: project, ID: session + mountSep + m.ID, Ref: project + "/" + api.LeadName + "." + session + mountSep + m.ID,
+			Topic: cmp.Or(l.Topic, session), Chat: "off", Computer: m.on(online),
+		}
+		ls.ActiveAt = r.UpdatedAt
+		ls.CreatedAt = ls.ActiveAt
+		out = append(out, ls)
+	}
+	slices.SortFunc(out, func(a, b api.LeadSession) int { return b.ActiveAt.Compare(a.ActiveAt) })
+	return out
+}
+
+// syncedChat is the conversation of one of computer m's agents (or, with
+// lead, its lead's session) as last synced: what is shown while it can't be
+// reached.
+func (s *Server) syncedChat(ctx context.Context, project, machine, name string, lead bool) ([]api.ChatItem, error) {
+	sp, err := s.store.SyncProjectOf(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	var items []syncItem
+	if lead {
+		key := api.LeadName
+		if name != "main" {
+			key += "." + name
+		}
+		r, err := s.store.SyncRecord(ctx, sp.SyncID, machine, syncKindLead, key)
+		if err != nil {
+			return nil, err
+		}
+		var l syncLead
+		if err := json.Unmarshal(r.Body, &l); err != nil {
+			return nil, err
+		}
+		items = l.Chat
+	} else {
+		sa, _ := s.syncedAgentRecords(ctx, project, machine)
+		a, ok := sa[name]
+		if !ok {
+			return nil, state.ErrNotFound
+		}
+		items = a.Chat
+	}
+	out := make([]api.ChatItem, 0, len(items))
+	for _, it := range items {
+		var ci api.ChatItem
+		if json.Unmarshal(it.Data, &ci) == nil {
+			out = append(out, ci)
+		}
+	}
+	return out, nil
+}
+
+// mountRenamer names another computer's agents and sessions of a project as
+// they are known here, and back.
+type mountRenamer struct {
+	local, remote, machine string
+	on                     *api.OnComputer
+}
+
+// localName is a name there, here: the main session's "lead" is
+// "lead.main", so that its ref names a session as every other's does.
+func (m mountRenamer) localName(base string) string {
+	if base == api.LeadName {
+		base = api.LeadName + ".main"
+	}
+	return base + mountSep + m.machine
+}
+
+// remoteName is a name here, there.
+func (m mountRenamer) remoteName(name string) string {
+	base := strings.TrimSuffix(name, mountSep+m.machine)
+	if base == api.LeadName+".main" {
+		return api.LeadName
+	}
+	return base
+}
+
+func (m mountRenamer) rename(data []byte) []byte {
+	if len(data) == 0 || (data[0] != '{' && data[0] != '[') {
+		return data
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return data
+	}
+	out, err := json.Marshal(m.renameValue(v))
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// renameRef is a ref there ("pawly/agent-03", "pawly/agent-03/…"), here.
+func (m mountRenamer) renameRef(s string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(s, m.remote+"/")
+	if !ok || rest == "" {
+		return s, "", false
+	}
+	base, tail, _ := strings.Cut(rest, "/")
+	if tail != "" {
+		tail = "/" + tail
+	}
+	if strings.Contains(base, mountSep) {
+		return s, "", false
+	}
+	return m.local + "/" + m.localName(base) + tail, base, true
+}
+
+func (m mountRenamer) renameValue(v any) any {
+	switch x := v.(type) {
+	case []any:
+		for i := range x {
+			x[i] = m.renameValue(x[i])
+		}
+	case map[string]any:
+		renamed := ""
+		for k, val := range x {
+			str, isStr := val.(string)
+			switch {
+			case isStr && k == "project" && str == m.remote:
+				x[k] = m.local
+			case isStr && (k == "ref" || k == "agent" || k == "target"):
+				if out, base, ok := m.renameRef(str); ok {
+					x[k] = out
+					if k == "ref" {
+						renamed = base
+					}
+				}
+			default:
+				x[k] = m.renameValue(val)
+			}
+		}
+		if renamed == "" {
+			break
+		}
+		if name, _ := x["name"].(string); name == renamed {
+			x["name"] = m.localName(renamed)
+		}
+		_, isSession := x["topic"]
+		if id, _ := x["id"].(string); isSession && id != "" {
+			x["id"] = id + mountSep + m.machine
+		}
+		_, isAgent := x["worktree"]
+		if (isAgent || isSession) && m.on != nil {
+			x["computer"] = m.on
+		}
+	}
+	return v
+}
+
+// unrename names this computer's names as the other computer knows them, in
+// a request's body.
+func (m mountRenamer) unrename(b []byte) []byte {
+	b = bytes.ReplaceAll(b, []byte(`"`+m.local+"/"+api.LeadName+".main"+mountSep+m.machine+`"`), []byte(`"`+m.remote+"/"+api.LeadName+`"`))
+	b = bytes.ReplaceAll(b, []byte(`"`+m.local+"/"), []byte(`"`+m.remote+"/"))
+	b = bytes.ReplaceAll(b, []byte(`"main`+mountSep+m.machine+`"`), []byte(`"main"`))
+	return bytes.ReplaceAll(b, []byte(mountSep+m.machine+`"`), []byte(`"`))
+}
+
+// unrenameQuery is a request's query as the other computer knows it.
+func (m mountRenamer) unrenameQuery(q url.Values) url.Values {
+	out := url.Values{}
+	for k, vs := range q {
+		for _, v := range vs {
+			if k == "session" {
+				v = strings.TrimSuffix(v, mountSep+m.machine)
+			} else if rest, ok := strings.CutPrefix(v, m.local+"/"); ok && strings.Contains(rest, mountSep+m.machine) {
+				base, tail, _ := strings.Cut(rest, "/")
+				v = m.remote + "/" + m.remoteName(base)
+				if tail != "" {
+					v += "/" + tail
+				}
+			} else if k == "project" && v == m.local {
+				v = m.remote
+			}
+			out.Add(k, v)
+		}
+	}
+	return out
+}
+
+// mountAgentRoute and mountProjectRoute are the routes about one agent and
+// one project; mountSessionRoute a route about one session.
+var (
+	mountAgentRoute   = regexp.MustCompile(`^/v1/(agents|archived-agents)/([^/]+)/([^/]+)(/.*)?$`)
+	mountProjectRoute = regexp.MustCompile(`^/v1/projects/([^/]+)(/chat(/.*)?)$`)
+	mountSessionRoute = regexp.MustCompile(`^/v1/projects/([^/]+)/sessions/([^/]+)(/.*)?$`)
+)
+
+// mountProxy is the socket's API with the other computers' agents and
+// sessions in its projects.
+func (s *Server) mountProxy(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if m := mountAgentRoute.FindStringSubmatch(path); m != nil {
+			if base, machine, ok := splitMount(m[3]); ok {
+				s.toMount(w, r, m[2], machine, "/v1/"+m[1]+"/{project}/"+url.PathEscape(base)+m[4], false, base)
+				return
+			}
+		}
+		if m := mountSessionRoute.FindStringSubmatch(path); m != nil {
+			if base, machine, ok := splitMount(m[2]); ok {
+				s.toMount(w, r, m[1], machine, "/v1/projects/{project}/sessions/"+url.PathEscape(base)+m[3], true, base)
+				return
+			}
+		}
+		if m := mountProjectRoute.FindStringSubmatch(path); m != nil {
+			if base, machine, ok := splitMount(r.URL.Query().Get("session")); ok {
+				s.toMount(w, r, m[1], machine, "/v1/projects/{project}"+m[2], true, base)
+				return
+			}
+		}
+		switch {
+		case r.Method == http.MethodGet && path == "/v1/agents":
+			s.withMounted(w, r, next, func(ctx context.Context) []any {
+				var out []any
+				for _, p := range s.mountProjects(ctx, r.URL.Query().Get("project")) {
+					for _, a := range s.mountedAgents(ctx, p) {
+						out = append(out, a)
+					}
+				}
+				return out
+			})
+			return
+		case r.Method == http.MethodGet && strings.HasPrefix(path, "/v1/projects/") && strings.HasSuffix(path, "/sessions") && r.URL.Query().Get("closed") != "true":
+			project := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/projects/"), "/sessions")
+			if !strings.Contains(project, "/") {
+				s.withMounted(w, r, next, func(ctx context.Context) []any {
+					var out []any
+					for _, ls := range s.mountedSessions(ctx, project) {
+						out = append(out, ls)
+					}
+					return out
+				})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mountProjects are the projects whose lists get the other computers'
+// agents: project, or every project here when "".
+func (s *Server) mountProjects(ctx context.Context, project string) []string {
+	if project != "" {
+		return []string{project}
+	}
+	ps, err := s.store.Projects(ctx)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.Name)
+	}
+	return out
+}
+
+// withMounted serves a list with what more adds to it.
+func (s *Server) withMounted(w http.ResponseWriter, r *http.Request, next http.Handler, more func(context.Context) []any) {
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	var items []json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &items) != nil {
+		copyRecorded(w, rec)
+		return
+	}
+	extra := more(r.Context())
+	if len(extra) == 0 {
+		copyRecorded(w, rec)
+		return
+	}
+	for _, x := range extra {
+		b, _ := json.Marshal(x)
+		items = append(items, b)
+	}
+	_ = writeJSON(w, http.StatusOK, items)
+}
+
+// errMountOffline is a request about another computer's agent or session
+// while it can't be reached.
+type errMountOffline struct{ name string }
+
+func (e errMountOffline) Error() string {
+	return e.name + " is offline: what it last synced shows, read-only, until it is back"
+}
+
+// toMount sends a request about computer machine's agent or session in
+// project to it. route is the route there, with "{project}" for the
+// project's name there; base is the agent's or session's name there.
+func (s *Server) toMount(w http.ResponseWriter, r *http.Request, project, machine, route string, session bool, base string) {
+	ctx := r.Context()
+	m, ok := s.mountMachine(ctx, project, machine)
+	if !ok {
+		writeError(w, fmt.Errorf("%s/%s: no computer of this AgentBox Connect account has it in %s: %w", project, base+mountSep+machine, project, state.ErrNotFound))
+		return
+	}
+	offline := func() {
+		if r.Method == http.MethodGet && (strings.HasSuffix(route, "/chat") || (session && strings.HasSuffix(route, "/{project}/chat"))) {
+			items, err := s.syncedChat(ctx, project, m.ID, base, session)
+			if err == nil {
+				ref := project + "/" + base + mountSep + m.ID
+				if session {
+					ref = project + "/" + api.LeadName + "." + base + mountSep + m.ID
+				}
+				thread := api.ChatThread{Agent: ref, Session: api.ChatSession{State: "off"}, Items: items}
+				if limit, _ := strconv.Atoi(r.URL.Query().Get("limit")); limit > 0 && len(thread.Items) > limit && r.URL.Query().Get("before") == "" {
+					thread.Items, thread.Older = thread.Items[len(thread.Items)-limit:], true
+				}
+				_ = writeJSON(w, http.StatusOK, thread)
+				return
+			}
+		}
+		if r.Method == http.MethodGet && !session && strings.Count(route, "/") == 4 {
+			// The agent itself, as last known.
+			for _, a := range s.syncedAgents(ctx, project, m, false) {
+				if a.Name == base+mountSep+m.ID {
+					_ = writeJSON(w, http.StatusOK, a)
+					return
+				}
+			}
+		}
+		_ = writeJSON(w, http.StatusServiceUnavailable, api.Error{Error: errMountOffline{m.Name}.Error()})
+	}
+	if s.mountIsDown(m.ID) {
+		offline()
+		return
+	}
+	rp, err := s.mountProjectName(ctx, m, project)
+	if err != nil {
+		if errors.As(err, new(errConnectOff)) {
+			s.mountReached(m.ID, false)
+			s.publishMountChange(project, m.ID)
+			offline()
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	rn := mountRenamer{local: project, remote: rp, machine: m.ID, on: m.on(true)}
+	sess, err := s.connectSession(ctx, m.peer())
+	if err != nil {
+		if errors.As(err, new(errConnectOff)) || !s.connectLinked(ctx) {
+			s.mountReached(m.ID, false)
+			offline()
+			return
+		}
+		writeError(w, err)
+		return
+	}
+	s.touchMount(m, project, rp)
+	target, err := url.Parse(sess.Origin + connectAPIPath + strings.Replace(route, "{project}", url.PathEscape(rp), 1))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	target.RawQuery = rn.unrenameQuery(r.URL.Query()).Encode()
+	var body []byte
+	if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if body, err = io.ReadAll(io.LimitReader(r.Body, 96<<20)); err != nil {
+			writeError(w, err)
+			return
+		}
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			body = rn.unrename(body)
+		}
+	}
+	s.connectReverseProxy(w, r, target, sess, body, m, func(raw []byte) []byte { return rn.rename(raw) }, offline)
+}
+
+// connectReverseProxy sends r to target over session sess with computer m,
+// passing streams and WebSocket upgrades on, with JSON answers through
+// rename when given. offline answers when m can't be reached.
+func (s *Server) connectReverseProxy(w http.ResponseWriter, r *http.Request, target *url.URL, sess connectPeer, body []byte, m mountMachine, rename func([]byte) []byte, offline func()) {
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL = target
+			pr.Out.Host = target.Host
+			for _, h := range []string{"Cookie", "Origin", "Referer", "Sec-Fetch-Site", "Sec-Fetch-Mode", "Sec-Fetch-Dest"} {
+				pr.Out.Header.Del(h)
+			}
+			pr.Out.Header.Set("Authorization", "Bearer "+sess.Token)
+			if body != nil {
+				pr.Out.Body = io.NopCloser(bytes.NewReader(body))
+				pr.Out.ContentLength = int64(len(body))
+				pr.Out.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			}
+		},
+		Transport:     s.connectHTTP().Transport,
+		FlushInterval: -1,
+		ModifyResponse: func(resp *http.Response) error {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized:
+				// The session it ended: asked for again next time.
+				s.endConnectSession(context.WithoutCancel(r.Context()), m.ID, sess)
+			case http.StatusBadGateway, http.StatusServiceUnavailable, 530:
+				if resp.Header.Get("Content-Type") != "application/json" {
+					return errConnectOff{m.Name, fmt.Errorf("its address answered %d", resp.StatusCode)}
+				}
+			}
+			s.mountReached(m.ID, true)
+			if rename == nil || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+				return nil
+			}
+			raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+			_ = resp.Body.Close()
+			if err != nil {
+				return err
+			}
+			out := rename(raw)
+			resp.Body = io.NopCloser(bytes.NewReader(out))
+			resp.ContentLength = int64(len(out))
+			resp.Header.Set("Content-Length", strconv.Itoa(len(out)))
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			s.mountReached(m.ID, false)
+			if offline != nil {
+				offline()
+				return
+			}
+			_ = writeJSON(w, http.StatusBadGateway, api.Error{Error: fmt.Sprintf("%s can't be reached: %v", m.Name, err)})
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+// touchMount follows computer m's events of project (rp there) while
+// something of it is open here, until mountIdle after the last request.
+func (s *Server) touchMount(m mountMachine, project, rp string) {
+	key := mountKey(m.ID, project)
+	s.mounts.mu.Lock()
+	if s.mounts.relays == nil {
+		s.mounts.relays = map[string]*mountRelay{}
+	}
+	rl := s.mounts.relays[key]
+	start := rl == nil
+	if start {
+		rl = &mountRelay{}
+		s.mounts.relays[key] = rl
+	}
+	rl.touched = time.Now()
+	s.mounts.mu.Unlock()
+	if start {
+		go s.relayMount(m, project, rp, rl)
+	}
+}
+
+func (s *Server) relayMount(m mountMachine, project, rp string, rl *mountRelay) {
+	ctx := s.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	key := mountKey(m.ID, project)
+	defer func() {
+		s.mounts.mu.Lock()
+		if s.mounts.relays[key] == rl {
+			delete(s.mounts.relays, key)
+		}
+		s.mounts.mu.Unlock()
+	}()
+	rn := mountRenamer{local: project, remote: rp, machine: m.ID, on: m.on(true)}
+	idle := func() bool {
+		s.mounts.mu.Lock()
+		defer s.mounts.mu.Unlock()
+		return time.Since(rl.touched) > mountIdle
+	}
+	wait := time.Second
+	for ctx.Err() == nil && !idle() {
+		err := s.followConnectEvents(ctx, m.peer(), "?project="+url.QueryEscape(rp), idle, func(ev api.Event) {
+			if ev.Type == api.EventLAN || ev.Type == api.EventShare || ev.Type == api.EventNotification {
+				return
+			}
+			s.events.publish(ev.Type, json.RawMessage(rn.rename(ev.Data)))
+		})
+		if err != nil && ctx.Err() == nil {
+			if s.mountReached(m.ID, false) {
+				s.publishMountChange(project, m.ID)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 15*time.Second)
+	}
+}
+
+// followConnectEvents reads computer p's event stream (query on
+// /lan/peer/stream) until it ends, stop says so, or ctx ends.
+func (s *Server) followConnectEvents(ctx context.Context, p connect.Peer, query string, stop func() bool, each func(api.Event)) error {
+	sess, err := s.connectSession(ctx, p)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, strings.Replace(sess.Origin, "http", "ws", 1)+connectStreamPath+query, &websocket.DialOptions{
+		HTTPClient: s.connectHTTP(),
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + sess.Token}},
+	})
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			s.endConnectSession(ctx, p.ID, sess)
+		}
+		return fmt.Errorf("%s's events: %w", p.Name, err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(32 << 20)
+	for {
+		if stop != nil && stop() {
+			return nil
+		}
+		rctx, rcancel := context.WithTimeout(ctx, remoteSilence)
+		_, data, err := conn.Read(rctx)
+		rcancel()
+		if err != nil {
+			return err
+		}
+		var ev api.Event
+		if json.Unmarshal(data, &ev) != nil || ev.Type == "" || ev.Type == shareBeat {
+			continue
+		}
+		s.mountReached(p.ID, true)
+		each(ev)
+	}
+}
+
+// connectEnvironment answers /v1/connect/machines/{id}/api/{route...}: the
+// route on that computer, for a window switched to it.
+func (s *Server) connectEnvironment(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	p, linked, err := s.findConnectMachine(ctx, r.PathValue("id"))
+	if !linked {
+		writeError(w, errConnectNotLinked)
+		return
+	}
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	route := "/" + r.PathValue("route")
+	if r.Method == http.MethodGet && route == "/v1/events" {
+		s.connectEnvironmentEvents(w, r, p)
+		return
+	}
+	sess, err := s.connectSession(ctx, p)
+	if err != nil {
+		_ = writeJSON(w, http.StatusBadGateway, api.Error{Error: err.Error()})
+		return
+	}
+	target, err := url.Parse(sess.Origin + connectAPIPath + route)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	target.RawQuery = r.URL.RawQuery
+	s.connectReverseProxy(w, r, target, sess, nil, mountMachine{ID: p.ID, Name: p.Name}, nil, nil)
+}
+
+// connectEnvironmentEvents is computer p's event stream as server-sent
+// events, as this daemon's own (eventStream).
+func (s *Server) connectEnvironmentEvents(w http.ResponseWriter, r *http.Request, p connect.Peer) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, errors.New("streaming isn't supported on this connection"))
+		return
+	}
+	ctx := r.Context()
+	// Reached first, so a computer that is off is an error the app shows,
+	// not a stream that says nothing.
+	if _, err := s.connectSession(ctx, p); err != nil {
+		_ = writeJSON(w, http.StatusBadGateway, api.Error{Error: err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprint(w, ": connected\n\n")
+	flusher.Flush()
+	var mu sync.Mutex
+	done := make(chan error, 1)
+	go func() {
+		done <- s.followConnectEvents(ctx, p, "", nil, func(ev api.Event) {
+			data, _ := json.Marshal(ev)
+			mu.Lock()
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
+			flusher.Flush()
+			mu.Unlock()
+		})
+	}()
+	keepalive := time.NewTicker(cmp.Or(s.keepalive, 15*time.Second))
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			// Ended: the app connects again, as to a daemon that restarted.
+			return
+		case <-keepalive.C:
+			mu.Lock()
+			_, _ = fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+			mu.Unlock()
+		}
+	}
+}
+
+// connectNever is what another computer of the account may not reach here
+// through /lan/peer/api/: this computer's credentials and secrets, its
+// Connect sign-in and the sessions of other devices, pairing, and the
+// debugging routes. Matched against "METHOD /path".
+var connectNever = []*regexp.Regexp{
+	regexp.MustCompile(`^\S+ (/v1/auth(/|$)|.*/(secrets|credentials?|browser-cookies)(/|$))`),
+	regexp.MustCompile(`^\S+ /v1/(connect|lan|remote|share|hubs?)(/|$)`),
+	regexp.MustCompile(`^\S+ /debug(/|$)`),
+}
+
+// connectPeerServeAPI serves another computer of this account route, one
+// of the app's.
+func (s *Server) connectPeerServeAPI(w http.ResponseWriter, r *http.Request, route string) {
+	if !strings.HasPrefix(route, "/v1/") || strings.Contains(route, "/../") || strings.HasSuffix(route, "/..") || strings.Contains(route, "//") {
+		writeLANError(w, http.StatusNotFound, "no such route")
+		return
+	}
+	line := r.Method + " " + route
+	for _, re := range connectNever {
+		if re.MatchString(line) {
+			_ = writeJSON(w, http.StatusForbidden, api.Error{Error: fmt.Sprintf("another computer of this AgentBox Connect account can't reach %s %s here: only its agents, projects and chats", r.Method, route)})
+			return
+		}
+	}
+	s.lan.mu.Lock()
+	if s.lan.api == nil {
+		s.lan.api = s.routes()
+	}
+	routes := s.lan.api
+	s.lan.mu.Unlock()
+	r2 := r.Clone(r.Context())
+	r2.URL.Path, r2.URL.RawPath = route, ""
+	r2.Header.Del("Authorization")
+	routes.ServeHTTP(w, r2)
+}
+
+// connectPeerStream is this computer's events for another of the account's,
+// as a WebSocket: every event, or with ?project= only that project's.
+func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
+	if statuses, err := s.manager(nil).List(r.Context(), ""); err == nil {
+		s.publishAgentChanges(statuses)
+	}
+	events, unsubscribe := s.events.subscribe()
+	defer unsubscribe()
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.CloseNow() }()
+	ctx := conn.CloseRead(r.Context())
+	project := r.URL.Query().Get("project")
+	wants := func(ev api.Event) bool {
+		if ev.Type == api.EventLAN || ev.Type == api.EventShare || ev.Type == shareNameEventType || ev.Type == shareLeadEvent || ev.Type == shareNoticeEvent {
+			return false
+		}
+		return project == "" || eventProject(ev.Data) == project
+	}
+	send := func(ev api.Event) error {
+		data, _ := json.Marshal(ev)
+		wctx, cancel := context.WithTimeout(ctx, shareWriteTimeout)
+		defer cancel()
+		return conn.Write(wctx, websocket.MessageText, data)
+	}
+	for _, change := range s.agentStates() {
+		data, _ := json.Marshal(change)
+		if ev := (api.Event{Type: api.EventAgent, Time: time.Now(), Data: data}); wants(ev) && send(ev) != nil {
+			return
+		}
+	}
+	keepalive := time.NewTicker(cmp.Or(s.keepalive, 15*time.Second))
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-keepalive.C:
+			if send(api.Event{Type: shareBeat, Time: time.Now(), Data: json.RawMessage(`{}`)}) != nil {
+				return
+			}
+		case ev := <-events:
+			if wants(ev) && send(ev) != nil {
+				return
+			}
+		}
+	}
+}

@@ -190,6 +190,12 @@ func (s *Store) SyncRecordsOfKind(ctx context.Context, syncID, kind string) ([]S
 	return s.syncRecords(ctx, true, `sync_id = ? AND kind = ? AND deleted = 0 ORDER BY owner, key`, syncID, kind)
 }
 
+// SyncRecordsOfOwnerKind are one owner's records of one kind, bodies
+// included, tombstones left out.
+func (s *Store) SyncRecordsOfOwnerKind(ctx context.Context, syncID, owner, kind string) ([]SyncRecord, error) {
+	return s.syncRecords(ctx, true, `sync_id = ? AND owner = ? AND kind = ? AND deleted = 0 ORDER BY key`, syncID, owner, kind)
+}
+
 // SyncRecord is one record, body included, or ErrNotFound.
 func (s *Store) SyncRecord(ctx context.Context, syncID, owner, kind, key string) (SyncRecord, error) {
 	rec, err := scanSyncRecord(s.db.QueryRowContext(ctx, `SELECT `+syncRecordCols+` FROM sync_records

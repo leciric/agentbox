@@ -440,6 +440,14 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 		return writeJSON(w, http.StatusOK, peerProjectAnswer{Has: true, Project: found.Name})
 	case r.Method == http.MethodPost && path == "/events":
 		return s.peerEventIn(w, r, peer)
+	case strings.HasPrefix(path, "/api/"):
+		// The app on that computer, showing this one's agents, sessions or
+		// the whole of it (connectview.go).
+		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/api"))
+		return nil
+	case r.Method == http.MethodGet && path == "/stream":
+		s.connectPeerStream(w, r)
+		return nil
 	}
 	route, ok := strings.CutPrefix(path, "/lead")
 	if !ok || !connectLeadRoute(r.Method, route) {

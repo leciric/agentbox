@@ -704,6 +704,10 @@ type LeadSession struct {
 	// none. Pinned sessions are in none; a group's sessions come after the
 	// pinned ones in the groups' order, and the loose ones after them all.
 	Group string `json:"group,omitempty"`
+	// Computer is the other AgentBox Connect computer the session's chat
+	// runs on, in a project synced with it; absent for this computer's own.
+	// Its ID here is "<id there>@<computer id>".
+	Computer *OnComputer `json:"computer,omitempty"`
 }
 
 // LeadSessionGroup is one of a chat's tab groups (GET

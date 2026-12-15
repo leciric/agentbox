@@ -469,6 +469,9 @@ type Server struct {
 	connect   *connectState  // AgentBox Connect, the hosted sign-in (connect.go)
 	// connectList is the account's other Connect computers, for their leads (connectlead.go).
 	connectList connectComputers
+	// mounts are the other Connect computers' agents and sessions shown in
+	// this one's projects (connectview.go).
+	mounts mounts
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
