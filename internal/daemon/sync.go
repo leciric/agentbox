@@ -26,7 +26,7 @@ import (
 )
 
 // Syncing with paired AgentBoxes: merging what each has into the other, only
-// when the user asks (Settings → Share, "Sync"). It is package transfer's
+// when the user asks (Settings → Other AgentBoxes, "Sync"). It is package transfer's
 // export and import over a pairing (sharepeers.go, shareremote.go) instead of
 // through a file, between instances that are both in use (transfer.Merge.Sync).
 //
@@ -124,7 +124,7 @@ func (s *Server) shareSyncPeer(w http.ResponseWriter, r *http.Request, addr stri
 		return p, false
 	}
 	if !p.Sync {
-		writeLANError(w, http.StatusForbidden, fmt.Sprintf(`it doesn't let this AgentBox sync with it yet. There, in Settings → Share, turn on "May sync with this AgentBox" for %s`, p.Name))
+		writeLANError(w, http.StatusForbidden, fmt.Sprintf(`it doesn't let this AgentBox sync with it yet. There, in Settings → Other AgentBoxes, turn on "May sync with this AgentBox" for %s`, p.Name))
 		return p, false
 	}
 	return p, true
@@ -468,7 +468,7 @@ func (s *Server) syncConns(ids []string) ([]*remoteConn, error) {
 		conns = slices.DeleteFunc(conns, func(c *remoteConn) bool { return !slices.Contains(ids, c.r.ID) })
 	}
 	if len(conns) == 0 {
-		return nil, errors.New("there is no AgentBox to sync with: paste another AgentBox's link first, in Settings → Share")
+		return nil, errors.New("there is no AgentBox to sync with: paste another AgentBox's link first, in Settings → Other AgentBoxes")
 	}
 	return conns, nil
 }

@@ -1,4 +1,4 @@
-// What Settings → Share (ShareSettings.tsx) works out about a paired AgentBox:
+// What Settings → Other AgentBoxes (ShareSettings.tsx) works out about a paired AgentBox:
 // what it reaches of this one's projects, how many agents it may run, whether
 // it is connected, and the project picker's search and select all/none.
 import type * as T from '../../shared/api.ts';
@@ -54,4 +54,12 @@ export function choose(selected: string[], shown: string[], on: boolean, order: 
 // preview is the first few names, and how many more there are.
 export function preview(names: string[], n = 3): { names: string[]; more: number } {
   return { names: names.slice(0, n), more: Math.max(0, names.length - n) };
+}
+
+// remoteAccessLevel is the access an AgentBox whose link was pasted here gave
+// this one, as its projects said: everything from an owner from before access
+// levels, and unknown ("") until it has listed a project.
+export function remoteAccessLevel(remote: Pick<T.ShareRemote, 'access' | 'projects'>): string {
+  if (remote.access) return remote.access;
+  return remote.projects > 0 ? 'full' : '';
 }

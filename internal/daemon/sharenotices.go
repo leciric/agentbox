@@ -232,7 +232,7 @@ func (s *Server) answerGuest(w http.ResponseWriter, r *http.Request, q state.Que
 type shareOnlyLooks struct{ owner, project, agent string }
 
 func (e shareOnlyLooks) Error() string {
-	return fmt.Sprintf("%s lets this AgentBox only look in %s, so it can't answer %s's question; %s chooses what it may do, in Settings → Share",
+	return fmt.Sprintf("%s lets this AgentBox only look in %s, so it can't answer %s's question; %s chooses what it may do, in Settings → Other AgentBoxes",
 		e.owner, e.project, e.agent, e.owner)
 }
 

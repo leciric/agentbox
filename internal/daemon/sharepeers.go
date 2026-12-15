@@ -32,7 +32,7 @@ import (
 // side of the AgentBox that paired with an owner is shareremote.go.
 //
 // Pairing reuses the phone page (lan.go): the owner makes a one-time link
-// under Settings → Share (POST /v1/share/pairings), its phone page's address
+// under Settings → Other AgentBoxes (POST /v1/share/pairings), its phone page's address
 // with a secret in the fragment, valid for pairingTTL. The other AgentBox,
 // the peer, posts the secret to /share/pair at that address and gets a token
 // of its own; state keeps its hash (state.AddSharePeer). It reaches the page
@@ -512,7 +512,7 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		return
 	}
 	if !p.May(route.needs) {
-		writeLANError(w, http.StatusForbidden, fmt.Sprintf("%s can't %s; its owner chooses what it may do, in Settings → Share", p.Name, shareCant(route.needs)))
+		writeLANError(w, http.StatusForbidden, fmt.Sprintf("%s can't %s; its owner chooses what it may do, in Settings → Other AgentBoxes", p.Name, shareCant(route.needs)))
 		return
 	}
 	if route.project != "" {
@@ -550,8 +550,8 @@ func (s *Server) shareAPI(w http.ResponseWriter, r *http.Request, addr string) {
 		}
 	}
 	if route.global == "events" {
-		// Settings → Share shows it connected while its stream is open.
-		// Settings → Share shows it connected while its stream is open
+		// Settings → Other AgentBoxes shows it connected while its stream is open.
+		// Settings → Other AgentBoxes shows it connected while its stream is open
 		// (untrack again is harmless).
 		s.publishShare(ctx)
 		s.shareEvents(w, r.WithContext(ctx), p)
@@ -975,9 +975,9 @@ type shareSlotsFull struct {
 
 func (e shareSlotsFull) Error() string {
 	if e.slots == 0 {
-		return fmt.Sprintf("%s may not run agents on this AgentBox: its owner gave it no slots (Settings → Share)", e.peer)
+		return fmt.Sprintf("%s may not run agents on this AgentBox: its owner gave it no slots (Settings → Other AgentBoxes)", e.peer)
 	}
-	return fmt.Sprintf("%s already has %d of its %d agents running on this AgentBox: stop one of them first, or ask the owner for more slots (Settings → Share)", e.peer, e.running, e.slots)
+	return fmt.Sprintf("%s already has %d of its %d agents running on this AgentBox: stop one of them first, or ask the owner for more slots (Settings → Other AgentBoxes)", e.peer, e.running, e.slots)
 }
 
 // shareNoAgents refuses an agent to a peer whose access doesn't reach making
@@ -989,7 +989,7 @@ func (e shareNoAgents) Error() string {
 	if e.access == state.ShareAccessChat {
 		may = "only chat"
 	}
-	return fmt.Sprintf("%s may not make agents on this AgentBox: its owner lets it %s (Settings → Share)", e.peer, may)
+	return fmt.Sprintf("%s may not make agents on this AgentBox: its owner lets it %s (Settings → Other AgentBoxes)", e.peer, may)
 }
 
 // shareRefused is what a paired AgentBox may not do in a project it was

@@ -1,4 +1,4 @@
-// Settings → Share against fixtures (?settings=phone&share=many): several
+// Settings → Other AgentBoxes against fixtures (?settings=agentboxes&share=many): several
 // paired AgentBoxes, thirty-odd projects to choose from, and two AgentBoxes
 // sharing theirs with this one. It answers what the daemon's /v1/share routes
 // would (internal/daemon/sharepeers.go, shareremote.go, shareactivity.go),
@@ -36,8 +36,8 @@ export function shareFixture(inner: Request, queryClient: QueryClient, empty = f
       { id: 'peer_dev', name: 'CI runner', paired: ago(30), lastSeen: '', online: false, allProjects: false, projects: [], slots: 0, running: 0, access: 'view', ownMachine: false, machine: false, sync: false, agents: false, usage: usage(0, 0) },
     ],
     remotes: [
-      { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: ago(60 * 24 * 20), projects: 3, leadProjects: [], machine: true },
-      { id: 'remote_eve', name: 'Eve’s studio', url: 'https://quiet-river-1234.trycloudflare.com', paired: ago(60 * 24 * 4), projects: 1, error: 'not reachable since 09:12: connection refused', leadProjects: [], machine: false, machineError: 'its AgentBox is offline' },
+      { id: 'remote_ana', name: 'Ana’s MacBook', url: 'https://ana-macbook.tail1234.ts.net', paired: ago(60 * 24 * 20), projects: 3, leadProjects: [], machine: true, access: 'chat' },
+      { id: 'remote_eve', name: 'Eve’s studio', url: 'https://quiet-river-1234.trycloudflare.com', paired: ago(60 * 24 * 4), projects: 1, access: 'view', error: 'not reachable since 09:12: connection refused', leadProjects: [], machine: false, machineError: 'its AgentBox is offline' },
     ],
   };
   // ?share=none: nothing paired either way.

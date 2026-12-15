@@ -1847,7 +1847,7 @@ var migrations = []string{
 	// The seconds each of a peer's agents has run here, counted a minute at
 	// a time while it runs (shareMeter).
 	`ALTER TABLE share_peer_agents ADD COLUMN run_seconds INTEGER NOT NULL DEFAULT 0`,
-	// What each paired AgentBox did here, newest last, for Settings → Share:
+	// What each paired AgentBox did here, newest last, for Settings → Other AgentBoxes:
 	// kind is what (api.ShareActivity), agent and detail what it was done to.
 	`CREATE TABLE share_activity (
 		id      INTEGER PRIMARY KEY,

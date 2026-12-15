@@ -945,3 +945,19 @@ func TestSharePeerOnlineWhileItsStreamIsOpen(t *testing.T) {
 		t.Error("online after its stream closed")
 	}
 }
+
+// The access an owner gives this AgentBox is what its listed projects carry
+// (withRemote), shown read-only in Settings beside the remote.
+func TestRemoteAccessComesFromItsProjects(t *testing.T) {
+	if got := ownerAccess(nil); got != "" {
+		t.Errorf("no projects: access = %q; want none", got)
+	}
+	p := withRemote(json.RawMessage(`{"name":"x","shareAccess":"chat"}`), api.ProjectRemote{ID: "r1", Owner: "Ana"})
+	if got := ownerAccess([]json.RawMessage{p}); got != api.ShareAccessChat {
+		t.Errorf("access = %q; want chat", got)
+	}
+	old := withRemote(json.RawMessage(`{"name":"y"}`), api.ProjectRemote{ID: "r1", Owner: "Ana"})
+	if got := ownerAccess([]json.RawMessage{old}); got != "" {
+		t.Errorf("an owner from before access levels: access = %q; want none", got)
+	}
+}

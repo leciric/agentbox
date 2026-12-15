@@ -137,7 +137,7 @@ func (s *Server) shareMachineConnect(w http.ResponseWriter, r *http.Request, add
 }
 
 func (s *Server) ownMachineOff(ctx context.Context) string {
-	return fmt.Sprintf("%s doesn't let this AgentBox run agents on its own computer: its owner can allow it under Settings → Share", s.shareName(ctx))
+	return fmt.Sprintf("%s doesn't let this AgentBox run agents on its own computer: its owner can allow it under Settings → Other AgentBoxes", s.shareName(ctx))
 }
 
 // shareRunOn answers a peer's /share/run-on?project=: whether it may run that
@@ -230,7 +230,7 @@ func (s *Server) shareMachineFor(ctx context.Context, project, name string) (p s
 		}
 		switch m := s.shareMachine(p.ID); {
 		case !p.OwnMachine:
-			return p, nil, true, errNoShareMachine{p.Name, "isn't allowed to run agents for this project (Settings → Share)"}
+			return p, nil, true, errNoShareMachine{p.Name, "isn't allowed to run agents for this project (Settings → Other AgentBoxes)"}
 		case m == nil:
 			return p, nil, true, errNoShareMachine{p.Name, "isn't connected to this AgentBox now"}
 		default:

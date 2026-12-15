@@ -169,7 +169,7 @@
 //                           refuses every save as the daemon would a bad
 //                           placeholder (fixtures.ts's hooksRequest)
 //   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
-//   ?share=many             with ?settings=phone: Share with several paired
+//   ?share=many             with ?settings=agentboxes: Other AgentBoxes with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
 //                           theirs (dev/share.ts); a pairing link is taken
 //                           eight seconds after it is made; =none with nothing paired

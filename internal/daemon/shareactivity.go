@@ -14,7 +14,7 @@ import (
 	"agentbox/internal/state"
 )
 
-// What each paired AgentBox did on this machine, for Settings → Share
+// What each paired AgentBox did on this machine, for Settings → Other AgentBoxes
 // (sharepeers.go): what its requests did that changed something, recorded
 // when they succeed (shareActivityOf), the agents made for it, whether it
 // asked or its message had the project's chat make one (createAgent), and
