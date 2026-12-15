@@ -129,7 +129,7 @@ func (s *Store) RemoveSyncProject(ctx context.Context, project string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, q := range []string{`DELETE FROM sync_records WHERE sync_id = ?`, `DELETE FROM sync_peers WHERE sync_id = ?`} {
+	for _, q := range []string{`DELETE FROM sync_records WHERE sync_id = ?`, `DELETE FROM sync_peers WHERE sync_id = ?`, `DELETE FROM sync_agents WHERE sync_id = ?`} {
 		if _, err := tx.ExecContext(ctx, q, p.SyncID); err != nil {
 			return err
 		}

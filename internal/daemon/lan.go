@@ -1296,6 +1296,9 @@ var lanRefused = []struct {
 	{"Moving an agent to a paired AgentBox, with its work and records: done from the computer, which holds both", []string{
 		"POST /v1/agents/{project}/{agent}/move",
 	}},
+	{"The agents the user's other computers carry on, which only a computer carries on here (Continue here)", []string{
+		"GET /v1/projects/{project}/synced-agents",
+	}},
 	{"A Claude organization's skills, read with the computer's Claude account: the phone's composer offers the project's own skills", []string{
 		"GET /v1/org-skills",
 	}},

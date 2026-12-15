@@ -1047,9 +1047,10 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 		{
 			Name: "move_agent",
 			Description: "Move an agent to this machine, a pool or a paired AgentBox when the user asks. It carries on there with its branch, " +
-				"uncommitted work and chat; processes and Docker stay behind.",
+				"uncommitted work and chat; processes and Docker stay behind. An agent list_agents shows on the user's other computers moves " +
+				"\"local\" to continue here, even with that computer off, from its last synced copy and its work pushed to GitHub.",
 			Schema: object([]string{"agent", "to"}, map[string]any{
-				"agent": agent,
+				"agent": str("the agent's name, or for one on another of the user's computers its name or id there"),
 				"to":    str(`"local", "pool:<name>" or a paired AgentBox`),
 			}),
 			Run: func(args json.RawMessage) (string, error) {
@@ -1156,7 +1157,7 @@ func memoryHeld(h *api.MemoryHold) string {
 }
 
 func describeFleet(fleet api.Fleet) string {
-	if len(fleet.Agents) == 0 && len(fleet.Creating) == 0 && len(fleet.Remote) == 0 {
+	if len(fleet.Agents) == 0 && len(fleet.Creating) == 0 && len(fleet.Remote) == 0 && len(fleet.Elsewhere) == 0 {
 		return "This project has no agents yet. Create one with create_agent."
 	}
 	var b strings.Builder
@@ -1216,6 +1217,24 @@ func describeFleet(fleet api.Fleet) string {
 			if r.PRURL != "" {
 				fmt.Fprintf(&b, "\n  pull request: %s", r.PRURL)
 			}
+			b.WriteString("\n")
+		}
+	}
+	if len(fleet.Elsewhere) > 0 {
+		b.WriteString("\nOn the user's other computers, as last synced (move_agent to \"local\" continues one here):\n")
+		for _, e := range fleet.Elsewhere {
+			fmt.Fprintf(&b, "- %s on %s", e.Name, e.ComputerName)
+			if e.Title != "" {
+				fmt.Fprintf(&b, " — %s", e.Title)
+			}
+			fmt.Fprintf(&b, "\n  id: %s, %s", e.ID, dash(e.Status))
+			if e.Busy {
+				b.WriteString(", mid-turn")
+			}
+			if e.Branch != "" {
+				fmt.Fprintf(&b, ", branch: %s", e.Branch)
+			}
+			fmt.Fprintf(&b, ", copy from %s", ago(e.UpdatedAt))
 			b.WriteString("\n")
 		}
 	}

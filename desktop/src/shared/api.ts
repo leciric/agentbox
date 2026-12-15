@@ -2607,6 +2607,7 @@ export interface Fleet {
   pullsFetchedAt?: string;
   remote?: RemoteAgent[];
   pullsRefreshing?: boolean;
+  elsewhere?: SyncedAgent[];
 }
 
 export interface RemoteAgent {
