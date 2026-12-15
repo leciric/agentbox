@@ -23,8 +23,9 @@ import (
 // computer for the same phone API session a signed-in phone gets (POST
 // /v1/connect/machines/{id}/open). Sessions are kept per computer, so opening
 // one again asks nothing; a session the computer ended is asked for again.
-// The app shows the computer's own phone page with the session's token
-// (desktop/src/main/connectwindow.ts).
+// The app then reaches the computer through this daemon, over that session:
+// its agents and sessions in this computer's projects, or the whole of it
+// in a window switched to it (connectview.go).
 
 // connectPeer is this machine's session with another computer.
 type connectPeer struct {

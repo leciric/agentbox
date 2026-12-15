@@ -2754,8 +2754,9 @@ type RemoteAgent struct {
 	Here   bool `json:"here,omitempty"`
 	// Synced says the machine is another of this user's AgentBox Connect
 	// computers, which the project is synced with (computer sync): its
-	// MachineID is "connect:<Connect machine id>", and the app opens it
-	// through Connect (POST /v1/connect/machines/{id}/open).
+	// MachineID is "connect:<Connect machine id>". The app shows such an
+	// agent as one of the project's own, from GET /v1/agents
+	// (Agent.Computer), and not from here.
 	Synced bool `json:"synced,omitempty"`
 }
 

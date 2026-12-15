@@ -59,9 +59,15 @@ devices. To keep a device out, sign it out on your account page (see below).
 ## Opening your other computers from the app
 
 On a computer signed in to Connect, **Settings → Computers → Your computers** lists the other
-computers on the same account. Click **Open** to open one in a window of its own. The window shows
-the same page your phone uses, so you can read and answer that computer's chats and review its
-agents' work.
+computers on the same account. Pick one there, or in the computer switcher at the top of the
+sidebar, and the window switches to it: its projects, chats and agents, in the same views as this
+computer's. **This computer** switches back.
+
+You don't have to switch to see an agent of another computer: one your project's chat started there,
+or one of a project synced with it, sits in the project's list here with an **on <computer>** badge,
+and opens like any other agent, with its chat, terminal, files, desktop and review. In a synced
+project, the other computer's chat sessions are tabs of the project's chat too. While that computer
+is off, they show what was last synced, read-only, and say it is offline.
 
 The computer you open from is a device of that computer, as a phone is. It is listed there under
 **Settings → Computers → This computer → Paired phones**, with its own name, and it asks for approval if that computer
