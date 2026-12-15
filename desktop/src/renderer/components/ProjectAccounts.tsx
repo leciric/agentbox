@@ -15,7 +15,7 @@ import { accountKind } from './ToolAccounts';
 
 // A project's GitHub account, and how a chosen account stands. The AI
 // tools' accounts each project may use are set in Settings → AI accounts
-// (AccountsByProject), not here.
+// (AccountProfiles), not here.
 
 // accountLabel names an account the way a question reads best: quoted, or
 // "the default account" for the machine's own.

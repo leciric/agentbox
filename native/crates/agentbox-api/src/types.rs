@@ -34,6 +34,12 @@ pub struct Project {
     pub copilot_account: String,
     #[serde(rename = "allowedAccounts", deserialize_with = "nullable")]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    #[serde(rename = "accountProfile")]
+    pub account_profile: i64,
+    #[serde(rename = "accountProfileName")]
+    pub account_profile_name: String,
+    #[serde(rename = "accountOverrides", deserialize_with = "nullable")]
+    pub account_overrides: Vec<String>,
     pub autonomy: String,
     #[serde(rename = "agentModel")]
     pub agent_model: String,
@@ -161,6 +167,8 @@ pub struct AddProjectRequest {
     pub gemini_account: String,
     #[serde(rename = "copilotAccount", skip_serializing_if = "is_empty")]
     pub copilot_account: String,
+    #[serde(rename = "accountProfile", skip_serializing_if = "is_empty")]
+    pub account_profile: i64,
     #[serde(rename = "copyToLinux", skip_serializing_if = "is_empty")]
     pub copy_to_linux: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -225,6 +233,8 @@ pub struct CloneProjectRequest {
     pub gemini_account: String,
     #[serde(rename = "copilotAccount", skip_serializing_if = "is_empty")]
     pub copilot_account: String,
+    #[serde(rename = "accountProfile", skip_serializing_if = "is_empty")]
+    pub account_profile: i64,
     #[serde(rename = "copyToLinux", skip_serializing_if = "is_empty")]
     pub copy_to_linux: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -264,6 +274,10 @@ pub struct UpdateProjectRequest {
         skip_serializing_if = "is_empty"
     )]
     pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    #[serde(rename = "accountProfile", skip_serializing_if = "Option::is_none")]
+    pub account_profile: Option<i64>,
+    #[serde(rename = "accountOverrides", skip_serializing_if = "Option::is_none")]
+    pub account_overrides: Option<Vec<String>>,
     #[serde(rename = "moveClaudeAgents", skip_serializing_if = "is_empty")]
     pub move_claude_agents: bool,
     #[serde(rename = "moveGitHubAgents", skip_serializing_if = "is_empty")]
@@ -3214,6 +3228,70 @@ pub struct RenamedToolAccount {
     pub projects: Vec<String>,
     #[serde(deserialize_with = "nullable")]
     pub agents: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AccountProfile {
+    pub id: i64,
+    pub name: String,
+    pub default: bool,
+    #[serde(rename = "claudeAccount")]
+    pub claude_account: String,
+    #[serde(rename = "codexAccount")]
+    pub codex_account: String,
+    #[serde(rename = "cursorAccount")]
+    pub cursor_account: String,
+    #[serde(rename = "geminiAccount")]
+    pub gemini_account: String,
+    #[serde(rename = "copilotAccount")]
+    pub copilot_account: String,
+    #[serde(rename = "openCodeAccounts", deserialize_with = "nullable")]
+    pub open_code_accounts: BTreeMap<String, String>,
+    #[serde(rename = "allowedAccounts", deserialize_with = "nullable")]
+    pub allowed_accounts: BTreeMap<String, Vec<String>>,
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreateAccountProfileRequest {
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateAccountProfileRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "claudeAccount", skip_serializing_if = "Option::is_none")]
+    pub claude_account: Option<String>,
+    #[serde(rename = "codexAccount", skip_serializing_if = "Option::is_none")]
+    pub codex_account: Option<String>,
+    #[serde(rename = "cursorAccount", skip_serializing_if = "Option::is_none")]
+    pub cursor_account: Option<String>,
+    #[serde(rename = "geminiAccount", skip_serializing_if = "Option::is_none")]
+    pub gemini_account: Option<String>,
+    #[serde(rename = "copilotAccount", skip_serializing_if = "Option::is_none")]
+    pub copilot_account: Option<String>,
+    #[serde(rename = "openCodeAccounts", skip_serializing_if = "Option::is_none")]
+    pub open_code_accounts: Option<BTreeMap<String, String>>,
+    #[serde(
+        rename = "allowedAccounts",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub allowed_accounts: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssignAccountProfileRequest {
+    #[serde(deserialize_with = "nullable")]
+    pub projects: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

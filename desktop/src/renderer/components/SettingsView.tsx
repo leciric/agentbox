@@ -68,7 +68,7 @@ import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
-import { AccountsByProject } from "./AccountsByProject";
+import { AccountProfiles, ProjectProfiles } from "./AccountProfiles";
 import { JustInstalled, ToolInstall } from "./ToolInstall";
 import {
   AutoStopIdle,
@@ -1394,19 +1394,28 @@ function InstalledSettings({
           entries: aiSteps.map((step) => stepEntry(step, ["claude", "codex", "opencode", "cursor", "gemini", "copilot"].includes(step.id), true)),
         },
         {
-          // Which accounts each project may use, and its default for each
-          // tool: the one place that sets them (AccountsByProject).
-          id: "by-project",
-          title: t("accounts.matrix.groupTitle"),
-          description: t("accounts.matrix.groupDescription"),
+          // Account profiles: named sets of accounts across every tool, and
+          // which one each project uses — the one place that sets which
+          // accounts a project may use (AccountProfiles).
+          id: "profiles",
+          title: t("accounts.profiles.groupTitle"),
+          description: t("accounts.profiles.groupDescription"),
           entries: [
+            {
+              id: "account-profiles",
+              essential: true,
+              label: t("accounts.profiles.label"),
+              description: t("accounts.profiles.groupDescription"),
+              keywords: t("accounts.profiles.keywords"),
+              render: () => <AccountProfiles />,
+            },
             {
               id: "project-accounts",
               essential: true,
-              label: t("accounts.matrix.label"),
-              description: t("accounts.matrix.groupDescription"),
-              keywords: t("accounts.matrix.keywords"),
-              render: () => <AccountsByProject />,
+              label: t("accounts.profiles.projectsLabel"),
+              description: t("accounts.profiles.projectsDescription"),
+              keywords: t("accounts.profiles.projectsKeywords"),
+              render: () => <ProjectProfiles />,
             },
           ],
         },

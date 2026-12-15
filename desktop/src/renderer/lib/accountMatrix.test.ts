@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { effectiveDefault, isAllowed, togglePatch } from './accountMatrix.ts';
+import { applyPatch, effectiveDefault, isAllowed, throughProfile, togglePatch } from './accountMatrix.ts';
 
 const project = (p: Partial<T.Project>): T.Project =>
   ({ name: 'pawly', claudeAccount: '', claudeAccounts: [], codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, ...p }) as T.Project;
@@ -39,4 +39,32 @@ test("taking away the project's default moves it to the first left", () => {
     allowedAccounts: { 'opencode/anthropic': ['default', 'work'] },
     openCodeAccounts: { anthropic: 'default' },
   });
+});
+
+test('applyPatch shows a tick and a star before the daemon answers', () => {
+  const p = project({ codexAccount: 'work', allowedAccounts: { codex: ['work', 'home'], claude: ['a'] }, claudeAccounts: ['a'] });
+  const untick = togglePatch(p, 'codex', accounts, 'work');
+  assert.ok(untick);
+  const next = applyPatch(p, untick);
+  assert.deepEqual(next.allowedAccounts.codex, ['home']);
+  assert.equal(next.codexAccount, 'home');
+  // Every account ticked is no list at all, and Claude Code's mirror follows.
+  const all = applyPatch(next, { allowedAccounts: { codex: [], claude: [] } });
+  assert.equal(all.allowedAccounts.codex, undefined);
+  assert.deepEqual(all.claudeAccounts, []);
+  // The original is left alone, for rolling back.
+  assert.deepEqual(p.allowedAccounts.codex, ['work', 'home']);
+  const oc = applyPatch(p, { openCodeAccounts: { anthropic: 'team' } });
+  assert.deepEqual(oc.openCodeAccounts, { anthropic: 'team' });
+});
+
+test('throughProfile takes the profile for every tool the project does not override', () => {
+  const p = project({ codexAccount: 'solo', claudeAccount: 'mine', accountOverrides: ['codex'], allowedAccounts: { codex: ['solo'], claude: ['mine'] } });
+  const profile = { id: 2, name: 'Work', default: false, claudeAccount: 'work', codexAccount: 'team', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: { claude: ['work'], codex: ['team'] }, projects: [] } as T.AccountProfile;
+  const q = throughProfile(p, profile);
+  assert.equal(q.accountProfileName, 'Work');
+  assert.equal(q.claudeAccount, 'work');
+  assert.deepEqual(q.claudeAccounts, ['work']);
+  assert.equal(q.codexAccount, 'solo');
+  assert.deepEqual(q.allowedAccounts.codex, ['solo']);
 });

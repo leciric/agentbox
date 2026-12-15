@@ -216,6 +216,9 @@ type Server struct {
 	customization *customize.Store
 
 	runCtx context.Context // Run's, for connections that outlive a request
+	// follow moves chats to their projects' accounts after a profile or
+	// assignment changed, in the background (accountprofiles.go).
+	follow accountFollower
 
 	// threadMu holds the check that a reply may be sent together with
 	// storing it, so two replies can't both find the other side spoke last
@@ -1104,6 +1107,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 			_ = hubSrv.Shutdown(shutdown)
 		}
 		_ = srv.Shutdown(shutdown)
+		s.follow.Wait()
 		s.closeAgentAPIs()
 		s.closeLeadAPIs()
 		s.connectors.Close()
@@ -1691,6 +1695,11 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/auth/claude/{account}", s.removeClaudeAccount)
 	h("POST /v1/auth/claude/{account}/default", s.setDefaultClaudeAccount)
 	h("POST /v1/auth/claude/{account}/rename", s.renameClaudeAccount)
+	h("GET /v1/auth/account-profiles", s.listAccountProfiles)
+	h("POST /v1/auth/account-profiles", s.createAccountProfile)
+	h("PATCH /v1/auth/account-profiles/{id}", s.updateAccountProfile)
+	h("DELETE /v1/auth/account-profiles/{id}", s.deleteAccountProfile)
+	h("POST /v1/auth/account-profiles/{id}/projects", s.assignAccountProfile)
 	h("POST /v1/auth/accounts/{tool}", s.saveToolAccount)
 	h("DELETE /v1/auth/accounts/{tool}/{account}", s.removeToolAccount)
 	h("POST /v1/auth/accounts/{tool}/{account}/default", s.setDefaultToolAccount)

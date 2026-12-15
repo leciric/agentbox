@@ -936,6 +936,11 @@ export const api = {
   terminalTails: (project: string, agents: string[], lines?: number) =>
     call<T.TerminalTails>('GET', `/v1/projects/${encodeURIComponent(project)}/terminals?agents=${encodeURIComponent(agents.join(','))}${lines ? `&lines=${lines}` : ''}`),
   auth: () => call<T.AuthStatus>('GET', '/v1/auth'),
+  accountProfiles: () => call<T.AccountProfile[]>('GET', '/v1/auth/account-profiles'),
+  createAccountProfile: (req: T.CreateAccountProfileRequest) => call<T.AccountProfile>('POST', '/v1/auth/account-profiles', req),
+  updateAccountProfile: (id: number, req: T.UpdateAccountProfileRequest) => call<T.AccountProfile>('PATCH', `/v1/auth/account-profiles/${id}`, req),
+  deleteAccountProfile: (id: number) => call<void>('DELETE', `/v1/auth/account-profiles/${id}`),
+  assignAccountProfile: (id: number, projects: string[]) => call<void>('POST', `/v1/auth/account-profiles/${id}/projects`, { projects } satisfies T.AssignAccountProfileRequest),
   // Cursor signs in with an API key (checked with Cursor before it is kept) or
   // through its own browser flow, which the daemon runs and reports on.
   saveCursorKey: (apiKey: string, account?: string) =>

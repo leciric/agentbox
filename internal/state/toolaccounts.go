@@ -91,7 +91,14 @@ func (s *Store) SetProjectToolAccount(ctx context.Context, name, tool, account s
 			return notAllowed(p, tool, account)
 		}
 	}
-	return s.updateProject(ctx, name, `UPDATE projects SET `+col+` = ? WHERE name = ?`, account, name)
+	p, err := s.Project(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := s.updateProject(ctx, p.Name, `UPDATE projects SET `+col+` = ? WHERE name = ?`, account, p.Name); err != nil {
+		return err
+	}
+	return s.overrideTools(ctx, p, tool)
 }
 
 // SetProjectOpenCodeAccounts picks a project's OpenCode account for each
@@ -106,7 +113,10 @@ func (s *Store) SetProjectOpenCodeAccounts(ctx context.Context, name string, acc
 			return notAllowed(p, OpenCodeKey(provider), account)
 		}
 	}
-	return s.updateProject(ctx, name, `UPDATE projects SET opencode_accounts = ? WHERE name = ?`, accounts.String(), name)
+	if err := s.updateProject(ctx, p.Name, `UPDATE projects SET opencode_accounts = ?, allowed_accounts = ? WHERE name = ?`, accounts.String(), p.Allowed.String(), p.Name); err != nil {
+		return err
+	}
+	return s.overrideTools(ctx, p, "opencode")
 }
 
 // notAllowed refuses account as a project's default for key: the project
@@ -244,6 +254,16 @@ func (s *Store) RenameToolAccount(ctx context.Context, tool, provider, old, name
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET allowed_accounts = ? WHERE name = ?`, allowed[project], project); err != nil {
 			return done, err
 		}
+		if !slices.Contains(done.Projects, project) {
+			done.Projects = append(done.Projects, project)
+		}
+	}
+	// And the profiles that name it, with the projects that use them.
+	profiled, err := renameInProfiles(ctx, tx, key, old, name)
+	if err != nil {
+		return done, err
+	}
+	for _, project := range profiled {
 		if !slices.Contains(done.Projects, project) {
 			done.Projects = append(done.Projects, project)
 		}
@@ -466,7 +486,23 @@ func (s *Store) SetProjectToolAccounts(ctx context.Context, name string, change 
 				name, def, key, strings.Join(p.Allowed[key], ", "))
 		}
 	}
-	return s.updateProject(ctx, name, `UPDATE projects SET codex_account = ?, cursor_account = ?, gemini_account = ?, copilot_account = ?,
+	// The tools it changed become the project's own rather than its
+	// profile's (accountprofiles.go).
+	var tools []string
+	for tool := range change.Defaults {
+		tools = append(tools, tool)
+	}
+	if change.OpenCode != nil {
+		tools = append(tools, "opencode")
+	}
+	for key := range change.Allowed {
+		tool, _, _ := strings.Cut(key, "/")
+		tools = append(tools, tool)
+	}
+	if err := s.updateProject(ctx, p.Name, `UPDATE projects SET codex_account = ?, cursor_account = ?, gemini_account = ?, copilot_account = ?,
 		opencode_accounts = ?, allowed_accounts = ? WHERE name = ?`,
-		p.CodexAccount, p.CursorAccount, p.GeminiAccount, p.CopilotAccount, p.OpenCodeAccounts.String(), p.Allowed.String(), name)
+		p.CodexAccount, p.CursorAccount, p.GeminiAccount, p.CopilotAccount, p.OpenCodeAccounts.String(), p.Allowed.String(), p.Name); err != nil {
+		return err
+	}
+	return s.overrideTools(ctx, p, tools...)
 }

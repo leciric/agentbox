@@ -105,7 +105,8 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 // which can take seconds on a large one shared from a Mac.
 func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Project {
 	info := api.Project{PRWatch: p.PRWatch, PRWatching: s.prWatchOn(ctx, p), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
-		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
+		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed),
+		AccountProfile: p.AccountProfile, AccountProfileName: p.AccountProfileName, AccountOverrides: nonNil(p.AccountOverrides), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
 		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
@@ -223,7 +224,7 @@ func (s *Server) addProjectRepo(ctx context.Context, req api.AddProjectRequest) 
 	}
 	return s.registerProject(ctx, state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
 		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount,
-		AgentPRs: newProjectAgentPRs(req, repo.Root)})
+		AccountProfile: req.AccountProfile, AgentPRs: newProjectAgentPRs(req, repo.Root)})
 }
 
 // initFolder is addProjectRepo for a folder that isn't a git repository
@@ -328,7 +329,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, req api.A
 	}
 	p, err := s.registerProject(r.Context(), state.Project{DisplayName: name, Root: repo.Root, ClaudeAccount: claudeAccount, GitHubAccount: githubAccount, CreatedAt: time.Now(),
 		CodexAccount: tools.CodexAccount, OpenCodeAccounts: tools.OpenCodeAccounts, CursorAccount: tools.CursorAccount, GeminiAccount: tools.GeminiAccount, CopilotAccount: tools.CopilotAccount,
-		AgentPRs: newProjectAgentPRs(req, repo.Root)})
+		AccountProfile: req.AccountProfile, AgentPRs: newProjectAgentPRs(req, repo.Root)})
 	if err != nil {
 		if created {
 			_ = os.RemoveAll(repo.Root)
@@ -599,6 +600,9 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if err := s.updateProjectToolAccounts(r.Context(), &p, req); err != nil {
+		return err
+	}
+	if err := s.updateProjectAccountProfile(r.Context(), &p, req); err != nil {
 		return err
 	}
 	if req.FinishNotices != nil {
