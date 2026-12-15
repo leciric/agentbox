@@ -5656,6 +5656,10 @@ pub struct LANAudit {
 pub struct ConnectStatus {
     pub linked: bool,
     pub service: String,
+    #[serde(deserialize_with = "nullable")]
+    pub services: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hub: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<ConnectAccount>,
     #[serde(rename = "machineId", skip_serializing_if = "is_empty")]
@@ -5730,6 +5734,8 @@ pub struct ConnectLinkRequest {
 pub struct UpdateConnectRequest {
     #[serde(rename = "requireApproval", skip_serializing_if = "Option::is_none")]
     pub require_approval: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
