@@ -366,7 +366,10 @@ function HubAccounts() {
 // computersGroups is Settings → Computers. local: the window manages this
 // computer, so what belongs to it (its name, phones, Connect, apps) is here;
 // on another computer, only the list and the hubs are.
-export function computersGroups(local: boolean): SettingGroup[] {
+// server: the window is on an AgentBox server, whose phones pair through its
+// hub: the phone entries are there, without a tunnel to run.
+export function computersGroups(local: boolean, server = false): SettingGroup[] {
+  const phones = local || server;
   const list: SettingGroup = {
     id: 'computers',
     title: t('computers.title'),
@@ -402,14 +405,19 @@ export function computersGroups(local: boolean): SettingGroup[] {
         keywords: t('computers.hubKeywords'),
         render: () => <HubAccounts />,
       },
-      ...(local
+      ...(phones
         ? [
             {
               id: 'phone-chat',
               label: t('defaults.phone.chatLabel'),
+              description: server ? t('defaults.phone.serverChatDescription') : undefined,
               keywords: t('defaults.phone.chatKeywords'),
-              render: () => <PhoneChat />,
+              render: () => <PhoneChat server={server} />,
             },
+          ]
+        : []),
+      ...(local
+        ? [
             {
               id: 'share-pair',
               label: t('share.pair.title'),
@@ -421,7 +429,23 @@ export function computersGroups(local: boolean): SettingGroup[] {
         : []),
     ],
   };
-  if (!local) return [list, add];
+  if (!local) {
+    if (!server) return [list, add];
+    const paired: SettingGroup = {
+      id: 'computers-this',
+      title: t('computers.thisTitle'),
+      description: t('computers.thisDescription'),
+      entries: [
+        {
+          id: 'phones',
+          label: t('defaults.phone.pairedLabel'),
+          keywords: t('defaults.phone.pairedKeywords'),
+          render: () => <PairedPhones />,
+        },
+      ],
+    };
+    return [list, add, paired];
+  }
   const self: SettingGroup = {
     id: 'computers-this',
     title: t('computers.thisTitle'),

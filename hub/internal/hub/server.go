@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
@@ -252,6 +253,12 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 // webApp serves the web app's files, and its index.html for any other path.
+// The page names its assets relative to itself (desktop/vite.config.mts's
+// base './', which a daemon serving it at /phone/ needs), so opened at a
+// deeper path, like /a/b, it would ask for /a/assets/…: it's told its base
+// is / instead. A file that isn't there, such as a script of the build
+// before an upgrade, is a 404 rather than the page, which the browser
+// would refuse to run as a script and show nothing.
 func webApp(files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -261,16 +268,31 @@ func webApp(files fs.FS) http.Handler {
 				server.ServeHTTP(w, r)
 				return
 			}
+			if webFile(path) {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		index, err := fs.ReadFile(files, "index.html")
 		if err != nil {
 			http.Error(w, "this hub has no web app", http.StatusNotFound)
 			return
 		}
+		if strings.Contains(path, "/") {
+			index = bytes.Replace(index, []byte("<head>"), []byte(`<head><base href="/">`), 1)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(index)
 	})
+}
+
+// webFile says a path names a file, such as assets/web-1a2b.js or
+// favicon.ico, rather than a place in the app: its last part has an
+// extension, or it's in assets/.
+func webFile(path string) bool {
+	last := path[strings.LastIndex(path, "/")+1:]
+	return strings.HasPrefix(path, "assets/") || strings.Contains(path, "/assets/") || strings.Contains(last, ".")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) error {

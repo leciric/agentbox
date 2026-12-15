@@ -10,6 +10,7 @@ import {
   asleep,
   takesMessages,
   changedFiles,
+  chatTool,
   chatKey,
   contextHint,
   currentPlan,
@@ -812,4 +813,14 @@ test('a project chat waits for a project that is not there yet, and for the conn
   const interval = chatReadyRetry.refetchInterval;
   assert.equal(interval({ state: { status: 'error' } }), 5_000);
   assert.equal(interval({ state: { status: 'success' } }), false);
+});
+
+// A lead is handed to ChatTab as a Claude Code agent (leadAgentFrom): what the
+// composer checks before sending goes by the tool picked for its session.
+test('chatTool is the tool picked for the session, then the one it runs on, then the agent’s', () => {
+  const lead = { ai: 'claude' } as Pick<T.Agent, 'ai'>;
+  assert.equal(chatTool(lead), 'claude');
+  assert.equal(chatTool(lead, { tool: '' }), 'claude');
+  assert.equal(chatTool(lead, { tool: 'gemini' }), 'gemini');
+  assert.equal(chatTool(lead, { tool: 'claude', nextTool: 'gemini' }), 'gemini');
 });
