@@ -922,6 +922,9 @@ func (s *Server) setNotes(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.store.Project(r.Context(), project); err != nil {
 		return err
 	}
+	if err := s.syncReadOnly(r.Context(), project, "notes"); err != nil {
+		return err
+	}
 	var req api.NotesRequest
 	if err := readJSON(r, &req); err != nil {
 		return err

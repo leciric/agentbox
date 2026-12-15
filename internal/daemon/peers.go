@@ -935,6 +935,7 @@ func (s *Server) remoteAgents(ctx context.Context, project string) []api.RemoteA
 			Machine: a.MachineName, MachineID: a.MachineID, Name: a.Agent, Title: a.Title, Branch: a.Branch,
 			Status: a.Status, Summary: a.Summary, PRURL: a.PRURL, UpdatedAt: a.UpdatedAt,
 			Shared: shared, Here: shared && asking.ID != "" && peer == asking.ID,
+			Synced: strings.HasPrefix(a.MachineID, syncConnectPrefix),
 		})
 	}
 	return out
