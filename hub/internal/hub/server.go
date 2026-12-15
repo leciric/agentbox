@@ -97,6 +97,9 @@ type Server struct {
 	claimMu  sync.Mutex // taking setup links
 	mu       sync.Mutex
 	tunnels  map[string]*tunnel // connected environments, by ID
+	// local is the environment the hub serves in its own process
+	// (ServeLocal), or "".
+	local string
 	// Failed sign-ins by address, per process: with several replicas, an
 	// address gets that many tries on each.
 	failures map[string][]time.Time
@@ -118,6 +121,9 @@ type Server struct {
 type tunnel struct {
 	heldTunnel
 	proxy *httputil.ReverseProxy
+	// phone is where PathPhone's requests go: only the hub's own
+	// AgentBox's (local.go) has one.
+	phone *httputil.ReverseProxy
 }
 
 type httpError struct {
@@ -205,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	h(hubapi.EnvironmentAPI("{id}")+"/{path...}", s.proxy)
 	h(http.MethodGet+" "+hubapi.PathPeers, s.listPeers)
 	h(hubapi.PeerAPI("{id}")+"/{path...}", s.peerProxy)
+	mux.HandleFunc(PathPhone, s.phone)
 	s.mcpRoutes(mux, h)
 	s.poolRoutes(h)
 	s.userRoutes(h)
@@ -546,6 +553,9 @@ func (s *Server) deleteEnvironment(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	if e.ID == s.localEnvironment() {
+		return errLocalEnvironment
+	}
 	if err := s.Store.DeleteEnvironment(r.Context(), e.ID); err != nil {
 		return err
 	}
@@ -598,9 +608,16 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 		_ = conn.CloseNow()
 		return nil
 	}
-	t := &tunnel{}
-	t.init(tunnelEnvironment, e.ID, session)
-	t.proxy = &httputil.ReverseProxy{
+	version, hostname := r.Header.Get(hubapi.HeaderVersion), r.Header.Get(hubapi.HeaderHostname)
+	if t := s.attachEnvironment(r.Context(), e, session, nil, version, hostname, clientIP(r)); t != nil {
+		s.holdEnvironment(r.Context(), e, t, version, hostname)
+	}
+	return nil
+}
+
+// environmentProxy passes requests to the environment e over session.
+func environmentProxy(e Environment, session *yamux.Session) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "environment", "environment"
 			pr.Out.URL.Path = "/" + pr.In.PathValue("path")
@@ -624,17 +641,33 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 				pr.Out.Header.Set(hubapi.HeaderPeerName, p.Name)
 			}
 		},
-		Transport: &http.Transport{
-			DialContext:         func(context.Context, string, string) (net.Conn, error) { return session.Open() },
-			MaxIdleConnsPerHost: 32,
-			IdleConnTimeout:     90 * time.Second,
-		},
+		Transport: sessionTransport(session),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			_ = writeJSON(w, http.StatusBadGateway, hubapi.Error{Error: fmt.Sprintf("%s didn't answer: %v", e.Name, err)})
 		},
 		// Clients close streams (events, terminals) whenever they're done with them.
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
+}
+
+// sessionTransport makes each connection a stream of session.
+func sessionTransport(session *yamux.Session) *http.Transport {
+	return &http.Transport{
+		DialContext:         func(context.Context, string, string) (net.Conn, error) { return session.Open() },
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}
+
+// attachEnvironment makes session the environment e's tunnel in this
+// process, replacing the one it had: the hub's own AgentBox (local.go) as
+// much as one that dialled in (connect). phone, when not nil, is where
+// PathPhone's requests go. from is where it connected from, for the log. It
+// is nil when the hub is going away.
+func (s *Server) attachEnvironment(ctx context.Context, e Environment, session *yamux.Session, phone *httputil.ReverseProxy, version, hostname, from string) *tunnel {
+	t := &tunnel{}
+	t.init(tunnelEnvironment, e.ID, session)
+	t.proxy, t.phone = environmentProxy(e, session), phone
 	s.mu.Lock()
 	// Going away since it was let in: Drain would miss it (see
 	// runnerConnect). It connects again, to another replica.
@@ -652,26 +685,29 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 	if old != nil {
 		_ = old.session.Close()
 	}
-	s.holdTunnel(r.Context(), &t.heldTunnel, func() bool {
+	s.holdTunnel(ctx, &t.heldTunnel, func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.tunnels[e.ID] == t
 	})
-	version, hostname := r.Header.Get(hubapi.HeaderVersion), r.Header.Get(hubapi.HeaderHostname)
-	_ = s.Store.SeenEnvironment(r.Context(), e.ID, t.connected, version, hostname)
-	s.logf("environment %s connected (%s, AgentBox %s, from %s)", e.Name, hostname, version, clientIP(r))
+	_ = s.Store.SeenEnvironment(ctx, e.ID, t.connected, version, hostname)
+	s.logf("environment %s connected (%s, AgentBox %s, from %s)", e.Name, hostname, version, from)
+	return t
+}
 
-	<-session.CloseChan()
+// holdEnvironment waits for the environment e's tunnel t to close, then
+// forgets it.
+func (s *Server) holdEnvironment(ctx context.Context, e Environment, t *tunnel, version, hostname string) {
+	<-t.session.CloseChan()
 	s.mu.Lock()
 	current := s.tunnels[e.ID] == t
 	if current {
 		delete(s.tunnels, e.ID)
 	}
 	s.mu.Unlock()
-	s.releaseTunnel(r.Context(), &t.heldTunnel, current)
-	_ = s.Store.SeenEnvironment(context.WithoutCancel(r.Context()), e.ID, time.Now(), version, hostname)
+	s.releaseTunnel(ctx, &t.heldTunnel, current)
+	_ = s.Store.SeenEnvironment(context.WithoutCancel(ctx), e.ID, time.Now(), version, hostname)
 	s.logf("environment %s disconnected", e.Name)
-	return nil
 }
 
 // proxy passes a request to an environment's API through its tunnel.

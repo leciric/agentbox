@@ -72,6 +72,8 @@ func newServerCmd() *cobra.Command {
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
+	var agentbox bool
+	var agentboxData string
 	cmd := &cobra.Command{
 		Use:   "server",
 		Short: "Run a hub: accounts, and the environments (machines running AgentBox) that connect to it",
@@ -113,6 +115,17 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			cluster, err := clusterConfig(cmp.Or(internalListen, os.Getenv("AGENTBOX_HUB_INTERNAL_LISTEN")), hubDatabase(db))
 			if err != nil {
 				return err
+			}
+			if agentbox {
+				if !agentboxBuilt {
+					return errors.New("--agentbox: this build of the hub has no AgentBox in it: use the hub's server image (packaging/hub/Dockerfile, target server), or build it on Linux without -tags noagentbox")
+				}
+				if cluster != nil {
+					return errors.New("--agentbox runs one AgentBox daemon, which owns its data: the hub can't run as one of several replicas (--internal-listen) with it")
+				}
+				if agentboxData, err = checkAgentboxData(agentboxData); err != nil {
+					return err
+				}
 			}
 			store, err := openStoreRetry(ctx, db, out, dbWait, dbBackoff)
 			if err != nil {
@@ -257,11 +270,42 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			h := s.Handler()
 			ready.Store(&h)
-			if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
-				return err
+			var agentboxDone chan error
+			if agentbox {
+				agentboxDone = make(chan error, 1)
+				go func() {
+					agentboxDone <- runAgentbox(ctx, agentboxConfig{
+						dir: agentboxData, store: store, srv: s, log: out, every: agentboxEvery,
+						hubURL: loopbackURL(ln), phoneURL: base + hub.PathPhone,
+					})
+				}()
+			}
+			select {
+			case err := <-served:
+				if err != nil && !errors.Is(err, http.ErrServerClosed) {
+					return err
+				}
+			case err := <-agentboxDone:
+				// The daemon stopped by itself: the hub goes too, for
+				// whatever runs it to start both again.
+				if ctx.Err() == nil {
+					return fmt.Errorf("the hub's AgentBox stopped: %v", cmp.Or(errOrNil(err), "it was asked to"))
+				}
+				agentboxDone <- err
 			}
 			// Serve returns as Shutdown begins: wait for the drain.
 			<-drained
+			if agentboxDone != nil {
+				// And for the daemon to stop: it rolls its jobs back first.
+				// The agents go on, on their runners.
+				// What it ended with is in its log: its listener closing
+				// with the hub's tunnels, as it stops, is no error.
+				select {
+				case <-agentboxDone:
+				case <-time.After(agentboxStopWait):
+					_, _ = fmt.Fprintln(out, "the hub's AgentBox didn't stop in time")
+				}
+			}
 			return nil
 		},
 	}
@@ -276,6 +320,8 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
+	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
+	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")
 	cmd.Flags().StringVar(&web, "web", "", "a directory with the web app to serve at /")
 	f.StringVar(&publicURL, "url", "", "the hub's address as others reach it, like https://hub.example.com, for the links it prints and makes (default: $AGENTBOX_HUB_URL, or the address it listens on)")
 	cmd.Flags().BoolVar(&openSignup, "open-signup", false, "")

@@ -11,6 +11,7 @@ import type * as T from '../../shared/api';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useT } from '../lib/i18n';
+import { lanRoot } from './bridge';
 import { InstallNote } from './Install';
 import { pairSecretOf } from './pairCode.ts';
 import { phoneName } from './phoneName.ts';
@@ -23,7 +24,7 @@ export async function pairFromURL(): Promise<{ session?: T.LANSession; error?: s
   if (!secret) return null;
   history.replaceState(null, '', location.pathname + location.search);
   try {
-    const res = await fetch('/lan/pair', {
+    const res = await fetch(`${lanRoot}lan/pair`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
@@ -38,7 +39,7 @@ export async function pairFromURL(): Promise<{ session?: T.LANSession; error?: s
 }
 
 export async function currentSession(): Promise<T.LANSession | null> {
-  const res = await fetch('/lan/session', { credentials: 'same-origin' });
+  const res = await fetch(`${lanRoot}lan/session`, { credentials: 'same-origin' });
   if (res.status === 401) return null;
   if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
   return (await res.json()) as T.LANSession;

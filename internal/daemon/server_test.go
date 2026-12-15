@@ -101,6 +101,8 @@ type testConfig struct {
 	// poolOnly, poolHub and poolToken are Config's: an AgentBox server's
 	// daemon (serverpool.go).
 	poolOnly, poolHub, poolToken string
+	// phoneURL is Config.PhoneURL: phones come through a hub.
+	phoneURL string
 	// listen serves the API on a listener the test makes, with Serve, as a
 	// program embedding the daemon does, rather than on Paths.Socket.
 	listen bool
@@ -198,6 +200,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		PoolOnly:           tc.poolOnly,
 		PoolHub:            tc.poolHub,
 		PoolToken:          tc.poolToken,
+		PhoneURL:           tc.phoneURL,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"agentbox/hubapi"
 	"agentbox/internal/api"
 	"agentbox/internal/hostos"
 	"agentbox/internal/lan"
@@ -75,7 +76,7 @@ const lanCookie = "agentbox_phone"
 
 // lanNetPrefix is where the supervisor passes the network's requests on to
 // the daemon, over its socket.
-const lanNetPrefix = "/v1/lan/net"
+const lanNetPrefix = hubapi.EnvironmentPhonePath
 
 type lanState struct {
 	// applying serializes applyLAN: each works out the tunnel from the
@@ -172,7 +173,8 @@ func (s *Server) applyLAN(ctx context.Context) {
 		}
 		clear(l.pairings)
 	}
-	want := on && l.own
+	// Behind the hub of an AgentBox server, phones come through the hub.
+	want := on && l.own && s.cfg.PhoneURL == ""
 	if l.srv != nil && (!want || l.port != port) {
 		l.closeServerLocked()
 	}
@@ -250,6 +252,10 @@ func (s *Server) lanStatus(ctx context.Context) (api.LANStatus, error) {
 	l := s.lan
 	l.mu.Lock()
 	switch {
+	case s.cfg.PhoneURL != "":
+		// The hub serving this daemon is where phones reach it.
+		out.Listening = true
+		out.URLs = append(out.URLs, s.cfg.PhoneURL)
 	case l.host != nil && time.Since(l.hostAt) < hostReportTTL:
 		out.Listening = l.host.Listening && l.host.Port == port
 		out.Error = l.host.Error
@@ -266,7 +272,7 @@ func (s *Server) lanStatus(ctx context.Context) (api.LANStatus, error) {
 		out.Error = "waiting for AgentBox's VM to open the port on this computer"
 	}
 	l.mu.Unlock()
-	if on && out.Error == "" && out.Listening && len(addrs) == 0 && out.Tunnel.URL == "" {
+	if on && out.Error == "" && out.Listening && len(addrs) == 0 && len(out.URLs) == 0 {
 		out.Error = "this computer isn't on a network a phone could reach it on"
 	}
 	for _, a := range addrs {
@@ -562,15 +568,25 @@ const (
 	// from a phone on the network is on or not, and with Connect's own
 	// endpoints under /connect/.
 	lanViaConnect
+	// lanViaHub is the program this daemon is embedded in (Config.PhoneURL),
+	// over the same listener as the API: it says in X-Forwarded-For,
+	// X-Forwarded-Host and X-Forwarded-Proto who asked, and where.
+	lanViaHub
 )
 
 // https says requests come over https, through a tunnel.
 func (v lanVia) https() bool { return v == lanViaTunnel || v == lanViaConnect }
 
+// secure says r came over https: through a tunnel, or to the hub serving
+// this daemon over https.
+func (v lanVia) secure(r *http.Request) bool {
+	return v.https() || (v == lanViaHub && r.Header.Get("X-Forwarded-Proto") == "https")
+}
+
 // lanHandler is what a phone reaches: the web app, pairing, and the chat's
 // part of the API.
 func (s *Server) lanHandler(via lanVia) http.Handler {
-	viaSocket := via == lanViaSocket
+	viaSocket := via == lanViaSocket || via == lanViaHub
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -610,7 +626,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 				addr = host
 			}
 		}
-		if via.https() {
+		if via.secure(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if via == lanViaConnect && strings.HasPrefix(r.URL.Path, "/connect/") {
@@ -637,7 +653,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 				return
 			}
 			_ = s.store.RemovePhone(r.Context(), p.ID)
-			http.SetCookie(w, &http.Cookie{Name: lanCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: via.https(), SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: lanCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: via.secure(r), SameSite: http.SameSiteStrictMode})
 			s.publishLAN(r.Context())
 			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == "/lan/push" || r.URL.Path == "/lan/push/test":
@@ -751,7 +767,7 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	// 400 days is the longest a browser keeps a cookie.
 	// Secure over the tunnel, which is https: the cookie then never goes out
 	// in the clear. On the local network there's only plain HTTP.
-	http.SetCookie(w, &http.Cookie{Name: lanCookie, Value: token, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: via.https(), SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: lanCookie, Value: token, Path: "/", MaxAge: 400 * 24 * 60 * 60, HttpOnly: true, Secure: via.secure(r), SameSite: http.SameSiteStrictMode})
 	s.logf("phones: paired %s (%s) from %s", p.Name, p.ID, addr)
 	s.publishLAN(r.Context())
 	out := api.LANSession{Phone: lanPhone(p)}
