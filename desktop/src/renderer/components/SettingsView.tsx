@@ -970,10 +970,14 @@ function InstalledSettings({
     if (offered) setMigrationShown(true);
   }, [offered]);
   const moving = offered || (migrationShown && migration.data?.state !== "none") ? (migration.data ?? null) : null;
-  // Phones pair with this machine's own daemon: not from a browser, nor with
-  // an environment on a hub.
+  // Phones pair with this machine's own daemon, or with an AgentBox server's
+  // through its hub (PhoneSettings): not from a browser, nor with another
+  // environment on a hub, whose daemon has its own machine's app.
   const target = useQuery({ queryKey: ["target"], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
   const local = !("web" in window.agentbox) && target.data?.kind === "local";
+  const phones = local || (!("web" in window.agentbox) && !!server);
+  // The sections about where agents run: this computer, or the server.
+  const machineNav = server ? t("settings.nav.server") : t("settings.nav.machine");
   // On Linux in VM mode, AgentBox's Cloud Hypervisor VM, sized here too.
   const chv = hostSetup.data?.chv?.mode === "vm" ? hostSetup.data.chv : null;
   // On Linux, a machine set up to run agents itself before AgentBox ran in a
@@ -1294,15 +1298,19 @@ function InstalledSettings({
         },
       ],
     },
-    ...(local
+    ...(phones
       ? [
           {
             id: "phone",
             title: t("settings.section.phone.title"),
             description: t("settings.section.phone.description"),
             scope: "installation" as const,
-            groups: phoneGroups(),
+            groups: phoneGroups(!!server),
           },
+        ]
+      : []),
+    ...(local
+      ? [
           {
             id: "agentboxes",
             title: t("settings.section.agentboxes.title"),
@@ -1839,10 +1847,11 @@ function InstalledSettings({
     },
     {
       id: "resources",
-      title: t("settings.section.resources.title"),
-      description: t("settings.section.resources.description"),
+      // A server has no VM, and its disks aren't this computer's.
+      title: server ? t("settings.section.resources.titleServer") : t("settings.section.resources.title"),
+      description: server ? t("settings.section.resources.descriptionServer") : t("settings.section.resources.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "agent-limits",
@@ -1974,7 +1983,7 @@ function InstalledSettings({
       title: t("settings.section.setup.title"),
       description: t("settings.section.setup.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       attention: needsLook(machineSteps),
       groups: [
         // Moving to a VM is offered where it can happen, or can once this
@@ -2079,7 +2088,7 @@ function InstalledSettings({
       title: t("settings.section.transfer.title"),
       description: t("settings.section.transfer.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "transfer",
@@ -2107,7 +2116,7 @@ function InstalledSettings({
       title: t("settings.section.diagnostics.title"),
       description: t("settings.section.diagnostics.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "diagnostics",
@@ -2130,7 +2139,7 @@ function InstalledSettings({
       title: t("settings.section.jobs.title"),
       description: t("settings.section.jobs.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "jobs",

@@ -501,7 +501,8 @@ export function useChatMenu(agent: T.Agent | undefined): { items: ReactNode; but
   const [confirming, setConfirming] = useState(false);
   const reload = useMutation({ mutationFn: () => api.reloadChatTools(ref), onError: (err) => toast.error(errorMessage(err)) });
   if (!agent) return null;
-  const tool = aiLabel(agent.ai);
+  // The tool it runs on: a lead's is the one picked, not agent.ai.
+  const tool = aiLabel(session?.tool || agent.ai);
   const can = toolsReload(session);
   const reloadWhy = can === 'busy' ? t('chat.tab.reloadToolsBusy', { tool }) : can === 'off' ? t('chat.tab.reloadToolsOff', { tool }) : undefined;
   const reloadItem = (
@@ -688,7 +689,7 @@ export function ChatStatus({ agent }: { agent: T.Agent }) {
   if (!state) return null;
   const background = session?.background ?? [];
   const style = statusStyles[state] ?? statusStyles.off;
-  const tool = aiLabel(agent.ai);
+  const tool = aiLabel(session?.tool || agent.ai);
   const tip = state === 'awaiting' ? t('chat.status.awaitingTip', { tasks: background.join(', ') }) : session?.error || session?.detail || session?.adapter || t('chat.status.adapter', { tool });
   return (
     <Tip label={tip}>
