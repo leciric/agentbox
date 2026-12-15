@@ -44,7 +44,7 @@ func TestConnectThroughAHub(t *testing.T) {
 	}
 	id := hub.ApproveConnectLink(st.Link.UserCode)
 	deadline := time.Now().Add(15 * time.Second)
-	for !(st.Linked && st.Tunnel == "running") {
+	for !st.Linked || st.Tunnel != "running" {
 		if time.Now().After(deadline) {
 			t.Fatalf("never linked with its tunnel up: %+v", st)
 		}
