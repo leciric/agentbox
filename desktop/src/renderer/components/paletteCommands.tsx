@@ -36,7 +36,9 @@ import {
   SlidersHorizontal,
   Smartphone,
   Network,
-  Blocks,
+  Laptop,
+  MonitorSmartphone,
+  Server,
   Sparkles,
   Square,
   SquareTerminal,
@@ -66,8 +68,7 @@ import { setSheetOpen } from '../lib/shortcuts';
 import type { AgentPlaceName } from '../lib/tabs';
 import { startTour, welcomeTour } from '../lib/tours';
 import { errorMessage } from '../lib/utils';
-import { appsGroups } from './AppsSettings';
-import { phoneGroups } from './PhoneSettings';
+import { computerName, computersGroups, routeLine, useComputers, useOpenComputer } from './Computers';
 import { shareGroups } from './ShareSettings';
 import { projectSettingGroups } from './ProjectSettings';
 import { openSettingsSection } from './SettingsPage';
@@ -146,6 +147,9 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   const target = useQuery({ queryKey: ['target'], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
   const local = !('web' in window.agentbox) && target.data?.kind === 'local';
   const { select } = ctx;
+  // Every computer this app reaches, to switch to from here (Computers.tsx).
+  const { computers } = useComputers();
+  const { open: openComputer } = useOpenComputer();
   const here = currentAgent(ctx.view);
   const agentOf = (ref: string) => agents.data?.find((a) => a.ref === ref);
   const nameOf = (ref: string) => agentOf(ref)?.title || ref.split('/')[1] || ref;
@@ -186,6 +190,8 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   // On an AgentBox server every machine is a pool's (lib/server.ts).
   const server = useServer();
   const pooled = !!server || (here ? onPool(agentOf(here)) : false);
+  // A server's phones pair through its hub, from the app (SettingsView).
+  const phones = local || (!('web' in window.agentbox) && !!server);
   const android = !pooled && (!here || !!hereProject?.android);
 
   const actions: PaletteAction[] = [
@@ -279,7 +285,20 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     // AgentBox-wide things to do.
     action('add-connector', Plug, () => openSetting('connectors', 'connectors', { selector: '[data-settings-section="connectors"] [data-connectors-import]', click: true })),
     action('add-skill', Wand2, () => openSetting('skills', 'skills', { selector: '[data-settings-section="skills"] [data-skills-import]', click: true })),
-    ...(local ? [action('connect-phone', Smartphone, () => openSetting('phone', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
+    ...(phones ? [action('connect-phone', Smartphone, () => openSetting('computers', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
+    action('add-computer', MonitorSmartphone, () => openSetting('computers', 'computers-hubs')),
+    ...computers
+      .filter((c) => !c.current)
+      .map(
+        (c): PaletteAction => ({
+          id: `computer:${c.key}`,
+          group: 'actions',
+          title: t('palette.switch-computer.title', { name: computerName(c, t) }),
+          keywords: `${t('palette.switch-computer.keywords')} ${routeLine(c, t)}`,
+          icon: c.kind === 'this' ? Laptop : c.kind === 'connect' ? Monitor : Server,
+          run: () => openComputer(c),
+        }),
+      ),
     dnd.on
       ? action('dnd-off', BellRing, () => setDnd(null))
       : action('dnd-on', BellOff, () => {
@@ -296,7 +315,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   const sectionName = (id: string) => (sectionTitles[id] ? t(sectionTitles[id]) : id);
   const settings: PaletteSetting[] = [
     ...catalog
-      .filter((s) => (s.section !== 'phone' && s.section !== 'agentboxes' && s.section !== 'apps') || local)
+      .filter((s) => s.section !== 'agentboxes' || local)
       .filter((s) => !server || !serverSettings.has(s.id))
       .map(
         (s): PaletteSetting => ({
@@ -311,8 +330,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
         }),
       ),
     ...[
-      ...(local ? appsGroups().map((g) => ({ g, section: 'apps', where: `${t('settings.section.apps.title')} · ${g.title}`, icon: Blocks })) : []),
-      ...(local ? phoneGroups().map((g) => ({ g, section: 'phone', where: `${t('settings.section.phone.title')} · ${g.title}`, icon: Smartphone })) : []),
+      ...computersGroups(local, !local && phones).map((g) => ({ g, section: 'computers', where: `${t('settings.section.computers.title')} · ${g.title}`, icon: MonitorSmartphone })),
       ...(local ? shareGroups().map((g) => ({ g, section: 'agentboxes', where: `${t('settings.section.agentboxes.title')} · ${g.title}`, icon: Network })) : []),
       // A project another AgentBox shares keeps its settings there.
       ...(projects.data ?? []).filter((p) => !p.remote).flatMap((p) =>

@@ -658,7 +658,7 @@
   {
     "id": "settings-phone-whole-dark",
     "description": "Settings open at Phone, tall enough to show every row of the section, to read its labels and descriptions — dark",
-    "query": "settings=phone&theme=dark",
+    "query": "settings=computers&theme=dark",
     "width": 1280,
     "height": 1100
   },
@@ -3333,21 +3333,21 @@
   {
     "id": "settings-phone-long-addr-wide-dark",
     "description": "Settings → Phone, a paired phone seen from a long IPv6 address, wide — dark",
-    "query": "settings=phone&phones=long&theme=dark",
+    "query": "settings=computers&phones=long&theme=dark",
     "width": 1280,
     "height": 1700
   },
   {
     "id": "settings-phone-long-addr-800-dark",
     "description": "Settings → Phone, a paired phone seen from a long IPv6 address, 800 wide — dark",
-    "query": "settings=phone&phones=long&theme=dark",
+    "query": "settings=computers&phones=long&theme=dark",
     "width": 800,
     "height": 1900
   },
   {
     "id": "settings-phone-long-addr-narrow-dark",
     "description": "Settings → Phone, a paired phone seen from a long IPv6 address, 420 wide — dark",
-    "query": "settings=phone&phones=long&theme=dark",
+    "query": "settings=computers&phones=long&theme=dark",
     "width": 420,
     "height": 2300
   },
@@ -3736,6 +3736,27 @@
     "height": 800
   },
   {
+    "id": "server-settings-phone-dark",
+    "description": "Settings → Computers on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "query": "app=settings&settings=computers&server=team&lan=server&theme=dark",
+    "width": 1280,
+    "height": 1000
+  },
+  {
+    "id": "server-new-agent-dark",
+    "description": "New agent on an AgentBox server: its machine on the pool, no worktree — dark",
+    "query": "newagent=1&server=team&theme=dark",
+    "width": 900,
+    "height": 1000
+  },
+  {
+    "id": "chat-lead-gemini-signedout-dark",
+    "description": "A project chat's second session (lead.prod-login-500s) on Gemini with no Claude Code login: no 'Claude Code isn't signed in' banner, the Gemini model chip, Send enabled — dark",
+    "query": "app=project&leadtool=gemini&signedout=1&theme=dark",
+    "width": 1100,
+    "height": 800
+  },
+  {
     "id": "chat-people-banner-dark",
     "description": "The project's chat with Kelvin present and agents ready to review — dark: the review banner stays docked to the composer, the presence line above it",
     "query": "app=project&people=here&theme=dark",
@@ -3776,5 +3797,12 @@
     "query": "app=project&people=typing&theme=light",
     "width": 480,
     "height": 900
+  },
+  {
+    "id": "app-remote-synced",
+    "description": "The project's agents with ones on other computers, one of them on a computer the project is synced with (Synced · Laptop)",
+    "query": "app=project&remote=1",
+    "width": 1920,
+    "height": 4200
   }
 ]

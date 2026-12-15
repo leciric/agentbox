@@ -281,12 +281,23 @@ var migrations = []string{
 		repo TEXT NOT NULL,
 		branch TEXT NOT NULL,
 		id TEXT NOT NULL,
-		data `+blobType+` NOT NULL,
+		data ` + blobType + ` NOT NULL,
 		size BIGINT NOT NULL,
 		saved_at BIGINT NOT NULL,
 		PRIMARY KEY (token_id, repo, branch, id)
 	);
 	CREATE INDEX pool_sessions_saved_at ON pool_sessions(saved_at);`,
+	// The hub as an AgentBox Connect service (connectapi.go): a device
+	// signed in through it is a session bound to its DPoP key (jkt), a
+	// computer linked through it an environment with its Ed25519 key, and
+	// the key it signs its requests to them with is a setting.
+	`ALTER TABLE sessions ADD COLUMN jkt TEXT NOT NULL DEFAULT '';
+	ALTER TABLE environments ADD COLUMN connect_key TEXT NOT NULL DEFAULT '';
+	ALTER TABLE environments ADD COLUMN connect_client_jkt TEXT NOT NULL DEFAULT '';
+	CREATE TABLE hub_settings (
+		name TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database
@@ -521,17 +532,17 @@ func (s *SQLStore) DeleteUser(ctx context.Context, id string) error {
 }
 
 func (s *SQLStore) CreateSession(ctx context.Context, x Session) error {
-	_, err := s.exec(ctx, `INSERT INTO sessions (id, token_hash, user_id, label, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		x.ID, x.TokenHash, x.UserID, x.Label, millis(x.CreatedAt), millis(x.ExpiresAt), millis(x.LastSeenAt))
+	_, err := s.exec(ctx, `INSERT INTO sessions (id, token_hash, user_id, label, created_at, expires_at, last_seen_at, jkt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.TokenHash, x.UserID, x.Label, millis(x.CreatedAt), millis(x.ExpiresAt), millis(x.LastSeenAt), x.JKT)
 	return err
 }
 
-const sessionColumns = `id, token_hash, user_id, label, created_at, expires_at, last_seen_at`
+const sessionColumns = `id, token_hash, user_id, label, created_at, expires_at, last_seen_at, jkt`
 
 func scanSession(row scanner) (Session, error) {
 	var x Session
 	var created, expires, seen int64
-	if err := row.Scan(&x.ID, &x.TokenHash, &x.UserID, &x.Label, &created, &expires, &seen); err != nil {
+	if err := row.Scan(&x.ID, &x.TokenHash, &x.UserID, &x.Label, &created, &expires, &seen, &x.JKT); err != nil {
 		return Session{}, notFound(err)
 	}
 	x.CreatedAt, x.ExpiresAt, x.LastSeenAt = fromMillis(created), fromMillis(expires), fromMillis(seen)
@@ -628,19 +639,19 @@ func (s *SQLStore) SetPassword(ctx context.Context, userID, passwordHash string)
 }
 
 func (s *SQLStore) CreateEnvironment(ctx context.Context, e Environment) error {
-	_, err := s.exec(ctx, `INSERT INTO environments (id, owner_id, name, token_hash, created_at, last_seen_at, version, hostname) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.OwnerID, e.Name, e.TokenHash, millis(e.CreatedAt), millis(e.LastSeenAt), e.Version, e.Hostname)
+	_, err := s.exec(ctx, `INSERT INTO environments (id, owner_id, name, token_hash, created_at, last_seen_at, version, hostname, connect_key, connect_client_jkt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.OwnerID, e.Name, e.TokenHash, millis(e.CreatedAt), millis(e.LastSeenAt), e.Version, e.Hostname, e.ConnectKey, e.ConnectClientJKT)
 	return err
 }
 
-const environmentColumns = `id, owner_id, name, token_hash, created_at, last_seen_at, version, hostname`
+const environmentColumns = `id, owner_id, name, token_hash, created_at, last_seen_at, version, hostname, connect_key, connect_client_jkt`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanEnvironment(row scanner) (Environment, error) {
 	var e Environment
 	var created, seen int64
-	if err := row.Scan(&e.ID, &e.OwnerID, &e.Name, &e.TokenHash, &created, &seen, &e.Version, &e.Hostname); err != nil {
+	if err := row.Scan(&e.ID, &e.OwnerID, &e.Name, &e.TokenHash, &created, &seen, &e.Version, &e.Hostname, &e.ConnectKey, &e.ConnectClientJKT); err != nil {
 		return Environment{}, notFound(err)
 	}
 	e.CreatedAt, e.LastSeenAt = fromMillis(created), fromMillis(seen)
@@ -675,6 +686,31 @@ func (s *SQLStore) EnvironmentByToken(ctx context.Context, tokenHash string) (En
 func (s *SQLStore) SeenEnvironment(ctx context.Context, id string, seen time.Time, version, hostname string) error {
 	_, err := s.exec(ctx, `UPDATE environments SET last_seen_at = ?, version = ?, hostname = ? WHERE id = ?`, millis(seen), version, hostname, id)
 	return err
+}
+
+func (s *SQLStore) SetEnvironmentToken(ctx context.Context, id, tokenHash string) error {
+	res, err := s.exec(ctx, `UPDATE environments SET token_hash = ? WHERE id = ?`, tokenHash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *SQLStore) SetEnvironmentClientJKT(ctx context.Context, id, jkt string) error {
+	_, err := s.exec(ctx, `UPDATE environments SET connect_client_jkt = ? WHERE id = ?`, jkt, id)
+	return err
+}
+
+func (s *SQLStore) InitSetting(ctx context.Context, name, value string) (string, error) {
+	if _, err := s.exec(ctx, `INSERT INTO hub_settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO NOTHING`, name, value); err != nil {
+		return "", err
+	}
+	var out string
+	err := s.queryRow(ctx, `SELECT value FROM hub_settings WHERE name = ?`, name).Scan(&out)
+	return out, notFound(err)
 }
 
 func (s *SQLStore) DeleteEnvironment(ctx context.Context, id string) error {

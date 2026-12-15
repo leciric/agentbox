@@ -46,6 +46,9 @@ directory: --data-dir keeps all of it in one directory, whose socket is
 				}
 				p = paths.In(abs)
 			}
+			if daemon.ServerData(p.Data) {
+				return fmt.Errorf("%s is an AgentBox server's, whose daemon runs in agentbox-hub --agentbox: it isn't started on its own", p.Data)
+			}
 			if hub != "" && poolOnly == "" {
 				return errors.New("--hub is the hub of --pool-only's pool: give that too")
 			}

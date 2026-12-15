@@ -5,12 +5,13 @@
 // keeps the tray icon (tray.ts).
 import { isSafeExternalUrl } from './externalurl';
 import { openConnectWindow } from './connectwindow';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { savedComputerStates } from './computers';
+import { app, BrowserWindow, clipboard, nativeImage, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import { arch, hostname } from 'node:os';
+import { arch, homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { AppLog, captureConsole, reportSections, type AppError } from './applog';
+import { refreshIntegration } from './appimageintegration';
 import { agentboxBin, cliStatus, installCli } from './cli';
 import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, setTarget, type SavedHub, type Target } from './connection';
 import {
@@ -54,9 +55,8 @@ import { keepWindowState, windowOptions } from './windowstate';
 import { listEditors, openInEditor } from './editors';
 import { distro, linuxPath, windowsPath } from './wslpaths';
 import { setLanguage, t } from '../shared/i18n/index.ts';
-import type { HubInfo, HubPairing, HubPairRequest, HubPairResult, HubSession } from '../shared/api';
-import { parseHubLink } from '../shared/hublink';
-import type { HubAccount, HubConnectResult } from '../preload';
+
+import type { HubAccount } from '../preload';
 import './vmpower';
 import { keepAwake } from './keepawake';
 import { watchHostPower } from './hostpower';
@@ -260,60 +260,21 @@ function deviceLabel(): string {
   return `AgentBox app on ${hostname()}`;
 }
 
-function saveSession(url: string, session: HubSession): HubAccount {
-  saveHubs([{ url, email: session.user.email, token: session.token }, ...savedHubs().filter((h) => h.url !== url)]);
-  return { url, email: session.user.email };
-}
-
-// Accounts made on a hub before pairing still sign in with a password.
-ipcMain.handle('hubs:login', async (_event, url: string, email: string, password: string) => {
+// Accounts made on a hub before pairing still sign in with a password; the
+// hub's web app does (web/SignIn.tsx).
+ipcMain.handle('hubs:login', async (_event, url: string, email: string, password: string): Promise<HubAccount> => {
   url = url.trim().replace(/\/+$/, '');
   if (!/^https?:\/\/[^/]+$/.test(url)) throw new Error(t('web.main.notAHub', { url }));
-  return saveSession(url, await hubCall<HubSession>(url, 'POST', '/v1/auth/login', undefined, { email, password, label: deviceLabel() }));
+  const session = await hubCall<T.HubSession>(url, 'POST', '/v1/auth/login', undefined, { email, password, label: deviceLabel() });
+  saveHubs([{ url, email: session.user.email, token: session.token }, ...savedHubs().filter((h) => h.url !== url)]);
+  return { url, email: session.user.email };
 });
 
-// Pairings this app waits on to be approved, by an ID of its own: their
-// secrets stay in the main process.
-const pairings = new Map<string, { url: string; secret: string; interval: number; cancelled: boolean }>();
+// Signing in to a hub from here (a setup link, a pairing code approved from
+// another device, or a password) is gone: a hub signs computers in as
+// AgentBox Connect does (Settings → Connect). Hubs signed in to before keep
+// their token, listed and usable as they were, until they're signed out.
 
-// hubs:connect connects to a hub from what was pasted: a setup link signs in
-// (or claims the hub) at once; an address asks the hub to approve this app,
-// and answers the code to show while hubs:pairWait waits for it.
-ipcMain.handle('hubs:connect', async (_event, input: string): Promise<HubConnectResult> => {
-  const link = parseHubLink(input);
-  if (!link) throw new Error(t('web.main.notAHub', { url: input.trim() }));
-  const { url, secret } = link;
-  if (secret) return { account: saveSession(url, await hubCall<HubSession>(url, 'POST', '/v1/setup', undefined, { secret, label: deviceLabel() })) };
-  // A hub from before pairing has no /v1/hub, and only passwords.
-  const res = await fetch(`${url}/v1/hub`);
-  if (res.status === 404) return { passwordOnly: url };
-  const info = await hubCall<HubInfo>(url, 'GET', '/v1/hub');
-  if (!info.claimed) throw new Error(t('web.main.hubUnclaimed'));
-  const p = await hubCall<HubPairing>(url, 'POST', '/v1/pair', undefined, { kind: 'device', label: deviceLabel(), hostname: hostname() } satisfies HubPairRequest);
-  const id = randomUUID();
-  pairings.set(id, { url, secret: p.secret, interval: Math.max(p.interval, 1), cancelled: false });
-  return { pairing: { id, url, code: p.code, approveURL: p.approveURL, expiresAt: p.expiresAt, qr: p.qr ?? [], passwords: info.passwords ?? false } };
-});
-ipcMain.handle('hubs:pairWait', async (_event, id: string): Promise<HubAccount> => {
-  const p = pairings.get(id);
-  if (!p) throw new Error(t('web.main.pairingGone'));
-  try {
-    for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, p.interval * 1000));
-      if (p.cancelled) throw new Error(t('web.main.pairingGone'));
-      const r = await hubCall<HubPairResult>(p.url, 'POST', '/v1/pair/token', undefined, { secret: p.secret });
-      if (r.status === 'pending') continue;
-      if (r.status === 'approved' && r.session) return saveSession(p.url, r.session);
-      throw new Error(r.status === 'denied' ? t('web.main.pairingDenied') : t('web.main.pairingExpired'));
-    }
-  } finally {
-    pairings.delete(id);
-  }
-});
-ipcMain.handle('hubs:pairCancel', (_event, id: string) => {
-  const p = pairings.get(id);
-  if (p) p.cancelled = true;
-});
 ipcMain.handle('hubs:pairing', (_event, url: string, code: string) => hubCall(url, 'GET', `/v1/pairings/${encodeURIComponent(code)}`, savedHub(url).token));
 ipcMain.handle('hubs:decide', (_event, url: string, code: string, approve: boolean) =>
   hubCall(url, 'POST', `/v1/pairings/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`, savedHub(url).token),
@@ -429,7 +390,10 @@ ipcMain.handle('editors:list', () => listEditors());
 ipcMain.handle('editors:open', (_event, id: string, instance: string, worktree: string) =>
   openInEditor(String(id), String(instance), String(worktree), agentboxBin(), (url) => shell.openExternal(url)),
 );
-ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string) => openConnectWindow(String(url), String(token), String(name)));
+ipcMain.handle('computers:list', () => savedComputerStates());
+ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string, machine?: string) =>
+  openConnectWindow(String(url), String(token), String(name), typeof machine === 'string' && machine ? machine : undefined),
+);
 ipcMain.handle('shell:openExternal', async (_event, url: string) => {
   if (!isSafeExternalUrl(url)) throw new Error(t('web.main.notAWebAddress', { url }));
   await shell.openExternal(url);
@@ -548,6 +512,11 @@ void app.whenReady().then(async () => {
   createWindow();
   tray.start();
   registerSnapShortcut();
+  // After an update the launcher still has the old icon: refresh what's there.
+  void refreshIntegration(
+    { appImage: process.env.APPIMAGE, appDir: process.env.APPDIR, home: homedir() },
+    { resize: (png, size) => nativeImage.createFromBuffer(png).resize({ width: size, height: size, quality: 'best' }).toPNG() },
+  ).catch(() => {});
   // The relay answers at once, whether or not WSL does: it only reaches into
   // the distro on the first request.
   if (onWindows) await startRelay(agentboxBin()).catch(() => {});

@@ -9,12 +9,12 @@ import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
 import { choiceName } from '../lib/modelChoices';
-import { placementValue, places } from '../lib/placement';
+import { placementValue, places, requestPlace } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
 import { JobProgress } from './JobProgress';
-import { PlacementPicker } from './Placement';
+import { PlacementPicker, useComputers } from './Placement';
 import { useServer } from './ServerOff';
 import { AIIcon, aiLabel } from './state';
 import { Button } from './ui/button';
@@ -124,7 +124,8 @@ export function NewAgentDialog({
   const selected = projects.data?.find((p) => p.name === form.project);
   // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
-  const placeOptions = places(selected, pools.data ?? [], false, server);
+  const computers = useComputers(selected?.name, open && !server);
+  const placeOptions = places(selected, pools.data ?? [], false, server, computers);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';
@@ -192,7 +193,7 @@ export function NewAgentDialog({
         goal: form.ai !== 'none' && goalOpen ? specOf(goal) : undefined,
         // On a server, only a placement still offered: one picked before the
         // server was known (local, say) would be refused.
-        placement: (server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement) || undefined,
+        ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
       setJob(started);
@@ -267,7 +268,7 @@ export function NewAgentDialog({
         <DialogHeader>
           <DialogTitle>{job ? (form.title.trim() ? t('project.newAgent.creatingTitled', { title: form.title.trim() }) : t('project.newAgent.creating')) : t('project.newAgent.title')}</DialogTitle>
           <DialogDescription>
-            {job ? t('project.newAgent.keepsRunning') : t('project.newAgent.description')}
+            {job ? t('project.newAgent.keepsRunning') : server ? t('project.newAgent.descriptionServer', { pool: server.pool }) : t('project.newAgent.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -578,7 +579,7 @@ export function NewAgentDialog({
                     hint={
                       selected?.claudeAccount
                         ? t('project.newAgent.accountUses', { project: selected.name, account: selected.claudeAccount })
-                        : t('project.newAgent.accountDefault', { account: defaultAccount })
+                        : t(server ? 'project.newAgent.accountDefaultServer' : 'project.newAgent.accountDefault', { account: defaultAccount })
                     }
                   >
                     <Select id="agent-claude-account" value={form.claudeAccount} onChange={(value) => set('claudeAccount', value)}>
@@ -598,7 +599,7 @@ export function NewAgentDialog({
                     hint={
                       selected?.githubAccount
                         ? t('project.newAgent.accountUses', { project: selected.name, account: selected.githubAccount })
-                        : t('project.newAgent.accountDefault', { account: defaultGitHubAccount })
+                        : t(server ? 'project.newAgent.accountDefaultServer' : 'project.newAgent.accountDefault', { account: defaultGitHubAccount })
                     }
                   >
                     <Select id="agent-github-account" value={form.githubAccount} onChange={(value) => set('githubAccount', value)}>

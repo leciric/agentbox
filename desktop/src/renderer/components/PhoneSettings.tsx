@@ -4,8 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { formatDate, formatDateTime, t, useT, type MessageKey } from '../lib/i18n';
-import type { SettingGroup } from '../lib/settingsSearch';
+import { formatDate, formatDateTime, useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
@@ -17,44 +16,17 @@ import { Switch } from './ui/switch';
 // daemon serves the app's web version to phones paired here with a QR code.
 // Reach from anywhere puts the same page on the internet through a Cloudflare
 // Tunnel the daemon runs (internal/daemon/lantunnel.go).
-
-export function phoneGroups(): SettingGroup[] {
-  return [
-    {
-      id: 'phone',
-      title: t('defaults.phone.title'),
-      entries: [
-        {
-          id: 'phone-chat',
-          description: t('defaults.phone.chatDescription'),
-          label: t('defaults.phone.chatLabel'),
-          keywords: t('defaults.phone.chatKeywords'),
-          render: () => <PhoneChat />,
-        },
-        {
-          id: 'phone-tunnel',
-          description: t('defaults.phone.tunnelDescription'),
-          label: t('defaults.phone.tunnelLabel'),
-          keywords: t('defaults.phone.tunnelKeywords'),
-          render: () => <PhoneTunnel />,
-        },
-        {
-          id: 'phones',
-          description: t('defaults.phone.pairedDescription'),
-          label: t('defaults.phone.pairedLabel'),
-          keywords: t('defaults.phone.pairedKeywords'),
-          render: () => <PairedPhones />,
-        },
-      ],
-    },
-  ];
-}
+//
+// On an AgentBox server (server), phones reach the daemon through its hub, at
+// the hub's /phone/ (agentbox-hub --agentbox), which is the address phones
+// pair with: no port is opened on a network and there is no tunnel to run,
+// so turning it on asks nothing and Reach from anywhere is left out.
 
 function useLAN() {
   return useQuery({ queryKey: ['lan'], queryFn: api.lan });
 }
 
-function PhoneChat() {
+export function PhoneChat({ server = false }: { server?: boolean }) {
   const t = useT();
   const lan = useLAN();
   const queryClient = useQueryClient();
@@ -107,8 +79,8 @@ function PhoneChat() {
   return (
     <SettingRow
       label={t('defaults.phone.chatLabel')}
-      description={t('defaults.phone.chatDescription')}
-      details={t('defaults.phone.chatDetails', { port: st?.port ?? 7780 })}
+      description={server ? t('defaults.phone.serverChatDescription') : t('defaults.phone.chatDescription')}
+      details={server ? t('defaults.phone.serverChatDetails') : t('defaults.phone.chatDetails', { port: st?.port ?? 7780 })}
       control={
         st?.enabled ? (
           <Switch
@@ -119,7 +91,19 @@ function PhoneChat() {
             onCheckedChange={() => save.mutate(false)}
           />
         ) : (
-          <Button size="sm" variant="primary" data-phone-start disabled={save.isPending || !st} onClick={() => setConfirming(true)}>
+          <Button
+            size="sm"
+            variant="primary"
+            data-phone-start
+            disabled={save.isPending || !st}
+            onClick={() => {
+              // A server's phones come through its hub: nothing is opened
+              // on a network to ask about first.
+              if (!server) return setConfirming(true);
+              wantQR.current = true;
+              save.mutate(true);
+            }}
+          >
             <Smartphone className="size-3.5" /> {t('defaults.phone.pair')}
           </Button>
         )
@@ -136,8 +120,8 @@ function PhoneChat() {
       />
       {st?.enabled && (
         <div className="grid gap-3">
-          <SettingNote tone="warning">{t('defaults.phone.plainHttp')}</SettingNote>
-          {!st.tunnel.enabled && <SettingNote>{t('defaults.phone.httpsOnly')}</SettingNote>}
+          {!server && <SettingNote tone="warning">{t('defaults.phone.plainHttp')}</SettingNote>}
+          {!server && !st.tunnel.enabled && <SettingNote>{t('defaults.phone.httpsOnly')}</SettingNote>}
           {st.tunnel.url && !st.listening ? null : st.listening && st.urls.length > 0 ? (
             <SettingNote>
               {st.urls.length > 1
@@ -187,7 +171,7 @@ function ServeConfirm({ open, onOpenChange, port, onConfirm }: { open: boolean; 
 // them: the hub's stable address first, the default when connected to a hub.
 const tunnelModes = ['hub', 'quick', 'named'] as const;
 
-function PhoneTunnel() {
+export function PhoneTunnel() {
   const t = useT();
   const lan = useLAN();
   const queryClient = useQueryClient();
@@ -430,7 +414,7 @@ export function QRCode({ rows, size }: { rows: string[]; size: number }) {
   );
 }
 
-function PairedPhones() {
+export function PairedPhones() {
   const t = useT();
   const lan = useLAN();
   const phones = lan.data?.phones ?? [];

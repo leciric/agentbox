@@ -51,9 +51,21 @@ export const devTarget = {
     return () => listeners.delete(fn);
   },
 };
-export const devHubs = devServerInfo ? [{ url: hub, email: 'dev@acme.dev' }] : [];
-export const devEnvironments = async () =>
-  devServerInfo ? [{ id: 'srv', name: 'AgentBox server', online: true, hostname: 'agentbox-hub-0', createdAt: '2026-12-01T00:00:00Z' }] : [];
+// ?computers=many: signed in to a hub with computers on it too, for Settings →
+// Computers and the switcher (with ?connect=linked, Connect's computers).
+const manyComputers = params.get('computers') === 'many';
+export const devHubs = devServerInfo || manyComputers ? [{ url: hub, email: 'dev@acme.dev' }] : [];
+// The server the hub runs itself has no hostname or address of its own
+// (lib/computers.ts isServerEnvironment).
+export const devEnvironments = async () => [
+  ...(devServerInfo || manyComputers ? [{ id: 'srv', name: 'AgentBox server', online: true, createdAt: '2026-12-01T00:00:00Z' }] : []),
+  ...(manyComputers
+    ? [
+        { id: 'vps', name: 'build-vps', online: true, hostname: 'build-vps', transport: 'cloudflare', address: 'https://e-vps.hub.acme.dev', createdAt: '2026-11-01T00:00:00Z' },
+        { id: 'old', name: 'old-laptop', online: false, hostname: 'old-laptop', lastSeenAt: '2026-12-12T09:00:00Z', createdAt: '2026-10-01T00:00:00Z' },
+      ]
+    : []),
+];
 
 const json = (status: number, body: unknown): Answer => ({ status, body: JSON.stringify(body), contentType: 'application/json' });
 

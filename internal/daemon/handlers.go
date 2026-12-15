@@ -811,6 +811,8 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer s.stopLeadAPI(project)
 	name := r.PathValue("project")
+	// Synced with other computers, it isn't taken on again here.
+	s.syncDecline(r.Context(), name)
 	if err := s.store.RemoveProject(r.Context(), name); err != nil {
 		return err
 	}
@@ -920,6 +922,9 @@ func (s *Server) getNotes(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) setNotes(w http.ResponseWriter, r *http.Request) error {
 	project := r.PathValue("project")
 	if _, err := s.store.Project(r.Context(), project); err != nil {
+		return err
+	}
+	if err := s.syncReadOnly(r.Context(), project, "notes"); err != nil {
 		return err
 	}
 	var req api.NotesRequest
@@ -1334,6 +1339,9 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 	var req api.CreateAgentRequest
 	if err := readJSON(r, &req); err != nil {
 		return err
+	}
+	if strings.TrimSpace(req.Machine) != "" {
+		return s.createAgentOnMachine(w, r, req) // connectlead.go
 	}
 	return s.createAgentFrom(w, r, req, false)
 }

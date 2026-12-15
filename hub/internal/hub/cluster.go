@@ -358,7 +358,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, kind, id string
 		s.forwarding.Add(1)
 		defer s.forwarding.Add(-1)
 	}
-	client := clientIP(r)
+	client := s.clientIP(r)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", o.Address

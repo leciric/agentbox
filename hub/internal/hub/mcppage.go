@@ -130,7 +130,7 @@ func (s *Server) authorizePage(w http.ResponseWriter, r *http.Request) {
 		finish("error", "access_denied", "error_description", "the user cancelled")
 		return
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.tooManyFailures("mcp:"+ip, false) {
 		d.Error = "Too many wrong codes from this address: try again in a few minutes."
 		render(http.StatusTooManyRequests, d)

@@ -109,6 +109,12 @@ type Config struct {
 	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
 	// saved as the pool as the daemon starts, replacing one of that name.
 	PoolHub, PoolToken string
+	// LeadSandbox, when set, is the socket of `agentbox lead-sandbox serve`
+	// (package leadsandbox), where whatever a lead controls runs rather
+	// than in this process's container: its chat, its schedules' prechecks.
+	// An AgentBox server's hub sets it, so its leads can't read the hub's
+	// secrets; it needs Binary.
+	LeadSandbox string
 	// PhoneURL is where phones reach this daemon through the program that
 	// embeds it (the hub of an AgentBox server, at its /phone/), which
 	// passes their requests on to hubapi.EnvironmentPhonePath on the
@@ -120,6 +126,8 @@ type Config struct {
 
 type Server struct {
 	cfg Config
+	// computerIDMu makes the computer's ID once (computer.go).
+	computerIDMu sync.Mutex
 	// lostResumed is when each agent's lost turn was last resumed by itself
 	// (stallwatch.go, resumeLost).
 	lostMu      sync.Mutex
@@ -456,6 +464,8 @@ type Server struct {
 	health    healthStats    // what the next health event counts (healthevent.go)
 	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
 	connect   *connectState  // AgentBox Connect, the hosted sign-in (connect.go)
+	// connectList is the account's other Connect computers, for their leads (connectlead.go).
+	connectList connectComputers
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
@@ -464,6 +474,8 @@ type Server struct {
 	// peerState is the account's other machines, for leads directing
 	// agents on them (peers.go).
 	peerState peerState
+	// projectSync is computer sync's (projectsync.go).
+	projectSync projectSyncState
 	// A test replaces agent.Manager.Clone with cloneHook, and ~/src, where
 	// projects added from a link are cloned by default, with cloneRoot
 	// (clone.go).
@@ -638,6 +650,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Incus.Health == nil {
 		cfg.Incus.Health = new(incus.Health) // incuswatch.go
+	}
+	if cfg.LeadSandbox != "" && cfg.Binary == "" {
+		return nil, errors.New("daemon: a lead sandbox needs the agentbox binary (Config.Binary) to reach it")
 	}
 	if cfg.PoolOnly != "" {
 		if err := setupServer(&cfg); err != nil {
@@ -896,23 +911,33 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	defer func() { _ = s.store.Close() }()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
+	// The socket is always there, for this machine's own clients: the CLI,
+	// and the agentbox the leads run (AGENTBOX_SOCKET). A listener the
+	// embedding program gave (Serve) is its hub's tunnel, which is served
+	// what any hub is (embeddedHandler), never the socket's API.
+	hubLn := ln
 	where := socket
-	if ln == nil {
-		if err := claimSocket(socket); err != nil {
+	if err := claimSocket(socket); err != nil {
+		return err
+	}
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	// Closing it would unlink the path whoever's socket it is by then.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	defer removeOwnSocket(socket)()
+	if err := os.Chmod(socket, 0o600); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if hubLn != nil {
+		where += " and " + hubLn.Addr().Network() + " " + hubLn.Addr().String()
+		// What tells the CLI never to start a daemon of its own here.
+		if err := MarkServerData(s.cfg.Paths.Data); err != nil {
+			_ = ln.Close()
 			return err
 		}
-		var err error
-		if ln, err = net.Listen("unix", socket); err != nil {
-			return err
-		}
-		// Closing it would unlink the path whoever's socket it is by then.
-		ln.(*net.UnixListener).SetUnlinkOnClose(false)
-		defer removeOwnSocket(socket)()
-		if err := os.Chmod(socket, 0o600); err != nil {
-			return err
-		}
-	} else {
-		where = ln.Addr().Network() + " " + ln.Addr().String()
 	}
 
 	s.reconcile(ctx)
@@ -933,6 +958,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	defer s.closeMCPLocal()
 	s.startConnect(ctx)
 	defer s.closeConnect()
+	s.startProjectSync(ctx)
 	s.watchTheme(ctx)
 	defer s.fileWatches.closeAll()
 	// Run's own loops end with it, and it waits for them: deferred after the
@@ -1062,19 +1088,37 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	})
 
 	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	var hubSrv *http.Server
+	if hubLn != nil {
+		hubSrv = &http.Server{Handler: s.embeddedHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	}
 	shutDown := make(chan struct{})
 	go func() {
 		defer close(shutDown)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if hubSrv != nil {
+			_ = hubSrv.Shutdown(shutdown)
+		}
 		_ = srv.Shutdown(shutdown)
 		s.closeAgentAPIs()
 		s.closeLeadAPIs()
 		s.connectors.Close()
 	}()
 	s.logf("AgentBox daemon %s listening on %s%s", Version, where, s.serverNote())
-	err := srv.Serve(ln)
+	if hubSrv != nil {
+		// The embedding program's listener is the one whose end ends the
+		// daemon; the socket stops with it.
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				s.logf("the socket %s stopped: %v", socket, err)
+			}
+		}()
+		err = hubSrv.Serve(hubLn)
+	} else {
+		err = srv.Serve(ln)
+	}
 	// A listener that stopped on its own (the embedding program closed it)
 	// stops the daemon too: its jobs are cancelled rather than waited out.
 	stop()
@@ -1208,6 +1252,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		WorktreeTrashed:  s.worktreeTrashed,
 		PoolRemote:       s.poolRemote,
 		PoolOnly:         s.cfg.PoolOnly,
+		LeadSandbox:      s.cfg.LeadSandbox,
 	}
 }
 
@@ -1328,6 +1373,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/icon", s.getProjectIcon)
 	h("GET /v1/projects/{project}/icon/candidates", s.projectIconCandidates)
 	h("GET /v1/projects/{project}/terminals", s.terminalTails)
+	h("GET /v1/projects/{project}/synced-agents", s.listSyncedAgents)
 	h("PUT /v1/projects/{project}/icon", s.setProjectIcon)
 	h("DELETE /v1/projects/{project}/icon", s.deleteProjectIcon)
 	h("GET /v1/projects/{project}/brief", s.brief)
@@ -1342,6 +1388,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	s.hookRoutes("/v1/projects/{project}", "user", h)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
+	h("GET /v1/projects/{project}/sync", s.getProjectSync)
+	h("PUT /v1/projects/{project}/sync", s.setProjectSync)
 	// The chat's sessions (leadsessions.go). Every route of the project's
 	// chat is also under /sessions/{session}/, for one session; without one,
 	// or ?session=, it is the session most recently active.
@@ -1399,6 +1447,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/lead", s.projectChat)
 	sessionRoute("DELETE /v1/projects/{project}/lead", s.resetProjectChat)
 	h("GET /v1/projects/{project}/fleet", s.fleet)
+	h("GET /v1/projects/{project}/machines", s.projectMachines)
 	h("GET /v1/projects/{project}/desktops", s.projectDesktops)
 	h("GET /v1/projects/{project}/credentials", s.projectCredentials)
 	h("GET /v1/projects/{project}/agent-events", s.projectAgentEvents)

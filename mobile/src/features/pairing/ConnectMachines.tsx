@@ -4,31 +4,40 @@
 // shows the code to approve there; one that's off says so.
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { connectTo, refresh, signIn, signOut, useConnect, type MachineState } from '../../connection/connectSession.ts';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { connectTo, knownServices, refresh, service as defaultService, signIn, signOut, useConnect, type MachineState } from '../../connection/connectSession.ts';
 import type { Machine } from '../../connection/connect.ts';
 import { openMachine, phoneName } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
-import { ChevronRight, LogIn, LogOut, Monitor, RotateCw } from '../../ui/lucide.tsx';
+import { ChevronRight, LogIn, LogOut, Monitor, RotateCw, Server } from '../../ui/lucide.tsx';
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 
-export function ConnectMachines() {
+// current: the computer the phone is on (Settings lists it above), left out.
+export function ConnectMachines({ current }: { current?: string } = {}) {
   const { account } = useConnect();
-  return account ? <Machines /> : <SignIn />;
+  return account ? <Machines current={current} /> : <SignIn />;
 }
 
+// A hub is an AgentBox Connect service too, at the hub's own address: the
+// phone signs in to it with the hub's sign-ins (Microsoft, GitHub), and lists
+// and reaches the computers signed in to it the same way.
 function SignIn() {
   const t = useT();
   const { error: viewError } = useConnect();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const go = async () => {
+  const [hub, setHub] = useState('');
+  const [hubs, setHubs] = useState<string[]>([]);
+  useEffect(() => {
+    void knownServices().then((list) => setHubs(list.filter((s) => s !== defaultService)));
+  }, []);
+  const go = async (at?: string) => {
     if (busy) return;
     setBusy(true);
     setError(undefined);
     try {
-      await signIn(phoneName());
+      await signIn(phoneName(), at);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -40,15 +49,43 @@ function SignIn() {
       <Text style={styles.label}>{t('mobile.connect.title')}</Text>
       <Text style={styles.body}>{t('mobile.connect.body')}</Text>
       <Button label={t('mobile.connect.signIn')} icon={LogIn} busy={busy} onPress={() => void go()} />
+      {hubs.map((h) => (
+        <Button key={h} kind="secondary" label={t('mobile.connect.signInTo', { host: hostOf(h) })} icon={Server} disabled={busy} onPress={() => void go(h)} />
+      ))}
+      <Text style={styles.small}>{t('mobile.connect.hubBody')}</Text>
+      <View style={styles.row}>
+        <TextInput
+          value={hub}
+          onChangeText={setHub}
+          placeholder="https://hub.example.com"
+          placeholderTextColor={colors.faint}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          style={styles.input}
+          testID="connect-hub-url"
+          onSubmitEditing={() => hub.trim() && void go(hub.trim())}
+        />
+        <Button kind="secondary" label={t('mobile.connect.hubSignIn')} disabled={busy || !hub.trim()} onPress={() => void go(hub.trim())} />
+      </View>
       {(error || viewError) && <Note tone="error">{error || viewError}</Note>}
     </View>
   );
 }
 
-function Machines() {
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function Machines({ current }: { current?: string }) {
   const t = useT();
   const router = useRouter();
-  const { account, machines, states, error } = useConnect();
+  const { account, machines: all, states, error } = useConnect();
+  const machines = current ? all?.filter((m) => m.id !== current) : all;
   useEffect(() => {
     void refresh();
     const id = setInterval(() => void refresh(), 15_000);
@@ -67,6 +104,7 @@ function Machines() {
     <View style={styles.gap} testID="connect-machines">
       <Text style={styles.label}>{t('mobile.connect.machines')}</Text>
       <Text style={styles.body}>{t('mobile.connect.signedInAs', { account: account.account.email || account.account.name || account.account.id })}</Text>
+      {account.service !== defaultService && <Text style={styles.small}>{t('mobile.connect.onHub', { host: hostOf(account.service) })}</Text>}
       {machines === undefined && !error && <Text style={styles.small}>{t('mobile.connect.loading')}</Text>}
       {error && <Note tone="error">{error}</Note>}
       {machines?.length === 0 && <Note>{t('mobile.connect.none')}</Note>}
@@ -128,4 +166,6 @@ const styles = StyleSheet.create({
   machine: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth },
   machineText: { flex: 1, minWidth: 0, gap: 2 },
   machineName: { color: colors.title, fontSize: 15, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  input: { flex: 1, minWidth: 0, color: colors.primary, backgroundColor: colors.surface, borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
 });

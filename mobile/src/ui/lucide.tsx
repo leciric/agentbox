@@ -59,6 +59,7 @@ export const Plus = hidden(L.Plus);
 export const RotateCw = hidden(L.RotateCw);
 export const ScanQrCode = hidden(L.ScanQrCode);
 export const Search = hidden(L.Search);
+export const Server = hidden(L.Server);
 export const Settings = hidden(L.Settings);
 export const ShieldAlert = hidden(L.ShieldAlert);
 export const ShieldCheck = hidden(L.ShieldCheck);

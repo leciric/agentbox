@@ -8,6 +8,7 @@ import type { ExtractResult } from '../main/browsercookies';
 import type { TraySettings } from '../main/tray';
 import type { Editor, openInEditor } from '../main/editors';
 import type { TrayTarget } from '../main/traymodel';
+import type { SavedComputerState } from '../main/computers';
 
 export interface ApiResponse {
   status: number;
@@ -198,29 +199,6 @@ export interface HubAccount {
   email: string;
 }
 
-// HubAppPairing is this app waiting for a hub to approve it: the code to
-// show, and its ID for hubs.pairWait. The secret stays in the main process.
-export interface HubAppPairing {
-  id: string;
-  url: string;
-  code: string;
-  approveURL: string;
-  expiresAt: string;
-  qr: string[];
-  // passwords: the hub has accounts from before pairing, which can sign in
-  // with a password instead.
-  passwords: boolean;
-}
-
-// HubConnectResult: a setup link signed in at once (account); an address
-// asks for approval (pairing); a hub from before pairing takes only a
-// password (passwordOnly, its address).
-export interface HubConnectResult {
-  account?: HubAccount;
-  pairing?: HubAppPairing;
-  passwordOnly?: string;
-}
-
 export interface HubEnvironment {
   id: string;
   name: string;
@@ -230,6 +208,10 @@ export interface HubEnvironment {
   version?: string;
   hostname?: string;
   createdAt: string;
+  // Where its devices reach it directly, when the hub gave it an address
+  // (hubapi.HubEnvironment); an AgentBox server the hub runs itself has none.
+  transport?: string;
+  address?: string;
 }
 
 function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void): () => void {
@@ -354,12 +336,11 @@ const bridge = {
   // Hubs this app is connected to, their environments and devices.
   hubs: {
     list: (): Promise<HubAccount[]> => ipcRenderer.invoke('hubs:list'),
+    // A password, for accounts made on a hub before pairing: the hub's web
+    // app signs in with it (web/SignIn.tsx).
     login: (url: string, email: string, password: string): Promise<HubAccount> => ipcRenderer.invoke('hubs:login', url, email, password),
     logout: (url: string): Promise<void> => ipcRenderer.invoke('hubs:logout', url),
     environments: (url: string): Promise<HubEnvironment[]> => ipcRenderer.invoke('hubs:environments', url),
-    connect: (input: string): Promise<HubConnectResult> => ipcRenderer.invoke('hubs:connect', input),
-    pairWait: (id: string): Promise<HubAccount> => ipcRenderer.invoke('hubs:pairWait', id),
-    pairCancel: (id: string): Promise<void> => ipcRenderer.invoke('hubs:pairCancel', id),
     // A pairing another device or an environment asked for, to approve it.
     pairing: (url: string, code: string): Promise<T.HubPairingInfo> => ipcRenderer.invoke('hubs:pairing', url, code),
     decide: (url: string, code: string, approve: boolean): Promise<T.HubPairingInfo> => ipcRenderer.invoke('hubs:decide', url, code, approve),
@@ -435,7 +416,12 @@ const bridge = {
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   // One of the AgentBox Connect account's other computers, in a window of its
   // own on its phone page, with the session the daemon got there (main/connectwindow.ts).
-  openConnectMachine: (url: string, token: string, name: string): Promise<void> => ipcRenderer.invoke('connect:openMachine', url, token, name),
+  openConnectMachine: (url: string, token: string, name: string, machine?: string): Promise<void> => ipcRenderer.invoke('connect:openMachine', url, token, name, machine),
+  // The computers this app saved (main/computers.ts), with the route each
+  // one's supervisor reaches it over: Settings → Computers shows it.
+  computers: {
+    list: (): Promise<SavedComputerState[]> => ipcRenderer.invoke('computers:list'),
+  },
   // An OS notification, shown only while the window isn't in front (main/notify.ts);
   // onNotificationClick gets its ID when it's clicked.
   notify: (notice: { id: string; title: string; body: string }): Promise<boolean> => ipcRenderer.invoke('notify:show', notice),

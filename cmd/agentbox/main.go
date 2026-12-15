@@ -3,6 +3,7 @@
 package main
 
 import (
+	"agentbox/internal/leadsandbox"
 	"os"
 
 	"agentbox/internal/cli"
@@ -22,6 +23,12 @@ func main() {
 	// it runs the Home chat's AI tool there, for the daemon (homehost).
 	if len(os.Args) > 1 && os.Args[1] == "home-host" {
 		os.Exit(homehost.Main(os.Args[2:], cli.Version()))
+	}
+	// `agentbox lead-sandbox` runs an AgentBox server's leads apart from its
+	// hub (serve, in the leads' container), and starts them there (exec, for
+	// the daemon): no daemon, VM or front end of its own.
+	if len(os.Args) > 1 && os.Args[1] == leadsandbox.Command {
+		os.Exit(leadsandbox.Main(os.Args[2:]))
 	}
 	// The iOS Simulator's helper runs beside the simulator, on the Mac,
 	// which the front end starts there (internal/iossim).

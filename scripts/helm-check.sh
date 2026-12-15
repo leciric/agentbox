@@ -130,8 +130,8 @@ has '^ +ephemeral-storage: 5Gi$' 'the docker ephemeral-storage request'
 if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have resource limits"; fi
 
 # server.enabled (an AgentBox server): the server image with --agentbox, its
-# data volume, one hub replaced with Recreate, server.resources, and a writable
-# root. Refused with more than one replica; off, none of it.
+# data volume, one hub replaced with Recreate, server.resources, a writable
+# root, and the leads' container. Refused with more than one replica; off, none of it.
 expect_refusal 'set hub.replicas=1' --set server.enabled=true
 expect_refusal 'set hub.replicas=1' -f "$chart/ci/server.yaml" --set hub.replicas=3
 expect_refusal '/server/persistence' --set server.enabled=true --set hub.replicas=1 --set server.persistence.size=
@@ -139,10 +139,23 @@ hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" -s t
 for want in '^  replicas: 1$' '^    type: Recreate$' 'image: "ghcr.io/[^"]+/agentbox-hub:[^"]+-server"' \
   '^ +- --agentbox$' '^ +- --agentbox-data$' '^ +- /var/lib/agentbox$' '^ +mountPath: /var/lib/agentbox$' \
   '^ +claimName: ci-agentbox-pool-server-data$' '^kind: PersistentVolumeClaim$' '^ +storage: 100Gi$' \
-  '^ +storageClassName: "managed-csi-premium"$' '^ +memory: 8Gi$' 'readOnlyRootFilesystem: false' \
+  '^ +storageClassName: "managed-csi-premium"$' '^ +memory: 2Gi$' 'readOnlyRootFilesystem: false' \
   '^ +- --web$' '^ +- /usr/local/share/agentbox/web$' '^ +fsGroup: 65532$' '^ +fsGroupChangePolicy: OnRootMismatch$'; do
   grep -qE -- "$want" <<<"$hub" || fail "the AgentBox server lacks: $want"
 done
+# Its leads in a container of their own (server.leads.resources), started
+# through the sandbox's socket, with only part of the data volume: never
+# config/ (credentials, the pool token) or all of it (state.db).
+leads=$(awk '/^        - name: leads$/{p=1} p && /^      [a-zA-Z]/{exit} p' <<<"$hub")
+[[ -n $leads ]] || fail "the AgentBox server has no leads container"
+for want in 'lead-sandbox, serve, /run/agentbox-leads/sandbox.sock' '^ +memory: 6Gi$' '^ +mountPath: /run/agentbox-leads$' \
+  '^ +subPath: data/projects$' '^ +subPath: data/run/leads$' 'drop: \[ALL\]' 'allowPrivilegeEscalation: false'; do
+  grep -qE -- "$want" <<<"$leads" || fail "the leads container lacks: $want"
+done
+if grep -qE '^ +subPath: config|^ +mountPath: /var/lib/agentbox$|^ +mountPath: /data$|^ +- name: AGENTBOX_HUB_' <<<"$leads"; then
+  fail "the leads container has the hub's secrets or all its data"
+fi
+grep -qE '^ +- name: AGENTBOX_LEAD_SANDBOX$' <<<"$hub" || fail "the hub isn't told where its leads run"
 if grep -qE 'RollingUpdate' <<<"$hub"; then fail "the AgentBox server is rolled"; fi
 # On Postgres (ci/server.yaml's, the default) it is still one hub: the hub
 # refuses --agentbox with --internal-listen, so none of the replicas' machinery.

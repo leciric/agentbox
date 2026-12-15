@@ -136,6 +136,15 @@ owner's alone: nobody can remove the owner, and the setup link
 (`agentbox-hub link`) only ever signs the owner in. Each user's own
 environments, devices and Microsoft account stay theirs.
 
+### Behind an Ingress
+
+Set `hub.trustedProxies` to the Ingress controller's addresses, usually the
+cluster's pod CIDR (`["10.244.0.0/16"]`). The hub then reads who each request
+is from in the `X-Forwarded-For` the controller adds. Without it every browser
+and phone is the controller to the hub: a few wrong sign-ins, or wrong phone
+pairing codes on an AgentBox server, lock everyone out for ten minutes. Never
+list a range that clients connect from directly, or they can claim any address.
+
 ## AgentBox server
 
 `server.enabled` (off by default) makes

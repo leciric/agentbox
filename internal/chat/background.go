@@ -40,6 +40,17 @@ import (
 // turn (endedWith). codex-acp reports its background terminals the same way,
 // without a summary or a file. A subagent still running when its turn ends is
 // listed too, pointing at its card.
+//
+// Only a tool that wakes its session when such work ends is waiting on it
+// (wakesOnBackground). codex-acp reports the background terminals it leaves —
+// a dev server, a watcher — as async tasks too, but its turn is over when its
+// prompt call answers, and nothing starts another: counting them held Codex
+// agents in "awaiting background work" for as long as the server lived, and
+// they never finished.
+//
+// A turn that ended waiting is reported again once the work ends without
+// waking the session — its process killed, the adapter gone — so the daemon
+// hears it finish (awaitedEnded).
 
 // wokenQuiet is how long a woken turn may go without a word from the adapter,
 // with none of its tool calls running, before it is taken to have ended. The
@@ -176,6 +187,20 @@ func (ad *adapter) background() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// wakesOnBackground says whether ai's session starts a turn by itself when
+// work it left running ends, so that a turn ending on such work isn't the
+// agent finishing. Only Claude Code's does (wakes).
+func wakesOnBackground(ai string) bool { return ai == "claude" }
+
+// waitsOn is the background work ad's session waits on, by description:
+// nothing for a tool that doesn't wake when it ends.
+func (c *conversation) waitsOn(ad *adapter) []string {
+	if ad == nil || !wakesOnBackground(c.agent.AI) {
+		return nil
+	}
+	return ad.background()
 }
 
 // callItem is the conversation's tool call with this call id, the agent's own
@@ -316,14 +341,101 @@ func (c *conversation) syncBackground(ad *adapter) {
 	var now []string
 	var tasks []api.ChatBackgroundTask
 	if ad != nil && c.adapter == ad {
-		now, tasks = ad.background(), c.backgroundTasks(ad)
+		now, tasks = c.waitsOn(ad), c.backgroundTasks(ad)
 	}
-	if slices.Equal(now, c.session.Background) && reflect.DeepEqual(tasks, c.session.BackgroundTasks) {
+	if !slices.Equal(now, c.session.Background) || !reflect.DeepEqual(tasks, c.session.BackgroundTasks) {
+		c.session.Background, c.session.BackgroundTasks = now, tasks
+		c.markSession()
+		c.flush(true)
+	}
+	if len(now) == 0 {
+		c.awaitedEnded(ad)
+	}
+}
+
+// wakeGrace is how long a session has, once the background work its last
+// turn waited on has ended, to wake on it before that turn is reported as
+// finished after all.
+const wakeGrace = 2 * time.Minute
+
+// awaitedEnded follows the background work the last turn ended waiting on
+// ending: with the adapter gone (ad nil) nothing can wake the session, and
+// the turn is reported finished now; otherwise the session has wakeGrace to
+// start the turn that is the finish. The conversation is locked.
+func (c *conversation) awaitedEnded(ad *adapter) {
+	end := c.awaiting
+	if end == nil || c.turn != nil {
+		// Nothing waited on, or a turn runs whose own end is the finish.
 		return
 	}
-	c.session.Background, c.session.BackgroundTasks = now, tasks
-	c.markSession()
+	if ad == nil {
+		c.finishAwaited(end)
+		return
+	}
+	grace := c.m.wakeGrace
+	if grace == 0 {
+		grace = wakeGrace
+	}
+	time.AfterFunc(grace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.awaiting == end && c.turn == nil && len(c.session.Background) == 0 && !c.m.closing.Load() {
+			c.finishAwaited(end)
+		}
+	})
+}
+
+// finishAwaited reports the turn that ended waiting on background work again,
+// with nothing left running: the finish, judged and reviewed like any other.
+// Once: a later turn's end replaces it. The conversation is locked.
+func (c *conversation) finishAwaited(end *TurnEnd) {
+	c.awaiting = nil
+	late := *end
+	late.Background = nil
+	c.m.logf("chat %s: the background work its last turn waited on ended without waking it; reporting the turn finished", c.agent.Ref())
+	c.tellFinished(late)
+}
+
+// Stranded is the end of an agent's last turn if it ended waiting on
+// background work that can no longer wake it, reported as finished: the
+// waiting was judged by an earlier daemon, which held it in memory
+// (awaiting) and is gone, or by an AgentBox that counted Codex's background
+// terminals as work its session wakes on. Its stored result stops saying it
+// waits, so it is handed out once. A turn whose session still runs, and can
+// still wake on that work, goes back to waiting (awaitedEnded) instead.
+func (m *Manager) Stranded(a state.Agent) (TurnEnd, bool) {
+	if a.IsLead() {
+		return TurnEnd{}, false
+	}
+	c, err := m.conversation(a)
+	if err != nil {
+		return TurnEnd{}, false
+	}
+	defer c.mu.Unlock()
+	if c.turn != nil || c.rolling {
+		return TurnEnd{}, false
+	}
+	// The last turn's head: the user item its result is kept on.
+	var head *api.ChatItem
+	for i := len(c.items) - 1; i >= 0 && head == nil; i-- {
+		if it := c.items[i]; it.Kind == "user" {
+			head = it
+		}
+	}
+	if head == nil || head.Result == nil || len(head.Result.Background) == 0 {
+		return TurnEnd{}, false
+	}
+	end := TurnEnd{ChatTurnResult: *head.Result, LastMessage: strings.TrimSpace(c.lastSaid(head.ID)), Woken: head.Woken}
+	if now := c.waitsOn(c.adapter); len(now) > 0 {
+		// An adopted session, its work still running: it wakes on it.
+		c.awaiting = &end
+		return TurnEnd{}, false
+	}
+	head.Result.Background = nil
+	c.touch(head)
 	c.flush(true)
+	end.Background = nil
+	return end, true
 }
 
 // Background is what an agent's session has running in the background, by
@@ -522,6 +634,10 @@ func (c *conversation) watchWoken(ad *adapter, t *turn) {
 // no prompt call to fail. The conversation is locked and c.adapter is no
 // longer the adapter that went.
 func (c *conversation) adapterGone(why error) {
+	if errors.Is(why, errAdapterStopped) || c.m.closing.Load() {
+		// Stopped on purpose, or AgentBox stopping: not a finish.
+		c.awaiting = nil
+	}
 	c.syncBackground(nil)
 	if t := c.turn; t != nil && (t.woken || t.adopted) {
 		// Nor has a turn an earlier daemon prompted (adopt.go).

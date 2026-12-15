@@ -35,10 +35,8 @@ import {
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
-  Smartphone,
+  MonitorSmartphone,
   Network,
-  Globe,
-  Blocks,
   Sparkles,
   SquareTerminal,
   Sun,
@@ -114,14 +112,11 @@ import { AutoCleanup } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
-import { appsGroups } from "./AppsSettings";
-import { phoneGroups } from "./PhoneSettings";
-import { connectGroups } from "./ConnectSettings";
+import { ComputerSwitcher, computersGroups } from "./Computers";
 import { JobsView } from "./JobsView";
 import { shareGroups } from "./ShareSettings";
 import { SettingsPage, openSettingsSection, type SectionIcons } from "./SettingsPage";
 import { SettingNote, SettingRow } from "./ui/settings";
-import { EnvironmentSwitcher } from "./EnvironmentSwitcher";
 import { Input, Label } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { DoNotDisturbSetting, ChimeVolume, NotificationKinds, NotificationModeChoice } from "./NotificationSettings";
@@ -970,10 +965,14 @@ function InstalledSettings({
     if (offered) setMigrationShown(true);
   }, [offered]);
   const moving = offered || (migrationShown && migration.data?.state !== "none") ? (migration.data ?? null) : null;
-  // Phones pair with this machine's own daemon: not from a browser, nor with
-  // an environment on a hub.
+  // Phones pair with this machine's own daemon, or with an AgentBox server's
+  // through its hub (PhoneSettings): not from a browser, nor with another
+  // environment on a hub, whose daemon has its own machine's app.
   const target = useQuery({ queryKey: ["target"], queryFn: () => window.agentbox.target.get(), staleTime: Infinity });
   const local = !("web" in window.agentbox) && target.data?.kind === "local";
+  const phones = local || (!("web" in window.agentbox) && !!server);
+  // The sections about where agents run: this computer, or the server.
+  const machineNav = server ? t("settings.nav.server") : t("settings.nav.machine");
   // On Linux in VM mode, AgentBox's Cloud Hypervisor VM, sized here too.
   const chv = hostSetup.data?.chv?.mode === "vm" ? hostSetup.data.chv : null;
   // On Linux, a machine set up to run agents itself before AgentBox ran in a
@@ -1078,8 +1077,8 @@ function InstalledSettings({
               modified: uiOffice,
               render: () => <OfficeSetting />,
             },
-            // The sidebar keeps only Settings and Past agents at its foot, so
-            // which AgentBox this window drives is chosen here.
+            // Which computer this window manages: the sidebar's switcher too,
+            // and every computer is in Settings → Computers.
             {
               id: "environment",
               description: t("settings.environment.description"),
@@ -1294,39 +1293,21 @@ function InstalledSettings({
         },
       ],
     },
+    {
+      id: "computers",
+      title: t("settings.section.computers.title"),
+      description: t("settings.section.computers.description"),
+      scope: "installation" as const,
+      groups: computersGroups(local, !local && phones),
+    },
     ...(local
       ? [
-          {
-            id: "phone",
-            title: t("settings.section.phone.title"),
-            description: t("settings.section.phone.description"),
-            scope: "installation" as const,
-            groups: phoneGroups(),
-          },
           {
             id: "agentboxes",
             title: t("settings.section.agentboxes.title"),
             description: t("settings.section.agentboxes.description"),
             scope: "installation" as const,
             groups: shareGroups(),
-          },
-          {
-            id: "connect",
-            title: t("settings.section.connect.title"),
-            description: t("settings.section.connect.description"),
-            scope: "installation" as const,
-            groups: connectGroups(),
-          },
-        ]
-      : []),
-    ...(local
-      ? [
-          {
-            id: "apps",
-            title: t("settings.section.apps.title"),
-            description: t("settings.section.apps.description"),
-            scope: "installation" as const,
-            groups: appsGroups(),
           },
         ]
       : []),
@@ -1839,10 +1820,11 @@ function InstalledSettings({
     },
     {
       id: "resources",
-      title: t("settings.section.resources.title"),
-      description: t("settings.section.resources.description"),
+      // A server has no VM, and its disks aren't this computer's.
+      title: server ? t("settings.section.resources.titleServer") : t("settings.section.resources.title"),
+      description: server ? t("settings.section.resources.descriptionServer") : t("settings.section.resources.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "agent-limits",
@@ -1974,7 +1956,7 @@ function InstalledSettings({
       title: t("settings.section.setup.title"),
       description: t("settings.section.setup.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       attention: needsLook(machineSteps),
       groups: [
         // Moving to a VM is offered where it can happen, or can once this
@@ -2079,7 +2061,7 @@ function InstalledSettings({
       title: t("settings.section.transfer.title"),
       description: t("settings.section.transfer.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "transfer",
@@ -2107,7 +2089,7 @@ function InstalledSettings({
       title: t("settings.section.diagnostics.title"),
       description: t("settings.section.diagnostics.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "diagnostics",
@@ -2130,7 +2112,7 @@ function InstalledSettings({
       title: t("settings.section.jobs.title"),
       description: t("settings.section.jobs.description"),
       scope: "installation",
-      nav: t("settings.nav.machine"),
+      nav: machineNav,
       groups: [
         {
           id: "jobs",
@@ -2182,10 +2164,8 @@ const sectionIcons: SectionIcons = {
   instructions: ScrollText,
   secrets: Lock,
   memory: Brain,
-  phone: Smartphone,
+  computers: MonitorSmartphone,
   agentboxes: Network,
-  connect: Globe,
-  apps: Blocks,
   agents: Bot,
   resources: Cpu,
   accounts: KeyRound,
@@ -2752,7 +2732,7 @@ function EnvironmentSetting() {
       description={t("settings.environment.description")}
       control={
         <div className="w-60">
-          <EnvironmentSwitcher />
+          <ComputerSwitcher />
         </div>
       }
     />

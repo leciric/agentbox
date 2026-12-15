@@ -25,6 +25,18 @@ const (
 	// there, by machine id (internal/daemon/connectpeers.go): both secret.
 	SettingConnectClientKey = "connect_client_key"
 	SettingConnectPeers     = "connect_peers"
+	// SettingConnectTransport is "hub" (hubapi.ConnectTransportHub) when the
+	// service is a self-hosted hub: the machine dials SettingConnectHub's
+	// tunnel endpoint with its tunnel token instead of running cloudflared,
+	// and devices reach it at SettingConnectURL, through the hub. Empty for
+	// Connect's own Cloudflare Tunnel, at https://SettingConnectHostname.
+	SettingConnectTransport = "connect_transport"
+	SettingConnectHub       = "connect_hub"
+	SettingConnectURL       = "connect_url"
+	// SettingConnectServices is the Connect services this machine offers
+	// to sign in to, a JSON list of URLs: AgentBox's own and the hubs added
+	// (internal/daemon/connect.go, connectServices).
+	SettingConnectServices = "connect_services"
 	// SettingConnectApproval, a flag, makes a new device wait for someone at
 	// this machine to approve its key before its first session.
 	SettingConnectApproval = "connect_require_approval"
@@ -43,16 +55,17 @@ type ConnectKey struct {
 }
 
 // AddConnectPhone gives a Connect device a session, as pairing a phone does,
-// marked with its key.
-func (s *Store) AddConnectPhone(ctx context.Context, name, jkt string) (Phone, string, error) {
+// marked with its key and, for another computer of the account, that
+// computer's Connect id (Phone.ConnectMachine).
+func (s *Store) AddConnectPhone(ctx context.Context, name, jkt, machine string) (Phone, string, error) {
 	p, token, err := s.AddPhone(ctx, name)
 	if err != nil {
 		return Phone{}, "", err
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE phones SET connect_key = ? WHERE id = ?`, jkt, p.ID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE phones SET connect_key = ?, connect_machine = ? WHERE id = ?`, jkt, machine, p.ID); err != nil {
 		return Phone{}, "", err
 	}
-	p.ConnectKey = jkt
+	p.ConnectKey, p.ConnectMachine = jkt, machine
 	return p, token, nil
 }
 

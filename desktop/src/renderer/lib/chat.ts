@@ -8,6 +8,15 @@ import { api, isProjectChat } from './api.ts';
 
 export const chatKey = (ref: string) => ['chat', ref];
 
+// chatTool is the AI tool a chat's next turn runs on: the one picked for it
+// (T.ChatSession.nextTool, taken at the next turn), the one it runs on, or,
+// before the daemon says, the agent's own. A lead is handed to ChatTab as an
+// agent of Claude Code (leadAgentFrom), so what is checked before sending,
+// such as a login, goes by this rather than by agent.ai.
+export function chatTool(agent: Pick<T.Agent, 'ai'>, session?: Pick<T.ChatSession, 'tool' | 'nextTool'>): string {
+  return session?.nextTool || session?.tool || agent.ai;
+}
+
 // A load that failed because the daemon couldn't be reached (the app's own
 // answer, status 503 or 0) is tried again a few times, slowing down, rather
 // than kept as the chat's error: it's usually a connection that was dropped

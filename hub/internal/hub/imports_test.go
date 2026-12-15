@@ -34,7 +34,7 @@ func TestHubImportsOnlyHubapi(t *testing.T) {
 			if embeds && strings.HasPrefix(p, "agentbox/internal/") {
 				continue
 			}
-			if (p == "agentbox" || strings.HasPrefix(p, "agentbox/")) && p != "agentbox/hubapi" && !strings.HasPrefix(p, "agentbox/hub/") {
+			if (p == "agentbox" || strings.HasPrefix(p, "agentbox/")) && p != "agentbox/hubapi" && !strings.HasPrefix(p, "agentbox/hubapi/") && !strings.HasPrefix(p, "agentbox/hub/") {
 				t.Errorf("%s imports %s: the hub imports only agentbox/hubapi of the rest of AgentBox", path, p)
 			}
 		}

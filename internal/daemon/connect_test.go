@@ -100,7 +100,13 @@ func (f *fakeConnect) link() connect.Link {
 // linkedDaemon is a daemon signed in to the fake service, its tunnel up.
 func linkedDaemon(t *testing.T) (testDaemon, *fakeConnect, string, string) {
 	t.Helper()
-	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	return linkedDaemonOn(t, fakeIncus)
+}
+
+// linkedDaemonOn is linkedDaemon with the fake Incus it runs on.
+func linkedDaemonOn(t *testing.T, incus string) (testDaemon, *fakeConnect, string, string) {
+	t.Helper()
+	d := startTestDaemon(t, t.TempDir(), incus)
 	f := newFakeConnect(t)
 	dir, find := fakeCloudflared(t)
 	port := freePort(t)
@@ -328,7 +334,7 @@ func TestConnectRefusesAPlainHTTPService(t *testing.T) {
 	t.Parallel()
 	for raw, ok := range map[string]bool{
 		"https://connect.useagentbox.dev": true, "http://127.0.0.1:8787": true, "http://localhost:8787": true,
-		"http://connect.example.com": false, "https://x.dev/path": false, "nonsense": false,
+		"http://connect.example.com": false, "https://hub.example.com/connect": true, "https://x.dev/?q=1": false, "https://u:p@x.dev": false, "nonsense": false,
 	} {
 		if err := validService(raw); (err == nil) != ok {
 			t.Errorf("%s: %v", raw, err)

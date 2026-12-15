@@ -456,3 +456,43 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.b.String()
 }
+
+// clientIP believes X-Forwarded-For only from TrustedProxies, and only the
+// entries they wrote: what the client put there itself is to the left.
+func TestClientIP(t *testing.T) {
+	proxies, err := ParseTrustedProxies("10.0.0.0/8, 192.168.1.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseTrustedProxies("10.0.0.0/8,ingress"); err == nil {
+		t.Error("ParseTrustedProxies took a name")
+	}
+	trusting := &Server{TrustedProxies: proxies}
+	for _, c := range []struct {
+		s      *Server
+		remote string
+		xff    []string
+		want   string
+	}{
+		{&Server{}, "203.0.113.9:4000", nil, "203.0.113.9"},
+		{&Server{}, "10.0.0.2:4000", []string{"203.0.113.9"}, "10.0.0.2"},
+		{trusting, "203.0.113.9:4000", []string{"1.2.3.4"}, "203.0.113.9"},
+		{trusting, "10.0.0.2:4000", nil, "10.0.0.2"},
+		{trusting, "10.0.0.2:4000", []string{"198.51.100.7"}, "198.51.100.7"},
+		{trusting, "10.0.0.2:4000", []string{"6.6.6.6, 198.51.100.7"}, "198.51.100.7"},
+		{trusting, "10.0.0.2:4000", []string{"6.6.6.6", "198.51.100.7, 192.168.1.5"}, "198.51.100.7"},
+		{trusting, "10.0.0.2:4000", []string{"6.6.6.6, garbage, 198.51.100.7"}, "198.51.100.7"},
+		{trusting, "10.0.0.2:4000", []string{"6.6.6.6, garbage"}, "10.0.0.2"},
+		{trusting, "10.0.0.2:4000", []string{"10.1.1.1"}, "10.1.1.1"},
+		{trusting, "[::ffff:10.0.0.2]:4000", []string{"198.51.100.7"}, "198.51.100.7"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.remote
+		for _, v := range c.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		if got := c.s.clientIP(r); got != c.want {
+			t.Errorf("clientIP(from %s, X-Forwarded-For %q, trusting %v) = %s; want %s", c.remote, c.xff, c.s.TrustedProxies, got, c.want)
+		}
+	}
+}

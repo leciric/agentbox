@@ -69,6 +69,7 @@ func newServerCmd() *cobra.Command {
 	var poolMax int
 	var poolCost, poolRetention, metricsListen, internalListen string
 	var everyoneAdmin bool
+	var trustedProxies string
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
@@ -166,13 +167,22 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.Entra, err = entraConfig(); err != nil {
 				return err
 			}
+			if s.GitHub, err = githubConfig(); err != nil {
+				return err
+			}
 			if v := os.Getenv("AGENTBOX_HUB_EVERYONE_ADMIN"); v != "" && !cmd.Flags().Changed("everyone-admin") {
 				if everyoneAdmin, err = strconv.ParseBool(v); err != nil {
 					return fmt.Errorf("$AGENTBOX_HUB_EVERYONE_ADMIN is %q: true or false", v)
 				}
 			}
+			if s.TrustedProxies, err = hub.ParseTrustedProxies(cmp.Or(trustedProxies, os.Getenv("AGENTBOX_HUB_TRUSTED_PROXIES"))); err != nil {
+				return err
+			}
 			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
 				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
+			}
+			if s.GitHub != nil && publicURL == "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with GitHub is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its callback URL is taken from each request's Host, which must match the one registered on GitHub")
 			}
 			if s.Entra != nil && publicURL == "" {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
@@ -321,6 +331,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&internalListen, "internal-listen", "", "run as one of several replicas on one Postgres database, serving the others on this address, like 0.0.0.0:8081: with $AGENTBOX_HUB_INTERNAL_SECRET (or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE), the same on each, $AGENTBOX_HUB_REPLICA_ID (default: the hostname) and $AGENTBOX_HUB_REPLICA_HOST, where the others reach this one, on the same port (default: the hostname; or all of it in $AGENTBOX_HUB_REPLICA_ADDRESS, host:port) (default: $AGENTBOX_HUB_INTERNAL_LISTEN; none: the only replica)")
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
+	cmd.Flags().StringVar(&trustedProxies, "trusted-proxies", "", "the addresses or ranges (10.0.0.0/8), separated by commas, of the proxies in front of the hub, such as an Ingress controller, whose X-Forwarded-For says who a request is from: the limits on failed sign-ins and phones' pairing codes count each client by it, not all of them as the proxy (default: $AGENTBOX_HUB_TRUSTED_PROXIES; none: every request is from the address it came from)")
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
 	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")
@@ -590,6 +601,25 @@ func entraConfig() (*hub.Entra, error) {
 		return nil, fmt.Errorf("%w (set $AGENTBOX_HUB_ENTRA_TENANT, $AGENTBOX_HUB_ENTRA_CLIENT_ID and $AGENTBOX_HUB_ENTRA_CLIENT_SECRET or $AGENTBOX_HUB_ENTRA_CLIENT_SECRET_FILE)", err)
 	}
 	return e, nil
+}
+
+// githubConfig is the hub's GitHub OAuth app, for Sign in with GitHub, or nil
+// when none is set. Its callback URL is the hub's URL followed by
+// /hub/auth/github/callback.
+func githubConfig() (*hub.GitHub, error) {
+	clientID := strings.TrimSpace(os.Getenv("AGENTBOX_HUB_GITHUB_CLIENT_ID"))
+	clientSecret, err := secret("AGENTBOX_HUB_GITHUB_CLIENT_SECRET", "the GitHub client secret")
+	if err != nil {
+		return nil, err
+	}
+	if clientID == "" && clientSecret == "" {
+		return nil, nil
+	}
+	g, err := hub.NewGitHub(clientID, clientSecret)
+	if err != nil {
+		return nil, fmt.Errorf("%w (set $AGENTBOX_HUB_GITHUB_CLIENT_ID and $AGENTBOX_HUB_GITHUB_CLIENT_SECRET or $AGENTBOX_HUB_GITHUB_CLIENT_SECRET_FILE)", err)
+	}
+	return g, nil
 }
 
 // cloudflareConfig is where the hub makes environments' addresses for phones,
