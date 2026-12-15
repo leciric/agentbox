@@ -224,7 +224,7 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
               <MenuItem icon={Plus} data-computer-add onSelect={() => openSettingsSection('computers')}>
                 {t('computers.add')}
               </MenuItem>
-              <MenuItem icon={LogIn} onSelect={() => openSettingsSection('connect')}>
+              <MenuItem icon={LogIn} onSelect={() => openSettingsSection('computers', 'connect-account')}>
                 {t('shell.env.connect')}
               </MenuItem>
               <MenuItem icon={Settings2} data-computer-manage onSelect={() => openSettingsSection('computers')}>
@@ -314,7 +314,7 @@ function HubAccounts() {
       label={t('computers.hubLabel')}
       description={t('computers.hubDescription')}
       control={
-        <Button size="sm" variant="secondary" onClick={() => openSettingsSection('connect')} data-computers-hub-signin>
+        <Button size="sm" variant="secondary" onClick={() => openSettingsSection('computers', 'connect-account')} data-computers-hub-signin>
           <LogIn className="size-3.5" /> {t('computers.hubSignIn')}
         </Button>
       }
