@@ -904,3 +904,24 @@ func TestHelp(t *testing.T) {
 		}
 	}
 }
+
+// The VM is told the computer's name, not its own hostname, and a host's own
+// AGENTBOX_HOST_NAME doesn't override it.
+func TestForwardEnvTellsTheComputersName(t *testing.T) {
+	state, steps := api.VMRunning, []string{}
+	vm, _ := fakeCHV(t, &state, &steps)
+	t.Setenv(hostos.NameEnv, "something else")
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		t.Skip("no hostname")
+	}
+	var found []string
+	for _, kv := range vm.forwardEnv() {
+		if strings.HasPrefix(kv, hostos.NameEnv+"=") {
+			found = append(found, kv)
+		}
+	}
+	if !slices.Equal(found, []string{hostos.NameEnv + "=" + host}) {
+		t.Errorf("forwarded %q, want the host's hostname %q", found, host)
+	}
+}

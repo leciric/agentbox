@@ -480,3 +480,30 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+// SetSharePeerName keeps what a peer calls its AgentBox now.
+func (s *Store) SetSharePeerName(ctx context.Context, id, name string) error {
+	if r := []rune(name); len(r) > MaxPhoneNameLen {
+		name = string(r[:MaxPhoneNameLen])
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE share_peers SET name = ? WHERE id = ?`, name, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetShareRemoteName keeps what an owner calls its AgentBox now.
+func (s *Store) SetShareRemoteName(ctx context.Context, id, name string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE share_remotes SET name = ? WHERE id = ?`, name, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
