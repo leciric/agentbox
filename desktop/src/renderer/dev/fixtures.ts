@@ -3399,6 +3399,7 @@ function hooksRequest(method: string, path: string, body: unknown): { status: nu
   const json = (status: number, value: unknown) => ({ status, body: JSON.stringify(value), contentType: 'application/json' });
   const q = new URLSearchParams(location.search);
   devHooks ??= q.get('hooks') === 'empty' ? [] : hookFixtures();
+  if ((method === 'GET' || method === 'PUT') && /^\/v1\/projects\/[^/]+\/sync$/.test(path)) return json(200, projectSyncFixture());
   if (method === 'GET' && /^\/v1\/projects\/[^/]+\/connectors$/.test(path)) return json(200, hookConnectorFixtures());
   const tools = method === 'GET' ? /^\/v1\/projects\/[^/]+\/connectors\/([^/]+)\/tools$/.exec(path) : null;
   if (tools) {
@@ -3548,6 +3549,7 @@ export function hookFixtures(): T.Hook[] {
 export function remoteAgents(): T.RemoteAgent[] {
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   return [
+    { machine: 'Laptop', machineId: 'connect:m2laptop', name: 'agent-05', title: 'Sync fixtures', status: 'working', updatedAt: at(3), synced: true },
     { machine: 'vps', machineId: 'env_2', name: 'agent-03', title: 'Reminders page', branch: 'agentbox/reminders', status: 'working', updatedAt: at(2) },
     { machine: 'vps', machineId: 'env_2', name: 'agent-04', title: 'Paginate the API', status: 'asking', summary: 'Should the reminders page paginate, or load them all?', updatedAt: at(5) },
     { machine: 'home-workstation-with-gpu', machineId: 'env_3', name: 'agent-01', title: 'Move every scheduled reminder to the new background queue without losing the ones already due', status: 'done', summary: 'Opened #412', prUrl: 'https://github.com/acme/hello/pull/412', updatedAt: at(40) },
@@ -3946,4 +3948,21 @@ export function seedCacheCard(queryClient: QueryClient): void {
     dueAt: iso(now - 60_000), expiresAt: iso(now + 4 * 60_000), contextUsed: 184_000, due: true,
   } satisfies T.ChatCache);
   queryClient.setQueryData(['chat', ref], { ...leadChat(), agent: ref, session: { ...leadChat().session, state: 'ready' } });
+}
+
+// projectSyncFixture is a project's "Sync with my computers" turned on, with
+// one computer that answered, one that never did and one waiting for approval.
+export function projectSyncFixture(): T.ProjectSync {
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  return {
+    enabled: true,
+    linked: true,
+    ownerHere: false,
+    owner: { id: 'm2laptop', name: 'Laptop' },
+    computers: [
+      { id: 'm2laptop', name: 'Laptop', lastSynced: ago(4), lastTry: ago(1) },
+      { id: 'm3desktop', name: 'Home workstation with a very long name', lastTry: ago(2), error: 'Could not reach it' },
+      { id: 'm4vps', name: 'vps', approvalCode: 'BCDF-GHJK' },
+    ],
+  };
 }

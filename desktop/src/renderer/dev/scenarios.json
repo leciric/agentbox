@@ -3776,5 +3776,12 @@
     "query": "app=project&people=typing&theme=light",
     "width": 480,
     "height": 900
+  },
+  {
+    "id": "app-remote-synced",
+    "description": "The project's agents with ones on other computers, one of them on a computer the project is synced with (Synced · Laptop)",
+    "query": "app=project&remote=1",
+    "width": 1920,
+    "height": 4200
   }
 ]

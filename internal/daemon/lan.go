@@ -668,6 +668,10 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		case via == lanViaConnect && strings.HasPrefix(r.URL.Path, connectPeerPath+"/"):
 			s.connectPeerAPI(w, r, addr)
 		// Another AgentBox the projects are shared with (sharepeers.go).
+		// Another of this account's computers syncing projects with this one
+		// (projectsync.go).
+		case via == lanViaConnect && strings.HasPrefix(r.URL.Path, "/sync/"):
+			s.syncServe(w, r, addr)
 		case r.URL.Path == "/share/pair" && r.Method == http.MethodPost:
 			s.sharePair(w, r, addr)
 		case strings.HasPrefix(r.URL.Path, "/share/api/"):
@@ -1507,6 +1511,8 @@ var lanRefused = []struct {
 		"POST /v1/projects/clone",
 		"GET /v1/projects/{project}",
 		"PATCH /v1/projects/{project}",
+		"GET /v1/projects/{project}/sync",
+		"PUT /v1/projects/{project}/sync",
 		"GET /v1/projects/{project}/icon/candidates",
 		"GET /v1/projects/{project}/terminals",
 		"PUT /v1/projects/{project}/icon",

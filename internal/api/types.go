@@ -2680,6 +2680,11 @@ type RemoteAgent struct {
 	// Here, in what a paired AgentBox is sent, that it is its own.
 	Shared bool `json:"shared,omitempty"`
 	Here   bool `json:"here,omitempty"`
+	// Synced says the machine is another of this user's AgentBox Connect
+	// computers, which the project is synced with (computer sync): its
+	// MachineID is "connect:<Connect machine id>", and the app opens it
+	// through Connect (POST /v1/connect/machines/{id}/open).
+	Synced bool `json:"synced,omitempty"`
 }
 
 // Machine is another machine connected to the same hub account, which a
