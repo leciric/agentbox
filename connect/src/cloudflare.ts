@@ -8,7 +8,6 @@
 // machine only ever gets the tunnel's token, which runs cloudflared.
 
 import type { Env } from './env';
-import { b64url } from './crypto';
 
 export interface Tunnel {
   tunnelId: string;
@@ -46,7 +45,8 @@ export class CloudflareError extends Error {
 // and returns them with the token. A failure part way removes what was made.
 export async function createTunnel(env: Env, fetcher: Fetch, id: string, hostname: string): Promise<Tunnel> {
   const acct = env.CF_ACCOUNT_ID;
-  const secret = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  // Cloudflare wants standard base64 (+ / =), not base64url: '-' is a 1030 parse error.
+  const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
   const t = await cfRequest<{ id: string }>(env, fetcher, 'POST', `/accounts/${acct}/cfd_tunnel`, {
     name: `agentbox-connect-${id}`,
     config_src: 'cloudflare',

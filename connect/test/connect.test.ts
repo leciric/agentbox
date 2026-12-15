@@ -105,6 +105,14 @@ describe('linking a machine', () => {
     expect(w.cf.filter((c) => c.method === 'POST' && c.path.endsWith('/cfd_tunnel'))).toHaveLength(1);
   });
 
+  it('sends Cloudflare a tunnel secret in standard base64 that decodes to 32 bytes', async () => {
+    await w.link(await w.signIn('github', ana));
+    const call = w.cf.find((c) => c.method === 'POST' && c.path.endsWith('/cfd_tunnel'))!;
+    const secret = (call.body as { tunnel_secret: string }).tunnel_secret;
+    expect(secret).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    expect(atob(secret)).toHaveLength(32);
+  });
+
   it('authenticates the machine by its key, once per signature', async () => {
     const m = await w.link(await w.signIn('github', ana));
     const auth = await m.auth('POST', '/v1/machine/heartbeat');

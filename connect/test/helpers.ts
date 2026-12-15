@@ -52,7 +52,14 @@ export class World {
     const body = req.body ? await req.json().catch(() => null) : null;
     this.cf.push({ method: req.method, path: url.pathname, body });
     const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
-    if (req.method === 'POST' && url.pathname.endsWith('/cfd_tunnel')) return ok({ id: `tunnel-${++this.tunnels}` });
+    if (req.method === 'POST' && url.pathname.endsWith('/cfd_tunnel')) {
+      // Like Cloudflare: tunnel_secret must be standard base64 of at least 32 bytes.
+      const secret = (body as { tunnel_secret?: unknown } | null)?.tunnel_secret;
+      if (typeof secret !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(secret) || atob(secret).length < 32) {
+        return Response.json({ success: false, errors: [{ code: 1030, message: 'Could not parse input. Json deserialize error: Invalid symbol 45' }], result: null }, { status: 400 });
+      }
+      return ok({ id: `tunnel-${++this.tunnels}` });
+    }
     if (req.method === 'POST' && url.pathname.endsWith('/dns_records')) return ok({ id: `dns-${this.tunnels}` });
     if (req.method === 'GET' && url.pathname.endsWith('/token')) return ok(`token-for-${url.pathname.split('/')[6]}`);
     return ok({});
