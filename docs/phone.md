@@ -74,6 +74,17 @@ In the app: **Settings → Phone**, turn on **Reach from anywhere**. The first t
 Cloudflare's `cloudflared` (about 40 MiB, checked against the release's published checksum). Once
 the tunnel is up, the QR code carries its https address; pair the phone with it as usual.
 
+### Which way the app goes
+
+You never pick a route. A paired computer tells the AgentBox app every address it is reached at: its
+local network (and tailnet) addresses, its tunnel, AgentBox Connect, a hub. The app keeps them and
+uses the first that works, in that order. At home it switches to the local network by itself; out
+of the house it falls back to the tunnel or Connect, and moves back up when the faster way answers
+again. **Settings** in the app shows which one it is using.
+
+Before the app sends its token to an address, the computer there has to prove that it is the one
+the phone paired with. An address that now belongs to some other machine gets nothing.
+
 ```bash
 agentbox phone tunnel on       # turn it on (and chatting from a phone), and print a QR code
 agentbox phone tunnel          # whether it's on, and its address
