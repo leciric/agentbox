@@ -118,7 +118,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			if agentbox {
 				if !agentboxBuilt {
-					return errors.New("--agentbox: this build of the hub has no AgentBox in it: use the hub's server image (packaging/hub/Dockerfile, target server), or build it on Linux without -tags noagentbox")
+					return errors.New("--agentbox: this build of the hub has no AgentBox in it: use the hub's server image (packaging/hub/Dockerfile, target server), or build it on Linux with -tags agentbox")
 				}
 				if cluster != nil {
 					return errors.New("--agentbox runs one AgentBox daemon, which owns its data: the hub can't run as one of several replicas (--internal-listen) with it")
@@ -212,11 +212,23 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			// SIGTERM: stop being ready, hand the tunnels over to the other
 			// replicas, finish what is in flight, then go.
+			// The hub's AgentBox stops first: it reaches the pool through
+			// this hub as it stops (rolling its jobs back), so the hub
+			// serves on until it has. Its agents go on, on their runners.
+			agentboxStopped := make(chan struct{})
+			if !agentbox {
+				close(agentboxStopped)
+			}
 			drained := make(chan struct{})
 			go func() {
 				defer close(drained)
 				<-ctx.Done()
 				start := time.Now()
+				select {
+				case <-agentboxStopped:
+				case <-time.After(agentboxStopWait):
+					_, _ = fmt.Fprintln(out, "the hub's AgentBox didn't stop in time")
+				}
 				_, _ = fmt.Fprintf(out, "Going away: draining for up to %s\n", drainTimeout)
 				drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
 				defer cancel()
@@ -274,6 +286,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if agentbox {
 				agentboxDone = make(chan error, 1)
 				go func() {
+					defer close(agentboxStopped)
 					agentboxDone <- runAgentbox(ctx, agentboxConfig{
 						dir: agentboxData, store: store, srv: s, log: out, every: agentboxEvery,
 						hubURL: loopbackURL(ln), phoneURL: base + hub.PathPhone,
@@ -291,21 +304,10 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				if ctx.Err() == nil {
 					return fmt.Errorf("the hub's AgentBox stopped: %v", cmp.Or(errOrNil(err), "it was asked to"))
 				}
-				agentboxDone <- err
 			}
-			// Serve returns as Shutdown begins: wait for the drain.
+			// Serve returns as Shutdown begins, which is after the daemon
+			// stopped (or was given up on): wait for the drain.
 			<-drained
-			if agentboxDone != nil {
-				// And for the daemon to stop: it rolls its jobs back first.
-				// The agents go on, on their runners.
-				// What it ended with is in its log: its listener closing
-				// with the hub's tunnels, as it stops, is no error.
-				select {
-				case <-agentboxDone:
-				case <-time.After(agentboxStopWait):
-					_, _ = fmt.Fprintln(out, "the hub's AgentBox didn't stop in time")
-				}
-			}
 			return nil
 		},
 	}

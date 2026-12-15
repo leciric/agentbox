@@ -480,7 +480,13 @@ func TestShareURLList(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"https://a.trycloudflare.com", "http://192.168.1.5:7780"}) {
 		t.Errorf("shareURLList = %v, %v", got, err)
 	}
-	for _, bad := range []string{"ftp://x", "https://user@x", "https://x/path", "https://x/?q", "x"} {
+	// A hub serving an AgentBox has its phone page, and so its address, at
+	// /phone: kept, as the base the other side adds /share/… to.
+	got, err = shareURLList([]string{"https://hub.example.com/phone/", "https://hub.example.com/phone", "https://hub.example.com"})
+	if err != nil || !slices.Equal(got, []string{"https://hub.example.com/phone", "https://hub.example.com"}) {
+		t.Errorf("shareURLList with a path = %v, %v", got, err)
+	}
+	for _, bad := range []string{"ftp://x", "https://user@x", "https://x/?q", "https://x/a#f", "https://x/a/../b", "https://x//a", "https://x/a%2Fb", "x"} {
 		if _, err := shareURLList([]string{bad}); err == nil {
 			t.Errorf("shareURLList(%q) took it", bad)
 		}

@@ -188,6 +188,10 @@ jobs:
       # tag at least keeps them compiling against the code they test.
       - run: go vet -tags integration ./...
 
+      # The hub's AgentBox server is behind the `agentbox` tag (the server
+      # image builds with it), which no plain build sees: vet it compiling.
+      - run: go vet -tags agentbox ./hub/cmd/agentbox-hub
+
       # Pinned to the version this repo's .golangci.yml was written and
       # checked clean against. It caches its own analysis.
       - uses: golangci/golangci-lint-action@v9
