@@ -4,6 +4,7 @@
 // hubs, installs the command-line tool, updates the app (updater.ts), and
 // keeps the tray icon (tray.ts).
 import { isSafeExternalUrl } from './externalurl';
+import { openConnectWindow } from './connectwindow';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -428,6 +429,7 @@ ipcMain.handle('editors:list', () => listEditors());
 ipcMain.handle('editors:open', (_event, id: string, instance: string, worktree: string) =>
   openInEditor(String(id), String(instance), String(worktree), agentboxBin(), (url) => shell.openExternal(url)),
 );
+ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string) => openConnectWindow(String(url), String(token), String(name)));
 ipcMain.handle('shell:openExternal', async (_event, url: string) => {
   if (!isSafeExternalUrl(url)) throw new Error(t('web.main.notAWebAddress', { url }));
   await shell.openExternal(url);

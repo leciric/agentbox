@@ -57,6 +57,7 @@ jobs:
       go: ${{ steps.paths.outputs.go }}
       desktop: ${{ steps.paths.outputs.desktop }}
       mobile: ${{ steps.paths.outputs.mobile }}
+      connect: ${{ steps.paths.outputs.connect }}
       hub: ${{ steps.paths.outputs.hub }}
       helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
@@ -134,7 +135,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true hub=true helm=true vuln=true macos=true windows=true
+            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true macos=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -146,7 +147,7 @@ jobs:
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             macos=true windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
   # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
   # builds for a Mac. CI runs no Go tests: each change tests the packages it
@@ -363,6 +364,32 @@ jobs:
           version: v3.22.1
 
       - run: scripts/helm-check.sh
+
+  # AgentBox Connect's Worker (connect/): its tests run inside workerd with D1.
+  connect:
+    name: Connect service
+    needs: changes
+    if: needs.changes.outputs.connect == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: node
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-connect-${{ runner.os }}-${{ hashFiles('connect/package-lock.json') }}
+          restore-keys: npm-connect-${{ runner.os }}-
+
+      - run: npm --prefix connect ci --no-audit --no-fund
+
+      - run: npm --prefix connect run typecheck
+
+      - run: npm --prefix connect test
 
   # The macOS agentbox, as a release builds it: with cgo, which the
   # experimental vz driver's bindings to Apple's Virtualization framework need

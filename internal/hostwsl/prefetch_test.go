@@ -63,7 +63,9 @@ func TestPrefetchHandedOverUnfinished(t *testing.T) {
 	if !strings.Contains(log.String(), "==> Downloading the base image: 30% (300 of 1000 MB)") {
 		t.Errorf("the prefetch's progress should be in the log:\n%s", log.String())
 	}
-	if want := image.PrefetchDirEnv + "=" + d.prefetchDir(); !slices.Contains(d.daemonEnv(), want) {
+	// The daemon reads it in the distro: the directory as Linux sees it.
+	linux, ok := LinuxPath(d.prefetchDir(), d.Name)
+	if want := image.PrefetchDirEnv + "=" + linux; !ok || !slices.Contains(d.daemonEnv(), want) {
 		t.Errorf("daemonEnv() = %q, want it to have %q", d.daemonEnv(), want)
 	}
 	p.stop() // again, as init's defer does

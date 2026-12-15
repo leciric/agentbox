@@ -19,7 +19,7 @@
 # (internal/image/published.go `unpublished`: we may not redistribute them).
 # entrypoint.sh installs them when the pod starts, at the versions tools.txt pins.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 
 # ---- the agentbox binary, built natively and cross-compiled for the target ----
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS gobuild

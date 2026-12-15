@@ -37,6 +37,7 @@ import {
   SlidersHorizontal,
   Smartphone,
   Network,
+  Globe,
   Blocks,
   Sparkles,
   SquareTerminal,
@@ -115,6 +116,7 @@ import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
 import { appsGroups } from "./AppsSettings";
 import { phoneGroups } from "./PhoneSettings";
+import { connectGroups } from "./ConnectSettings";
 import { JobsView } from "./JobsView";
 import { shareGroups } from "./ShareSettings";
 import { SettingsPage, openSettingsSection, type SectionIcons } from "./SettingsPage";
@@ -1298,6 +1300,13 @@ function InstalledSettings({
             scope: "installation" as const,
             groups: shareGroups(),
           },
+          {
+            id: "connect",
+            title: t("settings.section.connect.title"),
+            description: t("settings.section.connect.description"),
+            scope: "installation" as const,
+            groups: connectGroups(),
+          },
         ]
       : []),
     ...(local
@@ -2152,6 +2161,7 @@ const sectionIcons: SectionIcons = {
   memory: Brain,
   phone: Smartphone,
   agentboxes: Network,
+  connect: Globe,
   apps: Blocks,
   agents: Bot,
   resources: Cpu,

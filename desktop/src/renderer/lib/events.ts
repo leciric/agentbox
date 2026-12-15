@@ -274,6 +274,11 @@ export function connectEvents(queryClient: QueryClient): void {
         // Pairing another AgentBox needs the phone page's address.
         void queryClient.invalidateQueries({ queryKey: ['share'] });
         break;
+      case T.EventConnect:
+        // AgentBox Connect: signed in or out, its tunnel, a device waiting
+        // for approval (Settings, Connect).
+        void queryClient.invalidateQueries({ queryKey: ['connect'] });
+        break;
       case T.EventShare:
         // Another AgentBox paired, unpaired or given projects (Settings,
         // Share), or one this one paired with came or went.

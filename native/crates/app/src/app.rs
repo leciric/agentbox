@@ -560,7 +560,7 @@ impl AppView {
             }
             // Another AgentBox paired, unpaired or was given projects, or one
             // this one paired with came or went; or a paired one did
-            // something here (Settings → Share).
+            // something here (Settings → Other AgentBoxes).
             agentbox_api::EVENT_SHARE | agentbox_api::EVENT_LAN => self.on_share_event(None, cx),
             agentbox_api::EVENT_SHARE_ACTIVITY => {
                 let peer = serde_json::from_value::<agentbox_api::ShareActivityEvent>(ev.data)

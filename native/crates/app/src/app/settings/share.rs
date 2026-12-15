@@ -1,4 +1,4 @@
-//! Settings → Share (#813, #821, #822; ShareSettings.tsx): sharing projects
+//! Settings → Other AgentBoxes (#813, #821, #822; ShareSettings.tsx): sharing projects
 //! with another AgentBox. One intro line says what it is; then four cards.
 //! Pairing works both ways at once: make a one-time link (POST
 //! /v1/share/pairings, through the same page phones use) for another
