@@ -908,6 +908,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	defer stop()
 	s.stop = stop
 	s.jobs = newJobs(ctx, s.store, s.events)
+	s.learnSecrets(ctx) // before any chat resumes: what it publishes is masked
 	defer func() { _ = s.store.Close() }()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
@@ -952,6 +953,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.applyLAN(ctx)
 	s.startShareRemotes(ctx)
 	go s.sweepHere(ctx)
+	go s.maskStoredSecrets(ctx)
 	go s.shareMeter(ctx)
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)

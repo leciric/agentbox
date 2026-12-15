@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentbox/internal/redact"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -513,5 +514,29 @@ func TestWideConnectorTokenIsNotGlobal(t *testing.T) {
 	}
 	if v, err := s.Resolve(ctx, "", "", "NOTION_TOKEN"); err != nil || v != "connector-token" {
 		t.Errorf("Resolve(wide connector) = %q, %v", v, err)
+	}
+}
+
+// Not parallel: what redact knows is the process's.
+func TestSetAndLearnAllTeachTheMasker(t *testing.T) {
+	redact.ForgetAll()
+	t.Cleanup(redact.ForgetAll)
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, "p", "", "API_KEY", "made-up-value-123"); err != nil {
+		t.Fatal(err)
+	}
+	if got := redact.Mask("key made-up-value-123"); got != "key ‹secret:API_KEY›" {
+		t.Errorf("after Set: %q", got)
+	}
+	if _, err := s.Set(ctx, state.GlobalProject, "", "GLOBAL_KEY", "made-up-global-456"); err != nil {
+		t.Fatal(err)
+	}
+	redact.ForgetAll()
+	if err := s.LearnAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := redact.Mask("made-up-value-123 made-up-global-456"); got != "‹secret:API_KEY› ‹secret:GLOBAL_KEY›" {
+		t.Errorf("after LearnAll: %q", got)
 	}
 }

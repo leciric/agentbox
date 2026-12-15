@@ -149,11 +149,14 @@ func (sa *subagent) appendText(c *conversation, kind, messageID, text string) {
 		}
 		it = c.add(kind, sa.card.Turn)
 		it.Parent = sa.card.ID
-		it.Text, it.Streaming = text, true
+		it.Text, it.Streaming = c.streamed(it.ID, text), true
 		sa.open, sa.openMessage = it, messageID
 		return
 	}
 	if kind == "thought" && len(it.Text) >= maxThought {
+		return
+	}
+	if text = c.streamed(it.ID, text); text == "" {
 		return
 	}
 	it.Text += text
@@ -170,6 +173,7 @@ func (sa *subagent) closeOpen(c *conversation) {
 		return
 	}
 	sa.open.Streaming = false
+	c.releaseHeld(sa.open)
 	c.touch(sa.open)
 	sa.open, sa.openMessage = nil, ""
 }

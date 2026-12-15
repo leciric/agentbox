@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"agentbox/internal/redact"
 	"agentbox/internal/trace"
 )
 
@@ -59,7 +60,7 @@ func (s *Store) FinishRestore(ctx context.Context, project, name, handoff string
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO chats (project, agent, handoff) VALUES (?, ?, ?)
-		ON CONFLICT (project, agent) DO UPDATE SET session_id = '', session_cost = 0, handoff = excluded.handoff, idle_since = 0, idle_context = 0`, project, name, handoff); err != nil {
+		ON CONFLICT (project, agent) DO UPDATE SET session_id = '', session_cost = 0, handoff = excluded.handoff, idle_since = 0, idle_context = 0`, project, name, redact.Mask(handoff)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM archived_agents WHERE project = ? AND name = ?`, project, held); err != nil {

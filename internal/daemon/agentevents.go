@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/redact"
 	"agentbox/internal/state"
 )
 
@@ -119,6 +120,14 @@ func (s *Server) record(ctx context.Context, ev api.AgentEvent) api.AgentEvent {
 	if err != nil {
 		s.logf("recording what %s did: %v", ev.Ref, err)
 		return ev
+	}
+	// Masked here, not only by the store, so the app is told what is kept:
+	// a finish summary, a question, a review can quote a secret's value.
+	if masked, changed := redact.MaskJSON(data); changed {
+		var clean api.AgentEvent
+		if json.Unmarshal(masked, &clean) == nil {
+			ev, data = clean, masked
+		}
 	}
 	row := state.AgentEvent{ID: ev.ID, Project: ev.Project, Agent: ev.Agent, CreatedAt: ev.At, Data: data}
 	if err := s.store.AddAgentEvent(ctx, row); err != nil {

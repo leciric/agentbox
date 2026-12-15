@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/redact"
 	"agentbox/internal/trace"
 )
 
@@ -152,7 +153,9 @@ func (s *Store) ToolCallsNamed(ctx context.Context, project string, suffixes ...
 	return items, rows.Err()
 }
 
-// SaveChatItems adds or replaces items, all of them or none.
+// SaveChatItems adds or replaces items, all of them or none. The secrets
+// AgentBox gave agents are masked in what it stores (redact.MaskJSON): the
+// conversation masks them first, and this catches any writer that doesn't.
 func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items []ChatItem) error {
 	if len(items) == 0 {
 		return nil
@@ -170,7 +173,8 @@ func (s *Store) SaveChatItems(ctx context.Context, project, agent string, items 
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, it := range items {
-		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, string(it.Data)); err != nil {
+		data, _ := redact.MaskJSON(it.Data)
+		if _, err := stmt.ExecContext(ctx, project, agent, it.ID, it.Position, string(data)); err != nil {
 			return err
 		}
 	}
@@ -217,7 +221,7 @@ func (s *Store) SaveChat(ctx context.Context, project, agent string, c Chat) err
 		ON CONFLICT (project, agent) DO UPDATE SET session_id = excluded.session_id, options = excluded.options, handoff = excluded.handoff,
 			tool = excluded.tool, next_tool = excluded.next_tool, account = excluded.account, tool_accounts = excluded.tool_accounts, session_cost = excluded.session_cost,
 			idle_since = excluded.idle_since, idle_context = excluded.idle_context`,
-		project, agent, c.SessionID, string(options), c.Handoff, c.Tool, c.NextTool, c.Account, c.ToolAccounts.String(), c.SessionCost, idleSince, c.IdleContext)
+		project, agent, c.SessionID, string(options), redact.Mask(c.Handoff), c.Tool, c.NextTool, c.Account, c.ToolAccounts.String(), c.SessionCost, idleSince, c.IdleContext)
 	return err
 }
 

@@ -117,6 +117,9 @@ func (in Instance) ApplySyncRow(ctx context.Context, project string, r SyncRow) 
 		if c == col {
 			v = project
 		}
+		if have[idx].pk == 0 {
+			v = maskText(r.Table, c, nil, v) // a peer's memory, which may predate masking
+		}
 		names, vals = append(names, c), append(vals, v)
 		if have[idx].pk > 0 {
 			keys = append(keys, c)
