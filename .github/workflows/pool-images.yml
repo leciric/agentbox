@@ -1,10 +1,11 @@
 # Builds what a Kubernetes agent pool runs and pushes it to GHCR:
 #
 #   ghcr.io/<owner>/agentbox-hub:<version>      packaging/hub/Dockerfile
+#   ghcr.io/<owner>/agentbox-hub:<version>-server   the same, --target server
 #   ghcr.io/<owner>/agentbox-runner:<version>   packaging/runner/Dockerfile
 #   oci://ghcr.io/<owner>/charts/agentbox-pool  packaging/helm/agentbox-pool
 #
-# both images for linux/amd64 and linux/arm64, one manifest list each. The
+# every image for linux/amd64 and linux/arm64, one manifest list each. The
 # chart's version and appVersion are the release's or the nightly's, and its
 # image tags default to its appVersion, so a chart always deploys the images
 # that were built with it.
@@ -18,8 +19,11 @@
 # - By hand, with `tag` and `push`: to make a release's pool images again, or
 #   one that failed here. Without `tag` it builds the branch and pushes
 #   nothing.
-# - A PR that touches the images, the chart or this file builds both images
-#   and packages the chart, and pushes nothing.
+# - A PR that touches the images, the chart or this file builds the hub and
+#   runner images and packages the chart, and pushes nothing. The AgentBox
+#   server image (the hub's `server` target: the hub, the agentbox CLI and AI
+#   tools on Debian) is built on a PR only when its files change:
+#   packaging/hub/, tools.txt or this file. A release builds all three.
 #
 # Never baked into the runner image: Claude Code, its ACP adapter, Cursor's SDK
 # and Copilot CLI (internal/image/published.go `unpublished`, AGENTS.md: we may
@@ -69,12 +73,16 @@ jobs:
     name: What to build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       build: ${{ steps.v.outputs.build }}
       push: ${{ steps.v.outputs.push }}
       ref: ${{ steps.v.outputs.ref }}
       version: ${{ steps.v.outputs.version }}
       registry: ${{ steps.v.outputs.registry }}
+      images: ${{ steps.v.outputs.images }}
     steps:
       - id: v
         env:
@@ -86,12 +94,19 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PUSH: ${{ inputs.push }}
           REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          build=true push=false ref=$REF tag=
+          build=true push=false ref=$REF tag= server=true
           case "$EVENT" in
             pull_request)
-              version="0.0.0-pr.$PR" ;;
+              version="0.0.0-pr.$PR"
+              # The server image only when what it is made of changed (built
+              # anyway if the PR's files can't be listed).
+              if files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename') \
+                  && ! grep -qE '^(packaging/hub/|internal/image/tools\.txt$|\.github/workflows/pool-images\.yml$)' <<<"$files"; then
+                server=false
+              fi ;;
             workflow_dispatch)
               if [ -n "$INPUT_TAG" ]; then
                 tag=$INPUT_TAG
@@ -131,24 +146,32 @@ jobs:
             exit 1
           fi
           owner=${GITHUB_REPOSITORY_OWNER,,}
+          # Each image: its repository on GHCR, its Dockerfile and target, and
+          # what its tag adds to the version.
+          images='[{"name":"hub","repo":"agentbox-hub","file":"packaging/hub/Dockerfile","target":"hub","suffix":""},{"name":"runner","repo":"agentbox-runner","file":"packaging/runner/Dockerfile","target":"","suffix":""}'
+          if [ "$server" = true ]; then
+            images+=',{"name":"server","repo":"agentbox-hub","file":"packaging/hub/Dockerfile","target":"server","suffix":"-server"}'
+          fi
+          images+=']'
           {
             echo "build=$build"
             echo "push=$push"
             echo "ref=$ref"
             echo "version=${version:-}"
             echo "registry=ghcr.io/$owner"
+            echo "images=$images"
           } | tee -a "$GITHUB_OUTPUT"
 
   # One image for one architecture, on a runner of that architecture. Pushed by
   # digest only: the manifest job names them once both are there.
   images:
-    name: ${{ matrix.image }} (${{ matrix.arch }})
+    name: ${{ matrix.image.name }} (${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
-        image: [hub, runner]
+        image: ${{ fromJSON(needs.resolve.outputs.images) }}
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -162,7 +185,7 @@ jobs:
       packages: write
     env:
       PUSH: ${{ needs.resolve.outputs.push }}
-      IMAGE: ${{ needs.resolve.outputs.registry }}/agentbox-${{ matrix.image }}
+      IMAGE: ${{ needs.resolve.outputs.registry }}/${{ matrix.image.repo }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,15 +210,16 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: packaging/${{ matrix.image }}/Dockerfile
+          file: ${{ matrix.image.file }}
+          target: ${{ matrix.image.target }}
           platforms: linux/${{ matrix.arch }}
           build-args: VERSION=${{ needs.resolve.outputs.version }}
           # org.opencontainers.image.source links the package to this
           # repository on GHCR.
           labels: |
-            org.opencontainers.image.title=agentbox-${{ matrix.image }}
+            org.opencontainers.image.title=${{ matrix.image.repo }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}${{ matrix.image.suffix }}
             org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
             org.opencontainers.image.licenses=MIT
           # A manifest list of plain images: the attestations would be extra
@@ -215,32 +239,32 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: env.PUSH == 'true'
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          name: digests-${{ matrix.image.name }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  # The two architectures' images as one: <image>:<version>.
+  # The two architectures' images as one: <image>:<version>[-server].
   manifest:
-    name: ${{ matrix.image }} manifest
+    name: ${{ matrix.image.name }} manifest
     needs: [resolve, images]
     if: needs.resolve.outputs.push == 'true'
     strategy:
       fail-fast: false
       matrix:
-        image: [hub, runner]
+        image: ${{ fromJSON(needs.resolve.outputs.images) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     env:
-      IMAGE: ${{ needs.resolve.outputs.registry }}/agentbox-${{ matrix.image }}
-      VERSION: ${{ needs.resolve.outputs.version }}
+      IMAGE: ${{ needs.resolve.outputs.registry }}/${{ matrix.image.repo }}
+      VERSION: ${{ needs.resolve.outputs.version }}${{ matrix.image.suffix }}
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: digests-${{ matrix.image }}-*
+          pattern: digests-${{ matrix.image.name }}-*
           merge-multiple: true
           path: ${{ runner.temp }}/digests
 

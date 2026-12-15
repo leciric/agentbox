@@ -163,6 +163,33 @@ for another pod, and fails after three.
 The hub keeps runners' connections in memory, as it does environments': run one hub process, not
 several behind a load balancer.
 
+### AgentBox server
+
+> Coming: the hub's `--agentbox` flag is not in a released hub yet. The image and the chart are ready
+> for it.
+
+A hub can also be an AgentBox of its own: `agentbox-hub --agentbox --agentbox-data <dir>` runs an
+AgentBox daemon in the hub's process, with every agent on the hub's own pool and each project's chat
+(its lead) running its AI tools in the hub's container. Nobody's machine has to stay on.
+
+It runs from the hub's **server image**, `agentbox-hub:<version>-server` (`packaging/hub/Dockerfile`,
+target `server`): Debian instead of distroless, with git, ssh, Node, gh, Codex and its ACP adapter
+at the versions the agents' image pins. Claude Code and its adapter, which may not be redistributed,
+are installed on the data volume the first time the container starts. It runs as an unprivileged user
+whose home is on that volume, so the AI tools' sign-ins survive restarts.
+
+With the Helm chart, turn on `server.enabled` and set `hub.replicas=1`, which the chart insists on: one
+daemon owns the data. The hub then gets the server image and `--agentbox --agentbox-data
+/var/lib/agentbox`, a PVC of its own there (`server.persistence`: size, storage class or an existing
+claim), is replaced rather than rolled on upgrade, and has `server.resources` (a few GB of memory, for
+the leads) instead of `hub.resources`. The hub's database is unchanged.
+
+```bash
+helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox \
+  --set server.enabled=true --set hub.replicas=1 --set server.persistence.size=100Gi \
+  --set runnerSecret.existingSecret=agentbox-runner
+```
+
 ### Continue on another machine
 
 An agent moves between your machine and a pool, and carries on there from where it was: right-click it

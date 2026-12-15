@@ -15,6 +15,16 @@
 # and runs as an unprivileged user. `agentbox-hub link` and its other
 # subcommands work with `docker exec` / `kubectl exec`: the binary is the
 # entrypoint.
+#
+# A second target, `server`, is the image of an AgentBox server: the same hub
+# run with --agentbox, an AgentBox daemon in the hub's process whose agents
+# are all on the hub's own pool and whose leads run their AI tools in this
+# container. It is Debian rather than distroless, for git, ssh, Node and the
+# AI tools; see the `server` stage below. The default target (no --target) is
+# still the distroless hub, unchanged:
+#   docker buildx build -f packaging/hub/Dockerfile --target server \
+#     --platform linux/amd64,linux/arm64 --build-arg VERSION=1.2.3 \
+#     -t <registry>/agentbox-hub:1.2.3-server .
 
 ARG GO_VERSION=1.27.5
 
@@ -36,8 +46,113 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
 
+# ---- the server's binaries: the hub, which then imports the daemon, and the
+# agentbox CLI, which a lead's MCP server runs (`agentbox mcp`) ----
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS build-server
+ARG TARGETOS=linux
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+ && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
+      -o /out/agentbox ./cmd/agentbox
+
+# ---- the AgentBox server image (--target server) ----
+#
+# The hub with an AgentBox daemon in it (--agentbox --agentbox-data
+# /var/lib/agentbox, the chart's server.enabled). Its leads run here, so the
+# image has git, openssh-client, Node and the AI tools tools.txt pins for
+# them: Codex and its ACP adapter, and gh, are installed system-wide by mise
+# (/usr/local/share/mise/installs); Claude Code and its ACP adapter may not be
+# redistributed (internal/image/published.go `unpublished`), so
+# server-entrypoint.sh installs them on the data volume the first time the
+# container starts, from Anthropic's and npm's registries, at the versions
+# tools.txt pins, and finds them there afterwards.
+#
+# Runs as the same unprivileged user as the hub image (65532), with HOME on
+# the data volume (/var/lib/agentbox/home): the tools' logins and settings
+# (~/.claude, ~/.codex, ~/.config/gh) outlive the pod. AGENTBOX_FRONT_END=host:
+# the agentbox CLI runs here, not as the front end of a VM it would look for.
+FROM debian:trixie-slim AS server
+
+ARG MISE_VERSION=v2026.11.12
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    HOME=/var/lib/agentbox/home \
+    MISE_GLOBAL_CONFIG_FILE=/etc/mise/config.toml \
+    MISE_SYSTEM_DATA_DIR=/usr/local/share/mise \
+    MISE_YES=1 \
+    AGENTBOX_TOOLS_TXT=/usr/local/share/agentbox/tools.txt \
+    AGENTBOX_FRONT_END=host \
+    PATH=/var/lib/agentbox/home/.local/bin:/var/lib/agentbox/home/.local/share/mise/shims:/usr/local/share/mise/shims:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# hadolint ignore=DL3008
+RUN apt-get update -q \
+ && apt-get install -y -q --no-install-recommends \
+      ca-certificates curl git openssh-client tini tzdata procps less jq ripgrep xz-utils unzip \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL --retry 3 https://mise.run | MISE_VERSION=$MISE_VERSION MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+ && mkdir -p /etc/mise
+
+# The global config names every tool the leads use, at tools.txt's versions:
+# the ones installed here, system-wide, and the ones server-entrypoint.sh adds
+# to the user's own mise directory on the volume. Keep SERVER_TOOLS equal to
+# the two lists of server-entrypoint.sh (baked here, STARTUP_TOOLS there).
+COPY internal/image/tools.txt /usr/local/share/agentbox/tools.txt
+ARG SERVER_TOOLS="node gh codex npm:@agentclientprotocol/codex-acp"
+ARG STARTUP_TOOLS="claude npm:@agentclientprotocol/claude-agent-acp"
+# hadolint ignore=SC2086
+RUN pick() { for n in "$@"; do \
+        s=$(awk -v n="$n" '!/^[[:space:]]*(#|$)/ && $1=="-" && index($2, n "@")==1 {print $2; exit}' "$AGENTBOX_TOOLS_TXT"); \
+        [ -n "$s" ] || { echo "$n is not pinned in tools.txt" >&2; return 1; }; echo "$s"; done; } \
+ && baked=$(pick $SERVER_TOOLS) && startup=$(pick $STARTUP_TOOLS) \
+ && { echo '[tools]'; for s in $baked $startup; do echo "\"${s%@*}\" = \"${s##*@}\""; done; } >/etc/mise/config.toml \
+ && cat /etc/mise/config.toml \
+ && export HOME=/root MISE_DATA_DIR=/tmp/mise \
+ && mise install --system "$(grep '^node@' <<<"$baked")" \
+ && mise install --system $(grep -v '^node@' <<<"$baked") \
+ && rm -rf /tmp/mise /root/.cache /root/.local /root/.npm \
+ && chmod -R a+rX /usr/local/share/mise /etc/mise
+
+# The unprivileged user, as in the hub image (65532), with its home on the
+# data volume; the directories exist in the image too, so the container also
+# runs with no volume (and loses its state when it goes).
+RUN groupadd -g 65532 agentbox \
+ && useradd -u 65532 -g 65532 -d /var/lib/agentbox/home -M -s /bin/bash agentbox \
+ && install -d -o 65532 -g 65532 /var/lib/agentbox /var/lib/agentbox/home /data
+
+COPY --from=build-server /out/agentbox-hub /usr/local/bin/agentbox-hub
+# Where the hub image has it: `kubectl exec … -- /agentbox-hub link` works on both.
+RUN ln -s /usr/local/bin/agentbox-hub /agentbox-hub
+COPY --from=build-server /out/agentbox /usr/local/bin/agentbox
+COPY --chmod=0755 packaging/hub/server-entrypoint.sh /usr/local/bin/agentbox-server-entrypoint
+
+USER 65532:65532
+WORKDIR /var/lib/agentbox/home
+# Quick proof, as the user, that the baked tools run; HOME is left empty, for
+# the volume.
+RUN node --version && gh --version | head -n 1 && codex --version && command -v codex-acp \
+ && git --version && ssh -V && agentbox version \
+ && find "$HOME" -mindepth 1 -delete
+
+ENV AGENTBOX_HUB_DB=sqlite:/data/hub.db
+EXPOSE 8080
+VOLUME ["/var/lib/agentbox"]
+# tini reaps what the leads' tools leave behind (git, node, ssh).
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agentbox-server-entrypoint"]
+CMD ["--listen", "0.0.0.0:8080", "--agentbox", "--agentbox-data", "/var/lib/agentbox"]
+
 # ---- the hub image: CA certificates, tzdata, the unprivileged user (65532) ----
-FROM gcr.io/distroless/static-debian13:nonroot
+# Last, so it is what a build with no --target makes.
+FROM gcr.io/distroless/static-debian13:nonroot AS hub
 COPY --from=build /out/agentbox-hub /agentbox-hub
 COPY --from=build --chown=65532:65532 /out/data /data
 ENV AGENTBOX_HUB_DB=sqlite:/data/hub.db

@@ -129,7 +129,30 @@ has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
 has '^ +ephemeral-storage: 5Gi$' 'the docker ephemeral-storage request'
 if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have resource limits"; fi
 
-# hub.auth.entra: off by default; on, its client secret only by reference to a
+# server.enabled (an AgentBox server): the server image with --agentbox, its
+# data volume, one hub replaced with Recreate, server.resources, and a writable
+# root. Refused with more than one replica; off, none of it.
+expect_refusal 'set hub.replicas=1' --set server.enabled=true
+expect_refusal 'set hub.replicas=1' -f "$chart/ci/server.yaml" --set hub.replicas=3
+expect_refusal '/server/persistence' --set server.enabled=true --set hub.replicas=1 --set server.persistence.size=
+hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" -s templates/hub.yaml -s templates/server-pvc.yaml)
+for want in '^  replicas: 1$' '^    type: Recreate$' 'image: "ghcr.io/[^"]+/agentbox-hub:[^"]+-server"' \
+  '^ +- --agentbox$' '^ +- --agentbox-data$' '^ +- /var/lib/agentbox$' '^ +mountPath: /var/lib/agentbox$' \
+  '^ +claimName: ci-agentbox-pool-server-data$' '^kind: PersistentVolumeClaim$' '^ +storage: 100Gi$' \
+  '^ +storageClassName: "managed-csi-premium"$' '^ +memory: 8Gi$' 'readOnlyRootFilesystem: false'; do
+  grep -qE -- "$want" <<<"$hub" || fail "the AgentBox server lacks: $want"
+done
+if grep -qE 'RollingUpdate' <<<"$hub"; then fail "the AgentBox server is rolled"; fi
+hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set server.persistence.existingClaim=mine -s templates/hub.yaml)
+grep -qE '^ +claimName: mine$' <<<"$hub" || fail "the AgentBox server ignores server.persistence.existingClaim"
+if render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set server.persistence.existingClaim=mine | grep -q 'server-data'; then
+  fail "a server PVC beside server.persistence.existingClaim"
+fi
+hub=$(render --set runnerSecret.existingSecret=x)
+if grep -qE -- '--agentbox|/var/lib/agentbox|-server"|server-data' <<<"$hub"; then fail "an AgentBox server with server.enabled off"; fi
+grep -qE 'readOnlyRootFilesystem: true' <<<"$hub" || fail "the hub's root is writable with server.enabled off"
+
+# hub.auth.entra: off by default;# hub.auth.entra: off by default; on, its client secret only by reference to a
 # Secret made by hand, never a value or a Secret of the chart's.
 expect_refusal '/hub/auth/entra/clientSecret/existingSecret' --set hub.auth.entra.enabled=true
 expect_refusal '/hub/auth/entra/tenantId' --set hub.auth.entra.tenantId=common

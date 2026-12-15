@@ -31,7 +31,10 @@ and Windows included. A new push cancels the run it supersedes.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 
 Go caches are saved by `main`'s runs of Go vet, lint, tidy only, and restored by PRs. [Base image](workflows/base-image.yml) runs on PRs that change
-`internal/image/` (its tests aside), or by hand.
+`internal/image/` (its tests aside), or by hand. [Pool images](workflows/pool-images.yml) builds the hub and runner
+images and the chart on PRs that change `packaging/runner/`, `packaging/hub/`, `packaging/helm/` or `tools.txt`; the
+hub's AgentBox server image (`--target server`, tag `<version>-server`) only when `packaging/hub/`, `tools.txt` or
+the workflow changed. A release builds and pushes all three.
 
 ## Releasing
 
