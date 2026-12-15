@@ -78,8 +78,13 @@ export function FlaggedFiles({
 }
 
 // scrollToFile brings a file's diff into view once the diff has rendered,
-// which for a pull request's files waits on the network.
+// which for a pull request's files waits on the network. An agent's own diff
+// shows a file at a time: it picks the file in the list instead.
 export function scrollToFile(path: string, tries = 40) {
+  const pick = [
+    ...document.querySelectorAll<HTMLElement>("[data-review-diff-file]"),
+  ].find((e) => e.dataset.reviewDiffFile === path);
+  if (pick) return pick.click();
   const el = [
     ...document.querySelectorAll<HTMLElement>("[data-pull-file]"),
   ].find((e) => e.dataset.pullFile === path);

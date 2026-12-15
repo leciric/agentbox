@@ -55,6 +55,8 @@ type world struct {
 	bridge func(raw string) bool
 	// deaf is a gateway nothing listens on; mirrored, one that can't be bound.
 	deaf, mirrored bool
+	// windows are Windows' own DNS servers, as interop gives them.
+	windows []string
 }
 
 func (w *world) env() Env {
@@ -69,6 +71,7 @@ func (w *world) env() Env {
 		Listens:     func(context.Context, string) bool { return !w.deaf },
 		BindIgnored: func(string) bool { return w.mirrored },
 		Local:       func(addr string) bool { return addr == "10.255.255.254" },
+		WindowsDNS:  func(context.Context) []string { return w.windows },
 		ReadFile: func(name string) ([]byte, error) {
 			if name != ResolvedConf || w.resolvd == "" {
 				return nil, fs.ErrNotExist

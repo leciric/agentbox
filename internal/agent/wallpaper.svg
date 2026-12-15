@@ -40,15 +40,9 @@
 
   <!-- The app icon, centred and a little above the middle. -->
   <g transform="translate(720 400)">
-    <g transform="translate(-100 -100) scale(0.390625)">
-      <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#mark)"/>
-      <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#shine)"/>
-      <g transform="translate(106 106) scale(12.5)" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
-        <path d="m3.3 7 8.7 5 8.7-5"/>
-        <path d="M12 22V12"/>
-      </g>
-    </g>
+    <!-- BEGIN icon -->
+    <g transform="translate(-100 -100) scale(0.1953125)"><rect x="48" y="48" width="928" height="928" rx="224" fill="#faf8ef"/><g transform="translate(265.6842105263158 252) scale(13.68421052631579)" fill="#ff6936" stroke="#191915" stroke-width="2.5" stroke-linejoin="round"><path stroke="#faf8ef" stroke-width="4" d="M2 10 18 2 34 10V28L18 36 2 28Z"/><path stroke="none" d="M2 10 18 2 34 10V28L18 36 2 28Z"/><path d="M2 10 18 2 34 10V28L18 36 2 28Z M2 10 18 18 34 10 M18 18V36"/><g class="brand-eyes" stroke-width="3"><path d="M7 17v5"/><path d="M13 20v5"/></g></g></g>
+    <!-- END icon -->
   </g>
 
   <g font-family="Liberation Sans, DejaVu Sans, Helvetica, sans-serif" text-anchor="middle">

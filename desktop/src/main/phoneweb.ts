@@ -2,11 +2,13 @@
 // (internal/daemon/lan.go), which is built without it: the app is what has
 // the build, so it installs it in the daemon whenever the daemon has another
 // version, over the same socket everything else goes. That works the same with
-// the daemon on this machine or in AgentBox's VM.
+// the daemon on this machine or in AgentBox's VM, and through a hub for an
+// AgentBox server (agentbox-hub --agentbox), which has no app of its own:
+// another environment's daemon gets its page from its own machine's app.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { isLocal, requestOptions } from './connection';
+import { currentTarget, isLocal, requestOptions, type Target } from './connection';
 
 const rendererDir = () => join(__dirname, '../renderer');
 
@@ -30,8 +32,8 @@ export function webVersion(appVersion: string, webHtml: Buffer): string {
   return `${appVersion}-${createHash('sha256').update(webHtml).digest('hex').slice(0, 12)}`;
 }
 
-function send(method: string, path: string, body?: Buffer): Promise<{ status: number; body: string }> {
-  const { module, options } = requestOptions(path);
+function send(target: Target, method: string, path: string, body?: Buffer): Promise<{ status: number; body: string }> {
+  const { module, options } = requestOptions(path, target);
   return new Promise((resolve, reject) => {
     const req = module.request(
       { ...options, method, headers: { ...(options.headers as Record<string, string>), 'Content-Length': body?.length ?? 0 } },
@@ -47,18 +49,30 @@ function send(method: string, path: string, body?: Buffer): Promise<{ status: nu
   });
 }
 
-let installing: Promise<void> | undefined;
+let installing: { target: Target; done: Promise<void> } | undefined;
 
-// installPhoneWeb puts this build in this machine's daemon, unless it has it.
+// installPhoneWeb puts this build in the current target's daemon, unless it
+// has it or isn't one this app installs in.
 export function installPhoneWeb(appVersion: string): Promise<void> {
-  installing ??= install(appVersion).finally(() => {
-    installing = undefined;
+  // One target throughout: switching environments midway doesn't split it.
+  const target = currentTarget();
+  if (installing?.target === target) return installing.done;
+  const done = install(target, appVersion).finally(() => {
+    if (installing?.done === done) installing = undefined;
   });
-  return installing;
+  installing = { target, done };
+  return done;
 }
 
-async function install(appVersion: string): Promise<void> {
-  if (!isLocal()) return;
+// isServer says whether the target's daemon is an AgentBox server's.
+async function isServer(target: Target): Promise<boolean> {
+  const res = await send(target, 'GET', '/v1/version');
+  if (res.status !== 200) return false;
+  return Boolean((JSON.parse(res.body) as { server?: unknown }).server);
+}
+
+async function install(target: Target, appVersion: string): Promise<void> {
+  if (!isLocal(target) && !(await isServer(target))) return;
   const root = rendererDir();
   let html: Buffer;
   try {
@@ -67,15 +81,15 @@ async function install(appVersion: string): Promise<void> {
     return; // a build without the web version
   }
   const version = webVersion(appVersion, html);
-  const status = await send('GET', '/v1/lan');
+  const status = await send(target, 'GET', '/v1/lan');
   if (status.status === 404) return; // a daemon from before phones
   if (status.status !== 200) throw new Error(`GET /v1/lan: ${status.status} ${status.body}`);
   if ((JSON.parse(status.body) as { webVersion?: string }).webVersion === version) return;
   for (const file of files(root)) {
     const path = `/v1/lan/web/${encodeURIComponent(version)}/files/${file.split('/').map(encodeURIComponent).join('/')}`;
-    const res = await send('PUT', path, readFileSync(join(root, file)));
+    const res = await send(target, 'PUT', path, readFileSync(join(root, file)));
     if (res.status >= 300) throw new Error(`installing ${file} for phones: ${res.status} ${res.body}`);
   }
-  const res = await send('POST', `/v1/lan/web/${encodeURIComponent(version)}`);
+  const res = await send(target, 'POST', `/v1/lan/web/${encodeURIComponent(version)}`);
   if (res.status >= 300) throw new Error(`installing the web app for phones: ${res.status} ${res.body}`);
 }

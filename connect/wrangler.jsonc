@@ -1,0 +1,40 @@
+// AgentBox Connect: the sign-in service at connect.useagentbox.dev.
+// Deploy steps are in connect/README.md. Secrets (wrangler secret put): GITHUB_CLIENT_SECRET,
+// GOOGLE_CLIENT_SECRET, CF_API_TOKEN, SIGNING_KEY.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentbox-connect",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "account_id": "921780c2498e69b5713d09caf10566a3",
+  "routes": [{ "pattern": "connect.useagentbox.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentbox-connect",
+      // Printed by `npx wrangler d1 create agentbox-connect`.
+      "database_id": "16760a1f-65e0-4996-912d-b023fcbaf55b",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "PUBLIC_URL": "https://connect.useagentbox.dev",
+    // Machines get ab-<id>.<MACHINE_DOMAIN>, one level under the zone.
+    "MACHINE_DOMAIN": "useagentbox.dev",
+    "CF_ACCOUNT_ID": "921780c2498e69b5713d09caf10566a3",
+    "CF_ZONE_ID": "757d62a8cac25f4afee2e1292ebf49bf",
+    // Where cloudflared reaches the daemon on its machine
+    // (internal/daemon/connect.go, state.DefaultConnectTunnelPort).
+    "ORIGIN_PORT": "7783",
+    "MAX_MACHINES": "10",
+    "GITHUB_CLIENT_ID": "",
+    "GOOGLE_CLIENT_ID": "453914473607-frvks6ue4i4jr5gkvp30ovu7t4p8ecls.apps.googleusercontent.com",
+    // Empty lets anyone sign in; otherwise a comma-separated list of
+    // addresses and @domains.
+    "ALLOWED_EMAILS": ""
+  },
+  // Clears expired sign-in codes, link requests and replay nonces.
+  "triggers": { "crons": ["17 * * * *"] }
+}

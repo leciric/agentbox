@@ -23,6 +23,10 @@ import (
 // permissionChanged reports a change to it, one of this agent's permission
 // requests as just published. The conversation is locked.
 func (c *conversation) permissionChanged(it *api.ChatItem) {
+	if c.agent.IsLead() && it.Permission != nil && it.Permission.Outcome == "" && c.m.LeadWaiting != nil {
+		c.m.LeadWaiting(c.agent)
+		return
+	}
 	if c.m.PermissionChanged == nil || it.Permission == nil || it.Permission.Approval != "" || c.agent.IsLead() {
 		return
 	}
@@ -66,15 +70,16 @@ func (m *Manager) ShowAgentPermission(lead state.Agent, p api.ChatAgentPermissio
 		return err
 	}
 	defer c.mu.Unlock()
-	var it *api.ChatItem
-	for i := len(c.items) - 1; i >= 0; i-- {
-		if ap := c.items[i].AgentPermission; ap != nil && ap.Ref == p.Ref && ap.Item == p.Item {
-			it = c.items[i]
-			break
-		}
-	}
+	it := c.agentPermissionCard(p.Ref, p.Item)
 	if it == nil {
 		if p.Permission.Outcome != "" {
+			// Answered before it got here, or settled in a session other
+			// than the one that showed it: the agent's session may have
+			// closed, or another become the most recently active, since it
+			// asked (daemon's leadOf). Its card, wherever it is, settles.
+			c.mu.Unlock()
+			m.settleCards(p, c)
+			c.mu.Lock()
 			return nil
 		}
 		it = c.add("notice", c.lastTurn())
@@ -87,6 +92,69 @@ func (m *Manager) ShowAgentPermission(lead state.Agent, p api.ChatAgentPermissio
 	it.AgentPermission = &p
 	c.flush(true)
 	return nil
+}
+
+// agentPermissionCard is the card in c showing agent ref's request item, or
+// nil. The conversation is locked.
+func (c *conversation) agentPermissionCard(ref, item string) *api.ChatItem {
+	for i := len(c.items) - 1; i >= 0; i-- {
+		if ap := c.items[i].AgentPermission; ap != nil && ap.Ref == ref && ap.Item == item {
+			return c.items[i]
+		}
+	}
+	return nil
+}
+
+// settleCards brings p, a request that is settled, to every card of it still
+// waiting in a lead's chat held in memory other than except. A lead's chat
+// with a card waiting is never let go (unloadable), so none is missed.
+func (m *Manager) settleCards(p api.ChatAgentPermission, except *conversation) {
+	m.mu.Lock()
+	convs := make([]*conversation, 0, len(m.convs))
+	for _, c := range m.convs {
+		if c != except {
+			convs = append(convs, c)
+		}
+	}
+	m.mu.Unlock()
+	for _, c := range convs {
+		c.mu.Lock()
+		if c.loaded && !c.gone && c.agent.IsLead() {
+			if it := c.agentPermissionCard(p.Ref, p.Item); it != nil && it.AgentPermission.Permission.Outcome == "" {
+				it.Text = agentPermissionLine(p)
+				it.AgentPermission = &p
+				c.touch(it)
+				c.flush(true)
+			}
+		}
+		c.mu.Unlock()
+	}
+}
+
+// DismissAgentPermission settles the card item in lead's chat as cancelled,
+// by the user's hand: what it showed was settled somewhere the card never
+// heard of, and it would otherwise mark the session as needing them for
+// good. Only the card changes. The agent's request, if it really still
+// waits, stays in the agent's own chat, which says so.
+func (m *Manager) DismissAgentPermission(lead state.Agent, item string) (api.ChatItem, error) {
+	c, err := m.conversation(lead)
+	if err != nil {
+		return api.ChatItem{}, err
+	}
+	defer c.mu.Unlock()
+	it := c.byID[item]
+	if it == nil || it.AgentPermission == nil {
+		return api.ChatItem{}, fmt.Errorf("no agent's permission request %q in this chat: %w", item, state.ErrNotFound)
+	}
+	if it.AgentPermission.Permission.Outcome == "" {
+		p := *it.AgentPermission
+		p.Permission.Outcome = "cancelled"
+		p.Dismissed = true
+		it.AgentPermission = &p
+		c.touch(it)
+		c.flush(true)
+	}
+	return clone(*it), nil
 }
 
 // agentPermissionLine is what a card says in words: what the chat's search
@@ -111,6 +179,9 @@ func outcomeWords(p api.ChatAgentPermission) string {
 	case "":
 		return "still waiting for the user"
 	case "cancelled":
+		if p.Dismissed {
+			return "dismissed by the user, who had dealt with it elsewhere"
+		}
 		return "no longer waiting: the agent's turn ended or it was cancelled"
 	default:
 		for _, opt := range p.Permission.Options {

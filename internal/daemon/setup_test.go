@@ -206,6 +206,8 @@ case "$1" in
     case "$2" in
       */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
       */snapshots) echo '[]' ;;
+      /1.0/storage-pools*) echo '[]' ;;
+      -X) echo '{"UnknownVolumes":null,"DependencyErrors":null}' ;;
       *) if [ -f "$INCUS_LOG.updated" ]; then echo '` + updated + `'; else echo '` + config + `'; fi ;;
     esac ;;
 esac
@@ -235,7 +237,8 @@ func TestSetupImageComponents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Image.Version != image.Version || status.Image.Components != (api.ImageComponents{}) {
+	// Codex is in every image, so it reads as on.
+	if status.Image.Version != image.Version || status.Image.Components != (api.ImageComponents{Codex: true}) {
 		t.Errorf("Image = %+v", status.Image)
 	}
 	// The manifest is the whole list, optional parts included: the app shows
@@ -244,29 +247,41 @@ func TestSetupImageComponents(t *testing.T) {
 		t.Errorf("Image.Downloads = %+v, Hint = %q", status.Image.Downloads, status.Image.Hint)
 	}
 
+	// The Codex component an older AgentBox stored asks for nothing.
 	if err := d.srv.store.SetFlag(ctx, state.SettingImageCodex, true); err != nil {
 		t.Fatal(err)
 	}
+	if got := setupCheck(t, d, "image"); got.Status != api.SetupOK {
+		t.Errorf("after the old Codex setting: %+v", got)
+	}
+	if err := d.srv.store.SetFlag(ctx, state.SettingImageOpenCode, true); err != nil {
+		t.Fatal(err)
+	}
 	base := setupCheck(t, d, "image")
-	if base.Status != api.SetupOutdated || !strings.Contains(base.Detail, "you now want Codex") {
-		t.Errorf("after turning Codex on: %+v", base)
+	if base.Status != api.SetupOutdated || !strings.Contains(base.Detail, "you now want OpenCode") {
+		t.Errorf("after turning OpenCode on: %+v", base)
 	}
 }
 
-// Codex is optional in the image as well as in the credentials, and an image
-// without it says so rather than leaving an agent to fail later.
+// Codex is in every image, so only its login is optional; a base image from
+// before, whose tools update hasn't added Codex yet, says so and offers no
+// rebuild.
 func TestSetupCodexNotInImage(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), imageIncus(image.Version, image.Components{}))
-	codex := setupCheck(t, d, "codex")
-	if !strings.Contains(codex.Detail, image.CodexMissing) || codex.Fix != "agentbox image build --codex" {
-		t.Errorf("without Codex in the image: %+v", codex)
+	if codex := setupCheck(t, d, "codex"); !strings.Contains(codex.Detail, "can't run Codex yet") || codex.Fix != "agentbox auth codex" {
+		t.Errorf("a default image: %+v", codex)
 	}
 
-	// With Codex built in, it is the login that's missing again.
-	withCodex := startTestDaemon(t, t.TempDir(), imageIncus(image.Version, image.Components{Codex: true}))
-	if codex := setupCheck(t, withCodex, "codex"); !strings.Contains(codex.Detail, "can't run Codex yet") {
-		t.Errorf("with Codex in the image: %+v", codex)
+	var noCodex []image.Tool
+	for _, tool := range image.ToolsFor(image.Components{}) {
+		if n := tool.Name(); n != "codex" && n != "npm:@agentclientprotocol/codex-acp" {
+			noCodex = append(noCodex, tool)
+		}
+	}
+	old := startTestDaemon(t, t.TempDir(), toolsIncus(image.Version, image.Components{}, image.ToolsVersion(noCodex), toolSpecs(noCodex), "", ""))
+	if codex := setupCheck(t, old, "codex"); !strings.Contains(codex.Detail, image.CodexComing) || strings.Contains(codex.Fix, "image build") {
+		t.Errorf("an image from before Codex was in every one: %+v", codex)
 	}
 }
 
@@ -309,9 +324,9 @@ func TestBuildImageRemembersComponents(t *testing.T) {
 		want image.Components
 	}{
 		{api.BuildImageRequest{}, image.Components{}},
-		{api.BuildImageRequest{Codex: &on}, image.Components{Codex: true}},
-		{api.BuildImageRequest{}, image.Components{Codex: true}},
-		{api.BuildImageRequest{Android: &on}, image.Components{Android: true, Codex: true}},
+		// Codex is in every image: asking for it changes nothing.
+		{api.BuildImageRequest{Codex: &on}, image.Components{}},
+		{api.BuildImageRequest{Android: &on}, image.Components{Android: true}},
 		{api.BuildImageRequest{Codex: &off}, image.Components{Android: true}},
 		{api.BuildImageRequest{OpenCode: &on}, image.Components{Android: true, OpenCode: true}},
 		{api.BuildImageRequest{}, image.Components{Android: true, OpenCode: true}},
