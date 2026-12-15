@@ -45,3 +45,35 @@ case "$1" in list) echo '[]' ;; esac`)
 		t.Error(err)
 	}
 }
+
+// A Client with Absent set asks nothing, not even with Probe, and every call
+// says why there is no Incus.
+func TestAbsentFailsEveryCall(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	c := fakeIncus(t, `echo "$*" >> `+calls)
+	c.Absent = "not on an AgentBox server"
+	ctx := context.Background()
+	for name, call := range map[string]func() error{
+		"Ping":  func() error { return c.Ping(ctx) },
+		"Probe": func() error { return c.Probe(ctx) },
+		"Start": func() error { return c.Start(ctx, "ab-agent-01") },
+	} {
+		if err := call(); !errors.Is(err, ErrAbsent) || !strings.Contains(err.Error(), "AgentBox server") {
+			t.Errorf("%s = %v, want ErrAbsent and why", name, err)
+		}
+	}
+	if c.Reachable() {
+		t.Error("Reachable = true")
+	}
+	// With no Incus there are no machines in it, which isn't an error: the
+	// daemon lists a pool's beside them.
+	if list, err := c.Instances(ctx); err != nil || len(list) != 0 {
+		t.Errorf("Instances = %v, %v; want none", list, err)
+	}
+	if st, err := c.Statuses(ctx); err != nil || len(st) != 0 {
+		t.Errorf("Statuses = %v, %v; want none", st, err)
+	}
+	if b, _ := os.ReadFile(calls); len(b) != 0 {
+		t.Errorf("Incus was asked: %s", b)
+	}
+}

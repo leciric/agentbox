@@ -17,14 +17,42 @@ import (
 	"agentbox/internal/hostos"
 	"agentbox/internal/inagent"
 	"agentbox/internal/incus"
+	"agentbox/internal/paths"
 )
 
 func newDaemonCmd(a *app) *cobra.Command {
+	var poolOnly, hub, dataDir string
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Run the AgentBox daemon in the foreground (other commands start it on demand)",
-		Args:  cobra.NoArgs,
+		Long: `Run the AgentBox daemon in the foreground (other commands start it on demand).
+
+With --pool-only, it runs as an AgentBox server does: with no Incus and no VM,
+every project's agents placed on that pool, and what needs Incus (snapshots,
+devices, Android, base images, nesting, local machines) refused. The pool is
+one connected already (agentbox pool connect), or the hub given with --hub and
+the pool token in AGENTBOX_POOL_TOKEN. Projects are added from GitHub links
+(agentbox add https://github.com/owner/repo) and cloned under its data
+directory: --data-dir keeps all of it in one directory, whose socket is
+<dir>/data/run/agentbox.sock (point AGENTBOX_SOCKET at it).`,
+		Example: `  AGENTBOX_POOL_TOKEN=abx_k_… agentbox daemon --pool-only team --hub https://hub.example.com --data-dir /t/server`,
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := a.paths
+			if dataDir != "" {
+				abs, err := filepath.Abs(dataDir)
+				if err != nil {
+					return err
+				}
+				p = paths.In(abs)
+			}
+			if hub != "" && poolOnly == "" {
+				return errors.New("--hub is the hub of --pool-only's pool: give that too")
+			}
+			token := os.Getenv("AGENTBOX_POOL_TOKEN")
+			if hub != "" && token == "" {
+				return errors.New("--hub needs the pool's token in AGENTBOX_POOL_TOKEN")
+			}
 			u, err := hostUser()
 			if err != nil {
 				return err
@@ -34,7 +62,7 @@ func newDaemonCmd(a *app) *cobra.Command {
 				return err
 			}
 			srv, err := daemon.New(daemon.Config{
-				Paths:  a.paths,
+				Paths:  p,
 				Incus:  incus.Client{},
 				User:   u,
 				Binary: exe,
@@ -44,9 +72,12 @@ func newDaemonCmd(a *app) *cobra.Command {
 				UpdateURL:   os.Getenv("AGENTBOX_UPDATE_URL"),
 				ReleasesURL: os.Getenv("AGENTBOX_RELEASES_URL"),
 				PreviewAddr: os.Getenv("AGENTBOX_PREVIEW_ADDR"),
-				TraceDir:    filepath.Dir(a.paths.StateDB()),
+				TraceDir:    filepath.Dir(p.StateDB()),
 				FetchImage:  hostos.InVM(),
 				CrashOutput: true,
+				PoolOnly:    poolOnly,
+				PoolHub:     hub,
+				PoolToken:   token,
 			})
 			if err != nil {
 				return err
@@ -58,6 +89,9 @@ func newDaemonCmd(a *app) *cobra.Command {
 			return srv.Run(ctx)
 		},
 	}
+	cmd.Flags().StringVar(&poolOnly, "pool-only", "", "run as an AgentBox server: no Incus, every agent on this pool")
+	cmd.Flags().StringVar(&hub, "hub", "", "with --pool-only, the pool's hub (its token in AGENTBOX_POOL_TOKEN)")
+	cmd.Flags().StringVar(&dataDir, "data-dir", "", "keep the daemon's configuration and data in this one directory")
 	cmd.AddCommand(newDaemonStartCmd(a), newDaemonStopCmd(a), newDaemonInstallCmd(), newDaemonUninstallCmd())
 	return cmd
 }

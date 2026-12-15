@@ -115,6 +115,9 @@ func (m *Manager) CheckMove(ctx context.Context, a state.Agent, to string) (Move
 	if target != "" {
 		res.To = pool.PoolPrefix + target
 	}
+	if err := m.checkPoolOnly(target); err != nil {
+		return res, err
+	}
 	if res.To == res.From {
 		return res, fmt.Errorf("%s: %w (%s)", a.Ref(), ErrSamePlace, PlacementName(res.To))
 	}

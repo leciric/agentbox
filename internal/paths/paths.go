@@ -31,6 +31,22 @@ func Default() (Paths, error) {
 	}, nil
 }
 
+// In is where AgentBox keeps everything when one directory is given for all of
+// it: an AgentBox server's data directory (daemon.Config.PoolOnly), as the
+// program that embeds the daemon chooses it, rather than the XDG directories
+// of whoever runs it.
+func In(dir string) Paths {
+	return Paths{
+		Config: filepath.Join(dir, "config"),
+		Data:   filepath.Join(dir, "data"),
+		Home:   filepath.Join(dir, "home"),
+	}
+}
+
+// ServerProjects is where an AgentBox server clones its projects: it has no
+// user's checkouts to add.
+func (p Paths) ServerProjects() string { return filepath.Join(p.Data, "projects") }
+
 func xdg(env, fallback string) string {
 	if v := os.Getenv(env); filepath.IsAbs(v) {
 		return v

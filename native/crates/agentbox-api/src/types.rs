@@ -2862,6 +2862,25 @@ pub struct MediaProjectCount {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct VersionInfo {
+    pub version: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub groups: Vec<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub incus: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerInfo>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerInfo {
+    pub pool: String,
+    pub hub: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SetupCheck {
     pub id: String,
     pub title: String,
@@ -8894,6 +8913,7 @@ pub const IMAGE_BUILDING: &str = "building";
 pub const IMAGE_BUILD_FAILED: &str = "failed";
 pub const IN_AGENT_SOCKET: &str = "/run/agentbox.sock";
 pub const ERROR_FOLDER_NOT_EMPTY: &str = "folder-not-empty";
+pub const ERROR_NOT_ON_SERVER: &str = "not-on-server";
 pub const ERROR_NOT_A_REPOSITORY: &str = "not-a-repository";
 pub const ERROR_MERGE_CONFLICT: &str = "merge-conflict";
 pub const ERROR_FOLDER_EXISTS: &str = "folder-exists";

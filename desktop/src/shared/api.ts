@@ -1683,6 +1683,18 @@ export interface MediaProjectCount {
   count: number;
 }
 
+export interface VersionInfo {
+  version: string;
+  groups?: number[];
+  incus?: boolean;
+  server?: ServerInfo;
+}
+
+export interface ServerInfo {
+  pool: string;
+  hub: string;
+}
+
 export interface SetupCheck {
   id: string;
   title: string;
@@ -5409,6 +5421,7 @@ export const ImageBuilding = "building";
 export const ImageBuildFailed = "failed";
 export const InAgentSocket = "/run/agentbox.sock";
 export const ErrorFolderNotEmpty = "folder-not-empty";
+export const ErrorNotOnServer = "not-on-server";
 export const ErrorNotARepository = "not-a-repository";
 export const ErrorMergeConflict = "merge-conflict";
 export const ErrorFolderExists = "folder-exists";

@@ -35,8 +35,13 @@ import (
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) error {
 	groups, _ := os.Getgroups()
-	reachable := s.cfg.Incus.Reachable()
-	return writeJSON(w, http.StatusOK, api.VersionInfo{Version: Version, Groups: groups, Incus: &reachable})
+	info := api.VersionInfo{Version: Version, Groups: groups, Server: s.serverInfo()}
+	if !s.onServer() {
+		// A server has no Incus to restart for, which false would ask.
+		reachable := s.cfg.Incus.Reachable()
+		info.Incus = &reachable
+	}
+	return writeJSON(w, http.StatusOK, info)
 }
 
 func (s *Server) shutdown(w http.ResponseWriter, _ *http.Request) error {
@@ -137,6 +142,10 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) addProject(w http.ResponseWriter, r *http.Request) error {
+	if s.onServer() {
+		// The folder would be the server's, not the asker's.
+		return s.errNoLocalFolders()
+	}
 	var req api.AddProjectRequest
 	if err := readJSON(r, &req); err != nil {
 		return err
@@ -363,6 +372,9 @@ func (s *Server) registerProject(ctx context.Context, p state.Project) (state.Pr
 	} else if own != "" {
 		p.ClaudeAccounts = []string{own}
 	}
+	if err := s.serverCheckProject(p.Root); err != nil {
+		return p, err
+	}
 	if err := s.store.AddProject(ctx, p); err != nil {
 		return p, err
 	}
@@ -379,6 +391,9 @@ func (s *Server) registerProject(ctx context.Context, p state.Project) (state.Pr
 		return p, err
 	}
 	p = stored
+	if p, err = s.serverPlaceProject(ctx, p); err != nil {
+		return p, err
+	}
 	// A new project's chat has a session to start in (the id the chats from
 	// before sessions have, so it is known by the same paths), and its
 	// socket, so the project can be talked to straight away. It costs a row
@@ -610,6 +625,9 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		p.ConsolidationModel = model
 	}
 	if req.Nesting != nil {
+		if *req.Nesting && s.onServer() {
+			return s.notOnServer("Nesting", "")
+		}
 		if *req.Nesting {
 			components, err := s.imageComponents(r.Context())
 			if err != nil {

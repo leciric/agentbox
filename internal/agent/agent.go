@@ -275,8 +275,12 @@ type Manager struct {
 	// PoolRemote, when set, is where a pool agent's runner clones repo from
 	// instead of GitHub: for tests.
 	PoolRemote func(repo github.Repo) string
-	Paths      paths.Paths
-	Creds      credentials.Store
+	// PoolOnly, when set, is the one pool every agent runs on: this is an
+	// AgentBox server's daemon, which has no Incus, and refuses to make or
+	// move a machine anywhere else (daemon.Config.PoolOnly).
+	PoolOnly string
+	Paths    paths.Paths
+	Creds    credentials.Store
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
 	// file inside each one (secrets.go).
 	Secrets secrets.Store

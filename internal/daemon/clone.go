@@ -12,6 +12,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
 
@@ -109,6 +110,16 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 	if _, err := s.newProjectToolAccounts(add); err != nil {
 		return add, err
 	}
+	if s.onServer() {
+		// The folder would be named on the asker's computer, and the
+		// clone made on the server's.
+		if strings.TrimSpace(add.Path) != "" {
+			return add, s.notOnServer("Cloning into a folder of your choice", "leave the folder out: an AgentBox server clones every project under its data directory")
+		}
+		if _, err := github.ParseRemote(url); err != nil {
+			return add, fmt.Errorf("an AgentBox server's projects are on GitHub, where its pool's runners clone them from: %w", err)
+		}
+	}
 	if strings.TrimSpace(add.Path) != "" {
 		p, err := fullPath(add.Path)
 		if err != nil {
@@ -157,6 +168,10 @@ func (s *Server) cloneRepo(ctx context.Context, repo, dest, githubAccount string
 // cloneFolder is where a project added from a link is cloned when no folder
 // was chosen for it: Settings.CloneFolder, or ~/src.
 func (s *Server) cloneFolder(ctx context.Context) (string, error) {
+	if s.onServer() {
+		// A server's projects are its own, under its data directory.
+		return s.cfg.Paths.ServerProjects(), nil
+	}
 	if dir, err := s.store.Setting(ctx, state.SettingCloneFolder); err != nil || dir != "" {
 		return dir, err
 	}

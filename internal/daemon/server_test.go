@@ -98,6 +98,12 @@ type testConfig struct {
 	// loginCallbackUnreachable is the daemon's: a browser that can't reach
 	// its localhost, as in the VM a Linux host runs AgentBox in.
 	loginCallbackUnreachable bool
+	// poolOnly, poolHub and poolToken are Config's: an AgentBox server's
+	// daemon (serverpool.go).
+	poolOnly, poolHub, poolToken string
+	// listen serves the API on a listener the test makes, with Serve, as a
+	// program embedding the daemon does, rather than on Paths.Socket.
+	listen bool
 }
 
 // TestMain sets what every test's daemon needs the same way, once, before any
@@ -189,6 +195,9 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		GitHubAPI:        gh.URL,
 		// Every fake connector server listens on loopback.
 		ConnectorsLoopback: true,
+		PoolOnly:           tc.poolOnly,
+		PoolHub:            tc.poolHub,
+		PoolToken:          tc.poolToken,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -231,7 +240,17 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	socket := p.Socket()
+	if tc.listen {
+		socket = filepath.Join(root, "embedded.sock")
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { done <- srv.Serve(ctx, ln) }()
+	} else {
+		go func() { done <- srv.Run(ctx) }()
+	}
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
@@ -244,7 +263,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		})
 	}
 	t.Cleanup(stop)
-	c := api.NewClient(p.Socket())
+	c := api.NewClient(socket)
 	waitFor(t, "the daemon to answer", func() bool { return c.Ping(context.Background()) == nil })
 	// The sweeps' first passes are over nothing yet, and have to stay that
 	// way: one that ran late would find what the test had just made.

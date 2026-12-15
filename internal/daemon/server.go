@@ -100,6 +100,15 @@ type Config struct {
 	// folder (crashes.go), for the next daemon to report: process-wide, so
 	// only for the real daemon.
 	CrashOutput bool
+	// PoolOnly, when set, makes this the daemon of an AgentBox server
+	// (serverpool.go): there is no Incus, no VM and no base image, every
+	// project's agents run on the pool of this name, and what needs Incus
+	// is refused. The pool must be connected (pools.json), or given by
+	// PoolHub and PoolToken.
+	PoolOnly string
+	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
+	// saved as the pool as the daemon starts, replacing one of that name.
+	PoolHub, PoolToken string
 }
 
 type Server struct {
@@ -612,6 +621,11 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Incus.Health == nil {
 		cfg.Incus.Health = new(incus.Health) // incuswatch.go
 	}
+	if cfg.PoolOnly != "" {
+		if err := setupServer(&cfg); err != nil {
+			return nil, err
+		}
+	}
 	store, err := state.Open(cfg.Paths.StateDB())
 	if err != nil {
 		return nil, err
@@ -791,8 +805,26 @@ func New(cfg Config) (*Server, error) {
 // the tests' daemons must not change the developer's.
 var firewall dockerfw.Run = dockerfw.System
 
-// Run serves the API until ctx ends or a client asks the daemon to stop.
-func (s *Server) Run(ctx context.Context) error {
+// Run serves the API on the daemon's socket (Paths.Socket) until ctx ends or
+// a client asks the daemon to stop.
+func (s *Server) Run(ctx context.Context) error { return s.run(ctx, nil) }
+
+// Serve is Run on a listener the caller made, rather than the daemon's own
+// socket: how another program (the hub of an AgentBox server) serves the
+// daemon's API in its own process. Serve owns ln from here on, and closes it
+// as it returns. The daemon's lock, and its agents' and leads' sockets, are
+// still under Paths.Data, so only one daemon runs on a data directory.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	if ln == nil {
+		return errors.New("daemon: Serve needs a listener")
+	}
+	return s.run(ctx, ln)
+}
+
+func (s *Server) run(ctx context.Context, ln net.Listener) error {
+	if ln != nil {
+		defer func() { _ = ln.Close() }()
+	}
 	socket := s.cfg.Paths.Socket()
 	if err := checkSocketPaths(socket, s.agentSocketPath("any")); err != nil {
 		return err
@@ -814,16 +846,21 @@ func (s *Server) Run(ctx context.Context) error {
 	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
 	// the runtime writes its traceback after the deferred calls ran.
 	stopCrashes := s.startCrashes()
-	err = s.serve(ctx, socket)
+	err = s.serve(ctx, socket, ln)
 	stopCrashes()
 	return err
 }
 
-// serve is Run once it holds the daemon's lock.
-func (s *Server) serve(ctx context.Context, socket string) error {
-	moved := s.moveDataToPool(ctx)
-	s.placeNodeModules()
-	s.placeWorktrees()
+// serve is Run once it holds the daemon's lock: on ln when the caller gave
+// one (Serve), on socket otherwise.
+func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) error {
+	// An AgentBox server has no VM, and no agents' disk to move data to.
+	var moved []string
+	if !s.onServer() {
+		moved = s.moveDataToPool(ctx)
+		s.placeNodeModules()
+		s.placeWorktrees()
+	}
 	defer s.startTracing()()
 	if limit := setMemoryLimit(); limit < math.MaxInt64 {
 		s.logf("soft memory limit %d MiB (GOMEMLIMIT sets another)", limit>>20)
@@ -836,24 +873,34 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	defer func() { _ = s.store.Close() }()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
-	if err := claimSocket(socket); err != nil {
-		return err
-	}
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		return err
-	}
-	// Closing it would unlink the path whoever's socket it is by then.
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	defer removeOwnSocket(socket)()
-	if err := os.Chmod(socket, 0o600); err != nil {
-		return err
+	where := socket
+	if ln == nil {
+		if err := claimSocket(socket); err != nil {
+			return err
+		}
+		var err error
+		if ln, err = net.Listen("unix", socket); err != nil {
+			return err
+		}
+		// Closing it would unlink the path whoever's socket it is by then.
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		defer removeOwnSocket(socket)()
+		if err := os.Chmod(socket, 0o600); err != nil {
+			return err
+		}
+	} else {
+		where = ln.Addr().Network() + " " + ln.Addr().String()
 	}
 
 	s.reconcile(ctx)
 	s.holdReview(ctx)
-	s.servePreview(ctx)
-	s.serveImageCache(ctx)
+	if !s.onServer() {
+		// Both serve machines on this one's bridge, which a server hasn't.
+		s.servePreview(ctx)
+		s.serveImageCache(ctx)
+	} else {
+		s.placeOnServerPool(ctx)
+	}
 	s.applyLAN(ctx)
 	s.startShareRemotes(ctx)
 	go s.sweepHere(ctx)
@@ -881,7 +928,9 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 		s.finishReviews.Wait()
 		s.vgpu.wg.Wait()
 	}()
-	s.killReclaimWriters()
+	if !s.onServer() {
+		s.killReclaimWriters()
+	}
 	s.firstSweeps.Add(4)
 	// Before anything lists past agents or makes one.
 	s.recoverRestores(ctx)
@@ -890,17 +939,23 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	loops.Go(func() { s.sweepMedia(ctx) })
 	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
 	loops.Go(func() { s.sweepFinishedAgents(ctx) })
-	loops.Go(func() { s.sweepStoppedMachines(ctx) })
+	if !s.onServer() {
+		loops.Go(func() { s.sweepStoppedMachines(ctx) })
+	}
 	loops.Go(func() { s.sweepMemories(ctx) })
 	loops.Go(func() { s.sweepIdleAgents(ctx) })
 	loops.Go(func() { s.sweepSessions(ctx) })
-	loops.Go(func() { s.runIdleReclaim(ctx) })
 	loops.Go(func() { s.runUsage(ctx) })
-	loops.Go(func() { s.runTrim(ctx) })
-	loops.Go(func() {
-		s.protectVM()
-		s.runPressure(ctx)
-	})
+	// The VM's memory, disk and cgroups are an AgentBox server's pod's, which
+	// Kubernetes looks after.
+	if !s.onServer() {
+		loops.Go(func() { s.runIdleReclaim(ctx) })
+		loops.Go(func() { s.runTrim(ctx) })
+		loops.Go(func() {
+			s.protectVM()
+			s.runPressure(ctx)
+		})
+	}
 	loops.Go(func() { s.watchUpdates(ctx) })
 	loops.Go(func() { s.watchUsage(ctx, realUsageClock()) })
 	loops.Go(func() { s.watchStalls(ctx) })
@@ -916,17 +971,23 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	loops.Go(func() { s.runSchedules(ctx) })
 	loops.Go(func() { s.reconcilePullRequests(ctx) })
 	loops.Go(func() { s.runIssuePickup(ctx) })
-	loops.Go(func() { s.syncBases(ctx) })
-	// Incus is asked only from here on: nothing before Serve may wait on it.
-	loops.Go(func() { s.watchIncus(ctx) })
-	loops.Go(func() { s.dropOldLimits(ctx) })
-	// Docker's firewall drops what the Incus bridge forwards, and a Docker
-	// Desktop that starts after this daemon rebuilds the chain without our rules.
-	loops.Go(func() { dockerfw.Watch(ctx, time.Minute, firewall, s.logf) })
-	// Nor may its DNS, IPv6 or MTU work though the machine's do (bridgecheck).
-	loops.Go(func() { s.checkBridgeOnce(ctx) })
-	loops.Go(func() { s.watchDisk(ctx) })
-	loops.Go(func() { s.watchPackageCache(ctx) })
+	// What looks after Incus, its bridge and its machines' caches; an
+	// AgentBox server has none of them (serverpool.go).
+	if s.onServer() {
+		s.firstSweeps.Done() // dropOldLimits' share of the first sweeps
+	} else {
+		loops.Go(func() { s.syncBases(ctx) })
+		// Incus is asked only from here on: nothing before Serve may wait on it.
+		loops.Go(func() { s.watchIncus(ctx) })
+		loops.Go(func() { s.dropOldLimits(ctx) })
+		// Docker's firewall drops what the Incus bridge forwards, and a Docker
+		// Desktop that starts after this daemon rebuilds the chain without our rules.
+		loops.Go(func() { dockerfw.Watch(ctx, time.Minute, firewall, s.logf) })
+		// Nor may its DNS, IPv6 or MTU work though the machine's do (bridgecheck).
+		loops.Go(func() { s.checkBridgeOnce(ctx) })
+		loops.Go(func() { s.watchDisk(ctx) })
+		loops.Go(func() { s.watchPackageCache(ctx) })
+	}
 	loops.Go(func() { s.refreshConnectors(ctx) })
 	loops.Go(func() { s.dropMovedData(ctx, moved) })
 	loops.Go(func() { s.sendCrashes(ctx) })
@@ -953,17 +1014,22 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 	s.startRemote(ctx)
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
-	go s.updateBaseTools(ctx)
-	// And past them, to the newest Claude Code, when you asked for that.
-	loops.Go(func() { s.watchToolUpdates(ctx) })
+	if !s.onServer() {
+		go s.updateBaseTools(ctx)
+		// And past them, to the newest Claude Code, when you asked for that.
+		loops.Go(func() { s.watchToolUpdates(ctx) })
+	}
 	// A new installation's first base image is fetched at once, while you
 	// finish Setup and talk to your projects' chats (imagebuild.go).
-	if s.cfg.FetchImage {
+	if s.cfg.FetchImage && !s.onServer() {
 		loops.Go(func() { s.fetchFirstImage(ctx) })
 	}
 	// Media made on the VM's own disk goes to the host's share, where the app
 	// can open it; it is served from where it was until it has moved.
 	loops.Go(func() {
+		if s.onServer() {
+			return
+		}
 		if n, err := s.manager(io.Discard).MoveMedia(); err != nil {
 			s.logf("moving media to %s: %v (%d item(s) moved)", s.cfg.Paths.Media(), err, n)
 		} else if n > 0 {
@@ -981,8 +1047,8 @@ func (s *Server) serve(ctx context.Context, socket string) error {
 		s.closeLeadAPIs()
 		s.connectors.Close()
 	}()
-	s.logf("AgentBox daemon %s listening on %s", Version, socket)
-	err = srv.Serve(ln)
+	s.logf("AgentBox daemon %s listening on %s%s", Version, where, s.serverNote())
+	err := srv.Serve(ln)
 	s.jobs.wait()
 	s.logf("stopped")
 	if errors.Is(err, http.ErrServerClosed) {
@@ -1108,6 +1174,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		ShareBusy:        s.shareBusy,
 		WorktreeTrashed:  s.worktreeTrashed,
 		PoolRemote:       s.poolRemote,
+		PoolOnly:         s.cfg.PoolOnly,
 	}
 }
 
@@ -1164,6 +1231,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	var patterns []string
 	h := func(pattern string, fn func(http.ResponseWriter, *http.Request) error) {
 		patterns = append(patterns, pattern)
+		fn = s.serverRoute(pattern, fn)
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			defer s.recoverPanic(w, r)
 			s.projectBySlug(r)
@@ -1658,6 +1726,8 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, incus.ErrNotAnswering):
 		status = http.StatusServiceUnavailable
+	case errors.As(err, new(notOnServer)), errors.Is(err, incus.ErrAbsent), errors.Is(err, agent.ErrPoolOnly):
+		status = http.StatusNotImplemented
 	case isDiskFull(err):
 		status = http.StatusInsufficientStorage
 	case errors.As(err, new(shareRefused)), errors.As(err, new(shareNoAgents)), errors.As(err, new(shareOnlyLooks)):
@@ -1680,6 +1750,8 @@ func writeError(w http.ResponseWriter, err error) {
 		body.Code = api.ErrorBadRepoURL
 	case errors.As(err, new(shareSlotsFull)):
 		body.Code = api.ErrorShareSlotsFull
+	case errors.As(err, new(notOnServer)), errors.Is(err, incus.ErrAbsent), errors.Is(err, agent.ErrPoolOnly):
+		body.Code = api.ErrorNotOnServer
 	}
 	if skipping := (skippingError{}); errors.As(err, &skipping) {
 		body.Skipped = toAPISkipped(skipping.skipped)

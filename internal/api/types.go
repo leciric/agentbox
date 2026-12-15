@@ -4061,7 +4061,25 @@ type VersionInfo struct {
 	// app and the command line say true, and is restarted. Absent from a daemon
 	// older than this field, which is left alone.
 	Incus *bool `json:"incus,omitempty"`
+	// Server is set when the daemon is an AgentBox server's: it has no Incus
+	// and no VM, and runs every agent on one pool. The app hides what needs
+	// Incus (snapshots, devices, Android, the base image, nesting, local
+	// machines), which such a daemon refuses with ErrorNotOnServer.
+	Server *ServerInfo `json:"server,omitempty"`
 }
+
+// ServerInfo is what VersionInfo says of an AgentBox server.
+type ServerInfo struct {
+	// Pool is the pool every agent runs on, the placement "pool:<Pool>".
+	Pool string `json:"pool"`
+	// Hub is that pool's hub.
+	Hub string `json:"hub"`
+}
+
+// ErrorNotOnServer is the Code of a request an AgentBox server refuses
+// because it needs what such a server doesn't have: Incus, a VM or this
+// machine's own folders (VersionInfo.Server).
+const ErrorNotOnServer = "not-on-server"
 
 // UpdateStatus is what GET /v1/update reports: whether the daily update check
 // runs, and what it last found.

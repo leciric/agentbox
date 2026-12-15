@@ -22,6 +22,10 @@ import (
 // not answering.
 var ErrNotAnswering = errors.New("Incus isn't answering")
 
+// ErrAbsent is what every Incus call returns on a machine that has none
+// (Client.Absent).
+var ErrAbsent = errors.New("there is no Incus here")
+
 // Health is whether Incus answers, as the daemon's watch last found it.
 type Health struct{ why atomic.Pointer[string] }
 
@@ -37,6 +41,9 @@ func (h *Health) SetNotAnswering(why string) {
 
 // notAnsweringErr is the error calls fail with now, if any.
 func (c Client) notAnsweringErr() error {
+	if c.Absent != "" {
+		return fmt.Errorf("%w: %s", ErrAbsent, c.Absent)
+	}
 	if c.Health == nil {
 		return nil
 	}
@@ -56,6 +63,9 @@ func (c Client) notAnsweringErr() error {
 // can keep it failing.
 func (c Client) Probe(ctx context.Context) error {
 	args := []string{"query", "/1.0"}
+	if c.Absent != "" {
+		return c.fail(args, c.notAnsweringErr())
+	}
 	if c.cli() {
 		_, err := c.runUnchecked(ctx, nil, args...)
 		return err
