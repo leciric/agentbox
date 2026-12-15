@@ -500,7 +500,7 @@ function createWindow(): void {
   win = new BrowserWindow({
     ...windowOptions(),
     title: 'AgentBox',
-    backgroundColor: '#0e0e10',
+    backgroundColor: '#000000',
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.cjs'),
