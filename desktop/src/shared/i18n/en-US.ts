@@ -1316,8 +1316,6 @@ export const enUS = {
   'placement.computerDetail': 'Another computer of your account, through AgentBox Connect',
   'placement.computerOffline': 'Offline right now',
   'placement.computerApproval': 'Waiting for approval on that computer',
-  'placement.computerGone': 'No longer on your account',
-  'placement.savedComputer': '{name}’s new agents run on {computer}',
   'placement.savedPool': '{name}’s new agents run on the pool {pool}',
   'settings.entry.agent-gpu.label': 'GPU for agents',
   'settings.entry.agent-gpu.keywords': 'gpu graphics opengl vulkan acceleration render d3d12 wsl dxg',

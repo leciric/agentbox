@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { computerOf, computerPlaces, onPool, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { computerOf, computerPlaces, onPool, requestPlace, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 
 const pools: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
@@ -152,9 +152,13 @@ test('other computers are places, the offline ones greyed with a reason', () => 
     { id: 'm3', name: 'Desk', hostname: 'desk', url: '', lastSeen: '0001-01-01T00:00:00Z', connected: false, approvalCode: '123' },
   ];
   const got = computerPlaces(machines, now);
-  assert.deepEqual(got.map((p) => [p.value, p.unavailable === undefined]), [['computer:m1', true], ['computer:m2', false], ['computer:m3', false]]);
-  assert.equal(computerOf('computer:m1'), 'm1');
+  assert.deepEqual(got.map((p) => p.unavailable === undefined), [true, false, false]);
+  assert.deepEqual(got.map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3']);
+  assert.equal(computerOf('machine:connect:m1'), 'm1');
   assert.equal(computerOf('pool:x'), undefined);
-  const all = places({ name: 'app', githubRepo: 'a/b', placement: 'computer:gone' }, pools, false, undefined, got);
-  assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['computer:gone', 'computer:m1', 'computer:m2', 'computer:m3']);
+  assert.deepEqual(requestPlace('machine:connect:m1'), { machine: 'connect:m1' });
+  assert.deepEqual(requestPlace('pool:team'), { placement: 'pool:team' });
+  assert.deepEqual(requestPlace(''), {});
+  const all = places({ name: 'app', githubRepo: 'a/b' }, pools, false, undefined, got);
+  assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3']);
 });

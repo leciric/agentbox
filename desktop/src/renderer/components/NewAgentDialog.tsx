@@ -9,7 +9,7 @@ import { formatTokens } from '../lib/chat';
 import { openFanOut } from '../lib/groups';
 import { projectAgentDefaults, startingPick } from '../lib/agentPick';
 import { choiceName } from '../lib/modelChoices';
-import { placementValue, places } from '../lib/placement';
+import { placementValue, places, requestPlace } from '../lib/placement';
 import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
@@ -193,7 +193,7 @@ export function NewAgentDialog({
         goal: form.ai !== 'none' && goalOpen ? specOf(goal) : undefined,
         // On a server, only a placement still offered: one picked before the
         // server was known (local, say) would be refused.
-        placement: (server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement) || undefined,
+        ...requestPlace(server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement),
       }),
     onSuccess: (started) => {
       setJob(started);

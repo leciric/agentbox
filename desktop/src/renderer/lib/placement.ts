@@ -13,7 +13,10 @@ import { t } from '../../shared/i18n/index.ts';
 
 export const localPlacement = 'local';
 const poolPrefix = 'pool:';
-const computerPrefix = 'computer:';
+// Another computer of the account is a machine, not a placement: the create
+// request takes it as `machine`, "connect:<ConnectMachine.id>" (the daemon's
+// connectOriginPrefix). The picker's value is "machine:connect:<id>".
+const computerPrefix = 'machine:connect:';
 
 // 'agentbox' is another AgentBox paired with this one: only a move goes there
 // (MoveAgentDialog), and the agent is that AgentBox's from then on.
@@ -34,6 +37,15 @@ export function poolOf(placement: string | undefined): string | undefined {
   return placement?.startsWith(poolPrefix) ? placement.slice(poolPrefix.length) : undefined;
 }
 
+// requestPlace splits a picker's value into what a create request takes: a
+// placement ("local", "pool:<name>") or, for another computer, a machine. The
+// request type is generated from Go (shared/api.ts), which has `machine` once
+// the daemon's side lands; until then the field is carried beside it.
+export function requestPlace(value: string): { placement?: string; machine?: string } {
+  if (value.startsWith('machine:')) return { machine: value.slice('machine:'.length) };
+  return value ? { placement: value } : {};
+}
+
 // computerOf is the id of the Connect computer a placement names; undefined
 // for anything else.
 export function computerOf(placement: string | undefined): string | undefined {
@@ -46,11 +58,11 @@ const onlineWithinMs = 3 * 60_000;
 // computerPlaces are the account's other computers (GET /v1/connect/machines)
 // as places: "computer:<id>". One that is offline, or waits for someone there
 // to approve this computer, is listed greyed with the reason.
-export function computerPlaces(machines: T.ConnectMachine[], now = Date.now(), needsGitHub?: string): Place[] {
+export function computerPlaces(machines: T.ConnectMachine[], now = Date.now()): Place[] {
   return machines.map((m) => {
     const seen = Date.parse(m.lastSeen);
     const online = m.connected || (Number.isFinite(seen) && seen > 0 && now - seen < onlineWithinMs);
-    const unavailable = m.approvalCode ? t('placement.computerApproval') : !online ? t('placement.computerOffline') : needsGitHub;
+    const unavailable = m.approvalCode ? t('placement.computerApproval') : !online ? t('placement.computerOffline') : undefined;
     return { kind: 'computer', value: computerPrefix + m.id, name: m.name || m.hostname, detail: m.hostname && m.hostname !== m.name ? m.hostname : t('placement.computerDetail'), unavailable };
   });
 }
@@ -81,6 +93,8 @@ export function hubHost(hub: string): string {
 // lets the project onto it (the daemon grants it in the same save), so every
 // connected pool is offered, and only a missing GitHub origin greys one out.
 //
+// computers are other computers of the account (computerPlaces), offered only where an agent is created: a project's default can't be one.
+//
 // On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
 // it has no machine of its own for agents, and refuses any other pool.
 export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo, computers: Place[] = []): Place[] {
@@ -89,12 +103,7 @@ export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placeme
   }
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
-  // A computer a project's default names that has left the account is kept, so the picker still says where its agents go.
-  const savedComputer = computerOf(project?.placement);
-  if (savedComputer && !computers.some((c) => c.value === computerPrefix + savedComputer)) {
-    out.push({ kind: 'computer', value: computerPrefix + savedComputer, name: savedComputer, detail: '', unavailable: t('placement.computerGone') });
-  }
-  out.push(...computers.map((c) => (needsGitHub && !c.unavailable ? { ...c, unavailable: needsGitHub } : c)));
+  out.push(...computers);
   const saved = poolOf(project?.placement);
   for (const pool of pools) {
     if (project && !everyPool && !(pool.projects ?? []).includes(project.name)) {

@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { computerOf, computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
+import { computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
@@ -107,14 +107,12 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
   const pools = usePools();
   // A server's projects all run on its pool, the one place it offers.
   const server = useServer();
-  const computers = useComputers(!server);
-  const options = places(project, pools.data ?? [], true, server, computers);
+  const options = places(project, pools.data ?? [], true, server);
   const save = useMutation({
     mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
     onSuccess: async (updated) => {
       const pool = poolOf(updated.placement);
-      const computer = computerOf(updated.placement);
-      toast(computer ? t('placement.savedComputer', { name: projectLabel(updated), computer: computers.find((c) => c.value === updated.placement)?.name ?? computer }) : pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
+      toast(pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
       // Choosing a pool gave the project access to it (T.Pool.projects).
       await Promise.all([queryClient.invalidateQueries({ queryKey: ['projects'] }), queryClient.invalidateQueries({ queryKey: ['pools'] })]);
     },
