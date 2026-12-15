@@ -136,6 +136,10 @@ COPY --from=build-server /out/agentbox /usr/local/bin/agentbox
 COPY --chmod=0755 packaging/hub/server-entrypoint.sh /usr/local/bin/agentbox-server-entrypoint
 
 USER 65532:65532
+# There is no VM here, so no `agentbox` in this image is a front end for one:
+# a lead's `agentbox mcp` runs in a HOME with no state.db, which hostvm.Front
+# would otherwise take for a front end ("the Linux VM isn't set up").
+ENV AGENTBOX_FRONT_END=host
 # Not HOME: on a fresh volume mounted at /var/lib/agentbox, the runtime would
 # make a missing working directory as root, and HOME must be the user's.
 # server-entrypoint.sh makes HOME and changes into it.

@@ -1006,3 +1006,54 @@ func TestSyncConnectorsRewritesEveryLeadToolsServers(t *testing.T) {
 		t.Errorf("SyncConnectors with nothing changed = %v, %v", changed, err)
 	}
 }
+
+// On an AgentBox server, which has no VM, a lead's tool and every MCP server
+// it runs get AGENTBOX_FRONT_END=host: the `agentbox mcp` they start sits in a
+// HOME with no state.db, which would otherwise read as a front end that has no
+// VM to start, and quit. Anywhere else nothing is added.
+func TestServerLeadsAreNotTakenForAFrontEnd(t *testing.T) {
+	ctx := context.Background()
+	for _, server := range []bool{false, true} {
+		f := leadFixture(t)
+		if err := f.m.Creds.SaveToolAccount("gemini", "", "", []byte(`{"GEMINI_API_KEY":"AIza-test"}`)); err != nil {
+			t.Fatal(err)
+		}
+		f.m.LeadSocketPath = func(string, string) string { return "/run/lead.sock" }
+		f.m.Binary = "/usr/local/bin/agentbox"
+		if server {
+			f.m.PoolOnly = "hub"
+		}
+		if err := f.st.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "notion", URL: "https://mcp.notion.com/mcp", Auth: "oauth", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := f.m.EnsureLead(ctx, "hello-stack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if server {
+			want = 1
+		}
+		home := f.m.Paths.LeadHome("hello-stack")
+		// Every tool's file: one entry per server (agentbox, notion).
+		for _, rel := range []string{".claude.json", ".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json"} {
+			b, err := os.ReadFile(filepath.Join(home, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(b), "AGENTBOX_FRONT_END"); got != 2*want {
+				t.Errorf("server=%v: %s names AGENTBOX_FRONT_END %d times, want %d", server, rel, got, 2*want)
+			}
+		}
+		if b, _ := os.ReadFile(filepath.Join(home, ".codex/config.toml")); strings.Count(string(b), "AGENTBOX_FRONT_END") != 2*want {
+			t.Errorf("server=%v: Codex's config.toml:\n%s", server, b)
+		}
+		for _, ai := range []string{"claude", "gemini"} {
+			a.AI = ai
+			got := leadEnv(t, f, a)["AGENTBOX_FRONT_END"]
+			if (got == "host") != server || (got != "" && got != "host") {
+				t.Errorf("server=%v: a %s lead's AGENTBOX_FRONT_END is %q", server, ai, got)
+			}
+		}
+	}
+}

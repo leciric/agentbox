@@ -178,6 +178,12 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 	// the daemon from HOME, which here is the lead's own: without these it
 	// would try to start a second daemon there, and fail.
 	env = append(env, "AGENTBOX_SOCKET="+m.Paths.Socket(), "AGENTBOX_NO_AUTOSTART=1")
+	// An AgentBox server has no VM, and its lead's HOME holds no state.db:
+	// without this, the `agentbox` the lead's tool starts takes itself for a
+	// front end that must start a VM, and quits (hostvm.Front).
+	if m.PoolOnly != "" {
+		env = append(env, "AGENTBOX_FRONT_END=host")
+	}
 	env = append(env, toolEnvVars...)
 	// The project's GitHub account, as its agents have it (agentEnv), for gh
 	// and for git through the helper configureLead wrote.

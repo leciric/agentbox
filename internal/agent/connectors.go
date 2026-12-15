@@ -307,16 +307,25 @@ func (m *Manager) leadMCPServers(socket string, connectors []string) map[string]
 	servers := map[string]any{
 		"agentbox": map[string]any{
 			"type": "stdio", "command": m.Binary, "args": []string{"mcp"},
-			"env": map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"},
+			"env": m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"}),
 		},
 	}
 	for _, name := range connectors {
 		servers[name] = map[string]any{
 			"type": "stdio", "command": m.Binary, "args": []string{"connector", "mcp", name},
-			"env": map[string]string{"AGENTBOX_IN_AGENT_SOCKET": socket},
+			"env": m.leadServerEnv(map[string]string{"AGENTBOX_IN_AGENT_SOCKET": socket}),
 		}
 	}
 	return servers
+}
+
+// leadServerEnv is env, for one of a lead's MCP servers, with what an
+// AgentBox server's daemon adds (frontEndEnv).
+func (m *Manager) leadServerEnv(env map[string]string) map[string]string {
+	if m.PoolOnly != "" {
+		env["AGENTBOX_FRONT_END"] = "host"
+	}
+	return env
 }
 
 // syncLeadConnectors rewrites one of a project's chat sessions' MCP servers
