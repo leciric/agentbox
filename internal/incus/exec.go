@@ -223,6 +223,12 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 // read with cat: reopening /dev/stdin fails in unprivileged containers, because
 // the pipe belongs to host root.
 //
+// A symlink at path is replaced by the file, never written through. A link
+// whose target is gone fails the write with "Directory nonexistent" (an
+// agent's home once held links into a /t that a restart had emptied, and the
+// machine couldn't start), and one the agent's user made would have root,
+// who runs this, write wherever it points.
+//
 // Incus occasionally fails a fresh exec with "Failed to retrieve PID of
 // executing child process" (see RetryPIDFailure). WriteFile's steps are
 // idempotent, so it retries that.
@@ -231,7 +237,7 @@ func (c Client) WriteFile(ctx context.Context, name, path string, content []byte
 	// (who runs this): the file's owner must be able to add to its directory.
 	const script = `set -e; d="$(dirname "$1")"; top=; while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do top="$d"; d="$(dirname "$d")"; done; ` +
 		`mkdir -p "$(dirname "$1")"; if [ -n "$top" ]; then find "$top" -type d -exec chown "$2" {} +; fi; ` +
-		`(umask 077 && cat >"$1"); chown "$2" "$1"; chmod "$3" "$1"`
+		`if [ -L "$1" ]; then rm -f "$1"; fi; (umask 077 && cat >"$1"); chown "$2" "$1"; chmod "$3" "$1"`
 	args := []string{"sh", "-c", script, "sh", path, fmt.Sprintf("%d:%d", uid, gid), strconv.FormatUint(uint64(mode.Perm()), 8)}
 	return RetryPIDFailure(ctx, func() error {
 		_, err := c.ExecInput(ctx, bytes.NewReader(content), name, args...)
