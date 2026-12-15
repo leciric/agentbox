@@ -1005,10 +1005,15 @@ if (artifacts) {
 if (params.get('people')) {
   const since = new Date().toISOString();
   const typing = params.get('people') === 'typing';
-  seedHere([{ project: PROJECT, people: [
+  const here: T.ProjectHere[] = [{ project: PROJECT, people: [
     { id: 'u_kelvin', name: 'KelvinBox', project: PROJECT, session: 'main', typing, since },
     { id: 'u_ana', name: 'Ana', project: PROJECT, agent: 'agent-99', tab: 'chat', since },
-  ] }]);
+  ] }];
+  seedHere(here);
+  // The app asks again as its event stream connects: answer the same.
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => (method === 'GET' && path === '/v1/here' ? { status: 200, body: JSON.stringify(here), contentType: 'application/json' } : inner(method, path, body));
 }
 if (pulls || appView === 'pulls') queryClient.setQueryData(['pulls', PROJECT], pullRequests());
 if (past || appView === 'work') seedPastAgents(queryClient);

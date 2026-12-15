@@ -446,9 +446,12 @@ export function ChatTab({
             </div>
           ) : (
             <>
+              {/* The presence line goes first: what is above the composer
+                  (the review banner, an agent's card) is docked to its top
+                  edge, so nothing may sit between them. */}
+              <ChatPeople chatRef={agent.ref} />
               {agent.waitingForImage && <ImageWait agent={agent} />}
               {typeof aboveComposer === 'function' ? aboveComposer(sleeping ? { state: sleeping, starting, onStart } : undefined) : aboveComposer}
-              <ChatPeople chatRef={agent.ref} />
               <PageStack agent={agent} />
               <Composer
                 key={agent.ref}
