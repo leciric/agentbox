@@ -122,7 +122,7 @@ pub struct SettingsPage {
     tokens: tokens::Tokens,
     transfer: transfer::Transfer,
     phone: phone::Phone,
-    /// Settings → Other AgentBoxes's paired AgentBoxes (share.rs).
+    /// Settings → Share's paired AgentBoxes (share.rs).
     share: share::Share,
     /// Settings → General → Pools, which a project's and the new agent
     /// dialog's placement offer too (pools.rs).
@@ -196,7 +196,7 @@ impl SettingsPage {
                         cx.notify()
                     }
                     InputEvent::Change if more => cx.notify(),
-                    // Settings → Other AgentBoxes's name and default slots save as
+                    // Settings → Share's name and default slots save as
                     // they're left (share.rs).
                     InputEvent::Blur if name == "share-name" || name == "share-slots" => {
                         this.share_commit(name, cx)

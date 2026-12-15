@@ -6,7 +6,7 @@
 //! project's chat and Bob on agent-02's desktop; the project's lead chat
 //! has a message of Ana's, and webshop's conversation is Ana's and yours.
 //! The fleet's remote agents put one on Bob's PC and, in webshop, one on
-//! this PC. Settings → Other AgentBoxes's changes are kept in memory; PUT /v1/here is
+//! this PC. Settings → Share's changes are kept in memory; PUT /v1/here is
 //! taken and forgotten.
 use std::sync::Mutex;
 use std::time::Duration;
