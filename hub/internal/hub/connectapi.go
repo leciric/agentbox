@@ -3,8 +3,8 @@ package hub
 import (
 	"context"
 	"crypto/ed25519"
-	"encoding/base64"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,15 +188,15 @@ func (s *Server) connectDiscovery(w http.ResponseWriter, r *http.Request) error 
 		providers = append(providers, map[string]string{"id": "github", "label": "GitHub"})
 	}
 	return writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                           svc,
-		"service":                          svc,
-		"authorization_endpoint":           svc + "/oauth/authorize",
-		"token_endpoint":                   svc + "/oauth/token",
+		"issuer":                            svc,
+		"service":                           svc,
+		"authorization_endpoint":            svc + "/oauth/authorize",
+		"token_endpoint":                    svc + "/oauth/token",
 		"dpop_signing_alg_values_supported": []string{"ES256"},
-		"code_challenge_methods_supported": []string{"S256"},
-		"machines_endpoint":                svc + "/v1/machines",
-		"providers":                        providers,
-		"hub":                              true,
+		"code_challenge_methods_supported":  []string{"S256"},
+		"machines_endpoint":                 svc + "/v1/machines",
+		"providers":                         providers,
+		"hub":                               true,
 	})
 }
 

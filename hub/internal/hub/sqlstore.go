@@ -281,7 +281,7 @@ var migrations = []string{
 		repo TEXT NOT NULL,
 		branch TEXT NOT NULL,
 		id TEXT NOT NULL,
-		data `+blobType+` NOT NULL,
+		data ` + blobType + ` NOT NULL,
 		size BIGINT NOT NULL,
 		saved_at BIGINT NOT NULL,
 		PRIMARY KEY (token_id, repo, branch, id)

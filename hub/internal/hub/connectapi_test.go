@@ -119,8 +119,8 @@ func (h *testHub) connectSignIn(session, name string) *connectDevice {
 	tokenURL := h.http.URL + "/connect/oauth/token"
 	proof, _ := connectproto.DPoPProof(key, "POST", tokenURL, "", time.Now())
 	tok := decode[struct {
-		Access string `json:"access_token"`
-		Type   string `json:"token_type"`
+		Access string              `json:"access_token"`
+		Type   string              `json:"token_type"`
 		Device struct{ ID string } `json:"device"`
 	}](h.t, h.do("POST", "/connect/oauth/token", "", map[string]string{"grant_type": "authorization_code", "code": back.Query().Get("code"),
 		"code_verifier": verifier, "redirect_uri": "agentbox://connect", "client_id": "agentbox-mobile"}, "DPoP", proof), 200)
@@ -238,7 +238,9 @@ func TestHubIsAConnectService(t *testing.T) {
 		}
 	}
 
-	list := decode[struct{ Machines []struct{ ID, Name, URL string } }](t, h.connectCall(phone, "GET", "/connect/v1/machines", nil), 200)
+	list := decode[struct {
+		Machines []struct{ ID, Name, URL string }
+	}](t, h.connectCall(phone, "GET", "/connect/v1/machines", nil), 200)
 	if len(list.Machines) != 1 || list.Machines[0].ID != linked.Machine.ID || list.Machines[0].Name != "lint-pc" {
 		t.Fatalf("machines = %+v", list)
 	}
@@ -314,7 +316,9 @@ func TestHubIsAConnectService(t *testing.T) {
 	if e := decode[map[string]string](t, h.machineCall(key, linked.Machine.ID, "POST", "/connect/v1/machine/heartbeat"), 404); e["error"] != "unlinked" {
 		t.Fatalf("after unlinking: %v", e)
 	}
-	list = decode[struct{ Machines []struct{ ID, Name, URL string } }](t, h.connectCall(phone, "GET", "/connect/v1/machines", nil), 200)
+	list = decode[struct {
+		Machines []struct{ ID, Name, URL string }
+	}](t, h.connectCall(phone, "GET", "/connect/v1/machines", nil), 200)
 	if len(list.Machines) != 0 {
 		t.Fatalf("machines after unlinking = %+v", list)
 	}

@@ -54,9 +54,15 @@ func (g *GitHub) client() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
-func (g *GitHub) authURL() string  { return cmpOr(g.AuthURL, "https://github.com/login/oauth/authorize") }
-func (g *GitHub) tokenURL() string { return cmpOr(g.TokenURL, "https://github.com/login/oauth/access_token") }
-func (g *GitHub) apiURL() string   { return strings.TrimRight(cmpOr(g.APIURL, "https://api.github.com"), "/") }
+func (g *GitHub) authURL() string {
+	return cmpOr(g.AuthURL, "https://github.com/login/oauth/authorize")
+}
+func (g *GitHub) tokenURL() string {
+	return cmpOr(g.TokenURL, "https://github.com/login/oauth/access_token")
+}
+func (g *GitHub) apiURL() string {
+	return strings.TrimRight(cmpOr(g.APIURL, "https://api.github.com"), "/")
+}
 
 // exchange swaps the code for an access token.
 func (g *GitHub) exchange(ctx context.Context, code, verifier, redirectURI string) (string, error) {
