@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { p256 } from '@noble/curves/nist.js';
 // The service's own check of a proof, so the two can't drift apart. Loaded
 // by a path tsc doesn't follow: connect/ is typed for Workers, not this app.
 const servicePath = '../../../connect/src/crypto.ts';
@@ -8,7 +10,7 @@ const { jwkThumbprint, verifyDPoP } = (await import(servicePath)) as {
   jwkThumbprint: (jwk: Record<string, string>) => Promise<string>;
   verifyDPoP: (proof: string | null, method: string, url: string, now: number, token?: string) => Promise<{ jkt: string; jti: string }>;
 };
-import { authorizeURL, base64url, Client, discoverService, dpopProof, fromBase64url, newDeviceKey, normalizeService, originOf, parseRedirect, pkceChallenge, redeem, sortMachines, thumbprint, type Machine } from './connect.ts';
+import { authorizeURL, base64url, Client, discoverService, dpopProof, fromBase64url, newDeviceKey, normalizeService, originOf, parseRedirect, pkceChallenge, redeem, sortMachines, thumbprint, waiting, type Machine } from './connect.ts';
 
 const key = newDeviceKey(new Uint8Array(randomBytes(48)));
 
@@ -58,6 +60,16 @@ test('the sign-in page and where it comes back to', () => {
   assert.equal(normalizeService('hub.example.com/connect/'), 'https://hub.example.com/connect');
 });
 
+test('the phone makes the proof the computers check (internal/connect/testdata/vectors.json)', async () => {
+  const { fromPhone: v } = JSON.parse(readFileSync(new URL('../../../internal/connect/testdata/vectors.json', import.meta.url), 'utf8')) as {
+    fromPhone: { iat: number; d: string; jti: string; jkt: string; dpop: string };
+  };
+  const pub = p256.getPublicKey(fromBase64url(v.d), false);
+  const k = { d: v.d, x: base64url(pub.slice(1, 33)), y: base64url(pub.slice(33, 65)) };
+  assert.equal(thumbprint(k), v.jkt);
+  assert.equal(dpopProof(k, { method: 'POST', url: 'https://ab-m1.example.dev/connect/redeem', jti: v.jti, now: v.iat * 1000 }), v.dpop);
+});
+
 test('computers seen lately come first', () => {
   const m = (name: string, lastSeenAt: number | null): Machine => ({ id: name, name, hostname: `${name}.example`, url: `https://${name}.example`, lastSeenAt });
   assert.deepEqual(sortMachines([m('b', 1), m('a', 1), m('c', 9), m('d', null)]).map((x) => x.name), ['c', 'a', 'b', 'd']);
@@ -79,6 +91,21 @@ test('the client signs each call with a fresh proof, and reads refusals', async 
   await verifyDPoP(seen[0].proof, 'GET', 'https://connect.example/v1/machines', Math.floor(Date.now() / 1000), 'tok');
   await assert.rejects(c.bootstrap('m1'), (e: Error & { status?: number; code?: string }) => e.status === 503 && e.code === 'machine_offline' && e.message === 'mac is off');
   await assert.rejects(redeem(key, 'https://ab-m1.example/connect/redeem', 'cred', 'jti-redeem01', fake), (e: Error & { body?: Record<string, unknown> }) => e.body?.approvalRequired === true && e.body?.approvalCode === '1234');
+});
+
+test('a computer holding this phone back says how long, and the refresh waits that long', async () => {
+  const fake = (async () =>
+    new Response(JSON.stringify({ error: 'too many wrong AgentBox Connect credentials from this address: try again in a few minutes' }), {
+      status: 429,
+      headers: { 'Retry-After': '300' },
+    })) as typeof fetch;
+  await assert.rejects(redeem(key, 'https://ab-m1.example/connect/redeem', 'cred', 'jti-redeem02', fake), (e: Error & { status?: number; retryAfter?: number }) => e.status === 429 && e.retryAfter === 300);
+  const now = 1_000_000;
+  assert.equal(waiting({ state: 'error', retryAt: now + 1 }, now), true);
+  assert.equal(waiting({ state: 'error', retryAt: now }, now), false);
+  assert.equal(waiting({ state: 'error' }, now), false);
+  assert.equal(waiting({ state: 'approval' }, now), true);
+  assert.equal(waiting(undefined, now), false);
 });
 
 test('a hub: its service is found from its address, and its computers are under it', async () => {

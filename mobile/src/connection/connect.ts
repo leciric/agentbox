@@ -190,17 +190,28 @@ export function sortMachines(list: Machine[]): Machine[] {
 }
 
 // ConnectError is the service's or a computer's refusal, with what it said:
-// {error, message} from the service, {error} from a computer.
+// {error, message} from the service, {error} from a computer, and in
+// retryAfter the seconds its Retry-After asks to wait (0 without one).
 export class ConnectError extends Error {
   readonly status: number;
   readonly code: string;
   readonly body: Record<string, unknown>;
-  constructor(status: number, code: string, message: string, body: Record<string, unknown> = {}) {
+  readonly retryAfter: number;
+  constructor(status: number, code: string, message: string, body: Record<string, unknown> = {}, retryAfter = 0) {
     super(message);
     this.status = status;
     this.code = code;
     this.body = body;
+    this.retryAfter = retryAfter;
   }
+}
+
+// waiting says the refresh should leave a computer alone for now: its code
+// is waiting for approval, or it asked this phone to wait (a 429 for too
+// many wrong credentials, with Retry-After) and retryAt (ms) hasn't come:
+// asking again every refresh would only mint credentials it refuses.
+export function waiting(s: { state: string; retryAt?: number } | undefined, now = Date.now()): boolean {
+  return s?.state === 'approval' || (s?.state === 'error' && (s.retryAt ?? 0) > now);
 }
 
 export async function errorOf(res: Response): Promise<ConnectError> {
@@ -213,7 +224,8 @@ export async function errorOf(res: Response): Promise<ConnectError> {
   }
   const code = typeof body.error === 'string' ? body.error : `HTTP ${res.status}`;
   const message = typeof body.message === 'string' ? body.message : typeof body.error === 'string' ? body.error : text.trim() || `HTTP ${res.status}`;
-  return new ConnectError(res.status, code, message, body);
+  const wait = Number(res.headers.get('Retry-After'));
+  return new ConnectError(res.status, code, message, body, Number.isFinite(wait) && wait > 0 ? wait : 0);
 }
 
 // Client talks to the service as one signed-in device. random gives the

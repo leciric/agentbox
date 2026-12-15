@@ -28,6 +28,7 @@ import {
   parseRedirect,
   pkceChallenge,
   redeem,
+  waiting,
   type Account,
   type DeviceKey,
   type Machine,
@@ -54,7 +55,9 @@ export type MachineState =
   | { state: 'connected'; session: MachineSession }
   | { state: 'approval'; code: string; expiresAt: number }
   | { state: 'offline'; message: string }
-  | { state: 'error'; message: string };
+  // retryAt (ms): the computer asked to wait until then (Retry-After), and
+  // the refresh leaves it alone till then; a tap still tries at once.
+  | { state: 'error'; message: string; retryAt?: number };
 
 export interface ConnectView {
   account: ConnectAccount | null;
@@ -212,7 +215,7 @@ export function refresh(): Promise<void> {
         }
       }
       if (dropped) await saveSessions();
-      await Promise.all(list.filter((m) => !sessions[m.id] && !busy.has(m.id) && view.states[m.id]?.state !== 'approval').map((m) => connectTo(m)));
+      await Promise.all(list.filter((m) => !sessions[m.id] && !busy.has(m.id) && !waiting(view.states[m.id])).map((m) => connectTo(m)));
     } catch (err) {
       if (err instanceof ConnectError && err.status === 401) {
         await clearConnect();
@@ -228,6 +231,7 @@ export function refresh(): Promise<void> {
 }
 
 const busy = new Set<string>();
+
 
 // connectTo gets this phone a session with one computer: a credential from
 // the service, redeemed with the computer. When the computer asks for new
@@ -262,7 +266,8 @@ export async function connectTo(m: Machine): Promise<void> {
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    setState(m.id, err instanceof ConnectError && err.code === 'machine_offline' ? { state: 'offline', message } : { state: 'error', message });
+    const retryAt = err instanceof ConnectError && err.retryAfter > 0 ? Date.now() + err.retryAfter * 1000 : undefined;
+    setState(m.id, err instanceof ConnectError && err.code === 'machine_offline' ? { state: 'offline', message } : { state: 'error', message, retryAt });
   } finally {
     busy.delete(m.id);
   }

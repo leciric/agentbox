@@ -19,6 +19,16 @@ type vectors struct {
 		DPoP       string `json:"dpop"`
 		DPoPJKT    string `json:"dpopJKT"`
 	} `json:"fromService"`
+	// FromPhone is a proof the phone app's own code makes
+	// (mobile/src/connection/connect.ts, deterministic ECDSA from key D),
+	// which mobile/src/connection/connect.test.ts makes again.
+	FromPhone struct {
+		Iat  int64  `json:"iat"`
+		D    string `json:"d"`
+		JTI  string `json:"jti"`
+		JKT  string `json:"jkt"`
+		DPoP string `json:"dpop"`
+	} `json:"fromPhone"`
 	FromMachine struct {
 		MachineKey string `json:"machineKey"`
 		Reply      string `json:"reply"`
@@ -58,5 +68,23 @@ func TestVectorsFromTheService(t *testing.T) {
 		if err := os.WriteFile("testdata/vectors.json", append(out, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A computer accepts the phone app's DPoP proof for its redeem address.
+func TestVectorsFromThePhone(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	p := v.FromPhone
+	got, err := VerifyDPoP(p.DPoP, "POST", "https://ab-m1.example.dev/connect/redeem", time.Unix(p.Iat, 0), &Nonces{})
+	if err != nil || got.JKT != p.JKT || got.JTI != p.JTI {
+		t.Fatalf("the phone's proof: %+v %v (want jkt %s)", got, err, p.JKT)
 	}
 }
