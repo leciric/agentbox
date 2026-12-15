@@ -1214,7 +1214,14 @@ func (s *Server) relayMount(m mountMachine, project, rp, key string, rl *mountRe
 			case notice:
 				return
 			}
-			s.events.publish(ev.Type, json.RawMessage(markVia(rn.rename(ev.Data), m.ID)))
+			data := rn.rename(ev.Data)
+			if ev.Type == api.EventLeadSessionStatus {
+				// Its own sessions: the list here is this computer's with
+				// every other's (mountSessionStatus).
+				s.mountSessionStatus(m, project, data)
+				return
+			}
+			s.events.publish(ev.Type, json.RawMessage(markVia(data, m.ID)))
 		})
 		if err != nil && ctx.Err() == nil {
 			if s.mountReached(m.ID, false) {
@@ -1415,6 +1422,9 @@ func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
 	// items, which a chat open there asks for whole.
 	lite := r.URL.Query().Get("lite") == "1"
 	slim := func(ev api.Event) (api.Event, bool) {
+		if ev.Type == api.EventLeadSessionStatus {
+			return ownSessionStatus(ev)
+		}
 		if !lite || ev.Type != api.EventChat {
 			return ev, true
 		}
@@ -1461,6 +1471,52 @@ func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// mountSessionStatus takes computer m's open sessions of project, as its
+// status event listed them, and tells the app the whole list here.
+func (s *Server) mountSessionStatus(m mountMachine, project string, data []byte) {
+	var change api.LeadSessionStatusChange
+	if json.Unmarshal(data, &change) != nil {
+		return
+	}
+	s.mounts.mu.Lock()
+	if l := s.mounts.lists[mountKey(m.ID, project)]; l != nil && !l.at.IsZero() {
+		l.sessions = change.Sessions
+	}
+	s.mounts.mu.Unlock()
+	ctx := s.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	list, err := s.apiSessions(ctx, project, false)
+	if err != nil {
+		return
+	}
+	list = append(list, s.mountedSessions(ctx, project)...)
+	s.publishVia(api.EventLeadSessionStatus, api.LeadSessionStatusChange{Project: project, Sessions: list}, m.ID)
+}
+
+// ownSessionStatus is a session status event with only this computer's own
+// sessions, as another computer is sent it.
+func ownSessionStatus(ev api.Event) (api.Event, bool) {
+	var change api.LeadSessionStatusChange
+	if json.Unmarshal(ev.Data, &change) != nil {
+		return ev, false
+	}
+	own := change.Sessions[:0]
+	for _, ls := range change.Sessions {
+		if ls.Computer == nil {
+			own = append(own, ls)
+		}
+	}
+	change.Sessions = own
+	data, err := json.Marshal(change)
+	if err != nil {
+		return ev, false
+	}
+	ev.Data = data
+	return ev, true
 }
 
 // stopMountRelays stops following every other computer's events.

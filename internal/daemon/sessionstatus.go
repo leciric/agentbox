@@ -227,6 +227,9 @@ func (s *Server) publishSessionStatus() {
 		}
 		w.mu.Unlock()
 		if !same {
+			// The whole open list, the other computers' sessions in it too
+			// (connectview.go): the app takes it for the list.
+			list = append(list, s.mountedSessions(context.Background(), project)...)
 			s.events.publish(api.EventLeadSessionStatus, api.LeadSessionStatusChange{Project: project, Sessions: list})
 		}
 	}

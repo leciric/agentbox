@@ -321,6 +321,41 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 		}
 	}
 
+	// A session's status on Laptop reaches Desk as Desk's whole list, its
+	// own sessions and Laptop's, which the app takes for the tabs.
+	lists := make(chan []api.LeadSession, 16)
+	sctx, stop := context.WithCancel(ctx)
+	go func() {
+		_ = a.client.Events(sctx, func(ev api.Event) error {
+			var ch api.LeadSessionStatusChange
+			if ev.Type == api.EventLeadSessionStatus && json.Unmarshal(ev.Data, &ch) == nil {
+				lists <- ch.Sessions
+			}
+			return nil
+		})
+	}()
+	time.Sleep(300 * time.Millisecond)
+	b.srv.sessionStatusChanged("hello-stack")
+	a.srv.sessionStatusChanged("hello-stack")
+	sawBoth := false
+	for deadline := time.After(10 * time.Second); !sawBoth; {
+		select {
+		case list := <-lists:
+			own, laptops := false, false
+			for _, ls := range list {
+				own = own || (ls.Topic == "Plan the release" && ls.Computer == nil)
+				laptops = laptops || (ls.Topic == "Laptop's chores" && ls.Computer != nil)
+			}
+			if !own || !laptops {
+				t.Errorf("a status list on Desk lacks its own or Laptop's sessions: %+v", list)
+			}
+			sawBoth = own && laptops
+		case <-deadline:
+			t.Fatal("no session status reached Desk")
+		}
+	}
+	stop()
+
 	// Each follows the other's events now: what one relays from the other
 	// isn't sent back, so two quiet computers stay quiet.
 	quiet := func(d testDaemon) int {
