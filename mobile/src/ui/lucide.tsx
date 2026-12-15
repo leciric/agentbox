@@ -3,11 +3,16 @@
 // Import icons from here, not from 'lucide-react-native'.
 import * as L from 'lucide-react-native';
 import type { ComponentProps } from 'react';
+import { Platform } from 'react-native';
 
 export type { LucideIcon } from 'lucide-react-native';
 
+// On the web build (react-native-web) the icon is a plain <svg>, which takes
+// aria-hidden: React warns about the native props there.
+const hiddenProps = Platform.OS === 'web' ? { 'aria-hidden': true } : { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' as const };
+
 function hidden(Icon: L.LucideIcon): L.LucideIcon {
-  const Hidden = (props: ComponentProps<L.LucideIcon>) => <Icon accessibilityElementsHidden importantForAccessibility="no-hide-descendants" {...props} />;
+  const Hidden = (props: ComponentProps<L.LucideIcon>) => <Icon {...hiddenProps} {...props} />;
   Hidden.displayName = Icon.displayName;
   return Hidden as L.LucideIcon;
 }

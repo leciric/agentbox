@@ -17,10 +17,10 @@ Each pairing is made for one of three routes, and its token works on that route 
   nothing else, and this is what pairing means when you have no hub.
 - **Through the tunnel.** An app on another computer reaches AgentBox through the Cloudflare tunnel
   [phones use from anywhere](phone.md#from-anywhere), at its address followed by `/mcp`. Turn it on
-  for apps in **Settings → Other apps** (or `agentbox remote app tunnel on`); it doesn't turn
+  for apps in **Settings → Computers → Other apps** (or `agentbox remote app tunnel on`); it doesn't turn
   chatting from a phone on. A **quick tunnel**'s address changes every time AgentBox starts, and
   apps paired through it need the new address then. A **named tunnel** of your own, set up under
-  **Settings → Phone**, keeps its address.
+  **Settings → Computers**, keeps its address.
 - **Through your hub.** The app calls your [hub](hub.md), which relays over the connection AgentBox
   already keeps open to it. This is the only route for apps that sign in with OAuth rather than
   take a token, Claude (claude.ai) and ChatGPT, which call from their own servers: for them the
@@ -32,7 +32,7 @@ and through the tunnel an address that keeps sending wrong tokens is turned away
 
 ## Pairing an app
 
-In the app: **Settings → Other apps → Pair an app…**
+In the app: **Settings → Computers → Other apps → Pair an app…**
 
 1. Choose the route, then the app.
 2. Choose what it may do, and where:
@@ -47,7 +47,7 @@ In the app: **Settings → Other apps → Pair an app…**
    shown once; **New token** replaces it. A code works once, for 10 minutes; **New code** makes
    another.
 
-The URL of each route, and whether it's ready, is at the top of **Settings → Other apps**, with a
+The URL of each route, and whether it's ready, is at the top of **Settings → Computers → Other apps**, with a
 copy button.
 
 From a terminal, on a machine with no screen:
@@ -124,7 +124,7 @@ over MCP"), so you and the lead both know where it came from.
 
 ## Revoking
 
-**Settings → Other apps → Revoke**, or `agentbox remote app revoke <id>`. The app
+**Settings → Computers → Other apps → Revoke**, or `agentbox remote app revoke <id>`. The app
 loses access at once, even while the hub can't be reached. Disconnecting the computer from its hub
 revokes every pairing made through it. Revoking the last app paired on this computer closes its
 port, and turning the tunnel off for apps (`agentbox remote app tunnel off`) turns every app away

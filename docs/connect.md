@@ -17,7 +17,7 @@ service never sees them, and it never holds a session that could read them.
 
 ## Signing a computer in
 
-**In the app**: open **Settings → Connect** and click **Sign in**. A page opens in your browser.
+**In the app**: open **Settings → Computers** and click **Sign in**. A page opens in your browser.
 Sign in, check that the page shows the same code as the app, and approve the computer.
 
 **From a terminal**:
@@ -51,33 +51,33 @@ by itself. Tap a computer to open it, and **Settings → Switch computer** to go
   and signs it out.
 
 Your phone gets a session on each computer, like the one pairing with a QR code gives. It is listed
-under **Settings → Phone → Paired phones**. A phone that came through Connect has the same
+under **Settings → Computers → This computer → Paired phones**. A phone that came through Connect has the same
 permissions as a paired phone, and you change them there the same way. If you remove it there, it
 connects again the next time it lists your computers, unless that computer requires approval for new
 devices. To keep a device out, sign it out on your account page (see below).
 
 ## Opening your other computers from the app
 
-On a computer signed in to Connect, **Settings → Connect → Your other computers** lists the other
+On a computer signed in to Connect, **Settings → Computers → Your computers** lists the other
 computers on the same account. Click **Open** to open one in a window of its own. The window shows
 the same page your phone uses, so you can read and answer that computer's chats and review its
 agents' work.
 
 The computer you open from is a device of that computer, as a phone is. It is listed there under
-**Settings → Phone → Paired phones**, with its own name, and it asks for approval if that computer
+**Settings → Computers → This computer → Paired phones**, with its own name, and it asks for approval if that computer
 requires it. Signing the computer you open from out of Connect ends its sessions on the others.
 
 ## Requiring approval for new devices
 
 By default, any device signed in to your account can connect. If you turn on **Require approval for
-new devices** in **Settings → Connect**, a new device has to wait. It shows a short code, and it
+new devices** in **Settings → Computers**, a new device has to wait. It shows a short code, and it
 connects only after you approve that code on the computer:
 
-- in **Settings → Connect**, where the waiting device is listed with its code, or
+- in **Settings → Computers**, where the waiting device is listed with its code, or
 - with `agentbox connect approve <code>`.
 
 Each computer remembers the devices you approved, so a device is asked only once per computer. To
-make a device ask again, forget it under **Settings → Connect**, or run
+make a device ask again, forget it under **Settings → Computers**, or run
 `agentbox connect forget <key>` with the key `agentbox connect status` shows. Forgetting a device
 also ends its sessions on that computer.
 
@@ -89,7 +89,7 @@ connect, whatever the service says.
 - **Sign a device out**: on your account page at `https://connect.useagentbox.dev`, choose **Sign
   out** next to the device. Every computer on the account ends that device's sessions.
 - **Unlink a computer**: choose **Unlink** next to it on your account page, run
-  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Connect**. Its address
+  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Computers**. Its address
   is removed. The phones and computers that came through Connect lose their sessions there.
 - **QR code phones are not affected**: a phone paired with a QR code stays paired when you sign a
   computer out of Connect.
