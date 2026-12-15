@@ -16,10 +16,15 @@ import (
 // changes one isn't blocked from merging, but the review warns about it and
 // the lead is told to have the agent justify it.
 
-// flaggedFilesOf is what a's branch adds or changes, against the commit it
-// started from, that execfiles lists. A worktree that is gone has none.
-func flaggedFilesOf(a state.Agent) []api.FlaggedFile {
-	changed, err := gitrepo.ChangedFiles(a.Worktree, a.BaseCommit)
+// flaggedFilesOf is what a's branch adds or changes that execfiles lists,
+// measured as the review's diff is: from the merge-base with its pull
+// request's base branch (what GitHub shows), or with no pull request, with
+// the project's branch. Never from the commit the agent started at: a branch
+// that merged main in would own everything main changed since, workflows
+// included. A worktree that is gone has none.
+func flaggedFilesOf(a state.Agent, pr *api.PullRequest) []api.FlaggedFile {
+	base := gitrepo.DiffBase(a.Worktree, a.BaseRef, a.BaseCommit, prBase(pr)...)
+	changed, err := gitrepo.ChangedFiles(a.Worktree, base)
 	if err != nil {
 		return nil
 	}
@@ -42,7 +47,7 @@ func (s *Server) flaggedFiles(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := flaggedFilesOf(a)
+	out := flaggedFilesOf(a, s.cachedPR(r.Context(), a))
 	if out == nil {
 		out = []api.FlaggedFile{}
 	}
