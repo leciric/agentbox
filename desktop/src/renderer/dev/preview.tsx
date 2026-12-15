@@ -173,20 +173,21 @@
 //                           tools; =empty with no hooks yet; &hookError=1
 //                           refuses every save as the daemon would a bad
 //                           placeholder (fixtures.ts's hooksRequest)
-//   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
+//   ?phones=long            with ?settings=computers: a paired phone last seen from a long IPv6 address
 //   ?share=many             with ?settings=agentboxes: Other AgentBoxes with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
 //                           theirs (dev/share.ts); a pairing link is taken
 //                           eight seconds after it is made; =none with nothing paired
-//   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
+//   ?tunnel=hub             with ?settings=computers: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub;
 //                           ?tunnel=tailscale: a hub on Tailscale, the address in its tailnet)
-//   ?lan=windows            with ?settings=phone: chatting from a phone on, on
+//   ?lan=windows            with ?settings=computers: chatting from a phone on, on
 //                           Windows, its port open with Windows Firewall's
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
-//   ?connect=linked         with ?settings=connect: signed in to AgentBox Connect,
+//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)
 //   ?topbar=detailed        the top bar's machine as the detailed strip

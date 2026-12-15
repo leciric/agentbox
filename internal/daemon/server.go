@@ -120,6 +120,8 @@ type Config struct {
 
 type Server struct {
 	cfg Config
+	// computerIDMu makes the computer's ID once (computer.go).
+	computerIDMu sync.Mutex
 	// lostResumed is when each agent's lost turn was last resumed by itself
 	// (stallwatch.go, resumeLost).
 	lostMu      sync.Mutex
