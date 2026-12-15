@@ -1,0 +1,62 @@
+package connect
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+)
+
+// testdata/vectors.json holds messages made by each side of Connect for the
+// other to check: "fromService" by connect/src/crypto.ts (WebCrypto), checked
+// here; "fromMachine" by this package, checked by connect/test/vectors.test.ts.
+// They keep the Worker and the daemon speaking the same formats.
+type vectors struct {
+	FromService struct {
+		Iat        int64  `json:"iat"`
+		ServiceKey string `json:"serviceKey"`
+		Relay      string `json:"relay"`
+		DPoP       string `json:"dpop"`
+		DPoPJKT    string `json:"dpopJKT"`
+	} `json:"fromService"`
+	FromMachine struct {
+		MachineKey string `json:"machineKey"`
+		Reply      string `json:"reply"`
+		Auth       string `json:"auth"`
+	} `json:"fromMachine"`
+}
+
+func TestVectorsFromTheService(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	s := v.FromService
+	now := time.Unix(s.Iat, 0)
+	l := Link{Service: "https://connect.test", ServiceKey: s.ServiceKey, Machine: "m1", Account: "acct_1"}
+	r, err := VerifyRelay(s.Relay, l, now, &Nonces{})
+	if err != nil || r.Op != "mint" || r.Device == nil || r.Device.Name != "Pixel" {
+		t.Fatalf("the Worker's relay request: %+v %v", r, err)
+	}
+	p, err := VerifyDPoP(s.DPoP, "POST", "https://ab-m1.example.dev/connect/redeem", now, &Nonces{})
+	if err != nil || p.JKT != s.DPoPJKT {
+		t.Fatalf("a WebCrypto DPoP proof: %+v %v (want jkt %s)", p, err, s.DPoPJKT)
+	}
+
+	if os.Getenv("UPDATE_VECTORS") != "" {
+		k, _ := NewKey()
+		reply, _ := SignReply(k, l, r, Reply{Credential: "cred", ExpiresAt: s.Iat + 120, JKT: "k"}, now)
+		auth, _ := Sign(k, TypMachineAuth, map[string]any{"iss": "m1", "aud": "https://connect.test", "htm": "POST",
+			"htu": "https://connect.test/v1/machine/heartbeat", "iat": s.Iat, "jti": "jti-auth-0001"})
+		v.FromMachine.MachineKey, v.FromMachine.Reply, v.FromMachine.Auth = PublicKey(k), reply, auth
+		out, _ := json.MarshalIndent(v, "", "  ")
+		if err := os.WriteFile("testdata/vectors.json", append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

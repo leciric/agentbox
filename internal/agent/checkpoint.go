@@ -22,6 +22,10 @@ import (
 // refs/agentbox/pre-restore/<agent>/<time>, as a checkpoint of its own: the
 // conversation after the turn goes, but the work done in it can still be
 // forked from.
+//
+// A pool agent's worktree is in its runner's pod: its checkpoints are taken
+// and put back through the runner (checkpoint_pool.go), and their refs are in
+// the project's repository.
 
 const (
 	// keepTurnCheckpoints is how many of the latest turns can be rolled back
@@ -50,11 +54,10 @@ func CheckpointID(s string) string {
 func (m *Manager) Checkpoint(ctx context.Context, a state.Agent, turn string, number int, prompt string) (state.Checkpoint, error) {
 	id := TurnCheckpointID(number)
 	ref := snapshotRef(a.Name, id)
-	commit, err := m.snapshotWorktree(ctx, a, ref, "agentbox checkpoint "+a.Ref()+"@"+id)
+	commit, head, err := m.snapshotAgent(ctx, a, ref, "agentbox checkpoint "+a.Ref()+"@"+id)
 	if err != nil {
 		return state.Checkpoint{}, err
 	}
-	head, _ := gitrepo.Repo{Root: a.Worktree}.ResolveCommit(commit + "^")
 	cp := state.Checkpoint{
 		Project: a.Project, Agent: a.Name, ID: id, Kind: state.CheckpointTurn,
 		Turn: turn, Number: number, Prompt: clip(prompt, 200),
@@ -65,6 +68,20 @@ func (m *Manager) Checkpoint(ctx context.Context, a state.Agent, turn string, nu
 	}
 	m.pruneCheckpoints(ctx, a)
 	return cp, nil
+}
+
+// snapshotAgent commits the agent's worktree's files to ref, answering the
+// commit and the HEAD it was made on. A pool agent's worktree is in its
+// runner's pod, which commits it (snapshotOnPool).
+func (m *Manager) snapshotAgent(ctx context.Context, a state.Agent, ref, message string) (commit, head string, err error) {
+	if _, ok := PoolOf(a); ok {
+		return m.snapshotOnPool(ctx, a, ref, message)
+	}
+	if commit, err = m.snapshotWorktree(ctx, a, ref, message); err != nil {
+		return "", "", err
+	}
+	head, _ = gitrepo.Repo{Root: a.Worktree}.ResolveCommit(commit + "^")
+	return commit, head, nil
 }
 
 // snapshotWorktree commits the worktree's files to ref. Files the agent's
@@ -137,7 +154,9 @@ func oldestTurns(turns []state.Checkpoint, keep int) []state.Checkpoint {
 }
 
 func (m *Manager) dropCheckpoint(ctx context.Context, a state.Agent, cp state.Checkpoint) {
-	_ = gitrepo.Repo{Root: a.Worktree}.DeleteRef(cp.Ref)
+	if repo, err := m.checkpointRepo(ctx, a); err == nil {
+		_ = repo.DeleteRef(cp.Ref)
+	}
 	_ = m.Store.DeleteCheckpoint(ctx, a.Project, a.Name, cp.ID)
 }
 
@@ -151,7 +170,11 @@ func (m *Manager) RollBack(ctx context.Context, a state.Agent, cp state.Checkpoi
 	if cp.Kind != state.CheckpointTurn {
 		return state.Checkpoint{}, fmt.Errorf("%s is what %s had before a rollback, not a turn: fork from it instead", cp.ID, a.Ref())
 	}
-	repo := gitrepo.Repo{Root: a.Worktree}
+	_, onPool := PoolOf(a)
+	repo, err := m.checkpointRepo(ctx, a)
+	if err != nil {
+		return state.Checkpoint{}, err
+	}
 	if _, err := repo.ResolveRef(cp.Ref); err != nil {
 		return state.Checkpoint{}, fmt.Errorf("%s's checkpoint %s is gone from the repository", a.Ref(), cp.ID)
 	}
@@ -165,16 +188,18 @@ func (m *Manager) RollBack(ctx context.Context, a state.Agent, cp state.Checkpoi
 			last = max(last, other.Number)
 		}
 	}
-	// Machines write files as their own user, which the host can't remove.
-	m.handBackFiles(ctx, a)
+	if !onPool {
+		// Machines write files as their own user, which the host can't
+		// remove. A runner's git runs as the agent's user.
+		m.handBackFiles(ctx, a)
+	}
 	now := time.Now()
 	id := "saved-" + now.UTC().Format("20060102-150405")
 	ref := "refs/agentbox/pre-restore/" + a.Name + "/" + now.UTC().Format("20060102-150405")
-	commit, err := m.snapshotWorktree(ctx, a, ref, "agentbox: "+a.Ref()+" before rolling back to "+cp.ID)
+	commit, head, err := m.snapshotAgent(ctx, a, ref, "agentbox: "+a.Ref()+" before rolling back to "+cp.ID)
 	if err != nil {
 		return state.Checkpoint{}, err
 	}
-	head, _ := repo.ResolveCommit(commit + "^")
 	saved := state.Checkpoint{
 		Project: a.Project, Agent: a.Name, ID: id, Kind: state.CheckpointSaved,
 		Number: last, Prompt: "Before rolling back to turn " + strconv.Itoa(cp.Number),
@@ -184,7 +209,12 @@ func (m *Manager) RollBack(ctx context.Context, a state.Agent, cp state.Checkpoi
 		return state.Checkpoint{}, err
 	}
 	m.logf("Rolling %s back to %s (what it had is saved as %s)", a.Ref(), cp.ID, id)
-	if err := gitrepo.RestoreWorktree(a.Worktree, cp.Commit); err != nil {
+	if onPool {
+		err = m.restoreOnPool(ctx, a, cp)
+	} else {
+		err = gitrepo.RestoreWorktree(a.Worktree, cp.Commit)
+	}
+	if err != nil {
 		return state.Checkpoint{}, fmt.Errorf("restoring the worktree: %w", err)
 	}
 	for _, other := range all {

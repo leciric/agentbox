@@ -109,3 +109,14 @@ func TestEnsureImageCacheReplacesADeviceForAnotherSocket(t *testing.T) {
 		t.Errorf("the old device wasn't replaced:\n%s", got)
 	}
 }
+
+// Docker on demand is one command in the machine, as root.
+func TestEnsureDockerOnDemand(t *testing.T) {
+	inc, calls := loggingIncus(t, ``)
+	f := setup(t, inc)
+	a := state.Agent{Project: "p", Name: "a", Instance: "ab-agent-01"}
+	f.m.EnsureDockerOnDemand(context.Background(), a)
+	if got := strings.Join(calls(), "\n"); !strings.Contains(got, "exec ab-agent-01 -- bash -c") || !strings.Contains(got, "agentbox-docker-idle.timer") {
+		t.Errorf("Docker on demand wasn't set up:\n%s", got)
+	}
+}

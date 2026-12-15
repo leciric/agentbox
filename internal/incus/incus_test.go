@@ -505,6 +505,48 @@ func TestWriteFileGivesTheDirectoriesItCreatesToTheOwner(t *testing.T) {
 	}
 }
 
+// A symlink at the path is replaced by the file: one whose target is gone
+// failed the write ("Directory nonexistent"), and one that leads elsewhere
+// would have root write there.
+func TestWriteFileReplacesASymlinkRatherThanWritingThroughIt(t *testing.T) {
+	root := t.TempDir()
+	// Runs what follows "--" as this user, standing in for a machine's exec.
+	c := fakeIncus(t, `while [ "$1" != -- ]; do shift; done; shift; exec "$@"`)
+	uid, gid := os.Getuid(), os.Getgid()
+	elsewhere := filepath.Join(root, "elsewhere")
+	if err := os.WriteFile(elsewhere, []byte("untouched"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{
+		"dangling":  filepath.Join(root, "gone", "sec", "x-secrets.env"),
+		"elsewhere": elsewhere,
+	} {
+		path := filepath.Join(root, "home", name, "secrets.env")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.WriteFile(context.Background(), "agent-01", path, []byte("export A=1\n"), uid, gid, 0o600); err != nil {
+			t.Fatalf("%s: WriteFile() error = %v", name, err)
+		}
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: the path is %v after WriteFile, want a regular file, 0600", name, fi.Mode())
+		}
+		if got, _ := os.ReadFile(path); string(got) != "export A=1\n" {
+			t.Errorf("%s: the file holds %q", name, got)
+		}
+	}
+	if got, _ := os.ReadFile(elsewhere); string(got) != "untouched" {
+		t.Errorf("WriteFile wrote through the link to its target: %q", got)
+	}
+}
+
 func TestWriteFilePropagatesFailure(t *testing.T) {
 	c := fakeIncus(t, `exit 1`)
 	if err := c.WriteFile(context.Background(), "agent-01", "/tmp/x", []byte("x"), 0, 0, 0o600); err == nil {
@@ -593,5 +635,33 @@ func TestCommandBuildsAnUnstartedCommandWithTheGivenArgs(t *testing.T) {
 	}
 	if got := strings.Join(cmd.Args, " "); got != "/opt/incus list --format json" {
 		t.Errorf("Command().Args = %q", got)
+	}
+}
+
+func TestRetryPIDFailure(t *testing.T) {
+	race := errors.New("Error: Failed to retrieve PID of executing child process")
+	tries := 0
+	err := RetryPIDFailure(context.Background(), func() error {
+		tries++
+		if tries < 2 {
+			return race
+		}
+		return nil
+	})
+	if err != nil || tries != 2 {
+		t.Errorf("RetryPIDFailure() = %v after %d tries, want nil after 2", err, tries)
+	}
+
+	tries = 0
+	other := errors.New("exit status 1")
+	if err := RetryPIDFailure(context.Background(), func() error { tries++; return other }); err != other || tries != 1 {
+		t.Errorf("RetryPIDFailure() = %v after %d tries, want %v after 1", err, tries, other)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	tries = 0
+	err = RetryPIDFailure(ctx, func() error { tries++; cancel(); return race })
+	if !errors.Is(err, context.Canceled) || tries != 1 {
+		t.Errorf("RetryPIDFailure() = %v after %d tries, want it to stop when ctx is done", err, tries)
 	}
 }

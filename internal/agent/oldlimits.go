@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"path/filepath"
-	"strings"
 
 	"agentbox/internal/incus"
 )
@@ -23,15 +22,14 @@ import (
 // agent when it starts (DropOldLimits), and from one machine whenever it is
 // made, started or restored (oldLimitSteps).
 //
-// Except limits.cpu: it holds each agent's share of the VM's cores now
-// (cpushare.go), which the daemon sets as agents start and stop. An earlier
-// release's value is replaced by the share rather than taken off: as a machine
-// starts (setStartShare), and on every running one as the daemon balances
-// them, the first time just after it starts.
+// limits.cpu was also, until 20 Nov 2026, each running agent's share of the
+// VM's cores, set as agents started and stopped: every machine sees every
+// core now, and the CPU is shared by cpu.weight (workers.go). Taken off live,
+// a running machine has every core at once.
 
 // oldLimitKeys are the Incus keys earlier releases set on an agent's instance.
 var oldLimitKeys = []string{
-	"limits.cpu.allowance", "limits.memory", "limits.cpu.priority", "limits.memory.swap",
+	"limits.cpu", "limits.cpu.allowance", "limits.memory", "limits.cpu.priority", "limits.memory.swap",
 	"user.agentbox.cpu.configured", "user.agentbox.cpu.unlimited",
 	// "GPU for agents" ran an NVIDIA host's agents through its container
 	// runtime, beside oldGPUDevice.
@@ -49,34 +47,32 @@ const oldBudgetCgroup = "agentbox"
 // it at a directory of their own; nothing else changes it.
 var OldBudgetDir = filepath.Join(cgroupRoot, oldBudgetCgroup)
 
-// An incusStep is one change to an instance, made later: steps are worked out
-// from what an instance has, then made one after another.
-type incusStep func(context.Context, incus.Client) error
-
 func setConfig(instance string, pairs ...string) incusStep {
-	return func(ctx context.Context, c incus.Client) error { return c.SetConfig(ctx, instance, pairs...) }
+	return func(ctx context.Context, c stepRuntime) error { return c.SetConfig(ctx, instance, pairs...) }
 }
 
 func unsetConfig(instance, key string) incusStep {
-	return func(ctx context.Context, c incus.Client) error { return c.UnsetConfig(ctx, instance, key) }
+	return func(ctx context.Context, c stepRuntime) error { return c.UnsetConfig(ctx, instance, key) }
 }
 
 // oldLimitSteps are the changes that take what an earlier release set off an
 // instance, from have and devices, its own configuration and devices (not the
-// expanded ones: what a profile sets isn't AgentBox's to take off). The limits
-// and the device come off live; the shared budget's placement in raw.lxc
-// applies when the machine next starts.
+// expanded ones: what a profile sets isn't AgentBox's to take off), and put
+// its cgroup in the agents' parent (AgentPlacement) in AgentBox's VM. The
+// limits and the device come off live; raw.lxc's placement, the shared
+// budget's out and the agents' parent's in, applies when the machine next
+// starts.
 func oldLimitSteps(instance string, have map[string]string, devices map[string]map[string]string) []incusStep {
 	var steps []incusStep
 	if _, ok := devices[oldGPUDevice]; ok {
-		steps = append(steps, func(ctx context.Context, c incus.Client) error { return c.RemoveDevice(ctx, instance, oldGPUDevice) })
+		steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, instance, oldGPUDevice) })
 	}
 	for _, key := range oldLimitKeys {
 		if _, ok := have[key]; ok {
 			steps = append(steps, unsetConfig(instance, key))
 		}
 	}
-	switch want := withoutBudgetPlacement(have["raw.lxc"]); want {
+	switch want := placedRawLXC(have["raw.lxc"], instance, SharedCgroups()); want {
 	case have["raw.lxc"]:
 	case "":
 		steps = append(steps, unsetConfig(instance, "raw.lxc"))
@@ -86,28 +82,14 @@ func oldLimitSteps(instance string, have map[string]string, devices map[string]m
 	return steps
 }
 
-// withoutBudgetPlacement is raw.lxc without the lines that put a machine in
-// the shared budget's cgroup.
-func withoutBudgetPlacement(rawLXC string) string {
-	var lines []string
-	for _, line := range strings.Split(rawLXC, "\n") {
-		key, _, _ := strings.Cut(strings.TrimSpace(line), "=")
-		if strings.HasPrefix(strings.TrimSpace(key), "lxc.cgroup.dir.") || strings.TrimSpace(line) == "" {
-			continue
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
-}
-
 // dropOldLimits takes what an earlier release set off one instance.
 func (m *Manager) dropOldLimits(ctx context.Context, instance string) error {
-	d, err := m.Incus.Details(ctx, instance)
+	d, err := m.devices().Details(ctx, instance)
 	if err != nil {
 		return err
 	}
 	for _, step := range oldLimitSteps(instance, d.Config, d.Devices) {
-		if err := step(ctx, m.Incus); err != nil {
+		if err := step(ctx, m.forSteps()); err != nil {
 			return err
 		}
 	}
@@ -127,11 +109,16 @@ func (m *Manager) DropOldLimits(ctx context.Context) (changed int, err error) {
 // reports how many it changed: one `incus list`, and nothing more for a
 // machine that needs nothing.
 func (m *Manager) eachAgentMachine(ctx context.Context, stepsOf func(incus.Instance) []incusStep) (changed int, err error) {
+	// The steps change devices and configuration: a runtime without them
+	// has nothing to change.
+	if !m.hasDevices() {
+		return 0, nil
+	}
 	agents, err := m.Store.Agents(ctx, "")
 	if err != nil || len(agents) == 0 {
 		return 0, err
 	}
-	instances, err := m.Incus.Instances(ctx)
+	instances, err := m.Runtime.Instances(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -145,7 +132,7 @@ func (m *Manager) eachAgentMachine(ctx context.Context, stepsOf func(incus.Insta
 		}
 		steps := stepsOf(inst)
 		for _, step := range steps {
-			if err := step(ctx, m.Incus); err != nil {
+			if err := step(ctx, m.forSteps()); err != nil {
 				return changed, err
 			}
 		}

@@ -1,0 +1,10 @@
+# An AgentBox server: the hub with a daemon in it (server.enabled), one
+# replica, its data on a PVC of its own, the database on Postgres as usual.
+hub:
+  replicas: 1
+  url: https://agentbox.example.com
+server:
+  enabled: true
+  persistence:
+    size: 100Gi
+    storageClassName: managed-csi-premium
