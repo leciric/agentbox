@@ -92,6 +92,40 @@ func TestEnsureInstallsThePinnedReleaseWithNoCodexOnPath(t *testing.T) {
 	}
 }
 
+// A codex on PATH at the pinned version is used as it is (the AgentBox
+// server's image has one); another version is not, and the pinned one is
+// downloaded.
+func TestEnsureUsesThePinnedCodexOnPath(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	write := func(version string) string {
+		path := filepath.Join(bin, Command)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho codex-cli "+version+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no downloads here", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	path := write(Version)
+	got, err := Installer{Dir: t.TempDir(), Releases: srv.URL, Arch: "amd64"}.Ensure(context.Background(), func(string) {})
+	if err != nil || got != path {
+		t.Errorf("Ensure = %q, %v; want the PATH's %s", got, err, path)
+	}
+	write("0.1.0")
+	var downloaded bool
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		downloaded = true
+		http.Error(w, "no", http.StatusNotFound)
+	})
+	_, _ = Installer{Dir: t.TempDir(), Releases: srv.URL, Arch: "amd64"}.Ensure(context.Background(), func(string) {})
+	if !downloaded {
+		t.Error("an older codex on PATH was used rather than downloading the pinned one")
+	}
+}
+
 // Run reads the page and the device code out of what Codex prints, colours
 // and all, and keeps the auth.json it writes.
 func TestLoginReportsTheDeviceCodeAndKeepsTheLogin(t *testing.T) {

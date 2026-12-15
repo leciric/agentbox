@@ -95,6 +95,9 @@ func (i Installer) Ensure(ctx context.Context, status func(string)) (string, err
 	if st, err := os.Stat(own); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
 		return own, nil
 	}
+	if path := pinnedOnPath(ctx); path != "" {
+		return path, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 	err := i.install(ctx, status)
@@ -108,6 +111,28 @@ func (i Installer) Ensure(ctx context.Context, status func(string)) (string, err
 		return "", fmt.Errorf("downloading Codex took longer than %s: check this machine's connection", installTimeout)
 	}
 	return "", fmt.Errorf("installing Codex %s: %w", Version, err)
+}
+
+// pinnedOnPath is a codex on the PATH that is the pinned version, which
+// saves downloading the same one again: the AgentBox server's image
+// (packaging/hub/Dockerfile) has it installed. "" when there is none, or it
+// is another version.
+func pinnedOnPath(ctx context.Context) string {
+	path, err := exec.LookPath(Command)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	// "codex-cli 0.177.4"
+	if f := strings.Fields(string(out)); len(f) == 0 || f[len(f)-1] != Version {
+		return ""
+	}
+	return path
 }
 
 // install downloads the release tarball, checks its sha256, unpacks its one

@@ -1,6 +1,10 @@
 {{- $fullname := include "agentbox-pool.fullname" . }}
 {{- $sqlite := eq .Values.database.mode "sqlite" }}
 {{- $server := .Values.server.enabled }}
+{{- /* Several replicas that pass requests to one another (cluster.go): on
+Postgres, unless it is an AgentBox server, which is one hub (its daemon owns
+the data volume) and refuses --internal-listen. */}}
+{{- $cluster := and (not $sqlite) (not $server) }}
 {{- /* What of the data volume (--agentbox-data, paths.In) the leads'
 container mounts, at the same paths as the hub has them. Not config/
 (credentials, the secrets key, the pool token), data/state.db or the rest of
@@ -94,6 +98,11 @@ spec:
         runAsUser: 65532
         runAsGroup: 65532
         fsGroup: 65532
+        {{- if $server }}
+        # The data volume is large and fills up with projects: its ownership
+        # is set when it is new, not walked again at every start.
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -108,6 +117,9 @@ spec:
             - --agentbox
             - --agentbox-data
             - /var/lib/agentbox
+            # The app, at the hub's root: the image's build of it.
+            - --web
+            - /usr/local/share/agentbox/web
             {{- end }}
             {{- with .Values.hub.extraArgs }}
             {{- toYaml . | nindent 12 }}
@@ -196,7 +208,7 @@ spec:
               value: {{ .Values.hub.drain.delay | quote }}
             - name: AGENTBOX_HUB_DRAIN_TIMEOUT
               value: {{ .Values.hub.drain.timeout | quote }}
-            {{- if not $sqlite }}
+            {{- if $cluster }}
             # One replica of several (cluster.go): the others reach it on the
             # internal port at its pod's IP, with the secret they share.
             - name: AGENTBOX_HUB_INTERNAL_LISTEN
@@ -225,7 +237,7 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-            {{- if not $sqlite }}
+            {{- if $cluster }}
             - name: internal
               containerPort: 8081
             {{- end }}
@@ -357,7 +369,7 @@ spec:
       {{- if .Values.hub.affinity }}
       affinity:
         {{- toYaml .Values.hub.affinity | nindent 8 }}
-      {{- else if and (not $sqlite) .Values.hub.spread }}
+      {{- else if and $cluster .Values.hub.spread }}
       # Apart where they can be: one node going takes one replica, not all.
       affinity:
         podAntiAffinity:
@@ -372,7 +384,7 @@ spec:
       {{- if .Values.hub.topologySpreadConstraints }}
       topologySpreadConstraints:
         {{- toYaml .Values.hub.topologySpreadConstraints | nindent 8 }}
-      {{- else if and (not $sqlite) .Values.hub.spread }}
+      {{- else if and $cluster .Values.hub.spread }}
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone

@@ -139,7 +139,8 @@ hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" -s t
 for want in '^  replicas: 1$' '^    type: Recreate$' 'image: "ghcr.io/[^"]+/agentbox-hub:[^"]+-server"' \
   '^ +- --agentbox$' '^ +- --agentbox-data$' '^ +- /var/lib/agentbox$' '^ +mountPath: /var/lib/agentbox$' \
   '^ +claimName: ci-agentbox-pool-server-data$' '^kind: PersistentVolumeClaim$' '^ +storage: 100Gi$' \
-  '^ +storageClassName: "managed-csi-premium"$' '^ +memory: 2Gi$' 'readOnlyRootFilesystem: false'; do
+  '^ +storageClassName: "managed-csi-premium"$' '^ +memory: 2Gi$' 'readOnlyRootFilesystem: false' \
+  '^ +- --web$' '^ +- /usr/local/share/agentbox/web$' '^ +fsGroup: 65532$' '^ +fsGroupChangePolicy: OnRootMismatch$'; do
   grep -qE -- "$want" <<<"$hub" || fail "the AgentBox server lacks: $want"
 done
 # Its leads in a container of their own (server.leads.resources), started
@@ -156,16 +157,23 @@ if grep -qE '^ +subPath: config|^ +mountPath: /var/lib/agentbox$|^ +mountPath: /
 fi
 grep -qE '^ +- name: AGENTBOX_LEAD_SANDBOX$' <<<"$hub" || fail "the hub isn't told where its leads run"
 if grep -qE 'RollingUpdate' <<<"$hub"; then fail "the AgentBox server is rolled"; fi
+# On Postgres (ci/server.yaml's, the default) it is still one hub: the hub
+# refuses --agentbox with --internal-listen, so none of the replicas' machinery.
+all=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml")
+if grep -qE 'AGENTBOX_HUB_INTERNAL_LISTEN|AGENTBOX_HUB_REPLICA_|containerPort: 8081|hub-internal|kind: PodDisruptionBudget|podAntiAffinity' <<<"$all"; then
+  fail "the AgentBox server on Postgres is set up as one replica of several"
+fi
 hub=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set server.persistence.existingClaim=mine -s templates/hub.yaml)
 grep -qE '^ +claimName: mine$' <<<"$hub" || fail "the AgentBox server ignores server.persistence.existingClaim"
 if render --set runnerSecret.existingSecret=x -f "$chart/ci/server.yaml" --set server.persistence.existingClaim=mine | grep -q 'server-data'; then
   fail "a server PVC beside server.persistence.existingClaim"
 fi
 hub=$(render --set runnerSecret.existingSecret=x)
-if grep -qE -- '--agentbox|/var/lib/agentbox|-server"|server-data' <<<"$hub"; then fail "an AgentBox server with server.enabled off"; fi
+if grep -qE -- '--agentbox|--web|/var/lib/agentbox|-server"|server-data|fsGroupChangePolicy' <<<"$hub"; then fail "an AgentBox server with server.enabled off"; fi
+grep -qE 'AGENTBOX_HUB_INTERNAL_LISTEN' <<<"$hub" || fail "the hub on Postgres isn't one replica of several with server.enabled off"
 grep -qE 'readOnlyRootFilesystem: true' <<<"$hub" || fail "the hub's root is writable with server.enabled off"
 
-# hub.auth.entra: off by default;# hub.auth.entra: off by default; on, its client secret only by reference to a
+# hub.auth.entra: off by default; on, its client secret only by reference to a
 # Secret made by hand, never a value or a Secret of the chart's.
 expect_refusal '/hub/auth/entra/clientSecret/existingSecret' --set hub.auth.entra.enabled=true
 expect_refusal '/hub/auth/entra/tenantId' --set hub.auth.entra.tenantId=common

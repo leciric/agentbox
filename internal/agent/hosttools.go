@@ -261,12 +261,67 @@ func (m *Manager) ensureAdapter(ctx context.Context, status func(string)) (strin
 // one. One the PATH reaches only through a shim is passed over for AgentBox's
 // own: mise's answer for it depends on configuration under the user's HOME and
 // the directory it is asked from, which the lead's chat doesn't share.
+//
+// Unless it resolves, from the HOME AgentBox runs in, to the pinned version,
+// which is what AgentBox would install: that copy runs without mise, and the
+// AgentBox server's image (packaging/hub/Dockerfile) has its tools behind
+// mise's shims.
 func pathAdapter() string {
-	path, err := exec.LookPath(ChatAdapters["claude"].Command)
-	if err != nil || shim.Is(path) {
+	adapter := ChatAdapters["claude"]
+	path, err := exec.LookPath(adapter.Command)
+	if err == nil && !shim.Is(path) {
+		return path
+	}
+	return pinnedOnPath(strings.TrimPrefix(adapter.Package, "npm:"), adapter.Command)
+}
+
+// pinnedOnPath is bin, the command of the npm package pkg (name@version), as
+// the PATH has it, resolved past any shim, when the package it belongs to is
+// at that version; else "". It is how a lead uses a tool the machine already
+// has (the AgentBox server's image bakes Codex's adapter in) rather than
+// installing its own copy, while still running the version agents run.
+func pinnedOnPath(pkg, bin string) string {
+	at := strings.LastIndex(pkg, "@")
+	if at <= 0 || strings.Contains(bin, "/") {
+		return ""
+	}
+	path := onPath(bin)
+	if path == "" || npmPackageVersion(path, pkg[:at]) != pkg[at+1:] {
 		return ""
 	}
 	return path
+}
+
+// npmPackageVersion is the version of the npm package name that the command
+// at path comes from, or "" when it can't tell: the package.json of a
+// directory the command resolves into, or, for a wrapper script, of the
+// package beside it: node_modules/<name> for node_modules/.bin (mise's npm
+// backend), <prefix>/lib/node_modules/<name> for an npm prefix's bin.
+func npmPackageVersion(path, name string) string {
+	bin := filepath.Dir(path)
+	dirs := []string{
+		filepath.Join(bin, "..", filepath.FromSlash(name)),
+		filepath.Join(bin, "..", "lib", "node_modules", filepath.FromSlash(name)),
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		for d := filepath.Dir(real); ; d = filepath.Dir(d) {
+			dirs = append(dirs, d)
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	for _, d := range dirs {
+		raw, err := os.ReadFile(filepath.Join(d, "package.json"))
+		if err != nil {
+			continue
+		}
+		var manifest struct{ Name, Version string }
+		if json.Unmarshal(raw, &manifest) == nil && manifest.Name == name {
+			return manifest.Version
+		}
+	}
+	return ""
 }
 
 // adapterVersion is the version of the adapter installed in AgentBox's own
