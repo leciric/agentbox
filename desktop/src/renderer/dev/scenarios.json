@@ -3751,7 +3751,7 @@
   },
   {
     "id": "chat-lead-gemini-signedout-dark",
-    "description": "The project's chat with its lead on Gemini and no Claude Code login: no 'Claude Code isn't signed in', Send enabled — dark",
+    "description": "A project chat's second session (lead.prod-login-500s) on Gemini with no Claude Code login: no 'Claude Code isn't signed in' banner, the Gemini model chip, Send enabled — dark",
     "query": "app=project&leadtool=gemini&signedout=1&theme=dark",
     "width": 1100,
     "height": 800

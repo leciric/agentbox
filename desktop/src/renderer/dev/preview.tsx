@@ -328,7 +328,8 @@
 //                           (lib/groupIdle.ts; off otherwise)
 //   &idle=12                with ?app=, that many more projects with nothing going on, for Idle
 //   &signedout=1            Claude Code with no login: the composer's banner, and Send's tooltip
-//   &leadtool=gemini        the project's chat's lead on Gemini: with &signedout=1, no banner
+//   &leadtool=gemini        the project's chat's leads on Gemini, its second session shown: with
+//                           &signedout=1, no Claude Code login banner
 //   &lan=server             with ?server= and ?settings=phone, phones on, reached at the hub's /phone/
 //   &tabs=idle|busy         with ?app=, the panel's contextual views (lib/agentTabs.ts): idle,
 //                           agents with no snapshots, pages, emulator, media or Hatch pages; busy,
@@ -464,7 +465,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -1239,6 +1240,32 @@ if (imageUpdate) seedImageUpdate(queryClient);
 // checks: the bare { ready: true } the lists answer with has none.
 if (settingsPage || appView) seedSettings(queryClient);
 if (params.get('signedout') === '1') seedSignedOut(queryClient);
+// &leadtool=gemini: the project's chat's leads on Gemini CLI, as the daemon
+// has them once it is picked (T.ChatSession.tool), with its own models.
+const leadTool = params.get('leadtool');
+if (leadTool) {
+  const options: T.ChatOption[] = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', value: 'gemini-2.5-pro', choices: [{ value: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro' }, { value: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' }] },
+    ...leadOptions().filter((o) => o.id === 'mode' || o.id === 'plan'),
+  ];
+  const onTool = (ref: string, thread?: T.ChatThread): T.ChatThread => {
+    const base = thread ?? leadChat();
+    return { ...base, agent: ref, session: { ...base.session, tool: leadTool, state: 'ready', options } };
+  };
+  const isLead = (ref: string) => /\/lead(\.|$)/.test(ref);
+  const chatOf = api.chat;
+  api.chat = async (ref, page) => (isLead(ref) ? onTool(ref, await chatOf(ref, page).catch(() => undefined)) : chatOf(ref, page));
+  for (const ref of [`${PROJECT}/lead`, `${PROJECT}/lead.prod-login-500s`]) queryClient.setQueryData<T.ChatThread>(['chat', ref], (thread) => onTool(ref, thread));
+  // A session other than the first, whose lead is lead.<session>.
+  chooseSession(PROJECT, 'prod-login-500s');
+  api.chatRunners = async () => ({
+    tool: leadTool,
+    runners: [
+      { tool: 'claude', name: 'Claude Code', ready: false, installed: true, reason: 'Not signed in' },
+      { tool: 'gemini', name: 'Gemini CLI', ready: true, installed: true },
+    ],
+  });
+}
 if (appView && firstRunAt) seedFirstRun(queryClient, firstRunAt);
 if (params.get('drag')) dragBridge(queryClient, params.get('drag') === 'slow' ? 1_500 : 300);
 if (params.get('enforce') === '1') { seedDefaults(queryClient); queryClient.setQueryData<T.Settings>(['settings'], (s) => s && { ...s, enforceAgentDefaults: true }); }

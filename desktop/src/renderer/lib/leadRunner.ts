@@ -5,8 +5,11 @@ import { t } from '../../shared/i18n/index.ts';
 // the session says which it runs: the chat's lead "agent" is built by the app
 // (leadAgentFrom, homeAgentFrom) before the session is read, so leadOn puts
 // the session's tool and account on it. An agent's own are on its record.
+// Every session's lead is one: "lead", or "lead.<session>" for a session
+// other than the first (isLeadName).
 export function leadOn(agent: T.Agent, session?: T.ChatSession): T.Agent {
-  if (agent.name !== 'lead' || !session?.tool) return agent;
+  const lead = agent.name === 'lead' || agent.name.startsWith('lead.');
+  if (!lead || !session?.tool) return agent;
   const on = (tool: string, own?: string) => (session.tool === tool ? (session.account ?? own ?? '') : '');
   return {
     ...agent,

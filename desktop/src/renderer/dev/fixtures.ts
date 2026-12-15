@@ -1399,8 +1399,7 @@ export function leadChat(): T.ChatThread {
   return {
     agent: `${PROJECT}/lead`,
     seq: 1,
-    // &leadtool=gemini: the lead on another tool than Claude Code.
-    session: { state: 'idle', tool: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('leadtool')) || 'claude', options: leadOptions(), commands: [] },
+    session: { state: 'idle', tool: 'claude', options: leadOptions(), commands: [] },
     items: [
       {
         id: 'l1',
