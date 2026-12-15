@@ -20,6 +20,7 @@ import {
   Client,
   ConnectError,
   defaultService,
+  discoverService,
   exchangeCode,
   newDeviceKey,
   normalizeService,
@@ -134,25 +135,55 @@ async function deviceKey(): Promise<DeviceKey> {
   return key;
 }
 
+const servicesKey = 'agentbox.connect.services';
+
+// knownServices are the services this phone offers to sign in to:
+// AgentBox Connect (or the one EXPO_PUBLIC_AGENTBOX_CONNECT_URL names) first,
+// then the hubs signed in to before, most recent first.
+export async function knownServices(): Promise<string[]> {
+  let saved: string[] = [];
+  try {
+    saved = JSON.parse((await storage.get(servicesKey)) ?? '[]') as string[];
+  } catch {
+    // none
+  }
+  return [service, ...saved.filter((s) => s !== service)];
+}
+
+async function rememberService(s: string) {
+  if (s === service) return;
+  const list = (await knownServices()).filter((x) => x !== service && x !== s);
+  await storage.set(servicesKey, JSON.stringify([s, ...list].slice(0, 10)));
+}
+
 // signIn signs in to AgentBox Connect in the in-app browser, with GitHub or
-// Google there. It answers false when the user closed the browser or said no.
-export async function signIn(deviceName: string): Promise<boolean> {
+// Google there, or to a hub at the address typed (at), with the hub's own
+// sign-ins: a hub speaks Connect's API. It answers false when the user
+// closed the browser or said no.
+export async function signIn(deviceName: string, at?: string): Promise<boolean> {
+  let svc = service;
+  if (at) {
+    const typed = normalizeService(at);
+    if (!typed) throw new Error(t('mobile.connect.notAHub', { address: at }));
+    svc = await discoverService(typed);
+  }
   const k = await deviceKey();
   const verifier = base64url(Crypto.getRandomBytes(48));
   const state = base64url(Crypto.getRandomBytes(16));
   const redirect = Linking.createURL('connect');
-  const result = await WebBrowser.openAuthSessionAsync(authorizeURL(service, { redirect, state, challenge: pkceChallenge(verifier), deviceName }), redirect);
+  const result = await WebBrowser.openAuthSessionAsync(authorizeURL(svc, { redirect, state, challenge: pkceChallenge(verifier), deviceName }), redirect);
   if (result.type !== 'success') return false;
   const back = parseRedirect(result.url, state);
   if ('error' in back) {
     if (back.error === 'access_denied') return false;
     throw new Error(t('mobile.connect.signInFailed', { error: back.error }));
   }
-  const tok = await exchangeCode(service, k, { code: back.code, verifier, redirect, jti: jti() }).catch((err: unknown) => {
-    throw err instanceof ConnectError ? err : new Error(t('mobile.unreachable', { host: new URL(service).host }));
+  const tok = await exchangeCode(svc, k, { code: back.code, verifier, redirect, jti: jti() }).catch((err: unknown) => {
+    throw err instanceof ConnectError ? err : new Error(t('mobile.unreachable', { host: new URL(svc).host }));
   });
-  const account: ConnectAccount = { service, token: tok.access_token, account: tok.account, device: tok.device };
+  const account: ConnectAccount = { service: svc, token: tok.access_token, account: tok.account, device: tok.device };
   await storage.set(accountKey, JSON.stringify(account));
+  await rememberService(svc);
   emit({ account, machines: undefined, error: undefined });
   void refresh();
   return true;
