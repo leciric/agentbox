@@ -1,11 +1,7 @@
 package daemon
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,289 +21,35 @@ import (
 // "Continue here": an agent of a synced project (projectsync.go) that another
 // of the user's computers runs, carried on on this one — whether or not that
 // computer is on. Nothing is asked of it: what this computer has is the last
-// copy of the agent's records sync brought (the kinds below, which this file
-// writes and reads and sync carries without looking inside), and its work is
-// on GitHub, where every computer pushes its agents' work in progress
-// (agent.Manager.PushWIP, from syncAgentRecords).
+// copy of the agent's "agent" and "agent_session" records sync brought, and
+// its work is on GitHub, where every computer pushes its agents' work in
+// progress (agent.Manager.PushWIP, from projectsync.go's syncPushWIP).
 //
 // Each record has one writer, its owner, so an agent's line is several
 // records, one per computer that ran it, and every computer reads the same
-// answer from them (liveCopies): the copy that carries on is the one with
-// the latest generation, the time its computer took the agent on (when it
-// was made, for the first). So:
+// answer from them (liveCopy): the copy that carries on is the one with the
+// latest generation, the time its computer took the agent on (when it was
+// made, for the first), among those not handed over. So:
 //
 //  1. Here (continueHere, a job): the agent made from its record, its branch
 //     and work in progress fetched from GitHub (agent.Arrival.FromRemote),
 //     its chat put back and its AI tool's session when one came along; then
-//     this computer's record of it, with a newer generation, published.
-//  2. There, whenever that computer next syncs (reconcileSyncedAgents, which
-//     projectsync.go calls after each pull): its copy is superseded, so it is
-//     handed over (agent.Manager.HandOver) — what its worktree held that this
-//     computer didn't take pushed to agent.LeftRef — and retired like an
-//     agent moved to a paired AgentBox, its past chat saying where it went.
-//     Its record then says so, and where that work went.
-//  3. Here again, at the next sync: the chat of the agent is told of that
-//     work, once (left_noted).
-
-// Kinds of sync record this file owns. Each is keyed by the agent's id.
-const (
-	syncKindAgent   = "agent"
-	syncKindChat    = "agent_chat"
-	syncKindSession = "agent_session"
-)
-
-// syncedAgent is a syncKindAgent record's body.
-type syncedAgent struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Title        string    `json:"title,omitempty"`
-	AI           string    `json:"ai"`
-	Interface    string    `json:"interface,omitempty"`
-	Autonomous   bool      `json:"autonomous,omitempty"`
-	FinishNotice string    `json:"finishNotice,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	Branch       string    `json:"branch"`
-	BaseRef      string    `json:"baseRef,omitempty"`
-	BaseCommit   string    `json:"baseCommit,omitempty"`
-	Status       string    `json:"status"`
-	// Busy is a turn running when it was written.
-	Busy bool `json:"busy,omitempty"`
-	// WIP is the work in progress last pushed to its WIP ref, at WIPAt.
-	WIP   string    `json:"wip,omitempty"`
-	WIPAt time.Time `json:"wipAt,omitzero"`
-	// Generation is when its computer took it on: liveCopies' order.
-	Generation time.Time `json:"generation"`
-	// ContinuedFrom is the computer it was taken from, and Took the commit
-	// it started from here.
-	ContinuedFrom string `json:"continuedFrom,omitempty"`
-	Took          string `json:"took,omitempty"`
-	// HandedTo is set once its computer handed it over to that one, and
-	// LeftRef is where the work it still had went ("" for none).
-	HandedTo string `json:"handedTo,omitempty"`
-	LeftRef  string `json:"leftRef,omitempty"`
-}
-
-// syncedChat is a syncKindChat record's body, gzipped.
-type syncedChat struct {
-	SessionID string           `json:"sessionId,omitempty"`
-	Items     []syncedChatItem `json:"items"`
-}
-
-type syncedChatItem struct {
-	ID       string          `json:"id"`
-	Position int64           `json:"position"`
-	Data     json.RawMessage `json:"data"`
-}
-
-// syncedSession is a syncKindSession record's body, gzipped: the AI tool's
-// session file (agent.SessionExport), by tool so others can travel the same
-// way.
-type syncedSession struct {
-	Tool     string `json:"tool"`
-	ID       string `json:"id"`
-	Worktree string `json:"worktree"`
-	Data     []byte `json:"data"`
-}
+//     this computer says it took it on (state.SyncAgent), which its "agent"
+//     record carries from the next sync on, with the newer generation.
+//  2. There, whenever that computer next pulls (reconcileSyncedAgents): its
+//     copy is superseded, so it is handed over (agent.Manager.HandOver) —
+//     what its worktree held that this computer didn't take pushed to
+//     agent.LeftRef — and retired like an agent moved to a paired AgentBox,
+//     its past chat saying where it went. Its record then says so, and
+//     where that work went.
+//  3. Here again, at the next pull: the agent's chat is told of that work,
+//     once (left_noted).
 
 // agentCopy is one computer's record of an agent.
 type agentCopy struct {
 	Owner     string
 	UpdatedAt time.Time
-	syncedAgent
-}
-
-// syncMachine is this computer's Connect machine id: "" when it isn't signed
-// in, and syncs nothing.
-func (s *Server) syncMachine(ctx context.Context) string {
-	id, _ := s.store.Setting(ctx, state.SettingConnectMachine)
-	return id
-}
-
-// putOwnRecord writes this computer's record of kind and key, unless it holds
-// that already: deleted writes a tombstone.
-func (s *Server) putOwnRecord(ctx context.Context, sp state.SyncProject, me, kind, key string, body []byte, deleted bool) error {
-	sum := sha256.Sum256(body)
-	hash := hex.EncodeToString(sum[:])
-	if had, err := s.store.SyncRecord(ctx, sp.SyncID, me, kind, key); err == nil && had.Deleted == deleted && (deleted || had.Hash == hash) {
-		return nil
-	} else if err != nil && !errors.Is(err, state.ErrNotFound) {
-		return err
-	} else if errors.Is(err, state.ErrNotFound) && deleted {
-		return nil
-	}
-	seq, err := s.store.NextSyncSeq(ctx, sp.SyncID, me)
-	if err != nil {
-		return err
-	}
-	rec := state.SyncRecord{SyncID: sp.SyncID, Owner: me, Kind: kind, Key: key, Seq: seq, Deleted: deleted, Hash: hash, FP: hash, Body: body, UpdatedAt: time.Now()}
-	if deleted {
-		rec.Body, rec.Hash, rec.FP = nil, "", ""
-	}
-	return s.store.PutSyncRecords(ctx, []state.SyncRecord{rec})
-}
-
-func gzipJSON(v any) ([]byte, error) {
-	var b bytes.Buffer
-	z := gzip.NewWriter(&b)
-	if err := json.NewEncoder(z).Encode(v); err != nil {
-		return nil, err
-	}
-	if err := z.Close(); err != nil {
-		return nil, err
-	}
-	return b.Bytes(), nil
-}
-
-func gunzipJSON(data []byte, v any) error {
-	z, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = z.Close() }()
-	return json.NewDecoder(io.LimitReader(z, 1<<30)).Decode(v)
-}
-
-// syncAgentRecords writes this computer's records of project's agents, for
-// sync to carry to the user's other computers: each agent's, after pushing
-// its work in progress to GitHub; its chat; and its AI tool's session when
-// its chat changed. An agent gone from here leaves a tombstone, unless it was
-// handed over, whose record says so instead. Nothing for a project that isn't
-// synced, or a computer not signed in to Connect.
-func (s *Server) syncAgentRecords(ctx context.Context, project string) error {
-	sp, err := s.store.SyncProjectOf(ctx, project)
-	if errors.Is(err, state.ErrNotFound) {
-		return nil
-	}
-	if err != nil || !sp.Enabled {
-		return err
-	}
-	me := s.syncMachine(ctx)
-	if me == "" {
-		return nil
-	}
-	agents, err := s.store.Agents(ctx, project)
-	if err != nil {
-		return err
-	}
-	m := s.manager(nil)
-	live := map[string]bool{}
-	var errs []error
-	for _, a := range agents {
-		if a.IsLead() || a.ID == "" || a.Status == state.AgentCreating {
-			continue
-		}
-		live[a.ID] = true
-		if err := s.syncOneAgent(ctx, m, sp, me, a); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", a.Ref(), err))
-		}
-	}
-	own, err := s.store.SyncRecordsOf(ctx, sp.SyncID, me)
-	if err != nil {
-		return err
-	}
-	for _, rec := range own {
-		if rec.Deleted || live[rec.Key] || !strings.HasPrefix(rec.Kind, syncKindAgent) {
-			continue
-		}
-		if say, err := s.store.SyncAgentOf(ctx, sp.SyncID, rec.Key); err == nil && say.HandedTo != "" {
-			continue // handed over: its record says where it went
-		}
-		if err := s.putOwnRecord(ctx, sp, me, rec.Kind, rec.Key, nil, true); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (s *Server) syncOneAgent(ctx context.Context, m *agent.Manager, sp state.SyncProject, me string, a state.Agent) error {
-	var prev syncedAgent
-	if rec, err := s.store.SyncRecord(ctx, sp.SyncID, me, syncKindAgent, a.ID); err == nil && !rec.Deleted {
-		_ = json.Unmarshal(rec.Body, &prev)
-	}
-	say, err := s.store.SyncAgentOf(ctx, sp.SyncID, a.ID)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		return err
-	}
-	if say.HandedTo != "" {
-		return nil // handed over, and its retirement here not done yet
-	}
-	body := syncedAgent{
-		ID: a.ID, Name: a.Name, Title: a.Title, AI: a.AI, Interface: a.Interface, Autonomous: a.Autonomous,
-		FinishNotice: a.FinishNotice, CreatedAt: a.CreatedAt, Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit,
-		Status: string(a.Status), Busy: s.chat.Busy(a), WIP: prev.WIP, WIPAt: prev.WIPAt,
-		Generation: a.CreatedAt, ContinuedFrom: say.ContinuedFrom, Took: say.Took,
-	}
-	if !say.Generation.IsZero() {
-		body.Generation = say.Generation
-	}
-	var errs []error
-	if a.Branch != "" {
-		wip, err := m.PushWIP(ctx, a, prev.WIP)
-		switch {
-		case errors.Is(err, agent.ErrNoWIP):
-		case err != nil:
-			errs = append(errs, err)
-		case wip != prev.WIP:
-			body.WIP, body.WIPAt = wip, time.Now()
-		}
-	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	if err := s.putOwnRecord(ctx, sp, me, syncKindAgent, a.ID, raw, false); err != nil {
-		return err
-	}
-	if changed, err := s.syncAgentChat(ctx, sp, me, a); err != nil {
-		errs = append(errs, err)
-	} else if changed {
-		if e, err := m.ExportSession(ctx, a); err == nil {
-			if zb, err := gzipJSON(syncedSession{Tool: e.Tool, ID: e.ID, Worktree: e.Worktree, Data: e.Data}); err == nil {
-				errs = append(errs, s.putOwnRecord(ctx, sp, me, syncKindSession, a.ID, zb, false))
-			}
-		} else if !errors.Is(err, agent.ErrNoSession) {
-			s.logf("sync: %s's session stays here: %v", a.Ref(), err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// syncAgentChat writes a's chat record, and says it changed.
-func (s *Server) syncAgentChat(ctx context.Context, sp state.SyncProject, me string, a state.Agent) (bool, error) {
-	items, err := s.store.ChatItems(ctx, a.Project, a.Name)
-	if err != nil {
-		return false, err
-	}
-	c, err := s.store.Chat(ctx, a.Project, a.Name)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		return false, err
-	}
-	body := syncedChat{SessionID: c.SessionID, Items: make([]syncedChatItem, 0, len(items))}
-	for _, it := range items {
-		body.Items = append(body.Items, syncedChatItem{ID: it.ID, Position: it.Position, Data: it.Data})
-	}
-	// The hash is of what it says, not of its gzip, which needn't be stable.
-	plain, err := json.Marshal(body)
-	if err != nil {
-		return false, err
-	}
-	sum := sha256.Sum256(plain)
-	fp := hex.EncodeToString(sum[:])
-	if had, err := s.store.SyncRecord(ctx, sp.SyncID, me, syncKindChat, a.ID); err == nil && !had.Deleted && had.FP == fp {
-		return false, nil
-	}
-	zb, err := gzipJSON(body)
-	if err != nil {
-		return false, err
-	}
-	seq, err := s.store.NextSyncSeq(ctx, sp.SyncID, me)
-	if err != nil {
-		return false, err
-	}
-	zsum := sha256.Sum256(zb)
-	return true, s.store.PutSyncRecords(ctx, []state.SyncRecord{{
-		SyncID: sp.SyncID, Owner: me, Kind: syncKindChat, Key: a.ID, Seq: seq, FP: fp, Hash: hex.EncodeToString(zsum[:]), Body: zb, UpdatedAt: time.Now(),
-	}})
+	syncAgent
 }
 
 // agentCopies are every computer's records of sync's agents, by agent id.
@@ -318,11 +60,11 @@ func (s *Server) agentCopies(ctx context.Context, syncID string) (map[string][]a
 	}
 	out := map[string][]agentCopy{}
 	for _, rec := range recs {
-		var b syncedAgent
+		var b syncAgent
 		if json.Unmarshal(rec.Body, &b) != nil || b.ID != rec.Key {
 			continue
 		}
-		out[rec.Key] = append(out[rec.Key], agentCopy{Owner: rec.Owner, UpdatedAt: rec.UpdatedAt, syncedAgent: b})
+		out[rec.Key] = append(out[rec.Key], agentCopy{Owner: rec.Owner, UpdatedAt: rec.UpdatedAt, syncAgent: b})
 	}
 	return out, nil
 }
@@ -337,7 +79,7 @@ func liveCopy(copies []agentCopy) (agentCopy, bool) {
 		if c.HandedTo != "" {
 			continue
 		}
-		if !found || c.Generation.After(best.Generation) || (c.Generation.Equal(best.Generation) && c.Owner > best.Owner) {
+		if !found || c.Generation().After(best.Generation()) || (c.Generation().Equal(best.Generation()) && c.Owner > best.Owner) {
 			best, found = c, true
 		}
 	}
@@ -369,7 +111,7 @@ func (s *Server) syncedElsewhere(ctx context.Context, project string) ([]api.Syn
 	if err != nil {
 		return nil, err
 	}
-	me := s.syncMachine(ctx)
+	me := s.syncSelf(ctx)
 	copies, err := s.agentCopies(ctx, sp.SyncID)
 	if err != nil {
 		return nil, err
@@ -380,16 +122,23 @@ func (s *Server) syncedElsewhere(ctx context.Context, project string) ([]api.Syn
 			synced[p.MachineID] = p.LastSynced
 		}
 	}
+	here := map[string]bool{}
+	if agents, err := s.store.Agents(ctx, project); err == nil {
+		for _, a := range agents {
+			here[a.ID] = a.ID != ""
+		}
+	}
 	out := []api.SyncedAgent{}
-	for _, cs := range copies {
+	for id, cs := range copies {
 		c, ok := liveCopy(cs)
-		if !ok || c.Owner == me {
+		if !ok || c.Owner == me || here[id] {
+			// Carried on here, even before the records saying so are written.
 			continue
 		}
 		out = append(out, api.SyncedAgent{
-			ID: c.ID, Name: c.Name, Title: c.Title, AI: c.AI, Branch: c.Branch, Status: c.Status, Busy: c.Busy,
+			ID: c.ID, Name: c.Name, Title: c.Title, AI: c.AI, Branch: c.Branch, Status: c.Status, Activity: c.Activity,
 			Computer: c.Owner, ComputerName: s.computerName(ctx, sp, c.Owner),
-			UpdatedAt: c.UpdatedAt, SyncedAt: synced[c.Owner], WIP: c.WIP, WIPAt: c.WIPAt,
+			UpdatedAt: c.UpdatedAt, SyncedAt: synced[c.Owner], WIP: c.WIP,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
@@ -453,7 +202,7 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 	if err != nil {
 		return out, fmt.Errorf("%s isn't synced with your other computers: %w", project, err)
 	}
-	me := s.syncMachine(ctx)
+	me := s.syncSelf(ctx)
 	if me == "" {
 		return out, errors.New("this computer isn't signed in to AgentBox Connect")
 	}
@@ -476,50 +225,42 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 	from := s.computerName(ctx, sp, c.Owner)
 	age := time.Since(c.UpdatedAt).Round(time.Second)
 	_, _ = fmt.Fprintf(log, "Carrying %s on here from %s, as its copy synced %s ago says\n", c.Name, from, age)
-	if c.Busy {
-		_, _ = fmt.Fprintf(log, "It was mid-turn then: what it did after its last push of its work stays on %s\n", from)
+	if c.Activity == "working" {
+		_, _ = fmt.Fprintf(log, "It was at work when last synced: what it did after its last push stays on %s until that computer is back\n", from)
 	}
 	if err := s.awaitImage(ctx, log); err != nil {
 		return out, err
 	}
 
-	var chatBody syncedChat
-	if rec, err := s.store.SyncRecord(ctx, sp.SyncID, c.Owner, syncKindChat, id); err == nil && !rec.Deleted {
-		if err := gunzipJSON(rec.Body, &chatBody); err != nil {
-			s.logf("continue: %s's chat record: %v", c.Name, err)
-		}
-	}
-	var sess syncedSession
+	var packed agent.PackedSession
 	home := ""
 	if rec, err := s.store.SyncRecord(ctx, sp.SyncID, c.Owner, syncKindSession, id); err == nil && !rec.Deleted {
-		if err := gunzipJSON(rec.Body, &sess); err == nil && sess.Tool == c.AI && sess.ID == chatBody.SessionID {
-			if home, err = agent.SessionHome(agent.SessionExport{Tool: sess.Tool, ID: sess.ID, Worktree: sess.Worktree, Data: sess.Data}); err != nil {
+		if err := json.Unmarshal(rec.Body, &packed); err == nil && packed.Tool == c.AI {
+			if home, err = agent.SessionHome(packed); err != nil {
 				s.logf("continue: %s's session: %v", c.Name, err)
 			}
 		}
 	}
 	if home != "" {
 		defer func() { _ = os.RemoveAll(home) }()
+	} else {
+		packed = agent.PackedSession{}
 	}
 
 	m := s.manager(log)
 	arrived, err := m.Arrive(ctx, project, agent.Arrival{
 		Name: c.Name, ID: c.ID, Title: c.Title, AI: c.AI, Interface: c.Interface, Autonomous: c.Autonomous,
 		FinishNotice: c.FinishNotice, CreatedAt: c.CreatedAt, Branch: c.Branch, BaseRef: c.BaseRef, BaseCommit: c.BaseCommit,
-		FromRemote: true, Want: c.WIP, Worktree: sess.Worktree, Session: home, SessionID: sess.ID,
+		FromRemote: true, Want: c.WIP, Worktree: packed.Cwd, Session: home, SessionID: packed.ID,
 		Added: func(ctx context.Context, a state.Agent, _ map[string]string) error {
-			items := make([]state.ChatItem, 0, len(chatBody.Items))
-			for _, it := range chatBody.Items {
+			items := make([]state.ChatItem, 0, len(c.Chat))
+			for _, it := range c.Chat {
 				items = append(items, state.ChatItem{ID: it.ID, Position: it.Position, Data: it.Data})
 			}
 			if err := s.store.SaveChatItems(ctx, a.Project, a.Name, items); err != nil {
 				return err
 			}
-			ch := state.Chat{}
-			if home != "" {
-				ch.SessionID = sess.ID
-			}
-			return s.store.SaveChat(ctx, a.Project, a.Name, ch)
+			return s.store.SaveChat(ctx, a.Project, a.Name, state.Chat{SessionID: packed.ID})
 		},
 	})
 	if err != nil {
@@ -535,12 +276,10 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 		return out, fmt.Errorf("recording that it carries on here: %w", err)
 	}
 	if !arrived.SessionCarried {
-		if c.AI == "claude" {
-			// Nothing here resumes the session it had there.
-			if ch, err := s.store.Chat(ctx, a.Project, a.Name); err == nil && ch.SessionID != "" {
-				ch.SessionID = ""
-				_ = s.store.SaveChat(ctx, a.Project, a.Name, ch)
-			}
+		// Nothing here resumes the session it had there.
+		if ch, err := s.store.Chat(ctx, a.Project, a.Name); err == nil && ch.SessionID != "" {
+			ch.SessionID = ""
+			_ = s.store.SaveChat(ctx, a.Project, a.Name, ch)
 		}
 		s.mu.Lock()
 		if s.movedChats == nil {
@@ -549,10 +288,13 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 		s.movedChats[ref] = true
 		s.mu.Unlock()
 	}
-	// The other computers learn at their next sync that it goes on here.
-	if err := s.syncAgentRecords(ctx, project); err != nil {
-		s.logf("continue: writing %s's records for your other computers: %v", ref, err)
+	// It shows here as this computer's, no longer as the other's; the other
+	// computers learn at the next sync that it goes on here.
+	if err := s.store.RemoveRemoteAgent(ctx, project, syncConnectPrefix+c.Owner, c.Name); err != nil {
+		s.logf("continue: %v", err)
 	}
+	s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: project})
+	s.kickProjectSync()
 	if err := s.serveAgentAPI(a.Instance); err != nil {
 		s.logf("%s: serving its in-agent API: %v", ref, err)
 	}
@@ -564,7 +306,7 @@ func (s *Server) continueHere(ctx context.Context, log io.Writer, project, id st
 		"stale_wip": arrived.StaleWIP, "copy_age_s": int(age.Seconds()), "session_carried": arrived.SessionCarried,
 	}, "")
 	s.record(ctx, api.AgentEvent{Project: a.Project, Agent: a.Name, Ref: ref, Title: a.Title, Kind: api.AgentMoved, Summary: "Continued here from " + from, At: time.Now()})
-	_ = s.chat.Notice(a, continuedNotice(from, age, arrived), chat.NoticeOptions{})
+	s.noticeOrNote(ctx, a, continuedNotice(from, age, arrived))
 	out = api.MoveResult{From: "computer:" + c.Owner, To: agent.PlacementOf(a), Head: arrived.Head, WIP: arrived.WIP, SessionCarried: arrived.SessionCarried}
 	if out.Agent, err = s.describe(ctx, a); err != nil {
 		return out, err
@@ -598,7 +340,13 @@ func continuedNotice(from string, age time.Duration, arrived agent.Arrived) stri
 // its agents: a copy here that another computer carries on now is handed over
 // and retired, and the chat of one carried on here is told where the work its
 // old computer still had went. projectsync.go calls it after each pull.
-func (s *Server) reconcileSyncedAgents(ctx context.Context, project string) error {
+func (s *Server) reconcileSyncedAgents(ctx context.Context, project string) {
+	if err := s.reconcileAgents(ctx, project); err != nil {
+		s.logf("sync: %s's agents: %v", project, err)
+	}
+}
+
+func (s *Server) reconcileAgents(ctx context.Context, project string) error {
 	sp, err := s.store.SyncProjectOf(ctx, project)
 	if errors.Is(err, state.ErrNotFound) {
 		return nil
@@ -606,7 +354,7 @@ func (s *Server) reconcileSyncedAgents(ctx context.Context, project string) erro
 	if err != nil || !sp.Enabled {
 		return err
 	}
-	me := s.syncMachine(ctx)
+	me := s.syncSelf(ctx)
 	if me == "" {
 		return nil
 	}
@@ -650,8 +398,8 @@ func (s *Server) noteLeftWork(ctx context.Context, sp state.SyncProject, me stri
 			continue
 		}
 		from := s.computerName(ctx, sp, c.Owner)
-		_ = s.chat.Notice(a, fmt.Sprintf("%s is back and handed you over. It had work you didn't get (done after its last push, or never pushed): "+
-			"it is on GitHub at %s. Fetch it (git fetch origin %s) and compare it with your branch to take what you need.", from, c.LeftRef, c.LeftRef), chat.NoticeOptions{})
+		s.noticeOrNote(ctx, a, fmt.Sprintf("%s is back and handed you over. It had work you didn't get (done after its last push, or never pushed): "+
+			"it is on GitHub at %s. Fetch it (git fetch origin %s) and compare it with your branch to take what you need.", from, c.LeftRef, c.LeftRef))
 		say.LeftNoted = c.LeftRef
 		if err := s.store.SaveSyncAgent(ctx, say); err != nil {
 			s.logf("sync: %s: %v", a.Ref(), err)
@@ -692,17 +440,6 @@ func (s *Server) handOverSynced(ctx context.Context, sp state.SyncProject, me st
 		s.agentBack(ref)
 		return err
 	}
-	var body syncedAgent
-	if rec, err := s.store.SyncRecord(cleanup, sp.SyncID, me, syncKindAgent, a.ID); err == nil {
-		_ = json.Unmarshal(rec.Body, &body)
-	}
-	body.ID, body.Name, body.Branch, body.AI, body.CreatedAt = a.ID, a.Name, a.Branch, a.AI, a.CreatedAt
-	body.Status, body.Busy, body.HandedTo, body.LeftRef = "handed-over", false, c.Owner, left
-	if raw, err := json.Marshal(body); err == nil {
-		if err := s.putOwnRecord(cleanup, sp, me, syncKindAgent, a.ID, raw, false); err != nil {
-			s.logf("sync: %s's record: %v", ref, err)
-		}
-	}
 	s.captureEvent(cleanup, a.Project, a.Name, "agent_moved", map[string]any{
 		"from": agent.PlacementOf(a), "to": "computer:" + c.Owner, "computer": to, "left_ref": left,
 	}, "")
@@ -721,4 +458,23 @@ func (s *Server) handOverSynced(ctx context.Context, sp state.SyncProject, me st
 	s.logf("sync: %s carries on on %s; retired here", ref, to)
 	s.refreshAgents(cleanup)
 	return nil
+}
+
+// agentSuperseded says owner's copy of agent id is not the one that carries
+// on: another computer took it on since.
+func (s *Server) agentSuperseded(ctx context.Context, sp state.SyncProject, id, owner string) bool {
+	copies, err := s.agentCopies(ctx, sp.SyncID)
+	if err != nil {
+		return false
+	}
+	c, ok := liveCopy(copies[id])
+	return ok && c.Owner != owner
+}
+
+// noticeOrNote tells a's chat text, or, for an agent with no chat to tell
+// (its interface is its terminal), adds it to its chat's record.
+func (s *Server) noticeOrNote(ctx context.Context, a state.Agent, text string) {
+	if err := s.chat.Notice(a, text, chat.NoticeOptions{}); err != nil {
+		s.noteInPastChat(ctx, a, text)
+	}
 }

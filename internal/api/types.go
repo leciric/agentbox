@@ -1689,9 +1689,10 @@ type SyncedAgent struct {
 	Title  string `json:"title,omitempty"`
 	AI     string `json:"ai"`
 	Branch string `json:"branch"`
-	// Status is its status there, and Busy a turn running, when last heard.
-	Status string `json:"status"`
-	Busy   bool   `json:"busy,omitempty"`
+	// Status is its status there, and Activity what it was doing (working,
+	// asking, done, failed), when last heard.
+	Status   string `json:"status"`
+	Activity string `json:"activity,omitempty"`
 	// Computer is the computer that runs it (its Connect machine id), and
 	// ComputerName how it reads.
 	Computer     string `json:"computer"`
@@ -1700,9 +1701,8 @@ type SyncedAgent struct {
 	// when this one last synced with it: how old the copy here is.
 	UpdatedAt time.Time `json:"updatedAt"`
 	SyncedAt  time.Time `json:"syncedAt,omitzero"`
-	// WIP is the work in progress it last pushed to GitHub, at WIPAt.
-	WIP   string    `json:"wip,omitempty"`
-	WIPAt time.Time `json:"wipAt,omitzero"`
+	// WIP is the work in progress it last pushed to GitHub.
+	WIP string `json:"wip,omitempty"`
 }
 
 // MigrationCheckRequest asks the daemon to compare what it has with a copy of

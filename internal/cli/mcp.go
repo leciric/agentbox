@@ -1228,8 +1228,8 @@ func describeFleet(fleet api.Fleet) string {
 				fmt.Fprintf(&b, " — %s", e.Title)
 			}
 			fmt.Fprintf(&b, "\n  id: %s, %s", e.ID, dash(e.Status))
-			if e.Busy {
-				b.WriteString(", mid-turn")
+			if e.Activity != "" {
+				fmt.Fprintf(&b, " (%s)", e.Activity)
 			}
 			if e.Branch != "" {
 				fmt.Fprintf(&b, ", branch: %s", e.Branch)

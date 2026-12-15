@@ -179,6 +179,28 @@ type syncAgent struct {
 	WIP       string     `json:"wip,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
 	Chat      []syncItem `json:"chat"`
+	// What another computer needs to carry it on (continuehere.go).
+	Interface    string `json:"interface,omitempty"`
+	Autonomous   bool   `json:"autonomous,omitempty"`
+	FinishNotice string `json:"finishNotice,omitempty"`
+	// ContinuedFrom is the computer it was taken on from, at ContinuedAt,
+	// starting from the commit Took; empty for the computer that made it.
+	ContinuedFrom string    `json:"continuedFrom,omitempty"`
+	ContinuedAt   time.Time `json:"continuedAt,omitzero"`
+	Took          string    `json:"took,omitempty"`
+	// HandedTo is set once this computer handed it over to that one, and
+	// LeftRef is where the work it still had went ("" for none).
+	HandedTo string `json:"handedTo,omitempty"`
+	LeftRef  string `json:"leftRef,omitempty"`
+}
+
+// Generation is when its computer took it on: which of an agent's copies
+// carries on (liveCopy).
+func (a syncAgent) Generation() time.Time {
+	if !a.ContinuedAt.IsZero() {
+		return a.ContinuedAt
+	}
+	return a.CreatedAt
 }
 
 // syncLead is a "lead" record's body: one session of the project's chat.
@@ -924,10 +946,6 @@ func (s *Server) cachedPeers() []connect.Peer {
 	return slices.Clone(s.projectSync.peers)
 }
 
-// reconcileSyncedAgents is where continuing an agent on another computer
-// (part 2) acts on the agent records a pull brought: nothing yet.
-func (s *Server) reconcileSyncedAgents(ctx context.Context, project string) {}
-
 // syncApply makes a record pulled from another computer take effect here.
 // Kinds this AgentBox doesn't know are only kept.
 func (s *Server) syncApply(ctx context.Context, sp state.SyncProject, r state.SyncRecord, prev []byte, names map[string]string) error {
@@ -968,7 +986,8 @@ func (s *Server) syncApply(ctx context.Context, sp state.SyncProject, r state.Sy
 			return err
 		}
 		defer s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: sp.Project})
-		if r.Deleted {
+		if r.Deleted || a.HandedTo != "" || s.agentSuperseded(ctx, sp, a.ID, r.Owner) {
+			// Gone, or carried on by another computer (continuehere.go).
 			return s.store.RemoveRemoteAgent(ctx, sp.Project, machine, a.Name)
 		}
 		return s.store.SaveRemoteAgent(ctx, state.RemoteAgent{Project: sp.Project, MachineID: machine, MachineName: names[r.Owner],
@@ -1187,6 +1206,33 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 	if err != nil {
 		return nil, err
 	}
+	says := map[string]state.SyncAgent{}
+	if list, err := s.store.SyncAgents(ctx, sp.SyncID); err == nil {
+		for _, say := range list {
+			says[say.AgentID] = say
+		}
+	}
+	// Agents handed over to another computer keep their record, saying so,
+	// so every computer knows this copy is done and where its work went.
+	for id, say := range says {
+		if say.HandedTo == "" {
+			continue
+		}
+		rec, err := s.store.SyncRecord(ctx, sp.SyncID, self, syncKindAgent, id)
+		if err != nil || rec.Deleted {
+			continue
+		}
+		var sa syncAgent
+		if json.Unmarshal(rec.Body, &sa) != nil {
+			continue
+		}
+		sa.Status, sa.Activity, sa.HandedTo, sa.LeftRef = "handed-over", "moved", say.HandedTo, say.LeftRef
+		b, err := json.Marshal(sa)
+		if err != nil {
+			continue
+		}
+		add(syncKindAgent, id, "handed\x00"+say.HandedTo+"\x00"+say.LeftRef, func() ([]byte, error) { return b, nil })
+	}
 	s.syncPushWIP(ctx, agents)
 	for _, a := range agents {
 		chatFP, err := s.store.ChatFingerprint(ctx, project, a.Name)
@@ -1207,9 +1253,15 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 		if a.Status == state.AgentDestroying || a.ID == "" {
 			continue
 		}
+		if says[a.ID].HandedTo != "" {
+			continue // handed over, its retirement here not done yet
+		}
+		say := says[a.ID]
 		sa := syncAgent{ID: a.ID, Name: a.Name, Title: a.Title, AI: a.AI, Branch: a.Branch, BaseRef: a.BaseRef, BaseCommit: a.BaseCommit,
-			Status: a.Status, Activity: s.syncActivity(ctx, a), Computer: self, WIP: s.syncWIPOf(a.ID), CreatedAt: a.CreatedAt}
-		fp := strings.Join([]string{sa.Title, sa.Branch, sa.Status, sa.Activity, sa.WIP}, "\x00") + "|" + chatFP
+			Status: a.Status, Activity: s.syncActivity(ctx, a), Computer: self, WIP: s.syncWIPOf(a.ID), CreatedAt: a.CreatedAt,
+			Interface: a.Interface, Autonomous: a.Autonomous, FinishNotice: a.FinishNotice,
+			ContinuedFrom: say.ContinuedFrom, ContinuedAt: say.Generation, Took: say.Took}
+		fp := strings.Join([]string{chatFP, sa.Title, sa.Branch, sa.Status, sa.Activity, sa.WIP, sa.ContinuedFrom, sa.Took}, "\x00")
 		add(syncKindAgent, a.ID, fp, func() ([]byte, error) {
 			items, err := s.syncItems(ctx, project, a.Name)
 			if err != nil {

@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -166,61 +171,70 @@ func holdsNoMore(repo gitrepo.Repo, wip, took string) bool {
 	return err == nil && tookHead == head
 }
 
-// SessionExport is an agent's AI tool's session, as computer sync carries it.
-type SessionExport struct {
-	// Tool is the AI tool's id (claude), ID the session's, Worktree the
-	// directory it was started in, whose path its file names.
-	Tool, ID, Worktree string
-	Data               []byte
-}
-
-// ExportSession reads a's AI tool's session out of its machine, for computer
-// sync to carry to the user's other computers: only Claude Code's, one file
-// (carrySession). ErrNoSession when there is none.
-func (m *Manager) ExportSession(ctx context.Context, a state.Agent) (SessionExport, error) {
-	if _, onPool := PoolOf(a); onPool || a.AI != "claude" || a.IsLead() {
-		return SessionExport{}, ErrNoSession
-	}
-	home, err := m.carrySession(ctx, m.localRuntime(), a, a.Worktree)
-	if err != nil {
-		return SessionExport{}, err
-	}
-	if home == "" {
-		return SessionExport{}, ErrNoSession
-	}
-	defer removeHome(home)
-	c, err := m.Store.Chat(ctx, a.Project, a.Name)
-	if err != nil {
-		return SessionExport{}, err
-	}
-	data, err := os.ReadFile(filepath.Join(home, ".claude", "projects", ClaudeProjectDir(a.Worktree), c.SessionID+".jsonl"))
-	if err != nil {
-		return SessionExport{}, err
-	}
-	return SessionExport{Tool: a.AI, ID: c.SessionID, Worktree: a.Worktree, Data: data}, nil
-}
-
-// ErrNoSession is an agent with no session of its AI tool to carry.
-var ErrNoSession = errors.New("no session to carry")
-
-// SessionHome lays e out as its home had it, in a new temporary directory,
-// for Arrival.Session: answering that directory, which the caller removes.
-func SessionHome(e SessionExport) (string, error) {
-	if e.Tool != "claude" || !claudesession.ValidID(e.ID) || e.Worktree == "" {
-		return "", fmt.Errorf("a %s session %q can't be put back", e.Tool, e.ID)
-	}
+// SessionHome unpacks p, an agent's session as computer sync carried it
+// (PackSession), into a new directory laid out as the home it ran in, for
+// Arrival.Session with Arrival.Worktree p.Cwd: answering that directory,
+// which the caller removes.
+func SessionHome(p PackedSession) (string, error) {
 	dir, err := os.MkdirTemp("", "agentbox-continue-")
 	if err != nil {
 		return "", err
 	}
-	proj := filepath.Join(dir, ".claude", "projects", ClaudeProjectDir(e.Worktree))
-	if err := os.MkdirAll(proj, 0o700); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", err
+	switch p.Tool {
+	case "claude":
+		if p.Cwd == "" {
+			err = errors.New("the session doesn't say where it ran")
+			break
+		}
+		err = claudesession.Unpack(p.Data, p.ID, filepath.Join(dir, ".claude", "projects", ClaudeProjectDir(p.Cwd)), p.Cwd, nil)
+	case "codex":
+		err = unpackFiles(p.Data, filepath.Join(dir, ".codex", "sessions"))
+	default:
+		err = fmt.Errorf("a %s session can't be put back", p.Tool)
 	}
-	if err := os.WriteFile(filepath.Join(proj, e.ID+".jsonl"), e.Data, 0o600); err != nil {
+	if err != nil {
 		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	return dir, nil
+}
+
+// unpackFiles writes what packFiles packed under root.
+func unpackFiles(data []byte, root string) error {
+	gz, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(gz)
+	var total int64
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		name := path.Clean(h.Name)
+		if path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+			return fmt.Errorf("%q isn't a session's file", h.Name)
+		}
+		if total += h.Size; total > claudesession.MaxUnpacked {
+			return errors.New("the session unpacks to too much")
+		}
+		target := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		b, err := io.ReadAll(io.LimitReader(tr, h.Size))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(target, b, 0o600); err != nil {
+			return err
+		}
+	}
 }

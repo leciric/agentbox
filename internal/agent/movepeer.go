@@ -457,6 +457,23 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 // directory laid out as its home, renamed for its worktree here: "" when it
 // brought none.
 func (m *Manager) rehomeSession(ar Arrival, worktree string) (string, error) {
+	if ar.Session != "" && ar.AI == "codex" && ar.SessionID != "" {
+		// A Codex rollout names no directory: it goes back as it was.
+		src := filepath.Join(ar.Session, ".codex", "sessions")
+		if _, err := os.Stat(src); err != nil {
+			return "", fmt.Errorf("its session %s wasn't in what was sent", ar.SessionID)
+		}
+		tmp, err := os.MkdirTemp("", "agentbox-move-")
+		if err != nil {
+			return "", err
+		}
+		home := filepath.Join(tmp, "home")
+		if err := claudesession.CopyDir(src, filepath.Join(home, ".codex", "sessions"), "", ""); err != nil {
+			_ = os.RemoveAll(tmp)
+			return "", err
+		}
+		return home, nil
+	}
 	if ar.Session == "" || ar.AI != "claude" || !claudesession.ValidID(ar.SessionID) {
 		return "", nil
 	}
