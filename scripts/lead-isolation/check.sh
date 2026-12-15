@@ -59,10 +59,12 @@ helm --kube-context "kind-$CLUSTER" upgrade --install "$REL" "$SRC/packaging/hel
   --set server.resources.requests.cpu=100m --set server.resources.requests.memory=256Mi \
   --set server.leads.resources.requests.cpu=100m --set server.leads.resources.requests.memory=256Mi \
   >/dev/null
-# On Postgres the chart makes the hub one of several replicas
+# On Postgres a chart before #1051 makes the hub one of several replicas
 # (--internal-listen), which --agentbox refuses: taken out here, while the
 # replicas' secret stays in the hub's environment, for the check to look for.
-k set env deploy -l app.kubernetes.io/component=hub -c hub AGENTBOX_HUB_INTERNAL_LISTEN- >/dev/null
+if k get deploy -l app.kubernetes.io/component=hub -o jsonpath='{..env[*].name}' | grep -qw AGENTBOX_HUB_INTERNAL_LISTEN; then
+  k set env deploy -l app.kubernetes.io/component=hub -c hub AGENTBOX_HUB_INTERNAL_LISTEN- >/dev/null
+fi
 k rollout status deploy -l app.kubernetes.io/component=hub --timeout 10m >/dev/null
 pod=$(k get pods -l app.kubernetes.io/component=hub --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
 say "hub pod $pod"
@@ -74,8 +76,17 @@ db_key=$(k get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="hub")].env[?
 in_secret=$(k get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="hub")].env[?(@.name=="AGENTBOX_HUB_INTERNAL_SECRET")].valueFrom.secretKeyRef.name}')
 in_key=$(k get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="hub")].env[?(@.name=="AGENTBOX_HUB_INTERNAL_SECRET")].valueFrom.secretKeyRef.key}')
 dsn=$(secret_of "$db_secret" "$db_key")
-internal=$(secret_of "$in_secret" "$in_key")
-[[ -n $dsn && -n $internal ]] || { say "the hub has no database DSN or internal secret to look for"; exit 1; }
+[[ -n $dsn ]] || { say "the hub has no database DSN to look for"; exit 1; }
+# Only a hub of several replicas has the replicas' secret: a chart that keeps
+# it off an AgentBox server leaves nothing to look for.
+secrets=(dsn canary)
+internal=""
+if [[ -n $in_secret ]]; then
+  internal=$(secret_of "$in_secret" "$in_key")
+  secrets=(dsn internal canary)
+else
+  say "the hub has no replicas' secret in its environment: not looked for"
+fi
 canary="agentbox-canary-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
 # The hub's own files, where the daemon keeps what a lead mustn't read.
@@ -102,14 +113,14 @@ found() { grep -qF -- "$2" <<<"$1"; }
 
 say "control: the probe run in the hub's container, as leads ran before"
 before=$(k exec "$pod" -c hub -- sh -c "$dump" | tr '\0' '\n')
-for s in dsn internal canary; do
+for s in "${secrets[@]}"; do
   if found "$before" "${!s}"; then pass "control finds $s (the check can see a leak)"; else fail "control can't find $s: the check would miss a leak"; fi
 done
 
 say "the probe run as a lead, in the leads' sandbox"
 after=$(sandbox sh -c "$dump" | tr '\0' '\n')
 [[ -n $after ]] || fail "the sandbox printed nothing"
-for s in dsn internal canary; do
+for s in "${secrets[@]}"; do
   if found "$after" "${!s}"; then fail "a lead can read $s"; else pass "a lead can't read $s"; fi
 done
 
