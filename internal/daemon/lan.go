@@ -1203,6 +1203,8 @@ var lanReads = []*regexp.Regexp{
 	// same claims as the desktop's, as cards. It names the files behind each
 	// claim, not their code, which stays on the computer.
 	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/case$`),
+	// The files its branch adds or changes that make tools run code, which the review warns about (internal/execfiles).
+	regexp.MustCompile(`^/v1/agents/[^/]+/[^/]+/flagged-files$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/media(/counts)?$`),
 	regexp.MustCompile(`^/v1/media/[^/]+/(file|thumb|steps)$`),
 	// The phone app's Usage screen, read only: the token ledger and its

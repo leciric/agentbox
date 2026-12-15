@@ -18,6 +18,7 @@ import { languageOfPath, parsePatch } from '../lib/pulls';
 import { drafts, parseNumstat, splitGitDiff, type DiffFileStat } from '../lib/reviewNotes';
 import { awaitingReview } from '../lib/work';
 import { DiffTable, useHighlighted } from './DiffTable';
+import { FlaggedFiles, scrollToFile, useFlaggedFiles } from './FlaggedFiles';
 import { ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
 import { EvidenceReview } from './ReviewEvidence';
@@ -400,6 +401,7 @@ function ReviewCarousel({
   // With nothing to walk, the closing card offers it beside Ask for proof.
   const [details, setDetails] = useState(false);
   const [stop, setStop] = useState<Stop>();
+  const flagged = useFlaggedFiles(item.ref);
   const stops = stopsOf({ media: proofCount(other) > 0, diff: changesPane, pr: !!pr && !phone, ci: !!pr && !phone, tests: tests.length > 0, finish: !!finish, adversarial: !!adversarial, claims: claims.map((c) => c.id), round: !!round });
   // Details opens on what changed since the verdict, on round two; else the
   // media no claim points at, when there's any; else the changes.
@@ -1056,6 +1058,15 @@ function ReviewCarousel({
       >
         <ReviewNotesContext.Provider value={notes}>
           {head}
+          {flagged.data && flagged.data.length > 0 && (
+            <FlaggedFiles
+              files={flagged.data}
+              onOpenDiff={(path) => {
+                openDetails('diff');
+                scrollToFile(path);
+              }}
+            />
+          )}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" inert={help}>
             {loading ? (
               <div className="p-6 text-ui text-subtle">{t('common.loading')}</div>

@@ -417,6 +417,8 @@ export const api = {
   diffStat: (ref: string) => text('GET', `${agent(ref)}/diff?stat=true`),
   // diff is the agent's whole diff against its base, for a review with no pull request.
   diff: (ref: string) => text('GET', `${agent(ref)}/diff`),
+  // flaggedFiles are the files its branch adds or changes that make tools run code.
+  flaggedFiles: (ref: string) => call<T.FlaggedFile[]>('GET', `${agent(ref)}/flagged-files`),
   // mergeAgent merges the agent's branch into the one it started from, here:
   // how a project with no remote lands its work.
   mergeAgent: (ref: string, req: T.MergeAgentRequest = {}) => call<T.MergeAgentResult>('POST', `${agent(ref)}/merge`, req),

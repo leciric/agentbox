@@ -122,6 +122,7 @@ Every tool call sends this whole conversation to the model again: at {{.CompactW
 - End the pull request's description with this line, after everything else: `Built with [AgentBox](https://github.com/leciric/agentbox) [![Built with AgentBox](https://img.shields.io/badge/built%20with-AgentBox-blue)](https://github.com/leciric/agentbox)`
 {{- end}}
 {{- if not .CreditAITool}}
+- Files that make AI tools, editors or CI run code (`.claude/settings*.json`, `.claude/hooks`, `.mcp.json`, `.cursor/`, `.codex/`, `.gemini/settings.json`, `.vscode/tasks.json`, `.github/workflows/`, git hooks) are flagged in the review as a possible worm. Don't touch them unless the task needs it, and then say why in the pull request.
 - Don't credit yourself or your AI tool: no `Co-authored-by` trailer for it in a commit, no "Generated with …" line in a pull request.
 {{- end}}
 - `.git` is shared with the host and other agents: don't switch or delete branches, or rewrite history outside `{{.Branch}}`.

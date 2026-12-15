@@ -4595,6 +4595,8 @@ pub struct AgentEvent {
     pub changes: Option<AgentChanges>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr: Option<PullRequest>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub flagged: Vec<FlaggedFile>,
     #[serde(skip_serializing_if = "is_empty")]
     pub outcome: String,
     #[serde(rename = "resumeAt", skip_serializing_if = "Option::is_none")]
@@ -4608,6 +4610,15 @@ pub struct AgentEvent {
     #[serde(skip_serializing_if = "is_empty")]
     pub late: String,
     pub at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlaggedFile {
+    pub path: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub added: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

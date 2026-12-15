@@ -2741,6 +2741,7 @@ export interface AgentEvent {
   cut?: boolean;
   changes?: AgentChanges;
   pr?: PullRequest;
+  flagged?: FlaggedFile[];
   outcome?: string;
   resumeAt?: string;
   question?: string;
@@ -2748,6 +2749,12 @@ export interface AgentEvent {
   adversarial?: AdversarialReview;
   late?: string;
   at: string;
+}
+
+export interface FlaggedFile {
+  path: string;
+  kind: string;
+  added?: boolean;
 }
 
 export interface AgentReview {
