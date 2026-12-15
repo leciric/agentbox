@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,6 +17,8 @@ import (
 
 // EventLAN is published, with no data, when anything in LANStatus changes:
 // turned on or off, a phone paired or revoked, the host's forward coming up.
+// And when the routes other apps reach AgentBox by without a hub do
+// (MCPPairings' Local and Tunnel): the local port, or the tunnel for apps.
 const EventLAN = "lan"
 
 // LANStatus is GET /v1/lan.
@@ -25,6 +30,9 @@ type LANStatus struct {
 	Listening bool `json:"listening"`
 	// Error is why it isn't, when it should be.
 	Error string `json:"error,omitempty"`
+	// Warning is what may still turn phones away while it is: this
+	// computer's firewall, and what to allow in it.
+	Warning string `json:"warning,omitempty"`
 	// URLs are the addresses a phone can open, the likeliest first: the
 	// tunnel's, when it's running, then those on the local network.
 	URLs []string `json:"urls"`
@@ -60,6 +68,11 @@ type LANTunnel struct {
 	// NamedHostname is the user's own tunnel's, when they set one up, in any
 	// mode: "named" can be chosen again without its token.
 	NamedHostname string `json:"namedHostname,omitempty"`
+	// Transport is "tailscale" when the hub's address is in the hub's
+	// tailnet, Tailnet, rather than a Cloudflare Tunnel: only devices on
+	// that tailnet reach URL, and Hostname is the machine's node's name.
+	Transport string `json:"transport,omitempty"`
+	Tailnet   string `json:"tailnet,omitempty"`
 	// State is "off", "starting" (downloading cloudflared, or connecting),
 	// "running" or "failed" (it's tried again after a while).
 	State string `json:"state"`
@@ -80,10 +93,14 @@ type LANPhone struct {
 	LastSeen time.Time `json:"lastSeen,omitzero,omitempty"`
 	LastAddr string    `json:"lastAddr,omitempty"`
 	// Scopes are what it may do: "read", "chat" (send messages, cancel,
-	// answer a chat's permission requests), "answer" (agents' questions) and
-	// "merge" (pull requests, each confirmed on the phone). Pairing gives the
-	// first three; merge is only ever turned on in the app.
+	// answer a chat's permission requests), "answer" (agents' questions),
+	// "todos" (keep the projects' todo lists) and "merge" (pull requests, each
+	// merge confirmed on the phone, and their labels). Pairing gives the first
+	// four; merge is only ever turned on in the app.
 	Scopes []string `json:"scopes"`
+	// Connect says it signed in through AgentBox Connect rather than with
+	// a QR code: signing this machine out of Connect ends its session.
+	Connect bool `json:"connect,omitempty"`
 }
 
 // UpdateLANPhoneRequest is PATCH /v1/lan/phones/{id}: what the phone may do
@@ -139,14 +156,17 @@ type LANPairing struct {
 	Expires time.Time `json:"expires"`
 }
 
-// LANHostReport is PUT /v1/lan/host: what the supervisor of AgentBox's VM on
-// a Linux host says about the port it opens on the host's network for the
-// daemon in the VM. It sends one every few seconds, and a report older than
-// a few of those is taken as the supervisor gone.
+// LANHostReport is PUT /v1/lan/host: what the process that opens phones' port
+// on the computer AgentBox's VM runs on (lan.Forward) says about it. It sends
+// one every few seconds, and a report older than a few of those is taken as
+// that process gone.
 type LANHostReport struct {
-	Port      int      `json:"port"`
-	Listening bool     `json:"listening"`
-	Error     string   `json:"error,omitempty"`
+	Port      int    `json:"port"`
+	Listening bool   `json:"listening"`
+	Error     string `json:"error,omitempty"`
+	// Warning is what of the computer's firewall may turn phones away, and
+	// what to allow.
+	Warning   string   `json:"warning,omitempty"`
 	Addresses []string `json:"addresses"`
 }
 
@@ -169,6 +189,104 @@ type LANSession struct {
 	// Token is the phone's token, only in the answer to a pairing that asked
 	// for it (LANPairRequest.Bearer).
 	Token string `json:"token,omitempty"`
+	// Computer is the computer the phone is paired with: its stable ID and
+	// the routes it can be reached on right now, which clients keep as
+	// learned routes with the same token.
+	Computer *LANComputer `json:"computer,omitempty"`
+}
+
+// The kinds of route a client reaches a computer on, in the order it tries
+// them: the local network (a tailnet address counts), a tunnel (quick,
+// named, or the tailnet a hub gives), AgentBox Connect, a hub.
+const (
+	RouteLAN     = "lan"
+	RouteTunnel  = "tunnel"
+	RouteConnect = "connect"
+	RouteHub     = "hub"
+)
+
+// LANComputer is the computer a phone talks to, and the routes it reports.
+type LANComputer struct {
+	// ID stays the same across restarts and address changes: a client that
+	// finds another ID at a route sends it no credential.
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Routes []ComputerRoute `json:"routes"`
+}
+
+// ComputerRoute is one address the computer is reached at.
+type ComputerRoute struct {
+	Kind string `json:"kind"` // RouteLAN, RouteTunnel, RouteConnect or RouteHub
+	URL  string `json:"url"`  // the origin, like http://192.168.1.20:7780
+}
+
+// ComputerHello is GET /lan/hello?nonce=…&phone=… on the network port, which
+// needs no credential: which computer answers, and, when phone names one
+// paired with it, Proof that it holds that phone's token: the hex HMAC-SHA256,
+// keyed by the hex SHA-256 of the token, of "agentbox-hello\n<id>\n<nonce>"
+// (HelloProof). A client checks both before it sends the token to a route.
+type ComputerHello struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Proof string `json:"proof,omitempty"`
+}
+
+// HelloProof is ComputerHello.Proof, from the hex SHA-256 of a phone's token.
+func HelloProof(tokenHash, id, nonce string) string {
+	m := hmac.New(sha256.New, []byte(tokenHash))
+	m.Write([]byte("agentbox-hello\n" + id + "\n" + nonce))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+// What a phone may be sent a push notification about (PhonePush.Kinds).
+const (
+	// PushFinished is an agent that finished, or stopped on an error, with
+	// no pull request to review.
+	PushFinished = "finished"
+	// PushNeedsYou is an agent or the lead needing the user: a question
+	// passed on to them, a credential or connector asked for, or a
+	// permission request waiting.
+	PushNeedsYou = "needs_you"
+	// PushPRReady is an agent that finished with its pull request open.
+	PushPRReady = "pr_ready"
+	// PushCIFailed is a pull request whose checks just turned red.
+	PushCIFailed = "ci_failed"
+)
+
+// PushKinds is every kind, in the order the phone lists them: what a phone
+// that registers gets until it chooses.
+var PushKinds = []string{PushNeedsYou, PushPRReady, PushCIFailed, PushFinished}
+
+// PhonePush is a phone's push notifications: GET and PUT /lan/push on the
+// network port, which only the phone itself reaches, DELETE to stop them.
+type PhonePush struct {
+	// Token is the phone's Expo push token (ExponentPushToken[…]), sent on
+	// PUT, or left as it was when empty: a phone may choose before it has
+	// one. It is never read back: Registered says whether there is one.
+	Token      string `json:"token,omitempty"`
+	Registered bool   `json:"registered"`
+	// Kinds are what it gets pushed, of PushKinds.
+	Kinds []string `json:"kinds"`
+	// QuietFrom and QuietTo are minutes after midnight in TimeZone between
+	// which nothing is pushed: what happens then waits in the app, unpushed.
+	// Equal, they are no quiet hours. QuietFrom after QuietTo spans midnight.
+	QuietFrom int `json:"quietFrom"`
+	QuietTo   int `json:"quietTo"`
+	// TimeZone is the phone's, an IANA name such as "America/Sao_Paulo";
+	// empty is the computer's.
+	TimeZone string `json:"timeZone,omitempty"`
+}
+
+// PhonePushTest is POST /lan/push/test: the notification the phone was just
+// sent, or would have been, and whether Expo took it.
+type PhonePushTest struct {
+	Sent  bool   `json:"sent"`
+	Error string `json:"error,omitempty"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// Data is what the notification carries for the app to open on a tap:
+	// kind, ref ("project" or "project/agent") and, for a pull request, pr.
+	Data map[string]string `json:"data"`
 }
 
 // LAN reports whether phones can chat from the local network, and which are

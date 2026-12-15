@@ -30,6 +30,11 @@ const (
 	// person a new install.
 	InstallIDFileEnv = "AGENTBOX_INSTALL_ID_FILE"
 
+	// NameEnv is the host computer's own name (its hostname), which a front
+	// end tells the VM: the VM's hostname is the VM's, and this AgentBox is
+	// called after the user's computer (ComputerName).
+	NameEnv = "AGENTBOX_HOST_NAME"
+
 	// Windows is OS's answer inside WSL2 (package hostwsl, D94).
 	Windows = "windows"
 	// Linux is Env's value in the Cloud Hypervisor VM a Linux host runs
@@ -149,4 +154,14 @@ func Name() string {
 	default:
 		return OS()
 	}
+}
+
+// ComputerName is the name of the user's computer: what its front end told
+// this process (NameEnv), else this machine's own hostname.
+func ComputerName() string {
+	if v := strings.TrimSpace(os.Getenv(NameEnv)); v != "" {
+		return v
+	}
+	h, _ := os.Hostname()
+	return strings.TrimSpace(h)
 }

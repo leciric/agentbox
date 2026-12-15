@@ -36,7 +36,7 @@ if mountpoint -q /t; then mount -o remount,size=%[3]s /t; fi
 // CapTmp caps a running agent's /t (tmpScript). Like the package caches, it
 // never keeps an agent from starting: one it can't cap is logged.
 func (m *Manager) CapTmp(ctx context.Context, a state.Agent) {
-	if out, err := m.Incus.Exec(ctx, a.Instance, "sh", "-c", tmpScript("/etc/fstab")); err != nil {
+	if out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", tmpScript("/etc/fstab")); err != nil {
 		m.logf("couldn't cap %s's /t at %s: %v: %s", a.Ref(), TmpSize, err, strings.TrimSpace(out))
 	}
 }

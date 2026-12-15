@@ -266,3 +266,140 @@ func TestALeadsSessionWakesToo(t *testing.T) {
 	}
 	<-idle
 }
+
+// serverTurn is a Codex turn that starts a dev server in a background
+// terminal and ends with its pull request, the way codex-acp reports it: the
+// terminal as an async task that keeps running after the prompt call answers.
+func serverTurn(f *fakeTool, s, _ string) acp.PromptResponse {
+	f.update(s, `{"sessionUpdate":"tool_call","toolCallId":"exec-1","title":"npm run dev","kind":"execute","status":"in_progress"}`)
+	f.update(s, `{"sessionUpdate":"async_task_spawned","asyncTaskId":"t1","name":"exec","taskType":"local_bash","description":"npm run dev","toolCallId":"exec-1"}`)
+	f.update(s, `{"sessionUpdate":"tool_call_update","toolCallId":"exec-1","status":"completed"}`)
+	f.update(s, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Opened #12 with the fix."}}`)
+	return acp.PromptResponse{StopReason: "end_turn"}
+}
+
+// The bug: a Codex agent that left a dev server running ended its turn, and
+// sat in "awaiting background work (npm run dev)" for as long as the server
+// lived, never reported finished — Codex doesn't wake its session when the
+// server ends, so nothing ever would. Its turn is over when its prompt call
+// answers.
+func TestACodexTurnLeavingAServerRunningIsFinished(t *testing.T) {
+	t.Parallel()
+	codex := testAgent
+	codex.AI = "codex"
+	f := newFakeTool(serverTurn)
+	m, _ := newManager(t, openStore(t), f)
+	var fin finishes
+	m.Finished = fin.add
+	if _, err := m.Send(codex, "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, codex, "the turn to end", turnsEnded(1))
+	if r := find(th, "user", 0).Result; r == nil || r.State != "completed" || len(r.Background) != 0 {
+		t.Fatalf("the turn ended %+v, want it finished with nothing to wait on", r)
+	}
+	if len(th.Session.Background) != 0 || len(m.Background(codex.Ref())) != 0 {
+		t.Errorf("the session waits on %q, which never wakes it", th.Session.Background)
+	}
+	waitFor(t, "the turn to be reported", func() bool { return len(fin.all()) == 1 })
+	if got := fin.all()[0]; len(got.Background) != 0 || got.State != "completed" {
+		t.Errorf("Finished was told %+v", got)
+	}
+
+	// The server ending later changes nothing: the turn was already the finish.
+	f.update("session-1", `{"sessionUpdate":"async_task_state_update","asyncTaskId":"t1","state":"stopped"}`)
+	f.update("session-1", `{"sessionUpdate":"usage_update","used":1,"size":2}`)
+	waitThread(t, m, codex, "the usage to land", func(th api.ChatThread) bool { return th.Session.ContextUsed == 1 })
+	time.Sleep(100 * time.Millisecond)
+	if n := len(fin.all()); n != 1 {
+		t.Errorf("Finished was told %d times, want once", n)
+	}
+}
+
+// A turn that ended waiting on background work is the finish only if the
+// session wakes when that work ends. When it doesn't — the work's process
+// killed, the session never starting the turn — the turn is reported again,
+// with nothing left running, once: the daemon judges it finished then and
+// reviews it.
+func TestATurnWaitingOnWorkThatEndsWithoutWakingIsFinishedOnce(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchingTurn)
+	m, _ := newManager(t, openStore(t), f)
+	m.wakeGrace = 50 * time.Millisecond
+	var fin finishes
+	m.Finished = fin.add
+	if _, err := m.Send(testAgent, "watch CI"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+	waitFor(t, "the turn to be reported waiting", func() bool { return len(fin.all()) == 1 })
+	if got := fin.all()[0]; len(got.Background) != 1 {
+		t.Fatalf("Finished was told %+v, want it waiting on the watch", got)
+	}
+
+	f.update("session-1", `{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"stopped"}`)
+	waitFor(t, "the turn to be reported finished", func() bool { return len(fin.all()) == 2 })
+	if got := fin.all()[1]; len(got.Background) != 0 || got.State != "completed" {
+		t.Errorf("the second report was %+v, want the turn finished", got)
+	}
+	f.update("session-1", `{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed"}`)
+	time.Sleep(200 * time.Millisecond)
+	if n := len(fin.all()); n != 2 {
+		t.Errorf("Finished was told %d times, want twice", n)
+	}
+}
+
+// The session waking on the work within the grace is the finish: the turn
+// it ended on isn't reported again.
+func TestAWokenTurnIsTheOnlyFinish(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchingTurn)
+	m, _ := newManager(t, openStore(t), f)
+	m.wakeGrace = 100 * time.Millisecond
+	var fin finishes
+	m.Finished = fin.add
+	if _, err := m.Send(testAgent, "watch CI"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+	f.update("session-1", `{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed"}`)
+	f.update("session-1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"CI passed."}}`)
+	f.update("session-1", `{"sessionUpdate":"usage_update","used":2000,"size":200000,"cost":{"amount":0.25,"currency":"USD"},"_meta":{"_claude/origin":{"kind":"task-notification"}}}`)
+	waitThread(t, m, testAgent, "the woken turn to end", turnsEnded(2))
+	time.Sleep(300 * time.Millisecond)
+	if got := fin.all(); len(got) != 2 || len(got[1].Background) != 0 {
+		t.Errorf("Finished was told %+v, want the waiting turn and the woken one", got)
+	}
+}
+
+// The tool exiting takes the work with it, and nothing is left to wake the
+// session: the turn is reported finished at once. Stopping the agent isn't a
+// finish.
+func TestTheToolExitingWhileWaitingFinishesTheTurn(t *testing.T) {
+	t.Parallel()
+	for _, crash := range []bool{true, false} {
+		f := newFakeTool(watchingTurn)
+		m, _ := newManager(t, openStore(t), f)
+		m.wakeGrace = time.Hour
+		var fin finishes
+		m.Finished = fin.add
+		if _, err := m.Send(testAgent, "watch CI"); err != nil {
+			t.Fatal(err)
+		}
+		waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
+		waitFor(t, "the turn to be reported waiting", func() bool { return len(fin.all()) == 1 })
+		if !crash {
+			m.Stop(testAgent.Ref(), "the agent was stopped")
+			time.Sleep(200 * time.Millisecond)
+			if n := len(fin.all()); n != 1 {
+				t.Errorf("stopping the agent reported its turn %d times, want once", n)
+			}
+			continue
+		}
+		f.crash()
+		waitFor(t, "the turn to be reported finished", func() bool { return len(fin.all()) == 2 })
+		if got := fin.all()[1]; len(got.Background) != 0 {
+			t.Errorf("the second report was %+v", got)
+		}
+	}
+}
