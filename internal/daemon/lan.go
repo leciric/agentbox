@@ -663,6 +663,10 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 			s.lanPush(w, r, addr)
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			s.lanAPI(w, r, addr)
+		// Another computer of the AgentBox Connect account, its lead
+		// directing agents here (connectlead.go): over the Connect tunnel only.
+		case via == lanViaConnect && strings.HasPrefix(r.URL.Path, connectPeerPath+"/"):
+			s.connectPeerAPI(w, r, addr)
 		// Another AgentBox the projects are shared with (sharepeers.go).
 		case r.URL.Path == "/share/pair" && r.Method == http.MethodPost:
 			s.sharePair(w, r, addr)
@@ -1282,6 +1286,9 @@ var lanRefused = []struct {
 }{
 	{"Declining an agent's work closes its pull request and stops it: the phone's review sends it back or approves, and Decline is the computer's", []string{
 		"POST /v1/agents/{project}/{agent}/decline",
+	}},
+	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
+		"GET /v1/projects/{project}/machines",
 	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",

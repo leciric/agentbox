@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronDown,
   Copy,
   Link2,
   Lock,
@@ -8,25 +7,20 @@ import {
   ArrowUpRight,
   Monitor,
   RefreshCw,
-  Search,
   Share2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type * as T from "../../shared/api";
 import { api } from "../lib/api";
 import { formatTokens } from "../lib/chat";
 import {
-  choose,
-  matching,
   peerLimit,
   peerStatus,
-  preview,
-  reached,
   remoteAccessLevel,
 } from "../lib/sharePeers";
 import { maxShareSlots, parseSlots } from "../lib/shareSlots";
-import { formatDate, formatDateTime, t, useT } from "../lib/i18n";
+import { formatDateTime, t, useT } from "../lib/i18n";
 import type { SettingGroup } from "../lib/settingsSearch";
 import { cn, errorMessage, timeAgo } from "../lib/utils";
 import { SyncDialog } from "./SyncDialog";
@@ -35,7 +29,6 @@ import { Panel } from "./ui/card";
 import { Field, Input } from "./ui/input";
 import { Select, SelectOption } from "./ui/select";
 import { Switch } from "./ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { SettingNote } from "./ui/settings";
 
 // Settings → Other AgentBoxes: sharing projects with another AgentBox
@@ -44,8 +37,10 @@ import { SettingNote } from "./ui/settings";
 // one is called (ShareSelf) are in Settings → Computers (Computers.tsx). Sharing
 // goes two ways, and the page says which:
 //
-//   - You share: the AgentBoxes given a link, each a row with its access (the
-//     AccessSelect) and, opened, its projects, limits and activity.
+//   - Pair: a one-time link for another AgentBox to paste (it reaches your
+//     projects), or its link pasted here (you reach its projects).
+//   - Who your projects are shared with is each project's Settings → Sharing
+//     (ProjectSharing.tsx), which reuses the pieces exported here.
 //   - Shared with you: the AgentBoxes whose links were pasted here, each a row
 //     with the access its owner gave you, in the same AccessSelect, read-only
 //     since only the owner can change it, and what its leads may message.
@@ -53,17 +48,17 @@ import { SettingNote } from "./ui/settings";
 export function shareGroups(): SettingGroup[] {
   return [
     {
-      id: "share-out",
-      title: t("share.peers.heading"),
-      description: t("share.peers.description"),
+      id: "share-pair",
+      title: t("share.pair.title"),
+      description: t("share.pair.description"),
       cards: true,
       entries: [
         {
-          id: "share-peers",
-          description: t("peers.peersDescription"),
-          label: t("share.peers.heading"),
+          id: "share-pair",
+          description: t("share.pair.giveText"),
+          label: t("share.pair.title"),
           keywords: t("peers.peersKeywords"),
-          render: () => <SharePeers />,
+          render: () => <SharePair />,
         },
       ],
     },
@@ -85,25 +80,8 @@ export function shareGroups(): SettingGroup[] {
   ];
 }
 
-function useShare() {
+export function useShare() {
   return useQuery({ queryKey: ["share"], queryFn: api.share });
-}
-
-// The peer whose card is open, shared by the pairing card (a new peer opens)
-// and the list.
-let openPeer: string | null = null;
-const openListeners = new Set<(id: string | null) => void>();
-function setOpenPeer(id: string | null) {
-  openPeer = id;
-  for (const l of openListeners) l(id);
-}
-function useOpenPeer(): [string | null, (id: string | null) => void] {
-  const [id, setId] = useState(openPeer);
-  useEffect(() => {
-    openListeners.add(setId);
-    return () => void openListeners.delete(setId);
-  }, []);
-  return [id, setOpenPeer];
 }
 
 // The access levels, each allowing what the one before it does and more
@@ -120,7 +98,7 @@ function accessHint(access: string): string {
 // AccessSelect is the one control for access, on both sides: what you give a
 // paired AgentBox (onChange), and what one gave you (no onChange: shown, not
 // changed, since only its owner can). An empty value is unknown yet.
-function AccessSelect({
+export function AccessSelect({
   label,
   value,
   onChange,
@@ -254,7 +232,6 @@ export function SharePair() {
     const fresh = peers.find((p) => !had.includes(p.id));
     if (fresh) {
       setPairing(null);
-      setOpenPeer(fresh.id);
       toast.success(t("peers.pairedToast", { name: fresh.name }));
     }
   }, [peers, pairing, t]);
@@ -336,7 +313,7 @@ export function SharePair() {
   );
 }
 
-function PairingLink({
+export function PairingLink({
   pairing,
   onDone,
 }: {
@@ -381,46 +358,8 @@ function PairingLink({
   );
 }
 
-function SharePeers() {
-  const t = useT();
-  const share = useShare();
-  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
-  const local = useMemo(
-    () => (projects.data ?? []).filter((x) => !x.remote),
-    [projects.data],
-  );
-  const [open, setOpen] = useOpenPeer();
-  const st = share.data;
-  if (!st) return null;
-  return (
-    <Panel data-share-peers>
-      <Direction out>{t("share.direction.out")}</Direction>
-      {st.peers.length === 0 ? (
-        <EmptyList
-          data="peers"
-          title={t("share.peers.emptyTitle")}
-          text={t("share.peers.emptyText")}
-        />
-      ) : (
-        <ul className="divide-y divide-line-faint" data-share-peer-list>
-          {st.peers.map((p) => (
-            <PeerCard
-              key={p.id}
-              peer={p}
-              slots={st.slots}
-              local={local}
-              open={open === p.id}
-              onToggle={() => setOpen(open === p.id ? null : p.id)}
-            />
-          ))}
-        </ul>
-      )}
-    </Panel>
-  );
-}
-
 // usePeerUpdate saves a peer's change, showing it at once.
-function usePeerUpdate(id: string) {
+export function usePeerUpdate(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (req: T.UpdateSharePeerRequest) => api.updateSharePeer(id, req),
@@ -443,7 +382,7 @@ function usePeerUpdate(id: string) {
   });
 }
 
-function StatusDot({ peer }: { peer: T.SharePeer }) {
+export function StatusDot({ peer }: { peer: T.SharePeer }) {
   const status = peerStatus(peer);
   return (
     <span
@@ -456,7 +395,7 @@ function StatusDot({ peer }: { peer: T.SharePeer }) {
   );
 }
 
-function statusText(peer: T.SharePeer): string {
+export function statusText(peer: T.SharePeer): string {
   switch (peerStatus(peer)) {
     case "online":
       return t("share.status.online");
@@ -466,380 +405,13 @@ function statusText(peer: T.SharePeer): string {
   return t("share.status.never");
 }
 
-function accessText(access: string): string {
+export function accessText(access: string): string {
   if (access === "view") return t("peers.access.view");
   if (access === "chat") return t("peers.access.chat");
   return t("peers.access.full");
 }
 
-function PeerCard({
-  peer: p,
-  slots,
-  local,
-  open,
-  onToggle,
-}: {
-  peer: T.SharePeer;
-  slots: number;
-  local: T.Project[];
-  open: boolean;
-  onToggle: () => void;
-}) {
-  const t = useT();
-  const update = usePeerUpdate(p.id);
-  const reach = reached(p, local);
-  const limit = peerLimit(p, slots);
-  const names = preview(
-    reach.map((n) => local.find((x) => x.name === n)?.displayName || n),
-    3,
-  );
-  return (
-    <li
-      className={cn("min-w-0", open && "bg-surface/40")}
-      data-share-peer={p.id}
-    >
-      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 px-5 py-3">
-        <button
-          type="button"
-          aria-expanded={open}
-          data-share-peer-toggle
-          className="-mx-2 -my-1 flex min-w-0 flex-1 basis-64 items-center gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface/60"
-          onClick={onToggle}
-        >
-          <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
-            <Monitor className="size-4" />
-            <StatusDot peer={p} />
-          </span>
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-ui font-medium text-primary">
-                {p.name}
-              </span>
-              <span
-                className={cn(
-                  "shrink-0 text-caption",
-                  p.online ? "text-emerald-300" : "text-subtle",
-                )}
-              >
-                {statusText(p)}
-              </span>
-            </span>
-            <span
-              className="truncate text-caption text-subtle"
-              data-share-summary
-            >
-              {p.allProjects
-                ? t("share.summary.all")
-                : t("share.summary.projects", { count: reach.length })}
-              {" · "}
-              {t("share.summary.slots", { n: limit })}
-            </span>
-            {!p.allProjects && reach.length > 0 && (
-              <span
-                className="truncate text-caption text-faint"
-                data-share-names
-              >
-                {names.names.join(", ")}
-                {names.more > 0 &&
-                  ` ${t("share.summary.more", { n: names.more })}`}
-              </span>
-            )}
-          </span>
-          {p.running > 0 && (
-            <span className="shrink-0 rounded-full bg-brand-500/15 px-2 py-0.5 text-caption tabular-nums text-brand-300">
-              {t("share.summary.running", { n: p.running })}
-            </span>
-          )}
-          <ChevronDown
-            className={cn(
-              "size-4 shrink-0 text-subtle transition-transform",
-              open && "rotate-180",
-            )}
-          />
-        </button>
-        <AccessSelect
-          label={t("share.access.theirs")}
-          value={p.access || "full"}
-          data="out"
-          onChange={(access) => update.mutate({ access })}
-        />
-      </div>
-      {open && <PeerEditor peer={p} slots={slots} local={local} />}
-    </li>
-  );
-}
-
-function PeerEditor({
-  peer: p,
-  slots,
-  local,
-}: {
-  peer: T.SharePeer;
-  slots: number;
-  local: T.Project[];
-}) {
-  const t = useT();
-  const queryClient = useQueryClient();
-  const [confirm, setConfirm] = useState(false);
-  const revoke = useMutation({
-    mutationFn: () => api.removeSharePeer(p.id),
-    onSuccess: () => {
-      toast(t("peers.unpairedToast", { name: p.name }));
-      void queryClient.invalidateQueries({ queryKey: ["share"] });
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-  return (
-    <div
-      className="grid min-w-0 gap-3 px-5 pb-4 sm:pl-16"
-      data-share-editor={p.id}
-    >
-      <Tabs defaultValue="projects" className="grid min-w-0 gap-3">
-        <TabsList className="justify-self-start">
-          <TabsTrigger value="projects">{t("share.tab.projects")}</TabsTrigger>
-          <TabsTrigger value="permissions">
-            {t("share.tab.permissions")}
-          </TabsTrigger>
-          <TabsTrigger value="activity">{t("share.tab.activity")}</TabsTrigger>
-        </TabsList>
-        <TabsContent value="projects" className="min-w-0">
-          <ProjectPicker peer={p} local={local} />
-        </TabsContent>
-        <TabsContent value="permissions" className="min-w-0">
-          <PeerPermissions peer={p} slots={slots} />
-        </TabsContent>
-        <TabsContent value="activity" className="min-w-0">
-          <PeerActivity peer={p} />
-        </TabsContent>
-      </Tabs>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-line-faint pt-3">
-        <p className="min-w-0 flex-1 break-words text-caption text-faint [overflow-wrap:anywhere]">
-          {t("defaults.phone.pairedOn", {
-            date: formatDate(new Date(p.paired)),
-          })}
-          {p.lastAddr &&
-            ` · ${t("defaults.phone.fromAddr", { addr: p.lastAddr })}`}
-        </p>
-        {confirm ? (
-          <div
-            className="flex shrink-0 items-center gap-2"
-            data-share-unpair-confirm
-          >
-            <span className="text-caption text-secondary">
-              {t("share.unpair.confirm", { name: p.name })}
-            </span>
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={revoke.isPending}
-              onClick={() => revoke.mutate()}
-            >
-              {t("defaults.phone.unpair")}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-              {t("common.cancel")}
-            </Button>
-          </div>
-        ) : (
-          <Button
-            size="sm"
-            variant="danger"
-            className="shrink-0"
-            data-share-unpair
-            onClick={() => setConfirm(true)}
-          >
-            {t("defaults.phone.unpair")}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ProjectPicker chooses what a peer reaches: every project, or those ticked,
-// found by search and turned on or off together.
-function ProjectPicker({
-  peer: p,
-  local,
-}: {
-  peer: T.SharePeer;
-  local: T.Project[];
-}) {
-  const t = useT();
-  const update = usePeerUpdate(p.id);
-  const [query, setQuery] = useState("");
-  const [only, setOnly] = useState(false);
-  const order = local.map((x) => x.name);
-  const selected = reached({ allProjects: false, projects: p.projects }, local);
-  const chosen = new Set(selected);
-  const shown = matching(
-    only ? local.filter((x) => chosen.has(x.name)) : local,
-    query,
-  );
-  const save = (next: string[]) => update.mutate({ projects: next });
-  const allShownOn = shown.length > 0 && shown.every((x) => chosen.has(x.name));
-  const noneShownOn = shown.every((x) => !chosen.has(x.name));
-  return (
-    <div className="grid min-w-0 gap-3" data-share-projects>
-      <label className="flex min-w-0 items-start gap-3">
-        <Switch
-          className="mt-0.5"
-          checked={p.allProjects}
-          data-share-all
-          onCheckedChange={(on) => update.mutate({ allProjects: on })}
-        />
-        <span className="grid min-w-0 gap-0.5">
-          <span className="text-ui text-secondary">
-            {t("share.projects.all")}
-          </span>
-          <span className="text-caption text-subtle">
-            {t("share.projects.allHint", { count: local.length })}
-          </span>
-        </span>
-      </label>
-      {!p.allProjects && (
-        <div className="grid min-w-0 overflow-hidden rounded-xl border border-line">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line-faint px-2.5 py-2">
-            <div className="relative min-w-40 flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-subtle" />
-              <Input
-                className="h-8 pl-8"
-                data-share-search
-                aria-label={t("share.projects.search")}
-                placeholder={t("share.projects.search")}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-            <TabsList>
-              <button
-                type="button"
-                aria-pressed={!only}
-                className={segment(!only)}
-                onClick={() => setOnly(false)}
-              >
-                {t("share.projects.showAll", { n: local.length })}
-              </button>
-              <button
-                type="button"
-                aria-pressed={only}
-                data-share-only-selected
-                className={segment(only)}
-                onClick={() => setOnly(true)}
-              >
-                {t("share.projects.showSelected", { n: selected.length })}
-              </button>
-            </TabsList>
-          </div>
-          <div className="flex min-w-0 items-center gap-2 px-3 py-1.5 text-caption">
-            <span
-              className="min-w-0 flex-1 truncate tabular-nums text-subtle"
-              data-share-count
-            >
-              {t("share.projects.count", {
-                selected: selected.length,
-                total: local.length,
-              })}
-            </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2"
-              data-share-select-all
-              disabled={allShownOn}
-              onClick={() =>
-                save(
-                  choose(
-                    selected,
-                    shown.map((x) => x.name),
-                    true,
-                    order,
-                  ),
-                )
-              }
-            >
-              {query
-                ? t("share.projects.selectShown", { n: shown.length })
-                : t("share.projects.selectAll")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 px-2"
-              data-share-select-none
-              disabled={noneShownOn}
-              onClick={() =>
-                save(
-                  choose(
-                    selected,
-                    shown.map((x) => x.name),
-                    false,
-                    order,
-                  ),
-                )
-              }
-            >
-              {t("share.projects.selectNone")}
-            </Button>
-          </div>
-          {shown.length === 0 ? (
-            <p className="px-3 pb-3 text-caption text-subtle">
-              {query
-                ? t("share.projects.noMatch", { query })
-                : t("peers.nothingShared")}
-            </p>
-          ) : (
-            <ul
-              className="grid max-h-72 min-w-0 grid-cols-1 gap-px overflow-y-auto px-1.5 pb-1.5 sm:grid-cols-2"
-              data-share-project-list
-            >
-              {shown.map((x) => {
-                const on = chosen.has(x.name);
-                return (
-                  <li key={x.name} className="min-w-0">
-                    <label
-                      data-share-project={x.name}
-                      className={cn(
-                        "flex min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-ui transition-colors",
-                        on
-                          ? "bg-brand-500/10 text-primary"
-                          : "text-secondary hover:bg-surface",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        className="size-3.5 shrink-0 accent-brand-500"
-                        checked={on}
-                        onChange={(e) =>
-                          save(
-                            choose(selected, [x.name], e.target.checked, order),
-                          )
-                        }
-                      />
-                      <span className="min-w-0 truncate">
-                        {x.displayName || x.name}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-const segment = (on: boolean) =>
-  cn(
-    "inline-flex h-7 items-center whitespace-nowrap rounded-md px-2.5 text-caption font-medium tabular-nums transition-all",
-    on
-      ? "bg-surface-strong text-title shadow-[0_1px_2px_var(--ab-shadow-soft)]"
-      : "text-muted hover:text-primary",
-  );
-
-function PeerPermissions({
+export function PeerPermissions({
   peer: p,
   slots,
 }: {
@@ -957,7 +529,7 @@ function PeerSwitch({
 
 // PeerActivity is what a paired AgentBox spent and did here, the newest
 // first, with when (internal/daemon/shareactivity.go).
-function PeerActivity({ peer }: { peer: T.SharePeer }) {
+export function PeerActivity({ peer }: { peer: T.SharePeer }) {
   const t = useT();
   const [limit, setLimit] = useState(8);
   const acts = useQuery({

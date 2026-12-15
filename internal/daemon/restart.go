@@ -205,6 +205,7 @@ func (s *Server) continueTurnsBut(ctx context.Context, adopted map[string]bool) 
 		}
 		items = append(items, it)
 	}
+	s.finishStranded(ctx, agents, resuming)
 	for _, a := range agents {
 		if a.Hold == state.HoldMemory && !a.IsLead() && a.Status == state.AgentReady && !resuming[a.Ref()] {
 			items = append(items, resumeItem{ref: a.Ref(), made: a.CreatedAt, agent: a})
@@ -222,6 +223,24 @@ func (s *Server) continueTurnsBut(ctx context.Context, adopted map[string]bool) 
 		return
 	}
 	s.resumeInTurn(ctx, items)
+}
+
+// finishStranded reports as finished the agents whose last turn ended
+// waiting on background work nothing can wake them from now (chat.Stranded):
+// the daemon that judged them waiting is gone, and with it what would have
+// told it the work ended. Without this they never reach Ready to review,
+// which counts only a finish, and the lead never hears. Agents whose turn
+// is being carried on are left to that turn.
+func (s *Server) finishStranded(ctx context.Context, agents []state.Agent, resuming map[string]bool) {
+	for _, a := range agents {
+		if a.IsLead() || resuming[a.Ref()] || a.Status == state.AgentCreating {
+			continue
+		}
+		if end, ok := s.chat.Stranded(a); ok {
+			s.logf("chat %s: its last turn waited on background work nothing can wake it from now; reporting it finished", a.Ref())
+			s.noticeAgentFinished(ctx, a, end)
+		}
+	}
 }
 
 // resumeInTurn adds items to the line and, unless it is already being gone
