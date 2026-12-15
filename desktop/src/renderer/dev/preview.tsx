@@ -869,6 +869,17 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // The account's other computers, for the "Runs on" picker: one online, one
+    // waiting for approval, one long offline.
+    if (method === 'GET' && path === '/v1/connect/machines') {
+      const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+      const machines: T.ConnectMachine[] = [
+        { id: 'k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', url: '', lastSeen: ago(1), connected: true },
+        { id: 'z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', url: '', lastSeen: ago(90), connected: false, approvalCode: 'QX4-7KP' },
+        { id: 'h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', url: '', lastSeen: ago(60 * 26), connected: false },
+      ];
+      return { status: 200, body: JSON.stringify({ machines } satisfies T.ConnectMachines), contentType: 'application/json' };
+    }
     // A paired AgentBox this one pasted the link of, which a move can go to,
     // and one that can't be reached now.
     if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
