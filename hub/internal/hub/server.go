@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -60,6 +61,11 @@ type Server struct {
 	// and its users. The owner alone still recovers the hub with a setup
 	// link and can't be removed. Off, only the owner is its admin.
 	EveryoneAdmin bool
+	// TrustedProxies are the addresses of the proxies in front of the hub
+	// (an Ingress controller, a load balancer that terminates HTTP), whose
+	// X-Forwarded-For it believes (clientIP). Empty: none, and each
+	// request's client is the address it came from.
+	TrustedProxies []netip.Prefix
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int
@@ -328,12 +334,79 @@ func bearer(r *http.Request) string {
 	return strings.TrimSpace(token)
 }
 
-func clientIP(r *http.Request) string {
+// clientIP is the address a request came from: the peer's, unless the peer
+// is one of TrustedProxies, when it is the X-Forwarded-For entry the last
+// proxy outside them added. Read from the right, entries only a trusted
+// proxy can have written: what a client put in the header itself is to their
+// left, and is never taken. Behind an Ingress without this, every phone and
+// browser is the Ingress, and the limits on failed sign-ins and pairing
+// codes, and the AgentBox server's on phones' codes (which it is passed in
+// X-Forwarded-For), lock out everyone for one person's mistakes.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if !s.trustedProxy(host) {
+		return host
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hops = append(hops, h)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		ip, err := netip.ParseAddr(hops[i])
+		if err != nil {
+			// Not an address: nothing to its left can be believed either.
+			return host
+		}
+		host = ip.Unmap().String()
+		if !s.trustedProxy(host) {
+			return host
+		}
 	}
 	return host
+}
+
+// trustedProxy reports whether addr is one of TrustedProxies.
+func (s *Server) trustedProxy(addr string) bool {
+	if len(s.TrustedProxies) == 0 {
+		return false
+	}
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range s.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies reads TrustedProxies from a list separated by commas
+// or spaces of addresses (10.0.0.7) and ranges (10.0.0.0/8).
+func ParseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(f)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxies: %q is neither an address nor a range like 10.0.0.0/8", f)
+		}
+		ip = ip.Unmap()
+		out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return out, nil
 }
 
 // tooManyFailures reports whether an address failed to sign in 10 times in the
@@ -405,7 +478,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if !sameOrigin(r) {
 		return errOrigin
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.tooManyFailures(ip, false) {
 		return httpError{http.StatusTooManyRequests, "too many failed sign-ins from this address: try again in a few minutes"}
 	}
@@ -609,7 +682,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	version, hostname := r.Header.Get(hubapi.HeaderVersion), r.Header.Get(hubapi.HeaderHostname)
-	if t := s.attachEnvironment(r.Context(), e, session, nil, version, hostname, clientIP(r)); t != nil {
+	if t := s.attachEnvironment(r.Context(), e, session, nil, version, hostname, s.clientIP(r)); t != nil {
 		s.holdEnvironment(r.Context(), e, t, version, hostname)
 	}
 	return nil

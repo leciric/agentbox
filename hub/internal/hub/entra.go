@@ -480,7 +480,7 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	claims, err := s.Entra.verifyIDToken(ctx, token, f.Nonce, time.Now())
 	if err != nil {
-		s.logf("sign in with Microsoft from %s refused: %v", clientIP(r), err)
+		s.logf("sign in with Microsoft from %s refused: %v", s.clientIP(r), err)
 		s.entraPage(w, r, http.StatusUnauthorized, "The hub couldn't verify Microsoft's answer, so it didn't sign you in.")
 		return
 	}
@@ -507,7 +507,7 @@ func (s *Server) entraCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setCookie(w, r, tok, sess.ExpiresAt)
-	s.logf("%s signed in with Microsoft (%s) from %s (%s)", cmpOr(u.Email, u.ID), username, clientIP(r), f.Label)
+	s.logf("%s signed in with Microsoft (%s) from %s (%s)", cmpOr(u.Email, u.ID), username, s.clientIP(r), f.Label)
 	http.Redirect(w, r, f.Next, http.StatusSeeOther)
 }
 
@@ -519,12 +519,12 @@ func (s *Server) entraLinkByEmail(r *http.Request, claims entraClaims, username 
 	email := strings.TrimSpace(cmpOr(claims.Email, claims.PreferredUsername))
 	who := cmpOr(email, cmpOr(username, "The Microsoft account you signed in with"))
 	if claims.guest() {
-		s.logf("sign in with Microsoft refused for %q (oid %s, idp %s) from %s: a guest of the tenant isn't matched by email", email, claims.ObjectID, claims.IdentityProvider, clientIP(r))
+		s.logf("sign in with Microsoft refused for %q (oid %s, idp %s) from %s: a guest of the tenant isn't matched by email", email, claims.ObjectID, claims.IdentityProvider, s.clientIP(r))
 		return User{}, http.StatusForbidden, fmt.Sprintf("%s is a guest in this hub's Microsoft directory, and a guest's email isn't checked by it, so the hub doesn't sign guests in by email: ask the hub's owner to add an account of the directory's own.", who)
 	}
 	u, err := s.Store.UserByEmail(ctx, email)
 	if errors.Is(err, ErrNotFound) {
-		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not added", email, claims.ObjectID, clientIP(r))
+		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: not added", email, claims.ObjectID, s.clientIP(r))
 		return User{}, http.StatusForbidden, fmt.Sprintf("%s hasn't been added to this hub: ask its owner to add your email. If you are its owner, sign in another way, then choose “Link Microsoft account” on the Devices page.", who)
 	} else if err != nil {
 		return User{}, http.StatusInternalServerError, err.Error()
@@ -533,7 +533,7 @@ func (s *Server) entraLinkByEmail(r *http.Request, claims entraClaims, username 
 	// account keeps it, and no other takes it over by having the email.
 	err = s.Store.AddEntraLink(ctx, EntraLink{UserID: u.ID, TenantID: claims.TenantID, ObjectID: claims.ObjectID, Username: cmpOr(username, email), CreatedAt: time.Now()})
 	if errors.Is(err, ErrExists) {
-		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: its user is linked to another object ID", email, claims.ObjectID, clientIP(r))
+		s.logf("sign in with Microsoft refused for %q (oid %s) from %s: its user is linked to another object ID", email, claims.ObjectID, s.clientIP(r))
 		return User{}, http.StatusForbidden, fmt.Sprintf("The account for %s on this hub is already linked to another Microsoft account: sign in with that one, or ask the hub's owner.", who)
 	} else if err != nil {
 		return User{}, http.StatusInternalServerError, err.Error()

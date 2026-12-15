@@ -145,7 +145,8 @@ type Setup struct {
 	// GitToken is the GitHub token the runner clones and pushes with, kept in
 	// its tmpfs.
 	GitToken string `json:"gitToken,omitempty"`
-	// GitName and GitEmail sign the work-in-progress commits.
+	// GitName and GitEmail are who the agent commits as, set in the
+	// clone's config, and sign the work-in-progress commits.
 	GitName  string `json:"gitName,omitempty"`
 	GitEmail string `json:"gitEmail,omitempty"`
 	// Files are written before the clone: the AI tools' logins, the

@@ -152,6 +152,12 @@ spec:
             - name: AGENTBOX_HUB_URL
               value: {{ . | trimSuffix "/" | quote }}
             {{- end }}
+            {{- with .Values.hub.trustedProxies }}
+            # The proxies whose X-Forwarded-For names the client: the limits
+            # on failed sign-ins and phones' codes count each client by it.
+            - name: AGENTBOX_HUB_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.hub.auth.everyoneAdmin }}
             # Every signed-in user has the owner's rights.
             - name: AGENTBOX_HUB_EVERYONE_ADMIN

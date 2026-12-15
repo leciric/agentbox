@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -421,5 +424,173 @@ func TestServerClosesItsStoreWhenItsPoolCantBeSaved(t *testing.T) {
 	}
 	if _, err := srv.store.Projects(context.Background()); err == nil {
 		t.Error("the store is still open")
+	}
+}
+
+// An AgentBox server's doctor checks what applies to it: its pool and
+// whether the hub answers, its disk, git, GitHub, and the logins and tools.
+// No Incus, user mapping, storage pool or image, and no host setup to run.
+func TestServerDoctorChecksOnlyWhatApplies(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t)
+	down := errors.New("dial tcp: connection refused")
+	var hubDown atomic.Bool
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.probe = func(_ context.Context, u string) error {
+			if hubDown.Load() && u == hub.URL {
+				return down
+			}
+			return nil
+		}
+	})
+	ctx := context.Background()
+	report, err := d.client.Doctor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range report.Checks {
+		ids = append(ids, c.ID)
+		if strings.Contains(c.Fix, "host setup") || strings.Contains(c.Message, "Incus") {
+			t.Errorf("%s speaks of the host's Incus on a server: %+v", c.ID, c)
+		}
+	}
+	if got, want := strings.Join(ids, " "), "daemon pool disk git network-github ai-login ai-tool gh github"; got != want {
+		t.Errorf("checks = %s\nwant      %s", got, want)
+	}
+	if c := doctorCheck(t, report, "pool"); c.Status != api.DoctorOK || !strings.Contains(c.Message, "answers") {
+		t.Errorf("pool = %+v; want ok, its hub answering", c)
+	}
+	if c := doctorCheck(t, report, "git"); c.Status != api.DoctorOK {
+		t.Errorf("git = %+v", c)
+	}
+
+	hubDown.Store(true)
+	if report, err = d.client.Doctor(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if c := doctorCheck(t, report, "pool"); c.Status != api.DoctorFail || !strings.Contains(c.Message, "connection refused") || c.Fix == "" {
+		t.Errorf("pool, its hub down = %+v; want a failure saying why, with a fix", c)
+	}
+	// --fix has nothing of Incus's or the image's to start.
+	if res, err := d.client.DoctorFix(ctx, api.DoctorFixRequest{}); err != nil || len(res.Fixes) != 0 {
+		t.Errorf("DoctorFix = %+v, %v; want nothing started", res.Fixes, err)
+	}
+	noIncusAsked(t, d)
+}
+
+// hungUp is the answer to an asker that went away (an ingress that timed
+// out): nothing written to it arrives.
+type hungUp struct{ h http.Header }
+
+func (w *hungUp) Header() http.Header       { return w.h }
+func (w *hungUp) WriteHeader(int)           {}
+func (w *hungUp) Write([]byte) (int, error) { return 0, errors.New("write: broken pipe") }
+
+// A clone whose asker hung up before its answer goes on holding its folder:
+// the same link asked for again is refused, rather than finding a folder
+// with no project and clearing the first clone's checkout out from under it.
+func TestServerCloneOutlivesItsAsker(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t)
+	fixture := ""
+	cloning, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.cloneHook = func(ctx context.Context, repo, dest string) error {
+			if err := cloneFrom(fixture)(ctx, repo, dest); err != nil {
+				return err
+			}
+			first := false
+			once.Do(func() { first = true; close(cloning) })
+			if first {
+				<-release
+			}
+			return nil
+		}
+	})
+	var releaseOnce sync.Once
+	letGo := func() { releaseOnce.Do(func() { close(release) }) }
+	defer letGo() // a failure below mustn't leave the clone, and the daemon's shutdown, waiting
+	ctx := context.Background()
+	fixture = githubFixture(t, d, "hello-stack")
+	req := httptest.NewRequest("POST", "/v1/projects/clone", strings.NewReader(`{"url":"https://github.com/acme/hello-stack"}`))
+	if err := d.srv.cloneProject(&hungUp{h: http.Header{}}, req); err == nil {
+		t.Fatal("answering an asker that hung up succeeded")
+	}
+	<-cloning
+	dest := filepath.Join(d.paths.Data, "checkouts", "hello-stack")
+	if _, err := d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"}); err == nil || !strings.Contains(err.Error(), "being cloned into already") {
+		t.Errorf("asking again while the first clone runs = %v; want it refused", err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
+		t.Fatalf("the first clone's checkout after asking again: %v", err)
+	}
+	letGo()
+	jobs, err := d.client.Jobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, j := range jobs {
+		if j.Kind == "clone" {
+			id = j.ID
+		}
+	}
+	if j := waitJobDone(t, d, id); j.Status != api.JobSucceeded {
+		t.Fatalf("the first clone = %+v", j)
+	}
+	if p, err := d.srv.store.Project(ctx, "hello-stack"); err != nil || p.Root != dest {
+		t.Fatalf("the project = %+v, %v; want it in %s", p, err, dest)
+	}
+}
+
+// Many clones of one link at once: one clones, the others are refused, and
+// none takes another's folder away.
+func TestServerClonesOfOneLinkAtOnce(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t)
+	fixture := ""
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.cloneHook = func(ctx context.Context, repo, dest string) error {
+			time.Sleep(50 * time.Millisecond) // long enough for the others to arrive
+			return cloneFrom(fixture)(ctx, repo, dest)
+		}
+	})
+	ctx := context.Background()
+	fixture = githubFixture(t, d, "hello-stack")
+	const n = 8
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var started []string
+	for range n {
+		wg.Go(func() {
+			j, err := d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+			if err != nil {
+				if !strings.Contains(err.Error(), "already") {
+					t.Errorf("a refused clone = %v", err)
+				}
+				return
+			}
+			mu.Lock()
+			started = append(started, j.ID)
+			mu.Unlock()
+		})
+	}
+	wg.Wait()
+	if len(started) != 1 {
+		t.Fatalf("%d of %d clones started; want 1", len(started), n)
+	}
+	if j := waitJobDone(t, d, started[0]); j.Status != api.JobSucceeded {
+		t.Fatalf("the clone = %+v", j)
+	}
+	dest := filepath.Join(d.paths.Data, "checkouts", "hello-stack")
+	if _, err := os.Stat(filepath.Join(dest, "README.md")); err != nil {
+		if entries, _ := os.ReadDir(dest); len(entries) == 0 {
+			t.Fatalf("the checkout is empty or gone after the others: %v", err)
+		}
+	}
+	if p, err := d.srv.store.Project(ctx, "hello-stack"); err != nil || p.Root != dest {
+		t.Fatalf("the project = %+v, %v", p, err)
 	}
 }

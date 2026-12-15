@@ -128,7 +128,7 @@ func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) error {
 	}
 	now := time.Now()
 	secret := newToken(hubapi.PairingSecretPrefix)
-	p := pairing{SecretHash: hashToken(secret), Req: req, Address: clientIP(r), Created: now, Expires: now.Add(pairingLifetime), Status: hubapi.PairPending}
+	p := pairing{SecretHash: hashToken(secret), Req: req, Address: s.clientIP(r), Created: now, Expires: now.Add(pairingLifetime), Status: hubapi.PairPending}
 	ctx := r.Context()
 	n, err := s.Store.CountEphemeral(ctx, ephPairing, p.Address, now)
 	if err != nil {
@@ -387,7 +387,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	if !strings.HasPrefix(req.Secret, hubapi.SetupSecretPrefix) {
 		return httpError{http.StatusUnauthorized, "that isn't a setup link"}
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.tooManyFailures(ip, false) {
 		return httpError{http.StatusTooManyRequests, "too many wrong links from this address: try again in a few minutes"}
 	}

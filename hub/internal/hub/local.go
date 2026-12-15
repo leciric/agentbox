@@ -166,7 +166,7 @@ func (s *Server) phoneProxy(e Environment, session *yamux.Session) *httputil.Rev
 			if secure(in) {
 				proto = "https"
 			}
-			pr.Out.Header.Set("X-Forwarded-For", clientIP(in))
+			pr.Out.Header.Set("X-Forwarded-For", s.clientIP(in))
 			pr.Out.Header.Set("X-Forwarded-Host", in.Host)
 			pr.Out.Header.Set("X-Forwarded-Proto", proto)
 		},
