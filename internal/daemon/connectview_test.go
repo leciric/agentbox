@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/connect"
 	"agentbox/internal/credentials"
 	"agentbox/internal/state"
 )
@@ -35,6 +36,9 @@ func TestSplitMount(t *testing.T) {
 
 func TestMountRenamer(t *testing.T) {
 	rn := mountRenamer{local: "pawly", remote: "pawly-2", machine: "mb", on: &api.OnComputer{ID: "mb", Name: "Laptop", Online: true}}
+	if out := string(rn.rename([]byte(`{"id":"m1","agent":"pawly-2/agent-03","kind":"screenshot"}`))); !strings.Contains(out, `"id":"m1@mb"`) || !strings.Contains(out, `"agent":"pawly/agent-03@mb"`) {
+		t.Errorf("a media item = %s", out)
+	}
 	in := `[{"ref":"pawly-2/agent-03","project":"pawly-2","name":"agent-03","worktree":"/w","n":12345678901234567},` +
 		`{"ref":"pawly-2/lead","id":"main","topic":"Release","project":"pawly-2"},` +
 		`{"agent":"pawly-2/lead.x1","seq":3,"item":{"text":"pawly-2/agent-03 is a ref in words"}}]`
@@ -195,13 +199,36 @@ func TestConnectComputersAgentsOpenHere(t *testing.T) {
 		}
 	})
 
+	t.Run("its media", func(t *testing.T) {
+		note, err := m.desk.client.AddNote(ctx, ref, api.NoteRequest{Text: "Picker done"})
+		if err != nil || note.ID == "" || !strings.HasSuffix(note.ID, "@mB") || note.Agent != ref {
+			t.Fatalf("a note through desk = %+v, %v", note, err)
+		}
+		items, err := m.desk.client.Media(ctx, ref)
+		if err != nil || len(items) == 0 || items[0].ID != note.ID {
+			t.Fatalf("its media through desk = %+v, %v", items, err)
+		}
+		if got, err := m.desk.client.MediaItem(ctx, note.ID); err != nil || got.ID != note.ID {
+			t.Errorf("the item by its id through desk = %+v, %v", got, err)
+		}
+	})
+
 	t.Run("the whole computer is an environment", func(t *testing.T) {
 		code, body := socketGet(t, m.desk, "/v1/connect/machines/mB/api/v1/projects")
 		if code != 200 || !strings.Contains(body, `"hello-stack"`) {
 			t.Errorf("laptop's projects through desk: %d %s", code, body)
 		}
+		code, body = socketGet(t, m.desk, "/v1/connect/machines/mB/api/v1/secrets")
+		if code != http.StatusForbidden || !strings.Contains(body, "can't reach secrets") {
+			t.Errorf("laptop's secrets through desk: %d %s", code, body)
+		}
+		// Showing its agents reaches only what that needs.
+		err := m.desk.srv.connectCall(ctx, connect.Peer{ID: "mB", Name: "Laptop"}, http.MethodGet, connectAPIPath+"/v1/projects", nil, nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "only its agents and chats") {
+			t.Errorf("laptop's projects through the agents' path: %v", err)
+		}
 		code, body = socketGet(t, m.desk, "/v1/connect/machines/mB/api/v1/connect/status")
-		if code != http.StatusForbidden || !strings.Contains(body, "only its agents, projects and chats") {
+		if code != http.StatusForbidden || !strings.Contains(body, "can't reach the AgentBox Connect sign-in") {
 			t.Errorf("laptop's Connect sign-in through desk: %d %s", code, body)
 		}
 	})
@@ -391,5 +418,71 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 	}
 	if _, err := b.client.SendChat(ctx, off[0].Ref, "still there?"); err == nil || !strings.Contains(err.Error(), "Desk is offline") {
 		t.Errorf("writing to Desk's session with it off: %v", err)
+	}
+}
+
+// TestConnectRefusal is what another computer of the account may send: its
+// agents' and sessions' routes through /lan/peer/api/, and the whole
+// computer through /lan/peer/env/ but for each group connectNever keeps.
+func TestConnectRefusal(t *testing.T) {
+	agentView := []string{
+		"GET /v1/agents",
+		"GET /v1/agents/pawly/agent-01",
+		"GET /v1/agents/pawly/agent-01/chat",
+		"POST /v1/agents/pawly/agent-01/chat/messages",
+		"GET /v1/agents/pawly/agent-01/terminal",
+		"GET /v1/agents/pawly/agent-01/files/list",
+		"GET /v1/agents/pawly/agent-01/diff",
+		"GET /v1/agents/pawly/agent-01/browser/view",
+		"GET /v1/agents/pawly/agent-01/media",
+		"GET /v1/media/20261215T221040-bb642f/file",
+		"POST /v1/agents/pawly/agent-01/review",
+		"POST /v1/agents/pawly/agent-01/stop",
+		"GET /v1/archived-agents/pawly/agent-01/chat",
+		"GET /v1/projects/pawly/sessions",
+		"POST /v1/projects/pawly/sessions/plan/seen",
+		"GET /v1/projects/pawly/chat",
+		"POST /v1/projects/pawly/chat/messages",
+		"GET /v1/projects/pawly/questions",
+		"POST /v1/projects/pawly/questions/q1/answer",
+		"GET /v1/projects/pawly/review",
+		"GET /v1/projects/pawly/fleet",
+	}
+	for _, line := range agentView {
+		method, route, _ := strings.Cut(line, " ")
+		for _, whole := range []bool{false, true} {
+			if why := connectRefusal(method, route, whole); why != "" {
+				t.Errorf("%s (whole %v) refused: %s", line, whole, why)
+			}
+		}
+	}
+	// The rest of the computer: only a window switched to it.
+	for _, line := range []string{"GET /v1/projects", "GET /v1/settings", "PATCH /v1/projects/pawly", "POST /v1/projects/pawly/sessions", "GET /v1/jobs", "GET /v1/media"} {
+		method, route, _ := strings.Cut(line, " ")
+		if why := connectRefusal(method, route, false); !strings.Contains(why, "only its agents and chats") {
+			t.Errorf("%s through /lan/peer/api/: %q", line, why)
+		}
+		if why := connectRefusal(method, route, true); why != "" {
+			t.Errorf("%s through /lan/peer/env/ refused: %s", line, why)
+		}
+	}
+	// Never, by group, through either.
+	for group, lines := range map[string][]string{
+		"secrets":                                  {"GET /v1/secrets", "PUT /v1/secrets/GH", "GET /v1/projects/pawly/secrets", "GET /v1/agents/pawly/agent-01/secrets"},
+		"AI accounts' credentials and logins":      {"GET /v1/auth/claude", "POST /v1/auth/codex/login", "GET /v1/auth/account-profiles", "GET /v1/projects/pawly/browser-cookies", "GET /v1/agents/pawly/agent-01/credentials"},
+		"the AgentBox Connect sign-in and linking": {"GET /v1/connect/status", "POST /v1/connect/link", "POST /v1/connect/machines/m1/open"},
+		"pairing and sharing":                      {"POST /v1/lan/pairings", "POST /v1/share/pairings", "PUT /v1/remote", "GET /v1/paired-leads"},
+		"minting tokens":                           {"PUT /v1/pools/gpu", "GET /v1/pools"},
+		"debugging":                                {"GET /debug/pprof/heap", "GET /v1/diagnostics/files", "GET /v1/processes"},
+		"files outside the agents' worktrees":      {"POST /v1/projects", "POST /v1/projects/clone", "GET /v1/projects/pawly/files/read", "POST /v1/transfer/export", "POST /v1/skills/scan", "POST /v1/reports", "GET /v1/preview"},
+	} {
+		for _, line := range lines {
+			method, route, _ := strings.Cut(line, " ")
+			for _, whole := range []bool{false, true} {
+				if why := connectRefusal(method, route, whole); !strings.Contains(why, "can't reach "+group) {
+					t.Errorf("%s (whole %v): %q, want refused as %s", line, whole, why, group)
+				}
+			}
+		}
 	}
 }

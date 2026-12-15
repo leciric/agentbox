@@ -441,9 +441,13 @@ func (s *Server) serveConnectPeer(w http.ResponseWriter, r *http.Request, p stat
 	case r.Method == http.MethodPost && path == "/events":
 		return s.peerEventIn(w, r, peer)
 	case strings.HasPrefix(path, "/api/"):
-		// The app on that computer, showing this one's agents, sessions or
-		// the whole of it (connectview.go).
-		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/api"))
+		// The app on that computer, showing this one's agents and sessions
+		// (connectview.go).
+		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/api"), false)
+		return nil
+	case strings.HasPrefix(path, "/env/"):
+		// A window there switched to this computer.
+		s.connectPeerServeAPI(w, r, strings.TrimPrefix(path, "/env"), true)
 		return nil
 	case r.Method == http.MethodGet && path == "/stream":
 		s.connectPeerStream(w, r)

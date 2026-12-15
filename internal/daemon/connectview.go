@@ -63,20 +63,31 @@ import (
 // computer, its events as server-sent events like this daemon's own
 // (connectEnvironment); main/connection.ts sends a window's requests there.
 //
-// The other computer serves /lan/peer/api/ (connectPeerServeAPI) and
+// The other computer serves /lan/peer/api/, /lan/peer/env/ and
 // /lan/peer/stream only for a session the service asked for on behalf of
 // one of the account's computers (state.Phone.ConnectMachine), as its lead's
-// routes: the account's computers are the same person's. It refuses what
-// would reach further than that computer's own agents and projects
-// (connectNever): its credentials and secrets, its Connect sign-in, pairing
-// and the sessions of other devices.
+// routes; never a phone's, a QR-paired device's or a share peer's.
+//
+//   - /lan/peer/api/ is what showing its agents and sessions here needs, and
+//     nothing else (connectAgentRoutes): agents, their chats, terminals,
+//     files, diffs, desktops, media and reviews, and the project's chat
+//     sessions, questions, review list and fleet.
+//   - /lan/peer/env/ is the whole computer, for a window switched to it: the
+//     user's decision (PR #1075), since both computers are the same
+//     person's and the other should feel local, its projects that aren't
+//     synced included. Even so it refuses (connectNever) secret values, AI
+//     accounts' credentials and logins, Connect sign-in and linking,
+//     pairing and sharing invites, minting tokens, debugging, and whatever
+//     reads files outside the agents' worktrees.
 
 const (
 	// mountSep is between the name of another computer's agent or session
 	// and that computer's Connect id.
 	mountSep = "@"
-	// connectAPIPath is what another computer's routes are reached under.
+	// connectAPIPath is what another computer's agents and sessions are
+	// reached under; connectEnvPath the whole of it.
 	connectAPIPath = connectPeerPath + "/api"
+	connectEnvPath = connectPeerPath + "/env"
 	// connectStreamPath is another computer's events.
 	connectStreamPath = connectPeerPath + "/stream"
 	// mountFresh is how old a computer's list may be before it is read
@@ -750,7 +761,7 @@ func (m mountRenamer) renameValue(v any) any {
 			x[i] = m.renameValue(x[i])
 		}
 	case map[string]any:
-		renamed := ""
+		renamed, agentRenamed := "", false
 		for k, val := range x {
 			str, isStr := val.(string)
 			switch {
@@ -762,9 +773,17 @@ func (m mountRenamer) renameValue(v any) any {
 					if k == "ref" {
 						renamed = base
 					}
+					agentRenamed = agentRenamed || k == "agent"
 				}
 			default:
 				x[k] = m.renameValue(val)
+			}
+		}
+		// A media item of one of its agents: its id names it there too
+		// (mountMediaRoute).
+		if kind, _ := x["kind"].(string); agentRenamed && mediaKinds[kind] {
+			if id, _ := x["id"].(string); id != "" && !strings.Contains(id, mountSep) {
+				x["id"] = id + mountSep + m.machine
 			}
 		}
 		if renamed == "" {
@@ -823,12 +842,16 @@ func (m mountRenamer) unrenameQuery(q url.Values) url.Values {
 	return out
 }
 
+// mediaKinds are api.MediaItem's kinds.
+var mediaKinds = map[string]bool{"screenshot": true, "recording": true, "report": true, "log": true, "note": true, "file": true}
+
 // mountAgentRoute and mountProjectRoute are the routes about one agent and
 // one project; mountSessionRoute a route about one session.
 var (
 	mountAgentRoute    = regexp.MustCompile(`^/v1/(agents|archived-agents)/([^/]+)/([^/]+)(/.*)?$`)
 	mountProjectRoute  = regexp.MustCompile(`^/v1/projects/([^/]+)(/chat(/.*)?)$`)
 	mountSessionRoute  = regexp.MustCompile(`^/v1/projects/([^/]+)/sessions/([^/]+)(/.*)?$`)
+	mountMediaRoute    = regexp.MustCompile(`^/v1/media/([^/]+)(/.*)?$`)
 	mountQuestionRoute = regexp.MustCompile(`^/v1/projects/([^/]+)/questions/([^/]+)(/.*)?$`)
 	mountListRoute     = regexp.MustCompile(`^/v1/projects/([^/]+)/(questions|fleet)$`)
 )
@@ -847,6 +870,13 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 		if m := mountSessionRoute.FindStringSubmatch(path); m != nil {
 			if base, machine, ok := splitMount(m[2]); ok {
 				s.toMount(w, r, m[1], machine, "/v1/projects/{project}/sessions/"+url.PathEscape(base)+m[3], true, base)
+				return
+			}
+		}
+		if m := mountMediaRoute.FindStringSubmatch(path); m != nil {
+			if base, machine, ok := splitMount(m[1]); ok {
+				project := s.mountProjectOf(r.Context(), machine)
+				s.toMount(w, r, project, machine, "/v1/media/"+url.PathEscape(base)+m[2], false, base)
 				return
 			}
 		}
@@ -894,6 +924,17 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// mountProjectOf is a project here with something of computer machine in
+// it, which a media item (named by its id alone) is reached through.
+func (s *Server) mountProjectOf(ctx context.Context, machine string) string {
+	for _, p := range s.mountProjects(ctx, "") {
+		if _, ok := s.mountMachine(ctx, p, machine); ok {
+			return p
+		}
+	}
+	return ""
 }
 
 // mountProjects are the projects whose lists get the other computers'
@@ -1300,7 +1341,7 @@ func (s *Server) connectEnvironment(w http.ResponseWriter, r *http.Request) {
 		_ = writeJSON(w, http.StatusBadGateway, api.Error{Error: err.Error()})
 		return
 	}
-	target, err := url.Parse(sess.Origin + connectAPIPath + route)
+	target, err := url.Parse(sess.Origin + connectEnvPath + route)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -1358,29 +1399,64 @@ func (s *Server) connectEnvironmentEvents(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// connectNever is what another computer of the account may not reach here
-// through /lan/peer/api/: this computer's credentials and secrets, its
-// Connect sign-in and the sessions of other devices, pairing, and the
-// debugging routes. Matched against "METHOD /path".
-var connectNever = []*regexp.Regexp{
-	regexp.MustCompile(`^\S+ (/v1/auth(/|$)|.*/(secrets|credentials?|browser-cookies)(/|$))`),
-	regexp.MustCompile(`^\S+ /v1/(connect|lan|remote|share|hubs?)(/|$)`),
-	regexp.MustCompile(`^\S+ /debug(/|$)`),
+// connectNever is what another computer of the account never reaches
+// here, through either path, by group: what the refusal says, and the
+// routes, matched against "METHOD /path".
+var connectNever = []struct {
+	what string
+	re   *regexp.Regexp
+}{
+	{"secrets", regexp.MustCompile(`^\S+ (/v1/secrets|.*/secrets)(/|$)`)},
+	{"AI accounts' credentials and logins", regexp.MustCompile(`^\S+ (/v1/auth(/|$)|.*/(credentials?|browser-cookies)(/|$))`)},
+	{"the AgentBox Connect sign-in and linking", regexp.MustCompile(`^\S+ /v1/connect(/|$)`)},
+	{"pairing and sharing", regexp.MustCompile(`^\S+ /v1/(lan|share|remote|paired-leads)(/|$)`)},
+	{"minting tokens", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
+	{"debugging", regexp.MustCompile(`^\S+ /(debug|v1/diagnostics|v1/processes)(/|$)`)},
+	{"files outside the agents' worktrees", regexp.MustCompile(`^(POST /v1/projects$|\S+ /v1/projects/(clone|layout)|\S+ /v1/projects/[^/]+/files|\S+ /v1/(transfer|migration|skills/(scan|import)|reports)|GET /v1/preview)(/|$)`)},
+}
+
+// connectAgentRoutes are the routes of /lan/peer/api/: those showing
+// another computer's agents and sessions in a project here sends
+// (mountProxy).
+var connectAgentRoutes = []*regexp.Regexp{
+	regexp.MustCompile(`^GET /v1/agents$`),
+	regexp.MustCompile(`^\S+ /v1/(agents|archived-agents)/[^/]+/[^/]+(/.*)?$`),
+	regexp.MustCompile(`^GET /v1/projects/[^/]+/(questions|review|fleet|sessions)$`),
+	regexp.MustCompile(`^\S+ /v1/projects/[^/]+/(questions|sessions)/[^/]+(/.*)?$`),
+	regexp.MustCompile(`^\S+ /v1/projects/[^/]+/chat(/.*)?$`),
+	regexp.MustCompile(`^(GET|PATCH|DELETE) /v1/media/[^/]+(/(file|thumb|steps))?$`),
+}
+
+// connectRefusal is why another computer can't send method route here,
+// through /lan/peer/api/ (whole false) or /lan/peer/env/; "" when it can.
+func connectRefusal(method, route string, whole bool) string {
+	line := method + " " + route
+	for _, n := range connectNever {
+		if n.re.MatchString(line) {
+			return fmt.Sprintf("another computer of this AgentBox Connect account can't reach %s here (%s %s)", n.what, method, route)
+		}
+	}
+	if !strings.HasPrefix(route, "/v1/") || strings.Contains(route, "/../") || strings.HasSuffix(route, "/..") || strings.Contains(route, "//") {
+		return "no such route"
+	}
+	if whole {
+		return ""
+	}
+	for _, re := range connectAgentRoutes {
+		if re.MatchString(line) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("another computer of this AgentBox Connect account reaches only its agents and chats here, not %s %s", method, route)
 }
 
 // connectPeerServeAPI serves another computer of this account route, one
-// of the app's.
-func (s *Server) connectPeerServeAPI(w http.ResponseWriter, r *http.Request, route string) {
-	if !strings.HasPrefix(route, "/v1/") || strings.Contains(route, "/../") || strings.HasSuffix(route, "/..") || strings.Contains(route, "//") {
-		writeLANError(w, http.StatusNotFound, "no such route")
+// of the app's: one of connectAgentRoutes, or with whole any but
+// connectNever's.
+func (s *Server) connectPeerServeAPI(w http.ResponseWriter, r *http.Request, route string, whole bool) {
+	if why := connectRefusal(r.Method, route, whole); why != "" {
+		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: why})
 		return
-	}
-	line := r.Method + " " + route
-	for _, re := range connectNever {
-		if re.MatchString(line) {
-			_ = writeJSON(w, http.StatusForbidden, api.Error{Error: fmt.Sprintf("another computer of this AgentBox Connect account can't reach %s %s here: only its agents, projects and chats", r.Method, route)})
-			return
-		}
 	}
 	s.lan.mu.Lock()
 	if s.lan.api == nil {
