@@ -223,7 +223,7 @@ func TestStripJSONC(t *testing.T) {
 		Note string `json:"note"`
 		List []int  `json:"list"`
 	}
-	if err := json.Unmarshal(stripJSONC([]byte(in)), &out); err != nil {
+	if err := json.Unmarshal(StripJSONC([]byte(in)), &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.URL != "https://a.example.com/mcp" || out.Note != `not // a comment, nor /* this */, and a "quote",` || len(out.List) != 2 {
@@ -231,7 +231,7 @@ func TestStripJSONC(t *testing.T) {
 	}
 	// Unterminated, it doesn't panic.
 	for _, s := range []string{`"abc`, `/* x`, `// x`, `"a\`} {
-		_ = stripJSONC([]byte(s))
+		_ = StripJSONC([]byte(s))
 	}
 }
 

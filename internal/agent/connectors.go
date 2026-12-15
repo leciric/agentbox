@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentbox/internal/connectors"
 	"agentbox/internal/state"
 )
 
@@ -126,10 +128,10 @@ func (m *Manager) SyncConnectors(ctx context.Context, project, agent string) (ch
 	for _, a := range agents {
 		if agent == "" && a.IsLead() {
 			lead, err := m.syncLeadConnectors(ctx, a)
-			switch {
-			case err != nil:
+			if err != nil {
 				failed = append(failed, fmt.Sprintf("%s's chat (%v)", a.Ref(), err))
-			case lead != "":
+			}
+			if lead != "" {
 				changed = append(changed, lead)
 			}
 			continue
@@ -246,7 +248,7 @@ func sameMCPServers(ai string, was, now []byte) bool {
 	of := func(b []byte) any {
 		var config map[string]json.RawMessage
 		var servers any
-		if json.Unmarshal(b, &config) == nil {
+		if json.Unmarshal(connectors.StripJSONC(b), &config) == nil {
 			_ = json.Unmarshal(config[key], &servers)
 		}
 		// OpenCode 2 nests its servers under "mcp.servers"; OpenCode 1 keeps
@@ -271,7 +273,7 @@ func codexMCPTables(b []byte) string {
 	in := false
 	for line := range strings.Lines(string(b)) {
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") {
-			in = strings.HasPrefix(t, "[mcp_servers.")
+			in = isMCPServersHeader(t)
 		}
 		if in && strings.TrimSpace(line) != "" {
 			out.WriteString(line)
@@ -335,7 +337,8 @@ func (m *Manager) leadServerEnv(env map[string]string) map[string]string {
 // own state in ~/.claude.json, a Gemini CLI lead's sign-in, a model chosen.
 // A project never chatted with has no lead and nothing to rewrite:
 // configureLead gives the chat its connectors when it is made. It says the
-// lead's name when any file's MCP servers changed, and nothing otherwise.
+// lead's name when any file's MCP servers changed, and nothing otherwise, even
+// when another file failed (one failing doesn't stop the others).
 func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (changed string, err error) {
 	socket := m.LeadSocket(a)
 	if socket == "" || m.Binary == "" {
@@ -356,12 +359,14 @@ func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (change
 		return "", err
 	}
 	moved := false
+	var errs []error
 	for _, ai := range slices.Sorted(maps.Keys(toolMCPFiles)) {
 		rel := toolMCPFiles[ai]
 		path := filepath.Join(home, rel)
 		existing, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
+			errs = append(errs, err)
+			continue
 		}
 		var merged []byte
 		switch ai {
@@ -372,21 +377,21 @@ func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (change
 		default:
 			merged, err = withJSONKey(existing, fresh[rel], mcpKey(ai))
 		}
+		if err == nil && !sameMCPServers(ai, existing, merged) {
+			if err = writePrivate(home, rel, merged); err == nil {
+				moved = true
+			}
+		}
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", rel, err)
+			// The files rewritten before it still changed: the lead's
+			// name goes with the error, for its chat to reload them.
+			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
 		}
-		if sameMCPServers(ai, existing, merged) {
-			continue
-		}
-		if err := writePrivate(home, rel, merged); err != nil {
-			return "", err
-		}
-		moved = true
 	}
-	if !moved {
-		return "", nil
+	if moved {
+		changed = a.Name
 	}
-	return a.Name, nil
+	return changed, errors.Join(errs...)
 }
 
 // mcpKey is the top-level key of a tool's JSON file that holds its MCP servers.
@@ -398,19 +403,51 @@ func mcpKey(ai string) string {
 }
 
 // withJSONKey sets one top-level key of a JSON file to its value in fresh and
-// leaves every other key as it was. A file that isn't a JSON object is
-// replaced by fresh, which is what a tool's own broken file asks for.
+// leaves every other key as it was. The file may have comments and trailing
+// commas, which Gemini CLI and OpenCode accept (the comments don't survive the
+// rewrite; the settings do). An empty file is replaced by fresh; one that isn't
+// a JSON object, even so, is refused rather than overwritten: it holds the
+// user's own settings.
 func withJSONKey(existing, fresh []byte, key string) ([]byte, error) {
 	var want map[string]json.RawMessage
 	if err := json.Unmarshal(fresh, &want); err != nil {
 		return nil, err
 	}
-	var config map[string]json.RawMessage
-	if json.Unmarshal(existing, &config) != nil || config == nil {
+	if len(bytes.TrimSpace(existing)) == 0 {
 		return fresh, nil
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(connectors.StripJSONC(existing), &config); err != nil || config == nil {
+		return nil, fmt.Errorf("not a JSON object, so left as it is: %v", cmp.Or(err, errors.New("null")))
 	}
 	config[key] = want[key]
 	return json.Marshal(config)
+}
+
+// isMCPServersHeader says whether a TOML table header line, like
+// [mcp_servers.agentbox], [ mcp_servers . agentbox ] or ["mcp_servers".x],
+// opens a table under mcp_servers: TOML allows space around a header's keys
+// and quotes on each.
+func isMCPServersHeader(t string) bool {
+	t = strings.TrimLeft(t, "[")
+	t = strings.TrimLeft(t, " \t")
+	var first string
+	switch {
+	case strings.HasPrefix(t, `"`), strings.HasPrefix(t, "'"):
+		q := t[:1]
+		end := strings.Index(t[1:], q)
+		if end < 0 {
+			return false
+		}
+		first = t[1 : 1+end]
+	default:
+		end := strings.IndexAny(t, ". \t]")
+		if end < 0 {
+			return false
+		}
+		first = t[:end]
+	}
+	return first == "mcp_servers"
 }
 
 // withCodexMCPTables replaces the [mcp_servers.*] tables of a Codex
@@ -422,7 +459,7 @@ func withCodexMCPTables(existing, fresh []byte) []byte {
 		in := false
 		for line := range strings.Lines(string(b)) {
 			if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") {
-				in = strings.HasPrefix(t, "[mcp_servers.")
+				in = isMCPServersHeader(t)
 			}
 			if in {
 				mcp.WriteString(line)

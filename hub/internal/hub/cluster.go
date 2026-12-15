@@ -453,6 +453,11 @@ func (s *Server) closeLocal(kind, id string) {
 	}
 }
 
+// StopReady makes readyz fail from now on, while the replica serves on as
+// before: told to stop, the hub is unready at once, though its own AgentBox
+// may still need it (and its runners' tunnels) for a while before Drain.
+func (s *Server) StopReady() { s.unready.Store(true) }
+
 // Draining reports whether Drain has begun: the replica is going away.
 func (s *Server) Draining() bool { return s.draining.Load() }
 
@@ -583,10 +588,10 @@ func (s *Server) movedAway(ctx context.Context, t *heldTunnel) bool {
 	return err == nil && o.Conn != t.conn
 }
 
-// ready answers the readiness probe: 503 while draining, or while the
-// database doesn't answer.
+// ready answers the readiness probe: 503 once told to stop (StopReady) or
+// draining, or while the database doesn't answer.
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) error {
-	if s.draining.Load() {
+	if s.draining.Load() || s.unready.Load() {
 		return writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "going away"})
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)

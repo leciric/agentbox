@@ -478,7 +478,7 @@ func leadGeminiSettings(servers map[string]any) []byte {
 	env := map[string]map[string]string{}
 	for _, s := range stdioServers(servers) {
 		list = append(list, mcpServer{name: s.name, command: s.command, args: s.args, waits: true})
-		env[s.name] = s.env
+		env[s.name] = leadGeminiEnv(s.env)
 	}
 	b, _ := withGeminiServerEnv(geminiSettings(list, ""), env)
 	return b

@@ -94,6 +94,8 @@ type Server struct {
 
 	// draining is set once Drain began: the process is going away.
 	draining atomic.Bool
+	// unready is set by StopReady: readyz fails, everything else serves on.
+	unready atomic.Bool
 	// publishMu orders the writes of this process's tunnel records
 	// (holdTunnel, restoreTunnels).
 	publishMu sync.Mutex

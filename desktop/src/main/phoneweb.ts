@@ -49,18 +49,28 @@ function send(target: Target, method: string, path: string, body?: Buffer): Prom
   });
 }
 
-let installing: { target: Target; done: Promise<void> } | undefined;
+// One install at a time per daemon, whichever environment is current: going
+// A → B → A during an upload waits on A's first install rather than starting a
+// second one beside it, whose activation could undo the first's.
+const installing = new Map<string, Promise<void>>();
+
+// daemonKey names the daemon a target reaches.
+export function daemonKey(t: Target): string {
+  return t.kind === 'local' ? 'local' : `${t.hub.url}\n${t.environmentId}`;
+}
 
 // installPhoneWeb puts this build in the current target's daemon, unless it
 // has it or isn't one this app installs in.
 export function installPhoneWeb(appVersion: string): Promise<void> {
   // One target throughout: switching environments midway doesn't split it.
   const target = currentTarget();
-  if (installing?.target === target) return installing.done;
+  const key = daemonKey(target);
+  const running = installing.get(key);
+  if (running) return running;
   const done = install(target, appVersion).finally(() => {
-    if (installing?.done === done) installing = undefined;
+    if (installing.get(key) === done) installing.delete(key);
   });
-  installing = { target, done };
+  installing.set(key, done);
   return done;
 }
 
