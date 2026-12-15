@@ -193,3 +193,12 @@ test('a case keeps its claims with an id, and is empty from a daemon without one
   assert.deepEqual(c.gaps, []);
   assert.deepEqual(P.reviewCase(null).claims, []);
 });
+
+test("a chat item read whole keeps its tool's output and diffs, made safe", () => {
+  const it = P.chatItemWhole({ id: 't1', kind: 'tool', tool: { callId: 'c', output: 'ok\n', diffs: [{ path: 'a.go', newText: 'x', created: true }, { oldText: 'no path' }] } });
+  assert.equal(it.tool?.output, 'ok\n');
+  assert.deepEqual(it.tool?.diffs, [{ path: 'a.go', oldText: '', newText: 'x', created: true, truncated: false }]);
+  assert.equal(P.chatItem({ id: 't2', kind: 'tool', tool: { callId: 'c' } })?.tool?.diffs, undefined);
+  assert.throws(() => P.chatItemWhole({ kind: 'tool' }));
+  assert.throws(() => P.chatItemWhole('<html>'));
+});

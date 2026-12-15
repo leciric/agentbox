@@ -6289,6 +6289,8 @@ pub struct ChatItem {
     pub goal: Option<AgentGoal>,
     #[serde(skip_serializing_if = "is_empty")]
     pub handoff: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub trimmed: bool,
     #[serde(rename = "cacheExpired", skip_serializing_if = "Option::is_none")]
     pub cache_expired: Option<ChatCacheExpired>,
     #[serde(rename = "projectMessage", skip_serializing_if = "Option::is_none")]
