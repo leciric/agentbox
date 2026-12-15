@@ -429,7 +429,9 @@ ipcMain.handle('editors:list', () => listEditors());
 ipcMain.handle('editors:open', (_event, id: string, instance: string, worktree: string) =>
   openInEditor(String(id), String(instance), String(worktree), agentboxBin(), (url) => shell.openExternal(url)),
 );
-ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string) => openConnectWindow(String(url), String(token), String(name)));
+ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string, machine?: string) =>
+  openConnectWindow(String(url), String(token), String(name), typeof machine === 'string' && machine ? machine : undefined),
+);
 ipcMain.handle('shell:openExternal', async (_event, url: string) => {
   if (!isSafeExternalUrl(url)) throw new Error(t('web.main.notAWebAddress', { url }));
   await shell.openExternal(url);

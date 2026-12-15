@@ -240,7 +240,7 @@ function ConnectMachines() {
         delete rest[m.id];
         return rest;
       });
-      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, m.name);
+      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, m.name, m.id);
     } catch (err) {
       toast.error(t('connect.openFailed', { name: m.name }), { description: errorMessage(err) });
     } finally {

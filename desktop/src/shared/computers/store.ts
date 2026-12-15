@@ -54,6 +54,16 @@ export function mergeComputers(a: SavedComputer, b: SavedComputer): SavedCompute
   };
 }
 
+// supersede gives every route of c that used the credential of its route at
+// url the new one: a computer paired again, or a Connect session asked for
+// again, replaces the credential it had there, and the routes learned with it.
+function supersede(c: SavedComputer, url: string, credential: string): SavedComputer {
+  const old = c.routes.find((r) => r.url === url)?.credential;
+  if (!old || old === credential) return c;
+  const { [old]: _, ...credentials } = c.credentials;
+  return { ...c, credentials, routes: c.routes.map((r) => (r.credential === old ? { ...r, credential } : r)) };
+}
+
 export class ComputerStore {
   private computers: SavedComputer[] = [];
   // Keys of computers merged into another: the other's key.
@@ -138,7 +148,7 @@ export class ComputerStore {
       };
       if (n.reported) c = applyReported(c, n.reported, url);
       const same = this.computers.find((o) => (c.id && o.id === c.id) || (!o.id && o.routes.some((r) => !r.learned && r.url === url)) || (c.connect && o.connect?.machine === c.connect.machine));
-      if (same) c = mergeComputers(same, c);
+      if (same) c = mergeComputers(supersede(same, url, credential), c);
       await this.put(c);
       return c;
     });

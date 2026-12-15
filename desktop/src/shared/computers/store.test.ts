@@ -130,3 +130,13 @@ test('the registry has one supervisor per computer and learns its routes once co
   reg.release(c.key);
   assert.deepEqual(s.current, { phase: 'idle' });
 });
+
+test('pairing again replaces the old credential on every route that used it', async () => {
+  const store = new ComputerStore(memory());
+  await store.load();
+  const c = await store.add({ url: 'https://ab-1.useagentbox.dev', credential: cred, id: 'comp-1', connect: { machine: 'm1' } });
+  await store.learn(c.key, [{ kind: 'lan', url: 'http://192.168.1.20:7780' }], 'https://ab-1.useagentbox.dev');
+  const again = await store.add({ url: 'https://ab-1.useagentbox.dev', credential: { token: 'new', phone: 'p9' }, connect: { machine: 'm1' } });
+  assert.deepEqual(Object.keys(again.credentials), ['phone:p9']);
+  assert.deepEqual(again.routes.map((r) => r.credential), ['phone:p9', 'phone:p9']);
+});
