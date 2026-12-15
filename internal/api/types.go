@@ -82,6 +82,14 @@ type Project struct {
 	// "copilot", or "opencode/<provider>"); a tool it doesn't list may use
 	// every account. Set under Settings → AI accounts.
 	AllowedAccounts map[string][]string `json:"allowedAccounts"`
+	// AccountProfile is the id of the account profile the project takes its
+	// AI accounts from (AccountProfile), AccountProfileName its name. The
+	// accounts above are read through it, except for the tools in
+	// AccountOverrides ("claude", "codex", "cursor", "gemini", "copilot",
+	// "opencode"), which the project chooses itself.
+	AccountProfile     int64    `json:"accountProfile"`
+	AccountProfileName string   `json:"accountProfileName"`
+	AccountOverrides   []string `json:"accountOverrides"`
 	// Autonomy is how much this project's chat does on its own: "ask" (propose
 	// and wait for you) or "on" (act, within a budget of turns).
 	Autonomy string `json:"autonomy"`
@@ -409,6 +417,16 @@ type UpdateProjectRequest struct {
 	// and chat may use; an empty list allows every account. Each must
 	// include the tool's default, as it is after this request's defaults.
 	AllowedAccounts map[string][]string `json:"allowedAccounts,omitempty"`
+	// ClaudeAccount, ClaudeAccounts, the other tools' accounts and
+	// AllowedAccounts make the tools they name the project's own choice
+	// (Project.AccountOverrides) rather than its profile's.
+	//
+	// AccountProfile makes the project use another account profile.
+	AccountProfile *int64 `json:"accountProfile,omitempty"`
+	// AccountOverrides replaces the tools the project chooses accounts for
+	// itself: one added keeps what it had from the profile until changed, one
+	// left out follows the profile again.
+	AccountOverrides *[]string `json:"accountOverrides,omitempty"`
 	// MoveClaudeAgents, alongside ClaudeAccount, also moves the project's
 	// agents still on the account it replaces to the new one; ignored without
 	// ClaudeAccount, and when there's nothing on the old account to move.
@@ -500,6 +518,9 @@ type AddProjectRequest struct {
 	CursorAccount    string            `json:"cursorAccount,omitempty"`
 	GeminiAccount    string            `json:"geminiAccount,omitempty"`
 	CopilotAccount   string            `json:"copilotAccount,omitempty"`
+	// AccountProfile is the account profile the project uses; 0 is the
+	// default profile. The tools named above override it.
+	AccountProfile int64 `json:"accountProfile,omitempty"`
 	// CopyToLinux, in WSL, makes a Path on a Windows drive a clone of it in
 	// ~/src/<name> on the distro's own disk, and adds that clone instead of
 	// refusing the path (D91). Elsewhere it changes nothing.
@@ -5767,4 +5788,55 @@ type DebugStats struct {
 	ChatItems        int `json:"chatItems"`
 	Jobs             int `json:"jobs"` // jobs kept in memory
 	EventSubscribers int `json:"eventSubscribers"`
+}
+
+// AccountProfile is a named set of AI account choices across every tool,
+// which projects use instead of choosing each tool's accounts themselves
+// (Settings → AI accounts): GET /v1/account-profiles lists them.
+type AccountProfile struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Default marks the profile new projects get, which can't be removed.
+	Default bool `json:"default"`
+	// The accounts each tool's new agents and chat start on, "" for the
+	// machine's default, as Project has them.
+	ClaudeAccount    string            `json:"claudeAccount"`
+	CodexAccount     string            `json:"codexAccount"`
+	CursorAccount    string            `json:"cursorAccount"`
+	GeminiAccount    string            `json:"geminiAccount"`
+	CopilotAccount   string            `json:"copilotAccount"`
+	OpenCodeAccounts map[string]string `json:"openCodeAccounts"`
+	// AllowedAccounts are the accounts each tool may use, keyed as
+	// Project.AllowedAccounts; a tool it doesn't list may use every account.
+	AllowedAccounts map[string][]string `json:"allowedAccounts"`
+	// Projects are the projects (slugs) that use it.
+	Projects []string `json:"projects"`
+}
+
+// CreateAccountProfileRequest makes a profile (POST /v1/account-profiles):
+// a copy of From's choices when From is set, else one that chooses nothing.
+type CreateAccountProfileRequest struct {
+	Name string `json:"name"`
+	From int64  `json:"from,omitempty"`
+}
+
+// UpdateAccountProfileRequest changes a profile (PATCH
+// /v1/account-profiles/{id}): its name, and its accounts as
+// UpdateProjectRequest changes a project's. Every project using it follows.
+type UpdateAccountProfileRequest struct {
+	Name             *string             `json:"name,omitempty"`
+	ClaudeAccount    *string             `json:"claudeAccount,omitempty"`
+	CodexAccount     *string             `json:"codexAccount,omitempty"`
+	CursorAccount    *string             `json:"cursorAccount,omitempty"`
+	GeminiAccount    *string             `json:"geminiAccount,omitempty"`
+	CopilotAccount   *string             `json:"copilotAccount,omitempty"`
+	OpenCodeAccounts *map[string]string  `json:"openCodeAccounts,omitempty"`
+	AllowedAccounts  map[string][]string `json:"allowedAccounts,omitempty"`
+}
+
+// AssignAccountProfileRequest makes every project named use a profile
+// (POST /v1/account-profiles/{id}/projects); the tools each overrides stay
+// its own.
+type AssignAccountProfileRequest struct {
+	Projects []string `json:"projects"`
 }

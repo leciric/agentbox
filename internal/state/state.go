@@ -2299,6 +2299,64 @@ var migrations = []string{
 	`UPDATE chats SET tool_accounts = trim(replace(',' || tool_accounts || ',', ',copilot=' || substr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',copilot=') + 9), 1, instr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',copilot=') + 9), ',') - 1) || ',', ','), ',')
 		WHERE agent = 'lead' AND instr(',' || tool_accounts, ',copilot=') > 0
 		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'copilot' AND project IN (SELECT name FROM projects)`,
+	// Account profiles (accountprofiles.go): a named set of account choices
+	// across every AI tool, a default and an allow-list per tool, that a
+	// project uses instead of choosing each tool's itself. is_default marks
+	// the one new projects get, which can't be removed.
+	`CREATE TABLE account_profiles (
+		id                INTEGER PRIMARY KEY,
+		name              TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		is_default        INTEGER NOT NULL DEFAULT 0,
+		claude_account    TEXT NOT NULL DEFAULT '',
+		codex_account     TEXT NOT NULL DEFAULT '',
+		cursor_account    TEXT NOT NULL DEFAULT '',
+		gemini_account    TEXT NOT NULL DEFAULT '',
+		copilot_account   TEXT NOT NULL DEFAULT '',
+		opencode_accounts TEXT NOT NULL DEFAULT '',
+		allowed_accounts  TEXT NOT NULL DEFAULT ''
+	)`,
+	// Default chooses nothing: every account allowed, the machine's default
+	// used, which is what a project that never chose had.
+	`INSERT INTO account_profiles (id, name, is_default) VALUES (1, 'Default', 1)`,
+	// account_profile is the project's profile; account_overrides the tools
+	// (claude, codex, cursor, gemini, copilot, opencode) it chooses itself,
+	// with its own columns, rather than taking them from the profile.
+	`ALTER TABLE projects ADD COLUMN account_profile INTEGER NOT NULL DEFAULT 1`,
+	`ALTER TABLE projects ADD COLUMN account_overrides TEXT NOT NULL DEFAULT ''`,
+	// Projects that chose exactly the same accounts share a profile made from
+	// their choices, so what runs doesn't change: named '#<n>|<label>' for
+	// now, the label being their default accounts, first by project name.
+	`INSERT INTO account_profiles (name, claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts)
+		SELECT '#' || min(rowid) || '|' || substr(
+				CASE WHEN claude_account != '' THEN ' · Claude ' || claude_account ELSE '' END ||
+				CASE WHEN codex_account != '' THEN ' · Codex ' || codex_account ELSE '' END ||
+				CASE WHEN cursor_account != '' THEN ' · Cursor ' || cursor_account ELSE '' END ||
+				CASE WHEN gemini_account != '' THEN ' · Gemini ' || gemini_account ELSE '' END ||
+				CASE WHEN copilot_account != '' THEN ' · Copilot ' || copilot_account ELSE '' END, 4),
+			claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts
+		FROM projects
+		WHERE claude_account != '' OR codex_account != '' OR cursor_account != '' OR gemini_account != '' OR copilot_account != ''
+			OR opencode_accounts != '' OR allowed_accounts != ''
+		GROUP BY claude_account, codex_account, cursor_account, gemini_account, copilot_account, opencode_accounts, allowed_accounts
+		ORDER BY min(lower(display_name)), min(name)`,
+	`UPDATE projects SET account_profile = (SELECT a.id FROM account_profiles a WHERE a.id != 1
+			AND a.claude_account = projects.claude_account AND a.codex_account = projects.codex_account
+			AND a.cursor_account = projects.cursor_account AND a.gemini_account = projects.gemini_account
+			AND a.copilot_account = projects.copilot_account AND a.opencode_accounts = projects.opencode_accounts
+			AND a.allowed_accounts = projects.allowed_accounts)
+		WHERE claude_account != '' OR codex_account != '' OR cursor_account != '' OR gemini_account != '' OR copilot_account != ''
+			OR opencode_accounts != '' OR allowed_accounts != ''`,
+	// A profile is named after its default accounts when no other has the
+	// same ones ("Claude work · Codex work"); substr after the '|' reads the
+	// label before and after the rename alike.
+	`UPDATE account_profiles SET name = substr(name, instr(name, '|') + 1)
+		WHERE name LIKE '#%' AND substr(name, instr(name, '|') + 1) != ''
+		AND (SELECT count(*) FROM account_profiles o WHERE o.id != 1
+			AND substr(o.name, instr(o.name, '|') + 1) = substr(account_profiles.name, instr(account_profiles.name, '|') + 1)) = 1`,
+	// The rest, Profile 1, 2, … in the same order.
+	`UPDATE account_profiles SET name = 'Profile ' || (SELECT count(*) FROM account_profiles o
+			WHERE o.id <= account_profiles.id AND (o.name LIKE '#%' OR o.name GLOB 'Profile [0-9]*'))
+		WHERE name LIKE '#%'`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2474,6 +2532,13 @@ type Project struct {
 	// Allowed are the accounts of each AI tool this project's agents and chat
 	// may use (AccountLists); a tool with none listed may use every account.
 	Allowed AccountLists
+	// AccountProfile is the id of the account profile (AccountProfile) the
+	// project takes its AI accounts from: ClaudeAccount, Allowed, CodexAccount
+	// and the rest are read back as its profile has them, except for the
+	// tools in AccountOverrides, which the project chooses itself.
+	AccountProfile     int64
+	AccountProfileName string
+	AccountOverrides   []string
 	// GitHubAccount is the GitHub account this project's new agents use;
 	// empty means the machine's default account.
 	GitHubAccount string
@@ -2940,12 +3005,20 @@ func (s *Store) AddProject(ctx context.Context, p Project) error {
 	if p.BranchPrefix == "" {
 		p.BranchPrefix = DefaultBranchPrefix
 	}
+	// Zero is the default profile (accountprofiles.go).
+	if p.AccountProfile != 0 {
+		if _, err := s.AccountProfile(ctx, p.AccountProfile); err != nil {
+			return err
+		}
+	}
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO projects (`+projectColumns+`, account_profile, account_overrides) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			COALESCE(NULLIF(?, 0), (SELECT id FROM account_profiles WHERE is_default = 1), 1), ?)`,
 		p.Name, p.DisplayName, p.Root, p.CreatedAt.Unix(), p.ClaudeAccount, p.Autonomy, p.GitHubAccount, p.MediaRetentionDays,
 		p.FinishNotices, p.AgentModel, p.RolloverThreshold, p.ContextBudget, p.Consolidation, p.ConsolidationModel,
 		insertedAllowed(p).String(), p.BranchPrefix, p.Nesting, p.AgentPRs, p.PRWatch, p.BaseSyncOff,
-		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff, p.Placement)
+		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff, p.Placement,
+		p.AccountProfile, strings.Join(insertedOverrides(p), ","))
 	return err
 }
 
@@ -3052,7 +3125,11 @@ func (s *Store) SetProjectDisplayName(ctx context.Context, name, display string)
 
 // Projects lists every project in the order the sidebar shows them (D79).
 func (s *Store) Projects(ctx context.Context) ([]Project, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position
+	profiles, err := s.accountProfilesByID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.account_profile, p.account_overrides
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3062,11 +3139,12 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var created int64
-		var allowed, opencode, ports string
+		var allowed, opencode, ports, overrides string
 		if err := rows.Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position); err != nil {
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
+			&p.AccountProfile, &overrides); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3074,6 +3152,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 		p.ClaudeAccounts = p.Allowed["claude"]
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
+		p.useProfile(profiles[p.AccountProfile], overrides)
 		projects = append(projects, p)
 	}
 	return projects, rows.Err()
@@ -3260,9 +3339,12 @@ func (s *Store) SetProjectClaudeAccounts(ctx context.Context, name, account stri
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE projects SET claude_account = ?, allowed_accounts = ? WHERE name = ?`,
-		account, p.Allowed.with("claude", list).String(), p.Name)
-	return err
+	if _, err = s.db.ExecContext(ctx, `UPDATE projects SET claude_account = ?, allowed_accounts = ? WHERE name = ?`,
+		account, p.Allowed.with("claude", list).String(), p.Name); err != nil {
+		return err
+	}
+	// Chosen for this project, so no longer its profile's (accountprofiles.go).
+	return s.overrideTools(ctx, p, "claude")
 }
 
 // insertedAllowed is a project being added's Allowed, with its
@@ -3337,6 +3419,16 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 			return done, err
 		}
 		done.Projects = append(done.Projects, p.name)
+	}
+
+	profiled, err := renameInProfiles(ctx, tx, "claude", old, name)
+	if err != nil {
+		return done, err
+	}
+	for _, project := range profiled {
+		if !slices.Contains(done.Projects, project) {
+			done.Projects = append(done.Projects, project)
+		}
 	}
 
 	rows, err = tx.QueryContext(ctx, `SELECT project, name FROM agents WHERE claude_account = ? ORDER BY project, name`, old)
@@ -3692,12 +3784,13 @@ func (s *Store) SetProjectConsolidationModel(ctx context.Context, name, model st
 func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Project, error) {
 	var p Project
 	var created int64
-	var allowed, opencode, ports string
-	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+` FROM projects WHERE `+where, arg).
+	var allowed, opencode, ports, overrides string
+	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, account_profile, account_overrides FROM projects WHERE `+where, arg).
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
-			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position)
+			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
+			&p.AccountProfile, &overrides)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -3706,7 +3799,15 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 		return Project{}, ErrNotFound
 	}
 	p.CreatedAt = time.Unix(created, 0)
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	profile, err := s.AccountProfile(ctx, p.AccountProfile)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return p, err
+	}
+	p.useProfile(profile, overrides)
+	return p, nil
 }
 
 // Agent statuses. An agent stays "creating" if AgentBox died mid-create;

@@ -22,6 +22,7 @@ import { Input } from './ui/input';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { Select, SelectOption, selectTrigger } from './ui/select';
 import type { SettingEntry, SettingGroup, SettingSection } from '../lib/settingsSearch';
+import { ProjectProfileRow } from './AccountProfiles';
 import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { SettingNote, SettingRow } from './ui/settings';
@@ -68,22 +69,16 @@ const defaultContextBudget = 4000;
 export function projectSettingSections(project: T.Project, _agents?: T.Agent[], onOpenAgent?: (ref: string) => void): ProjectSettingsSection[] {
   const name = projectLabel(project);
   const rows = agentToolRows(project);
-  // The AI tools' accounts aren't set here: Settings → AI accounts says
-  // which each project may use, and its default for each, in one place.
+  // The project's account profile (AccountProfiles): which one it uses, and
+  // any tool whose accounts it chooses itself instead.
   const accounts: SettingEntry[] = [
     {
       id: 'ai-accounts',
-      description: t('project.accounts.movedDescription', { name }),
+      description: t('accounts.profiles.projectDescription', { name }),
       essential: true,
-      label: t('project.accounts.movedLabel'),
-      keywords: t('project.accounts.movedKeywords'),
-      render: () => (
-        <SettingRow label={t('project.accounts.movedLabel')} description={t('project.accounts.movedDescription', { name })}>
-          <Button size="sm" variant="secondary" onClick={() => openSettingsSection('accounts', 'project-accounts')} data-open-ai-accounts>
-            {t('project.accounts.open')}
-          </Button>
-        </SettingRow>
-      ),
+      label: t('accounts.profiles.profile'),
+      keywords: t('accounts.profiles.keywords'),
+      render: () => <ProjectProfileRow project={project} />,
     },
   ];
 

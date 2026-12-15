@@ -775,6 +775,9 @@ export function buildFixtures(): FixtureData {
       claudeAccount: '',
       claudeAccounts: [],
       allowedAccounts: {},
+      accountProfile: 1,
+      accountProfileName: 'Default',
+      accountOverrides: [],
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -821,6 +824,9 @@ export function buildFixtures(): FixtureData {
       claudeAccount: '',
       claudeAccounts: [],
       allowedAccounts: {},
+      accountProfile: 1,
+      accountProfileName: 'Default',
+      accountOverrides: [],
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -1661,6 +1667,8 @@ export function dropDevAgent(ref: string): void {
 
 const devState: {
   projects: T.Project[];
+  // Settings → AI accounts' profiles (AccountProfiles).
+  accountProfiles?: T.AccountProfile[];
   media?: T.MediaItem[];
   // Recordings' steps and idle stretches, by media ID, as the daemon cuts
   // them (GET /v1/media/{id}/steps); one with none answers 404, as an older
@@ -2543,11 +2551,32 @@ export function seedSettings(queryClient: QueryClient): void {
     ],
     openCodeAccounts: [{ tool: 'opencode', provider: 'anthropic', name: 'default', default: true, savedAt: '2026-08-01T10:00:00Z', kind: 'apikey' }],
   };
-  // The first project may use only the work Codex account, its default.
+  // Three profiles, as a migration from per-project choices would leave
+  // them, and a dozen more projects to give them to: the first project uses
+  // Work, which may use only the work Codex account, and chooses its own
+  // Claude Code account.
+  const profile = (id: number, name: string, p: Partial<T.AccountProfile>): T.AccountProfile => ({
+    id, name, default: id === 1, claudeAccount: '', codexAccount: '', cursorAccount: '', geminiAccount: '', copilotAccount: '', openCodeAccounts: {}, allowedAccounts: {}, projects: [], ...p,
+  });
+  devState.accountProfiles = [
+    profile(1, 'Default', {}),
+    profile(2, 'Work', { claudeAccount: 'work', codexAccount: 'work', allowedAccounts: { codex: ['work'], claude: ['work'] } }),
+    profile(3, 'Personal', { claudeAccount: 'default', allowedAccounts: { claude: ['default'] } }),
+  ];
   if (devState.projects[0]) {
-    Object.assign(devState.projects[0], { codexAccount: 'work', allowedAccounts: { codex: ['work'] } });
+    const extra = ['billing-api', 'checkout-web', 'design-system', 'docs-site', 'infra', 'mobile-app', 'notebooks', 'side-project', 'blog', 'dotfiles', 'game-jam', 'recipes'];
+    devState.projects.push(...extra.map((name) => ({ ...devState.projects[0], name, displayName: name, root: `/home/me/src/${name}` })));
+    devState.projects.forEach((p, i) => {
+      const id = i === 0 || i % 3 === 1 ? 2 : i % 3 === 2 ? 3 : 1;
+      Object.assign(p, { accountProfile: id, accountProfileName: devState.accountProfiles![id - 1].name, accountOverrides: [] });
+      const prof = devState.accountProfiles![id - 1];
+      Object.assign(p, { claudeAccount: prof.claudeAccount, codexAccount: prof.codexAccount, allowedAccounts: { ...prof.allowedAccounts }, claudeAccounts: prof.allowedAccounts.claude ?? [] });
+      prof.projects.push(p.name);
+    });
+    Object.assign(devState.projects[0], { accountOverrides: ['claude'], claudeAccount: 'default', allowedAccounts: { codex: ['work'] }, claudeAccounts: [] });
     queryClient.setQueryData(['projects'], devState.projects.map(serverPlaced));
   }
+  queryClient.setQueryData(['accountProfiles'], devState.accountProfiles);
   queryClient.setQueryData(['setup'], setup);
   queryClient.setQueryData(['cli'], devState.cli);
   queryClient.setQueryData(['auth'], devState.auth);
@@ -3217,6 +3246,45 @@ export function installDevBridge(): void {
       if (method === 'GET' && path === '/v1/agents' && devState.agents) return { status: 200, body: JSON.stringify(devState.agents.map(serverPlaced)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/projects') return { status: 200, body: JSON.stringify(devState.projects.map(serverPlaced)), contentType: 'application/json' };
       if (method === 'GET' && path === '/v1/auth') return { status: 200, body: JSON.stringify(devState.auth), contentType: 'application/json' };
+      // Account profiles, kept as the daemon would (internal/daemon/accountprofiles.go).
+      if (devState.accountProfiles && path.startsWith('/v1/auth/account-profiles')) {
+        const json = (status: number, v: unknown) => ({ status, body: v === undefined ? '' : JSON.stringify(v), contentType: 'application/json' });
+        const req = (typeof body === 'string' ? JSON.parse(body || '{}') : (body ?? {})) as Record<string, unknown>;
+        const m = /^\/v1\/auth\/account-profiles(?:\/(\d+))?(\/projects)?$/.exec(path);
+        const id = m?.[1] ? Number(m[1]) : 0;
+        const list = devState.accountProfiles;
+        if (method === 'GET' && !id) return json(200, list);
+        if (method === 'POST' && !id) {
+          const from = list.find((p) => p.id === req.from);
+          const made: T.AccountProfile = { ...(from ?? list[0]), ...(from ? {} : { claudeAccount: '', codexAccount: '', allowedAccounts: {}, openCodeAccounts: {} }), id: Math.max(...list.map((p) => p.id)) + 1, name: String(req.name), default: false, projects: [] };
+          list.push(made);
+          return json(201, made);
+        }
+        const prof = list.find((p) => p.id === id);
+        if (!prof) return json(404, { error: 'no such profile' });
+        if (method === 'DELETE') {
+          devState.accountProfiles = list.filter((p) => p !== prof);
+          for (const p of devState.projects) if (p.accountProfile === id) Object.assign(p, { accountProfile: 1, accountProfileName: list[0].name });
+          list[0].projects.push(...prof.projects);
+          return json(204, undefined);
+        }
+        if (method === 'POST' && m?.[2]) {
+          const names = (req.projects as string[]) ?? [];
+          for (const p of list) p.projects = p.id === id ? [...new Set([...p.projects, ...names])] : p.projects.filter((n) => !names.includes(n));
+          for (const p of devState.projects) if (names.includes(p.name)) Object.assign(p, { accountProfile: id, accountProfileName: prof.name });
+          return json(204, undefined);
+        }
+        if (method === 'PATCH') {
+          if (typeof req.name === 'string') prof.name = req.name;
+          for (const k of ['claudeAccount', 'codexAccount', 'cursorAccount', 'geminiAccount', 'copilotAccount'] as const) if (typeof req[k] === 'string') prof[k] = req[k] as string;
+          prof.allowedAccounts = { ...prof.allowedAccounts };
+          for (const [key, l] of Object.entries((req.allowedAccounts as Record<string, string[]>) ?? {})) {
+            if (l.length > 0) prof.allowedAccounts[key] = l;
+            else delete prof.allowedAccounts[key];
+          }
+          return json(200, prof);
+        }
+      }
       // Picking a project's GitHub account, and renaming one (?github=1),
       // change what the two above answer, the way the daemon's would.
       const patched = method === 'PATCH' ? /^\/v1\/projects\/([^/]+)$/.exec(path) : null;
@@ -3238,7 +3306,14 @@ export function installDevBridge(): void {
         }
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
-      // And Settings → AI accounts' ticks and stars (AccountsByProject).
+      // A project choosing a tool's accounts itself, or going back to its
+      // profile's (ProjectProfileRow).
+      if (patched && req?.accountOverrides !== undefined) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        project.accountOverrides = req.accountOverrides;
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      // And a project's own ticks and stars for a tool it overrides (ProjectProfileRow).
       if (patched && (req?.allowedAccounts !== undefined || req?.codexAccount !== undefined || req?.claudeAccount !== undefined || req?.openCodeAccounts !== undefined)) {
         const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
         project.allowedAccounts = { ...project.allowedAccounts };

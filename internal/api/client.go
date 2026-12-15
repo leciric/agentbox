@@ -851,6 +851,36 @@ func (c *Client) RenameToolAccount(ctx context.Context, tool, provider, account,
 	return out, c.do(ctx, http.MethodPost, path+"/rename"+query, RenameToolAccountRequest{Name: name}, &out)
 }
 
+// AccountProfiles lists the account profiles, the default first.
+func (c *Client) AccountProfiles(ctx context.Context) ([]AccountProfile, error) {
+	var out []AccountProfile
+	return out, c.do(ctx, http.MethodGet, "/v1/auth/account-profiles", nil, &out)
+}
+
+// CreateAccountProfile makes an account profile, a copy of another's when
+// req.From is set.
+func (c *Client) CreateAccountProfile(ctx context.Context, req CreateAccountProfileRequest) (AccountProfile, error) {
+	var out AccountProfile
+	return out, c.do(ctx, http.MethodPost, "/v1/auth/account-profiles", req, &out)
+}
+
+// UpdateAccountProfile renames an account profile or changes its accounts.
+func (c *Client) UpdateAccountProfile(ctx context.Context, id int64, req UpdateAccountProfileRequest) (AccountProfile, error) {
+	var out AccountProfile
+	return out, c.do(ctx, http.MethodPatch, fmt.Sprintf("/v1/auth/account-profiles/%d", id), req, &out)
+}
+
+// DeleteAccountProfile removes an account profile; its projects move to the
+// default one.
+func (c *Client) DeleteAccountProfile(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/v1/auth/account-profiles/%d", id), nil, nil)
+}
+
+// AssignAccountProfile makes every project named use an account profile.
+func (c *Client) AssignAccountProfile(ctx context.Context, id int64, projects []string) error {
+	return c.do(ctx, http.MethodPost, fmt.Sprintf("/v1/auth/account-profiles/%d/projects", id), AssignAccountProfileRequest{Projects: projects}, nil)
+}
+
 // CursorLoginStatus is how the browser sign-in is getting on.
 func (c *Client) CursorLoginStatus(ctx context.Context) (CursorLogin, error) {
 	var out CursorLogin

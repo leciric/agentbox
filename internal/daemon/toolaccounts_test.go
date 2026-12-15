@@ -174,3 +174,80 @@ func TestProjectAllowedAccounts(t *testing.T) {
 		t.Errorf("the composer offers %v, want home and work", names)
 	}
 }
+
+// A project's accounts resolve through its profile: create_agent is refused
+// an account the profile leaves out, until the project overrides the tool.
+func TestAccountProfilesAPI(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	for _, account := range []string{"", "work", "home"} {
+		if err := d.client.SaveToolAccount(ctx, "codex", api.ToolAccountRequest{Account: account, APIKey: "sk-" + account}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AccountProfileName != "Default" {
+		t.Fatalf("a new project uses %q, want Default", p.AccountProfileName)
+	}
+	work, err := d.client.CreateAccountProfile(ctx, api.CreateAccountProfileRequest{Name: "Work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.client.UpdateAccountProfile(ctx, work.ID, api.UpdateAccountProfileRequest{AllowedAccounts: map[string][]string{"codex": {"missing"}}}); err == nil {
+		t.Error("a profile allowed an account that isn't stored")
+	}
+	name := "work"
+	if _, err := d.client.UpdateAccountProfile(ctx, work.ID, api.UpdateAccountProfileRequest{CodexAccount: &name, AllowedAccounts: map[string][]string{"codex": {"work"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.client.AssignAccountProfile(ctx, work.ID, []string{p.DisplayName}); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := d.client.AccountProfiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profiles) != 2 || profiles[1].Name != "Work" || strings.Join(profiles[1].Projects, ",") != p.Name || profiles[1].CodexAccount != "work" {
+		t.Fatalf("profiles = %+v", profiles)
+	}
+	got, err := d.client.Project(ctx, p.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AccountProfile != work.ID || got.CodexAccount != "work" || strings.Join(got.AllowedAccounts["codex"], ",") != "work" {
+		t.Fatalf("project through Work = %d %q %v", got.AccountProfile, got.CodexAccount, got.AllowedAccounts)
+	}
+	_, err = d.srv.checkCreate(ctx, api.CreateAgentRequest{Project: p.Name, Title: "x", Task: "y", AI: "codex", CodexAccount: "home"}, true)
+	if err == nil || !strings.Contains(err.Error(), `may only use the Codex accounts work, not "home"`) {
+		t.Errorf("create_agent outside the profile: %v", err)
+	}
+	// Overriding Codex for the project lets it choose for itself.
+	got, err = d.client.UpdateProject(ctx, p.Name, api.UpdateProjectRequest{AllowedAccounts: map[string][]string{"codex": {}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got.AccountOverrides, ",") != "codex" || got.CodexAccount != "work" {
+		t.Fatalf("after overriding: %v %q", got.AccountOverrides, got.CodexAccount)
+	}
+	if _, err := d.srv.checkCreate(ctx, api.CreateAgentRequest{Project: p.Name, Title: "x", Task: "y", AI: "codex", CodexAccount: "home"}, true); err != nil {
+		t.Errorf("create_agent with Codex overridden: %v", err)
+	}
+	// Following the profile again, and removing it: back to Default.
+	none := []string{}
+	if got, err = d.client.UpdateProject(ctx, p.Name, api.UpdateProjectRequest{AccountOverrides: &none}); err != nil || len(got.AccountOverrides) != 0 || len(got.AllowedAccounts["codex"]) != 1 {
+		t.Fatalf("following the profile again: %v %v %v", err, got.AccountOverrides, got.AllowedAccounts)
+	}
+	if err := d.client.DeleteAccountProfile(ctx, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = d.client.Project(ctx, p.Name); got.AccountProfileName != "Default" || got.CodexAccount != "" {
+		t.Errorf("after Work went: %q %q", got.AccountProfileName, got.CodexAccount)
+	}
+	if err := d.client.DeleteAccountProfile(ctx, profiles[0].ID); err == nil {
+		t.Error("Default was removed")
+	}
+}

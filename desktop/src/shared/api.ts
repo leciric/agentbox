@@ -17,6 +17,9 @@ export interface Project {
   geminiAccount: string;
   copilotAccount: string;
   allowedAccounts: Record<string, string[]>;
+  accountProfile: number;
+  accountProfileName: string;
+  accountOverrides: string[];
   autonomy: string;
   agentModel: string;
   agentTool: string;
@@ -86,6 +89,7 @@ export interface AddProjectRequest {
   cursorAccount?: string;
   geminiAccount?: string;
   copilotAccount?: string;
+  accountProfile?: number;
   copyToLinux?: boolean;
   create?: boolean;
   commitFiles?: boolean;
@@ -122,6 +126,7 @@ export interface CloneProjectRequest {
   cursorAccount?: string;
   geminiAccount?: string;
   copilotAccount?: string;
+  accountProfile?: number;
   copyToLinux?: boolean;
   create?: boolean;
   commitFiles?: boolean;
@@ -140,6 +145,8 @@ export interface UpdateProjectRequest {
   geminiAccount?: string;
   copilotAccount?: string;
   allowedAccounts?: Record<string, string[]>;
+  accountProfile?: number;
+  accountOverrides?: string[];
   moveClaudeAgents?: boolean;
   moveGitHubAgents?: boolean;
   autonomy?: string;
@@ -1899,6 +1906,40 @@ export interface RenamedToolAccount {
   name: string;
   projects: string[];
   agents: string[];
+}
+
+export interface AccountProfile {
+  id: number;
+  name: string;
+  default: boolean;
+  claudeAccount: string;
+  codexAccount: string;
+  cursorAccount: string;
+  geminiAccount: string;
+  copilotAccount: string;
+  openCodeAccounts: Record<string, string>;
+  allowedAccounts: Record<string, string[]>;
+  projects: string[];
+}
+
+export interface CreateAccountProfileRequest {
+  name: string;
+  from?: number;
+}
+
+export interface UpdateAccountProfileRequest {
+  name?: string;
+  claudeAccount?: string;
+  codexAccount?: string;
+  cursorAccount?: string;
+  geminiAccount?: string;
+  copilotAccount?: string;
+  openCodeAccounts?: Record<string, string>;
+  allowedAccounts?: Record<string, string[]>;
+}
+
+export interface AssignAccountProfileRequest {
+  projects: string[];
 }
 
 export interface RenameGitHubAccountRequest {
