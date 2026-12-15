@@ -88,6 +88,10 @@ func TestRunnerWithNoSessionSwitchesAtOnce(t *testing.T) {
 	if err != nil || stored.Tool != "codex" || stored.NextTool != "" {
 		t.Errorf("stored tool %q, next %q (%v); want codex kept", stored.Tool, stored.NextTool, err)
 	}
+	// No account was picked, so none is stored and the project's applies.
+	if len(stored.ToolAccounts) != 0 {
+		t.Errorf("stored tool accounts %v, want none", stored.ToolAccounts)
+	}
 }
 
 // With a session behind it, the switch waits for the next message, which

@@ -41,7 +41,13 @@ test('Claude Code is offered once per account, and the account it runs on is cur
 
 test('with one account, Claude Code is one row', () => {
   const rows = runnerChoices(runners({}, [account('personal')]));
-  assert.deepEqual(rows.filter((r) => r.tool === 'claude').map((r) => r.account), ['personal']);
+  assert.deepEqual(rows.filter((r) => r.tool === 'claude').map((r) => r.account), ['']);
+});
+
+test('a tool with one account is chosen with none, so the project\'s account applies', () => {
+  const one = [account('default')];
+  const rows = runnerChoices({ ...runners(), runners: runners().runners.map((r) => (r.tool === 'codex' || r.tool === 'cursor' ? { ...r, accounts: one } : r)) });
+  assert.deepEqual(rows.filter((r) => r.tool === 'codex' || r.tool === 'cursor').map((r) => r.account), ['', '']);
 });
 
 test('a tool chosen for the next message is the current row', () => {

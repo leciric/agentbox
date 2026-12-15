@@ -52,7 +52,9 @@ export function runnerChoices(runners: T.LeadRunners): RunnerChoice[] {
       }
       continue;
     }
-    out.push({ tool: r.tool, account: accounts[0]?.name ?? '', name: r.name, ready: r.ready, note, current: target === r.tool, reading: accounts[0]?.limit });
+    // One account is no choice: store none, so the project's applies and follows
+    // its settings (picking it would pin the chat to it).
+    out.push({ tool: r.tool, account: '', name: r.name, ready: r.ready, note, current: target === r.tool, reading: accounts[0]?.limit });
   }
   return out;
 }
