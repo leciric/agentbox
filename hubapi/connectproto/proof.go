@@ -376,19 +376,19 @@ func Challenge(verifier string) string {
 	return b64.EncodeToString(sum[:])
 }
 
-func clientJWK(k *ecdsa.PrivateKey) (x, y string) {
+func ClientJWK(k *ecdsa.PrivateKey) (x, y string) {
 	pub, _ := k.PublicKey.Bytes() // 0x04 || X || Y
 	return b64.EncodeToString(pub[1:33]), b64.EncodeToString(pub[33:65])
 }
 
 // ClientThumbprint is the key's RFC 7638 thumbprint, the jkt machines know
 // this client by.
-func ClientThumbprint(k *ecdsa.PrivateKey) string { return Thumbprint(clientJWK(k)) }
+func ClientThumbprint(k *ecdsa.PrivateKey) string { return Thumbprint(ClientJWK(k)) }
 
 // DPoPProof is a proof of k for one request (RFC 9449, ES256), with ath when
 // token isn't "".
 func DPoPProof(k *ecdsa.PrivateKey, method, rawURL, token string, now time.Time) (string, error) {
-	x, y := clientJWK(k)
+	x, y := ClientJWK(k)
 	h, err := json.Marshal(map[string]any{"typ": TypDPoP, "alg": "ES256", "jwk": map[string]string{"kty": "EC", "crv": "P-256", "x": x, "y": y}})
 	if err != nil {
 		return "", err

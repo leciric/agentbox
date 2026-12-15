@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+
+	"agentbox/hubapi/connectproto"
 )
 
 // Sealing to a computer's client key: what one of the account's computers
@@ -28,7 +30,7 @@ import (
 const sealInfo = "agentbox connect seal v1"
 
 // ClientPublic is k's public key as a JWK's x and y, which Thumbprint takes.
-func ClientPublic(k *ecdsa.PrivateKey) (x, y string) { return clientJWK(k) }
+func ClientPublic(k *ecdsa.PrivateKey) (x, y string) { return connectproto.ClientJWK(k) }
 
 func sealKey(shared, eph, to []byte) ([]byte, error) {
 	return hkdf.Key(sha256.New, shared, slices.Concat(eph, to), sealInfo, 32)
