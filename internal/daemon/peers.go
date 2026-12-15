@@ -86,8 +86,8 @@ type peerState struct {
 }
 
 // errNoHub is a lead naming a machine on a machine that connects to no hub.
-var errNoHub = errors.New("this machine isn't connected to a hub, so it has no other machines: connect both to the same hub account " +
-	"(Settings → Remote), or leave machine out to work here")
+var errNoHub = errors.New("this machine isn't connected to a hub or signed in to AgentBox Connect, so it has no other machines: " +
+	"connect both to the same hub account (Settings → Remote) or sign both in to Connect, or leave machine out to work here")
 
 // hubPeers lists the other machines of this machine's hub account, from a
 // cache unless fresh is set.
@@ -432,9 +432,15 @@ func (s *Server) forgetPeerProject(ctx context.Context, p state.Project) {
 // machines, and whether each has the project.
 func (s *Server) leadMachines(w http.ResponseWriter, r *http.Request) error {
 	shared := s.shareMachines(r.Context(), r.PathValue("project"))
+	// The account's other AgentBox Connect computers (connectlead.go).
+	connected, err := s.connectMachines(r.Context(), r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	shared = append(shared, connected...)
 	cfg, peers, err := s.hubPeers(r.Context(), true)
-	if errors.Is(err, errNoHub) && len(shared) > 0 {
-		return writeJSON(w, http.StatusOK, shared)
+	if errors.Is(err, errNoHub) && (len(shared) > 0 || s.connectLinked(r.Context())) {
+		return writeMachines(w, shared)
 	}
 	if err != nil {
 		return err
@@ -443,7 +449,7 @@ func (s *Server) leadMachines(w http.ResponseWriter, r *http.Request) error {
 	out := make([]api.Machine, len(peers))
 	var wg sync.WaitGroup
 	for i, p := range peers {
-		out[i] = api.Machine{ID: p.ID, Name: p.Name, Online: p.Online, Hostname: p.Hostname}
+		out[i] = api.Machine{ID: p.ID, Name: p.Name, Online: p.Online, Hostname: p.Hostname, From: api.MachineFromHub}
 		switch {
 		case !p.Online:
 			continue
@@ -463,7 +469,18 @@ func (s *Server) leadMachines(w http.ResponseWriter, r *http.Request) error {
 		})
 	}
 	wg.Wait()
-	return writeJSON(w, http.StatusOK, append(shared, out...))
+	return writeMachines(w, append(shared, out...))
+}
+
+// writeMachines answers with machines, each saying its state.
+func writeMachines(w http.ResponseWriter, machines []api.Machine) error {
+	for i := range machines {
+		machines[i].State = api.MachineState(machines[i])
+	}
+	if machines == nil {
+		machines = []api.Machine{}
+	}
+	return writeJSON(w, http.StatusOK, machines)
 }
 
 // peerProjectAnswer is GET /v1/peer/project's answer.
@@ -531,6 +548,15 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 	}
 	cfg, m, err := s.findMachine(r.Context(), r.PathValue("machine"))
 	if err != nil {
+		// A computer of this AgentBox Connect account (connectlead.go), when
+		// no hub machine is called that or the hub's is offline.
+		cp, linked, cerr := s.findConnectMachine(r.Context(), r.PathValue("machine"))
+		switch {
+		case linked && cerr == nil:
+			return s.leadOnConnectMachine(w, r, project, route, cp)
+		case linked && errors.Is(err, errNoHub):
+			return cerr
+		}
 		return err
 	}
 	repo, err := s.projectRepo(r.Context(), project)
@@ -847,6 +873,11 @@ func (s *Server) sendPeerEvent(peerID, peerName string, ev peerEvent) {
 		s.sendShareEvent(peerID, remoteID, ev) // a paired AgentBox's (sharemachines.go)
 		return
 	}
+	if id, ok := strings.CutPrefix(peerID, connectOriginPrefix); ok {
+		// A computer of this AgentBox Connect account (connectlead.go).
+		s.peerOutbox.send(peerID, func() { s.deliverConnectEvent(id, peerName, ev) })
+		return
+	}
 	s.peerOutbox.send(peerID, func() { s.deliverPeerEvent(peerID, peerName, ev) })
 }
 
@@ -935,6 +966,7 @@ func (s *Server) remoteAgents(ctx context.Context, project string) []api.RemoteA
 			Machine: a.MachineName, MachineID: a.MachineID, Name: a.Agent, Title: a.Title, Branch: a.Branch,
 			Status: a.Status, Summary: a.Summary, PRURL: a.PRURL, UpdatedAt: a.UpdatedAt,
 			Shared: shared, Here: shared && asking.ID != "" && peer == asking.ID,
+			Synced: strings.HasPrefix(a.MachineID, syncConnectPrefix),
 		})
 	}
 	return out

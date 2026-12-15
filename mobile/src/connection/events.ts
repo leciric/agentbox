@@ -5,7 +5,8 @@
 //
 // It is followed again from scratch when it can't be trusted: when it fails,
 // never opens, goes silent, the app comes back to the foreground or the
-// network comes back (reconnect.ts says when). Each time it opens again
+// network comes back (reconnect.ts says when), always over the route the
+// computer's connection supervisor picked, and again when it picks another. Each time it opens again
 // everything is read again, so nothing sent meanwhile is lost. t3code's
 // equivalents are packages/client-runtime's session state and
 // apps/mobile/src/connection/app-state-wakeups.ts.
@@ -19,7 +20,8 @@ import { applyHere, hereKey } from '../features/people/here.ts';
 import { applyChatEvent } from '../features/threads/thread.ts';
 import * as P from './parse.ts';
 import { reconnector, type Reconnector } from './reconnect.ts';
-import { forget, session } from './session.ts';
+import type { ConnectionState } from '../shared/computers.ts';
+import { forget, refreshPhone, session, supervisor } from './session.ts';
 
 export type Connection = 'connecting' | 'connected' | 'disconnected';
 
@@ -127,12 +129,16 @@ function close() {
   source = undefined;
 }
 
+// followed is the route the stream was last followed over.
+let followed: string | undefined;
+
 function follow() {
   close();
   const s = session();
   if (!s || !client) return;
   const queryClient = client;
   if (state !== 'disconnected') setState('connecting');
+  followed = s.origin;
   const es = new EventSource<Type>(`${s.origin}/api/v1/events?ping=1&lean=1`, {
     headers: { Authorization: `Bearer ${s.token}` },
     // Never ends a long-lived stream on its own; followed again by us.
@@ -162,6 +168,8 @@ function follow() {
     es.addEventListener(type, (ev) => {
       again?.heard();
       if (type === 'ping' || !('data' in ev) || !ev.data) return;
+      // The computer's addresses may have changed: learn them again.
+      if (type === T.EventLAN) void refreshPhone();
       try {
         // The stream's data is a T.Event: its type, time and data.
         apply(queryClient, type, (JSON.parse(ev.data) as T.Event).data);
@@ -177,12 +185,24 @@ function follow() {
 // event, and the stream would look connected until it went silent.
 const ended = () => (source as unknown as { _xhr?: XMLHttpRequest } | undefined)?._xhr?.readyState === XMLHttpRequest.DONE;
 
-// connect follows the paired daemon's events into queryClient, from now on.
+let unwatch: (() => void) | undefined;
+
+// connect follows the open computer's events into queryClient, from now on,
+// over the route its supervisor picks: each time it connects, or switches to
+// a better route, the stream is followed again there.
 export function connect(queryClient: QueryClient): () => void {
+  const sup = supervisor();
+  if (!sup) return () => {};
   client = queryClient;
-  again ??= reconnector({
+  again?.stopped();
+  again = reconnector({
+    link: {
+      wakeup: (reason) => sup.wakeup(reason),
+      offline: () => sup.offline(),
+      transportFailed: (error) => sup.transportFailed(error),
+      linked: () => sup.route !== undefined,
+    },
     follow,
-    // An attempt that never opened: the bar offers "Retry now" meanwhile.
     drop: () => {
       close();
       setState('disconnected');
@@ -191,21 +211,47 @@ export function connect(queryClient: QueryClient): () => void {
     ended,
     appState: AppState,
     network: (fn) => {
-      Network.addNetworkStateListener(({ isConnected, type }) => fn({ online: isConnected !== false, kind: type }));
+      networkListener?.remove();
+      networkListener = Network.addNetworkStateListener(({ isConnected, type }) => fn({ online: isConnected !== false, kind: type }));
     },
   });
-  again.started();
-  again.now();
+  const r = again;
+  r.started();
+  const onState = (st: ConnectionState) => {
+    if (st.phase === 'connected') {
+      // Connected again, or moved to another route: follow there.
+      if (st.route.url !== followed || !source) r.follow();
+      return;
+    }
+    if (st.phase === 'connecting') {
+      if (!source) setState('connecting');
+      return;
+    }
+    close();
+    setState('disconnected');
+  };
+  unwatch?.();
+  unwatch = sup.subscribe(onState);
+  sup.start();
+  onState(sup.current);
   return stop;
 }
 
+let networkListener: { remove: () => void } | undefined;
+
 function stop() {
+  unwatch?.();
+  unwatch = undefined;
+  networkListener?.remove();
+  networkListener = undefined;
   again?.stopped();
+  again = undefined;
   close();
+  followed = undefined;
   client = undefined;
 }
 
-// reconnectNow follows the stream again at once (the bar's "Retry now").
+// reconnectNow looks again at once (the bar's "Retry now").
 export function reconnectNow(): void {
   again?.now();
 }

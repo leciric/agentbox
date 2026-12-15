@@ -82,6 +82,7 @@ import { useRunningCount } from '../RunningProcesses';
 import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt } from '../../lib/sessions';
 import { wakeTime } from '../chat/SessionHeader';
 import { useServer } from '../ServerOff';
+import { ComputerSwitcher } from '../Computers';
 
 const stLabel: Record<AgentSt, MessageKey> = {
   needs: 'v2.st.needs',
@@ -795,9 +796,13 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           across every project, the one open highlighted, Running, which opens
           its dialog and carries the count of what can be killed, and the update
           check.
-          Home, the chat and its Status tab, heads the list above; which
-          AgentBox this window drives is under Settings → General. */}
-      <div className="flex items-center gap-1 border-t border-line-faint p-2" data-v2-foot>
+          Home, the chat and its Status tab, heads the list above. Above the
+          icons, the computer this window manages, and every other one to
+          switch to (Settings → Computers lists the same). */}
+      <div className="border-t border-line-faint px-2 pt-2" data-v2-computer>
+        <ComputerSwitcher compact />
+      </div>
+      <div className="flex items-center gap-1 p-2" data-v2-foot>
         {arrangeItems(sidebarFoot, custom.data?.customization.sidebar.foot, custom.data?.customization.sidebar.hidden).map((id) => {
           if (id === 'update') return <UpdateCheck key={id} />;
           if (id === 'running') return runningButton;

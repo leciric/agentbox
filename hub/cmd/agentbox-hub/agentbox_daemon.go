@@ -1,17 +1,20 @@
-//go:build linux && !noagentbox
+//go:build linux && agentbox
 
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentbox/hub/internal/hub"
 	"agentbox/hubapi"
@@ -44,10 +47,25 @@ func runAgentbox(ctx context.Context, c agentboxConfig) error {
 		return err
 	}
 	p := paths.In(c.dir)
-	token, err := agentboxToken(ctx, c.store, pool.File(p.Config))
+	poolsFile := pool.File(p.Config)
+	token, made, err := agentboxToken(ctx, c.store, poolsFile)
 	if err != nil {
 		return err
 	}
+	// A token made for this start that the daemon never saved (it failed
+	// before it could) would be left on the hub, valid and nobody's: the
+	// next start makes another.
+	defer func() {
+		if made == "" {
+			return
+		}
+		if saved, err := pool.Find(poolsFile, agentboxPool); err == nil && saved.Token == token {
+			return
+		}
+		if _, _, err := hub.RevokePoolToken(context.WithoutCancel(ctx), c.store, made); err != nil && !errors.Is(err, hub.ErrNotFound) {
+			_, _ = fmt.Fprintf(c.log, "AgentBox server: revoking the pool token of a start that failed: %v\n", err)
+		}
+	}()
 	u, err := currentUser()
 	if err != nil {
 		return err
@@ -100,17 +118,17 @@ func runAgentbox(ctx context.Context, c agentboxConfig) error {
 // agentboxToken is the pool token the daemon places agents with: the one it
 // kept from before (in its pools.json), as each token sees only the
 // placements it made, or a new one the hub makes itself when that one is
-// gone. It is never printed.
-func agentboxToken(ctx context.Context, store hub.Store, poolsFile string) (string, error) {
+// gone, with its ID (made). It is never printed.
+func agentboxToken(ctx context.Context, store hub.Store, poolsFile string) (secret, made string, err error) {
 	if c, err := pool.Find(poolsFile, agentboxPool); err == nil && c.Token != "" {
 		if _, err := hub.UserPoolToken(ctx, store, c.Token); err == nil {
-			return c.Token, nil
+			return c.Token, "", nil
 		} else if !errors.Is(err, hub.ErrNotFound) {
-			return "", err
+			return "", "", err
 		}
 	}
-	_, secret, err := hub.NewPoolToken(ctx, store, hubapi.PoolTokenUser, agentboxTokenLabel, "")
-	return secret, err
+	t, secret, err := hub.NewPoolToken(ctx, store, hubapi.PoolTokenUser, agentboxTokenLabel, "")
+	return secret, t.ID, err
 }
 
 // currentUser is the user the hub runs as, which the daemon runs its leads
@@ -135,3 +153,51 @@ func currentUser() (image.User, error) {
 
 // agentboxStopWait is how long the hub waits for its daemon to stop.
 const agentboxStopWait = daemon.StopWait
+
+// waitForOwnerAndPool waits for what the daemon needs of the hub: an owner,
+// whose environment it is, and a pool, a runner secret for the runner pods.
+// A fresh hub has neither until its setup link is opened and the runner
+// secret made, which needs the hub running: so it says what's missing, and
+// looks again, rather than stopping the hub.
+func waitForOwnerAndPool(ctx context.Context, c agentboxConfig) error {
+	said := ""
+	for {
+		why := ""
+		if _, err := c.store.Owner(ctx); errors.Is(err, hub.ErrNotFound) {
+			why = "the hub has no owner yet: open its setup link"
+		} else if err != nil {
+			why = "reading the hub's owner: " + err.Error()
+		} else if ok, err := hub.HasRunners(ctx, c.store); err != nil {
+			why = "reading the hub's pool: " + err.Error()
+		} else if !ok {
+			why = "the hub has no agent pool yet: make its runner secret (agentbox-hub pool runner-secret, or Pool on the hub's page) and give it to the runner pods"
+		}
+		if why == "" {
+			return nil
+		}
+		if why != said {
+			_, _ = fmt.Fprintf(c.log, "AgentBox server: waiting, as %s\n", why)
+			said = why
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(c.every):
+		}
+	}
+}
+
+// prefixed writes each line to w with prefix before it, so the daemon's log
+// reads apart from the hub's in the one stream.
+func prefixed(w io.Writer, prefix string) io.Writer {
+	pr, pw := io.Pipe()
+	go func() {
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			_, _ = fmt.Fprintf(w, "%s%s\n", prefix, sc.Text())
+		}
+		_, _ = io.Copy(io.Discard, pr)
+	}()
+	return pw
+}

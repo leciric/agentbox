@@ -12,7 +12,8 @@ The one exception is `agentbox-hub --agentbox` (an AgentBox server): the hub run
 daemon in its own process, and only `cmd/agentbox-hub/agentbox_daemon.go`, built on Linux,
 imports it. The daemon is served as one more environment of the hub's owner, through a tunnel
 made in memory (`hub.ServeLocal`, `internal/hub/local.go`), and phones reach it at `/phone/`. The
-npm packages are built with `-tags noagentbox`, which leaves it out (half the binary's size).
+daemon is in only with `-tags agentbox` (the server image's build): without it, the hub builds
+from `hub/` and `hubapi/` alone, at half the size, as its image and npm packages do.
 Its leads never run in the hub's container, whose environment and files hold the hub's secrets:
 the daemon starts them through `agentbox lead-sandbox` (`internal/leadsandbox`) in the chart's
 `leads` container, which sees only part of the data volume; `scripts/lead-isolation/check.sh`
@@ -20,6 +21,7 @@ checks that in kind.
 
 ```bash
 go test ./hub/... ./hubapi/...
+go test -tags agentbox ./hub/cmd/agentbox-hub   # the AgentBox server, on Linux
 go build -o bin/agentbox-hub ./hub/cmd/agentbox-hub
 hub/scripts/npm-build.sh 0.0.0-dev     # the npm packages, in hub/npm/dist/
 ```

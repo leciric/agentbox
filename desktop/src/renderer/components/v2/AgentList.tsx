@@ -17,6 +17,7 @@ import { PlaceBadge } from '../PlaceBadge';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert } from 'lucide-react';
+import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
@@ -34,8 +35,9 @@ import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useAgentSession } from '../chat/sessionColor';
 import { isUnread, pickSession, sessionColor, useChosenSession, useSeenAt } from '../../lib/sessions';
 import { SessionStatusMark } from '../chat/SessionStatusMark';
-import { cn, humanBytes, timeAgo } from '../../lib/utils';
+import { cn, errorMessage, humanBytes, timeAgo } from '../../lib/utils';
 import { AgentContextMenu } from '../AgentContextMenu';
+import { ContinueHereDialog } from '../ContinueHereDialog';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
 import { PrChip } from '../PrChip';
 import { LiveDesktop } from '../pip/LiveDesktop';
@@ -241,7 +243,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
           </h3>
           <div className="flex flex-col gap-px">
             {[...rail.remoteMoving, ...rail.remoteDone].map((a) => (
-              <RemoteLine key={`${a.machineId}/${a.name}`} agent={a} />
+              <RemoteLine key={`${a.machineId}/${a.name}`} project={project} agent={a} />
             ))}
           </div>
         </section>
@@ -441,8 +443,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
 // AgentBox (T.RemoteAgent.here). The daemon keeps what its notices last said,
 // not the agent, so the row opens nothing here: the project's chat directs
 // it, and its tooltip says what it last reported.
-function RemoteLine({ agent: a }: { agent: T.RemoteAgent }) {
+// One of the user's other computers' agents in a synced project (synced) can
+// be carried on here: "Continue here" (ContinueHereDialog).
+function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAgent }) {
   const t = useT();
+  const [continuing, setContinuing] = useState(false);
   const status: Record<string, MessageKey> = {
     creating: 'panel.remote.creating',
     working: 'panel.remote.working',
@@ -453,9 +458,29 @@ function RemoteLine({ agent: a }: { agent: T.RemoteAgent }) {
   };
   const where = a.here ? t('panel.remote.mine') : t('panel.remote.on', { machine: a.machine });
   const tone: AgentSt = a.status === 'asking' ? 'needs' : a.status === 'failed' ? 'error' : a.status === 'creating' || a.status === 'working' ? 'working' : 'done';
-  return (
+  // An agent of a computer kept in sync (T.RemoteAgent.synced) opens that
+  // computer in a window of its own, as Settings → Connect does.
+  const open = async () => {
+    try {
+      const out = await api.openConnectMachine(a.machineId.replace(/^connect:/, ''));
+      if (out.approvalCode) {
+        toast(t('panel.remote.syncedApprove', { code: out.approvalCode, machine: a.machine }));
+        return;
+      }
+      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, a.machine);
+    } catch (err) {
+      toast.error(t('connect.openFailed', { name: a.machine }), { description: errorMessage(err) });
+    }
+  };
+  const row = (
     <Tip side="left" className="max-w-72" label={[a.title || a.name, a.summary, a.prUrl].filter(Boolean).join('\n')}>
-      <div className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5" data-remote-agent={`${a.name}@${a.machine}`} data-remote-here={a.here || undefined}>
+      <div
+        className={cn('flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5', a.synced && 'cursor-pointer hover:bg-surface-raised')}
+        data-remote-agent={`${a.name}@${a.machine}`}
+        data-remote-here={a.here || undefined}
+        data-remote-synced={a.synced || undefined}
+        {...(a.synced ? { role: 'button', tabIndex: 0, onClick: () => void open(), onKeyDown: (e: React.KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), void open()) } : {})}
+      >
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line-faint bg-surface text-subtle">
           {a.here ? <Laptop className="size-4" /> : <Server className="size-4" />}
         </span>
@@ -471,13 +496,29 @@ function RemoteLine({ agent: a }: { agent: T.RemoteAgent }) {
           </span>
           <span className="mt-1 flex min-w-0 items-center gap-1.5 text-micro leading-4 text-faint">
             <span className={cn('min-w-0 truncate rounded px-1', a.here ? 'bg-brand-500/15 text-brand-200' : 'bg-surface-raised text-subtle')} data-remote-machine>
-              {where}
+              {a.synced ? t('panel.remote.synced', { machine: a.machine }) : where}
             </span>
             <span className="shrink-0 font-mono">{a.name}</span>
+            {a.synced && !a.here && (
+              <button
+                type="button"
+                className="ml-auto shrink-0 rounded px-1 text-micro font-medium text-brand-200 hover:bg-surface-raised"
+                onClick={() => setContinuing(true)}
+                data-continue-here-open={a.name}
+              >
+                {t('agent.continueHere.button')}
+              </button>
+            )}
           </span>
         </span>
       </div>
     </Tip>
+  );
+  return (
+    <>
+      {row}
+      {continuing && <ContinueHereDialog project={project} agent={a} open={continuing} onOpenChange={setContinuing} />}
+    </>
   );
 }
 

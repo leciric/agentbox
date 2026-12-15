@@ -1,4 +1,4 @@
-//go:build linux && !noagentbox
+//go:build linux && agentbox
 
 package main
 
@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"agentbox/hub/internal/hub"
 	"agentbox/hubapi"
 	"agentbox/internal/api"
+	"agentbox/internal/daemon"
 	"agentbox/internal/pool"
 )
 
@@ -196,6 +198,72 @@ func TestAgentboxServer(t *testing.T) {
 	if code, b := h.do("GET", "/phone/lan/session", "", nil); code != http.StatusUnauthorized {
 		t.Errorf("an unpaired phone's session = %d %s", code, b)
 	}
+	// Through the hub, even as its owner, it is what any environment serves
+	// its hub: nothing only the machine itself may do.
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/debug/pprof/"},
+		{"GET", "/debug/pprof/goroutine?debug=2"},
+		{"GET", "/debug/stats"},
+		{"POST", "/v1/shutdown"},
+		{"GET", "/v1/remote"},
+		{"DELETE", "/v1/remote"},
+		{"GET", "/v1/pools"},
+		{"DELETE", "/v1/pools/" + agentboxPool},
+		{"PUT", "/v1/lan/host"},
+	} {
+		if code, b := h.do(c.method, apiPath+c.path, owner, nil); code < 400 {
+			t.Errorf("%s %s through the hub = %d %.200s", c.method, c.path, code, b)
+		}
+	}
+	// The rest of the API, its events and pairing phones work.
+	if code, b := h.do("GET", apiPath+"/v1/projects", owner, nil); code != 200 {
+		t.Errorf("projects through the hub = %d %s", code, b)
+	}
+	events(t, h.url+apiPath+"/v1/events", owner)
+	code, b = h.do("POST", apiPath+"/v1/lan/pairings", owner, nil)
+	var pairing api.LANPairing
+	if code != 200 || json.Unmarshal(b, &pairing) != nil || len(pairing.URLs) == 0 {
+		t.Fatalf("pairing a phone through the hub = %d %s", code, b)
+	}
+	secret := pairing.URLs[0][strings.Index(pairing.URLs[0], "#pair=")+len("#pair="):]
+	phoneOrigin := strings.Replace(h.url, "127.0.0.1", "localhost", 1)
+	req, _ := http.NewRequest("POST", h.url+"/phone/lan/pair", strings.NewReader(`{"secret":"`+secret+`","name":"iPhone"}`))
+	req.Header.Set("Origin", phoneOrigin)
+	req.Host = strings.TrimPrefix(phoneOrigin, "http://")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	var phoneCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "agentbox_phone" {
+			phoneCookie = c
+		}
+	}
+	if resp.StatusCode != 200 || phoneCookie == nil {
+		t.Fatalf("a phone pairing at /phone/ = %d %v", resp.StatusCode, resp.Cookies())
+	}
+	req, _ = http.NewRequest("GET", h.url+"/phone/lan/session", nil)
+	req.AddCookie(phoneCookie)
+	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != 200 {
+		t.Errorf("the paired phone's session = %v, %v", resp, err)
+	} else {
+		_ = resp.Body.Close()
+	}
+	// The leads' agentbox reaches the daemon on its own socket, which
+	// serves the socket's API to this user alone.
+	socket := filepath.Join(data, "data", "run", "agentbox.sock")
+	if fi, err := os.Stat(socket); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the daemon's socket = %v, %v", fi, err)
+	}
+	local := api.NewClient(socket)
+	if info, err := local.Version(context.Background()); err != nil || info.Server == nil {
+		t.Errorf("version on the socket = %+v, %v", info, err)
+	}
+	if !daemon.ServerData(filepath.Join(data, "data")) {
+		t.Error("the data isn't marked as a server's, which the CLI won't start a daemon for")
+	}
 	if strings.Contains(h.out.String(), "abx_k_") {
 		t.Error("the hub printed its pool token")
 	}
@@ -210,6 +278,9 @@ func TestAgentboxServer(t *testing.T) {
 	case <-h.done:
 		if h.err != nil {
 			t.Fatalf("the hub stopped with %v\n%s", h.err, h.out.String())
+		}
+		if strings.Contains(h.out.String(), "session shutdown") {
+			t.Errorf("the tunnel's close was logged as an error:\n%s", h.out.String())
 		}
 	case <-time.After(time.Minute):
 		t.Fatal("the hub didn't stop")
@@ -227,5 +298,58 @@ func TestAgentboxServer(t *testing.T) {
 	}
 	if code, _ := h.do("GET", apiPath+"/v1/version", owner, nil); code != 200 {
 		t.Errorf("version after a restart = %d", code)
+	}
+}
+
+// events reads the start of the event stream at url.
+func events(t *testing.T, url, token string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("events through the hub: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("events through the hub = %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+}
+
+// A start that fails after it made its pool token takes the token back:
+// the next start makes another, and this one would be left valid on the hub.
+func TestAgentboxStartFailingRevokesItsToken(t *testing.T) {
+	ctx := context.Background()
+	dir := shortDir(t)
+	store, err := hub.OpenStore(ctx, "sqlite:"+filepath.Join(dir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.CreateUser(ctx, hub.User{ID: "usr_1", Email: "owner@example.com", Name: "Owner", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := hub.NewPoolToken(ctx, store, hubapi.PoolTokenRunner, "runners", ""); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the data directory should be: the daemon can't start.
+	data := filepath.Join(dir, "ab")
+	if err := os.WriteFile(data, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = runAgentbox(ctx, agentboxConfig{dir: data, store: store, hubURL: "http://127.0.0.1:1", log: io.Discard, every: time.Millisecond})
+	if err == nil {
+		t.Fatal("the daemon started on a file")
+	}
+	tokens, err := store.PoolTokens(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tk := range tokens {
+		if tk.Kind == hubapi.PoolTokenUser {
+			t.Errorf("a pool token was left behind: %+v", tk)
+		}
 	}
 }

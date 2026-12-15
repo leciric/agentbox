@@ -1459,7 +1459,8 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 	if err != nil {
 		return err
 	}
-	files = append(files, file{home + "/.gitconfig", gitConfig(gh != "", hooks), 0o644})
+	name, email := m.GitIdentity(a.GitHubAccount)
+	files = append(files, file{home + "/.gitconfig", gitConfig(name, email, gh != "", hooks), 0o644})
 
 	env, err := m.agentEnv(a)
 	if err != nil {
@@ -2037,7 +2038,8 @@ func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	home := "/home/" + m.User.Name
-	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(gitConfig(gh != "", hooks)), m.User.UID, m.User.GID, 0o644)
+	name, email := m.GitIdentity(a.GitHubAccount)
+	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(gitConfig(name, email, gh != "", hooks)), m.User.UID, m.User.GID, 0o644)
 }
 
 // writeGitConfigIfRunning writes an agent's .gitconfig when its machine is
@@ -3051,8 +3053,23 @@ func gitIdentity() (name, email string) {
 	return get("user.name"), get("user.email")
 }
 
-// gitConfig builds an agent's ~/.gitconfig: its git identity, copied from the
-// host's own, and, when it has a GitHub account, what `gh auth setup-git`
+// GitIdentity is who an agent's commits are by: the identity configured in
+// this machine's git, or, where there is none (an AgentBox server, whose
+// machine is a pod), the agent's GitHub account, by its login and GitHub's
+// noreply address for it, which GitHub credits to that account. Both empty
+// when neither is known: git then refuses to commit, which says so.
+func (m *Manager) GitIdentity(githubAccount string) (name, email string) {
+	if name, email := gitIdentity(); name != "" && email != "" {
+		return name, email
+	}
+	login, err := m.Creds.GitHubLogin(githubAccount)
+	if err != nil || login == "" {
+		return "", ""
+	}
+	return login, login + "@users.noreply.github.com"
+}
+
+// gitConfig builds an agent's ~/.gitconfig: its git identity (GitIdentity), and, when it has a GitHub account, what `gh auth setup-git`
 // would set up itself — a credential helper that resolves GH_TOKEN, and
 // rewriting git@github.com: and ssh://git@github.com/ remotes to HTTPS, since
 // an agent gets a token but never an SSH key. It's written whole every time
@@ -3060,18 +3077,18 @@ func gitIdentity() (name, email string) {
 // config again rather than leaving it stale. hooksPath is where the hooks
 // that take the AI tools' credit out of commits are (writeGitHooks), or "" to
 // leave git's hooks where they are.
-func gitConfig(hasGitHub bool, hooksPath string) string {
+func gitConfig(name, email string, hasGitHub bool, hooksPath string) string {
 	if !hasGitHub {
-		return gitConfigWith("", hooksPath)
+		return gitConfigWith(name, email, "", hooksPath)
 	}
-	return gitConfigWith("!gh auth git-credential", hooksPath)
+	return gitConfigWith(name, email, "!gh auth git-credential", hooksPath)
 }
 
 // gitConfigWith is gitConfig with the github.com credential helper spelled out,
 // already encoded as a git config value; "" leaves GitHub out altogether.
-func gitConfigWith(helper, hooksPath string) string {
+func gitConfigWith(name, email, helper, hooksPath string) string {
 	var b strings.Builder
-	if name, email := gitIdentity(); name != "" && email != "" {
+	if name != "" && email != "" {
 		fmt.Fprintf(&b, "[user]\n\tname = %s\n\temail = %s\n", gitQuote(name), gitQuote(email))
 	}
 	if hooksPath != "" {

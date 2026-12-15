@@ -102,9 +102,24 @@ func TestPoolAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// This machine's git has no identity (HOME is the test's own), as an
+	// AgentBox server's pod hasn't: the agent commits as its GitHub account.
+	if err := f.m.Creds.SaveGitHubToken("work", "ghp_test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Creds.SaveGitHubLogin("work", "octo-dev"); err != nil {
+		t.Fatal(err)
+	}
+
 	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", Placement: "pool:team", Task: "Say hello"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The runner set that identity in the clone itself.
+	for key, want := range map[string]string{"user.name": "octo-dev", "user.email": "octo-dev@users.noreply.github.com"} {
+		if got := strings.TrimSpace(testutil.Git(t, ws, "config", "--local", key)); got != want {
+			t.Errorf("the clone's %s = %q; want %q", key, got, want)
+		}
 	}
 	if a.Placement != "pool:team" || a.PoolPlacement == "" || a.Worktree != ws || a.Status != state.AgentReady {
 		t.Fatalf("created %+v", a)

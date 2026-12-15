@@ -645,8 +645,11 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		case r.URL.Path == "/lan/session" && r.Method == http.MethodGet:
 			p, ok := s.lanPhoneOf(w, r, addr)
 			if ok {
-				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p)})
+				c, _ := s.lanComputer(r.Context())
+				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p), Computer: c})
 			}
+		case r.URL.Path == "/lan/hello" && r.Method == http.MethodGet:
+			s.lanHello(w, r, addr)
 		case r.URL.Path == "/lan/unpair" && r.Method == http.MethodPost:
 			p, ok := s.lanPhoneOf(w, r, addr)
 			if !ok {
@@ -660,7 +663,15 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 			s.lanPush(w, r, addr)
 		case strings.HasPrefix(r.URL.Path, "/api/"):
 			s.lanAPI(w, r, addr)
+		// Another computer of the AgentBox Connect account, its lead
+		// directing agents here (connectlead.go): over the Connect tunnel only.
+		case via == lanViaConnect && strings.HasPrefix(r.URL.Path, connectPeerPath+"/"):
+			s.connectPeerAPI(w, r, addr)
 		// Another AgentBox the projects are shared with (sharepeers.go).
+		// Another of this account's computers syncing projects with this one
+		// (projectsync.go).
+		case via == lanViaConnect && strings.HasPrefix(r.URL.Path, "/sync/"):
+			s.syncServe(w, r, addr)
 		case r.URL.Path == "/share/pair" && r.Method == http.MethodPost:
 			s.sharePair(w, r, addr)
 		case strings.HasPrefix(r.URL.Path, "/share/api/"):
@@ -774,6 +785,7 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	if req.Bearer {
 		out.Token = token
 	}
+	out.Computer, _ = s.lanComputer(r.Context())
 	_ = writeJSON(w, http.StatusOK, out)
 }
 
@@ -1279,11 +1291,17 @@ var lanRefused = []struct {
 	{"Declining an agent's work closes its pull request and stops it: the phone's review sends it back or approves, and Decline is the computer's", []string{
 		"POST /v1/agents/{project}/{agent}/decline",
 	}},
+	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
+		"GET /v1/projects/{project}/machines",
+	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
 	}},
 	{"Moving an agent to a paired AgentBox, with its work and records: done from the computer, which holds both", []string{
 		"POST /v1/agents/{project}/{agent}/move",
+	}},
+	{"The agents the user's other computers carry on, which only a computer carries on here (Continue here)", []string{
+		"GET /v1/projects/{project}/synced-agents",
 	}},
 	{"A Claude organization's skills, read with the computer's Claude account: the phone's composer offers the project's own skills", []string{
 		"GET /v1/org-skills",
@@ -1496,6 +1514,8 @@ var lanRefused = []struct {
 		"POST /v1/projects/clone",
 		"GET /v1/projects/{project}",
 		"PATCH /v1/projects/{project}",
+		"GET /v1/projects/{project}/sync",
+		"PUT /v1/projects/{project}/sync",
 		"GET /v1/projects/{project}/icon/candidates",
 		"GET /v1/projects/{project}/terminals",
 		"PUT /v1/projects/{project}/icon",

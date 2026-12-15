@@ -225,6 +225,8 @@ type Manager struct {
 	// (adopt.go), under mu.
 	adopting map[string]bool
 	closedCh chan struct{} // closed with it; see closed
+	// wakeGrace, when set, replaces the package's wakeGrace: tests.
+	wakeGrace time.Duration
 	// background tracks every goroutine a conversation spawns: the one that
 	// launches and reads an adapter, and the shorter-lived ones a turn spawns
 	// as it starts and ends (prompt, drainOutbox, and the hooks a finished or
@@ -1608,6 +1610,10 @@ type conversation struct {
 	// next one waits for it, so the daemon hears an agent's turns end in the
 	// order they did, though each is told from a goroutine of its own.
 	finished chan struct{}
+	// awaiting is the last turn's end while it waits on background work the
+	// session wakes on: reported again, finished, should that work end
+	// without waking it (awaitedEnded).
+	awaiting *TurnEnd
 	items    []*api.ChatItem
 	byID     map[string]*api.ChatItem
 	session  api.ChatSession
@@ -2861,6 +2867,25 @@ func errText(err error) string {
 	return err.Error()
 }
 
+// tellFinished tells the daemon, if it listens, that the agent's turn ended,
+// after any earlier turn's end it is still being told. The conversation is
+// locked.
+func (c *conversation) tellFinished(end TurnEnd) {
+	if c.m.Finished == nil || c.agent.IsLead() {
+		return
+	}
+	agent := c.agent
+	prev, done := c.finished, make(chan struct{})
+	c.finished = done
+	c.m.background.Go(func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		c.m.Finished(agent, end)
+	})
+}
+
 // StopNote is what the chat says about a turn that stopped for reason, ""
 // for a stop reason that is the model finishing.
 func StopNote(reason string) string { return stopNotes[reason] }
@@ -2935,8 +2960,9 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 		c.unrecordTurn(t, err)
 	}
 	if c.adapter != nil && !t.cancelled {
-		// Work the turn left running: until it ends, the agent isn't done.
-		result.Background = c.adapter.background()
+		// Work the turn left running that wakes the session when it ends:
+		// until then, the agent isn't done.
+		result.Background = c.waitsOn(c.adapter)
 		c.outliveTurn(c.adapter)
 	}
 	var resumeAt, until time.Time
@@ -2981,21 +3007,17 @@ func (c *conversation) finishTurn(t *turn, res *acp.PromptResponse, err error) {
 	c.drain()
 	// Whoever ended the turn may want to know, so the daemon can tell the
 	// project's chat that this agent finished.
-	if c.m.Finished != nil && !c.agent.IsLead() {
-		// Another turn already running — a message that waited, a notice — is
-		// the agent still at work, whatever this one said.
-		end.ChatTurnResult, end.Continues = *result, c.turn != nil
-		agent := c.agent
-		prev, done := c.finished, make(chan struct{})
-		c.finished = done
-		c.m.background.Go(func() {
-			defer close(done)
-			if prev != nil {
-				<-prev
-			}
-			c.m.Finished(agent, end)
-		})
+	// Another turn already running — a message that waited, a notice — is
+	// the agent still at work, whatever this one said.
+	end.ChatTurnResult, end.Continues = *result, c.turn != nil
+	c.awaiting = nil
+	if len(end.Background) > 0 && !end.Continues {
+		// Reported again should that work end without waking the session
+		// (awaitedEnded).
+		awaiting := end
+		c.awaiting = &awaiting
 	}
+	c.tellFinished(end)
 	if c.m.CodexIdle != nil && c.agent.AI == "codex" && c.adapter != nil && !c.adapter.replaying {
 		agent := c.agent
 		agent.CodexAccount = c.adapter.login

@@ -36,10 +36,9 @@ ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi):
-# with -tags noagentbox, which leaves out the AgentBox server's daemon
-# (agentbox_daemon.go, the one file that imports the rest), as the npm
-# packages do. The server stage below builds it in.
+# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi), once
+# -tags noagentbox leaves out --agentbox's daemon (agentbox_daemon.go), which
+# imports internal/ and is the server target's alone.
 COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
@@ -60,7 +59,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags agentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
       -o /out/agentbox ./cmd/agentbox

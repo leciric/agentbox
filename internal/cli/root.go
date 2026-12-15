@@ -61,7 +61,10 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 	// which any host named ab-… would match.
 	inAgent := onAgentMachine()
 	c := api.NewClient(a.paths.Socket())
-	autostart := os.Getenv("AGENTBOX_NO_AUTOSTART") == ""
+	// An AgentBox server's daemon runs in its hub's process: one started
+	// here would be a second, and no server.
+	server := daemon.ServerData(a.paths.Data)
+	autostart := os.Getenv("AGENTBOX_NO_AUTOSTART") == "" && !server
 	if info, err := c.Version(cmd.Context()); err == nil {
 		// One that runs Incus is a nesting agent's; one that doesn't is used
 		// only when this process reaches Incus, which restartIfStale then
@@ -76,6 +79,9 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 	}
 	if inAgent && !(incus.Client{}).Reachable() {
 		return nil, errInAgent()
+	}
+	if server {
+		return nil, fmt.Errorf("the AgentBox server's daemon isn't answering on %s: it runs in agentbox-hub --agentbox, which starts it again when the hub restarts", c.Socket())
 	}
 	if !autostart {
 		return nil, fmt.Errorf("the AgentBox daemon isn't running on %s: start it with agentbox daemon", c.Socket())
