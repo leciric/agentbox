@@ -57,6 +57,17 @@ const find = () => {
   return b;
 };
 const browser = find();
+// shoot screenshots a page. New headless is tried first; a Chromium whose new headless can't start
+// (some sandboxed VMs) or a chrome-headless-shell (Playwright's, which has no mode flag) is retried with the
+// other spelling, so the script runs on a normal desktop and in a sandbox alike.
+function shoot(args, out) {
+  let r;
+  for (const mode of ['--headless=new', '--headless=old', null]) {
+    r = spawnSync(browser, [...(mode ? [mode] : []), '--no-sandbox', '--disable-gpu', '--hide-scrollbars', ...args, `--screenshot=${out}`], { stdio: 'pipe', timeout: 60000 });
+    if (existsSync(out)) return;
+  }
+  throw new Error(`render failed (set CHROMIUM to another browser, e.g. Playwright's chrome-headless-shell): ${r.stderr}`);
+}
 const work = mkdtempSync(join(tmpdir(), 'icons-'));
 let n = 0;
 
@@ -65,8 +76,7 @@ function png(svg, size) {
   const html = join(work, `${n}.html`);
   const out = join(work, `${n++}.png`);
   writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:transparent}svg{display:block;width:${size}px;height:${size}px}</style>${svg}`);
-  const r = spawnSync(browser, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--default-background-color=00000000', `--window-size=${size},${size}`, `--screenshot=${out}`, `file://${html}`], { stdio: 'pipe' });
-  if (!existsSync(out)) throw new Error(`render failed: ${r.stderr}`);
+  shoot(['--default-background-color=00000000', `--window-size=${size},${size}`, `file://${html}`], out);
   return readFileSync(out);
 }
 const write = (rel, data) => {
@@ -140,7 +150,8 @@ try {
   const wpHtml = join(work, 'wp.html');
   const wpOut = join(root, 'internal/agent/wallpaper.png');
   writeFileSync(wpHtml, `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#0b0b11}svg{display:block}</style>${wpSvg.replace(/^<!--[\s\S]*?-->\s*/, '')}`);
-  spawnSync(browser, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1440,900', `--screenshot=${wpOut}`, `file://${wpHtml}`], { stdio: 'pipe' });
+  rmSync(wpOut, { force: true });
+  shoot(['--window-size=1440,900', `file://${wpHtml}`], wpOut);
   console.log('wrote internal/agent/wallpaper.{svg,png}');
 
   const pv = process.argv.indexOf('--preview');
@@ -150,7 +161,7 @@ try {
     const cells = [['Linux/Windows 512', designs.tile], ['macOS 1024', designs.mac], ['iOS', designs.ios], ['Android fg on bg', designs.androidBg.replace('</svg>', designs.androidFg.replace(/^<svg[^>]*>/, '').replace('</svg>', '') + '</svg>')], ['Android mono', designs.androidMono]];
     const html = `<!doctype html><meta charset=utf-8><body style="margin:0;padding:24px;background:#cfd3d8;font:14px sans-serif;display:flex;gap:24px;flex-wrap:wrap;width:1560px">${cells.map(([l, s]) => `<figure style="margin:0"><div style="width:280px;height:280px;background:repeating-conic-gradient(#e6e8eb 0 25%,#fff 0 50%) 0 0/20px 20px">${s.replace('<svg ', '<svg style="width:280px;height:280px" ')}</div><figcaption>${l}</figcaption></figure>`).join('')}</body>`;
     writeFileSync(join(dir, 'icons.html'), html);
-    spawnSync(browser, ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--window-size=1620,400', `--screenshot=${join(dir, 'icons.png')}`, `file://${join(dir, 'icons.html')}`], { stdio: 'pipe' });
+    shoot(['--window-size=1620,400', `file://${join(dir, 'icons.html')}`], join(dir, 'icons.png'));
     console.log('wrote', join(dir, 'icons.png'));
   }
 } finally {
