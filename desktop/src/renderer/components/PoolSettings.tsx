@@ -96,7 +96,7 @@ export function PoolSettings() {
 // tick here. A handful show at once and the rest unfold, for a pool shared by
 // dozens of projects.
 const shownUsers = 6;
-function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) {
+export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) {
   const t = useT();
   const [all, setAll] = useState(false);
   const users = poolUsers(pool, projects);
@@ -148,7 +148,7 @@ function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Project[] }) 
 // ConnectPool connects a pool: a name of the user's choosing, the hub it is
 // behind, and the pool token its admin gave out. The daemon checks that the
 // hub answers before it saves anything.
-function ConnectPool({ onConnected }: { onConnected: () => Promise<unknown> }) {
+export function ConnectPool({ onConnected, title, description }: { onConnected: () => Promise<unknown>; title?: string; description?: string }) {
   const t = useT();
   const [name, setName] = useState('');
   const [hub, setHub] = useState('');
@@ -167,7 +167,7 @@ function ConnectPool({ onConnected }: { onConnected: () => Promise<unknown> }) {
   });
   const ready = /^[a-z0-9][a-z0-9-]*$/.test(name.trim()) && hub.trim() !== '' && token.trim() !== '';
   return (
-    <Card title={t('pools.connect.title')} icon={Plug} description={t('pools.connect.description')}>
+    <Card title={title ?? t('pools.connect.title')} icon={Plug} description={description ?? t('pools.connect.description')}>
       <form
         className="grid gap-4"
         data-pool-connect

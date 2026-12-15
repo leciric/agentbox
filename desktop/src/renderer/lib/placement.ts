@@ -208,3 +208,18 @@ export function agentboxPlaces(remotes: T.ShareRemote[]): Place[] {
     unavailable: r.error ? t('placement.agentboxAway') : undefined,
   }));
 }
+
+// hubRows merges the hubs signed in to with the hubs of the daemon's pools, by
+// host, signed-in ones first as listed and then the token-only ones.
+export function hubRows(accounts: { url: string; email: string }[], pools: T.Pool[]): { key: string; url: string; account?: { url: string; email: string }; pools: T.Pool[] }[] {
+  const rows = new Map<string, { key: string; url: string; account?: { url: string; email: string }; pools: T.Pool[] }>();
+  for (const account of accounts) rows.set(hubHost(account.url).toLowerCase(), { key: hubHost(account.url).toLowerCase(), url: account.url, account, pools: [] });
+  for (const pool of pools) {
+    const key = hubHost(pool.hub).toLowerCase();
+    const row = rows.get(key) ?? { key, url: pool.hub, pools: [] };
+    row.pools.push(pool);
+    rows.set(key, row);
+  }
+  return [...rows.values()];
+}
+

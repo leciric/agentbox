@@ -8,6 +8,7 @@ import {
   Monitor,
   RefreshCw,
   Share2,
+  FolderGit2,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -17,12 +18,15 @@ import { formatTokens } from "../lib/chat";
 import {
   peerLimit,
   peerStatus,
+  reached,
   remoteAccessLevel,
 } from "../lib/sharePeers";
 import { maxShareSlots, parseSlots } from "../lib/shareSlots";
 import { formatDateTime, t, useT } from "../lib/i18n";
 import type { SettingGroup } from "../lib/settingsSearch";
 import { cn, errorMessage, timeAgo } from "../lib/utils";
+import { projectLabel } from "../lib/projectName";
+import { openSettingsSection } from "./SettingsPage";
 import { SyncDialog } from "./SyncDialog";
 import { Button } from "./ui/button";
 import { Panel } from "./ui/card";
@@ -47,6 +51,21 @@ import { SettingNote } from "./ui/settings";
 
 export function shareGroups(): SettingGroup[] {
   return [
+    {
+      id: "share-people",
+      title: t("people.title"),
+      description: t("people.description"),
+      cards: true,
+      entries: [
+        {
+          id: "share-people",
+          description: t("people.description"),
+          label: t("people.title"),
+          keywords: t("people.keywords"),
+          render: () => <PeopleOverview />,
+        },
+      ],
+    },
     {
       id: "share-in",
       title: t("share.remotes.heading"),
@@ -908,5 +927,99 @@ export function ShareSelf() {
         </Field>
       </div>
     </Panel>
+  );
+}
+
+// PeopleOverview is the read-only view across projects of who is shared with
+// (each paired AgentBox with the projects it reaches and its access) and what
+// is shared with this one (each AgentBox whose link was pasted, with its access
+// and the projects it gave). Every project links to its own Settings → Sharing,
+// where all of it is changed.
+function PeopleOverview() {
+  const t = useT();
+  const share = useShare();
+  const projects = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const all = projects.data ?? [];
+  const local = all.filter((p) => !p.remote);
+  const peers = share.data?.peers ?? [];
+  const remotes = share.data?.remotes ?? [];
+  const chip = (p: T.Project, sharing: boolean) => (
+    <li key={p.name} className="min-w-0 max-w-full">
+      <button
+        type="button"
+        title={t("people.open", { name: projectLabel(p) })}
+        aria-label={t("people.open", { name: projectLabel(p) })}
+        disabled={!sharing}
+        onClick={() => openSettingsSection(`project:${p.name}`, "sharing")}
+        className="inline-flex max-w-full items-center gap-1 rounded-md border border-line-faint px-2 py-0.5 text-caption text-secondary transition enabled:hover:border-line-strong enabled:hover:text-primary"
+        data-people-project={p.name}
+      >
+        <FolderGit2 className="size-3 shrink-0 text-subtle" />
+        <span className="min-w-0 truncate">{projectLabel(p)}</span>
+      </button>
+    </li>
+  );
+  return (
+    <div className="grid gap-5" data-people>
+      <div className="grid gap-2">
+        <h3 className="text-ui font-medium text-title">{t("people.with")}</h3>
+        {peers.length === 0 ? (
+          <p className="text-ui text-subtle" data-people-empty>{t("people.withNone")}</p>
+        ) : (
+          <ul className="grid gap-2">
+            {peers.map((peer) => {
+              const names = reached(peer, local);
+              return (
+                <li key={peer.id} className="grid gap-2 rounded-lg border border-line p-2.5" data-people-peer={peer.id}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-1 truncate text-ui font-medium text-title">{peer.name}</span>
+                    <span className="text-caption text-subtle">{statusText(peer)}</span>
+                    <span className="rounded-md bg-surface-faint px-2 py-0.5 text-caption text-secondary" data-people-access={peer.access}>
+                      {accessText(peer.access)}
+                    </span>
+                  </div>
+                  {names.length === 0 ? (
+                    <p className="text-caption text-subtle">{t("people.noProjects")}</p>
+                  ) : (
+                    <ul className="flex min-w-0 flex-wrap gap-1.5">
+                      {names.map((n) => local.find((p) => p.name === n)).filter((p): p is T.Project => !!p).map((p) => chip(p, true))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      <div className="grid gap-2">
+        <h3 className="text-ui font-medium text-title">{t("people.you")}</h3>
+        {remotes.length === 0 ? (
+          <p className="text-ui text-subtle" data-people-empty-you>{t("people.youNone")}</p>
+        ) : (
+          <ul className="grid gap-2">
+            {remotes.map((remote) => {
+              const given = all.filter((p) => p.remote?.id === remote.id);
+              const level = remoteAccessLevel(remote);
+              return (
+                <li key={remote.id} className="grid gap-2 rounded-lg border border-line p-2.5" data-people-remote={remote.id}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-1 truncate text-ui font-medium text-title">{remote.name}</span>
+                    <span className="rounded-md bg-surface-faint px-2 py-0.5 text-caption text-secondary" data-people-access={level || "unknown"}>
+                      {level ? accessText(level) : t("share.access.unknown")}
+                    </span>
+                  </div>
+                  {remote.error && <p className="text-caption text-subtle">{remote.error}</p>}
+                  {given.length === 0 ? (
+                    <p className="text-caption text-subtle">{t("people.noProjects")}</p>
+                  ) : (
+                    <ul className="flex min-w-0 flex-wrap gap-1.5">{given.map((p) => chip(p, false))}</ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
   );
 }
