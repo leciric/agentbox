@@ -46,7 +46,7 @@ const refusedKeys: Record<string, MessageKey> = {
 // for the feature refused, or the daemon's English sentence (daemon) for one
 // this app doesn't know, such as a newer daemon's.
 export function notOnServerSentence(feature: string | undefined, daemon: string): string {
-  const key = feature ? refusedKeys[feature] : undefined;
+  const key = feature && Object.hasOwn(refusedKeys, feature) ? refusedKeys[feature] : undefined;
   return key ? t(key) : daemon;
 }
 

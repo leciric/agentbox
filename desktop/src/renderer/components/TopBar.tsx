@@ -21,6 +21,7 @@ import { openSettingsSection } from './SettingsPage';
 import { ImageBuildChip } from './ImageBuildChip';
 import { MachineChip } from './SetupProgress';
 import { MachineStatus } from './MachineStatus';
+import { RunningDialogHost } from './RunningProcesses';
 import { ServerChip, useServer } from './ServerOff';
 import { useCurrentSession } from './ProjectChatPanel';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
@@ -186,6 +187,8 @@ export function TopBar({
         <ClaudeUsage view={view} agents={agents.data ?? []} />
         <BusyMarks />
         {server ? <ServerChip server={server} /> : !making && <MachineStatus agents={agents.data ?? []} project={crumbProject?.name} onSelect={onSelect} />}
+        {/* The sidebar's Running opens it too, on a server as on a VM. */}
+        <RunningDialogHost onSelect={onSelect} />
         {/* No inbox: what needs you is where it's answered, the lead chat's
             cards and the sidebar's rows, and review is the sidebar's. In its
             place, the page's ⋯ and Panel, at the far right. */}

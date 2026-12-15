@@ -41,7 +41,11 @@ export function ServerChip({ server }: { server: T.ServerInfo }) {
   const state = t('shell.machine.connectionState', { state: connection.state });
   return (
     <Tip label={`${t('server.chip', { pool: server.pool })} · ${state}. ${t('server.reason', { pool: server.pool })}`}>
-      <span className="flex min-w-0 items-center gap-2 rounded-full bg-surface-raised px-2.5 py-1 text-caption text-secondary" data-server-chip={server.pool} data-connection={connection.state}>
+      <span
+        tabIndex={0}
+        aria-label={`${t('server.chip', { pool: server.pool })} · ${state}`}
+        className="flex min-w-0 items-center gap-2 rounded-full bg-surface-raised px-2.5 py-1 text-caption text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        data-server-chip={server.pool} data-connection={connection.state}>
         <span className={cn('size-2 shrink-0 rounded-full', connection.state === 'connected' ? 'bg-emerald-400' : connection.state === 'connecting' ? 'bg-amber-400' : 'bg-rose-400')} />
         <Cloud className="size-3.5 shrink-0 text-subtle" />
         <span className="hidden truncate whitespace-nowrap sm:inline">{t('server.chip', { pool: server.pool })}</span>

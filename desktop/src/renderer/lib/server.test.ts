@@ -58,6 +58,8 @@ test('a refusal is said in the app’s words when its feature is known, else in 
     assert.match(notOnServerSentence(T.ServerFeaturePlacement, daemon), /pool/);
     assert.equal(notOnServerSentence('something-newer', daemon), daemon);
     assert.equal(notOnServerSentence(undefined, daemon), daemon);
+    assert.equal(notOnServerSentence('constructor', daemon), daemon);
+    assert.equal(notOnServerSentence('toString', daemon), daemon);
   } finally {
     setLanguage('en-US');
   }

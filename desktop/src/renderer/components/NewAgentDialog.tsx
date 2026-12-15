@@ -190,7 +190,9 @@ export function NewAgentDialog({
         githubAccount: form.githubAccount || undefined,
         finishNotice: form.notify || undefined,
         goal: form.ai !== 'none' && goalOpen ? specOf(goal) : undefined,
-        placement: form.placement || undefined,
+        // On a server, only a placement still offered: one picked before the
+        // server was known (local, say) would be refused.
+        placement: (server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement) || undefined,
       }),
     onSuccess: (started) => {
       setJob(started);

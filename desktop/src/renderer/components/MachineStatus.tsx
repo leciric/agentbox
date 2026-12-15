@@ -14,7 +14,6 @@ import { openRunning } from '../lib/running';
 import { setTopBarDetailed, useTopBarDetailed } from '../lib/topBarLayout';
 import { cn, humanBytes } from '../lib/utils';
 import { FreeButton, useFreeResources, HostFootprint, VMActions, VMMemory, VMPanel, vmStateText, type FreeResources } from './ResourceControls';
-import { RunningDialogHost } from './RunningProcesses';
 import { Notice } from './ui/card';
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover';
 import { Tip } from './ui/tooltip';
@@ -44,7 +43,6 @@ export function MachineStatus({ agents, project, onSelect }: { agents: T.Agent[]
         </>
       )}
       {free.dialog}
-      <RunningDialogHost onSelect={onSelect} />
     </>
   );
 }
