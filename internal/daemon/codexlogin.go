@@ -12,13 +12,13 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/codex"
 	"agentbox/internal/credentials"
-	"agentbox/internal/hostos"
 )
 
 // codexLogin is one in-app `codex login` run: what the app shows while it
 // waits.
 type codexLogin struct {
-	account string
+	account    string
+	deviceAuth bool
 
 	mu   sync.Mutex
 	url  string
@@ -54,7 +54,7 @@ func (s *Server) startCodexLogin(w http.ResponseWriter, r *http.Request) error {
 	if err := credentials.ValidateAccount(account); err != nil {
 		return err
 	}
-	login := &codexLogin{account: account}
+	login := &codexLogin{account: account, deviceAuth: req.DeviceAuth}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// One at a time: the browser login listens on a fixed port, 1455, which
@@ -87,13 +87,19 @@ func (s *Server) runCodexLogin(ctx context.Context, log io.Writer, login *codexL
 		return nil, fmt.Errorf("logging agents in to Codex needs the Codex CLI: %w", err)
 	}
 	// Codex's browser login comes back to a server on this machine's
-	// localhost, 127.0.0.1:1455, which the host's browser is refused when this
-	// is AgentBox's VM: there it signs in with a code entered on OpenAI's page
-	// instead. Codex mustn't open a browser itself either: the app opens the
-	// page.
-	device := s.loginCallbackUnreachable || hostos.InVM()
+	// localhost, 127.0.0.1:1455. In AgentBox's VM the computer it runs on
+	// passes that port on for as long as the login runs (logincallback.go),
+	// and once it has opened it there Codex can start. Codex mustn't open a
+	// browser itself: the app opens the page.
+	device := login.deviceAuth
 	if device {
 		status(codex.DeviceAuthNote)
+	} else {
+		release, err := s.openLoginCallback(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%w. %s", err, codex.CallbackBusyHint)
+		}
+		defer release()
 	}
 	auth, err := codex.Login{
 		Command:    command,

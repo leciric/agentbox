@@ -1575,6 +1575,7 @@ export const enUS = {
   'settings.codexLogin.saved': 'Saved the Codex account "{account}" for agents',
   'settings.codexLogin.cancelled': 'The login was cancelled',
   'settings.codexLogin.failed': 'The login failed',
+  'settings.codexLogin.useCode': 'Sign in with a one-time code instead',
   'settings.claudeToken.intro': 'Run <code>claude setup-token</code> in a terminal, then paste the token it prints.',
   'settings.accounts.token': 'Token',
   'settings.toolAccounts.list': '{tool} accounts',

@@ -4774,6 +4774,11 @@ type ClaudeLoginCodeRequest struct {
 type CodexLoginRequest struct {
 	// Account names the login; empty means the account called "default".
 	Account string `json:"account,omitempty"`
+	// DeviceAuth signs in with a one-time code entered on OpenAI's page
+	// instead of in the browser, for when the browser can't reach Codex's
+	// callback (port 1455 busy on the user's computer, say). ChatGPT refuses
+	// it until device code login is turned on for the account.
+	DeviceAuth bool `json:"deviceAuth,omitempty"`
 }
 
 // CodexLogin is how far a Codex login has got, and what it needs from you. It
@@ -4788,9 +4793,39 @@ type CodexLogin struct {
 	// URL is the page to sign in on, empty until Codex has printed it.
 	URL string `json:"url,omitempty"`
 	// Code is the one-time code to enter on URL, when the login is by device
-	// code: whenever the daemon runs in AgentBox's VM, whose localhost the
-	// host's browser is refused. Empty when approving URL finishes the login.
+	// code (DeviceAuth). Empty when approving URL in the browser finishes the
+	// login, which it does in AgentBox's VM too: the computer it runs on
+	// passes Codex's callback port on to it (LoginCallbackHost).
 	Code string `json:"code,omitempty"`
+}
+
+// CodexCallbackPort is where Codex's browser login listens for OpenAI's
+// redirect, on localhost: the redirect URI it registers is
+// http://127.0.0.1:1455/auth/callback (Codex 0.177.4), so no other port will
+// do.
+const CodexCallbackPort = 1455
+
+// LoginCallbackPath is where the computer AgentBox's VM runs on passes on
+// what its browser sends the login callback port (LoginCallbackHost), for
+// the daemon to pass on to the login listening on that port in the VM.
+const LoginCallbackPath = "/v1/auth/callback/net"
+
+// LoginCallbackHost is GET /v1/auth/callback/host, which the computer
+// AgentBox's VM runs on asks every lan.ReportEvery: whether a login in the VM
+// is waiting for the browser's callback, and on which port, for it to open
+// that port on its own loopback address meanwhile.
+type LoginCallbackHost struct {
+	Port int  `json:"port"`
+	Open bool `json:"open"`
+}
+
+// LoginCallbackHostReport is PUT /v1/auth/callback/host: how that port is on
+// the user's computer. Error says why it couldn't be opened, such as a login
+// on that computer holding it.
+type LoginCallbackHostReport struct {
+	Port      int    `json:"port"`
+	Listening bool   `json:"listening"`
+	Error     string `json:"error,omitempty"`
 }
 
 // AndroidStatus describes an agent's Android emulator.

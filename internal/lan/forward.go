@@ -38,6 +38,13 @@ import (
 // where the daemon checks the app's token. It asks GET
 // /v1/remote/mcp/local/host and answers PUT, every ReportEvery too.
 
+// The same process opens the port a Codex login in the VM waits for its
+// browser callback on (internal/daemon/logincallback.go), 1455, while the
+// daemon says one runs: on the loopback address only, passing everything on
+// to api.LoginCallbackPath. It asks GET /v1/auth/callback/host and answers
+// PUT, every ReportEvery too. Windows' relay doesn't: WSL2 already reaches
+// the distro's localhost from Windows' (NoLoginCallback).
+
 // ReportEvery is how often a Forward looks at whether phones are on, and
 // reports on its port.
 const ReportEvery = 3 * time.Second
@@ -58,6 +65,11 @@ type Forward struct {
 	// ListenLocal opens the local MCP port, on this computer's loopback
 	// address.
 	ListenLocal func(port int) (net.Listener, error)
+	// ListenCallback opens a login's callback port, on this computer's
+	// loopback address. NoLoginCallback opens none, where the VM's localhost
+	// is this computer's already (WSL2).
+	ListenCallback  func(port int) (net.Listener, error)
+	NoLoginCallback bool
 	// Open is false while the VM is paused, when nothing is asked of the
 	// daemon and phones are told so.
 	Open func() bool
@@ -69,9 +81,10 @@ type Forward struct {
 
 	// daemon reaches the daemon's API; proxy passes phones' requests on,
 	// and mcpProxy apps'.
-	daemon   *http.Client
-	proxy    http.Handler
-	mcpProxy http.Handler
+	daemon        *http.Client
+	proxy         http.Handler
+	mcpProxy      http.Handler
+	callbackProxy http.Handler
 
 	srv     *http.Server
 	port    int
@@ -83,6 +96,11 @@ type Forward struct {
 	mcpSrv  *http.Server
 	mcpPort int
 	mcpErr  string
+
+	// A login's callback port, while one waits for it.
+	cbSrv  *http.Server
+	cbPort int
+	cbErr  string
 }
 
 // NewForward is a Forward to the daemon whose socket dial reaches.
@@ -116,12 +134,26 @@ func NewForward(dial func(ctx context.Context) (net.Conn, error), logf func(stri
 			http.Error(w, "AgentBox's daemon doesn't answer: "+err.Error(), http.StatusBadGateway)
 		},
 	}
+	callbackTarget := &url.URL{Scheme: "http", Host: "agentbox", Path: api.LoginCallbackPath}
+	callbackProxy := &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(callbackTarget)
+			pr.SetXForwarded() // X-Forwarded-Host: the Host the browser sent, which the daemon passes on
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			http.Error(w, "AgentBox's daemon doesn't answer: "+err.Error(), http.StatusBadGateway)
+		},
+	}
+	loopback := func(port int) (net.Listener, error) { return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)) }
 	return &Forward{
-		daemon:      &http.Client{Transport: transport, Timeout: 5 * time.Second},
-		proxy:       proxy,
-		mcpProxy:    mcpProxy,
-		Listen:      func(port int) (net.Listener, error) { return net.Listen("tcp", fmt.Sprintf(":%d", port)) },
-		ListenLocal: func(port int) (net.Listener, error) { return net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)) },
+		daemon:         &http.Client{Transport: transport, Timeout: 5 * time.Second},
+		proxy:          proxy,
+		mcpProxy:       mcpProxy,
+		callbackProxy:  callbackProxy,
+		Listen:         func(port int) (net.Listener, error) { return net.Listen("tcp", fmt.Sprintf(":%d", port)) },
+		ListenLocal:    loopback,
+		ListenCallback: loopback,
 		Addresses:   Addresses,
 		Open:        func() bool { return true },
 		Logf:        logf,
@@ -147,6 +179,7 @@ func (f *Forward) tick(ctx context.Context) {
 		return
 	}
 	f.tickMCP(ctx)
+	f.tickCallback(ctx)
 	var st api.LANStatus
 	if err := f.call(ctx, http.MethodGet, "/v1/lan", nil, &st); err != nil {
 		return // the daemon isn't up, or is restarting: leave things as they are
@@ -215,6 +248,67 @@ func (f *Forward) handler() http.Handler {
 func (f *Forward) close() {
 	f.closePhones()
 	f.closeMCP()
+	f.closeCallback()
+}
+
+func (f *Forward) closeCallback() {
+	if f.cbSrv != nil {
+		_ = f.cbSrv.Close()
+		f.cbSrv = nil
+	}
+}
+
+// tickCallback opens or closes a login's callback port to match what the
+// daemon says, and reports on it while it's wanted.
+func (f *Forward) tickCallback(ctx context.Context) {
+	if f.NoLoginCallback {
+		return
+	}
+	var want api.LoginCallbackHost
+	if err := f.call(ctx, http.MethodGet, "/v1/auth/callback/host", nil, &want); err != nil {
+		return // a daemon from before it, or one that isn't up
+	}
+	was := f.cbSrv != nil || f.cbErr != ""
+	if f.cbSrv != nil && (!want.Open || f.cbPort != want.Port) {
+		f.closeCallback()
+		f.Logf("login callback: port %d closed", f.cbPort)
+	}
+	if !want.Open {
+		f.cbErr = ""
+		if was {
+			_ = f.call(ctx, http.MethodPut, "/v1/auth/callback/host", api.LoginCallbackHostReport{Port: f.cbPort}, nil)
+		}
+		return
+	}
+	if f.cbSrv == nil {
+		f.cbPort = want.Port
+		ln, err := f.ListenCallback(want.Port)
+		if err != nil {
+			msg := fmt.Sprintf("port %d can't be opened on this computer: %v", want.Port, err)
+			if msg != f.cbErr {
+				f.Logf("login callback: %s", msg)
+			}
+			f.cbErr = msg
+		} else {
+			f.cbErr = ""
+			f.cbSrv = &http.Server{Handler: f.callbackHandler(), ReadHeaderTimeout: 10 * time.Second}
+			go func(srv *http.Server) { _ = srv.Serve(ln) }(f.cbSrv)
+			f.Logf("login callback: port %d open on this computer's loopback address, passed on to the VM", want.Port)
+		}
+	}
+	_ = f.call(ctx, http.MethodPut, "/v1/auth/callback/host", api.LoginCallbackHostReport{Port: f.cbPort, Listening: f.cbSrv != nil, Error: f.cbErr}, nil)
+}
+
+// callbackHandler passes on whatever the browser asks of a login's callback
+// port.
+func (f *Forward) callbackHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !f.Open() {
+			http.Error(w, "AgentBox's VM is paused.", http.StatusServiceUnavailable)
+			return
+		}
+		f.callbackProxy.ServeHTTP(w, r)
+	})
 }
 
 func (f *Forward) closePhones() {

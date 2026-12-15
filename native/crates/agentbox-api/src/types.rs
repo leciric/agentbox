@@ -2990,6 +2990,8 @@ pub struct ClaudeLoginCodeRequest {
 pub struct CodexLoginRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub account: String,
+    #[serde(rename = "deviceAuth", skip_serializing_if = "is_empty")]
+    pub device_auth: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
