@@ -2,10 +2,11 @@
 // the event stream, WebSocket streams and media files between the renderer and
 // the current environment (this machine's daemon, or one on a hub), signs in to
 // hubs, installs the command-line tool, and updates the app (updater.ts).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
-import { arch, hostname } from 'node:os';
+import { app, BrowserWindow, clipboard, nativeImage, dialog, ipcMain, shell } from 'electron';
+import { arch, homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { AppLog, captureConsole, reportSections, type AppError } from './applog';
+import { refreshIntegration } from './appimageintegration';
 import { agentboxBin, cliStatus, installCli } from './cli';
 import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, setTarget, type SavedHub, type Target } from './connection';
 import { type ApiResponse, ensureDaemon, notListening, request, restartDaemon, restartIfStale, socketPath, stopHostDaemon, stopStartingDaemon, unreachable } from './daemon';
@@ -284,6 +285,11 @@ void app.whenReady().then(async () => {
   denyMedia();
   createWindow();
   registerSnapShortcut();
+  // After an update the launcher still has the old icon: refresh what's there.
+  void refreshIntegration(
+    { appImage: process.env.APPIMAGE, appDir: process.env.APPDIR, home: homedir() },
+    { resize: (png, size) => nativeImage.createFromBuffer(png).resize({ width: size, height: size, quality: 'best' }).toPNG() },
+  ).catch(() => {});
   // The relay answers at once, whether or not WSL does: it only reaches into
   // the distro on the first request.
   if (onWindows) await startRelay(agentboxBin()).catch(() => {});
