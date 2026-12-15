@@ -94,14 +94,14 @@ function useTables(): { tables: Table[]; pending: boolean } {
 // AccountChips is one tool's accounts for a profile or a project: a tick
 // allows an account, the star makes it the one new agents and the chat
 // start on.
-function AccountChips({ choices, table, onPatch, who }: { choices: Choices; table: Table; onPatch: (patch: AccountsPatch) => void; who: string }) {
+function AccountChips({ choices, table, onPatch, who, titled = true }: { choices: Choices; table: Table; onPatch: (patch: AccountsPatch) => void; who: string; titled?: boolean }) {
   const t = useT();
   const def = effectiveDefault(choices, table.key, table.accounts);
   const limited = allowedList(choices, table.key).length > 0;
   return (
     <div className="grid min-w-0 gap-1.5 border-b border-line-faint py-2.5 last:border-b-0 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-3" data-account-table={table.key}>
       <div className="min-w-0 pt-1">
-        <div className="truncate text-ui font-medium text-title">{table.title}</div>
+        {titled && <div className="truncate text-ui font-medium text-title">{table.title}</div>}
         {!limited && <div className="text-caption text-subtle">{t('accounts.matrix.every')}</div>}
       </div>
       <div className="flex min-w-0 flex-wrap gap-1.5">
@@ -561,7 +561,7 @@ export function ProjectProfileRow({ project }: { project: T.Project }) {
                     {own ? t('accounts.profiles.useProfile', { profile: project.accountProfileName }) : t('accounts.profiles.chooseHere')}
                   </Button>
                 </div>
-                {own && keys.map((table) => <AccountChips key={table.key} choices={project} table={table} who={projectLabel(project)} onPatch={(patch) => save.mutate(patch)} />)}
+                {own && keys.map((table) => <AccountChips key={table.key} choices={project} table={table} titled={keys.length > 1} who={projectLabel(project)} onPatch={(patch) => save.mutate(patch)} />)}
               </div>
             );
           })}
