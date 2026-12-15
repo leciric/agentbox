@@ -107,11 +107,11 @@ func splitMount(name string) (base, machine string, ok bool) {
 // mounts is what this computer keeps of the others' agents and sessions.
 type mounts struct {
 	mu       sync.Mutex
-	lists    map[string]*mountList    // by mountKey
-	projects map[string]mountProject  // the project's name there, by mountKey
-	down     map[string]time.Time     // computers that couldn't be reached, and when
-	relays   map[string]*mountRelay   // by mountKey
-	fetch    func(m, project string)  // tests: replaces refreshMount
+	lists    map[string]*mountList   // by mountKey
+	projects map[string]mountProject // the project's name there, by mountKey
+	down     map[string]time.Time    // computers that couldn't be reached, and when
+	relays   map[string]*mountRelay  // by mountKey
+	fetch    func(m, project string) // tests: replaces refreshMount
 }
 
 type mountList struct {

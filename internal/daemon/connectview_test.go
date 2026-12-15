@@ -257,9 +257,9 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 		return out
 	}
 	for _, side := range []struct {
-		d               testDaemon
-		machine, name   string
-		topic, text     string
+		d             testDaemon
+		machine, name string
+		topic, text   string
 	}{
 		{b, "m1abcdefgh", "Desk", "Plan the release", "Cut 1.4 on Friday."},
 		{a, laptopID, "Laptop", "Laptop's chores", "Clean up the fixtures."},
