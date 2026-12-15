@@ -104,9 +104,9 @@ func linkedDaemon(t *testing.T) (testDaemon, *fakeConnect, string, string) {
 }
 
 // linkedDaemonOn is linkedDaemon with the fake Incus it runs on.
-func linkedDaemonOn(t *testing.T, incus string) (testDaemon, *fakeConnect, string, string) {
+func linkedDaemonOn(t *testing.T, incus string, config ...testConfig) (testDaemon, *fakeConnect, string, string) {
 	t.Helper()
-	d := startTestDaemon(t, t.TempDir(), incus)
+	d := startTestDaemon(t, t.TempDir(), incus, config...)
 	f := newFakeConnect(t)
 	dir, find := fakeCloudflared(t)
 	port := freePort(t)

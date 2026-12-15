@@ -80,6 +80,8 @@ type testDaemon struct {
 // it goes through the environment, which is the whole process's, so tests
 // that start daemons can run in parallel.
 type testConfig struct {
+	// log gets the daemon's log; discarded when nil.
+	log io.Writer
 	// env is exported to the fake incus script, which reads it as it runs:
 	// COPY_DELAY, COPY_FAILS, INCUS_FILES.
 	env map[string]string
@@ -213,6 +215,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		PoolHub:            tc.poolHub,
 		PoolToken:          tc.poolToken,
 		PhoneURL:           tc.phoneURL,
+		Log:                tc.log,
 	})
 	if err != nil {
 		t.Fatal(err)

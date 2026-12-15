@@ -622,8 +622,11 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 				parts := strings.Split(fwd, ",")
 				addr = strings.TrimSpace(parts[len(parts)-1])
 			}
-		case via.https() && r.Header.Get("Cf-Connecting-IP") != "":
-			addr = r.Header.Get("Cf-Connecting-IP")
+		case via.https() && r.Header.Get("Cf-Connecting-IP") != "" && fromLoopback(addr):
+			// Who cloudflared, on this machine, says the request is from:
+			// every request through a tunnel comes from it, so without this
+			// one client's wrong tokens would count against all of them.
+			addr = strings.TrimSpace(r.Header.Get("Cf-Connecting-IP"))
 		case via == lanViaTunnel && r.Header.Get("X-Forwarded-For") != "":
 			// tailscale serve, from a device in the tailnet.
 			parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
@@ -1749,3 +1752,14 @@ const lanNoWebPage = `<!doctype html><html><head><meta charset="utf-8"><meta nam
 <h1 style="font-size:1.3rem">AgentBox isn't ready for phones yet</h1>
 <p>Open the AgentBox app on your computer once: it installs what this page shows.</p>
 </body></html>`
+
+// fromLoopback says remote (host:port) is this machine: the tunnels' own
+// cloudflared, whose Cf-Connecting-IP is trusted, and nothing from outside.
+func fromLoopback(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

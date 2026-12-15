@@ -21,6 +21,7 @@ import (
 	"agentbox/hubapi"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
+	"agentbox/internal/lan"
 	"agentbox/internal/state"
 	"agentbox/internal/tunnel"
 )
@@ -85,6 +86,14 @@ type connectState struct {
 	// peerWaits are credentials for the account's other computers waiting
 	// for someone there to approve this one, by machine id (connectpeers.go).
 	peerWaits map[string]connect.Bootstrap
+	// limiter counts wrong credentials redeemed, by the device's own
+	// address: a bucket of Connect's own, not the LAN pairing's (s.lan), so
+	// a phone that got a token wrong on the network, from the same IPv6
+	// address it has on the internet, can still redeem; and with no total,
+	// so one guesser can't lock every device out. blockLogged is when each
+	// address was last logged as held back, to log that once a window.
+	limiter     *lan.Limiter
+	blockLogged map[string]time.Time
 
 	// Fields for tests: where cloudflared is, the tunnel's port (0 is any),
 	// the HTTP client for the service, and the heartbeat's period.
@@ -107,10 +116,12 @@ type connectCred struct {
 	jkt, name, device string
 	expires           time.Time
 	code              string // the approval code, while it waits for one
+	waitLogged        bool   // that it waits is in the log, once
 }
 
 func newConnectState() *connectState {
-	return &connectState{creds: map[string]*connectCred{}, peerWaits: map[string]connect.Bootstrap{}, port: state.DefaultConnectTunnelPort, every: connectHeartbeat}
+	return &connectState{creds: map[string]*connectCred{}, peerWaits: map[string]connect.Bootstrap{}, port: state.DefaultConnectTunnelPort, every: connectHeartbeat,
+		limiter: lan.NewLimiter(), blockLogged: map[string]time.Time{}}
 }
 
 // connectInfo is the link as stored.
@@ -747,27 +758,30 @@ func (s *Server) connectEndpoint(w http.ResponseWriter, r *http.Request, addr st
 	}
 }
 
+// connectRelay answers the service's signed requests. They aren't rate
+// limited: an Ed25519 signature can't be guessed, the replay guard refuses a
+// copy, and they all come from Cloudflare's Workers, whose addresses every
+// other Worker shares, so counting them would let anyone's Worker hold the
+// service out. Every refusal is logged, with its reason.
 func (s *Server) connectRelay(w http.ResponseWriter, r *http.Request, addr string) {
-	if s.lan.limiter.Blocked(addr, true) {
-		s.tooMany(w)
-		return
+	refuse := func(status int, why string) {
+		s.logf("connect: refused a relay request from %s: %s", addr, why)
+		writeLANError(w, status, why)
 	}
 	ctx := r.Context()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<10))
 	if err != nil {
-		writeLANError(w, http.StatusBadRequest, err.Error())
+		refuse(http.StatusBadRequest, err.Error())
 		return
 	}
 	c, linked, err := s.connectInfo(ctx)
 	if !linked || err != nil {
-		writeLANError(w, http.StatusServiceUnavailable, "this computer isn't signed in to AgentBox Connect")
+		refuse(http.StatusServiceUnavailable, notLinked(err))
 		return
 	}
 	req, err := connect.VerifyRelay(string(body), c.link, time.Now(), &s.connect.nonces)
 	if err != nil {
-		s.lan.limiter.Fail(addr)
-		s.logf("connect: refused a relay request from %s: %v", addr, err)
-		writeLANError(w, http.StatusForbidden, err.Error())
+		refuse(http.StatusForbidden, err.Error())
 		return
 	}
 	var reply connect.Reply
@@ -775,17 +789,17 @@ func (s *Server) connectRelay(w http.ResponseWriter, r *http.Request, addr strin
 	switch req.Op {
 	case "mint":
 		if req.Device == nil || req.Device.JKT == "" {
-			writeLANError(w, http.StatusBadRequest, "minting needs the device's key")
+			refuse(http.StatusBadRequest, "minting needs the device's key")
 			return
 		}
 		reply, err = s.connectMint(ctx, *req.Device)
 		if err != nil {
-			writeLANError(w, http.StatusInternalServerError, err.Error())
+			refuse(http.StatusInternalServerError, err.Error())
 			return
 		}
 	case "revoke":
 		if req.Device == nil || req.Device.JKT == "" {
-			writeLANError(w, http.StatusBadRequest, "revoking needs the device's key")
+			refuse(http.StatusBadRequest, "revoking needs the device's key")
 			return
 		}
 		jkt := req.Device.JKT
@@ -808,12 +822,12 @@ func (s *Server) connectRelay(w http.ResponseWriter, r *http.Request, addr strin
 			s.setConnectErr("This computer was unlinked from your AgentBox Connect account. Sign in again to link it.")
 		}
 	default:
-		writeLANError(w, http.StatusBadRequest, fmt.Sprintf("%q isn't something this computer does", req.Op))
+		refuse(http.StatusBadRequest, fmt.Sprintf("%q isn't something this computer does", req.Op))
 		return
 	}
 	signed, err := connect.SignReply(c.key, c.link, req, reply, time.Now())
 	if err != nil {
-		writeLANError(w, http.StatusInternalServerError, err.Error())
+		refuse(http.StatusInternalServerError, err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "application/jwt")
@@ -863,42 +877,81 @@ func (s *Server) connectMint(ctx context.Context, d connect.Device) (connect.Rep
 	return reply, nil
 }
 
+// connectRedeem spends a credential the service had this machine mint for a
+// device's key. Only a wrong credential counts against the device's address:
+// a proof for another address, a clock that is off or a malformed body is
+// the client and this computer disagreeing, not someone guessing, and the
+// device would otherwise lock itself out retrying. Every refusal is logged
+// with its reason, never the credential or the proof.
 func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr string) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	if s.lan.limiter.Blocked(addr, true) {
-		s.tooMany(w)
+	l := s.connect
+	if l.limiter.Blocked(addr, false) {
+		now := time.Now()
+		l.mu.Lock()
+		first := now.Sub(l.blockLogged[addr]) >= l.limiter.Window
+		if first {
+			for a, at := range l.blockLogged {
+				if now.Sub(at) >= l.limiter.Window {
+					delete(l.blockLogged, a)
+				}
+			}
+			l.blockLogged[addr] = now
+		}
+		l.mu.Unlock()
+		if first {
+			s.logf("connect: refusing credentials from %s for a while: too many wrong ones", addr)
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(l.limiter.RetryAfter().Seconds())+1))
+		writeLANError(w, http.StatusTooManyRequests, "too many wrong AgentBox Connect credentials from this address: try again in a few minutes")
 		return
+	}
+	refuse := func(status int, why, answer string) {
+		s.logf("connect: refused a device's credential from %s: %s", addr, why)
+		writeLANError(w, status, answer)
 	}
 	ctx := r.Context()
 	c, linked, err := s.connectInfo(ctx)
 	if !linked || err != nil {
-		writeLANError(w, http.StatusServiceUnavailable, "this computer isn't signed in to AgentBox Connect")
+		refuse(http.StatusServiceUnavailable, notLinked(err), "this computer isn't signed in to AgentBox Connect")
 		return
 	}
-	proof, err := connect.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, c.url+"/connect/redeem", time.Now(), &s.connect.nonces)
+	want := c.url + "/connect/redeem"
+	proof, err := connect.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, want, time.Now(), &l.nonces)
 	if err != nil {
-		s.lan.limiter.Fail(addr)
-		writeLANError(w, http.StatusUnauthorized, err.Error())
+		refuse(http.StatusUnauthorized, fmt.Sprintf("%v (this computer expects proofs for %s)", err, want), err.Error())
 		return
 	}
 	var req api.ConnectRedeemRequest
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	if err := readJSON(r, &req); err != nil {
-		writeLANError(w, http.StatusBadRequest, err.Error())
+		refuse(http.StatusBadRequest, err.Error(), err.Error())
 		return
 	}
-	l := s.connect
 	l.mu.Lock()
 	cr, ok := l.creds[req.Credential]
+	why := ""
 	switch {
-	case !ok || req.Credential == "" || time.Now().After(cr.expires) || cr.jkt != proof.JKT:
+	case !ok || req.Credential == "":
+		why = "a credential this computer didn't mint, or one already used or replaced by a newer one"
+	case time.Now().After(cr.expires):
+		why = fmt.Sprintf("a credential that expired %s ago", time.Since(cr.expires).Round(time.Second))
+	case cr.jkt != proof.JKT:
+		why = "a credential minted for another device's key"
+	}
+	if why != "" {
 		l.mu.Unlock()
-		s.lan.limiter.Fail(addr)
-		writeLANError(w, http.StatusForbidden, "that credential has expired, was used, or isn't this device's: ask AgentBox Connect for a new one")
+		l.limiter.Fail(addr)
+		refuse(http.StatusForbidden, why, "that credential has expired, was used, or isn't this device's: ask AgentBox Connect for a new one")
 		return
-	case cr.code != "":
-		code := cr.code
+	}
+	if cr.code != "" {
+		code, name, first := cr.code, cr.name, !cr.waitLogged
+		cr.waitLogged = true
 		l.mu.Unlock()
+		if first {
+			s.logf("connect: %s from %s waits for approval of %s", name, addr, code)
+		}
 		_ = writeJSON(w, http.StatusForbidden, api.ConnectRedeemRefusal{
 			Error:            "this computer asks for new devices to be approved: approve " + code + " on it, in Settings → Connect",
 			ApprovalRequired: true, ApprovalCode: code,
@@ -916,7 +969,7 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 	}
 	p, token, err := s.store.AddConnectPhone(ctx, cr.name, cr.jkt, machine)
 	if err != nil {
-		writeLANError(w, http.StatusInternalServerError, err.Error())
+		refuse(http.StatusInternalServerError, err.Error(), err.Error())
 		return
 	}
 	now := time.Now()
@@ -935,4 +988,13 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 	}
 	out.Computer, _ = s.lanComputer(ctx)
 	_ = writeJSON(w, http.StatusOK, out)
+}
+
+// notLinked is why this machine can't answer for Connect: not linked, or its
+// link can't be read.
+func notLinked(err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return "this computer isn't signed in to AgentBox Connect"
 }
