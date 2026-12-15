@@ -14,7 +14,7 @@ import { useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
 import { JobProgress } from './JobProgress';
-import { PlacementPicker } from './Placement';
+import { PlacementPicker, useComputers } from './Placement';
 import { useServer } from './ServerOff';
 import { AIIcon, aiLabel } from './state';
 import { Button } from './ui/button';
@@ -124,7 +124,8 @@ export function NewAgentDialog({
   const selected = projects.data?.find((p) => p.name === form.project);
   // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
-  const placeOptions = places(selected, pools.data ?? [], false, server);
+  const computers = useComputers(open && !server);
+  const placeOptions = places(selected, pools.data ?? [], false, server, computers);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';

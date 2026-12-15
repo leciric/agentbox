@@ -13,10 +13,11 @@ import { t } from '../../shared/i18n/index.ts';
 
 export const localPlacement = 'local';
 const poolPrefix = 'pool:';
+const computerPrefix = 'computer:';
 
 // 'agentbox' is another AgentBox paired with this one: only a move goes there
 // (MoveAgentDialog), and the agent is that AgentBox's from then on.
-export type PlaceKind = 'local' | 'pool' | 'agentbox';
+export type PlaceKind = 'local' | 'computer' | 'pool' | 'agentbox';
 
 export interface Place {
   kind: PlaceKind;
@@ -31,6 +32,27 @@ export interface Place {
 // poolOf is the pool a placement names; undefined for this machine.
 export function poolOf(placement: string | undefined): string | undefined {
   return placement?.startsWith(poolPrefix) ? placement.slice(poolPrefix.length) : undefined;
+}
+
+// computerOf is the id of the Connect computer a placement names; undefined
+// for anything else.
+export function computerOf(placement: string | undefined): string | undefined {
+  return placement?.startsWith(computerPrefix) ? placement.slice(computerPrefix.length) : undefined;
+}
+
+// A computer the service heard from within this long is online.
+const onlineWithinMs = 3 * 60_000;
+
+// computerPlaces are the account's other computers (GET /v1/connect/machines)
+// as places: "computer:<id>". One that is offline, or waits for someone there
+// to approve this computer, is listed greyed with the reason.
+export function computerPlaces(machines: T.ConnectMachine[], now = Date.now(), needsGitHub?: string): Place[] {
+  return machines.map((m) => {
+    const seen = Date.parse(m.lastSeen);
+    const online = m.connected || (Number.isFinite(seen) && seen > 0 && now - seen < onlineWithinMs);
+    const unavailable = m.approvalCode ? t('placement.computerApproval') : !online ? t('placement.computerOffline') : needsGitHub;
+    return { kind: 'computer', value: computerPrefix + m.id, name: m.name || m.hostname, detail: m.hostname && m.hostname !== m.name ? m.hostname : t('placement.computerDetail'), unavailable };
+  });
 }
 
 // onPool says an agent's machine is a pool's pod: it has no snapshots,
@@ -61,12 +83,18 @@ export function hubHost(hub: string): string {
 //
 // On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
 // it has no machine of its own for agents, and refuses any other pool.
-export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo): Place[] {
+export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo, computers: Place[] = []): Place[] {
   if (server) {
     return [{ kind: 'pool', value: poolPrefix + server.pool, name: t('placement.pool', { name: server.pool }), detail: server.hub ? t('placement.poolDetail', { hub: hubHost(server.hub) }) : '' }];
   }
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
+  // A computer a project's default names that has left the account is kept, so the picker still says where its agents go.
+  const savedComputer = computerOf(project?.placement);
+  if (savedComputer && !computers.some((c) => c.value === computerPrefix + savedComputer)) {
+    out.push({ kind: 'computer', value: computerPrefix + savedComputer, name: savedComputer, detail: '', unavailable: t('placement.computerGone') });
+  }
+  out.push(...computers.map((c) => (needsGitHub && !c.unavailable ? { ...c, unavailable: needsGitHub } : c)));
   const saved = poolOf(project?.placement);
   for (const pool of pools) {
     if (project && !everyPool && !(pool.projects ?? []).includes(project.name)) {

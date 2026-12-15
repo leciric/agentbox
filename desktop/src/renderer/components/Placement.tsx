@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
+import { computerOf, computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
@@ -18,11 +18,18 @@ import { ServerNote, useServer } from './ServerOff';
 // Pools (lib/placement.ts). The project's settings choose where its new agents
 // go, and the new agent dialog where one goes.
 
-const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, pool: Cloud, agentbox: Laptop };
+const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, computer: Laptop, pool: Cloud, agentbox: Laptop };
 
 // usePools lists the pools this machine can place agents on.
 export function usePools() {
   return useQuery({ queryKey: ['pools'], queryFn: api.pools });
+}
+
+// useComputers lists the account's other computers on AgentBox Connect as
+// places; none when this one isn't linked (the request is refused then).
+export function useComputers(enabled = true) {
+  const q = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled, retry: false, refetchInterval: 30_000 });
+  return computerPlaces(q.data?.machines ?? []);
 }
 
 // PlacementPicker is a menu of places, grouped by kind: this machine, then
@@ -100,12 +107,14 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
   const pools = usePools();
   // A server's projects all run on its pool, the one place it offers.
   const server = useServer();
-  const options = places(project, pools.data ?? [], true, server);
+  const computers = useComputers(!server);
+  const options = places(project, pools.data ?? [], true, server, computers);
   const save = useMutation({
     mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
     onSuccess: async (updated) => {
       const pool = poolOf(updated.placement);
-      toast(pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
+      const computer = computerOf(updated.placement);
+      toast(computer ? t('placement.savedComputer', { name: projectLabel(updated), computer: computers.find((c) => c.value === updated.placement)?.name ?? computer }) : pool ? t('placement.savedPool', { name: projectLabel(updated), pool }) : t('placement.savedLocal', { name: projectLabel(updated) }));
       // Choosing a pool gave the project access to it (T.Pool.projects).
       await Promise.all([queryClient.invalidateQueries({ queryKey: ['projects'] }), queryClient.invalidateQueries({ queryKey: ['pools'] })]);
     },
