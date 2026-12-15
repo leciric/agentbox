@@ -351,3 +351,75 @@ func TestServerPlacesProjectsOnItsPool(t *testing.T) {
 	}
 	noIncusAsked(t, d)
 }
+
+// A second request for a link whose clone is underway is refused: it
+// mustn't clear the first's checkout as a removed project's.
+func TestServerKeepsACloneUnderway(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t)
+	fixture := ""
+	cloning, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.cloneHook = func(ctx context.Context, repo, dest string) error {
+			if err := cloneFrom(fixture)(ctx, repo, dest); err != nil {
+				return err
+			}
+			first := false
+			once.Do(func() { first = true; close(cloning) })
+			if first {
+				<-release // only the first clone waits: another fails fast
+			}
+			return nil
+		}
+	})
+	ctx := context.Background()
+	fixture = githubFixture(t, d, "hello-stack")
+	first, err := d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-cloning
+	dest := filepath.Join(d.paths.Data, "checkouts", "hello-stack")
+	_, err = d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+	if err == nil || !strings.Contains(err.Error(), "being cloned into already") {
+		t.Errorf("a second clone into %s = %v; want it refused", dest, err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
+		t.Fatalf("the first clone's checkout after the second request: %v", err)
+	}
+	close(release)
+	if j := waitJobDone(t, d, first.ID); j.Status != api.JobSucceeded {
+		t.Fatalf("the first clone = %+v", j)
+	}
+	if p, err := d.srv.store.Project(ctx, "hello-stack"); err != nil || p.Root != dest {
+		t.Fatalf("the first clone's project = %+v, %v; want it in %s", p, err, dest)
+	}
+}
+
+// A server that can't save its pool once it holds the lock closes the
+// database New opened, rather than leaving it open.
+func TestServerClosesItsStoreWhenItsPoolCantBeSaved(t *testing.T) {
+	t.Parallel()
+	p := paths.In(t.TempDir())
+	if err := os.MkdirAll(p.Config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pool.File(p.Config), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{Paths: p, PoolOnly: "team", PoolHub: "http://hub.example.com", PoolToken: "abx_k_x", PreviewAddr: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "api.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Serve(context.Background(), ln); err == nil || !strings.Contains(err.Error(), "pool team") {
+		t.Fatalf("Serve = %v; want the pool's save to fail", err)
+	}
+	if _, err := srv.store.Projects(context.Background()); err == nil {
+		t.Error("the store is still open")
+	}
+}

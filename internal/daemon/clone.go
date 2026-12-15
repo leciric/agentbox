@@ -76,9 +76,10 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if _, err := os.Lstat(add.Path); err == nil {
+		s.releaseClone(add.Path)
 		return fmt.Errorf("%s already exists: add it as it is, or clone into another folder: %w", add.Path, agent.ErrCloneDestExists)
 	}
-	return s.startJob(w, "clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
+	err = s.startJob(w, "clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
 		p, err := s.cloneAndAdd(ctx, url, add, log)
 		if err != nil {
 			return nil, err
@@ -86,10 +87,30 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 		_, _ = fmt.Fprintf(log, "==> Added the project %s from %s\n", p.DisplayName, p.Root)
 		return s.projectInfo(ctx, p), nil
 	})
+	if err != nil {
+		s.releaseClone(add.Path) // the job, which would have, never ran
+	}
+	return err
 }
 
+// reserveClone holds path for one clone, from cloneRequest until
+// cloneAndAdd ends (or its caller gives up, releaseClone): a second request
+// for the same folder is refused while it lasts, rather than clearing the
+// first's checkout as a removed project's, or failing into it and taking it
+// away.
+func (s *Server) reserveClone(path string) error {
+	if _, busy := s.cloning.LoadOrStore(path, true); busy {
+		return fmt.Errorf("%s is being cloned into already: wait for that to finish, or give the project another name: %w", path, agent.ErrCloneDestExists)
+	}
+	return nil
+}
+
+// releaseClone ends reserveClone's hold on path; releasing twice is fine.
+func (s *Server) releaseClone(path string) { s.cloning.Delete(path) }
+
 // cloneRequest checks a project to be cloned from url and fills in what it
-// left out: its name, the repository's, and its folder, in the clone folder.
+// left out: its name, the repository's, and its folder, in the clone folder,
+// which it holds for this clone (reserveClone) until cloneAndAdd ends.
 // The link is the caller's to check: the Home chat may clone a repository on
 // this machine, the app and another machine's lead may not (cloneable).
 func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjectRequest) (api.AddProjectRequest, error) {
@@ -126,7 +147,7 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 			return add, err
 		}
 		add.Path = p
-		return add, nil
+		return add, s.reserveClone(add.Path)
 	}
 	root, err := s.cloneFolder(ctx)
 	if err != nil {
@@ -137,8 +158,12 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 		return add, err
 	}
 	add.Path = filepath.Join(root, slug)
+	if err := s.reserveClone(add.Path); err != nil {
+		return add, err
+	}
 	if s.onServer() {
 		if err := s.clearServerCheckout(ctx, add.Path); err != nil {
+			s.releaseClone(add.Path)
 			return add, err
 		}
 	}
@@ -170,6 +195,7 @@ func (s *Server) clearServerCheckout(ctx context.Context, path string) error {
 // again if it can't be added, so asking twice doesn't find the folder in the
 // way.
 func (s *Server) cloneAndAdd(ctx context.Context, url string, add api.AddProjectRequest, log io.Writer) (state.Project, error) {
+	defer s.releaseClone(add.Path) // cloneRequest's
 	if err := s.cloneRepo(ctx, url, add.Path, strings.TrimSpace(add.GitHubAccount), log); err != nil {
 		return state.Project{}, err
 	}

@@ -462,6 +462,9 @@ type Server struct {
 	// (clone.go).
 	cloneHook func(ctx context.Context, repo, dest string) error
 	cloneRoot string
+	// cloning is every folder a clone is underway into, from cloneRequest
+	// to the end of cloneAndAdd (clone.go).
+	cloning sync.Map
 	// remotePairing is a connection to a hub waiting for approval, and
 	// remotePairStop stops waiting (remote.go).
 	remotePairing  *api.RemotePairing
@@ -852,6 +855,7 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 	}
 	defer unlock()
 	if err := s.saveServerPool(); err != nil {
+		_ = s.store.Close() // New opened it, and serve, which closes it, won't run
 		return err
 	}
 	// A daemon that crashed left a record for this one to report; this one
@@ -1051,7 +1055,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	})
 
 	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	shutDown := make(chan struct{})
 	go func() {
+		defer close(shutDown)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -1066,6 +1072,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// stops the daemon too: its jobs are cancelled rather than waited out.
 	stop()
 	s.jobs.wait()
+	// And its sockets are gone before the lock is, which the next daemon
+	// takes to make its own at the same paths.
+	<-shutDown
 	s.logf("stopped")
 	// A listener closed by the program that gave it (Serve) is a stop too.
 	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
