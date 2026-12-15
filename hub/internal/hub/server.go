@@ -95,8 +95,11 @@ type Server struct {
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links
-	mu       sync.Mutex
-	tunnels  map[string]*tunnel // connected environments, by ID
+	// localMu keeps ServeLocal's choice of its environment apart from
+	// deleting one: a delete either goes first or sees it served.
+	localMu sync.Mutex
+	mu      sync.Mutex
+	tunnels map[string]*tunnel // connected environments, by ID
 	// local is the environment the hub serves in its own process
 	// (ServeLocal), or "".
 	local string
@@ -553,10 +556,14 @@ func (s *Server) deleteEnvironment(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	s.localMu.Lock()
 	if e.ID == s.localEnvironment() {
+		s.localMu.Unlock()
 		return errLocalEnvironment
 	}
-	if err := s.Store.DeleteEnvironment(r.Context(), e.ID); err != nil {
+	err = s.Store.DeleteEnvironment(r.Context(), e.ID)
+	s.localMu.Unlock()
+	if err != nil {
 		return err
 	}
 	s.closeEnvironment(r.Context(), e.ID)

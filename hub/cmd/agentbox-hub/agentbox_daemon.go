@@ -1,17 +1,20 @@
-//go:build linux && !noagentbox
+//go:build linux && agentbox
 
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentbox/hub/internal/hub"
 	"agentbox/hubapi"
@@ -130,3 +133,51 @@ func currentUser() (image.User, error) {
 
 // agentboxStopWait is how long the hub waits for its daemon to stop.
 const agentboxStopWait = daemon.StopWait
+
+// waitForOwnerAndPool waits for what the daemon needs of the hub: an owner,
+// whose environment it is, and a pool, a runner secret for the runner pods.
+// A fresh hub has neither until its setup link is opened and the runner
+// secret made, which needs the hub running: so it says what's missing, and
+// looks again, rather than stopping the hub.
+func waitForOwnerAndPool(ctx context.Context, c agentboxConfig) error {
+	said := ""
+	for {
+		why := ""
+		if _, err := c.store.Owner(ctx); errors.Is(err, hub.ErrNotFound) {
+			why = "the hub has no owner yet: open its setup link"
+		} else if err != nil {
+			why = "reading the hub's owner: " + err.Error()
+		} else if ok, err := hub.HasRunners(ctx, c.store); err != nil {
+			why = "reading the hub's pool: " + err.Error()
+		} else if !ok {
+			why = "the hub has no agent pool yet: make its runner secret (agentbox-hub pool runner-secret, or Pool on the hub's page) and give it to the runner pods"
+		}
+		if why == "" {
+			return nil
+		}
+		if why != said {
+			_, _ = fmt.Fprintf(c.log, "AgentBox server: waiting, as %s\n", why)
+			said = why
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(c.every):
+		}
+	}
+}
+
+// prefixed writes each line to w with prefix before it, so the daemon's log
+// reads apart from the hub's in the one stream.
+func prefixed(w io.Writer, prefix string) io.Writer {
+	pr, pw := io.Pipe()
+	go func() {
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			_, _ = fmt.Fprintf(w, "%s%s\n", prefix, sc.Text())
+		}
+		_, _ = io.Copy(io.Discard, pr)
+	}()
+	return pw
+}

@@ -1,4 +1,4 @@
-//go:build linux && !noagentbox
+//go:build linux && agentbox
 
 package main
 
