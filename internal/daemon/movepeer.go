@@ -104,7 +104,7 @@ func (s *Server) moveTarget(to string) (*remoteConn, error) {
 		return nil, fmt.Errorf("this AgentBox is paired with %d AgentBoxes called %s: name one by its ID (%s)", len(named), name, strings.Join(remoteIDs(named), ", "))
 	}
 	if len(conns) == 0 {
-		return nil, fmt.Errorf(`there is no %q to move to: "local", "pool:<name>", or a paired AgentBox (paste its link in Settings → Share first)`, to)
+		return nil, fmt.Errorf(`there is no %q to move to: "local", "pool:<name>", or a paired AgentBox (paste its link in Settings → Other AgentBoxes first)`, to)
 	}
 	return nil, fmt.Errorf(`there is no %q to move to: "local", "pool:<name>", or one of the paired AgentBoxes %s`, to, strings.Join(pairedNames(conns), ", "))
 }
@@ -403,7 +403,7 @@ func (s *Server) sharePeerMayMove(w http.ResponseWriter, r *http.Request, addr s
 		return p, false
 	}
 	if !p.Agents {
-		writeLANError(w, http.StatusForbidden, fmt.Sprintf(`it doesn't take agents from this AgentBox yet. There, in Settings → Share, turn on "May send agents here" for %s`, p.Name))
+		writeLANError(w, http.StatusForbidden, fmt.Sprintf(`it doesn't take agents from this AgentBox yet. There, in Settings → Other AgentBoxes, turn on "May send agents here" for %s`, p.Name))
 		return p, false
 	}
 	return p, true
@@ -479,7 +479,7 @@ func (s *Server) arrivalProject(ctx context.Context, p state.SharePeer, origin s
 		notShared = append(notShared, proj.Name)
 	}
 	if len(notShared) > 0 {
-		return "", fmt.Errorf("its project for %s, %s, isn't shared with %s: share it first, in Settings → Share", origin, strings.Join(notShared, ", "), p.Name)
+		return "", fmt.Errorf("its project for %s, %s, isn't shared with %s: share it first, in Settings → Other AgentBoxes", origin, strings.Join(notShared, ", "), p.Name)
 	}
 	return "", fmt.Errorf("it has no project of the repository %s: add it there first, and share it with %s", origin, p.Name)
 }

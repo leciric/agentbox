@@ -119,7 +119,7 @@ func TestShareAccess(t *testing.T) {
 				body = `{"project":"shared","ai":"claude"}`
 			}
 			code, got := sp.gw.do(method, "/share/api"+path, body, sp.bearer...)
-			if code != want || (want == http.StatusForbidden && !strings.Contains(got, "Settings → Share")) {
+			if code != want || (want == http.StatusForbidden && !strings.Contains(got, "Settings → Other AgentBoxes")) {
 				t.Errorf("with %s access, %s = %d %s; want %d", c.access, route, code, got, want)
 			}
 		}

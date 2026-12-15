@@ -27,8 +27,8 @@ short continues there.
 
 ` + movedTravels + `
 
-To a paired AgentBox (one whose link this AgentBox pasted, in Settings → Share),
-name it as Settings → Share does, or by its ID. It must have turned on "May send
+To a paired AgentBox (one whose link this AgentBox pasted, in Settings → Other AgentBoxes),
+name it as Settings → Other AgentBoxes does, or by its ID. It must have turned on "May send
 agents here" for this AgentBox, and share the agent's project (the same GitHub
 repository) with it. The agent goes with its chat, timeline, checkpoints, pull
 request watch and review, runs there on that AgentBox's AI accounts and GitHub

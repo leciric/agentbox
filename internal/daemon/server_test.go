@@ -108,6 +108,12 @@ type testConfig struct {
 	// listen serves the API on a listener the test makes, with Serve, as a
 	// program embedding the daemon does, rather than on Paths.Socket.
 	listen bool
+
+	// loginCallbackForwarded is a daemon in AgentBox's VM, whose computer
+	// passes a Codex login's callback port on; loginCallbackPort is where
+	// the test's stand-in for that callback listens.
+	loginCallbackForwarded bool
+	loginCallbackPort      int
 }
 
 // TestMain sets what every test's daemon needs the same way, once, before any
@@ -239,6 +245,8 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		tc.setup(srv)
 	}
 	srv.loginCallbackUnreachable = tc.loginCallbackUnreachable
+	srv.loginCallbackForwarded = tc.loginCallbackForwarded
+	srv.loginCallbackPort = tc.loginCallbackPort
 	if tc.dockerPruneTimeout > 0 {
 		srv.dockerPruneTimeout = tc.dockerPruneTimeout
 	}

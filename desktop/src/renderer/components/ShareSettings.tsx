@@ -3,6 +3,9 @@ import {
   ChevronDown,
   Copy,
   Link2,
+  Lock,
+  ArrowDownLeft,
+  ArrowUpRight,
   Monitor,
   RefreshCw,
   Search,
@@ -20,6 +23,7 @@ import {
   peerStatus,
   preview,
   reached,
+  remoteAccessLevel,
 } from "../lib/sharePeers";
 import { maxShareSlots, parseSlots } from "../lib/shareSlots";
 import { formatDate, formatDateTime, t, useT } from "../lib/i18n";
@@ -34,22 +38,26 @@ import { Switch } from "./ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { SettingNote } from "./ui/settings";
 
-// Sharing projects with another AgentBox (internal/daemon/sharepeers.go and
-// shareremote.go). One intro line says what it is; then pairing, both ways at
-// once: make a one-time link (through the same page phones use) for another
-// AgentBox to paste, or paste one it made. Each AgentBox given a link is a card
-// that says at a glance whether it is connected and what it reaches, and opens
-// to choose its projects (searchable, for many), what it may do, and what it
-// did. The AgentBoxes whose links were pasted here list the projects they
-// share, which show in the sidebar under Remote. This AgentBox's own name and
-// default limit come last.
+// Settings → Other AgentBoxes: sharing projects with another AgentBox
+// (internal/daemon/sharepeers.go and shareremote.go), a section of its own,
+// apart from the phone. Sharing goes two ways, and the page says which at every
+// step, in this order:
+//
+//   - Pair: a one-time link for another AgentBox to paste (it reaches your
+//     projects), or its link pasted here (you reach its projects).
+//   - You share: the AgentBoxes given a link, each a row with its access (the
+//     AccessSelect) and, opened, its projects, limits and activity.
+//   - Shared with you: the AgentBoxes whose links were pasted here, each a row
+//     with the access its owner gave you, in the same AccessSelect, read-only
+//     since only the owner can change it, and what its leads may message.
+//   - This AgentBox: what the others call it, and the default agent limit.
 
 export function shareGroups(): SettingGroup[] {
   return [
     {
-      id: "share",
-      title: t("peers.title"),
-      description: t("share.intro"),
+      id: "share-pair",
+      title: t("share.pair.title"),
+      description: t("share.pair.description"),
       cards: true,
       entries: [
         {
@@ -59,6 +67,14 @@ export function shareGroups(): SettingGroup[] {
           keywords: t("peers.peersKeywords"),
           render: () => <SharePair />,
         },
+      ],
+    },
+    {
+      id: "share-out",
+      title: t("share.peers.heading"),
+      description: t("share.peers.description"),
+      cards: true,
+      entries: [
         {
           id: "share-peers",
           description: t("peers.peersDescription"),
@@ -66,6 +82,14 @@ export function shareGroups(): SettingGroup[] {
           keywords: t("peers.peersKeywords"),
           render: () => <SharePeers />,
         },
+      ],
+    },
+    {
+      id: "share-in",
+      title: t("share.remotes.heading"),
+      description: t("share.remotes.description"),
+      cards: true,
+      entries: [
         {
           id: "share-join",
           description: t("peers.joinDescription"),
@@ -73,6 +97,14 @@ export function shareGroups(): SettingGroup[] {
           keywords: t("peers.joinKeywords"),
           render: () => <ShareRemotes />,
         },
+      ],
+    },
+    {
+      id: "share-self",
+      title: t("share.self.heading"),
+      description: t("share.self.description"),
+      cards: true,
+      entries: [
         {
           id: "share-self",
           description: t("peers.slotsDetails"),
@@ -106,19 +138,111 @@ function useOpenPeer(): [string | null, (id: string | null) => void] {
   return [id, setOpenPeer];
 }
 
-function CardHeading({
-  title,
+// The access levels, each allowing what the one before it does and more
+// (api.ShareAccessView and the rest).
+const accessLevels = ["view", "chat", "full"] as const;
+
+// accessHint is what a level allows, in one line.
+function accessHint(access: string): string {
+  if (access === "view") return t("share.access.viewHint");
+  if (access === "chat") return t("share.access.chatHint");
+  return t("share.access.fullHint");
+}
+
+// AccessSelect is the one control for access, on both sides: what you give a
+// paired AgentBox (onChange), and what one gave you (no onChange: shown, not
+// changed, since only its owner can). An empty value is unknown yet.
+function AccessSelect({
+  label,
+  value,
+  onChange,
+  note,
+  data,
+}: {
+  label: string;
+  value: string;
+  onChange?: (access: string) => void;
+  note?: string;
+  data: string;
+}) {
+  const t = useT();
+  return (
+    <div
+      className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-1 sm:w-80 sm:shrink-0"
+      data-share-access={value || "unknown"}
+      data-share-access-side={data}
+    >
+      <span className="text-caption font-medium text-subtle">{label}</span>
+      {/* Read-only, it looks like the one you change, not faded: it's a
+          value, set on the other side. */}
+      <Select
+        aria-label={label}
+        className="h-8 disabled:cursor-default disabled:border-line disabled:bg-transparent disabled:opacity-100"
+        value={value}
+        disabled={!onChange}
+        placeholder={t("share.access.unknown")}
+        onChange={(v) => onChange?.(v)}
+      >
+        {accessLevels.map((level) => (
+          <SelectOption key={level} value={level}>
+            {accessText(level)}
+          </SelectOption>
+        ))}
+      </Select>
+      <span className="flex min-w-0 items-start gap-1 break-words text-caption text-faint [overflow-wrap:anywhere]">
+        {!onChange && <Lock className="mt-0.5 size-3 shrink-0" />}
+        <span className="min-w-0">
+          {[value && accessHint(value), note].filter(Boolean).join(". ")}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+// Direction is the strip atop each list that says which way it shares: your
+// projects to these AgentBoxes, or theirs to you.
+function Direction({
+  out,
+  children,
   aside,
 }: {
-  title: ReactNode;
+  out: boolean;
+  children: string;
   aside?: ReactNode;
 }) {
+  const Icon = out ? ArrowUpRight : ArrowDownLeft;
   return (
-    <div className="flex min-w-0 items-center gap-3 px-5 pb-1 pt-4">
-      <h3 className="min-w-0 flex-1 truncate text-ui font-semibold text-primary">
-        {title}
-      </h3>
+    <div
+      className="flex min-h-10 min-w-0 items-center gap-2 border-b border-line-faint py-1.5 pl-5 pr-3 text-caption text-subtle"
+      data-share-direction={out ? "out" : "in"}
+    >
+      <Icon className="size-3.5 shrink-0 text-brand-300" />
+      <span className="min-w-0 flex-1 break-words">{children}</span>
       {aside}
+    </div>
+  );
+}
+
+// EmptyList is what either list says with nobody in it.
+function EmptyList({
+  title,
+  text,
+  data,
+}: {
+  title: string;
+  text: string;
+  data: string;
+}) {
+  return (
+    <div
+      className="grid justify-items-center gap-1 px-5 pb-8 pt-6 text-center"
+      data-share-empty={data}
+    >
+      <span className="mb-1 flex size-9 items-center justify-center rounded-xl bg-surface text-subtle">
+        <Monitor className="size-4" />
+      </span>
+      <p className="text-ui font-medium text-secondary">{title}</p>
+      <p className="max-w-sm text-caption text-subtle">{text}</p>
     </div>
   );
 }
@@ -169,8 +293,7 @@ function SharePair() {
   if (!st) return null;
   return (
     <Panel data-share-pair>
-      <CardHeading title={t("share.pair.title")} />
-      <div className="grid min-w-0 gap-4 px-5 pb-4 pt-2 md:grid-cols-2 md:gap-0 md:divide-x md:divide-line-faint">
+      <div className="grid min-w-0 gap-4 px-5 py-4 md:grid-cols-2 md:gap-0 md:divide-x md:divide-line-faint">
         <div className="grid min-w-0 content-start gap-2 md:pr-5">
           <div>
             <p className="text-ui font-medium text-secondary">
@@ -303,36 +426,15 @@ function SharePeers() {
   if (!st) return null;
   return (
     <Panel data-share-peers>
-      <CardHeading
-        title={t("share.peers.heading")}
-        aside={
-          st.peers.length > 0 && (
-            <span className="text-caption tabular-nums text-subtle">
-              {st.peers.length}
-            </span>
-          )
-        }
-      />
+      <Direction out>{t("share.direction.out")}</Direction>
       {st.peers.length === 0 ? (
-        <div
-          className="grid justify-items-center gap-1 px-5 pb-8 pt-6 text-center"
-          data-share-peers-empty
-        >
-          <span className="mb-1 flex size-9 items-center justify-center rounded-xl bg-surface text-subtle">
-            <Monitor className="size-4" />
-          </span>
-          <p className="text-ui font-medium text-secondary">
-            {t("share.peers.emptyTitle")}
-          </p>
-          <p className="max-w-sm text-caption text-subtle">
-            {t("share.peers.emptyText")}
-          </p>
-        </div>
+        <EmptyList
+          data="peers"
+          title={t("share.peers.emptyTitle")}
+          text={t("share.peers.emptyText")}
+        />
       ) : (
-        <ul
-          className="divide-y divide-line-faint border-t border-line-faint"
-          data-share-peer-list
-        >
+        <ul className="divide-y divide-line-faint" data-share-peer-list>
           {st.peers.map((p) => (
             <PeerCard
               key={p.id}
@@ -416,6 +518,7 @@ function PeerCard({
   onToggle: () => void;
 }) {
   const t = useT();
+  const update = usePeerUpdate(p.id);
   const reach = reached(p, local);
   const limit = peerLimit(p, slots);
   const names = preview(
@@ -427,63 +530,72 @@ function PeerCard({
       className={cn("min-w-0", open && "bg-surface/40")}
       data-share-peer={p.id}
     >
-      <button
-        type="button"
-        aria-expanded={open}
-        data-share-peer-toggle
-        className="flex w-full min-w-0 items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-surface/60"
-        onClick={onToggle}
-      >
-        <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
-          <Monitor className="size-4" />
-          <StatusDot peer={p} />
-        </span>
-        <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="flex min-w-0 items-baseline gap-2">
-            <span className="truncate text-ui font-medium text-primary">
-              {p.name}
+      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 px-5 py-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          data-share-peer-toggle
+          className="-mx-2 -my-1 flex min-w-0 flex-1 basis-64 items-center gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface/60"
+          onClick={onToggle}
+        >
+          <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
+            <Monitor className="size-4" />
+            <StatusDot peer={p} />
+          </span>
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-ui font-medium text-primary">
+                {p.name}
+              </span>
+              <span
+                className={cn(
+                  "shrink-0 text-caption",
+                  p.online ? "text-emerald-300" : "text-subtle",
+                )}
+              >
+                {statusText(p)}
+              </span>
             </span>
             <span
-              className={cn(
-                "shrink-0 text-caption",
-                p.online ? "text-emerald-300" : "text-subtle",
-              )}
+              className="truncate text-caption text-subtle"
+              data-share-summary
             >
-              {statusText(p)}
+              {p.allProjects
+                ? t("share.summary.all")
+                : t("share.summary.projects", { count: reach.length })}
+              {" · "}
+              {t("share.summary.slots", { n: limit })}
             </span>
+            {!p.allProjects && reach.length > 0 && (
+              <span
+                className="truncate text-caption text-faint"
+                data-share-names
+              >
+                {names.names.join(", ")}
+                {names.more > 0 &&
+                  ` ${t("share.summary.more", { n: names.more })}`}
+              </span>
+            )}
           </span>
-          <span
-            className="truncate text-caption text-subtle"
-            data-share-summary
-          >
-            {p.allProjects
-              ? t("share.summary.all")
-              : t("share.summary.projects", { count: reach.length })}
-            {" · "}
-            {t("share.summary.slots", { n: limit })}
-            {" · "}
-            {accessText(p.access)}
-          </span>
-          {!p.allProjects && reach.length > 0 && (
-            <span className="truncate text-caption text-faint" data-share-names>
-              {names.names.join(", ")}
-              {names.more > 0 &&
-                ` ${t("share.summary.more", { n: names.more })}`}
+          {p.running > 0 && (
+            <span className="shrink-0 rounded-full bg-brand-500/15 px-2 py-0.5 text-caption tabular-nums text-brand-300">
+              {t("share.summary.running", { n: p.running })}
             </span>
           )}
-        </span>
-        {p.running > 0 && (
-          <span className="shrink-0 rounded-full bg-brand-500/15 px-2 py-0.5 text-caption tabular-nums text-brand-300">
-            {t("share.summary.running", { n: p.running })}
-          </span>
-        )}
-        <ChevronDown
-          className={cn(
-            "size-4 shrink-0 text-subtle transition-transform",
-            open && "rotate-180",
-          )}
+          <ChevronDown
+            className={cn(
+              "size-4 shrink-0 text-subtle transition-transform",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+        <AccessSelect
+          label={t("share.access.theirs")}
+          value={p.access || "full"}
+          data="out"
+          onChange={(access) => update.mutate({ access })}
         />
-      </button>
+      </div>
       {open && <PeerEditor peer={p} slots={slots} local={local} />}
     </li>
   );
@@ -511,7 +623,7 @@ function PeerEditor({
   });
   return (
     <div
-      className="grid min-w-0 gap-3 px-5 pb-4 pl-16"
+      className="grid min-w-0 gap-3 px-5 pb-4 sm:pl-16"
       data-share-editor={p.id}
     >
       <Tabs defaultValue="projects" className="grid min-w-0 gap-3">
@@ -771,19 +883,6 @@ function PeerPermissions({
   return (
     <div className="grid min-w-0 gap-4">
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <Field label={t("peers.access")}>
-          <div data-share-access={p.access || "full"}>
-            <Select
-              aria-label={t("peers.access")}
-              value={p.access || "full"}
-              onChange={(v) => update.mutate({ access: v })}
-            >
-              <SelectOption value="view">{t("peers.access.view")}</SelectOption>
-              <SelectOption value="chat">{t("peers.access.chat")}</SelectOption>
-              <SelectOption value="full">{t("peers.access.full")}</SelectOption>
-            </Select>
-          </div>
-        </Field>
         <Field
           label={t("peers.slots")}
           hint={t("peers.running", {
@@ -1008,31 +1107,55 @@ function RemoteLeads({ remote: r }: { remote: T.ShareRemote }) {
         ? "border-brand-400/50 bg-brand-500/15 text-primary"
         : "border-line bg-surface-raised text-subtle hover:text-secondary",
     );
+  // The projects show only while choosing: with many, the chips would bury
+  // the rest of the row.
+  const [choosing, setChoosing] = useState(false);
   if (local.length === 0) return null;
+  const names = local
+    .filter((x) => open.includes(x.name))
+    .map((x) => x.displayName || x.name);
   return (
-    <div className="grid gap-1 pl-7">
-      <div
-        className="flex min-w-0 flex-wrap items-center gap-1.5"
-        data-share-remote-leads
-      >
-        <span className="mr-1 text-caption text-subtle">
-          {t("peers.leadsMay")}
+    <div className="grid min-w-0 gap-1.5 sm:pl-11" data-share-remote-leads>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
+        <span className="text-subtle">{t("peers.leadsMay")}</span>
+        <span
+          className={cn(
+            "min-w-0 flex-1 basis-32 break-words",
+            names.length > 0 ? "text-secondary" : "text-faint",
+          )}
+          data-share-leads-summary
+        >
+          {names.length > 0 ? names.join(", ") : t("share.leads.none")}
         </span>
-        {local.map((x) => (
-          <button
-            key={x.name}
-            type="button"
-            aria-pressed={open.includes(x.name)}
-            data-share-lead-project={x.name}
-            disabled={update.isPending}
-            className={chip(open.includes(x.name))}
-            onClick={() => toggle(x.name)}
-          >
-            {x.displayName || x.name}
-          </button>
-        ))}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 shrink-0 px-2"
+          aria-expanded={choosing}
+          data-share-leads-choose
+          onClick={() => setChoosing((on) => !on)}
+        >
+          {choosing ? t("share.leads.done") : t("share.leads.choose")}
+        </Button>
       </div>
-      {open.length === 0 && (
+      {choosing && (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {local.map((x) => (
+            <button
+              key={x.name}
+              type="button"
+              aria-pressed={open.includes(x.name)}
+              data-share-lead-project={x.name}
+              disabled={update.isPending}
+              className={chip(open.includes(x.name))}
+              onClick={() => toggle(x.name)}
+            >
+              {x.displayName || x.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {choosing && open.length === 0 && (
         <p className="text-caption text-subtle">{t("peers.leadsNone")}</p>
       )}
     </div>
@@ -1060,14 +1183,14 @@ function ShareRemotes() {
   if (!share.data) return null;
   return (
     <Panel data-share-remotes>
-      <CardHeading
-        title={t("share.remotes.heading")}
+      <Direction
+        out={false}
         aside={
           remotes.length > 1 && (
             <Button
               size="sm"
               variant="ghost"
-              className="shrink-0"
+              className="h-7 shrink-0"
               data-share-sync-all
               onClick={() => setSyncWith([])}
             >
@@ -1076,16 +1199,17 @@ function ShareRemotes() {
             </Button>
           )
         }
-      />
+      >
+        {t("share.direction.in")}
+      </Direction>
       {remotes.length === 0 ? (
-        <p
-          className="px-5 pb-4 pt-1 text-caption text-subtle"
-          data-share-remotes-empty
-        >
-          {t("share.remotes.empty")}
-        </p>
+        <EmptyList
+          data="remotes"
+          title={t("share.remotes.emptyTitle")}
+          text={t("share.remotes.empty")}
+        />
       ) : (
-        <ul className="divide-y divide-line-faint border-t border-line-faint">
+        <ul className="divide-y divide-line-faint" data-share-remote-list>
           {remotes.map((r) => {
             const names = (projects.data ?? [])
               .filter((x) => x.remote?.id === r.id)
@@ -1096,47 +1220,58 @@ function ShareRemotes() {
                 className="grid min-w-0 gap-2 px-5 py-3"
                 data-share-remote={r.id}
               >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
-                    <Monitor className="size-4" />
-                    <span
-                      className={cn(
-                        "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full",
-                        r.error ? "bg-rose-500" : "bg-emerald-400",
+                <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2">
+                  <div className="flex min-w-0 flex-1 basis-64 items-start gap-3">
+                    <span className="relative flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-subtle">
+                      <Monitor className="size-4" />
+                      <span
+                        className={cn(
+                          "absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full",
+                          r.error ? "bg-rose-500" : "bg-emerald-400",
+                        )}
+                      />
+                    </span>
+                    <div className="grid min-w-0 flex-1 gap-0.5">
+                      <p className="flex min-w-0 items-baseline gap-2">
+                        <span className="truncate text-ui font-medium text-primary">
+                          {r.name}
+                        </span>
+                        <span className="shrink-0 text-caption text-subtle">
+                          {t("peers.remoteProjects", { count: r.projects })}
+                        </span>
+                      </p>
+                      {names.length > 0 && (
+                        <p className="truncate text-caption text-secondary">
+                          {names.join(", ")}
+                        </p>
                       )}
-                    />
-                  </span>
-                  <div className="grid min-w-0 flex-1 gap-0.5">
-                    <p className="flex min-w-0 items-baseline gap-2">
-                      <span className="truncate text-ui font-medium text-primary">
-                        {r.name}
-                      </span>
-                      <span className="shrink-0 text-caption text-subtle">
-                        {t("peers.remoteProjects", { count: r.projects })}
-                      </span>
-                    </p>
-                    {names.length > 0 && (
-                      <p className="truncate text-caption text-secondary">
-                        {names.join(", ")}
-                      </p>
-                    )}
-                    {r.error ? (
-                      <SettingNote tone="error">{r.error}</SettingNote>
-                    ) : (
-                      <p
-                        className="break-words text-caption text-subtle [overflow-wrap:anywhere]"
-                        data-share-remote-machine={r.machine || undefined}
-                      >
-                        {r.machine
-                          ? t("peers.machineOn", { name: r.name })
-                          : t("peers.machineOff", {
-                              name: r.name,
-                              why:
-                                r.machineError || t("peers.machineConnecting"),
-                            })}
-                      </p>
-                    )}
+                      {r.error ? (
+                        <SettingNote tone="error">{r.error}</SettingNote>
+                      ) : (
+                        <p
+                          className="break-words text-caption text-subtle [overflow-wrap:anywhere]"
+                          data-share-remote-machine={r.machine || undefined}
+                        >
+                          {r.machine
+                            ? t("peers.machineOn", { name: r.name })
+                            : t("peers.machineOff", {
+                                name: r.name,
+                                why:
+                                  r.machineError ||
+                                  t("peers.machineConnecting"),
+                              })}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  <AccessSelect
+                    label={t("share.access.yours")}
+                    value={remoteAccessLevel(r)}
+                    data="in"
+                    note={t("share.access.setBy", { name: r.name })}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2 sm:pl-11">
                   <Button
                     size="sm"
                     variant="secondary"
@@ -1206,8 +1341,7 @@ function ShareSelf() {
   if (!st) return null;
   return (
     <Panel data-share-self>
-      <CardHeading title={t("share.self.heading")} />
-      <div className="grid gap-3 px-5 pb-4 pt-2 sm:grid-cols-2">
+      <div className="grid gap-3 px-5 py-4 sm:grid-cols-2">
         <Field label={t("peers.nameLabel")} htmlFor="share-name">
           <Input
             id="share-name"

@@ -3009,6 +3009,8 @@ pub struct ClaudeLoginCodeRequest {
 pub struct CodexLoginRequest {
     #[serde(skip_serializing_if = "is_empty")]
     pub account: String,
+    #[serde(rename = "deviceAuth", skip_serializing_if = "is_empty")]
+    pub device_auth: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5878,6 +5880,8 @@ pub struct ShareRemote {
     pub machine_error: String,
     #[serde(rename = "leadProjects", deserialize_with = "nullable")]
     pub lead_projects: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub access: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

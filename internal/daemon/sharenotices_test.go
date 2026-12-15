@@ -238,7 +238,7 @@ func TestShareNoticesReachWhoAskedOnTheOwner(t *testing.T) {
 		_, _ = sp.peer.client.Projects(ctx) // lists them again
 		return c != nil && remoteAccess(c, sp.local) == state.ShareAccessView
 	})
-	if _, err := sp.peer.client.AnswerQuestion(ctx, sp.local, id, "Yes."); err == nil || !strings.Contains(err.Error(), "Settings → Share") {
+	if _, err := sp.peer.client.AnswerQuestion(ctx, sp.local, id, "Yes."); err == nil || !strings.Contains(err.Error(), "Settings → Other AgentBoxes") {
 		t.Errorf("answering with view access: %v; want it refused", err)
 	}
 	if q, _ := sp.owner.srv.store.Question(ctx, id); q.Status != state.QuestionPending {

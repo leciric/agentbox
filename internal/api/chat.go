@@ -275,7 +275,7 @@ type ChatProjectMessage struct {
 	// Hop is the message's place in its thread, from 0.
 	Hop int `json:"hop"`
 	// Machine is the paired AgentBox the other project is on, by its
-	// name, when it isn't this one (Settings → Share).
+	// name, when it isn't this one (Settings → Other AgentBoxes).
 	Machine string `json:"machine,omitempty"`
 }
 

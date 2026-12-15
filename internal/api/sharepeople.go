@@ -21,7 +21,7 @@ import (
 type Person struct {
 	// ID is "" for this app's own user.
 	ID string `json:"id"`
-	// Name is what their AgentBox is called (Settings → Share).
+	// Name is what their AgentBox is called (Settings → Other AgentBoxes).
 	Name string `json:"name"`
 }
 

@@ -505,6 +505,14 @@ type Server struct {
 	// machine's localhost, where a Claude Code login's callback listens: in
 	// the VM a Linux host runs AgentBox in, nothing forwards it (setup.go).
 	loginCallbackUnreachable bool
+	// loginCallbackForwarded is whether a Codex login's callback port must be
+	// passed on by the computer this VM runs on (logincallback.go): in
+	// AgentBox's VM, but not WSL2's, whose localhost Windows' reaches.
+	loginCallbackForwarded bool
+	loginCallback          loginCallback
+	// loginCallbackPort, when set, is where tests' stand-in for Codex's
+	// callback listens.
+	loginCallbackPort int
 
 	terminalMu       sync.Mutex
 	terminalActivity map[string]time.Time // last input typed into a terminal, by ref (autostopidle.go)
@@ -719,6 +727,7 @@ func New(cfg Config) (*Server, error) {
 	s.fileWatches = newFileWatches(func(c api.FilesChange) { s.events.publish(api.EventFiles, c) })
 	// Lima on a Mac and WSL2 forward the VM's localhost ports on their own.
 	s.loginCallbackUnreachable = hostos.OS() == hostos.Linux
+	s.loginCallbackForwarded = hostos.InVM() && hostos.OS() != hostos.Windows
 	s.recheckTell = func(ctx context.Context, project, note string) { s.tellLead(ctx, project, note, true) }
 	s.stallTell = func(ctx context.Context, a state.Agent, note string) { s.tellOwner(ctx, a, note, true) }
 	s.credentialTell = s.tellOwner
@@ -1620,6 +1629,13 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/auth/cursor", s.removeCursorLogin)
 	h("POST /v1/auth/codex/login", s.startCodexLogin)
 	h("GET /v1/auth/codex/login/{job}", s.codexLoginStatus)
+	// A login's callback port, passed on from the user's computer to this VM
+	// (logincallback.go).
+	h("GET /v1/auth/callback/host", s.getLoginCallbackHost)
+	h("PUT /v1/auth/callback/host", s.loginCallbackHostReport)
+	h("POST /v1/auth/callback/hold", s.holdLoginCallback)
+	patterns = append(patterns, api.LoginCallbackPath+"/")
+	mux.Handle(api.LoginCallbackPath+"/", s.loginCallbackProxy())
 	h("POST /v1/auth/cursor/login", s.startCursorLogin)
 	h("GET /v1/auth/cursor/login", s.cursorLoginStatus)
 	h("POST /v1/auth/github", s.saveGitHubToken)

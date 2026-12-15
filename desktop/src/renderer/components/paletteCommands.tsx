@@ -35,6 +35,7 @@ import {
   Settings,
   SlidersHorizontal,
   Smartphone,
+  Network,
   Blocks,
   Sparkles,
   Square,
@@ -287,7 +288,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   const sectionName = (id: string) => (sectionTitles[id] ? t(sectionTitles[id]) : id);
   const settings: PaletteSetting[] = [
     ...catalog
-      .filter((s) => (s.section !== 'phone' && s.section !== 'apps') || local)
+      .filter((s) => (s.section !== 'phone' && s.section !== 'agentboxes' && s.section !== 'apps') || local)
       .map(
         (s): PaletteSetting => ({
           id: `setting:${s.section}:${s.id}`,
@@ -302,7 +303,8 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
       ),
     ...[
       ...(local ? appsGroups().map((g) => ({ g, section: 'apps', where: `${t('settings.section.apps.title')} · ${g.title}`, icon: Blocks })) : []),
-      ...(local ? [...phoneGroups(), ...shareGroups()].map((g) => ({ g, section: 'phone', where: `${t('settings.section.phone.title')} · ${g.title}`, icon: Smartphone })) : []),
+      ...(local ? phoneGroups().map((g) => ({ g, section: 'phone', where: `${t('settings.section.phone.title')} · ${g.title}`, icon: Smartphone })) : []),
+      ...(local ? shareGroups().map((g) => ({ g, section: 'agentboxes', where: `${t('settings.section.agentboxes.title')} · ${g.title}`, icon: Network })) : []),
       // A project another AgentBox shares keeps its settings there.
       ...(projects.data ?? []).filter((p) => !p.remote).flatMap((p) =>
         projectSettingGroups(p, agents.data).map((g) => ({ g, section: `project:${p.name}`, where: `${projectLabel(p.name, projects.data)} · ${g.title}`, icon: FolderGit2 })),

@@ -19,7 +19,7 @@ import (
 	"agentbox/internal/state"
 )
 
-// Leads talking across paired AgentBoxes (Settings → Share): message_project
+// Leads talking across paired AgentBoxes (Settings → Other AgentBoxes): message_project
 // (send, reply, align, settle) between a project here and one on the other
 // AgentBox, both ways, with what projectmessages.go guarantees between two
 // projects of one machine.
@@ -191,10 +191,10 @@ func (s *Server) mayMessagePaired(ctx context.Context, local string, pp pairedPr
 			return fmt.Errorf("%s's AgentBox: %w", pp.machine, err)
 		}
 		if !p.Shares(local) {
-			return fmt.Errorf("this project isn't shared with %s's AgentBox, so its lead can't message theirs: the user shares it in Settings → Share", p.Name)
+			return fmt.Errorf("this project isn't shared with %s's AgentBox, so its lead can't message theirs: the user shares it in Settings → Other AgentBoxes", p.Name)
 		}
 		if !p.May(state.ShareAccessChat) {
-			return fmt.Errorf("%s's AgentBox may only look in this project, so its leads couldn't answer: the user lets it chat in Settings → Share", p.Name)
+			return fmt.Errorf("%s's AgentBox may only look in this project, so its leads couldn't answer: the user lets it chat in Settings → Other AgentBoxes", p.Name)
 		}
 		leads, err := s.store.SharePeerLeadProjects(ctx, p.ID)
 		if err != nil {
@@ -205,7 +205,7 @@ func (s *Server) mayMessagePaired(ctx context.Context, local string, pp pairedPr
 			if len(leads) > 0 {
 				why = "it lets only these hear from this AgentBox: " + strings.Join(leads, ", ")
 			}
-			return fmt.Errorf("%s's AgentBox doesn't let other AgentBoxes' leads message %s (%s); its user chooses, in Settings → Share on their AgentBox", p.Name, pp.project, why)
+			return fmt.Errorf("%s's AgentBox doesn't let other AgentBoxes' leads message %s (%s); its user chooses, in Settings → Other AgentBoxes on their AgentBox", p.Name, pp.project, why)
 		}
 		return nil
 	}
@@ -219,7 +219,7 @@ func (s *Server) mayMessagePaired(ctx context.Context, local string, pp pairedPr
 	case access == "":
 		return fmt.Errorf("%s's AgentBox doesn't share a project called %s with this one: %s", c.r.Name, pp.project, s.pairedReach(ctx))
 	case state.ShareAccessRank(access) < state.ShareAccessRank(state.ShareAccessChat):
-		return fmt.Errorf("%s lets this AgentBox only look in %s, so this lead can't message its lead; %s chooses, in Settings → Share", c.r.Name, pp.project, c.r.Name)
+		return fmt.Errorf("%s lets this AgentBox only look in %s, so this lead can't message its lead; %s chooses, in Settings → Other AgentBoxes", c.r.Name, pp.project, c.r.Name)
 	}
 	return nil
 }

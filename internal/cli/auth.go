@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -209,7 +210,7 @@ the token was written into them when they were created.`,
 
 func newAuthCodexCmd(a *app) *cobra.Command {
 	var apiKey, deviceAuth bool
-	var account string
+	var account, from string
 	cmd := &cobra.Command{
 		Use:   "codex",
 		Short: "Log agents in to Codex",
@@ -217,11 +218,18 @@ func newAuthCodexCmd(a *app) *cobra.Command {
 separate from your host's ~/.codex, and keeps it as a named account. New agents
 get a copy of their project's account, or the default one.
 
-In AgentBox's VM the Codex it runs is AgentBox's own, the version agents run,
-downloaded the first time, and it signs in with a one-time code to enter on
-OpenAI's page in any browser (codex login --device-auth): the browser login's
-callback listens inside the VM, where your browser can't reach it. Device code
-login may need turning on first, in ChatGPT's security settings.
+It signs in with ChatGPT in your browser. In AgentBox's VM the Codex it runs is
+AgentBox's own, the version agents run, downloaded the first time, and while it
+waits your computer passes localhost:1455, where OpenAI's page sends you back
+to, on to the VM: on Linux and a Mac AgentBox does, and on Windows WSL does.
+If something on your computer holds that port (a Codex login of its own, say),
+close it, or sign in with --device-auth instead: a one-time code entered on
+OpenAI's page, which ChatGPT refuses until device code login is turned on in
+its security settings, and which some workspaces don't allow.
+
+--from imports a login Codex already made on this computer instead, from the
+directory holding its auth.json (usually ~/.codex). Both then share one
+ChatGPT session: signing out of one signs out the other.
 
 Run it once per account, with --account, to keep several.`,
 		Args: cobra.NoArgs,
@@ -231,15 +239,23 @@ Run it once per account, with --account, to keep several.`,
 			if err := credentials.ValidateAccount(account); err != nil {
 				return err
 			}
+			if from != "" {
+				auth, err := codexAuthFrom(from)
+				if err != nil {
+					return err
+				}
+				if err := creds.SaveToolAccount(credentials.ToolCodex, "", account, auth); err != nil {
+					return err
+				}
+				return savedToolAccount(cmd, a, credentials.ToolCodex, "", account)
+			}
 			login := codex.Login{Command: codex.Command, DeviceAuth: deviceAuth, Output: cmd.OutOrStdout()}
 			if apiKey {
 				login.APIKey = cmd.InOrStdin()
 			}
 			if hostos.InVM() {
 				// The VM has no Codex of its own: AgentBox fetches the
-				// version agents run, once. Its browser login calls back to
-				// 127.0.0.1:1455 inside the VM, which the host's browser is
-				// refused, so the login is by device code.
+				// version agents run, once.
 				command, err := codex.Installer{Dir: a.paths.Tools()}.Ensure(cmd.Context(), func(s string) {
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), s)
 				})
@@ -247,7 +263,16 @@ Run it once per account, with --account, to keep several.`,
 					return fmt.Errorf("logging agents in to Codex needs the Codex CLI: %w", err)
 				}
 				login.Command = command
-				login.DeviceAuth = true
+				// There's no browser in the VM to open: Codex prints the
+				// page, and the user opens it on their computer.
+				login.Env = append(os.Environ(), "BROWSER=true")
+				if !login.DeviceAuth && !apiKey {
+					release, err := holdCodexCallback(cmd, a)
+					if err != nil {
+						return err
+					}
+					defer release()
+				}
 			} else if _, err := exec.LookPath(codex.Command); err != nil {
 				return errors.New("logging agents in to Codex needs the Codex CLI on this machine, and it isn't installed: install it (npm install -g @openai/codex, or a release from https://github.com/openai/codex/releases), then run agentbox auth codex again")
 			}
@@ -265,11 +290,64 @@ Run it once per account, with --account, to keep several.`,
 		},
 	}
 	cmd.Flags().BoolVar(&apiKey, "api-key-stdin", false, "read an OpenAI API key from stdin instead of logging in with ChatGPT")
-	cmd.Flags().BoolVar(&deviceAuth, "device-auth", false, "sign in with a one-time code entered on OpenAI's page, for a browser that can't reach this machine")
+	cmd.Flags().BoolVar(&deviceAuth, "device-auth", false, "sign in with a one-time code entered on OpenAI's page, for a browser that can't reach localhost:1455")
+	cmd.Flags().StringVar(&from, "from", "", "import the login in this directory's auth.json (like ~/.codex) instead of logging in")
 	cmd.Flags().StringVar(&account, "account", "", `store it under this name (default "`+credentials.DefaultAccount+`")`)
-	cmd.MarkFlagsMutuallyExclusive("api-key-stdin", "device-auth")
+	cmd.MarkFlagsMutuallyExclusive("api-key-stdin", "device-auth", "from")
 	addToolAccountCmds(cmd, a, credentials.ToolCodex)
 	return cmd
+}
+
+// holdCodexCallback has the daemon ask the computer AgentBox's VM runs on to
+// pass Codex's callback port on to the VM, and keeps it passed on until
+// release. WSL2 needs nothing: Windows' localhost reaches the distro's.
+func holdCodexCallback(cmd *cobra.Command, a *app) (release func(), err error) {
+	if hostos.OS() == hostos.Windows {
+		return func() {}, nil
+	}
+	hint := func(err error) error {
+		return fmt.Errorf("%w.\n%s: agentbox auth codex --device-auth", err, codex.CallbackBusyHint)
+	}
+	c, err := a.client(cmd)
+	if err != nil {
+		return nil, hint(fmt.Errorf("the browser login needs AgentBox's daemon to pass port %d on from your computer: %w", api.CodexCallbackPort, err))
+	}
+	report, release, err := c.HoldLoginCallback(cmd.Context())
+	if err != nil {
+		return nil, hint(fmt.Errorf("passing port %d on from your computer for Codex's browser login: %w", api.CodexCallbackPort, err))
+	}
+	if !report.Listening {
+		release()
+		return nil, hint(fmt.Errorf("the browser login can't finish: %s", report.Error))
+	}
+	return release, nil
+}
+
+// codexAuthFrom is the auth.json in dir (or dir itself, when it names the
+// file), checked to be a Codex login.
+func codexAuthFrom(dir string) ([]byte, error) {
+	path := dir
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		path = filepath.Join(dir, "auth.json")
+	}
+	auth, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("there is no Codex login at %s: log in with codex login on this computer first, or point --from at the directory holding auth.json", path)
+		}
+		return nil, err
+	}
+	var login struct {
+		Key    *string         `json:"OPENAI_API_KEY"`
+		Tokens json.RawMessage `json:"tokens"`
+	}
+	if err := json.Unmarshal(auth, &login); err != nil {
+		return nil, fmt.Errorf("%s isn't a Codex login: %w", path, err)
+	}
+	if (login.Key == nil || *login.Key == "") && (len(login.Tokens) == 0 || string(login.Tokens) == "null") {
+		return nil, fmt.Errorf("%s has neither a ChatGPT login nor an API key in it: log in with codex login on this computer first", path)
+	}
+	return auth, nil
 }
 
 // newAuthOpenCodeCmd logs agents in to OpenCode. OpenCode's logins are

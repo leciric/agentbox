@@ -104,7 +104,7 @@ func (s *Server) remoteWrite(w http.ResponseWriter, r *http.Request, c *remoteCo
 	}
 	// It would be refused when the owner is back: say so now.
 	if remoteAccess(c, local) == state.ShareAccessView {
-		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: fmt.Sprintf("%s lets this AgentBox only look at %s: it can't write in its chats (its owner chooses, in Settings → Share)", c.r.Name, act.project)})
+		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: fmt.Sprintf("%s lets this AgentBox only look at %s: it can't write in its chats (its owner chooses, in Settings → Other AgentBoxes)", c.r.Name, act.project)})
 		return
 	}
 	q, err = s.store.AddShareQueued(ctx, q)

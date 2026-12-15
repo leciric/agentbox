@@ -9,7 +9,7 @@ import (
 
 // Sharing projects with another AgentBox (internal/daemon/share.go). The
 // owner pairs another AgentBox, a peer, with a one-time link made under
-// Settings → Share; the peer gets a revocable token of its own and reaches
+// Settings → Other AgentBoxes; the peer gets a revocable token of its own and reaches
 // the projects it was given, through the owner's phone page (its LAN port or
 // its Cloudflare Tunnel). Agents a peer makes run on the owner's machine and
 // AI accounts, within the peer's slots.
@@ -27,7 +27,7 @@ type ShareStatus struct {
 	// limit of its own.
 	Slots int `json:"slots"`
 	// Ready says this machine can make a pairing link: its phone page is on
-	// and has an address (Settings → Share → Phones). Error says why not.
+	// and has an address (Settings → Phone). Error says why not.
 	Ready bool   `json:"ready"`
 	Error string `json:"error,omitempty"`
 	// Peers are the AgentBoxes paired to reach this machine's projects.
@@ -149,6 +149,11 @@ type ShareRemote struct {
 	// LeadProjects are this AgentBox's projects whose leads the leads of
 	// its projects may message (message_project): none until chosen.
 	LeadProjects []string `json:"leadProjects"`
+	// Access is what it lets this AgentBox do in the projects it shares
+	// (ShareAccessView and the rest), as its projects last said: "" until
+	// it has listed one, and from an owner from before access levels, which
+	// allowed everything. Only the owner changes it, in its own Settings.
+	Access string `json:"access,omitempty"`
 }
 
 // UpdateShareRemoteRequest is PATCH /v1/share/remotes/{id}: what is left out

@@ -267,7 +267,7 @@ export const api = {
   addShareRemote: (link: string) => call<T.ShareRemote>('POST', '/v1/share/remotes', { link } satisfies T.AddShareRemoteRequest),
   updateShareRemote: (id: string, req: T.UpdateShareRemoteRequest) => call<T.ShareRemote>('PATCH', `/v1/share/remotes/${encodeURIComponent(id)}`, req),
   removeShareRemote: (id: string) => call<void>('DELETE', `/v1/share/remotes/${encodeURIComponent(id)}`),
-  // Syncing with paired AgentBoxes (Settings → Share): a job that works out
+  // Syncing with paired AgentBoxes (Settings → Other AgentBoxes): a job that works out
   // what a sync would do, whose result is a SyncPlan, then the job that does
   // it with the user's choices, whose result is a SyncReport.
   planSync: (req: T.SyncPlanRequest) => call<T.Job>('POST', '/v1/share/sync/plan', req),
@@ -948,7 +948,8 @@ export const api = {
   // says which page to open while it waits for you to approve it.
   startClaudeLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/claude/login', { account } satisfies T.ClaudeLoginRequest),
   claudeLogin: (job: string) => call<T.ClaudeLogin>('GET', `/v1/auth/claude/login/${encodeURIComponent(job)}`),
-  startCodexLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/codex/login', { account } satisfies T.CodexLoginRequest),
+  startCodexLogin: (account?: string, deviceAuth?: boolean) =>
+    call<T.Job>('POST', '/v1/auth/codex/login', { account, deviceAuth: deviceAuth || undefined } satisfies T.CodexLoginRequest),
   codexLogin: (job: string) => call<T.CodexLogin>('GET', `/v1/auth/codex/login/${encodeURIComponent(job)}`),
   claudeLoginCode: (job: string, code: string) =>
     call<void>('POST', `/v1/auth/claude/login/${encodeURIComponent(job)}/code`, { code } satisfies T.ClaudeLoginCodeRequest),
