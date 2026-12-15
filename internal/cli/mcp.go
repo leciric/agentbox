@@ -579,11 +579,11 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 	goals := goalParams()
 	agent := str("its name, like agent-03; agent-03@vps on the machine vps")
 	machine := str("another machine (list_resources machines)")
-	// Each account left out is yours when the agent runs the tool you run,
-	// else the project's.
+	// Each account left out is the project's default for the tool; one the
+	// project doesn't allow is refused (Settings → AI accounts).
 	accounts := map[string]any{
 		"claude_account": str("which Claude Code account it logs in as (list_resources accounts), making it a Claude Code agent; " +
-			"left out, yours when it runs your tool, else the project's"),
+			"left out, the project's"),
 		"codex_account": str("the same for a Codex agent"),
 	}
 	if ready.cursor {
@@ -1255,8 +1255,16 @@ func describeToolAccounts(accounts []api.ToolAccount, p api.Project) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\nThe other tools' accounts, for an agent that runs them:\n")
+	b.WriteString("\nThe other tools' accounts this project may use, for an agent that runs them:\n")
 	for _, a := range accounts {
+		// Only what the lead may hand out: create_agent refuses the rest.
+		key := a.Tool
+		if a.Provider != "" {
+			key += "/" + a.Provider
+		}
+		if list := p.AllowedAccounts[key]; len(list) > 0 && !slices.Contains(list, a.Name) {
+			continue
+		}
 		name := a.Name
 		own := map[string]string{"codex": p.CodexAccount, "cursor": p.CursorAccount, "gemini": p.GeminiAccount, "copilot": p.CopilotAccount, "opencode": p.OpenCodeAccounts[a.Provider]}[a.Tool]
 		label := map[string]string{"codex": "Codex", "opencode": "OpenCode", "cursor": "Cursor", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI"}[a.Tool]

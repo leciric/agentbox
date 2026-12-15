@@ -16,6 +16,7 @@ export interface Project {
   cursorAccount: string;
   geminiAccount: string;
   copilotAccount: string;
+  allowedAccounts: Record<string, string[]>;
   autonomy: string;
   agentModel: string;
   agentTool: string;
@@ -138,6 +139,7 @@ export interface UpdateProjectRequest {
   cursorAccount?: string;
   geminiAccount?: string;
   copilotAccount?: string;
+  allowedAccounts?: Record<string, string[]>;
   moveClaudeAgents?: boolean;
   moveGitHubAgents?: boolean;
   autonomy?: string;

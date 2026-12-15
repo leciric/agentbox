@@ -110,3 +110,67 @@ func TestProjectToolAccounts(t *testing.T) {
 		t.Error("the removed account is still stored")
 	}
 }
+
+// TestProjectAllowedAccounts: Settings → AI accounts limits a project to some
+// of a tool's accounts with one PATCH; the project lists them, the lead's
+// create_agent refuses another with the reason, and the composer offers only
+// those.
+func TestProjectAllowedAccounts(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	for _, account := range []string{"", "work", "home"} {
+		if err := d.client.SaveToolAccount(ctx, "codex", api.ToolAccountRequest{Account: account, APIKey: "sk-" + account}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.AllowedAccounts) != 0 {
+		t.Fatalf("a new project's lists = %v, want none", p.AllowedAccounts)
+	}
+	if _, err := d.client.UpdateProject(ctx, p.Name, api.UpdateProjectRequest{AllowedAccounts: map[string][]string{"codex": {"missing"}}}); err == nil {
+		t.Error("an account that isn't stored was allowed")
+	}
+	home := "home"
+	p, err = d.client.UpdateProject(ctx, p.Name, api.UpdateProjectRequest{CodexAccount: &home, AllowedAccounts: map[string][]string{"codex": {"work", "home"}, "claude": {}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(p.AllowedAccounts["codex"], ",") != "work,home" || p.CodexAccount != "home" {
+		t.Fatalf("project = %v, default %q", p.AllowedAccounts, p.CodexAccount)
+	}
+	// The default must stay allowed.
+	if _, err := d.client.UpdateProject(ctx, p.Name, api.UpdateProjectRequest{AllowedAccounts: map[string][]string{"codex": {"work"}}}); err == nil || !strings.Contains(err.Error(), `"home"`) {
+		t.Errorf("a list without the default: %v", err)
+	}
+
+	_, err = d.srv.checkCreate(ctx, api.CreateAgentRequest{Project: p.Name, Title: "x", Task: "y", AI: "codex", CodexAccount: "default"}, true)
+	if err == nil || !strings.Contains(err.Error(), `may only use the Codex accounts work, home, not "default"`) {
+		t.Errorf("create_agent on an account the project doesn't allow: %v", err)
+	}
+	if _, err := d.srv.checkCreate(ctx, api.CreateAgentRequest{Project: p.Name, Title: "x", Task: "y", AI: "codex", CodexAccount: "work"}, true); err != nil {
+		t.Errorf("create_agent on an allowed account: %v", err)
+	}
+
+	stored, err := d.srv.store.Project(ctx, p.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.srv.leadToolRows(stored, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.Name)
+		if r.Project != (r.Name == "home") {
+			t.Errorf("row %s says project %v", r.Name, r.Project)
+		}
+	}
+	if strings.Join(names, ",") != "home,work" {
+		t.Errorf("the composer offers %v, want home and work", names)
+	}
+}

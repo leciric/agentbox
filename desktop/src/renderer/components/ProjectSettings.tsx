@@ -7,7 +7,7 @@ import { AgentModelAuto } from '../../shared/api';
 import { api } from '../lib/api';
 import { t, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
-import { agentTools, usedTools, type AgentTool } from '../lib/projectTools';
+import { agentTools } from '../lib/projectTools';
 import { drop } from '../lib/sidebar';
 import { useSections } from '../lib/useSections';
 import { formatTokens } from '../lib/chat';
@@ -22,7 +22,7 @@ import { Input } from './ui/input';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { Select, SelectOption, selectTrigger } from './ui/select';
 import type { SettingEntry, SettingGroup, SettingSection } from '../lib/settingsSearch';
-import { ClaudeAccountPicker, ClaudeAccountsPicker, GitHubAccountPicker, OpenCodeAccountsPicker, ToolAccountPicker } from './ProjectAccounts';
+import { GitHubAccountPicker } from './ProjectAccounts';
 import { openSettingsSection, SettingGroups } from './SettingsPage';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
@@ -47,104 +47,28 @@ import { ServerNote, useServer } from './ServerOff';
 // request watch) says what Settings currently makes of it, so "the default"
 // is never a promise you have to go elsewhere to read.
 //
-// agents, when known, are every agent on this machine: the Accounts group
-// shows a row for each AI tool this project uses (its own tool, and any of
-// its agents run) and folds the others away.
-export function projectSettingGroups(project: T.Project, agents?: T.Agent[]): SettingGroup[] {
+// agents, when known, are every agent on this machine (unused since the AI
+// tools' accounts moved to Settings → AI accounts; kept for the callers).
+export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): SettingGroup[] {
   const name = projectLabel(project);
   const rows = agentToolRows(project);
-  const tool = project.agentTool || 'claude';
-  const used = usedTools(project, agents);
-  const otherTools = t('defaults.project.otherTools');
-  const accountEntries: { tool: AgentTool; entry: SettingEntry }[] = [
-    {
-      tool: 'claude',
-      entry: {
-        id: 'claude-account',
-        description: t('project.accounts.claudeDescription'),
-        essential: tool === 'claude',
-        label: t('defaults.project.claudeAccountLabel'),
-        keywords: t('defaults.project.claudeAccountKeywords'),
-        modified: project.claudeAccount !== '',
-        render: () => <ClaudeAccountPicker project={project} />,
-      },
-    },
-    {
-      tool: 'claude',
-      entry: {
-        id: 'claude-accounts',
-        description: t('project.accounts.allowedDescription', { state: 'all' }),
-        label: t('defaults.project.allowedLabel'),
-        keywords: t('defaults.project.allowedKeywords'),
-        modified: project.claudeAccounts.length > 0,
-        render: () => <ClaudeAccountsPicker project={project} />,
-      },
-    },
-    {
-      tool: 'codex',
-      entry: {
-        id: 'codex-account',
-        description: t('project.accounts.codexDescription'),
-        essential: tool === 'codex',
-        label: t('project.accounts.codexLabel'),
-        keywords: t('project.accounts.codexKeywords'),
-        modified: project.codexAccount !== '',
-        render: () => <ToolAccountPicker project={project} tool="codex" />,
-      },
-    },
-    {
-      tool: 'opencode',
-      entry: {
-        id: 'opencode-accounts',
-        description: t('project.accounts.openCodeDescription'),
-        essential: tool === 'opencode',
-        label: t('project.accounts.openCodeLabel'),
-        keywords: t('project.accounts.openCodeKeywords'),
-        modified: Object.keys(project.openCodeAccounts ?? {}).length > 0,
-        render: () => <OpenCodeAccountsPicker project={project} />,
-      },
-    },
-    {
-      tool: 'cursor',
-      entry: {
-        id: 'cursor-account',
-        description: t('project.accounts.cursorDescription'),
-        essential: tool === 'cursor',
-        label: t('project.accounts.cursorLabel'),
-        keywords: t('project.accounts.cursorKeywords'),
-        modified: project.cursorAccount !== '',
-        render: () => <ToolAccountPicker project={project} tool="cursor" />,
-      },
-    },
-    {
-      tool: 'gemini',
-      entry: {
-        id: 'gemini-account',
-        description: t('project.accounts.geminiDescription'),
-        essential: tool === 'gemini',
-        label: t('project.accounts.geminiLabel'),
-        keywords: t('project.accounts.geminiKeywords'),
-        modified: project.geminiAccount !== '',
-        render: () => <ToolAccountPicker project={project} tool="gemini" />,
-      },
-    },
-    {
-      tool: 'copilot',
-      entry: {
-        id: 'copilot-account',
-        description: t('project.accounts.copilotDescription'),
-        essential: tool === 'copilot',
-        label: t('project.accounts.copilotLabel'),
-        keywords: t('project.accounts.copilotKeywords'),
-        modified: project.copilotAccount !== '',
-        render: () => <ToolAccountPicker project={project} tool="copilot" />,
-      },
-    },
-  ];
-  // The tools in use first, in the order above; the rest after them, folded.
+  // The AI tools' accounts aren't set here: Settings → AI accounts says
+  // which each project may use, and its default for each, in one place.
   const accounts: SettingEntry[] = [
-    ...accountEntries.filter((a) => used.has(a.tool)).map((a) => a.entry),
-    ...accountEntries.filter((a) => !used.has(a.tool)).map((a) => ({ ...a.entry, essential: false, fold: otherTools })),
+    {
+      id: 'ai-accounts',
+      description: t('project.accounts.movedDescription', { name }),
+      essential: true,
+      label: t('project.accounts.movedLabel'),
+      keywords: t('project.accounts.movedKeywords'),
+      render: () => (
+        <SettingRow label={t('project.accounts.movedLabel')} description={t('project.accounts.movedDescription', { name })}>
+          <Button size="sm" variant="secondary" onClick={() => openSettingsSection('accounts', 'project-accounts')} data-open-ai-accounts>
+            {t('project.accounts.open')}
+          </Button>
+        </SettingRow>
+      ),
+    },
   ];
 
   return [

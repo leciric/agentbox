@@ -52,8 +52,9 @@ func checked(t *testing.T, d testDaemon, req api.CreateAgentRequest) api.CreateA
 }
 
 // TestNewAgentRunsTheLeadsTool: an agent that names no tool runs the one the
-// project's lead runs, on the lead's account for it, for each tool a lead
-// can run; a project whose chat never chose one gets Claude Code.
+// project's lead runs, for each tool a lead can run, on the project's default
+// account for it, not the one the chat's composer chose for itself; a project
+// whose chat never chose one gets Claude Code.
 func TestNewAgentRunsTheLeadsTool(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -66,11 +67,11 @@ func TestNewAgentRunsTheLeadsTool(t *testing.T) {
 		want    string
 	}{
 		{name: "no chat", ai: "claude", account: func(r api.CreateAgentRequest) string { return r.ClaudeAccount }},
-		{name: "claude, its own account", choice: state.Chat{Tool: "claude", Account: "work"}, ai: "claude",
-			account: func(r api.CreateAgentRequest) string { return r.ClaudeAccount }, want: "work"},
+		{name: "claude, chat account", choice: state.Chat{Tool: "claude", Account: "work"}, ai: "claude",
+			account: func(r api.CreateAgentRequest) string { return r.ClaudeAccount }},
 		{name: "cursor", choice: state.Chat{Tool: "cursor", ToolAccounts: state.AccountMap{"cursor": "team"}},
 			setup: func(t *testing.T, d testDaemon) { signInCursor(t, d, "", "team") }, ai: "cursor",
-			account: func(r api.CreateAgentRequest) string { return r.CursorAccount }, want: "team"},
+			account: func(r api.CreateAgentRequest) string { return r.CursorAccount }},
 		{name: "codex", choice: state.Chat{Tool: "codex"},
 			setup: func(t *testing.T, d testDaemon) {
 				if err := (credentials.Store{Dir: d.paths.Credentials()}).SaveToolAccount("codex", "", "", []byte(`{"tokens":{}}`)); err != nil {
@@ -201,8 +202,8 @@ func TestNewAgentToolOverrides(t *testing.T) {
 		{name: "claude account named", req: api.CreateAgentRequest{ClaudeAccount: "default"}, ai: "claude", claude: "default"},
 		{name: "cursor account named", req: api.CreateAgentRequest{CursorAccount: "default"}, ai: "cursor", cursorAccount: "default"},
 		{name: "claude model named", req: api.CreateAgentRequest{Model: model("sonnet")}, ai: "claude"},
-		{name: "cursor model named", req: api.CreateAgentRequest{Model: model("composer-2")}, ai: "cursor", cursorAccount: "team"},
-		{name: "cursor's auto", req: api.CreateAgentRequest{Model: model("default")}, ai: "cursor", cursorAccount: "team"},
+		{name: "cursor model named", req: api.CreateAgentRequest{Model: model("composer-2")}, ai: "cursor"},
+		{name: "cursor's auto", req: api.CreateAgentRequest{Model: model("default")}, ai: "cursor"},
 	} {
 		req := c.req
 		req.Title, req.Task = "Reminders page", "add it"

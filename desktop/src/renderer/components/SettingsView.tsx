@@ -68,6 +68,7 @@ import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
+import { AccountsByProject } from "./AccountsByProject";
 import { JustInstalled, ToolInstall } from "./ToolInstall";
 import {
   AutoStopIdle,
@@ -1391,6 +1392,23 @@ function InstalledSettings({
           // accounts to add, rename or remove, a key to change.
           // Every AI tool and GitHub are essential: agents run on nothing else.
           entries: aiSteps.map((step) => stepEntry(step, ["claude", "codex", "opencode", "cursor", "gemini", "copilot"].includes(step.id), true)),
+        },
+        {
+          // Which accounts each project may use, and its default for each
+          // tool: the one place that sets them (AccountsByProject).
+          id: "by-project",
+          title: t("accounts.matrix.groupTitle"),
+          description: t("accounts.matrix.groupDescription"),
+          entries: [
+            {
+              id: "project-accounts",
+              essential: true,
+              label: t("accounts.matrix.label"),
+              description: t("accounts.matrix.groupDescription"),
+              keywords: t("accounts.matrix.keywords"),
+              render: () => <AccountsByProject />,
+            },
+          ],
         },
         {
           id: "github",

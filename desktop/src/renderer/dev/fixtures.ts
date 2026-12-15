@@ -774,6 +774,7 @@ export function buildFixtures(): FixtureData {
       ios: false,
       claudeAccount: '',
       claudeAccounts: [],
+      allowedAccounts: {},
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -819,6 +820,7 @@ export function buildFixtures(): FixtureData {
       ios: false,
       claudeAccount: '',
       claudeAccounts: [],
+      allowedAccounts: {},
       githubAccount: '',
       codexAccount: '',
       openCodeAccounts: {},
@@ -2532,7 +2534,20 @@ export function seedSettings(queryClient: QueryClient): void {
       { name: 'default', default: true, savedAt: '2026-08-01T10:00:00Z', valid: 'valid' },
       { name: 'work', default: false, savedAt: '2026-09-12T10:00:00Z' },
     ],
+    // Two Codex accounts and an OpenCode provider's, for Settings → AI
+    // accounts' projects × accounts tables.
+    codex: true,
+    codexAccounts: [
+      { tool: 'codex', name: 'default', default: true, savedAt: '2026-08-01T10:00:00Z', kind: 'chatgpt', email: 'me@example.com' },
+      { tool: 'codex', name: 'work', default: false, savedAt: '2026-09-12T10:00:00Z', kind: 'apikey' },
+    ],
+    openCodeAccounts: [{ tool: 'opencode', provider: 'anthropic', name: 'default', default: true, savedAt: '2026-08-01T10:00:00Z', kind: 'apikey' }],
   };
+  // The first project may use only the work Codex account, its default.
+  if (devState.projects[0]) {
+    Object.assign(devState.projects[0], { codexAccount: 'work', allowedAccounts: { codex: ['work'] } });
+    queryClient.setQueryData(['projects'], devState.projects.map(serverPlaced));
+  }
   queryClient.setQueryData(['setup'], setup);
   queryClient.setQueryData(['cli'], devState.cli);
   queryClient.setQueryData(['auth'], devState.auth);
@@ -3056,6 +3071,11 @@ export function installDevBridge(): void {
         return { status: 200, body: '[]', contentType: 'application/json' };
       }
       if (method === 'GET' && path === '/v1/snaps') return { status: 200, body: '[]', contentType: 'application/json' };
+      // Nobody shared with: a project's Settings → Sharing reads its peers.
+      if (method === 'GET' && path === '/v1/share') {
+        const share: T.ShareStatus = { name: 'preview', slots: 0, ready: true, peers: [], remotes: [] };
+        return { status: 200, body: JSON.stringify(share), contentType: 'application/json' };
+      }
       // Nothing running, for the sidebar's What's running count, which
       // reads the catch-all's object as a list without agents.
       if (method === 'GET' && (path === '/v1/processes' || path.startsWith('/v1/processes?'))) {
@@ -3216,6 +3236,20 @@ export function installDevBridge(): void {
         for (const key of ['agentModel', 'agentEffort', 'agentContextWindow', 'agentMode'] as const) {
           if (req[key] !== undefined) project[key] = req[key]!;
         }
+        return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
+      }
+      // And Settings → AI accounts' ticks and stars (AccountsByProject).
+      if (patched && (req?.allowedAccounts !== undefined || req?.codexAccount !== undefined || req?.claudeAccount !== undefined || req?.openCodeAccounts !== undefined)) {
+        const project = devState.projects.find((p) => p.name === decodeURIComponent(patched[1]))!;
+        project.allowedAccounts = { ...project.allowedAccounts };
+        for (const [key, list] of Object.entries(req.allowedAccounts ?? {})) {
+          if (list.length > 0) project.allowedAccounts[key] = list;
+          else delete project.allowedAccounts[key];
+        }
+        project.claudeAccounts = project.allowedAccounts.claude ?? [];
+        if (req.claudeAccount !== undefined) project.claudeAccount = req.claudeAccount;
+        if (req.codexAccount !== undefined) project.codexAccount = req.codexAccount;
+        if (req.openCodeAccounts !== undefined) project.openCodeAccounts = req.openCodeAccounts;
         return { status: 200, body: JSON.stringify(project), contentType: 'application/json' };
       }
       // And so does turning the project's Pull requests tab off or on.
