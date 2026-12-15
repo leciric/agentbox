@@ -628,7 +628,7 @@ func silentExit(args []string, distro string, code int, said, printed *tail) err
 var hostOnly = map[string]bool{
 	"AGENTBOX_FRONT_END": true, "AGENTBOX_WSL": true, "AGENTBOX_WSL_DISTRO": true,
 	"AGENTBOX_WSL_DIR": true, "AGENTBOX_WSL_ROOTFS": true, "AGENTBOX_LINUX_BINARY": true,
-	"AGENTBOX_BIN": true, "AGENTBOX_SOCKET": true,
+	"AGENTBOX_BIN": true, "AGENTBOX_SOCKET": true, hostos.NameEnv: true,
 }
 
 // forwardEnv is the AGENTBOX_ settings of the front end's environment that
@@ -638,6 +638,9 @@ var hostOnly = map[string]bool{
 // they go as env's arguments.
 func forwardEnv() []string {
 	var env []string
+	if name, err := os.Hostname(); err == nil && name != "" {
+		env = append(env, hostos.NameEnv+"="+name) // Windows' name, not the distro's
+	}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if hostos.Forwarded(name) && !hostOnly[name] {

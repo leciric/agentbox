@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -200,7 +201,7 @@ func (s *Server) connectHeartbeat(ctx context.Context) {
 	hctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cl := s.connectClient(c)
-	self, herr := cl.Heartbeat(hctx, machineName(""), Version)
+	self, herr := cl.Heartbeat(hctx, s.shareName(ctx), Version)
 	switch {
 	case errors.Is(herr, connect.ErrUnlinked):
 		s.logf("connect: this computer was unlinked from %s's account elsewhere", c.email)
@@ -224,16 +225,6 @@ func (s *Server) connectHeartbeat(ctx context.Context) {
 		}
 	}
 	s.publishConnect()
-}
-
-func machineName(name string) string {
-	if name = strings.TrimSpace(name); name != "" {
-		return name
-	}
-	if h, err := os.Hostname(); err == nil && h != "" {
-		return h
-	}
-	return "Computer"
 }
 
 // applyConnect starts or stops the tunnel to match what is stored.
@@ -485,7 +476,7 @@ func (s *Server) linkConnect(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	cl := &connect.Client{Service: service, HTTP: s.connect.http}
-	started, verifier, err := cl.StartLink(ctx, key, machineName(req.Name), Version)
+	started, verifier, err := cl.StartLink(ctx, key, cmp.Or(strings.TrimSpace(req.Name), s.shareName(ctx)), Version)
 	if err != nil {
 		return err
 	}
