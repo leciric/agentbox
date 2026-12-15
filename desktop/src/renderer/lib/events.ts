@@ -266,7 +266,7 @@ export function connectEvents(queryClient: QueryClient): void {
         queryClient.setQueryData(['restartHold'], event.data as T.RestartHold);
         break;
       case T.EventLAN:
-        // Phones: turned on or off, one paired or revoked (Settings, Phone).
+        // Phones: turned on or off, one paired or revoked (Settings → Computers).
         // Other apps without a hub too: their local port and the tunnel
         // (Settings, Other apps).
         void queryClient.invalidateQueries({ queryKey: ['lan'] });

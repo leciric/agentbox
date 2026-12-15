@@ -1,6 +1,6 @@
 // Signing in to AgentBox Connect (ConnectMachines) above, and pairing below,
 // as the web phone app does it (desktop/src/renderer/web/PhonePair.tsx)
-// but in the app: the QR code AgentBox shows on the computer (Settings, Phone,
+// but in the app: the QR code AgentBox shows on the computer (Settings → Computers,
 // or `agentbox phone pair`) is scanned here with expo-camera, or its link
 // pasted, and its one-time secret posted to the daemon for this phone's own
 // token. After t3code's ConnectionsNewRouteScreen.tsx, which scans with
