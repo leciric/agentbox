@@ -579,11 +579,11 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 	goals := goalParams()
 	agent := str("its name, like agent-03; agent-03@vps on the machine vps")
 	machine := str("another machine (list_resources machines)")
-	// Each account left out is yours when the agent runs the tool you run,
-	// else the project's.
+	// Each account left out is the project's default for the tool; one the
+	// project doesn't allow is refused (Settings → AI accounts).
 	accounts := map[string]any{
 		"claude_account": str("which Claude Code account it logs in as (list_resources accounts), making it a Claude Code agent; " +
-			"left out, yours when it runs your tool, else the project's"),
+			"left out, the project's"),
 		"codex_account": str("the same for a Codex agent"),
 	}
 	if ready.cursor {

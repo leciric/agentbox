@@ -207,7 +207,11 @@ function ClaudeAccountPicker({ agent }: { agent: T.Agent }) {
   const t = useT();
   const queryClient = useQueryClient();
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth });
-  const accounts = auth.data?.claudeAccounts ?? [];
+  const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
+  // Only the accounts its project may use (Settings → AI accounts), and the
+  // one it is on.
+  const allowed = projects.data?.find((p) => p.name === agent.project)?.allowedAccounts?.claude ?? [];
+  const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowed.length === 0 || allowed.includes(a.name) || a.name === agent.claudeAccount);
   const pick = useMutation({
     mutationFn: (claudeAccount: string) => api.updateAgent(agent.ref, { claudeAccount }),
     onSuccess: async (updated) => {
