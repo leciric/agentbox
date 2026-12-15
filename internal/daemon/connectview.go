@@ -352,10 +352,53 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 // changed: an agent change for a ref it has no agent by makes it read the
 // list again (renderer/lib/events.ts).
 func (s *Server) publishMountChange(project, machine string) {
-	s.events.publish(api.EventAgent, api.AgentChange{Ref: project + "/" + mountSep + machine, State: "unknown"})
-	s.events.publish(api.EventLeadSessions, api.LeadSessionsChange{Project: project})
-	s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: project})
-	s.events.publish(api.EventReview, struct{}{})
+	s.publishVia(api.EventAgent, api.AgentChange{Ref: project + "/" + mountSep + machine, State: "unknown"}, machine)
+	s.publishVia(api.EventLeadSessions, api.LeadSessionsChange{Project: project}, machine)
+	s.publishVia(api.EventRemoteAgents, api.RemoteAgentsChange{Project: project}, machine)
+	s.publishVia(api.EventReview, struct{}{}, machine)
+}
+
+// viaField marks an event about another computer's agents or sessions,
+// published here: one computer's stream never sends it on to another
+// (connectPeerStream), or two computers following each other would pass
+// it back and forth for ever.
+const viaField = "viaComputer"
+
+// publishVia publishes v, marked as about computer machine's.
+func (s *Server) publishVia(typ string, v any, machine string) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.events.publish(typ, json.RawMessage(markVia(data, machine)))
+}
+
+func markVia(data []byte, machine string) []byte {
+	var obj map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if dec.Decode(&obj) != nil || obj == nil {
+		return data
+	}
+	obj[viaField], _ = json.Marshal(machine)
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// isVia says whether an event is about another computer's (markVia).
+func isVia(data []byte) bool {
+	if !bytes.Contains(data, []byte(`"`+viaField+`"`)) {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil {
+		return false
+	}
+	_, ok := obj[viaField]
+	return ok
 }
 
 // mountedExtra is what the other computers last listed of project besides
@@ -1171,7 +1214,7 @@ func (s *Server) relayMount(m mountMachine, project, rp, key string, rl *mountRe
 			case notice:
 				return
 			}
-			s.events.publish(ev.Type, json.RawMessage(rn.rename(ev.Data)))
+			s.events.publish(ev.Type, json.RawMessage(markVia(rn.rename(ev.Data), m.ID)))
 		})
 		if err != nil && ctx.Err() == nil {
 			if s.mountReached(m.ID, false) {
@@ -1361,6 +1404,9 @@ func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
 	project := r.URL.Query().Get("project")
 	wants := func(ev api.Event) bool {
 		if ev.Type == api.EventLAN || ev.Type == api.EventShare || ev.Type == shareNameEventType || ev.Type == shareLeadEvent || ev.Type == shareNoticeEvent {
+			return false
+		}
+		if isVia(ev.Data) {
 			return false
 		}
 		return project == "" || eventProject(ev.Data) == project

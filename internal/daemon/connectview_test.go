@@ -321,6 +321,20 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 		}
 	}
 
+	// Each follows the other's events now: what one relays from the other
+	// isn't sent back, so two quiet computers stay quiet.
+	quiet := func(d testDaemon) int {
+		ectx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		n := 0
+		_ = d.client.Events(ectx, func(api.Event) error { n++; return nil })
+		return n
+	}
+	time.Sleep(time.Second)
+	if n := quiet(a); n > 30 {
+		t.Errorf("Desk had %d events in 3 quiet seconds: the computers pass events back and forth", n)
+	}
+
 	// Desk off, as Laptop sees it: its session reads from the synced copy.
 	b.srv.connect.mu.Lock()
 	b.srv.connect.http = &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {

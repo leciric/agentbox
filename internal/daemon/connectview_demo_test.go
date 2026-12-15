@@ -36,7 +36,6 @@ func TestDemoSyncedLeadChat(t *testing.T) {
 		if err := (credentials.Store{Dir: side.d.paths.Credentials()}).SaveClaudeToken("default", "sk-ant-oat01-demo"); err != nil {
 			t.Fatal(err)
 		}
-		leadReadyToChat(t, side.d, "hello-stack")
 		side.d.srv.chat.Launch = (&demoLead{name: side.name}).launch
 	}
 	say := func(d testDaemon, topic string, lines ...string) {
@@ -62,11 +61,13 @@ func TestDemoSyncedLeadChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	leadReadyToChat(t, a, "hello-stack")
 	say(a, "Plan the 1.4 release", "Cut 1.4 on Friday, after the date picker lands.", "Noted. I'll start an agent on the changelog once the picker is merged.")
 	if _, err := a.client.SetProjectSync(ctx, "hello-stack", api.ProjectSyncRequest{Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
 	c.round()
+	leadReadyToChat(t, b, "hello-stack")
 	say(b, "Clean up the test fixtures", "The fixtures under testdata/ are stale: regenerate them.", "On it: they're rebuilt from the schema in two steps.")
 	c.round()
 	c.round()
