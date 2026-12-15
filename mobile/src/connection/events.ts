@@ -133,7 +133,7 @@ function follow() {
   if (!s || !client) return;
   const queryClient = client;
   if (state !== 'disconnected') setState('connecting');
-  const es = new EventSource<Type>(`${s.origin}/api/v1/events?ping=1`, {
+  const es = new EventSource<Type>(`${s.origin}/api/v1/events?ping=1&lean=1`, {
     headers: { Authorization: `Bearer ${s.token}` },
     // Never ends a long-lived stream on its own; followed again by us.
     pollingInterval: 0,

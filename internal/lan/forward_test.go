@@ -3,10 +3,12 @@ package lan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -125,6 +127,8 @@ func TestForwardMCP(t *testing.T) {
 			var rep api.MCPLocalHostReport
 			_ = json.NewDecoder(r.Body).Decode(&rep)
 			reports = append(reports, rep)
+		case r.URL.Path == "/v1/auth/callback/host":
+			_, _ = io.WriteString(w, "{}") // no login waits
 		default:
 			got = append(got, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("Authorization"))
 			_, _ = io.WriteString(w, "ok")
@@ -188,4 +192,97 @@ func TestForwardMCP(t *testing.T) {
 	if len(reports) != 3 || reports[2].Listening {
 		t.Errorf("reports = %+v", reports)
 	}
+}
+
+// A login's callback port opens on the loopback address while the daemon
+// says a login waits for it, passes everything on to api.LoginCallbackPath
+// with the Host the browser sent, reports how it is, and closes when the
+// login ends; a port taken on the computer is reported, not opened. Windows'
+// relay never opens it.
+func TestForwardLoginCallback(t *testing.T) {
+	var mu sync.Mutex
+	want := api.LoginCallbackHost{Port: api.CodexCallbackPort, Open: true}
+	var reports []api.LoginCallbackHostReport
+	var passed []string
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/auth/callback/host":
+			_ = json.NewEncoder(w).Encode(want)
+		case r.Method == "PUT" && r.URL.Path == "/v1/auth/callback/host":
+			var rep api.LoginCallbackHostReport
+			_ = json.NewDecoder(r.Body).Decode(&rep)
+			reports = append(reports, rep)
+		case r.URL.Path == "/v1/lan" || r.URL.Path == "/v1/remote/mcp/local/host":
+			_, _ = io.WriteString(w, "{}")
+		default:
+			passed = append(passed, r.Method+" "+r.URL.RequestURI()+" "+r.Header.Get("X-Forwarded-Host"))
+			_, _ = io.WriteString(w, "signed in")
+		}
+	}))
+	defer daemon.Close()
+	dial := func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", daemon.Listener.Addr().String())
+	}
+	f := NewForward(dial, t.Logf)
+	var ln net.Listener
+	taken := false
+	f.ListenCallback = func(port int) (net.Listener, error) {
+		if port != api.CodexCallbackPort {
+			t.Errorf("listening on %d", port)
+		}
+		if taken {
+			return nil, &net.OpError{Op: "listen", Err: errors.New("address already in use")}
+		}
+		var err error
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		return ln, err
+	}
+	ctx := context.Background()
+	f.tick(ctx)
+	defer f.close()
+	if ln == nil {
+		t.Fatal("no port opened")
+	}
+	resp, err := http.Get("http://" + ln.Addr().String() + "/auth/callback?code=c&state=s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	mu.Lock()
+	if string(body) != "signed in" || len(passed) != 1 || passed[0] != "GET "+api.LoginCallbackPath+"/auth/callback?code=c&state=s "+ln.Addr().String() {
+		t.Errorf("passed on %q, answered %q", passed, body)
+	}
+	if len(reports) != 1 || !reports[0].Listening || reports[0].Port != api.CodexCallbackPort {
+		t.Errorf("reports = %+v", reports)
+	}
+	want.Open = false
+	mu.Unlock()
+	f.tick(ctx)
+	if _, err := net.Dial("tcp", ln.Addr().String()); err == nil {
+		t.Error("the port stayed open after the login ended")
+	}
+	mu.Lock()
+	if len(reports) != 2 || reports[1].Listening {
+		t.Errorf("reports after closing = %+v", reports)
+	}
+	want.Open, taken, reports = true, true, nil
+	mu.Unlock()
+	f.tick(ctx)
+	mu.Lock()
+	if len(reports) != 1 || reports[0].Listening || !strings.Contains(reports[0].Error, "address already in use") {
+		t.Errorf("reports with the port taken = %+v", reports)
+	}
+	mu.Unlock()
+
+	w := NewForward(dial, t.Logf)
+	w.NoLoginCallback = true
+	w.ListenCallback = func(int) (net.Listener, error) {
+		t.Error("Windows' relay opened the callback port")
+		return nil, errors.New("no")
+	}
+	w.tick(ctx)
 }

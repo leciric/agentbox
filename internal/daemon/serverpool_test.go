@@ -13,8 +13,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/github"
 	"agentbox/internal/hubtest"
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
@@ -142,6 +144,11 @@ func TestServerStartsWithoutIncus(t *testing.T) {
 	if _, err := d.client.Agents(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
+	// What the pool's agents use is read from their pods; the server's own
+	// storage pool, which it hasn't, isn't an error.
+	if _, err := d.client.Usage(ctx, 10*time.Millisecond); err != nil {
+		t.Errorf("Usage() = %v", err)
+	}
 	l := d.srv.cfg.Log.(*serverLog)
 	l.mu.Lock()
 	started := strings.Contains(l.b.String(), "embedded.sock as an AgentBox server")
@@ -163,6 +170,54 @@ func TestServerNeedsItsPool(t *testing.T) {
 	_, err = New(Config{Paths: paths.In(root), PoolOnly: "team", PoolHub: "http://hub.example.com", PoolToken: "not-a-token"})
 	if err == nil || !strings.Contains(err.Error(), "pool token") {
 		t.Fatalf("New with a bad token = %v", err)
+	}
+	// A good one is saved only once the daemon holds its lock, so a second
+	// daemon on the same directory can't change the running one's pool.
+	if _, err := New(Config{Paths: paths.In(root), PoolOnly: "team", PoolHub: "http://hub.example.com", PoolToken: "abx_k_x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pool.File(paths.In(root).Config)); err == nil {
+		t.Error("New saved the pool before taking the lock")
+	}
+}
+
+// A server whose listener its embedder closes stops, though an agent's job
+// still waits for a runner: the job is cancelled, not waited out.
+func TestServerStopsWhenItsListenerCloses(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t) // no runner: the agent waits in the queue
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	fixture := ""
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.poolRemote = func(github.Repo) string { return "file://" + bare }
+		s.cloneHook = func(ctx context.Context, repo, dest string) error { return cloneFrom(fixture)(ctx, repo, dest) }
+	})
+	ctx := context.Background()
+	fixture = githubFixture(t, d, "hello-stack")
+	testutil.Git(t, d.root, "init", "-q", "--bare", bare)
+	testutil.Git(t, fixture, "push", "-q", bare, "HEAD:refs/heads/main")
+	j, err := d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = waitJobDone(t, d, j.ID); j.Status != api.JobSucceeded {
+		t.Fatalf("clone job = %+v", j)
+	}
+	if j, err = d.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", Name: "agent-01", AI: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the agent to wait for a runner", func() bool {
+		log, err := d.client.JobLog(ctx, j.ID)
+		return err == nil && strings.Contains(log, "Asked the pool team for a machine")
+	})
+	if err := d.listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing else stops it: the test's cleanup would cancel its context.
+	select {
+	case <-d.served:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Serve still runs 20s after its listener closed")
 	}
 }
 
@@ -201,10 +256,10 @@ func TestServerRefusesWhatNeedsIncus(t *testing.T) {
 		{"GET", "/v1/image", ""},
 		{"POST", "/v1/image/build", `{}`},
 		{"GET", "/v1/stopped-machines", ""},
-		{"GET", "/v1/usage", ""},
 		{"POST", "/v1/projects", `{"path": "/tmp"}`},
 		{"PATCH", "/v1/projects/hello-stack", `{"nesting": true}`},
 		{"PATCH", "/v1/projects/hello-stack", `{"placement": "local"}`},
+		{"PATCH", "/v1/projects/hello-stack", `{"placement": "pool:other"}`},
 		{"POST", "/v1/agents", `{"project": "hello-stack", "ai": "none", "placement": "local"}`},
 		{"POST", "/v1/projects/clone", `{"url": "https://github.com/acme/other", "path": "/home/me/other"}`},
 	} {
@@ -272,11 +327,99 @@ func TestServerPlacesProjectsOnItsPool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(d.paths.Data, "projects", "second"); p.Root != want {
+	if want := filepath.Join(d.paths.Data, "checkouts", "second"); p.Root != want {
 		t.Errorf("cloned into %s; want %s", p.Root, want)
 	}
 	if ok, _ := d.srv.store.PoolAllows(ctx, "team", p.Name); p.Placement != "pool:team" || !ok {
 		t.Fatalf("the cloned project's placement = %q (allowed %v); want pool:team", p.Placement, ok)
 	}
+
+	// Removed, its checkout is left behind; adding its link again clones
+	// into the same folder, which only the server could clear.
+	if err := d.client.RemoveProject(ctx, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p.Root); err != nil {
+		t.Fatalf("the removed project's checkout: %v", err)
+	}
+	j, err = d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack", AddProjectRequest: api.AddProjectRequest{Name: "second"}})
+	if err != nil {
+		t.Fatalf("adding it again: %v", err)
+	}
+	if j = waitJobDone(t, d, j.ID); j.Status != api.JobSucceeded {
+		t.Fatalf("clone job, again = %+v", j)
+	}
 	noIncusAsked(t, d)
+}
+
+// A second request for a link whose clone is underway is refused: it
+// mustn't clear the first's checkout as a removed project's.
+func TestServerKeepsACloneUnderway(t *testing.T) {
+	t.Parallel()
+	hub := hubtest.New(t)
+	fixture := ""
+	cloning, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d := startServer(t, t.TempDir(), hub, func(s *Server) {
+		s.cloneHook = func(ctx context.Context, repo, dest string) error {
+			if err := cloneFrom(fixture)(ctx, repo, dest); err != nil {
+				return err
+			}
+			first := false
+			once.Do(func() { first = true; close(cloning) })
+			if first {
+				<-release // only the first clone waits: another fails fast
+			}
+			return nil
+		}
+	})
+	ctx := context.Background()
+	fixture = githubFixture(t, d, "hello-stack")
+	first, err := d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-cloning
+	dest := filepath.Join(d.paths.Data, "checkouts", "hello-stack")
+	_, err = d.client.CloneProject(ctx, api.CloneProjectRequest{URL: "https://github.com/acme/hello-stack"})
+	if err == nil || !strings.Contains(err.Error(), "being cloned into already") {
+		t.Errorf("a second clone into %s = %v; want it refused", dest, err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
+		t.Fatalf("the first clone's checkout after the second request: %v", err)
+	}
+	close(release)
+	if j := waitJobDone(t, d, first.ID); j.Status != api.JobSucceeded {
+		t.Fatalf("the first clone = %+v", j)
+	}
+	if p, err := d.srv.store.Project(ctx, "hello-stack"); err != nil || p.Root != dest {
+		t.Fatalf("the first clone's project = %+v, %v; want it in %s", p, err, dest)
+	}
+}
+
+// A server that can't save its pool once it holds the lock closes the
+// database New opened, rather than leaving it open.
+func TestServerClosesItsStoreWhenItsPoolCantBeSaved(t *testing.T) {
+	t.Parallel()
+	p := paths.In(t.TempDir())
+	if err := os.MkdirAll(p.Config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pool.File(p.Config), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(Config{Paths: p, PoolOnly: "team", PoolHub: "http://hub.example.com", PoolToken: "abx_k_x", PreviewAddr: "off"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "api.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Serve(context.Background(), ln); err == nil || !strings.Contains(err.Error(), "pool team") {
+		t.Fatalf("Serve = %v; want the pool's save to fail", err)
+	}
+	if _, err := srv.store.Projects(context.Background()); err == nil {
+		t.Error("the store is still open")
+	}
 }

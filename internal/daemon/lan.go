@@ -1172,7 +1172,7 @@ var lanReads = []*regexp.Regexp{
 	lanDiffRoute,
 	// A chat: its items, a search of them, the pictures and files sent in
 	// it, its background tasks' output, its cache card and its runners.
-	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
+	regexp.MustCompile(`^` + lanChat + `(/(search|cache|runners|items/[^/]+|images/[^/]+|files/[^/]+|background/[^/]+))?$`),
 	// An agent's turns (each chat turn's marker) and its media, which the
 	// card of its finished work shows; a project's media and the counts on
 	// its filters, which the phone app's Media screen browses (read only:

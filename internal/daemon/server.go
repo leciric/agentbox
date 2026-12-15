@@ -469,6 +469,9 @@ type Server struct {
 	// (clone.go).
 	cloneHook func(ctx context.Context, repo, dest string) error
 	cloneRoot string
+	// cloning is every folder a clone is underway into, from cloneRequest
+	// to the end of cloneAndAdd (clone.go).
+	cloning sync.Map
 	// remotePairing is a connection to a hub waiting for approval, and
 	// remotePairStop stops waiting (remote.go).
 	remotePairing  *api.RemotePairing
@@ -512,6 +515,14 @@ type Server struct {
 	// machine's localhost, where a Claude Code login's callback listens: in
 	// the VM a Linux host runs AgentBox in, nothing forwards it (setup.go).
 	loginCallbackUnreachable bool
+	// loginCallbackForwarded is whether a Codex login's callback port must be
+	// passed on by the computer this VM runs on (logincallback.go): in
+	// AgentBox's VM, but not WSL2's, whose localhost Windows' reaches.
+	loginCallbackForwarded bool
+	loginCallback          loginCallback
+	// loginCallbackPort, when set, is where tests' stand-in for Codex's
+	// callback listens.
+	loginCallbackPort int
 
 	terminalMu       sync.Mutex
 	terminalActivity map[string]time.Time // last input typed into a terminal, by ref (autostopidle.go)
@@ -726,6 +737,7 @@ func New(cfg Config) (*Server, error) {
 	s.fileWatches = newFileWatches(func(c api.FilesChange) { s.events.publish(api.EventFiles, c) })
 	// Lima on a Mac and WSL2 forward the VM's localhost ports on their own.
 	s.loginCallbackUnreachable = hostos.OS() == hostos.Linux
+	s.loginCallbackForwarded = hostos.InVM() && hostos.OS() != hostos.Windows
 	s.recheckTell = func(ctx context.Context, project, note string) { s.tellLead(ctx, project, note, true) }
 	s.stallTell = func(ctx context.Context, a state.Agent, note string) { s.tellOwner(ctx, a, note, true) }
 	s.credentialTell = s.tellOwner
@@ -849,6 +861,10 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 		return err
 	}
 	defer unlock()
+	if err := s.saveServerPool(); err != nil {
+		_ = s.store.Close() // New opened it, and serve, which closes it, won't run
+		return err
+	}
 	// A daemon that crashed left a record for this one to report; this one
 	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
 	// the runtime writes its traceback after the deferred calls ran.
@@ -980,10 +996,11 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.runIssuePickup(ctx) })
 	// What looks after Incus, its bridge and its machines' caches; an
 	// AgentBox server has none of them (serverpool.go).
+	// Projects' base branches follow their remotes: git, here as anywhere.
+	loops.Go(func() { s.syncBases(ctx) })
 	if s.onServer() {
 		s.firstSweeps.Done() // dropOldLimits' share of the first sweeps
 	} else {
-		loops.Go(func() { s.syncBases(ctx) })
 		// Incus is asked only from here on: nothing before Serve may wait on it.
 		loops.Go(func() { s.watchIncus(ctx) })
 		loops.Go(func() { s.dropOldLimits(ctx) })
@@ -1045,7 +1062,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	})
 
 	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	shutDown := make(chan struct{})
 	go func() {
+		defer close(shutDown)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -1056,9 +1075,16 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}()
 	s.logf("AgentBox daemon %s listening on %s%s", Version, where, s.serverNote())
 	err := srv.Serve(ln)
+	// A listener that stopped on its own (the embedding program closed it)
+	// stops the daemon too: its jobs are cancelled rather than waited out.
+	stop()
 	s.jobs.wait()
+	// And its sockets are gone before the lock is, which the next daemon
+	// takes to make its own at the same paths.
+	<-shutDown
 	s.logf("stopped")
-	if errors.Is(err, http.ErrServerClosed) {
+	// A listener closed by the program that gave it (Serve) is a stop too.
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err
@@ -1341,6 +1367,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/sessions/{session}/output", s.sessionOutputRoute)
 	sessionRoute("GET /v1/projects/{project}/chat", s.getChat(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/search", s.searchChat(s.leadFromPath))
+	sessionRoute("GET /v1/projects/{project}/chat/items/{item}", s.getChatItem(s.leadFromPath))
 	sessionRoute("DELETE /v1/projects/{project}/chat", s.clearChat(s.leadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/start", s.startChat(s.ensureLeadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/messages", s.sendChat(s.leadForMessage))
@@ -1527,6 +1554,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/agents/{project}/{agent}/terminal/command", s.terminalCommand)
 	h("GET /v1/agents/{project}/{agent}/chat", s.getChat(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/search", s.searchChat(s.agentOrArchivedFromPath))
+	h("GET /v1/agents/{project}/{agent}/chat/items/{item}", s.getChatItem(s.agentOrArchivedFromPath))
 	h("GET /v1/agents/{project}/{agent}/timeline", s.agentTimeline)
 	h("GET /v1/agents/{project}/{agent}/share", s.agentShare)
 	h("DELETE /v1/agents/{project}/{agent}/chat", s.clearChat(s.agentFromPath))
@@ -1619,6 +1647,13 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/auth/cursor", s.removeCursorLogin)
 	h("POST /v1/auth/codex/login", s.startCodexLogin)
 	h("GET /v1/auth/codex/login/{job}", s.codexLoginStatus)
+	// A login's callback port, passed on from the user's computer to this VM
+	// (logincallback.go).
+	h("GET /v1/auth/callback/host", s.getLoginCallbackHost)
+	h("PUT /v1/auth/callback/host", s.loginCallbackHostReport)
+	h("POST /v1/auth/callback/hold", s.holdLoginCallback)
+	patterns = append(patterns, api.LoginCallbackPath+"/")
+	mux.Handle(api.LoginCallbackPath+"/", s.loginCallbackProxy())
 	h("POST /v1/auth/cursor/login", s.startCursorLogin)
 	h("GET /v1/auth/cursor/login", s.cursorLoginStatus)
 	h("POST /v1/auth/github", s.saveGitHubToken)

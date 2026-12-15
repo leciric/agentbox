@@ -23,6 +23,9 @@ import (
 //     finishes the login, but only when the browser can reach that port on
 //     the machine Codex runs on: from AgentBox's VM, the host's browser is
 //     refused (seen on a Linux host's VM).
+//     AgentBox's VM gets that port passed on from the user's computer while
+//     the login runs (internal/daemon/logincallback.go), and WSL2 shares
+//     Windows' localhost already, so this is how AgentBox logs in.
 //   - With --device-auth it starts no server: it prints a page
 //     (https://auth.openai.com/codex/device) and a one-time code, like
 //     1GGO-D7PWF, to enter there, and polls until it has been. That works
@@ -36,6 +39,10 @@ import (
 // refuses one until it is allowed for the account.
 const DeviceAuthNote = "Signing in with a one-time code. If ChatGPT refuses it, turn on device code login for Codex in ChatGPT's security settings, then run this again."
 
+// CallbackBusyHint is what to do when the browser login's callback port,
+// 1455, can't be passed on from the user's computer to AgentBox's VM.
+const CallbackBusyHint = "Close what holds it (often a Codex login started on your computer itself) and try again, or sign in with a one-time code instead"
+
 // LoginTimeout is how long a login waits for the page to be approved before
 // giving up, so a tab closed and forgotten doesn't leave a Codex running.
 // Codex's own device codes expire after 15 minutes.
@@ -45,7 +52,8 @@ const LoginTimeout = 16 * time.Minute
 type Login struct {
 	Command string // the Codex CLI, from Installer.Ensure
 	// DeviceAuth logs in with a one-time code entered on OpenAI's page, for a
-	// browser that can't reach this machine's localhost.
+	// browser that can't reach this machine's localhost:1455. Some ChatGPT
+	// workspaces don't allow it.
 	DeviceAuth bool
 	// APIKey, when set, is read for an OpenAI API key instead of logging in
 	// with ChatGPT.

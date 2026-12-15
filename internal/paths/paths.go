@@ -44,8 +44,9 @@ func In(dir string) Paths {
 }
 
 // ServerProjects is where an AgentBox server clones its projects: it has no
-// user's checkouts to add.
-func (p Paths) ServerProjects() string { return filepath.Join(p.Data, "projects") }
+// user's checkouts to add. Not under "projects", which holds each project's
+// own files (notes, the lead's home, chat images) by the same slug.
+func (p Paths) ServerProjects() string { return filepath.Join(p.Data, "checkouts") }
 
 func xdg(env, fallback string) string {
 	if v := os.Getenv(env); filepath.IsAbs(v) {

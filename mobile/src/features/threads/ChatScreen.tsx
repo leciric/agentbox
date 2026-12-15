@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
+import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
@@ -29,6 +29,7 @@ import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
 import { timelineRows, type Row } from './timeline.ts';
 import { loadOlder, useThread } from './useThread.ts';
+import { chatLoad } from './thread.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -88,7 +89,15 @@ export function ChatScreen() {
   const older = async () => {
     if (!ref || !thread.data?.older || loadingOlder) return;
     setLoadingOlder(true);
-    await loadOlder(queryClient, ref).finally(() => setLoadingOlder(false));
+    // A page that didn't come is read again when the list's end is reached again.
+    await loadOlder(queryClient, ref)
+      .catch(() => undefined)
+      .finally(() => setLoadingOlder(false));
+  };
+  const needs = lead ? [sessions, info] : [agents];
+  const load = chatLoad(thread, needs);
+  const retry = () => {
+    for (const q of [...needs, thread]) if (q.error) void q.refetch();
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
 
@@ -163,8 +172,19 @@ export function ChatScreen() {
               ))}
             </View>
           }
-          ListFooterComponent={loadingOlder || thread.isPending ? <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} /> : null}
-          ListEmptyComponent={!thread.isPending ? <Text style={[styles.empty, styles.flip]}>{lead && !info.data?.started ? t('mobile.chat.notStarted') : t('mobile.chat.empty')}</Text> : null}
+          ListFooterComponent={loadingOlder || load.kind === 'loading' ? <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} /> : null}
+          ListEmptyComponent={
+            load.kind === 'error' ? (
+              <View style={[styles.loadError, styles.flip]} accessibilityRole="alert">
+                <Text selectable style={styles.errorText}>
+                  {t('mobile.chat.couldntLoad', { error: load.error })}
+                </Text>
+                <Button label={t('mobile.crash.retry')} icon={RotateCw} kind="secondary" onPress={retry} />
+              </View>
+            ) : load.kind === 'ready' ? (
+              <Text style={[styles.empty, styles.flip]}>{lead && !info.data?.started ? t('mobile.chat.notStarted') : t('mobile.chat.empty')}</Text>
+            ) : null
+          }
         />
       )}
       {!home && !missing && (!lead || shown) && <ChatPeople project={project} on={{ session: lead ? shown?.id : undefined, agent: lead ? undefined : parts[1] }} />}
@@ -220,7 +240,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
         </View>
       );
     case 'work':
-      return <WorkRow items={row.items} live={row.live} />;
+      return <WorkRow items={row.items} live={row.live} chatRef={chatRef} />;
     case 'permission':
       return row.item.permission?.outcome ? null : <PermissionCard chatRef={chatRef} item={row.item} tool={tools.get(row.item.permission?.callId ?? '')} />;
     case 'agentPermission':
@@ -259,35 +279,73 @@ function iconOf(it: T.ChatItem): LucideIcon {
 
 // WorkRow is a run of work folded into one line, what it did last; tapped,
 // every step.
-function WorkRow({ items, live }: { items: T.ChatItem[]; live: boolean }) {
+function WorkRow({ items, live, chatRef }: { items: T.ChatItem[]; live: boolean; chatRef: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const last = items.at(-1)!;
   const Icon = iconOf(last);
   return (
-    <Pressable onPress={() => setOpen((o) => !o)} style={styles.work} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
-      <View style={styles.workHead}>
+    // Only the head folds and unfolds: a step that opens is a button of its
+    // own, never one inside another.
+    <View style={styles.work}>
+      <Pressable onPress={() => setOpen((o) => !o)} style={styles.workHead} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
         <Icon size={15} color={live ? colors.secondary : colors.subtle} strokeWidth={1.8} />
         <Text style={[styles.workText, live && { color: colors.secondary }]} numberOfLines={1}>
           {workLabel(last)}
         </Text>
         {items.length > 1 && <Text style={styles.workCount}>{t('mobile.chat.steps', { count: items.length })}</Text>}
         <ChevronRight size={13} color={colors.faint} style={open ? { transform: [{ rotate: '90deg' }] } : undefined} />
-      </View>
-      {open &&
-        items.map((it) => {
-          const StepIcon = iconOf(it);
-          return (
-            <View key={it.id} style={styles.workStepRow}>
-              <StepIcon size={13} color={colors.faint} strokeWidth={1.8} />
-              <Text style={[styles.workStep, it.kind === 'tool' && it.tool?.kind === 'execute' && mono]} numberOfLines={2}>
-                {workLabel(it)}
-              </Text>
-            </View>
-          );
-        })}
+      </Pressable>
+      {open && items.map((it) => <WorkStep key={it.id} item={it} chatRef={chatRef} />)}
+    </View>
+  );
+}
+
+// WorkStep is one step of a run; one the chat's lean page left something
+// out of (its output, its diffs, a thought) opens to read it, fetched then.
+function WorkStep({ item: it, chatRef }: { item: T.ChatItem; chatRef: string }) {
+  const [open, setOpen] = useState(false);
+  const StepIcon = iconOf(it);
+  const head = (
+    <View style={styles.workStepRow}>
+      <StepIcon size={13} color={colors.faint} strokeWidth={1.8} />
+      <Text style={[styles.workStep, it.kind === 'tool' && it.tool?.kind === 'execute' && mono]} numberOfLines={open ? undefined : 2}>
+        {workLabel(it)}
+      </Text>
+    </View>
+  );
+  if (!it.trimmed) return head;
+  return (
+    <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+      {head}
+      {open && <StepDetail chatRef={chatRef} id={it.id} />}
     </Pressable>
   );
+}
+
+// stepLines is how much of a step's output the phone shows: its end.
+const stepLines = 40;
+
+function StepDetail({ chatRef, id }: { chatRef: string; id: string }) {
+  const t = useT();
+  const q = useQuery({ queryKey: ['chatItem', chatRef, id], queryFn: () => api.chatItem(chatRef, id), staleTime: 30_000 });
+  if (q.isPending) return <ActivityIndicator color={colors.muted} style={{ marginVertical: 6 }} />;
+  if (q.error) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
+  const text = stepText(q.data);
+  return (
+    <Text selectable style={[styles.stepDetail, mono]}>
+      {text || t('mobile.chat.noOutput')}
+    </Text>
+  );
+}
+
+// stepText is what a step opened shows: a thought's text, the end of a
+// tool's output, or the files it changed.
+function stepText(it: T.ChatItem): string {
+  if (it.kind === 'thought') return it.text ?? '';
+  const out = it.tool?.output?.trimEnd();
+  if (out) return out.split('\n').slice(-stepLines).join('\n');
+  return (it.tool?.diffs ?? []).map((d) => `${d.created ? '+ ' : '~ '}${d.path}`).join('\n');
 }
 
 // MediaButton opens the agent's Media screen: its screenshots and recordings.
@@ -323,6 +381,8 @@ const styles = StyleSheet.create({
   workCount: { color: colors.faint, fontSize: 12 },
   workStepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingLeft: 2 },
   workStep: { flex: 1, color: colors.subtle, fontSize: 12 },
+  stepDetail: { color: colors.secondary, fontSize: 11, lineHeight: 15, marginLeft: 21, marginTop: 4, marginBottom: 6 },
+  loadError: { gap: 12, alignItems: 'center', padding: 24 },
   error: { borderRadius: 12, backgroundColor: colors.roseSoft, padding: 10, marginVertical: 6 },
   errorText: { color: colors.rose, fontSize: 13, lineHeight: 18 },
   note: { color: colors.subtle, fontSize: 12.5, textAlign: 'center', marginVertical: 6 },

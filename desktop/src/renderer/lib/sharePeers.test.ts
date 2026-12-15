@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { choose, matching, peerLimit, peerStatus, preview, reached } from './sharePeers.ts';
+import { choose, matching, peerLimit, peerStatus, preview, reached, remoteAccessLevel } from './sharePeers.ts';
 
 const local = [{ name: 'agentbox' }, { name: 'pawly', displayName: 'Pawly app' }, { name: 'billing-api' }];
 
@@ -40,4 +40,10 @@ test('select all and none change only the projects shown, in the projects’ ord
 test('the preview is the first names and how many more', () => {
   assert.deepEqual(preview(['a', 'b']), { names: ['a', 'b'], more: 0 });
   assert.deepEqual(preview(['a', 'b', 'c', 'd', 'e']), { names: ['a', 'b', 'c'], more: 2 });
+});
+
+test('the access a remote gave is what it said, full from an owner before access levels, unknown before it lists a project', () => {
+  assert.equal(remoteAccessLevel({ access: 'chat', projects: 2 }), 'chat');
+  assert.equal(remoteAccessLevel({ access: undefined, projects: 2 }), 'full');
+  assert.equal(remoteAccessLevel({ access: undefined, projects: 0 }), '');
 });

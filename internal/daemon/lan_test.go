@@ -610,6 +610,10 @@ func TestLANRoute(t *testing.T) {
 		{"POST", "/v1/agents/p/a/diff", ""},
 		{"GET", "/v1/agents/p/a/diff/x", ""},
 		{"GET", "/v1/archived-agents/p/a/diff", ""},
+		// A chat's item whole, what the phone's lean page left out of it.
+		{"GET", "/v1/agents/p/a/chat/items/x", "read"},
+		{"GET", "/v1/projects/p/sessions/s/chat/items/x", "read"},
+		{"DELETE", "/v1/agents/p/a/chat/items/x", ""},
 		// A pull request's files and diffs are read.
 		{"GET", "/v1/projects/p/pulls/12/files", "read"},
 		{"GET", "/v1/projects/p/pulls/12/diff", "read"},
@@ -786,7 +790,7 @@ func TestLANNever(t *testing.T) {
 			"GET /v1/agents/p/a/browser/view", "GET /v1/agents/p/a/browser", "POST /v1/agents/p/a/browser/start",
 			"GET /v1/agents/p/a/android/stream", "POST /v1/agents/p/a/android/start",
 		},
-		"pairing and the phone, share, remote and tunnel settings": {
+		"pairing and the phone, share, remote, Connect and tunnel settings": {
 			"POST /v1/lan/pairings", "GET /v1/lan", "PATCH /v1/lan", "PATCH /v1/lan/phones/phone_1", "DELETE /v1/lan/phones/phone_1",
 			"GET /v1/lan/phones/phone_1/audit", "GET /v1/remote", "PUT /v1/remote", "DELETE /v1/remote",
 		},

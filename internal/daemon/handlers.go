@@ -391,9 +391,17 @@ func (s *Server) registerProject(ctx context.Context, p state.Project) (state.Pr
 		return p, err
 	}
 	p = stored
-	if p, err = s.serverPlaceProject(ctx, p); err != nil {
+	// The project is added already: a cancelled request mustn't leave it on
+	// no pool, and one that fails anyway takes it back out, so the name can
+	// be used again.
+	placed, err := s.serverPlaceProject(context.WithoutCancel(ctx), p)
+	if err != nil {
+		if rerr := s.store.RemoveProject(context.WithoutCancel(ctx), p.Name); rerr != nil {
+			s.logf("taking back %s, which couldn't be placed on the pool: %v", p.Name, rerr)
+		}
 		return p, err
 	}
+	p = placed
 	// A new project's chat has a session to start in (the id the chats from
 	// before sessions have, so it is known by the same paths), and its
 	// socket, so the project can be talked to straight away. It costs a row

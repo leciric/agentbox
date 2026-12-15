@@ -295,7 +295,7 @@ export function connectEvents(queryClient: QueryClient): void {
         break;
       case T.EventShareActivity: {
         // A paired AgentBox did something here: its feed, and what it
-        // spent, in Settings → Share.
+        // spent, in Settings → Other AgentBoxes.
         const peer = (event.data as T.ShareActivityEvent).peer;
         void queryClient.invalidateQueries({ queryKey: ['shareActivity', peer] });
         void queryClient.invalidateQueries({ queryKey: ['share'] });

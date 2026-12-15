@@ -184,13 +184,13 @@ machine.
 
 #### To a paired AgentBox
 
-An agent on your machine can also move to another AgentBox paired with this one (Settings → Share),
+An agent on your machine can also move to another AgentBox paired with this one (Settings → Other AgentBoxes),
 one whose link this AgentBox pasted: pick it in the same dialog, run
 `agentbox move <project/agent> --to "Ana's MacBook"` (its name or ID), or ask the project's chat. It
 becomes that AgentBox's agent, runs on its machine with its AI accounts and GitHub login, and is a
 past agent here, whose chat says where it went.
 
-The other AgentBox has to allow it first: there, in Settings → Share, turn on **May send agents
+The other AgentBox has to allow it first: there, in Settings → Other AgentBoxes, turn on **May send agents
 here** for this one. It takes the agent only into a project it shares with this AgentBox whose GitHub
 repository is the agent's project's, and keeps the agent's name when it is free there (else it gets
 the next `agent-NN`).

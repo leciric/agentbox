@@ -920,6 +920,28 @@ func (c *Client) CodexLogin(ctx context.Context, job string) (CodexLogin, error)
 	return login, c.do(ctx, http.MethodGet, "/v1/auth/codex/login/"+url.PathEscape(job), nil, &login)
 }
 
+// HoldLoginCallback asks the computer AgentBox's VM runs on to pass Codex's
+// callback port on to this VM, for a `codex login` run outside the daemon
+// (agentbox auth codex). It answers once that computer has said how the port
+// is, and the port stays passed on until release is called or ctx ends.
+func (c *Client) HoldLoginCallback(ctx context.Context) (report LoginCallbackHostReport, release func(), err error) {
+	ctx, cancel := context.WithCancel(ctx)
+	resp, err := c.request(ctx, http.MethodPost, "/v1/auth/callback/hold", nil)
+	if err != nil {
+		cancel()
+		return report, nil, err
+	}
+	release = func() {
+		cancel()
+		_ = resp.Body.Close()
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
+		release()
+		return report, nil, fmt.Errorf("reading how the login callback port is: %w", err)
+	}
+	return report, release, nil
+}
+
 // StartGeminiLogin runs Gemini CLI's Google sign-in on the daemon's machine,
 // as a job: the page to approve comes back from GeminiLogin as CodeURL, and
 // the sign-in is stored under the account when it finishes.

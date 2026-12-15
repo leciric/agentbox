@@ -34,6 +34,10 @@ import (
 // runLAN keeps phones' port open as the daemon wants it, until ctx ends.
 func (r *Relay) runLAN(ctx context.Context) {
 	f := lan.NewForward(r.dialDaemon, func(format string, a ...any) { r.Distro.progress(format, a...) })
+	// WSL2 passes Windows' localhost on to what listens on the distro's
+	// (localhostForwarding, on unless .wslconfig turns it off), Codex's login
+	// callback included: opening it here too would take the port from it.
+	f.NoLoginCallback = true
 	if exe, err := os.Executable(); err == nil && runtime.GOOS == "windows" {
 		f.Firewall = func(ctx context.Context, port int) string {
 			st, err := firewallState(ctx, exe, port)

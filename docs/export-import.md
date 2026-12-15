@@ -65,12 +65,12 @@ An export from a newer AgentBox than this one is refused: update AgentBox, then 
 
 ## Syncing with a paired AgentBox
 
-Two AgentBoxes that are [paired](../internal/daemon/sharepeers.go) (Settings → Share: one makes a
+Two AgentBoxes that are [paired](../internal/daemon/sharepeers.go) (Settings → Other AgentBoxes: one makes a
 link, the other pastes it) can merge their data without a file. It happens only when you click
 **Sync**, on the AgentBox that pasted the link, beside the one it paired with; **Sync with all**
 does it with every AgentBox it pasted a link from, so each ends up with what all of them had.
 
-The other AgentBox has to allow it first: there, in Settings → Share, turn on **May sync with this
+The other AgentBox has to allow it first: there, in Settings → Other AgentBoxes, turn on **May sync with this
 AgentBox** for the paired one. It is off until then, since a sync copies the data of the projects
 that AgentBox reaches and adds its projects there.
 

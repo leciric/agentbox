@@ -6,6 +6,7 @@
 // screens read is made safe on the way in (parse.ts).
 import * as T from '../shared/api.ts';
 import * as P from './parse.ts';
+import { t } from '../shared/i18n.ts';
 import { forget, session, unreachable } from './session.ts';
 
 export class ApiError extends Error {
@@ -19,20 +20,35 @@ export class ApiError extends Error {
 // request reaches the API under /api, and is the body it answers; a path
 // that starts with /lan/ is the phone's own, beside it (its push
 // notifications).
+// requestTimeout is how long a read may take, its body included, before
+// it is given up as failed: a request a tunnel left hanging was a screen
+// that loaded forever, where it now says so and offers to try again.
+export const requestTimeout = 30_000;
+
 async function request(method: string, path: string, body?: unknown): Promise<string> {
   const s = session();
   if (!s) throw new ApiError('not paired', 401);
+  // Reads only: a message sent with pictures may take longer, and shows
+  // it's being sent meanwhile.
+  const abort = new AbortController();
+  const timer = method === 'GET' ? setTimeout(() => abort.abort(), requestTimeout) : undefined;
   let res: Response;
+  let text: string;
   try {
-    res = await fetch(`${s.origin}${path.startsWith('/lan/') ? '' : '/api'}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(unreachable(s.origin).message, 0);
+    try {
+      res = await fetch(`${s.origin}${path.startsWith('/lan/') ? '' : '/api'}${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${s.token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: abort.signal,
+      });
+      text = await res.text();
+    } catch {
+      throw new ApiError(abort.signal.aborted ? t('mobile.timedOut', { host: new URL(s.origin).hostname }) : unreachable(s.origin).message, 0);
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  const text = await res.text();
   if (res.status === 401) void forget();
   if (!res.ok) {
     let message = text.trim();
@@ -104,14 +120,18 @@ export const api = {
   seeLeadSession: (name: string, session: string) =>
     call<unknown>('POST', `${project(name)}/sessions/${encodeURIComponent(session)}/seen`, {} satisfies T.SeeLeadSessionRequest),
   newLeadSession: (name: string, req: T.NewLeadSessionRequest = {}) => call<T.LeadSession>('POST', `${project(name)}/sessions`, req satisfies T.NewLeadSessionRequest),
+  // A chat is read lean (?lean=1, chat.Lean in the daemon): its newest
+  // items, without the tool outputs and diffs the timeline doesn't show,
+  // which chatItem reads when a step is opened.
   chat: (ref: string, page: ChatPage = {}) => {
-    const q = new URLSearchParams();
+    const q = new URLSearchParams({ lean: '1' });
     if (page.limit) q.set('limit', String(page.limit));
     if (page.before) q.set('before', page.before);
     if (page.from) q.set('from', page.from);
     const qs = q.toString();
     return call<unknown>('GET', `${chatBase(ref)}${qs ? `?${qs}` : ''}`).then(P.chatThread);
   },
+  chatItem: (ref: string, id: string) => call<unknown>('GET', `${chatBase(ref)}/items/${encodeURIComponent(id)}`).then(P.chatItemWhole),
   startChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/start`),
   // `to` sends a message written in a project's chat to one of its agents
   // (desktop/src/shared/messageTarget.ts); images and files are attachments.

@@ -169,7 +169,7 @@
 //                           refuses every save as the daemon would a bad
 //                           placeholder (fixtures.ts's hooksRequest)
 //   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
-//   ?share=many             with ?settings=phone: Share with several paired
+//   ?share=many             with ?settings=agentboxes: Other AgentBoxes with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
 //                           theirs (dev/share.ts); a pairing link is taken
 //                           eight seconds after it is made; =none with nothing paired
@@ -297,6 +297,9 @@
 //                           dev bridge (fixtures.ts)
 //   ?power=wsl-running|wsl-off
 //                           the same on Windows, for AgentBox's WSL distro
+//   ?people=here|typing     with ?app=project, Kelvin in the project's chat (and Ana on an agent):
+//                           the presence line above the composer, with the "ready to
+//                           review" banner docked to it; typing, Kelvin is typing too
 //   ?app=home|project|pulls|issues|agent-99|settings
 //                           the whole App, sidebar, top bar, page and panel, as
 //                           the window shows it, open on Home, the project's
@@ -446,6 +449,7 @@ import { DashboardPanel } from '../components/dashboard/DashboardPanel';
 import { HomeChatPanel } from '../components/HomeChatPanel';
 import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
+import { seedHere } from '../lib/here';
 import { Markdown } from '../components/chat/Markdown';
 import { seedStreamChat, StreamPreview, streamRef } from './stream';
 import { webStreams } from '../web/streams';
@@ -997,6 +1001,19 @@ const artifacts = params.get('pages');
 if (artifacts) {
   seedPages(queryClient);
   if (artifacts !== 'lead') queryClient.setQueryData(['chat', `${PROJECT}/${artifacts}`], { ...agent12Chat(), agent: `${PROJECT}/${artifacts}` });
+}
+if (params.get('people')) {
+  const since = new Date().toISOString();
+  const typing = params.get('people') === 'typing';
+  const here: T.ProjectHere[] = [{ project: PROJECT, people: [
+    { id: 'u_kelvin', name: 'KelvinBox', project: PROJECT, session: 'main', typing, since },
+    { id: 'u_ana', name: 'Ana', project: PROJECT, agent: 'agent-99', tab: 'chat', since },
+  ] }];
+  seedHere(here);
+  // The app asks again as its event stream connects: answer the same.
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => (method === 'GET' && path === '/v1/here' ? { status: 200, body: JSON.stringify(here), contentType: 'application/json' } : inner(method, path, body));
 }
 if (pulls || appView === 'pulls') queryClient.setQueryData(['pulls', PROJECT], pullRequests());
 if (past || appView === 'work') seedPastAgents(queryClient);

@@ -65,6 +65,10 @@ type testDaemon struct {
 	// gitHub is where the daemon's GitHub API root forwards to; setGitHub
 	// points it at a test's stub.
 	gitHub *atomic.Pointer[url.URL]
+	// listener is the listener a testConfig.listen daemon was given, and
+	// served is closed once its Serve has returned, whatever stopped it.
+	listener net.Listener
+	served   <-chan struct{}
 	// stop stops the daemon as its cleanup would, for a test that starts
 	// another on the same root; the cleanup then does nothing more.
 	stop func()
@@ -106,6 +110,12 @@ type testConfig struct {
 	// listen serves the API on a listener the test makes, with Serve, as a
 	// program embedding the daemon does, rather than on Paths.Socket.
 	listen bool
+
+	// loginCallbackForwarded is a daemon in AgentBox's VM, whose computer
+	// passes a Codex login's callback port on; loginCallbackPort is where
+	// the test's stand-in for that callback listens.
+	loginCallbackForwarded bool
+	loginCallbackPort      int
 }
 
 // TestMain sets what every test's daemon needs the same way, once, before any
@@ -238,19 +248,27 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		tc.setup(srv)
 	}
 	srv.loginCallbackUnreachable = tc.loginCallbackUnreachable
+	srv.loginCallbackForwarded = tc.loginCallbackForwarded
+	srv.loginCallbackPort = tc.loginCallbackPort
 	if tc.dockerPruneTimeout > 0 {
 		srv.dockerPruneTimeout = tc.dockerPruneTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	socket := p.Socket()
+	var ln net.Listener
+	served := make(chan struct{})
 	if tc.listen {
 		socket = filepath.Join(root, "embedded.sock")
-		ln, err := net.Listen("unix", socket)
-		if err != nil {
+		var err error
+		if ln, err = net.Listen("unix", socket); err != nil {
 			t.Fatal(err)
 		}
-		go func() { done <- srv.Serve(ctx, ln) }()
+		go func() {
+			err := srv.Serve(ctx, ln)
+			close(served)
+			done <- err
+		}()
 	} else {
 		go func() { done <- srv.Run(ctx) }()
 	}
@@ -271,7 +289,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	// The sweeps' first passes are over nothing yet, and have to stay that
 	// way: one that ran late would find what the test had just made.
 	srv.firstSweeps.Wait()
-	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, stop: stop}
+	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, listener: ln, served: served, stop: stop}
 }
 
 // fixtureRepo is testutil.FixtureRepo under the daemon's root rather than a

@@ -1456,8 +1456,8 @@ export function homeAskChats(byLead = false): { lead: T.ChatItem[]; home: T.Chat
 }
 
 // pairedLeadChats is the project's lead talking with a lead on a paired
-// AgentBox (Settings → Share): Ana's web asks, this lead answers. shareStatus
-// is Settings → Share with Alice's AgentBox paired, whose leads may message
+// AgentBox (Settings → Other AgentBoxes): Ana's web asks, this lead answers. shareStatus
+// is Settings → Other AgentBoxes with Alice's AgentBox paired, whose leads may message
 // this project's.
 export function pairedLeadChats(): T.ChatItem[] {
   const at = (ago: number) => new Date(Date.now() - ago).toISOString();

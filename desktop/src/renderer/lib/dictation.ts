@@ -78,3 +78,21 @@ export function micMissing(error: string): boolean {
 export function speak(draft: Draft, shown: string, now: string, speech: string): { text: string; cursor: number } | null {
   return now === shown ? spoken(draft, speech) : null;
 }
+
+// Recognisers end a session on their own at a pause (Android always does).
+// While the person hasn't tapped stop we start another, but not forever: a
+// session that ended having heard nothing counts as idle, and after this many
+// in a row (a dead mic, a service refusing us quietly) we give up.
+export const MAX_IDLE_RESTARTS = 5;
+
+// quietError is an error code that is only silence or us stopping it, not
+// worth a message nor an end to listening: an 'end' follows and decides.
+export function quietError(error: string): boolean {
+  return error === 'no-speech' || error === 'aborted';
+}
+
+// shouldRestart says whether a session that just ended should be followed by
+// another: the person still wants to dictate and it isn't looping on silence.
+export function shouldRestart(wanted: boolean, idleRestarts: number): boolean {
+  return wanted && idleRestarts < MAX_IDLE_RESTARTS;
+}

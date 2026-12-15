@@ -27,7 +27,7 @@ export function ProjectMessageCard({ item }: { item: T.ChatItem }) {
   const pm = item.projectMessage!;
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const home = pm.project === T.HomeProject;
-  // A project on a paired AgentBox (Settings → Share): this one lists it
+  // A project on a paired AgentBox (Settings → Other AgentBoxes): this one lists it
   // when that AgentBox shares it with this one, and names it either way.
   const known = projects.data?.find((p) => p.name === pm.project);
   const base = known?.displayName || (pm.machine ? pm.project.slice(pm.project.indexOf('~') + 1) : pm.project);

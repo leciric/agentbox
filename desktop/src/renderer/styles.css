@@ -93,6 +93,17 @@
   --ab-line-heavy: rgb(255 255 255 / 0.25);
   --ab-panel-top: rgb(255 255 255 / 0.03);
   --ab-panel-bottom: var(--ab-panel-top);
+  /* AgentBox's dark went near-black and neutral; these two looks were built
+     on the warm dark before it, and keep what they had of it. */
+  --ab-ink: #121110;
+  --ab-surface-faint: rgb(255 244 223 / 0.025);
+  --ab-surface: rgb(255 244 223 / 0.045);
+  --ab-sunken: rgb(0 0 0 / 0.22);
+  --ab-well: rgb(0 0 0 / 0.3);
+  --ab-gloss: rgb(255 244 223 / 0.1);
+  --ab-shadow-deep: #050403;
+  --ab-shadow-soft: rgb(5 4 3 / 0.55);
+  --ab-inverted-hover: #ffe5b8;
 }
 
 /* Dracula (VS Code's Dracula Official), which AgentBox carries itself. Its
@@ -1259,6 +1270,17 @@ html[data-blurred] .ab-monitor * {
 }
 .ab-monitor-glow {
   opacity: 0.55;
+}
+/* Light draws the monitor's silhouette with a yellow bezel round a pale
+   screen. On AgentBox's black, surface-strong's dim amber sits too close to
+   both the window and an idle screen, so the bezel takes the next highlight
+   step there, and the window shows under the screen (the content box),
+   whose idle, failed and ready fills are see-through, so a screen still reads
+   as a screen inside it. Light, Dracula and Deep Ocean keep surface-strong. */
+:root:not([data-appearance]) .ab-monitor-frame {
+  background:
+    linear-gradient(var(--ab-ink), var(--ab-ink)) content-box,
+    var(--ab-surface-vivid);
 }
 @media (prefers-reduced-motion: no-preference) {
   .ab-monitor-scroll {

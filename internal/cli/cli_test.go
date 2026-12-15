@@ -70,6 +70,12 @@ func startDaemon(t *testing.T) {
 			return
 		}
 	}
+	select {
+	case err := <-done:
+		done <- err
+		t.Fatalf("the daemon didn't start: %v", err)
+	default:
+	}
 	t.Fatal("the daemon didn't start")
 }
 

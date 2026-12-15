@@ -1778,6 +1778,7 @@ export interface ClaudeLoginCodeRequest {
 
 export interface CodexLoginRequest {
   account?: string;
+  deviceAuth?: boolean;
 }
 
 export interface CodexLogin {
@@ -3538,6 +3539,7 @@ export interface ShareRemote {
   machine: boolean;
   machineError?: string;
   leadProjects: string[];
+  access?: string;
 }
 
 export interface AddShareRemoteRequest {
@@ -3798,6 +3800,7 @@ export interface ChatItem {
   compaction?: ChatCompaction;
   goal?: AgentGoal;
   handoff?: string;
+  trimmed?: boolean;
   cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;
