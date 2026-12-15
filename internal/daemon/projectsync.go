@@ -1177,7 +1177,7 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 		fp := sha256.New()
 		for _, sec := range list {
 			names = append(names, sec.Name)
-			fmt.Fprintf(fp, "%s=%d\n", sec.Name, sec.UpdatedAt.UnixNano())
+			_, _ = fmt.Fprintf(fp, "%s=%d\n", sec.Name, sec.UpdatedAt.UnixNano())
 		}
 		sort.Strings(names)
 		b, _ := json.Marshal(syncSecrets{Names: names})
