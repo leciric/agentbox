@@ -12,6 +12,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
 
@@ -75,9 +76,10 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if _, err := os.Lstat(add.Path); err == nil {
+		s.releaseClone(add.Path)
 		return fmt.Errorf("%s already exists: add it as it is, or clone into another folder: %w", add.Path, agent.ErrCloneDestExists)
 	}
-	return s.startJob(w, "clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
+	err = s.startJob(w, "clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
 		p, err := s.cloneAndAdd(ctx, url, add, log)
 		if err != nil {
 			return nil, err
@@ -85,10 +87,30 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 		_, _ = fmt.Fprintf(log, "==> Added the project %s from %s\n", p.DisplayName, p.Root)
 		return s.projectInfo(ctx, p), nil
 	})
+	if err != nil {
+		s.releaseClone(add.Path) // the job, which would have, never ran
+	}
+	return err
 }
 
+// reserveClone holds path for one clone, from cloneRequest until
+// cloneAndAdd ends (or its caller gives up, releaseClone): a second request
+// for the same folder is refused while it lasts, rather than clearing the
+// first's checkout as a removed project's, or failing into it and taking it
+// away.
+func (s *Server) reserveClone(path string) error {
+	if _, busy := s.cloning.LoadOrStore(path, true); busy {
+		return fmt.Errorf("%s is being cloned into already: wait for that to finish, or give the project another name: %w", path, agent.ErrCloneDestExists)
+	}
+	return nil
+}
+
+// releaseClone ends reserveClone's hold on path; releasing twice is fine.
+func (s *Server) releaseClone(path string) { s.cloning.Delete(path) }
+
 // cloneRequest checks a project to be cloned from url and fills in what it
-// left out: its name, the repository's, and its folder, in the clone folder.
+// left out: its name, the repository's, and its folder, in the clone folder,
+// which it holds for this clone (reserveClone) until cloneAndAdd ends.
 // The link is the caller's to check: the Home chat may clone a repository on
 // this machine, the app and another machine's lead may not (cloneable).
 func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjectRequest) (api.AddProjectRequest, error) {
@@ -109,13 +131,23 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 	if _, err := s.newProjectToolAccounts(add); err != nil {
 		return add, err
 	}
+	if s.onServer() {
+		// The folder would be named on the asker's computer, and the
+		// clone made on the server's.
+		if strings.TrimSpace(add.Path) != "" {
+			return add, s.notOnServer("Cloning into a folder of your choice", "leave the folder out: an AgentBox server clones every project under its data directory")
+		}
+		if _, err := github.ParseRemote(url); err != nil {
+			return add, fmt.Errorf("an AgentBox server's projects are on GitHub, where its pool's runners clone them from: %w", err)
+		}
+	}
 	if strings.TrimSpace(add.Path) != "" {
 		p, err := fullPath(add.Path)
 		if err != nil {
 			return add, err
 		}
 		add.Path = p
-		return add, nil
+		return add, s.reserveClone(add.Path)
 	}
 	root, err := s.cloneFolder(ctx)
 	if err != nil {
@@ -126,13 +158,44 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 		return add, err
 	}
 	add.Path = filepath.Join(root, slug)
+	if err := s.reserveClone(add.Path); err != nil {
+		return add, err
+	}
+	if s.onServer() {
+		if err := s.clearServerCheckout(ctx, add.Path); err != nil {
+			s.releaseClone(add.Path)
+			return add, err
+		}
+	}
 	return add, nil
+}
+
+// clearServerCheckout takes away what a removed project left in a server's
+// checkout folder, so its link can be added again: the folder is the
+// server's own, which no client could otherwise reach to clear or reuse. A
+// folder a project still uses is left for the clone's check to refuse.
+func (s *Server) clearServerCheckout(ctx context.Context, path string) error {
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if filepath.Clean(p.Root) == path {
+			return nil
+		}
+	}
+	s.logf("clearing %s, left by a removed project, to clone into it again", path)
+	return os.RemoveAll(path)
 }
 
 // cloneAndAdd clones url into add.Path and adds it, and takes the clone away
 // again if it can't be added, so asking twice doesn't find the folder in the
 // way.
 func (s *Server) cloneAndAdd(ctx context.Context, url string, add api.AddProjectRequest, log io.Writer) (state.Project, error) {
+	defer s.releaseClone(add.Path) // cloneRequest's
 	if err := s.cloneRepo(ctx, url, add.Path, strings.TrimSpace(add.GitHubAccount), log); err != nil {
 		return state.Project{}, err
 	}
@@ -157,6 +220,10 @@ func (s *Server) cloneRepo(ctx context.Context, repo, dest, githubAccount string
 // cloneFolder is where a project added from a link is cloned when no folder
 // was chosen for it: Settings.CloneFolder, or ~/src.
 func (s *Server) cloneFolder(ctx context.Context) (string, error) {
+	if s.onServer() {
+		// A server's projects are its own, under its data directory.
+		return s.cfg.Paths.ServerProjects(), nil
+	}
 	if dir, err := s.store.Setting(ctx, state.SettingCloneFolder); err != nil || dir != "" {
 		return dir, err
 	}

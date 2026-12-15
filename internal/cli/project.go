@@ -45,11 +45,15 @@ clone folder (~/src unless Settings changed it) when there is no <path>, and
 registers it. A github.com repository is cloned with the project's GitHub
 account (--github-account, or this machine's default), so a private one needs
 no other login; anything else, or one that account can't see, with this
-machine's own git credentials.`,
+machine's own git credentials. A link given as <path>, with no --clone, is
+cloned the same way: agentbox add https://github.com/acme/my-app. An AgentBox
+server (agentbox daemon --pool-only) adds projects only this way, from GitHub,
+and clones them under its own data directory.`,
 		Example: `  agentbox add ~/code/my-app
   agentbox add --init ~/Documents/some-folder
   agentbox add --new ~/code/my-new-app
   agentbox add --clone https://github.com/acme/my-app
+  agentbox add https://github.com/acme/my-app
   agentbox add --clone git@gitlab.com:acme/my-app.git ~/code/my-app`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if cloneURL != "" {
@@ -58,6 +62,9 @@ machine's own git credentials.`,
 			return cobra.ExactArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cloneURL == "" && len(args) == 1 && repoLink(args[0]) {
+				cloneURL, args = args[0], nil
+			}
 			var path string
 			if len(args) > 0 {
 				var err error
@@ -120,6 +127,25 @@ machine's own git credentials.`,
 	cmd.Flags().StringVar(&cloneURL, "clone", "", "clone the repository at this link into <path> (default: the clone folder, ~/src) and add that")
 	cmd.Flags().BoolVar(&copyToLinux, "copy", false, "in WSL, add a clone in ~/src/<name> of a repository on a Windows drive, rather than refusing it")
 	return cmd
+}
+
+// repoLink reports whether what add was given as its path is a repository's
+// link instead (https://…, ssh://…, git@host:owner/repo), to be cloned. A
+// folder with a colon in its name is still a folder: ./a:b, /x/a:b.
+func repoLink(arg string) bool {
+	if i := strings.Index(arg, "://"); i > 0 {
+		switch strings.ToLower(arg[:i]) {
+		case "https", "http", "ssh", "git":
+			return true
+		}
+		return false
+	}
+	user, rest, ok := strings.Cut(arg, "@")
+	if !ok || user == "" || strings.ContainsAny(user, `/\:`) {
+		return false
+	}
+	host, repo, ok := strings.Cut(rest, ":")
+	return ok && host != "" && !strings.ContainsAny(host, `/\`) && strings.Contains(repo, "/")
 }
 
 // skippedLines lists what a refusal to make a repository says its initial

@@ -48,7 +48,13 @@ func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrep
 	if placement == "" {
 		placement = p.Placement
 	}
+	if placement == "" && m.PoolOnly != "" {
+		placement = pool.PoolPrefix + m.PoolOnly
+	}
 	name, err := pool.ParsePlacement(placement)
+	if err == nil {
+		err = m.checkPoolOnly(name)
+	}
 	if err != nil || name == "" {
 		return "", err
 	}
@@ -71,6 +77,22 @@ func (m *Manager) placementFor(ctx context.Context, p state.Project, repo gitrep
 }
 
 var errNoPools = errors.New("no pool runtime")
+
+// ErrPoolOnly is what an AgentBox server (Manager.PoolOnly) answers a machine
+// asked for anywhere but its pool.
+var ErrPoolOnly = errors.New("an AgentBox server has no Incus, and runs every agent on its pool")
+
+// checkPoolOnly refuses a placement (a pool's name, "" for this machine) that
+// isn't the one pool of an AgentBox server.
+func (m *Manager) checkPoolOnly(name string) error {
+	if m.PoolOnly == "" || name == m.PoolOnly {
+		return nil
+	}
+	if name == "" {
+		return fmt.Errorf("a machine on this computer: %w, %s", ErrPoolOnly, m.PoolOnly)
+	}
+	return fmt.Errorf("the pool %s: %w, %s", name, ErrPoolOnly, m.PoolOnly)
+}
 
 // poolAllows refuses a pool that doesn't serve project.
 func (m *Manager) poolAllows(ctx context.Context, name, project string) error {

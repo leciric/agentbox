@@ -202,7 +202,7 @@ func (m *Manager) usageBetween(ctx context.Context, before, after *UsageSample) 
 		return HostUsage{}, nil, err
 	}
 	// A runtime with no storage pool of its own has none to show.
-	if host.PoolUsed, host.PoolTotal, err = m.storage().PoolSpace(ctx, "default"); err != nil && !errors.Is(err, agentrt.ErrUnsupported) {
+	if host.PoolUsed, host.PoolTotal, err = m.storage().PoolSpace(ctx, "default"); err != nil && !errors.Is(err, agentrt.ErrUnsupported) && !errors.Is(err, incus.ErrAbsent) {
 		return HostUsage{}, nil, err
 	}
 

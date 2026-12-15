@@ -43,6 +43,11 @@ type Client struct {
 	// says Incus isn't answering, every call fails at once (health.go).
 	// Copies of the Client share it.
 	Health *Health
+	// Absent, when set, says why this machine has no Incus at all (an
+	// AgentBox server, whose every agent runs on a pool): every call fails
+	// at once with ErrAbsent and this, rather than looking for an incus
+	// command or socket. Unlike Health, nothing clears it.
+	Absent string
 }
 
 func (c Client) Path() string {
@@ -201,6 +206,11 @@ func (i Instance) IPv4() string {
 // Instances lists every instance with its state, in Incus' own order, as
 // `incus list --format json` does.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
+	if c.Absent != "" {
+		// No Incus has no machines: what lists every runtime's (Placed)
+		// lists the others'.
+		return nil, nil
+	}
 	v, err := cachedListing(ctx, listKey{bin: c.Bin}, func(ctx context.Context) (any, error) {
 		return c.listInstances(ctx)
 	})
@@ -235,6 +245,9 @@ func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 // the kernel for every instance and which is most of what a listing costs it
 // and the daemon. For loops that only ask what runs (DiskWriters).
 func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
+	if c.Absent != "" {
+		return map[string]string{}, nil
+	}
 	if c.cli() {
 		instances, err := c.Instances(ctx)
 		out := map[string]string{}
@@ -267,6 +280,10 @@ func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
 
 // Instance returns one instance with its state, or ErrNotFound.
 func (c Client) Instance(ctx context.Context, name string) (Instance, error) {
+	if err := c.notAnsweringErr(); err != nil && c.Absent != "" {
+		// Instances answers none, which would read as "not found".
+		return Instance{}, c.fail([]string{"list", name}, err)
+	}
 	if !c.cli() {
 		var inst Instance
 		err := c.get(ctx, []string{"list", "--format", "json"}, "/instances/"+url.PathEscape(name)+"?recursion=1", &inst)

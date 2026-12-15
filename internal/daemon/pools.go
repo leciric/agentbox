@@ -211,6 +211,9 @@ func (s *Server) poolUsers(ctx context.Context, name string) (projects, agents [
 // is what the project's own setting checks: choosing a pool there is what
 // gives the project access to it (state.SetProjectPlacement).
 func (s *Server) checkPlacement(p state.Project, placement string) (string, error) {
+	if s.onServer() {
+		return s.serverCheckPlacement(placement)
+	}
 	name, err := pool.ParsePlacement(placement)
 	if err != nil {
 		return "", err

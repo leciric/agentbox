@@ -45,30 +45,23 @@ func (s *Server) setupStatus(ctx context.Context) (api.SetupStatus, error) {
 		checks = append(checks, c)
 	}
 
-	incusCheck, incusErr := s.incusSetupCheck(ctx)
-	checks = append(checks, incusCheck)
-
-	hostErr := image.CheckHost(s.cfg.User)
-	check(api.SetupCheck{ID: "host", Title: "User mapping", Required: true, Status: api.SetupMissing, Detail: firstLine(hostErr), Fix: hostsetup.Command},
-		hostErr == nil, "agents write files in their worktrees as you")
-
-	if incusErr == nil {
-		checks = append(checks, s.storagePoolCheck(ctx))
-	}
-
-	// What the next build would include, and what the image really has: they
-	// differ after someone turns a component on and hasn't rebuilt yet.
+	// An AgentBox server has no Incus, user mapping or base image to set up:
+	// its pool is all of that (serverpool.go).
 	wanted, err := s.imageComponents(ctx)
 	if err != nil {
 		return api.SetupStatus{}, err
 	}
-	installed, _ := image.InstalledBuild(ctx, s.cfg.Incus)
-	built, _ := image.Ready(ctx, s.cfg.Incus)
-	base, err := s.imageSetupCheck(ctx, incusErr == nil, built, installed, wanted)
-	if err != nil {
-		return api.SetupStatus{}, err
+	var built bool
+	var installed image.Installed
+	if s.onServer() {
+		checks = append(checks, s.serverSetupCheck())
+	} else {
+		machine, b, inst, err := s.machineSetupChecks(ctx, wanted)
+		if err != nil {
+			return api.SetupStatus{}, err
+		}
+		checks, built, installed = append(checks, machine...), b, inst
 	}
-	checks = append(checks, base)
 
 	creds := s.manager(nil).Creds
 	accounts, _ := creds.ClaudeAccounts()
@@ -157,23 +150,26 @@ func (s *Server) setupStatus(ctx context.Context) (api.SetupStatus, error) {
 	}
 	checks = append(checks, copilotCheck)
 
-	if sdk, err := s.manager(nil).AndroidHost(); err == nil {
-		checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOK,
-			Detail: fmt.Sprintf("KVM, and the Android SDK in %s with %s", sdk.Path, sdk.Images[0].ID)})
-	} else if agent.AndroidUnsupported() != nil {
-		// Nothing to install makes them work here, so there's no fix to offer.
-		checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOptional,
-			Detail: "off: " + firstLine(err)})
-	} else {
-		checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOptional,
-			Detail: "optional: " + firstLine(err), Fix: android.InstallHint})
-	}
+	// A server has no emulators, nor the preview proxy on its own machines.
+	if !s.onServer() {
+		if sdk, err := s.manager(nil).AndroidHost(); err == nil {
+			checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOK,
+				Detail: fmt.Sprintf("KVM, and the Android SDK in %s with %s", sdk.Path, sdk.Images[0].ID)})
+		} else if agent.AndroidUnsupported() != nil {
+			// Nothing to install makes them work here, so there's no fix to offer.
+			checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOptional,
+				Detail: "off: " + firstLine(err)})
+		} else {
+			checks = append(checks, api.SetupCheck{ID: "android", Title: "Android emulators", Status: api.SetupOptional,
+				Detail: "optional: " + firstLine(err), Fix: android.InstallHint})
+		}
 
-	s.mu.Lock()
-	preview := s.previewAddr
-	s.mu.Unlock()
-	check(api.SetupCheck{ID: "preview", Title: "Preview URLs", Status: api.SetupOptional, Detail: "off: another program uses the port, or AGENTBOX_PREVIEW_ADDR turned it off"},
-		preview != "", "http://<port>.<agent>.<project>.localhost:"+preview[strings.LastIndex(preview, ":")+1:])
+		s.mu.Lock()
+		preview := s.previewAddr
+		s.mu.Unlock()
+		check(api.SetupCheck{ID: "preview", Title: "Preview URLs", Status: api.SetupOptional, Detail: "off: another program uses the port, or AGENTBOX_PREVIEW_ADDR turned it off"},
+			preview != "", "http://<port>.<agent>.<project>.localhost:"+preview[strings.LastIndex(preview, ":")+1:])
+	}
 
 	s.noteSetupChecks(ctx, checks)
 	ready := true
@@ -629,4 +625,34 @@ func cmpOr(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// machineSetupChecks are setupStatus's checks of what agents' machines need
+// here: Incus, the user mapping, the storage pool and the base image, which
+// wanted is what the next build of would include. It says whether the image
+// is built, and what it has.
+func (s *Server) machineSetupChecks(ctx context.Context, wanted image.Components) (checks []api.SetupCheck, built bool, installed image.Installed, err error) {
+	incusCheck, incusErr := s.incusSetupCheck(ctx)
+	checks = append(checks, incusCheck)
+
+	hostErr := image.CheckHost(s.cfg.User)
+	host := api.SetupCheck{ID: "host", Title: "User mapping", Required: true, Status: api.SetupMissing, Detail: firstLine(hostErr), Fix: hostsetup.Command}
+	if hostErr == nil {
+		host.Status, host.Detail = api.SetupOK, "agents write files in their worktrees as you"
+	}
+	checks = append(checks, host)
+
+	if incusErr == nil {
+		checks = append(checks, s.storagePoolCheck(ctx))
+	}
+
+	// What the image really has differs from wanted after someone turns a
+	// component on and hasn't rebuilt yet.
+	installed, _ = image.InstalledBuild(ctx, s.cfg.Incus)
+	built, _ = image.Ready(ctx, s.cfg.Incus)
+	base, err := s.imageSetupCheck(ctx, incusErr == nil, built, installed, wanted)
+	if err != nil {
+		return nil, false, image.Installed{}, err
+	}
+	return append(checks, base), built, installed, nil
 }
