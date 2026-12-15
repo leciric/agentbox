@@ -3,7 +3,7 @@
 // if needed; switching environments reconnects it to the new one.
 import type http from 'node:http';
 import { isLocal, requestOptions } from './connection';
-import { ensureDaemon, onStartProgress, type StartProgress } from './daemon';
+import { DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
 import { parseEvents } from './sse';
 import { t } from '../shared/i18n/index.ts';
 
@@ -13,6 +13,9 @@ export interface ConnectionState {
   // The daemon is being started: shown instead of the last error until the
   // start answers or fails.
   starting?: StartProgress;
+  // The daemon the app had is there but not answering in time (a VM short
+  // of memory): still connecting, and not to be shown as starting.
+  slow?: boolean;
 }
 
 export class EventStream {
@@ -60,7 +63,7 @@ export class EventStream {
       if (done || this.stopped || generation !== this.generation) return;
       done = true;
       this.req?.destroy();
-      this.setState({ state: 'disconnected', error: err.message });
+      this.setState(err instanceof DaemonSlowError ? { state: 'connecting', slow: true, error: err.message } : { state: 'disconnected', error: err.message });
       this.timer = setTimeout(() => void this.connect(failures + 1), Math.min(500 * 2 ** failures, 5000));
     };
 
@@ -69,7 +72,8 @@ export class EventStream {
     // "connecting" and back on every retry blinked everything that shows the
     // connection, and on Windows before the WSL distro is set up, where each
     // retry fails after a round trip through wsl.exe, that was the setup card.
-    if (this.state.state !== 'disconnected') this.setState({ state: 'connecting' });
+    // A slow daemon stays slow until it answers, for the same reason.
+    if (this.state.state !== 'disconnected' && !this.state.slow) this.setState({ state: 'connecting' });
     const off = onStartProgress((starting) => {
       if (generation !== this.generation || this.state.state === 'connected') return;
       const { starting: _, ...rest } = this.state;

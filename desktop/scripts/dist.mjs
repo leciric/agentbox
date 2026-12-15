@@ -12,13 +12,15 @@
 // experimental vz driver needs.
 //
 // With --win, packages it for Windows instead: an NSIS installer and a
-// portable .exe, with two agentbox binaries inside, the Windows front end
+// portable .exe (or only the one named, so a release can build them on two
+// machines at once), with two agentbox binaries inside, the Windows front end
 // (resources/bin/agentbox.exe) and the Linux one it installs into AgentBox's
-// WSL distro (resources/bin/agentbox-linux).
+// WSL distro (resources/bin/agentbox-linux). Off Windows, the installer's
+// uninstaller is read out of NSIS's stub without wine (nsis-no-wine.cjs).
 //
 //   npm run dist
 //   npm run dist -- --mac [--arm64] [--x64]
-//   npm run dist -- --win
+//   npm run dist -- --win [nsis] [portable]
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { arch as hostArch, tmpdir } from 'node:os';
@@ -40,7 +42,14 @@ if (args.includes('--win')) {
   goBuild('agentbox.exe', { GOOS: 'windows', GOARCH: 'amd64' });
   goBuild('agentbox-linux', { GOOS: 'linux', GOARCH: 'amd64', CGO_ENABLED: '0' });
   run('node', [join(root, 'scripts', 'build.mjs')]);
-  run('npx', ['electron-builder', '--win', 'nsis', 'portable', '--x64', '--publish', 'never']);
+  let targets = args.filter((a) => a === 'nsis' || a === 'portable');
+  if (targets.length === 0) targets = ['nsis', 'portable'];
+  const env = {};
+  if (process.platform === 'linux') {
+    const preload = `--require ${JSON.stringify(join(root, 'scripts', 'nsis-no-wine.cjs'))}`;
+    env.NODE_OPTIONS = [process.env.NODE_OPTIONS, preload].filter(Boolean).join(' ');
+  }
+  run('npx', ['electron-builder', '--win', ...targets, '--x64', '--publish', 'never'], root, env);
 } else if (!args.includes('--mac')) {
   goBuild('agentbox');
   run('node', [join(root, 'scripts', 'build.mjs')]);

@@ -1,6 +1,7 @@
 package chv
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -214,6 +215,9 @@ func TestCHArgs(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, args)
 		}
 	}
+	if strings.Contains(args, "direct=on") {
+		t.Errorf("a disk opened with direct=on:\n%s", args)
+	}
 	if mac := macAddress("agentbox"); mac != macAddress("agent"+"box") || mac == macAddress("other") {
 		t.Error("the MAC address isn't one per VM name")
 	}
@@ -261,6 +265,56 @@ func TestALostSupervisorIsntStartedAgain(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Errorf("Start removed the running VM's files: %v", err)
+	}
+}
+
+// A supervisor that takes the status request and is slow to answer it (its
+// VM short of memory) runs: Status says running, with no problem, rather
+// than starting with the lost-sockets one. A socket with nothing on it is
+// still lost.
+func TestASlowSupervisorIsRunningNotLost(t *testing.T) {
+	t.Setenv(hostos.Env, "")
+	p := shortPaths(t)
+	l := NewLayout(p, "agentbox")
+	c := Config{Name: "agentbox", CPUs: 2, MemoryMin: 4 * GiB, MemoryCap: 8 * GiB}
+	if err := c.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(l.Run(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockFile(l.LockFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	old := statusDeadline
+	statusDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { statusDeadline = old })
+
+	if st := Status(t.Context(), c, l, p); st.State != api.VMStarting || !strings.Contains(st.Problem, "doesn't answer") {
+		t.Errorf("with no socket: Status = %s (%q), want it lost", st.State, st.Problem)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(p.VMSocket()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", p.VMSocket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { close(release); _ = srv.Close() })
+
+	if st := Status(t.Context(), c, l, p); st.State != api.VMRunning || st.Problem != "" {
+		t.Errorf("slow supervisor: Status = %s (%q), want running with no problem", st.State, st.Problem)
 	}
 }
 
@@ -411,4 +465,46 @@ func shortPaths(t *testing.T) paths.Paths {
 		t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	}
 	return paths.Paths{Config: filepath.Join(dir, "config"), Data: filepath.Join(dir, "data")}
+}
+
+// An agent is idle with its chat ready, waiting, off or failed, or its
+// machine paused, unless it has a heavy command; a turn running or starting,
+// or no chat to say (a CLI agent), is busy. A daemon that can't say makes none idle.
+func TestIdleAgents(t *testing.T) {
+	agents := []api.Agent{
+		{Ref: "p/turn", State: "running", Chat: api.ChatRunning},
+		{Ref: "p/starting", State: "running", Chat: api.ChatStarting},
+		{Ref: "p/cli", State: "running"},
+		{Ref: "p/ready", State: "running", Chat: api.ChatReady},
+		{Ref: "p/asking", State: "running", Chat: api.ChatWaiting},
+		{Ref: "p/heavy", State: "running", Chat: api.ChatReady},
+		{Ref: "p/frozen", State: "paused", Chat: api.ChatReady},
+		{Ref: "p/stopped", State: "stopped", Chat: api.ChatOff},
+	}
+	failPressure := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/agents":
+			_ = json.NewEncoder(w).Encode(agents)
+		case "/v1/pressure":
+			if failPressure {
+				http.Error(w, `{"error":"no"}`, http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(api.PressureStatus{Runs: []api.HeavyRun{{Agent: "p/heavy", State: "running"}}})
+		}
+	}))
+	defer srv.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		},
+	}}
+	if got := idleAgents(t.Context(), client); got != 3 {
+		t.Errorf("idleAgents = %d, want 3 (ready, asking, frozen)", got)
+	}
+	failPressure = true
+	if got := idleAgents(t.Context(), client); got != 0 {
+		t.Errorf("idleAgents with the daemon failing = %d, want 0", got)
+	}
 }

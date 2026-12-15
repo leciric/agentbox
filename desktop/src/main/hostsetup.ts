@@ -14,7 +14,9 @@
 // On Windows there is no host to set up either: AgentBox runs in a WSL distro
 // of its own, and setting it up is `agentbox.exe wsl init`, which makes the
 // distro and runs host setup inside it as the distro's root (internal/hostwsl,
-// D94). It needs no password; WSL itself, which does, is a documented step.
+// D94). It needs no password; WSL itself, and what WSL 2 needs of Windows,
+// which take an administrator, are `agentbox wsl fix` behind Windows' own
+// prompt (fixWSL), and a restart is `agentbox wsl restart` (restartWindows).
 //
 // There is no AgentBox polkit policy file on purpose. Installing one needs
 // root, which is the very step this removes, so pkexec falls back to
@@ -37,6 +39,7 @@ import { app, ipcMain } from "electron";
 import { agentboxBin } from "./cli";
 import { onWindows } from "./relay";
 import type * as T from "../shared/api";
+import { kvmProblem, systemKVM, type KVMProblem } from "./kvm";
 import { learnMode, linuxVM } from "./vmmode";
 import { t } from '../shared/i18n/index.ts';
 
@@ -45,6 +48,9 @@ export interface HostSetupStatus {
   user: string; // who the setup is for: whoever is running the app
   running: boolean;
   resizing: boolean; // `agentbox vm resize` is running
+  // `agentbox vm krunkit --remake` is running: the VM is gone for a while,
+  // which isn't a VM to set up (remakeWithKrunkit).
+  remaking?: boolean;
   vm: VMStatus | null; // AgentBox's VM, on a Mac; null elsewhere
   wsl: WSLStatus | null; // AgentBox's WSL distro, on Windows; null elsewhere
   linux: LinuxSetup | null; // where AgentBox runs, on Linux; null elsewhere
@@ -60,6 +66,9 @@ export interface LinuxSetup {
   // installation from before AgentBox ran in a VM on Linux, until it moves.
   mode: "host" | "vm";
   kvm: boolean; // /dev/kvm is there for this user, which the VM needs
+  // Why it isn't, when it isn't (kvm.ts): "denied" and "module" are fixed
+  // by grantKVM, "novirt" only in the firmware's settings.
+  kvmProblem?: KVMProblem;
   cores: number; // the machine's, the most CPUs the VM can have
   memory: number; // bytes, the machine's, the highest memory cap the VM can have
   // The size `agentbox vm init` gives the VM unless it's told otherwise.
@@ -68,6 +77,25 @@ export interface LinuxSetup {
 }
 
 // WSLStatus is `agentbox wsl status --json` (hostwsl.Status).
+// WSLSetup is what stands between this computer and AgentBox's distro, step
+// by step (hostwsl.Setup): `agentbox wsl status --json`'s "setup", there
+// while there's no distro to use.
+export interface WSLSetup {
+  // The first step that fails, in the order they're checked; "" for none.
+  step: '' | 'windows-old' | 'wsl-missing' | 'wsl-old' | 'features-off' | 'firmware-off' | 'nested-off' | 'restart' | 'wsl2-unavailable';
+  fixable?: boolean; // `agentbox wsl fix` (one administrator prompt) deals with it
+  restart?: boolean; // a restart of Windows is pending for the fix
+  resume?: boolean; // setup was started before Windows restarted: carry on
+  wslFeature?: 'enabled' | 'disabled' | 'pending';
+  vmpFeature?: 'enabled' | 'disabled' | 'pending';
+  firmware?: 'on' | 'off'; // virtualization in the BIOS/UEFI; missing when unknown
+  vm?: string; // the hypervisor this Windows runs under, when it's a VM
+  cpu?: 'intel' | 'amd';
+  firmwareSettings?: boolean; // Windows can restart into the BIOS/UEFI settings
+  build?: number;
+  message?: string; // the step, said in English (the CLI's)
+}
+
 export interface WSLStatus {
   wsl: string; // WSL's version, "" when there's no WSL that will do
   problem?: string; // why there's no distro to use, and what to do
@@ -76,6 +104,7 @@ export interface WSLStatus {
   exists: boolean;
   state?: string; // Running, Stopped
   version?: number; // 1 or 2
+  setup?: WSLSetup;
 }
 
 // VMStatus is `agentbox vm status --json`.
@@ -96,9 +125,10 @@ export interface VMStatus {
   limits?: VMLimits;
   vmType?: string; // vz, krunkit
   // Whether `agentbox vm init` would make the VM with krunkit, which gives
-  // memory back to the Mac: only before there's a VM, on Apple Silicon.
+  // memory back to the Mac and has a GPU for agents: on Apple Silicon, before
+  // there's a VM and for one made without krunkit.
   krunkit?: KrunkitCheck;
-  // What `agentbox vm swap` set: size only, Lima's VM isn't asked what it
+  // The swapfile an earlier release made, if any: size only, Lima's VM isn't asked what it
   // uses. Missing before there's a VM, and from an older front end.
   swap?: T.VMSwap;
 }
@@ -106,6 +136,8 @@ export interface VMStatus {
 export interface KrunkitCheck {
   available: boolean;
   missing?: "krunkit" | "driver"; // what isn't installed
+  // Homebrew can install what's missing: `agentbox vm krunkit` does.
+  brew?: boolean;
 }
 
 export interface VMLimits {
@@ -170,6 +202,7 @@ export async function hostSetupStatus(): Promise<HostSetupStatus> {
     user: userInfo().username,
     running: running !== undefined,
     resizing: resizing !== undefined,
+    remaking: remaking !== undefined,
     vm: await vmStatus(),
     wsl: await wslStatus(),
     linux: onMac || onWindows ? null : linuxSetup(),
@@ -187,9 +220,11 @@ function linuxSetup(): LinuxSetup {
   const cores = hostCPUs().length;
   const memory = totalmem();
   const cap = Math.floor(Math.min(memory - 4 * GiB, (memory / 4) * 3) / GiB) * GiB;
+  const problem = kvmProblem(systemKVM);
   return {
     mode: linuxVM() ? "vm" : "host",
-    kvm: canUseKVM(),
+    kvm: problem === null,
+    ...(problem ? { kvmProblem: problem } : {}),
     cores,
     memory,
     defaultCpus: Math.min(Math.max(Math.floor(cores / 2), 2), 8),
@@ -216,15 +251,6 @@ function chvStatus(): Promise<T.VMStatus | null> {
       resolve(value);
     });
   });
-}
-
-function canUseKVM(): boolean {
-  try {
-    accessSync("/dev/kvm", constants.R_OK | constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 let lastVM: { at: number; value: VMStatus } | undefined;
@@ -348,14 +374,19 @@ export interface HostSetupOptions {
   // On a Mac, "vz" makes the VM with Apple's Virtualization framework, run by
   // AgentBox itself, instead of with Lima: experimental.
   driver?: "vz";
+  // On a Mac, krunkit installs krunkit with Homebrew first (`agentbox vm
+  // krunkit`), so Lima makes the VM with it.
+  krunkit?: boolean;
   before?: (onOutput: (text: string) => void) => Promise<void>;
 }
 
-// initing is a Linux `agentbox vm init` under way, which the app's own
-// daemon start waits for (vmInitDone).
+// initing is an `agentbox vm init` under way, on Linux or on a Mac, or a Mac's
+// remake with krunkit, which the app's own daemon start waits for
+// (vmInitDone): on a Mac it would only wait for the VM being made, as the VM's
+// lock has it, and give up after minutes.
 let initing: Promise<void> | undefined;
 
-// vmInitDone settles once no `agentbox vm init` is running on Linux.
+// vmInitDone settles once no `agentbox vm init` or remake is running.
 export function vmInitDone(): Promise<void> {
   return initing?.catch(() => {}) ?? Promise.resolve();
 }
@@ -376,12 +407,12 @@ export function runHostSetup(
     running = undefined;
     initing = undefined;
   });
-  if (linuxVMInit) initing = running;
+  if (linuxVMInit || onMac) initing = running;
   return running;
 }
 
 function run(onOutput: (text: string) => void, linuxVMInit: boolean, options: HostSetupOptions): Promise<void> {
-  if (onMac) return initVM(onOutput, options.driver);
+  if (onMac) return initVM(onOutput, options.driver, options.krunkit === true);
   if (onWindows) return initWSL(onOutput);
   if (linuxVMInit) {
     const args = ["init"];
@@ -491,6 +522,20 @@ function runAsRoot(
   });
 }
 
+// grantKVM gives this user /dev/kvm, which AgentBox's VM needs, through
+// pkexec: `agentbox host kvm` (internal/kvm) adds an ACL for the user, which
+// counts at once, so nobody logs in again, and the kvm group for later
+// logins, and loads KVM's module when it's missing. Setup offers it when
+// linuxSetup's kvmProblem is "denied" or "module".
+export function grantKVM(onOutput: (text: string) => void): Promise<void> {
+  if (running)
+    return Promise.reject(new Error(t('web.main.setupRunning')));
+  running = runAsRoot(["host", "kvm"], onOutput).finally(() => {
+    running = undefined;
+  });
+  return running;
+}
+
 // initWSL makes AgentBox's WSL distro and sets AgentBox up in it: `agentbox
 // wsl init`, which is safe to run again. The first time it downloads Ubuntu
 // and host setup installs Incus inside, which takes a few minutes.
@@ -526,13 +571,101 @@ function initWSL(onOutput: (text: string) => void): Promise<void> {
   });
 }
 
+// fixWSL does everything Windows can for WSL 2, behind one administrator
+// prompt: `agentbox wsl fix`, which installs or updates WSL, turns on the
+// Windows Subsystem for Linux and Virtual Machine Platform features and makes
+// WSL 2 the default (internal/hostwsl/install.go). restart is Windows having
+// to restart before WSL 2 can be used (its exit status 3), manual what's
+// left being the user's outside Windows, in the BIOS/UEFI or a VM's host
+// (exit status 4): `agentbox wsl status` then says which.
+export function fixWSL(onOutput: (text: string) => void): Promise<{ restart: boolean; manual: boolean }> {
+  return runWSLCommand(["wsl", "fix"], t('web.main.wslInstallFailed'), onOutput, [3, 4]).then((code) => {
+    lastWSL = undefined;
+    return { restart: code === 3, manual: code === 4 };
+  });
+}
+
+// restartWindows restarts Windows to finish setting up, into the BIOS/UEFI
+// settings with firmware (behind an administrator prompt): `agentbox wsl
+// restart`, which remembers that setup goes on, so the card carries on by
+// itself when AgentBox next opens. The installed app also asks Windows to
+// open it once the user signs in again.
+export function restartWindows(firmware: boolean, onOutput: (text: string) => void): Promise<void> {
+  const args = ["wsl", "restart"];
+  if (firmware) args.push("--firmware");
+  if (app.isPackaged) args.push("--open", app.getPath("exe"));
+  return runWSLCommand(args, t('web.main.wslRestartFailed'), onOutput, []).then(() => undefined);
+}
+
+// runWSLCommand runs agentbox.exe with args, streaming what it prints, and
+// resolves with its exit status when that's 0 or one of ok; otherwise it
+// fails with failed and the last line it printed.
+function runWSLCommand(args: string[], failed: string, onOutput: (text: string) => void, ok: number[]): Promise<number> {
+  const binary = agentboxBin();
+  return new Promise((resolve, reject) => {
+    // Not the app's own path, which --open gives.
+    const shown = args.includes("--open") ? args.slice(0, args.indexOf("--open")) : args;
+    onOutput(`> agentbox ${shown.join(" ")}\n`);
+    const child = spawn(binary, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let tail = "";
+    const collect = (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      tail = (tail + text).slice(-2_000);
+      onOutput(text);
+    };
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    child.on("error", (err) =>
+      reject(new Error(t('web.main.couldntRun', { bin: binary, error: err.message }))),
+    );
+    child.on("close", (code) => {
+      lastWSL = undefined;
+      if (code === 0 || (code !== null && ok.includes(code))) return resolve(code);
+      const last = tail.trim().split("\n").filter(Boolean).at(-1) ?? "";
+      reject(new Error(`${failed}${last ? `: ${last.replace(/^error: /, "")}` : ""}`));
+    });
+  });
+}
+
 // initVM makes AgentBox's VM on a Mac and sets AgentBox up in it: `agentbox vm
 // init`, which is safe to run again. It takes a few minutes the first time:
 // Lima downloads Debian, and host setup installs Incus inside. With driver
-// "vz" the VM is the experimental vz driver's, which needs no Lima.
-function initVM(onOutput: (text: string) => void, driver?: "vz"): Promise<void> {
-  return runVM(driver === "vz" ? ["init", "--driver", "vz"] : ["init"], t('web.main.vmInitFailed'), onOutput);
+// "vz" the VM is the experimental vz driver's, which needs no Lima. With
+// krunkit, krunkit is installed with Homebrew first, and the VM made with it.
+async function initVM(onOutput: (text: string) => void, driver?: "vz", krunkit = false): Promise<void> {
+  if (driver === "vz") return runVM(["init", "--driver", "vz"], t('web.main.vmInitFailed'), onOutput);
+  if (krunkit) await runVM(["krunkit"], t('web.main.krunkitInstallFailed'), onOutput);
+  return runVM(["init"], t('web.main.vmInitFailed'), onOutput);
 }
+
+// remakeWithKrunkit is `agentbox vm krunkit --remake --yes` on a Mac whose VM
+// wasn't made with krunkit: krunkit installed with Homebrew, then the VM
+// deleted, with every agent's machine, the base image and AgentBox's state,
+// and made again with krunkit, which has a GPU for agents. The app asks the
+// user first. It counts as a setup run: Setup's own button waits for it.
+let remaking: Promise<void> | undefined;
+
+export function remakeWithKrunkit(onOutput: (text: string) => void): Promise<void> {
+  if (!onMac) return Promise.reject(new Error(t('web.main.krunkitMacOnly')));
+  if (running) return Promise.reject(new Error(t('web.main.setupRunning')));
+  remaking = runVM(["krunkit", "--remake", "--yes"], t('web.main.krunkitRemakeFailed'), onOutput).finally(() => {
+    running = undefined;
+    remaking = undefined;
+    initing = undefined;
+  });
+  running = remaking;
+  initing = remaking;
+  return remaking;
+}
+
+ipcMain.handle("vm:krunkit", (event) =>
+  remakeWithKrunkit((text) => {
+    if (!event.sender.isDestroyed()) event.sender.send("vm:krunkit-output", text);
+  }),
+);
 
 let resizing: Promise<void> | undefined;
 
@@ -583,25 +716,23 @@ ipcMain.handle("vm:resize", (event, cpus: number, memory: string, restart?: bool
 
 let swapping: Promise<void> | undefined;
 
-// swapVM gives AgentBox's running VM a swapfile of size (like 8GiB), or takes
-// its swap away with null: `agentbox vm swap on --size …` or `off`, streaming
-// what it prints to onOutput. Every agent keeps running. The command refuses
-// a size that would leave the VM's disk under its disk floor, and a VM that
-// isn't running.
-export function swapVM(size: string | null, onOutput: (text: string) => void): Promise<void> {
+// swapOffVM takes the swap away from AgentBox's running VM, which has none
+// but for a swapfile an earlier release made: `agentbox vm swap off`,
+// streaming what it prints to onOutput. Every agent keeps running. The command
+// refuses a VM that isn't running.
+export function swapOffVM(onOutput: (text: string) => void): Promise<void> {
   if (onWindows) return Promise.reject(new Error(t('web.main.wslNoSwap')));
   if (!onMac && !linuxVM()) return Promise.reject(new Error(t('web.main.notInVM')));
   if (swapping) return Promise.reject(new Error(t('web.main.vmSwapping')));
-  const args = size === null ? ["swap", "off"] : ["swap", "on", "--size", size];
-  swapping = runVM(args, t('web.main.vmSwapFailed'), onOutput).finally(() => {
+  swapping = runVM(["swap", "off"], t('web.main.vmSwapFailed'), onOutput).finally(() => {
     swapping = undefined;
     lastCHV = undefined;
   });
   return swapping;
 }
 
-ipcMain.handle("vm:swap", (event, size: string | null) =>
-  swapVM(size, (text) => {
+ipcMain.handle("vm:swap-off", (event) =>
+  swapOffVM((text) => {
     if (!event.sender.isDestroyed()) event.sender.send("vm:swap-output", text);
   }),
 );
