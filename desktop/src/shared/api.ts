@@ -3788,6 +3788,7 @@ export interface ChatItem {
   compaction?: ChatCompaction;
   goal?: AgentGoal;
   handoff?: string;
+  trimmed?: boolean;
   cacheExpired?: ChatCacheExpired;
   projectMessage?: ChatProjectMessage;
   scheduledRun?: ChatScheduledRun;

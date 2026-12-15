@@ -128,7 +128,20 @@ export function permission(o: Obj): T.ChatPermission {
 }
 
 export function tool(o: Obj): T.ChatTool {
-  return { ...(o as unknown as T.ChatTool), callId: str(o.callId), title: str(o.title), kind: str(o.kind), status: str(o.status), name: optStr(o.name), command: optStr(o.command), paths: strs(o.paths) };
+  return {
+    ...(o as unknown as T.ChatTool),
+    callId: str(o.callId),
+    title: str(o.title),
+    kind: str(o.kind),
+    status: str(o.status),
+    name: optStr(o.name),
+    command: optStr(o.command),
+    paths: strs(o.paths),
+    output: optStr(o.output),
+    diffs: Array.isArray(o.diffs)
+      ? list(o.diffs, (d) => (keyed(d, 'path') ? { path: str(d.path), oldText: str(d.oldText), newText: str(d.newText), created: d.created === true, truncated: d.truncated === true } : undefined))
+      : undefined,
+  };
 }
 
 // person is who wrote a message: another person of a shared project. This
@@ -159,6 +172,14 @@ export function chatItem(o: Obj): T.ChatItem | undefined {
     createdAt: str(o.createdAt),
     updatedAt: str(o.updatedAt),
   };
+}
+
+// chatItemWhole is GET …/chat/items/{id}: one item whole, what a lean page
+// left out of it read when it's opened.
+export function chatItemWhole(v: unknown): T.ChatItem {
+  const it = chatItem(isObj(v) ? v : {});
+  if (!it) throw new Error('not a chat item');
+  return it;
 }
 
 export function chatSession(v: unknown): T.ChatSession {

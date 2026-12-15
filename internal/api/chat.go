@@ -209,6 +209,10 @@ type ChatItem struct {
 	// session is told of the conversation before it: a context transfer the
 	// app lets you read, not a prompt hidden from you.
 	Handoff string `json:"handoff,omitempty"`
+	// Trimmed says a lean page or event (?lean=1, the phone's) left part of
+	// this item out: its tool's output and diffs' texts, or the end of a
+	// thought, a title or a command. GET …/chat/items/{id} reads it whole.
+	Trimmed bool `json:"trimmed,omitempty"`
 	// CacheExpired, on the notice that also carries a Handoff, marks where a
 	// chat left idle past its prompt cache's lifetime was carried on from a
 	// summary: the session it had was let go, and the next message starts a

@@ -12,6 +12,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/chat"
 )
 
 // watch publishes agent state changes and resource samples, but only while
@@ -173,7 +174,14 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	// ?lean=1 is the phone app's: a chat event's item comes Lean, as its
+	// pages do, without the tool output a running agent updates many times
+	// a minute.
+	lean := r.URL.Query().Get("lean") == "1"
 	send := func(ev api.Event) {
+		if lean && ev.Type == api.EventChat {
+			ev = leanChatEvent(ev)
+		}
 		data, _ := json.Marshal(ev)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
 		flusher.Flush()
@@ -218,4 +226,18 @@ func sameChange(a, b api.AgentChange) bool {
 		return false
 	}
 	return (am == nil || *am == *bm) && (aq == nil || *aq == *bq) && (ar == nil || *ar == *br)
+}
+
+// leanChatEvent is a chat event with its item Lean, when it has one.
+func leanChatEvent(ev api.Event) api.Event {
+	var ce api.ChatEvent
+	if json.Unmarshal(ev.Data, &ce) != nil || ce.Item == nil {
+		return ev
+	}
+	it := chat.Lean(*ce.Item)
+	ce.Item = &it
+	if data, err := json.Marshal(ce); err == nil {
+		ev.Data = data
+	}
+	return ev
 }

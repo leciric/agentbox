@@ -142,12 +142,19 @@ func (s *Server) getChat(from agentFrom) func(http.ResponseWriter, *http.Request
 		// is what a search found, with limit messages on each side of it, and
 		// after is the next page forward from there.
 		var thread api.ChatThread
-		if from := q.Get("from"); from != "" {
+		// lean is the phone's: small pages of small items (chat.Lean), what
+		// an item leaves out read with getChatItem.
+		lean := q.Get("lean") == "1"
+		if from := q.Get("from"); from != "" && lean {
+			thread, err = s.chat.LeanReread(a, from, limit)
+		} else if from != "" {
 			thread, err = s.chat.Reread(a, from, limit)
 		} else if around := q.Get("around"); around != "" {
 			thread, err = s.chat.Around(a, around, limit)
 		} else if after := q.Get("after"); after != "" {
 			thread, err = s.chat.PageAfter(a, after, limit)
+		} else if lean {
+			thread, err = s.chat.LeanPage(a, q.Get("before"), limit)
 		} else {
 			thread, err = s.chat.Page(a, q.Get("before"), limit)
 		}
@@ -155,6 +162,22 @@ func (s *Server) getChat(from agentFrom) func(http.ResponseWriter, *http.Request
 			return err
 		}
 		return writeJSON(w, http.StatusOK, thread)
+	}
+}
+
+// getChatItem is GET …/chat/items/{item}: one item of a chat whole, what a
+// lean page or event left out of it (ChatItem.Trimmed).
+func (s *Server) getChatItem(from agentFrom) func(http.ResponseWriter, *http.Request) error {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, err := from(r)
+		if err != nil {
+			return err
+		}
+		it, err := s.chat.Item(a, r.PathValue("item"))
+		if err != nil {
+			return err
+		}
+		return writeJSON(w, http.StatusOK, it)
 	}
 }
 
