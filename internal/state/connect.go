@@ -2,6 +2,8 @@ package state
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -44,12 +46,14 @@ type ConnectKey struct {
 
 // AddConnectPhone gives a Connect device a session, as pairing a phone does,
 // marked with its key.
-func (s *Store) AddConnectPhone(ctx context.Context, name, jkt string) (Phone, string, error) {
+// device is the id the service gave the device: machine_<id> for one of the
+// account's computers.
+func (s *Store) AddConnectPhone(ctx context.Context, name, jkt, device string) (Phone, string, error) {
 	p, token, err := s.AddPhone(ctx, name)
 	if err != nil {
 		return Phone{}, "", err
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE phones SET connect_key = ? WHERE id = ?`, jkt, p.ID); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE phones SET connect_key = ?, connect_device = ? WHERE id = ?`, jkt, device, p.ID); err != nil {
 		return Phone{}, "", err
 	}
 	p.ConnectKey = jkt
@@ -123,4 +127,15 @@ func (s *Store) RemoveConnectKey(ctx context.Context, jkt string) error {
 	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM connect_keys WHERE jkt = ?`, jkt)
 	return err
+}
+
+// ConnectDevice is the Connect device id a phone session was minted for, ""
+// for one paired with a QR code or minted before it was kept.
+func (s *Store) ConnectDevice(ctx context.Context, phoneID string) (string, error) {
+	var d string
+	err := s.db.QueryRowContext(ctx, `SELECT connect_device FROM phones WHERE id = ?`, phoneID).Scan(&d)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return d, err
 }

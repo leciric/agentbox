@@ -2194,6 +2194,45 @@ var migrations = []string{
 	// reads phones_hub_revoked any more. The hub_session and hub_account
 	// columns of phones, and their index, stay, unused.
 	`DROP TABLE phones_hub_revoked`,
+	// Computer sync (projectsync.go in the daemon): which projects are kept in
+	// step across the user's Connect computers, the records each holds — its
+	// own and copies of the others' — and how each other computer last
+	// answered. A Connect session remembers the device the service minted it
+	// for, so a sync request can be told to be from one of the account's
+	// computers (machine_<id>) rather than a phone.
+	`ALTER TABLE phones ADD COLUMN connect_device TEXT NOT NULL DEFAULT ''`,
+	`CREATE TABLE sync_projects (
+		project    TEXT PRIMARY KEY,
+		sync_id    TEXT NOT NULL UNIQUE,
+		owner      TEXT NOT NULL,
+		owner_name TEXT NOT NULL DEFAULT '',
+		enabled    INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE sync_records (
+		sync_id    TEXT NOT NULL,
+		owner      TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		key        TEXT NOT NULL,
+		seq        INTEGER NOT NULL,
+		deleted    INTEGER NOT NULL DEFAULT 0,
+		fp         TEXT NOT NULL DEFAULT '',
+		hash       TEXT NOT NULL DEFAULT '',
+		body       BLOB,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (sync_id, owner, kind, key)
+	)`,
+	`CREATE INDEX sync_records_seq ON sync_records (sync_id, owner, seq)`,
+	`CREATE TABLE sync_peers (
+		sync_id     TEXT NOT NULL,
+		machine_id  TEXT NOT NULL,
+		name        TEXT NOT NULL DEFAULT '',
+		last_synced INTEGER NOT NULL DEFAULT 0,
+		last_try    INTEGER NOT NULL DEFAULT 0,
+		error       TEXT NOT NULL DEFAULT '',
+		approval    TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (sync_id, machine_id)
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -3019,6 +3058,9 @@ func (s *Store) RemoveProject(ctx context.Context, name string) error {
 // table keyed by project must be listed here or in projectKept
 // (TestEveryProjectTableIsRemovedOrKept).
 var projectOwned = []string{
+	// Whether it is synced with the user's other computers; its records go
+	// with the sync (RemoveSyncProject).
+	"sync_projects",
 	// agent_seq has a foreign key to projects: an agent ever made leaves a row.
 	"agent_seq",
 	"pool_projects",

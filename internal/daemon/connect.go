@@ -872,7 +872,7 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 	}
 	delete(l.creds, req.Credential)
 	l.mu.Unlock()
-	p, token, err := s.store.AddConnectPhone(ctx, cr.name, cr.jkt)
+	p, token, err := s.store.AddConnectPhone(ctx, cr.name, cr.jkt, cr.device)
 	if err != nil {
 		writeLANError(w, http.StatusInternalServerError, err.Error())
 		return
