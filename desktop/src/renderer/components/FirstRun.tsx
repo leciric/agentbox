@@ -29,6 +29,7 @@ import { JobProgress } from "./JobProgress";
 import { LinuxVMSetup } from "./RunInVM";
 import { GitHubAccounts, StepIcon, usable, useSetupSteps, type Step } from "./SettingsView";
 import { BackgroundWork, MachineWait } from "./SetupProgress";
+import { useServer } from "./ServerOff";
 import { StartingNotice } from "./StartingNotice";
 import { aiLabel, ToolMark } from "./state";
 import { Button } from "./ui/button";
@@ -91,7 +92,8 @@ const needs: Record<FirstRunTool, MessageKey> = {
 // The steps of Setup the machine step shows, and those it waits for:
 // everything agents can't run without but the base image, which downloads in
 // the background (BackgroundWork) and which the first agent made waits for.
-const machineIds = new Set(["cli", "incus", "host", "image", "storage"]);
+// An AgentBox server has none of those but its pool, which is the step.
+const machineIds = new Set(["cli", "incus", "host", "image", "storage", "pool"]);
 const machineWaitsFor = (s: Step) => s.id !== "image";
 
 // FirstRun is the app's first screen on a new installation: one page that
@@ -264,7 +266,9 @@ function Connected({
     },
   });
 
-  const background = <BackgroundWork machine={machine} onMachineDetails={() => setViewing("machine")} />;
+  // A server has no VM to make nor base image to download (lib/server.ts).
+  const server = useServer();
+  const background = server ? undefined : <BackgroundWork machine={machine} onMachineDetails={() => setViewing("machine")} />;
   if (!loaded) {
     return (
       <Frame progress={progress} onFinish={() => finish.mutate()} background={background}>

@@ -2300,6 +2300,8 @@ pub struct ApiError {
     pub error: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub code: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub feature: String,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub skipped: Vec<SkippedPath>,
 }
@@ -8920,6 +8922,24 @@ pub const IMAGE_BUILD_FAILED: &str = "failed";
 pub const IN_AGENT_SOCKET: &str = "/run/agentbox.sock";
 pub const ERROR_FOLDER_NOT_EMPTY: &str = "folder-not-empty";
 pub const ERROR_NOT_ON_SERVER: &str = "not-on-server";
+pub const SERVER_FEATURE_SNAPSHOTS: &str = "snapshots";
+pub const SERVER_FEATURE_FORK: &str = "fork";
+pub const SERVER_FEATURE_RECREATE: &str = "recreate";
+pub const SERVER_FEATURE_ANDROID: &str = "android";
+pub const SERVER_FEATURE_IOS: &str = "ios";
+pub const SERVER_FEATURE_MACHINE_DISK: &str = "machine-disk";
+pub const SERVER_FEATURE_PROJECT_BASE: &str = "project-base";
+pub const SERVER_FEATURE_BASE_IMAGE: &str = "base-image";
+pub const SERVER_FEATURE_STOPPED_MACHINES: &str = "stopped-machines";
+pub const SERVER_FEATURE_TRANSFER: &str = "transfer";
+pub const SERVER_FEATURE_PAST_AGENT_RESTORE: &str = "past-agent-restore";
+pub const SERVER_FEATURE_DISK_TRIM: &str = "disk-trim";
+pub const SERVER_FEATURE_PACKAGE_CACHE: &str = "package-cache";
+pub const SERVER_FEATURE_VM_SHARE: &str = "vm-share";
+pub const SERVER_FEATURE_ADD_FOLDER: &str = "add-folder";
+pub const SERVER_FEATURE_CLONE_FOLDER: &str = "clone-folder";
+pub const SERVER_FEATURE_NESTING: &str = "nesting";
+pub const SERVER_FEATURE_PLACEMENT: &str = "placement";
 pub const ERROR_NOT_A_REPOSITORY: &str = "not-a-repository";
 pub const ERROR_MERGE_CONFLICT: &str = "merge-conflict";
 pub const ERROR_FOLDER_EXISTS: &str = "folder-exists";

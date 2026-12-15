@@ -9,6 +9,7 @@ import { agentboxPlaces, placementValue, places } from '../lib/placement';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PlacementPicker, usePools } from './Placement';
+import { useServer } from './ServerOff';
 
 // MoveAgentDialog is "Continue on another machine": the agent moves between
 // this machine and a pool with its branch, its uncommitted work and its
@@ -21,13 +22,14 @@ export function MoveAgentDialog({ agent, open, onOpenChange }: { agent: T.Agent;
   const t = useT();
   const queryClient = useQueryClient();
   const pools = usePools();
+  const server = useServer();
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
   const share = useQuery({ queryKey: ['share'], queryFn: api.share, enabled: open });
   const project = projects.data?.find((p) => p.name === agent.project);
   const here = placementValue(agent.placement);
   // Between this machine and a pool, or from this machine to a paired
   // AgentBox: an agent on a pool can only come back here.
-  const options = [...places(project, pools.data ?? []), ...agentboxPlaces(share.data?.remotes ?? [])].filter(
+  const options = [...places(project, pools.data ?? [], false, server), ...agentboxPlaces(share.data?.remotes ?? [])].filter(
     (o) => o.value !== here && (here === 'local' || o.kind === 'local'),
   );
   // The place picked, else the first one it can go to: what loads after the

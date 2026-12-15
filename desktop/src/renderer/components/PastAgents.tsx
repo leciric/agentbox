@@ -21,6 +21,7 @@ import { Notice } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { Field, Textarea } from './ui/input';
 import { Skeleton } from './ui/skeleton';
+import { useServer } from './ServerOff';
 
 // PastAgentView is one past agent, an agent whose machine was removed, read
 // in its chat: what it was, its pull request, and the chat itself, read-only,
@@ -36,6 +37,7 @@ export function PastAgentView({ agentRef, onBack, onSelect }: { agentRef: string
   const openAt = useChatOpenAt(project, name);
   const [continuing, setContinuing] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const server = useServer();
   const [deleting, setDeleting] = useState(false);
   const a = past.data;
 
@@ -103,8 +105,10 @@ export function PastAgentView({ agentRef, onBack, onSelect }: { agentRef: string
             readOnly={{
               onContinue: () => setContinuing(true),
               onDelete: () => setDeleting(true),
-              onReopen: () => setRestoring(true),
+              // A server can't bring a past agent's machine back: Continue can.
+              onReopen: server ? undefined : () => setRestoring(true),
               reopenLabel: t('pastAgents.restore'),
+              note: server ? t('pastAgents.readOnlyServer') : undefined,
             }}
           />
         )}

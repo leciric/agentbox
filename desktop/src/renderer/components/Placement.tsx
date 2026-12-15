@@ -12,6 +12,7 @@ import { Button } from './ui/button';
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './ui/menu';
 import { selectTrigger } from './ui/select';
 import { SettingRow } from './ui/settings';
+import { ServerNote, useServer } from './ServerOff';
 
 // Where agents run: this machine, or a pool connected in Settings → Agents →
 // Pools (lib/placement.ts). The project's settings choose where its new agents
@@ -97,7 +98,9 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
   const t = useT();
   const queryClient = useQueryClient();
   const pools = usePools();
-  const options = places(project, pools.data ?? [], true);
+  // A server's projects all run on its pool, the one place it offers.
+  const server = useServer();
+  const options = places(project, pools.data ?? [], true, server);
   const save = useMutation({
     mutationFn: (placement: string) => api.updateProject(project.name, { placement }),
     onSuccess: async (updated) => {
@@ -117,13 +120,14 @@ export function ProjectPlacement({ project }: { project: T.Project }) {
       description={t('placement.description')}
       control={
         <div className="grid w-full gap-1.5" data-project-placement>
-          <PlacementPicker id="project-placement" label={t('placement.label')} value={value} options={options} disabled={save.isPending} align="end" onChange={(placement) => save.mutate(placement)} />
-          {hasPools && (
+          <PlacementPicker id="project-placement" label={t('placement.label')} value={server ? options[0].value : value} options={options} disabled={save.isPending || !!server} align="end" onChange={(placement) => save.mutate(placement)} />
+          {server && <ServerNote server={server} />}
+          {hasPools && !server && (
             <p className={cn('text-caption leading-snug', project.githubRepo ? 'text-subtle' : 'text-amber-300')} data-placement-pool-means>
               {t('placement.poolMeans')}
             </p>
           )}
-          {pools.isSuccess && (pools.data?.length ?? 0) === 0 && (
+          {!server && pools.isSuccess && (pools.data?.length ?? 0) === 0 && (
             <button type="button" className="inline-flex items-center gap-1 justify-self-start text-caption text-brand-300 hover:underline" onClick={() => openSettingsSection('general')} data-placement-connect>
               <Plus className="size-3" />
               {t('placement.connectPool')}

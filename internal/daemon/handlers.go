@@ -634,7 +634,7 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	if req.Nesting != nil {
 		if *req.Nesting && s.onServer() {
-			return s.notOnServer("Nesting", "")
+			return s.notOnServer(api.ServerFeatureNesting, "Nesting", "")
 		}
 		if *req.Nesting {
 			components, err := s.imageComponents(r.Context())

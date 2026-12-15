@@ -1337,6 +1337,7 @@ export interface Self {
 export interface Error {
   error: string;
   code?: string;
+  feature?: string;
   skipped?: SkippedPath[];
 }
 
@@ -5425,6 +5426,24 @@ export const ImageBuildFailed = "failed";
 export const InAgentSocket = "/run/agentbox.sock";
 export const ErrorFolderNotEmpty = "folder-not-empty";
 export const ErrorNotOnServer = "not-on-server";
+export const ServerFeatureSnapshots = "snapshots";
+export const ServerFeatureFork = "fork";
+export const ServerFeatureRecreate = "recreate";
+export const ServerFeatureAndroid = "android";
+export const ServerFeatureIOS = "ios";
+export const ServerFeatureMachineDisk = "machine-disk";
+export const ServerFeatureProjectBase = "project-base";
+export const ServerFeatureBaseImage = "base-image";
+export const ServerFeatureStoppedMachines = "stopped-machines";
+export const ServerFeatureTransfer = "transfer";
+export const ServerFeaturePastAgentRestore = "past-agent-restore";
+export const ServerFeatureDiskTrim = "disk-trim";
+export const ServerFeaturePackageCache = "package-cache";
+export const ServerFeatureVMShare = "vm-share";
+export const ServerFeatureAddFolder = "add-folder";
+export const ServerFeatureCloneFolder = "clone-folder";
+export const ServerFeatureNesting = "nesting";
+export const ServerFeaturePlacement = "placement";
 export const ErrorNotARepository = "not-a-repository";
 export const ErrorMergeConflict = "merge-conflict";
 export const ErrorFolderExists = "folder-exists";

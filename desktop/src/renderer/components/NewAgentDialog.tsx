@@ -15,6 +15,7 @@ import { cn, errorMessage } from '../lib/utils';
 import { budgetOK, emptyGoal, GoalFields, specOf, type GoalDraft } from './GoalEditor';
 import { JobProgress } from './JobProgress';
 import { PlacementPicker } from './Placement';
+import { useServer } from './ServerOff';
 import { AIIcon, aiLabel } from './state';
 import { Button } from './ui/button';
 import { Code, Notice } from './ui/card';
@@ -113,15 +114,17 @@ export function NewAgentDialog({
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects, enabled: open });
   const auth = useQuery({ queryKey: ['auth'], queryFn: api.auth, enabled: open });
   const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings, enabled: open });
-  const image = useQuery({ queryKey: ['image'], queryFn: api.image, enabled: open });
+  // An AgentBox server has no base image, nor a project's base (lib/server.ts).
+  const server = useServer();
+  const image = useQuery({ queryKey: ['image'], queryFn: api.image, enabled: open && !server });
   // Only for the tools that are optional in the base image: an image built
   // without OpenCode can't run an OpenCode agent, whatever logins there are.
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, enabled: open && form.ai === 'opencode' });
-  const base = useQuery({ queryKey: ['base', form.project], queryFn: () => api.base(form.project), enabled: open && form.project !== '' });
+  const base = useQuery({ queryKey: ['base', form.project], queryFn: () => api.base(form.project), enabled: open && form.project !== '' && !server });
   const selected = projects.data?.find((p) => p.name === form.project);
   // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
-  const placeOptions = places(selected, pools.data ?? []);
+  const placeOptions = places(selected, pools.data ?? [], false, server);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));
   const defaultAccount = accounts.find((a) => a.default)?.name ?? 'none';
@@ -187,7 +190,9 @@ export function NewAgentDialog({
         githubAccount: form.githubAccount || undefined,
         finishNotice: form.notify || undefined,
         goal: form.ai !== 'none' && goalOpen ? specOf(goal) : undefined,
-        placement: form.placement || undefined,
+        // On a server, only a placement still offered: one picked before the
+        // server was known (local, say) would be refused.
+        placement: (server && !placeOptions.some((o) => o.value === form.placement) ? '' : form.placement) || undefined,
       }),
     onSuccess: (started) => {
       setJob(started);

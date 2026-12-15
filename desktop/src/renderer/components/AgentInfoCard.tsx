@@ -11,6 +11,7 @@ import { humanBytes, humanRate, shortRate, timeAgo } from '../lib/utils';
 import { aiLabel, StateBadge } from './state';
 import { ToolCredentialText, useToolCredential } from './ToolCredential';
 import { useAgentSession } from './chat/sessionColor';
+import { useServer } from './ServerOff';
 
 // AgentInfoCard is what hovering an agent row shows, and what its context
 // menu's "Info" item opens: everything about it that isn't already on the
@@ -51,7 +52,9 @@ export function AgentInfoCard({ agent, pr }: { agent: T.Agent; pr?: T.PullReques
   // Disk is measured by the daemon, which walks the whole worktree and asks
   // Incus for the machine's volume, and caches both for a minute: the card
   // asks no more often than that however often it's hovered.
-  const disk = useQuery({ queryKey: ['agentDisk', agent.ref], queryFn: () => api.agentDisk(agent.ref), staleTime: 60_000 });
+  // An AgentBox server measures no machine's disk (lib/server.ts).
+  const server = useServer();
+  const disk = useQuery({ queryKey: ['agentDisk', agent.ref], queryFn: () => api.agentDisk(agent.ref), staleTime: 60_000, enabled: !server });
   // What its AI tool really runs on, read from the running process.
   const reads = agent.ai === 'claude' || agent.ai === 'codex' || agent.ai === 'opencode' || agent.ai === 'gemini' || agent.ai === 'copilot';
   const credential = useToolCredential(agent.ref, reads);
@@ -105,8 +108,8 @@ export function AgentInfoCard({ agent, pr }: { agent: T.Agent; pr?: T.PullReques
         <Row label={t('agent.info.uptime')} value={timeAgo(agent.createdAt)} />
         {agent.ip && <Row label={t('agent.info.ip')} value={agent.ip} mono />}
         {sample && <Row label={t('agent.info.resources')} value={<span title={sample.pod ? `${t('pod.note')}\n${usageTip(sample, humanBytes, humanRate)}` : usageTip(sample, humanBytes, humanRate)}>{`${sample.cpu.toFixed(0)}% · ${humanBytes(sample.memory)} · ${shortRate(sample.diskRead + sample.diskWrite)}${sample.pod ? ` · ${t('pod.tag')}` : ''}`}</span>} mono />}
-        <Row label={t('agent.info.machineDisk')} value={diskSize(disk.data?.machine, disk.isPending)} />
-        <Row label={t('agent.info.worktreeDisk')} value={diskSize(disk.data?.worktree, disk.isPending)} />
+        {!server && <Row label={t('agent.info.machineDisk')} value={diskSize(disk.data?.machine, disk.isPending)} />}
+        {!server && <Row label={t('agent.info.worktreeDisk')} value={diskSize(disk.data?.worktree, disk.isPending)} />}
         <Row label={t('agent.info.tokens')} value={mine ? `${humanTokens(mine.total)} · ${usd(mine.costUSD)}` : '0'} />
         {pr && <Row label={t('agent.info.pullRequest')} value={prSummary(pr)} />}
       </div>

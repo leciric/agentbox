@@ -28,6 +28,8 @@ import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
+import { withoutServerGroups } from '../lib/server';
+import { ServerNote, useServer } from './ServerOff';
 
 // The settings that belong to one project rather than to the whole
 // installation. They're a section of Settings, under Projects, and the
@@ -450,9 +452,13 @@ export function projectSection(project: T.Project, agents?: T.Agent[]): SettingS
 export function ProjectSettings({ project }: { project: T.Project }) {
   useT();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
+  // An AgentBox server has no nesting or iOS ports (lib/server.ts).
+  const server = useServer();
+  const groups = projectSettingGroups(project, agents.data);
   return (
     <div className="grid gap-8">
-      <SettingGroups groups={projectSettingGroups(project, agents.data)} />
+      {server && <ServerNote server={server} />}
+      <SettingGroups groups={server ? withoutServerGroups(groups) : groups} />
     </div>
   );
 }

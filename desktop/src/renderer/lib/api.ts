@@ -8,6 +8,7 @@ import { errorMessage } from './utils.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { ensureVMRunning } from './vm.ts';
 import { begin as beginRequest } from './daemonBusy.ts';
+import { notOnServerSentence } from './server.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -16,11 +17,15 @@ export class ApiError extends Error {
   // skipped is the daemon's Error.skipped: what making a folder a repository
   // would leave out of its first commit.
   readonly skipped?: T.SkippedPath[];
-  constructor(message: string, status: number, code?: string, skipped?: T.SkippedPath[]) {
+  // feature is the daemon's Error.feature: with not-on-server, which feature
+  // an AgentBox server refused (lib/server.ts words it).
+  readonly feature?: string;
+  constructor(message: string, status: number, code?: string, skipped?: T.SkippedPath[], feature?: string) {
     super(message);
     this.status = status;
     this.code = code;
     this.skipped = skipped;
+    this.feature = feature;
   }
 }
 
@@ -44,9 +49,10 @@ async function call<R>(method: string, path: string, body?: unknown): Promise<R>
     let message = res.body.trim();
     let code: string | undefined;
     let skipped: T.SkippedPath[] | undefined;
+    let feature: string | undefined;
     let json = false;
     try {
-      ({ error: message, code, skipped } = JSON.parse(res.body) as T.Error);
+      ({ error: message, code, skipped, feature } = JSON.parse(res.body) as T.Error);
       json = true;
     } catch {
       // not JSON
@@ -55,7 +61,10 @@ async function call<R>(method: string, path: string, body?: unknown): Promise<R>
       const outdated = await outdatedDaemon();
       if (outdated) throw new ApiError(t('shell.app.daemonOutdated', outdated), res.status, 'daemon_outdated');
     }
-    throw new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped);
+    // An AgentBox server's refusal, said in the app's language when the
+    // feature is one it knows, else in the daemon's English.
+    if (code === T.ErrorNotOnServer) message = notOnServerSentence(feature, message);
+    throw new ApiError(message || `HTTP ${res.status}`, res.status, code, skipped, feature);
   }
   if (res.status === 204 || res.body === '') return undefined as R;
   return (res.contentType.includes('application/json') ? JSON.parse(res.body) : res.body) as R;
@@ -881,6 +890,9 @@ export const api = {
   addLogs: (ref: string, req: T.LogsRequest) => call<T.MediaItem>('POST', `${agent(ref)}/media/logs`, req),
   exportMedia: (ref: string) => call<T.ExportResult>('POST', `${agent(ref)}/media/export`, {}),
 
+  // version says which daemon this is, and whether it is an AgentBox server
+  // (T.VersionInfo.server), whose Incus features the app hides (lib/server.ts).
+  version: () => call<T.VersionInfo>('GET', '/v1/version'),
   usage: () => call<T.Usage>('GET', '/v1/usage?interval=500ms'),
   // Presence (lib/presence.ts): this window's lease on what it shows, and an
   // agent's live resources, sampled while a lease asks for them.

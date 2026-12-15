@@ -58,7 +58,13 @@ export function hubHost(hub: string): string {
 // The project's own setting passes everyPool: choosing a pool there is what
 // lets the project onto it (the daemon grants it in the same save), so every
 // connected pool is offered, and only a missing GitHub origin greys one out.
-export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false): Place[] {
+//
+// On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
+// it has no machine of its own for agents, and refuses any other pool.
+export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo): Place[] {
+  if (server) {
+    return [{ kind: 'pool', value: poolPrefix + server.pool, name: t('placement.pool', { name: server.pool }), detail: server.hub ? t('placement.poolDetail', { hub: hubHost(server.hub) }) : '' }];
+  }
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
   const saved = poolOf(project?.placement);

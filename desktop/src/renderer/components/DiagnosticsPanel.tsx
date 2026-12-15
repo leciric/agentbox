@@ -23,6 +23,7 @@ import { Button } from './ui/button';
 import { Notice, Panel } from './ui/card';
 import { Tip } from './ui/tooltip';
 import { podCPUMax } from './PodResources';
+import { useServer } from './ServerOff';
 
 // Settings → Diagnostics, after T3Code's: what the daemon (and the app, its
 // spans named "app …") has been slow at or failed at over a period, when it
@@ -36,6 +37,8 @@ const folded = 10;
 export function DiagnosticsPanel({ version }: { version?: string }) {
   const t = useT();
   const [period, setPeriod] = useState<Period>('30m');
+  // An AgentBox server has no shared package caches on a VM's disk.
+  const server = useServer();
   const spans = useQuery({
     queryKey: ['diagnostics', 'spans', period],
     queryFn: () => api.diagnosticSpans(period),
@@ -158,7 +161,7 @@ export function DiagnosticsPanel({ version }: { version?: string }) {
         )}
       </Section>
 
-      <PackageCacheSize />
+      {!server && <PackageCacheSize />}
 
       <OpenFiles />
       <ResourceHistory />

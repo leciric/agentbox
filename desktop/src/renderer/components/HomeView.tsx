@@ -19,6 +19,7 @@ import { Panel } from './ui/card';
 import { Menu, MenuContent, MenuTrigger } from './ui/menu';
 import { Skeleton } from './ui/skeleton';
 import { openSettingsSection } from './SettingsPage';
+import { ServerNote, useServer } from './ServerOff';
 
 // HomeView is Home's Dashboard › Overview (once Home's Status tab, and
 // before that the Overview page): no title of its own (Home's is above it),
@@ -46,6 +47,8 @@ export function HomeView({
   const usage = useQuery({ queryKey: ['usage'], queryFn: api.usage });
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup, refetchInterval: 15_000 });
+  // An AgentBox server adds projects from GitHub only (AddProjectDialog).
+  const server = useServer();
 
   if (projects.data?.length === 0) {
     return <Welcome onAddProject={onAddProject} onCloneProject={onCloneProject ?? onAddProject} onSetup={() => openSettingsSection('setup')} setupReady={setup.data?.ready} />;
@@ -76,8 +79,8 @@ export function HomeView({
             {filter}
             {/* New agent is what Home is mostly for; a project is added once. */}
             <Button variant="ghost" onClick={onAddProject}>
-              <FolderPlus />
-              {t('shell.home.addProject')}
+              {server ? <Link /> : <FolderPlus />}
+              {server ? t('shell.home.cloneFromGitHub') : t('shell.home.addProject')}
             </Button>
             <Button variant="primary" onClick={onNewAgent}>
               <Plus />
@@ -101,7 +104,7 @@ export function HomeView({
           </button>
         )}
 
-        {pressure?.stalling && usage.data && <StallBanner usage={usage.data} agents={all} onSelect={onSelect} className="mt-6" />}
+        {!server && pressure?.stalling && usage.data && <StallBanner usage={usage.data} agents={all} onSelect={onSelect} className="mt-6" />}
 
         {/* One strip, its cells divided by lines, that wraps by the width Home
             actually gets: each cell grows to fill its row, so a short last row
@@ -109,42 +112,49 @@ export function HomeView({
         <Panel className="mt-6 overflow-hidden" data-home-stats>
           <div className="-ml-px -mt-px flex flex-wrap">
             <Stat label={t('shell.home.agentsRunning')} value={agents.data ? String(running) : '—'} detail={agents.data ? t('shell.home.ofCount', { count: all.length }) : ''} />
-            <Stat label={t('shell.home.hostCpu')} value={host ? `${formatNumber(host.cpu, { maximumFractionDigits: 0 })}%` : '—'} detail={host?.cores ? t('shell.home.ofCores', { count: host.cores }) : ''} percent={host?.cores ? meterPercent(host.cpu, 100) : undefined} meter={!!host} />
-            <Stat
-              label={t('shell.home.hostMemory')}
-              value={host?.memTotal ? humanBytes(host.memUsed) : '—'}
-              detail={host ? (host.memTotal ? t('shell.home.ofSize', { size: humanBytes(host.memTotal) }) : t('shell.home.notMeasured')) : ''}
-              percent={host?.memTotal ? meterPercent(host.memUsed, host.memTotal) : undefined}
-              meter={!!host?.memTotal}
-              note={pressure && <Stalled percent={pressure.memoryFull} on="memory" />}
-            />
-            <Stat
-              label={t('shell.home.hostDisk')}
-              value={host ? shortRate(host.diskRead + host.diskWrite) : '—'}
-              detail=""
-              note={
-                host && (
-                  <>
-                    <span className="block truncate" title={t('shell.home.diskTitle', { read: humanRate(host.diskRead), write: humanRate(host.diskWrite) })}>
-                      {t('shell.home.diskNote', { read: shortRate(host.diskRead), write: shortRate(host.diskWrite) })}
-                    </span>
-                    {pressure && <Stalled percent={pressure.ioFull} on="disk" />}
-                  </>
-                )
-              }
-            />
-            {/* A pool whose size the host can't measure has nothing to show
-                but a dash: its tile goes, once the host has answered. */}
-            {(!host || !!host.poolTotal) && (
+            {/* A server's own CPU, memory and disk aren't its agents': they run on
+                its pool, whose pods are the hub's to show. */}
+            {!server && (
+              <>
+              <Stat label={t('shell.home.hostCpu')} value={host ? `${formatNumber(host.cpu, { maximumFractionDigits: 0 })}%` : '—'} detail={host?.cores ? t('shell.home.ofCores', { count: host.cores }) : ''} percent={host?.cores ? meterPercent(host.cpu, 100) : undefined} meter={!!host} />
               <Stat
-                label={t('shell.home.pool')}
-                value={host?.poolTotal ? humanBytes(host.poolUsed) : '—'}
-                detail={host?.poolTotal ? t('shell.home.ofSize', { size: humanBytes(host.poolTotal) }) : ''}
-                percent={host?.poolTotal ? meterPercent(host.poolUsed, host.poolTotal) : undefined}
+                label={t('shell.home.hostMemory')}
+                value={host?.memTotal ? humanBytes(host.memUsed) : '—'}
+                detail={host ? (host.memTotal ? t('shell.home.ofSize', { size: humanBytes(host.memTotal) }) : t('shell.home.notMeasured')) : ''}
+                percent={host?.memTotal ? meterPercent(host.memUsed, host.memTotal) : undefined}
+                meter={!!host?.memTotal}
+                note={pressure && <Stalled percent={pressure.memoryFull} on="memory" />}
               />
+              <Stat
+                label={t('shell.home.hostDisk')}
+                value={host ? shortRate(host.diskRead + host.diskWrite) : '—'}
+                detail=""
+                note={
+                  host && (
+                    <>
+                      <span className="block truncate" title={t('shell.home.diskTitle', { read: humanRate(host.diskRead), write: humanRate(host.diskWrite) })}>
+                        {t('shell.home.diskNote', { read: shortRate(host.diskRead), write: shortRate(host.diskWrite) })}
+                      </span>
+                      {pressure && <Stalled percent={pressure.ioFull} on="disk" />}
+                    </>
+                  )
+                }
+              />
+              {/* A pool whose size the host can't measure has nothing to show
+                  but a dash: its tile goes, once the host has answered. */}
+              {(!host || !!host.poolTotal) && (
+                <Stat
+                  label={t('shell.home.pool')}
+                  value={host?.poolTotal ? humanBytes(host.poolUsed) : '—'}
+                  detail={host?.poolTotal ? t('shell.home.ofSize', { size: humanBytes(host.poolTotal) }) : ''}
+                  percent={host?.poolTotal ? meterPercent(host.poolUsed, host.poolTotal) : undefined}
+                />
+              )}
+              </>
             )}
           </div>
         </Panel>
+        {server && <ServerNote server={server} className="mt-2" />}
 
         <SectionTitle>
           {t('shell.home.agents')}
@@ -368,6 +378,8 @@ function Welcome({
   setupReady?: boolean;
 }) {
   const t = useT();
+  // An AgentBox server clones from GitHub, and has no snapshots.
+  const server = useServer();
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-5xl px-5 pb-12 pt-10 md:px-10 md:pt-16">
@@ -381,21 +393,30 @@ function Welcome({
             {t('shell.home.intro')}
           </p>
           <div className="mt-8 flex flex-wrap gap-2">
-            <Button variant="primary" size="lg" onClick={onAddProject}>
-              <FolderPlus />
-              {t('shell.home.addProject')}
-            </Button>
-            <Button size="lg" onClick={onCloneProject} data-welcome-clone>
-              <Link />
-              {t('shell.home.cloneProject')}
-            </Button>
+            {server ? (
+              <Button variant="primary" size="lg" onClick={onCloneProject} data-welcome-clone>
+                <Link />
+                {t('shell.home.cloneFromGitHub')}
+              </Button>
+            ) : (
+              <>
+                <Button variant="primary" size="lg" onClick={onAddProject}>
+                  <FolderPlus />
+                  {t('shell.home.addProject')}
+                </Button>
+                <Button size="lg" onClick={onCloneProject} data-welcome-clone>
+                  <Link />
+                  {t('shell.home.cloneProject')}
+                </Button>
+              </>
+            )}
             <Button size="lg" onClick={onSetup}>
               {setupReady === false ? <TriangleAlert className="text-amber-300" /> : <Wrench />}
               {setupReady === false ? t('shell.home.finishSetup') : t('shell.home.checkSetup')}
             </Button>
           </div>
         </div>
-        <div className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 md:mt-14 lg:grid-cols-4">
+        <div className={cn('mt-10 grid grid-cols-1 gap-3 sm:grid-cols-2 md:mt-14', server ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
           <Feature icon={SquareTerminal} title={t('shell.home.featTerminal')}>
             {t('shell.home.featTerminalBody')}
           </Feature>
@@ -405,9 +426,11 @@ function Welcome({
           <Feature icon={Camera} title={t('shell.home.featMedia')}>
             {t('shell.home.featMediaBody')}
           </Feature>
-          <Feature icon={Layers} title={t('shell.home.featSnapshots')}>
-            {t('shell.home.featSnapshotsBody')}
-          </Feature>
+          {!server && (
+            <Feature icon={Layers} title={t('shell.home.featSnapshots')}>
+              {t('shell.home.featSnapshotsBody')}
+            </Feature>
+          )}
         </div>
       </div>
     </div>
