@@ -391,18 +391,18 @@ func approveWhenAsked(t *testing.T, h *hubtest.Hub) {
 	}()
 }
 
-func TestRemoteConnectAsksForApproval(t *testing.T) {
+// Pairing a computer with a hub by code gave way to signing it in through
+// AgentBox Connect: without a token, remote connect says how.
+func TestRemoteConnectPointsAtConnect(t *testing.T) {
 	isolate(t)
 	startDaemon(t)
 	h := hubtest.New(t)
-	approveWhenAsked(t, h)
-	out, err := run(t, "", "remote", "connect", h.URL, "--name", "vps")
-	if err != nil {
-		t.Fatal(err)
+	_, err := run(t, "", "remote", "connect", h.URL, "--name", "vps")
+	if err == nil || !strings.Contains(err.Error(), "agentbox connect --service "+h.URL) {
+		t.Fatalf("remote connect without a token: %v", err)
 	}
-	mustContain(t, out, "Approve the code BCDF-", h.URL+"/hub/approve?code=BCDF-", "Approved: connected to "+h.URL)
-	if out, _ := run(t, "", "remote", "status"); !strings.Contains(out, "Connected to "+h.URL) {
-		t.Errorf("remote status: %s", out)
+	if len(h.Pairings()) != 0 {
+		t.Error("it still asked the hub to pair")
 	}
 }
 

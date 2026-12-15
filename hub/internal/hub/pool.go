@@ -617,7 +617,7 @@ func (s *Server) runnerConnect(w http.ResponseWriter, r *http.Request) error {
 		defer s.poolMu.Unlock()
 		return s.runners[p.ID] == run
 	})
-	s.logf("runner %s connected for %s (from %s)", p.Runner, p.ID, clientIP(r))
+	s.logf("runner %s connected for %s (from %s)", p.Runner, p.ID, s.clientIP(r))
 
 	<-session.CloseChan()
 	s.poolMu.Lock()

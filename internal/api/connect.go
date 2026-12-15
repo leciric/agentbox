@@ -16,10 +16,17 @@ const EventConnect = "connect"
 type ConnectStatus struct {
 	Linked  bool   `json:"linked"`
 	Service string `json:"service"`
+	// Services are the Connect services this machine offers to sign in to:
+	// AgentBox's own, connect.useagentbox.dev, first, then the hubs added
+	// (a hub serves Connect's API at its URL followed by /connect).
+	Services []string `json:"services"`
+	// Hub is the hub's URL when Service is a hub's: the machine reaches it
+	// through the hub's tunnel endpoint rather than a Cloudflare Tunnel.
+	Hub string `json:"hub,omitempty"`
 	// Account is who it is linked to, once it is.
 	Account *ConnectAccount `json:"account,omitempty"`
 	// MachineID and Hostname are this machine's on the service; URL is
-	// https://Hostname.
+	// where devices reach it: https://Hostname, or under the hub's URL.
 	MachineID string `json:"machineId,omitempty"`
 	Hostname  string `json:"hostname,omitempty"`
 	URL       string `json:"url,omitempty"`
@@ -74,6 +81,8 @@ type ConnectDevice struct {
 type ConnectLinkRequest struct {
 	// Service is the service to link to; "" is AgentBox's own,
 	// connect.useagentbox.dev, unless AGENTBOX_CONNECT_URL says otherwise.
+	// A hub's own address works too: its service is found from it. One not
+	// in Services yet is added.
 	Service string `json:"service,omitempty"`
 	// Name is what the account's devices list this computer as; "" is its
 	// hostname.
@@ -83,6 +92,9 @@ type ConnectLinkRequest struct {
 // UpdateConnectRequest is PATCH /v1/connect.
 type UpdateConnectRequest struct {
 	RequireApproval *bool `json:"requireApproval,omitempty"`
+	// Services replaces the services offered (ConnectStatus.Services);
+	// AgentBox's own and the one linked to stay whatever it says.
+	Services *[]string `json:"services,omitempty"`
 }
 
 // ConnectApproveRequest is POST /v1/connect/approve.

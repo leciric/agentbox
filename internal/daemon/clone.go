@@ -79,7 +79,7 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 		s.releaseClone(add.Path)
 		return fmt.Errorf("%s already exists: add it as it is, or clone into another folder: %w", add.Path, agent.ErrCloneDestExists)
 	}
-	err = s.startJob(w, "clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
+	j, err := s.launchJob("clone", add.Name, func(ctx context.Context, log io.Writer) (any, error) {
 		p, err := s.cloneAndAdd(ctx, url, add, log)
 		if err != nil {
 			return nil, err
@@ -89,8 +89,12 @@ func (s *Server) cloneProject(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		s.releaseClone(add.Path) // the job, which would have, never ran
+		return err
 	}
-	return err
+	// The job holds the folder now, whatever becomes of this answer: an
+	// asker that hung up before it (an ingress's timeout) and asks again
+	// must find the clone underway, not a folder it may clear.
+	return writeJSON(w, http.StatusAccepted, j)
 }
 
 // reserveClone holds path for one clone, from cloneRequest until
@@ -105,7 +109,8 @@ func (s *Server) reserveClone(path string) error {
 	return nil
 }
 
-// releaseClone ends reserveClone's hold on path; releasing twice is fine.
+// releaseClone ends reserveClone's hold on path. Only the clone that holds
+// it may: one whose reservation was refused never calls it.
 func (s *Server) releaseClone(path string) { s.cloning.Delete(path) }
 
 // cloneRequest checks a project to be cloned from url and fills in what it
@@ -183,12 +188,23 @@ func (s *Server) clearServerCheckout(ctx context.Context, path string) error {
 		return err
 	}
 	for _, p := range projects {
-		if filepath.Clean(p.Root) == path {
+		if sameFolder(p.Root, path) {
 			return nil
 		}
 	}
 	s.logf("clearing %s, left by a removed project, to clone into it again", path)
 	return os.RemoveAll(path)
+}
+
+// sameFolder reports whether a and b are one folder, however spelled: a
+// project's root may be stored as git resolved it, through a link.
+func sameFolder(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 // cloneAndAdd clones url into add.Path and adds it, and takes the clone away

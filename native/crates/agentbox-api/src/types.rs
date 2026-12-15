@@ -1021,6 +1021,8 @@ pub struct CreateAgentRequest {
     pub issue: i64,
     pub project: String,
     #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub title: String,
@@ -1119,6 +1121,29 @@ pub struct MoveResult {
     pub agent_box: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub r#ref: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncedAgent {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub title: String,
+    pub ai: String,
+    pub branch: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub activity: String,
+    pub computer: String,
+    #[serde(rename = "computerName")]
+    pub computer_name: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+    #[serde(rename = "syncedAt")]
+    pub synced_at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub wip: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4371,6 +4396,8 @@ pub struct Fleet {
     pub remote: Vec<RemoteAgent>,
     #[serde(rename = "pullsRefreshing", skip_serializing_if = "is_empty")]
     pub pulls_refreshing: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub elsewhere: Vec<SyncedAgent>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4395,6 +4422,8 @@ pub struct RemoteAgent {
     pub shared: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub here: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub synced: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4413,6 +4442,9 @@ pub struct Machine {
     pub error: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub shared: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: String,
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5683,6 +5715,10 @@ pub struct LANAudit {
 pub struct ConnectStatus {
     pub linked: bool,
     pub service: String,
+    #[serde(deserialize_with = "nullable")]
+    pub services: Vec<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub hub: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<ConnectAccount>,
     #[serde(rename = "machineId", skip_serializing_if = "is_empty")]
@@ -5757,6 +5793,8 @@ pub struct ConnectLinkRequest {
 pub struct UpdateConnectRequest {
     #[serde(rename = "requireApproval", skip_serializing_if = "Option::is_none")]
     pub require_approval: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5815,6 +5853,40 @@ pub struct ConnectOpen {
     pub token: String,
     #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
     pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSync {
+    pub enabled: bool,
+    pub linked: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ProjectSyncComputer>,
+    #[serde(rename = "ownerHere", skip_serializing_if = "is_empty")]
+    pub owner_here: bool,
+    #[serde(deserialize_with = "nullable")]
+    pub computers: Vec<ProjectSyncComputer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSyncComputer {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "lastSynced", skip_serializing_if = "Option::is_none")]
+    pub last_synced: Option<String>,
+    #[serde(rename = "lastTry", skip_serializing_if = "Option::is_none")]
+    pub last_try: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(rename = "approvalCode", skip_serializing_if = "is_empty")]
+    pub approval_code: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSyncRequest {
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

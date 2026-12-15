@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/hostos"
 	"agentbox/internal/state"
 
 	"github.com/coder/websocket"
@@ -164,14 +164,24 @@ func sharePeerFrom(ctx context.Context) (state.SharePeer, bool) {
 	return p, ok
 }
 
+// defaultShareName is what an AgentBox whose user never named it is called:
+// ab-<their computer's name>, so several people's AgentBoxes aren't all
+// "AgentBox" on each other's lists.
+func defaultShareName() string {
+	slug := strings.Trim(shareNameInvalid.ReplaceAllString(strings.ToLower(hostos.ComputerName()), "-"), "-")
+	return "ab-" + cmp.Or(slug, "computer")
+}
+
+var shareNameInvalid = regexp.MustCompile(`[^a-z0-9]+`)
+
+// shareName is what this AgentBox is called on the others: the name its user
+// gave it, or defaultShareName when it has none or still has the old default,
+// "AgentBox" in any case.
 func (s *Server) shareName(ctx context.Context) string {
-	if v, _ := s.store.Setting(ctx, state.SettingShareName); strings.TrimSpace(v) != "" {
+	if v, _ := s.store.Setting(ctx, state.SettingShareName); strings.TrimSpace(v) != "" && !strings.EqualFold(strings.TrimSpace(v), "agentbox") {
 		return strings.TrimSpace(v)
 	}
-	if h, err := os.Hostname(); err == nil && h != "" {
-		return h
-	}
-	return "AgentBox"
+	return defaultShareName()
 }
 
 func (s *Server) shareSlots(ctx context.Context) int {
@@ -257,6 +267,7 @@ func (s *Server) updateShare(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	before := s.shareName(ctx)
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if len([]rune(name)) > state.MaxPhoneNameLen {
@@ -265,6 +276,9 @@ func (s *Server) updateShare(w http.ResponseWriter, r *http.Request) error {
 		if err := s.store.SetSetting(ctx, state.SettingShareName, name); err != nil {
 			return err
 		}
+	}
+	if s.shareName(ctx) != before {
+		s.shareNameChanged(ctx)
 	}
 	s.publishShare(ctx)
 	return s.getShare(w, r)
@@ -469,7 +483,7 @@ func (s *Server) sharePeerOf(w http.ResponseWriter, r *http.Request, addr string
 		}
 		p, err := s.store.SharePeerByToken(r.Context(), token)
 		if err == nil {
-			return p, true
+			return s.sharePeerRenamed(r, p), true
 		}
 		if !errors.Is(err, state.ErrNotFound) {
 			writeLANError(w, http.StatusInternalServerError, err.Error())
@@ -725,6 +739,11 @@ func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.Sha
 		_, _ = fmt.Fprint(w, ": connected\n\n")
 		flusher.Flush()
 	}
+	// What this AgentBox is called, in case it was renamed while the peer was
+	// away (a rename made while it is here arrives as the same event).
+	if send(s.shareNameEvent(r.Context())) != nil {
+		return
+	}
 	for _, change := range s.agentStates() {
 		if project, _, _ := strings.Cut(change.Ref, "/"); p.Shares(project) {
 			data, _ := json.Marshal(change)
@@ -772,6 +791,12 @@ func (s *Server) shareEvents(w http.ResponseWriter, r *http.Request, p state.Sha
 				p = now
 			}
 		case ev := <-events:
+			if ev.Type == shareNameEventType {
+				if send(ev) != nil {
+					return
+				}
+				continue
+			}
 			if ev.Type == api.EventLAN || ev.Type == api.EventShare || !shareNoticeFor(ev.Type, ev.Data, p.ID) {
 				continue
 			}
@@ -824,6 +849,7 @@ var shareNever = []struct {
 	{"stopping agents, or deleting past agents, of every project at once", regexp.MustCompile(`^POST /v1/(agents/stop|archived-agents/delete)/?$`)},
 	{"forking or remaking agents, which its slots can't count yet: make a new agent", regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(fork|recreate)/?$`)},
 	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
+	{"the owner's other machines, which only the owner runs agents on", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/machines/?$`)},
 	{"scheduled tasks, whose agents its slots can't count", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/schedules(/|$)`)},
 }
 

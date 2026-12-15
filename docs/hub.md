@@ -174,21 +174,40 @@ AgentBox daemon in the hub's process, with every agent on the hub's own pool and
 
 It runs from the hub's **server image**, `agentbox-hub:<version>-server` (`packaging/hub/Dockerfile`,
 target `server`): Debian instead of distroless, with git, ssh, Node, gh, Codex and its ACP adapter
-at the versions the agents' image pins. Claude Code and its adapter, which may not be redistributed,
+at the versions the agents' image pins, which the leads use as they are. Claude Code and its adapter, which may not be redistributed,
 are installed on the data volume the first time the container starts. It runs as an unprivileged user
 whose home is on that volume, so the AI tools' sign-ins survive restarts.
 
 With the Helm chart, turn on `server.enabled` and set `hub.replicas=1`, which the chart insists on: one
-daemon owns the data. The hub then gets the server image and `--agentbox --agentbox-data
-/var/lib/agentbox`, a PVC of its own there (`server.persistence`: size, storage class or an existing
+daemon owns the data. The hub then gets the server image, `--agentbox --agentbox-data
+/var/lib/agentbox` and `--web` (the app, built into the image, at the hub's root), a PVC of its own there (`server.persistence`: size, storage class or an existing
 claim), is replaced rather than rolled on upgrade, and has `server.resources` (a few GB of memory, for
-the leads) instead of `hub.resources`. The hub's database is unchanged.
+the leads) instead of `hub.resources`. The hub's database is unchanged; on Postgres it is still one hub,
+with none of the replicas' internal port.
 
 ```bash
 helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox --reset-then-reuse-values \
   --set server.enabled=true --set hub.replicas=1 --set server.persistence.size=100Gi \
   --set runnerSecret.existingSecret=agentbox-runner
 ```
+
+### Behind an Ingress
+
+Set `hub.trustedProxies` (`--trusted-proxies`, or `AGENTBOX_HUB_TRUSTED_PROXIES`, outside the chart)
+to the addresses of the Ingress controller or load balancer in front of the hub, usually the cluster's
+pod CIDR:
+
+```bash
+helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox --reset-then-reuse-values \
+  --set 'hub.trustedProxies={10.244.0.0/16}'
+```
+
+The hub then takes each request's client from the `X-Forwarded-For` those proxies add, read from the
+right, and ignores whatever a client put there itself. Without it, every request seems to come from
+the Ingress controller. Every phone behind it shares that one address for the pairing limiter, so a
+few wrong pairing codes from one phone lock every phone out of pairing with the AgentBox server for ten
+minutes. The same goes for the hub's limits on failed sign-ins. Never list a range that clients
+connect from directly: they could then claim any address.
 
 ### Continue on another machine
 

@@ -1,7 +1,9 @@
 package hub
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -55,11 +58,19 @@ type Server struct {
 	// Entra signs users in with their Microsoft account (entra.go); nil
 	// offers no such button.
 	Entra *Entra
+	// GitHub signs users in with their GitHub account (github.go); nil
+	// offers no such button.
+	GitHub *GitHub
 	// EveryoneAdmin gives every signed-in user the owner's rights, for a
 	// team's hub (admin in users.go): the agent pool, its graph and history,
 	// and its users. The owner alone still recovers the hub with a setup
 	// link and can't be removed. Off, only the owner is its admin.
 	EveryoneAdmin bool
+	// TrustedProxies are the addresses of the proxies in front of the hub
+	// (an Ingress controller, a load balancer that terminates HTTP), whose
+	// X-Forwarded-For it believes (clientIP). Empty: none, and each
+	// request's client is the address it came from.
+	TrustedProxies []netip.Prefix
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int
@@ -95,8 +106,11 @@ type Server struct {
 
 	tunnelMu sync.Mutex // making and removing tunnels
 	claimMu  sync.Mutex // taking setup links
-	mu       sync.Mutex
-	tunnels  map[string]*tunnel // connected environments, by ID
+	// localMu keeps ServeLocal's choice of its environment apart from
+	// deleting one: a delete either goes first or sees it served.
+	localMu sync.Mutex
+	mu      sync.Mutex
+	tunnels map[string]*tunnel // connected environments, by ID
 	// local is the environment the hub serves in its own process
 	// (ServeLocal), or "".
 	local string
@@ -116,6 +130,10 @@ type Server struct {
 	poolClosing bool
 	queued      chan struct{}
 	poolUpkept  time.Time
+
+	// connectSigningKey signs the hub's requests to computers linked
+	// through its Connect API (connectapi.go), once loaded.
+	connectSigningKey ed25519.PrivateKey
 }
 
 type tunnel struct {
@@ -215,6 +233,7 @@ func (s *Server) Handler() http.Handler {
 	s.mcpRoutes(mux, h)
 	s.poolRoutes(h)
 	s.userRoutes(h)
+	s.connectRoutes(mux)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))
@@ -234,6 +253,12 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 // webApp serves the web app's files, and its index.html for any other path.
+// The page names its assets relative to itself (desktop/vite.config.mts's
+// base './', which a daemon serving it at /phone/ needs), so opened at a
+// deeper path, like /a/b, it would ask for /a/assets/…: it's told its base
+// is / instead. A file that isn't there, such as a script of the build
+// before an upgrade, is a 404 rather than the page, which the browser
+// would refuse to run as a script and show nothing.
 func webApp(files fs.FS) http.Handler {
 	server := http.FileServerFS(files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -243,16 +268,31 @@ func webApp(files fs.FS) http.Handler {
 				server.ServeHTTP(w, r)
 				return
 			}
+			if webFile(path) {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		index, err := fs.ReadFile(files, "index.html")
 		if err != nil {
 			http.Error(w, "this hub has no web app", http.StatusNotFound)
 			return
 		}
+		if strings.Contains(path, "/") {
+			index = bytes.Replace(index, []byte("<head>"), []byte(`<head><base href="/">`), 1)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(index)
 	})
+}
+
+// webFile says a path names a file, such as assets/web-1a2b.js or
+// favicon.ico, rather than a place in the app: its last part has an
+// extension, or it's in assets/.
+func webFile(path string) bool {
+	last := path[strings.LastIndex(path, "/")+1:]
+	return strings.HasPrefix(path, "assets/") || strings.Contains(path, "/assets/") || strings.Contains(last, ".")
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) error {
@@ -328,12 +368,79 @@ func bearer(r *http.Request) string {
 	return strings.TrimSpace(token)
 }
 
-func clientIP(r *http.Request) string {
+// clientIP is the address a request came from: the peer's, unless the peer
+// is one of TrustedProxies, when it is the X-Forwarded-For entry the last
+// proxy outside them added. Read from the right, entries only a trusted
+// proxy can have written: what a client put in the header itself is to their
+// left, and is never taken. Behind an Ingress without this, every phone and
+// browser is the Ingress, and the limits on failed sign-ins and pairing
+// codes, and the AgentBox server's on phones' codes (which it is passed in
+// X-Forwarded-For), lock out everyone for one person's mistakes.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if !s.trustedProxy(host) {
+		return host
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hops = append(hops, h)
+			}
+		}
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		ip, err := netip.ParseAddr(hops[i])
+		if err != nil {
+			// Not an address: nothing to its left can be believed either.
+			return host
+		}
+		host = ip.Unmap().String()
+		if !s.trustedProxy(host) {
+			return host
+		}
 	}
 	return host
+}
+
+// trustedProxy reports whether addr is one of TrustedProxies.
+func (s *Server) trustedProxy(addr string) bool {
+	if len(s.TrustedProxies) == 0 {
+		return false
+	}
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, p := range s.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies reads TrustedProxies from a list separated by commas
+// or spaces of addresses (10.0.0.7) and ranges (10.0.0.0/8).
+func ParseTrustedProxies(v string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(f)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxies: %q is neither an address nor a range like 10.0.0.0/8", f)
+		}
+		ip = ip.Unmap()
+		out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return out, nil
 }
 
 // tooManyFailures reports whether an address failed to sign in 10 times in the
@@ -405,7 +512,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if !sameOrigin(r) {
 		return errOrigin
 	}
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.tooManyFailures(ip, false) {
 		return httpError{http.StatusTooManyRequests, "too many failed sign-ins from this address: try again in a few minutes"}
 	}
@@ -513,11 +620,17 @@ func (s *Server) createEnvironment(w http.ResponseWriter, r *http.Request) error
 // addEnvironment adds an environment, and its token. With another name taken,
 // rename gives it the first free one of name-2, name-3…; without, it fails.
 func (s *Server) addEnvironment(ctx context.Context, u User, name string, rename bool) (Environment, string, error) {
+	return s.addEnvironmentWith(ctx, u, name, rename, "")
+}
+
+// addEnvironmentWith is addEnvironment for a computer linked through
+// Connect with connectKey, or none.
+func (s *Server) addEnvironmentWith(ctx context.Context, u User, name string, rename bool, connectKey string) (Environment, string, error) {
 	if !namePatten.MatchString(name) {
 		return Environment{}, "", fmt.Errorf("%q can't name an environment: use lowercase letters, digits and dashes, like vps or home-pc", name)
 	}
 	token := newToken(environmentPrefix)
-	e := Environment{ID: newID("env_"), OwnerID: u.ID, Name: name, TokenHash: hashToken(token), CreatedAt: time.Now()}
+	e := Environment{ID: newID("env_"), OwnerID: u.ID, Name: name, TokenHash: hashToken(token), CreatedAt: time.Now(), ConnectKey: connectKey}
 	for n := 2; ; n++ {
 		err := s.Store.CreateEnvironment(ctx, e)
 		if err == nil {
@@ -553,10 +666,14 @@ func (s *Server) deleteEnvironment(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	s.localMu.Lock()
 	if e.ID == s.localEnvironment() {
+		s.localMu.Unlock()
 		return errLocalEnvironment
 	}
-	if err := s.Store.DeleteEnvironment(r.Context(), e.ID); err != nil {
+	err = s.Store.DeleteEnvironment(r.Context(), e.ID)
+	s.localMu.Unlock()
+	if err != nil {
 		return err
 	}
 	s.closeEnvironment(r.Context(), e.ID)
@@ -609,7 +726,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	version, hostname := r.Header.Get(hubapi.HeaderVersion), r.Header.Get(hubapi.HeaderHostname)
-	if t := s.attachEnvironment(r.Context(), e, session, nil, version, hostname, clientIP(r)); t != nil {
+	if t := s.attachEnvironment(r.Context(), e, session, nil, version, hostname, s.clientIP(r)); t != nil {
 		s.holdEnvironment(r.Context(), e, t, version, hostname)
 	}
 	return nil
@@ -716,6 +833,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if e.ConnectKey != "" {
+		// Linked through Connect: it serves the hub only what a device
+		// reaches with its own credentials (connectapi.go).
+		return httpError{http.StatusForbidden, fmt.Sprintf("%s was linked through AgentBox Connect: open it from the AgentBox app's computers, not through the hub's API", e.Name)}
+	}
 	t := s.heldEnvironment(e.ID)
 	if (t == nil || s.draining.Load()) && s.forward(w, r, tunnelEnvironment, e.ID) {
 		return nil
@@ -778,7 +900,7 @@ func (s *Server) listPeers(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := make([]hubapi.HubEnvironment, 0, len(envs))
 	for _, e := range envs {
-		if e.ID != self.ID {
+		if e.ID != self.ID && e.ConnectKey == "" {
 			out = append(out, s.toAPIEnvironment(r.Context(), e))
 		}
 	}
@@ -794,7 +916,7 @@ func (s *Server) peerProxy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	e, err := s.Store.Environment(r.Context(), r.PathValue("id"))
-	if err != nil || e.OwnerID != self.OwnerID || e.ID == self.ID {
+	if err != nil || e.OwnerID != self.OwnerID || e.ID == self.ID || e.ConnectKey != "" {
 		return httpError{http.StatusNotFound, "no such environment"}
 	}
 	t := s.heldEnvironment(e.ID)

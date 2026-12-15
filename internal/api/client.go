@@ -157,6 +157,13 @@ func (c *Client) Fleet(ctx context.Context, project string) (Fleet, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/fleet", nil, &out)
 }
 
+// Machines lists a project's other machines (hub, AgentBox Connect, paired),
+// each with whether it is online and has the project, and its State.
+func (c *Client) Machines(ctx context.Context, project string) ([]Machine, error) {
+	var out []Machine
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/machines", nil, &out)
+}
+
 // StartHeavy asks, inside an agent, to start a heavy command, waiting while
 // the VM's memory is under pressure (HeavyRequest).
 func (c *Client) StartHeavy(ctx context.Context, req HeavyRequest) (HeavyStart, error) {
@@ -1564,6 +1571,14 @@ func (c *Client) Recreate(ctx context.Context, ref string, req RecreateRequest) 
 func (c *Client) Move(ctx context.Context, ref string, req MoveRequest) (Job, error) {
 	var out Job
 	return out, c.agentDo(ctx, http.MethodPost, ref, "/move", req, &out)
+}
+
+// SyncedAgents lists the agents the user's other computers carry on in
+// project, when it is synced with them; Move with To "local" carries one on
+// here.
+func (c *Client) SyncedAgents(ctx context.Context, project string) ([]SyncedAgent, error) {
+	var out []SyncedAgent
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/synced-agents", nil, &out)
 }
 
 // CheckMigration compares the daemon's state with the state.db it was made from.

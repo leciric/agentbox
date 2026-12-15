@@ -712,30 +712,32 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 	}
 }
 
-// describeMachines lists the hub account's other machines for list_resources.
+// describeMachines lists the other machines a lead can direct agents on, for
+// list_resources: the hub account's, the AgentBox Connect account's other
+// computers, and paired AgentBoxes' computers, each saying where it is from.
 func describeMachines(machines []api.Machine) string {
 	if len(machines) == 0 {
-		return "This hub account has no other machine, and no paired AgentBox runs agents for this project. Agents run here."
+		return "There is no other machine: no hub account's, no other computer of this AgentBox Connect account, and no paired AgentBox runs agents for this project. Agents run here."
 	}
 	var b strings.Builder
 	for _, m := range machines {
 		fmt.Fprintf(&b, "- %s", m.Name)
-		if m.Hostname != "" && m.Hostname != m.Name {
+		if m.Hostname != "" && m.Hostname != m.Name && m.From != api.MachineFromConnect {
 			fmt.Fprintf(&b, " (%s)", m.Hostname)
 		}
-		if m.Shared {
-			b.WriteString(" (a paired AgentBox's computer: agents there run on its user's AI accounts and GitHub access, for them)")
-		}
 		switch {
-		case !m.Online:
-			b.WriteString(": offline")
-		case m.Error != "":
-			fmt.Fprintf(&b, ": reachable, but couldn't say whether it has this project: %s", m.Error)
-		case m.HasProject:
-			fmt.Fprintf(&b, ": reachable, has this project as %s", m.Project)
-		default:
-			b.WriteString(": reachable, doesn't have this project yet (create_agent with machine clones it)")
+		case m.Shared || m.From == api.MachineFromShare:
+			b.WriteString(" (a paired AgentBox's computer: agents there run on its user's AI accounts and GitHub access, for them)")
+		case m.From == api.MachineFromConnect:
+			b.WriteString(" (from AgentBox Connect, this account's other computer)")
+		case m.From == api.MachineFromHub:
+			b.WriteString(" (from the hub account)")
 		}
+		state := api.MachineState(m)
+		if !m.HasProject && m.Online && m.Error == "" && m.From != api.MachineFromConnect {
+			state = "reachable, doesn't have this project yet (create_agent with machine clones it)"
+		}
+		fmt.Fprintf(&b, ": %s", state)
 		b.WriteString("\n")
 	}
 	return b.String()

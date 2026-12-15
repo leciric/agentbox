@@ -106,6 +106,26 @@ AgentBox Connect is optional, and every other way to reach your computers keeps 
 Connect runs alongside all of these. If a computer is signed in to Connect and also uses a phone
 tunnel or a hub, each keeps its own address.
 
+## Your team's own hub
+
+A hub (`agentbox-hub`) is an AgentBox Connect service too. Everything on this page works the same
+with it; only the address you sign in to changes, and the accounts are the hub's: its users sign in
+with Microsoft, GitHub, or a browser approved from a device already signed in.
+
+- **A computer**: in **Settings → Computers**, click **Add a hub**, type the hub's address (such as
+  `https://hub.example.com`) and sign in. From a terminal:
+  `agentbox connect --service https://hub.example.com`. The computer is then reached through the hub,
+  at an address under it, instead of a Cloudflare Tunnel of its own.
+- **Your phone**: under AgentBox Connect, type the hub's address and sign in. The hubs you signed in
+  to before are listed there.
+
+AgentBox's own service stays in the list: you choose which one to sign in to.
+
+Before this, computers and the app signed in to a hub with a pairing code. Those that did keep
+working: the app still lists the hubs it signed in to, and a computer connected to a hub as an
+environment stays connected. To connect a new one, sign in through Connect as above.
+`agentbox remote connect` now only takes an environment's token (`--token`).
+
 ## What it costs and what is kept
 
 Connect is free. An account can link up to 10 computers. The service keeps:

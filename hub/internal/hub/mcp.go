@@ -353,7 +353,7 @@ func validRedirect(uri string) bool {
 // and where it may be sent back to. Anyone can call it, so registrations are
 // capped, and the ones nobody signed in with are dropped after a day.
 func (s *Server) oauthRegister(w http.ResponseWriter, r *http.Request) error {
-	if s.tooManyFailures("register:"+clientIP(r), true) {
+	if s.tooManyFailures("register:"+s.clientIP(r), true) {
 		return oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many registrations from this address: try again in a few minutes")
 	}
 	var req struct {

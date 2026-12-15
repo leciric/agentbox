@@ -16,12 +16,17 @@ import { Switch } from './ui/switch';
 // daemon serves the app's web version to phones paired here with a QR code.
 // Reach from anywhere puts the same page on the internet through a Cloudflare
 // Tunnel the daemon runs (internal/daemon/lantunnel.go).
+//
+// On an AgentBox server (server), phones reach the daemon through its hub, at
+// the hub's /phone/ (agentbox-hub --agentbox), which is the address phones
+// pair with: no port is opened on a network and there is no tunnel to run,
+// so turning it on asks nothing and Reach from anywhere is left out.
 
 function useLAN() {
   return useQuery({ queryKey: ['lan'], queryFn: api.lan });
 }
 
-export function PhoneChat() {
+export function PhoneChat({ server = false }: { server?: boolean }) {
   const t = useT();
   const lan = useLAN();
   const queryClient = useQueryClient();
@@ -74,8 +79,8 @@ export function PhoneChat() {
   return (
     <SettingRow
       label={t('defaults.phone.chatLabel')}
-      description={t('defaults.phone.chatDescription')}
-      details={t('defaults.phone.chatDetails', { port: st?.port ?? 7780 })}
+      description={server ? t('defaults.phone.serverChatDescription') : t('defaults.phone.chatDescription')}
+      details={server ? t('defaults.phone.serverChatDetails') : t('defaults.phone.chatDetails', { port: st?.port ?? 7780 })}
       control={
         st?.enabled ? (
           <Switch
@@ -86,7 +91,19 @@ export function PhoneChat() {
             onCheckedChange={() => save.mutate(false)}
           />
         ) : (
-          <Button size="sm" variant="primary" data-phone-start disabled={save.isPending || !st} onClick={() => setConfirming(true)}>
+          <Button
+            size="sm"
+            variant="primary"
+            data-phone-start
+            disabled={save.isPending || !st}
+            onClick={() => {
+              // A server's phones come through its hub: nothing is opened
+              // on a network to ask about first.
+              if (!server) return setConfirming(true);
+              wantQR.current = true;
+              save.mutate(true);
+            }}
+          >
             <Smartphone className="size-3.5" /> {t('defaults.phone.pair')}
           </Button>
         )
@@ -103,8 +120,8 @@ export function PhoneChat() {
       />
       {st?.enabled && (
         <div className="grid gap-3">
-          <SettingNote tone="warning">{t('defaults.phone.plainHttp')}</SettingNote>
-          {!st.tunnel.enabled && <SettingNote>{t('defaults.phone.httpsOnly')}</SettingNote>}
+          {!server && <SettingNote tone="warning">{t('defaults.phone.plainHttp')}</SettingNote>}
+          {!server && !st.tunnel.enabled && <SettingNote>{t('defaults.phone.httpsOnly')}</SettingNote>}
           {st.tunnel.url && !st.listening ? null : st.listening && st.urls.length > 0 ? (
             <SettingNote>
               {st.urls.length > 1

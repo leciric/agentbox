@@ -442,6 +442,7 @@
         <div class="row">
           <a class="btn primary" href="/hub/connect?next=/hub/">Connect this browser</a>
           {{if .Entra}}<a class="btn" data-entra href="/hub/auth/entra/login?next=/hub/">Sign in with Microsoft</a>{{end}}
+          {{if .GitHub}}<a class="btn" data-entra href="/hub/auth/github/login?next=/hub/">Sign in with GitHub</a>{{end}}
         </div>
       </section>
       {{template "passwords" .}}
@@ -493,13 +494,17 @@
           <p style="margin-top: 16px">Or, if you linked your Microsoft account to this hub:</p>
           <a class="btn" data-entra href="/hub/auth/entra/login?next={{.Next}}">Sign in with Microsoft</a>
         {{end}}
+        {{if .GitHub}}
+          <p style="margin-top: 16px">Or, if your GitHub account has an email added to this hub:</p>
+          <a class="btn" data-entra href="/hub/auth/github/login?next={{.Next}}">Sign in with GitHub</a>
+        {{end}}
       {{end}}
     </section>
   {{end}}
 
   {{if eq .Page "entra"}}
     <section class="panel">
-      <h2>Sign in with Microsoft</h2>
+      <h2>Sign in with {{.Provider}}</h2>
       <p class="error">{{.Error}}</p>
       <a class="btn primary" href="/hub/">Back to the hub</a>
     </section>

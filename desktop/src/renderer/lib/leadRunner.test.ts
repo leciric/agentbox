@@ -74,6 +74,10 @@ test("a lead runs its session's tool and account, an agent its own", () => {
   assert.equal(leadOn(lead, { tool: 'claude', account: 'work' } as T.ChatSession).claudeAccount, 'work');
   const agent = { name: 'agent-01', ai: 'claude', claudeAccount: 'personal' } as T.Agent;
   assert.equal(leadOn(agent, { tool: 'codex' } as T.ChatSession), agent);
+  // A session other than the first runs under lead.<session>: its tool counts
+  // too, or its composer asks for a Claude Code login it doesn't need.
+  const other = { name: 'lead.prod-login-500s', ai: 'claude', claudeAccount: 'personal' } as T.Agent;
+  assert.equal(leadOn(other, { tool: 'gemini' } as T.ChatSession).ai, 'gemini');
 });
 
 test('the 5-hour reading is gone once its window has started again', () => {

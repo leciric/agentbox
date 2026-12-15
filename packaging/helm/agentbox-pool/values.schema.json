@@ -30,7 +30,14 @@
             "existingClaim": { "type": "string" }
           }
         },
-        "resources": { "type": "object" }
+        "resources": { "type": "object" },
+        "leads": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": { "type": "object" }
+          }
+        }
       }
     },
     "hub": {

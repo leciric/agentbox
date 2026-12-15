@@ -27,6 +27,8 @@
 #     -t <registry>/agentbox-hub:1.2.3-server .
 
 ARG GO_VERSION=1.27.5
+# The Node the app builds with: mise.toml's, the LTS.
+ARG NODE_VERSION=lts
 
 # ---- the hub, built natively and cross-compiled for the target ----
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS build
@@ -36,14 +38,16 @@ ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi).
+# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi), once
+# -tags noagentbox leaves out --agentbox's daemon (agentbox_daemon.go), which
+# imports internal/ and is the server target's alone.
 COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
 # is the default data directory: a volume mounted there keeps the database, and
 # one that isn't is writable by the user below all the same.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags noagentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
 
 # ---- the server's binaries: the hub, which then imports the daemon, and the
@@ -57,10 +61,23 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags agentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
       -o /out/agentbox ./cmd/agentbox
+
+# ---- the app for a browser (desktop/out/web), which the server serves at its
+# root with --web: the desktop app's renderer, built once for every platform ----
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-trixie-slim AS web
+WORKDIR /src/desktop
+# The renderer only: no Electron binary to download.
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+COPY desktop/package.json desktop/package-lock.json ./
+RUN npm ci --no-audit --no-fund --loglevel=error
+# What's new renders the repository's CHANGELOG.md (scripts/release-notes.mjs).
+COPY CHANGELOG.md /src/CHANGELOG.md
+COPY desktop ./
+RUN npm run build && test -f out/web/index.html
 
 # ---- the AgentBox server image (--target server) ----
 #
@@ -72,7 +89,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # redistributed (internal/image/published.go `unpublished`), so
 # server-entrypoint.sh installs them on the data volume the first time the
 # container starts, from Anthropic's and npm's registries, at the versions
-# tools.txt pins, and finds them there afterwards.
+# tools.txt pins, and finds them there afterwards. A lead takes what is on
+# the PATH at the pinned version (internal/agent pinnedOnPath,
+# internal/codex), rather than installing its own copy. It also serves the
+# app at its root (--web), built in the `web` stage.
 #
 # Runs as the same unprivileged user as the hub image (65532), with HOME on
 # the data volume (/var/lib/agentbox/home): the tools' logins and settings
@@ -134,24 +154,26 @@ COPY --from=build-server /out/agentbox-hub /usr/local/bin/agentbox-hub
 RUN ln -s /usr/local/bin/agentbox-hub /agentbox-hub
 COPY --from=build-server /out/agentbox /usr/local/bin/agentbox
 COPY --chmod=0755 packaging/hub/server-entrypoint.sh /usr/local/bin/agentbox-server-entrypoint
+# The app, served at the hub's root (the CMD's --web).
+COPY --from=web /src/desktop/out/web /usr/local/share/agentbox/web
 
 USER 65532:65532
 # Not HOME: on a fresh volume mounted at /var/lib/agentbox, the runtime would
 # make a missing working directory as root, and HOME must be the user's.
 # server-entrypoint.sh makes HOME and changes into it.
 WORKDIR /var/lib/agentbox
-# Quick proof, as the user, that the baked tools run; HOME is left empty, for
-# the volume.
+# Quick proof, as the user, that the baked tools run. HOME goes afterwards:
+# server-entrypoint.sh makes it, as the user, on the volume or not.
 RUN node --version && gh --version | head -n 1 && codex --version && command -v codex-acp \
  && git --version && ssh -V && agentbox version \
- && find "$HOME" -mindepth 1 -delete
+ && rm -rf "$HOME"
 
 ENV AGENTBOX_HUB_DB=sqlite:/data/hub.db
 EXPOSE 8080
 VOLUME ["/var/lib/agentbox"]
 # tini reaps what the leads' tools leave behind (git, node, ssh).
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/agentbox-server-entrypoint"]
-CMD ["--listen", "0.0.0.0:8080", "--agentbox", "--agentbox-data", "/var/lib/agentbox"]
+CMD ["--listen", "0.0.0.0:8080", "--agentbox", "--agentbox-data", "/var/lib/agentbox", "--web", "/usr/local/share/agentbox/web"]
 
 # ---- the hub image: CA certificates, tzdata, the unprivileged user (65532) ----
 # Last, so it is what a build with no --target makes.

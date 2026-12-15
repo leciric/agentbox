@@ -12,7 +12,7 @@ import { drop } from '../lib/sidebar';
 import { useSections } from '../lib/useSections';
 import { formatTokens } from '../lib/chat';
 import { choiceName, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../lib/modelChoices';
-import { cn, errorMessage } from '../lib/utils';
+import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { ModelByName } from './ModelByName';
 import { ProjectHooks } from './ProjectHooks';
 import { aiLabel } from './state';
@@ -29,6 +29,7 @@ import { Switch } from './ui/switch';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
 import { withoutServerGroups } from '../lib/server';
+import { projectSharingGroup } from './ProjectSharing';
 import { ServerNote, useServer } from './ServerOff';
 
 // The settings that belong to one project rather than to the whole
@@ -269,6 +270,13 @@ export function projectSettingGroups(project: T.Project, agents?: T.Agent[]): Se
           modified: project.nesting,
           render: () => <NestingToggle project={project} />,
         },
+        {
+          id: 'sync',
+          description: t('defaults.project.mySyncDescription'),
+          label: t('defaults.project.mySyncLabel'),
+          keywords: t('defaults.project.mySyncKeywords'),
+          render: () => <SyncToggle project={project} />,
+        },
         // The ports an iOS project's agents may forward to the Mac, for the
         // simulator's apps: none until the user names them.
         ...(project.ios
@@ -417,6 +425,9 @@ export function projectSettingGroups(project: T.Project, agents?: T.Agent[]): Se
         },
       ],
     },
+    // Who the project is shared with: a local project only, since a remote
+    // one is somebody else's.
+    ...(project.remote ? [] : [projectSharingGroup(project)]),
     {
       id: 'tests',
       title: t('defaults.project.groupTests'),
@@ -1404,6 +1415,68 @@ function NestingToggle({ project }: { project: T.Project }) {
         />
       }
     />
+  );
+}
+
+// SyncToggle is the project's "Sync with my computers" (internal/daemon/
+// projectsync.go): the project's settings, notes, memory, chats and agents'
+// records kept in step with the user's other Connect computers. Once on, it
+// says which computer owns the settings and how each other one last answered.
+// The daemon sends the project event when this changes; the query is also
+// asked again every 15 seconds so "last synced" stays fresh.
+function SyncToggle({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const key = ['projectSync', project.name];
+  const q = useQuery({ queryKey: key, queryFn: () => api.projectSync(project.name), refetchInterval: 15_000 });
+  const sync = q.data;
+  const save = useMutation({
+    mutationFn: (enabled: boolean) => api.setProjectSync(project.name, enabled),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(key, updated);
+      toast(updated.enabled ? t('defaults.project.mySyncOnToast', { name: project.name }) : t('defaults.project.mySyncOffToast', { name: project.name }));
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const linked = sync?.linked === true;
+
+  return (
+    <SettingRow
+      label={t('defaults.project.mySyncLabel')}
+      htmlFor="project-sync"
+      description={t('defaults.project.mySyncDescription')}
+      details={t('defaults.project.mySyncDetails')}
+      control={
+        <Switch
+          id="project-sync"
+          data-project-sync
+          checked={save.isPending ? save.variables : (sync?.enabled ?? false)}
+          disabled={!sync || (!linked && !sync.enabled)}
+          onCheckedChange={(on) => save.mutate(on)}
+        />
+      }
+    >
+      {sync && !linked && <SettingNote>{t('defaults.project.mySyncNotLinked')}</SettingNote>}
+      {sync?.enabled && (
+        <div className="flex min-w-0 flex-col gap-2" data-project-sync-state>
+          <SettingNote>{sync.ownerHere ? t('defaults.project.mySyncOwnerHere') : sync.owner ? t('defaults.project.mySyncOwnerThere', { name: sync.owner.name }) : null}</SettingNote>
+          {sync.computers.length === 0 ? (
+            <SettingNote>{t('defaults.project.mySyncNone')}</SettingNote>
+          ) : (
+            <ul className="flex min-w-0 flex-col gap-1.5" aria-label={t('defaults.project.mySyncComputers')}>
+              {sync.computers.map((c) => (
+                <li key={c.id} className="flex min-w-0 flex-col text-caption" data-project-sync-computer={c.id}>
+                  <span className="min-w-0 truncate font-medium text-primary">{c.name}</span>
+                  <span className="min-w-0 truncate text-subtle">{c.lastSynced ? t('defaults.project.mySyncLast', { when: timeAgo(c.lastSynced) }) : t('defaults.project.mySyncNever')}</span>
+                  {c.error && <span className="min-w-0 break-words text-red-400">{c.error}</span>}
+                  {c.approvalCode && <span className="min-w-0 break-words text-amber-300">{t('defaults.project.mySyncApprove', { code: c.approvalCode, name: c.name })}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </SettingRow>
   );
 }
 

@@ -204,9 +204,11 @@ func TestForwardArgs(t *testing.T) {
 	t.Setenv("AGENTBOX_SOCKET", "/Users/alice/sock")
 	t.Setenv("AGENTBOX_PREVIEW_ADDR", "127.0.0.1:17777")
 	got := vm.ForwardArgs("/Users/alice/app", []string{"create", "app", "--name", "it's mine"})
+	hostName, _ := os.Hostname()
 	want := []string{vm.Limactl, "shell", "--workdir", "/Users/alice/app", "agentbox", "--", "env",
 		hostos.Env + "=" + goos(), hostos.HomeEnv + "=" + vm.Home, "AGENTBOX_WORKTREES=", paths.SharedWorktreesEnv + "=" + filepath.Join(vm.Paths.Data, "worktrees"),
 		"AGENTBOX_MEDIA=" + filepath.Join(vm.Paths.Data, "media"),
+		hostos.NameEnv + "=" + hostName,
 		hostos.InstallIDFileEnv + "=" + filepath.Join(vm.Paths.Config, "install-id"),
 		"AGENTBOX_PREVIEW_ADDR=127.0.0.1:17777",
 		"/usr/local/bin/agentbox", "create", "app", "--name", "it's mine"}

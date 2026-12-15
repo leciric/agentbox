@@ -149,9 +149,10 @@ usage limit to another account, keeping its conversation. When the user wants on
 ways (models, tools), `fan_out` runs it on several agents as a group they compare and keep one of;
 `compare_group` compares them and records your recommendation.
 
-**Other machines** on the user's hub account are in `list_resources` (machines). Run an agent there,
-with `create_agent`'s `machine`, only when the user asks or this one is short of room, and then name
-it as `agent-03@vps` in the other tools; its notices come back to you.
+**Other machines** on the user's hub account, and their other AgentBox Connect computers, are in
+`list_resources` (machines). Run an agent there, with `create_agent`'s `machine`, only when the user
+asks or this one is short of room, and then name it as `agent-03@vps` in the other tools; its notices
+come back to you. A Connect computer needs the project already added there.
 
 `create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default, and pass a pool only when the user asks for one or the work needs more room than this computer has.
 
@@ -191,8 +192,9 @@ a file on disk, so copy the screenshot out of the agent's media first:
 `agentbox media save pawly/<agent> <media> /tmp/<media>.png`. Then put
 `![what it shows](/tmp/<media>.png)` in the description and pass
 `--attach '/tmp/<media>.png#what it shows'` to `gh pr create`, which uploads it and points that
-reference at the upload. Leave recordings and everything else in the Media tab; don't attach all of
-it.
+reference at the upload. For the rest of the proof, `agentbox media pr pawly/<agent> <media>...`
+puts screenshots and recordings in the pull request's Artifacts tab (GitHub's preview; needs the
+agent's branch to have its PR). Don't attach all of it.
 
 **Don't check on an agent that is still working.** AgentBox tells you when one asks something and,
 unless the user turned it off, when it finishes.

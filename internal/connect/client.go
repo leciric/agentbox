@@ -156,6 +156,54 @@ type Linked struct {
 	TunnelToken string  `json:"tunnelToken"`
 	ServiceKey  string  `json:"serviceKey"`
 	Service     string  `json:"service"`
+	// Transport is hubapi.ConnectTransportHub from a self-hosted hub: the
+	// tunnel token is an environment token for Hub's tunnel endpoint, and
+	// Machine.URL, under the hub, is where devices reach this machine.
+	// Empty from Connect itself: a Cloudflare Tunnel to Machine.Hostname.
+	Transport string `json:"transport,omitempty"`
+	Hub       string `json:"hub,omitempty"`
+}
+
+// Discover finds the Connect service at raw, the address someone typed: a
+// service answers its endpoints at /.well-known/agentbox-connect, and a hub
+// does at its root too, naming its service (the hub's URL followed by
+// /connect). An address that doesn't answer is taken as the service itself.
+func Discover(ctx context.Context, hc *http.Client, raw string) string {
+	raw = strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Second}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw+"/.well-known/agentbox-connect", nil)
+	if err != nil {
+		return raw
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return raw
+	}
+	defer func() { _ = res.Body.Close() }()
+	var wk struct {
+		Service string `json:"service"`
+		Issuer  string `json:"issuer"`
+	}
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&wk) != nil {
+		return raw
+	}
+	if svc := strings.TrimSuffix(cmpOr(wk.Service, wk.Issuer), "/"); svc != "" && strings.HasPrefix(svc, raw) {
+		// Only one under what was typed: an answer can't send the machine
+		// to another site.
+		return svc
+	}
+	return raw
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // FinishLink collects the answer to a link: ErrPending until the code is

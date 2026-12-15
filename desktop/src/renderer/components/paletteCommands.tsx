@@ -190,6 +190,8 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
   // On an AgentBox server every machine is a pool's (lib/server.ts).
   const server = useServer();
   const pooled = !!server || (here ? onPool(agentOf(here)) : false);
+  // A server's phones pair through its hub, from the app (SettingsView).
+  const phones = local || (!('web' in window.agentbox) && !!server);
   const android = !pooled && (!here || !!hereProject?.android);
 
   const actions: PaletteAction[] = [
@@ -283,7 +285,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     // AgentBox-wide things to do.
     action('add-connector', Plug, () => openSetting('connectors', 'connectors', { selector: '[data-settings-section="connectors"] [data-connectors-import]', click: true })),
     action('add-skill', Wand2, () => openSetting('skills', 'skills', { selector: '[data-settings-section="skills"] [data-skills-import]', click: true })),
-    ...(local ? [action('connect-phone', Smartphone, () => openSetting('computers', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
+    ...(phones ? [action('connect-phone', Smartphone, () => openSetting('computers', 'phone-chat', { selector: '[data-phone-start]', click: true }))] : []),
     action('add-computer', MonitorSmartphone, () => openSetting('computers', 'computers-hubs')),
     ...computers
       .filter((c) => !c.current)
@@ -328,7 +330,7 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
         }),
       ),
     ...[
-      ...computersGroups(local).map((g) => ({ g, section: 'computers', where: `${t('settings.section.computers.title')} · ${g.title}`, icon: MonitorSmartphone })),
+      ...computersGroups(local, !local && phones).map((g) => ({ g, section: 'computers', where: `${t('settings.section.computers.title')} · ${g.title}`, icon: MonitorSmartphone })),
       ...(local ? shareGroups().map((g) => ({ g, section: 'agentboxes', where: `${t('settings.section.agentboxes.title')} · ${g.title}`, icon: Network })) : []),
       // A project another AgentBox shares keeps its settings there.
       ...(projects.data ?? []).filter((p) => !p.remote).flatMap((p) =>

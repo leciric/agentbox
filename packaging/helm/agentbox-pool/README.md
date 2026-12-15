@@ -136,17 +136,30 @@ owner's alone: nobody can remove the owner, and the setup link
 (`agentbox-hub link`) only ever signs the owner in. Each user's own
 environments, devices and Microsoft account stay theirs.
 
+### Behind an Ingress
+
+Set `hub.trustedProxies` to the Ingress controller's addresses, usually the
+cluster's pod CIDR (`["10.244.0.0/16"]`). The hub then reads who each request
+is from in the `X-Forwarded-For` the controller adds. Without it every browser
+and phone is the controller to the hub: a few wrong sign-ins, or wrong phone
+pairing codes on an AgentBox server, lock everyone out for ten minutes. Never
+list a range that clients connect from directly, or they can claim any address.
+
 ## AgentBox server
 
-`server.enabled` (off by default; the hub's `--agentbox` flag is coming) makes
+`server.enabled` (off by default) makes
 the hub an AgentBox of its own: an AgentBox daemon in the hub's process, its
 agents all on this pool, its leads (each project's chat) running their AI tools
 in the hub's container. It needs `hub.replicas: 1`, or the chart refuses to
 render: one daemon owns the data. The hub then runs the server image
 (`<hub.image.repository>:<tag>-server`), with `--agentbox --agentbox-data
-/var/lib/agentbox`, a PVC there (`server.persistence`), strategy `Recreate`,
-`server.resources` instead of `hub.resources`, and a writable root filesystem.
-The first start installs Claude Code on that volume. See `ci/server.yaml` and
+/var/lib/agentbox`, a PVC there (`server.persistence`, owned by the hub's
+user through `fsGroup`), strategy `Recreate`, `server.resources` instead of
+`hub.resources`, and a writable root filesystem. It serves the app at its root
+(`--web`, the image's build of it). There is one hub, so none of the replicas'
+machinery: no internal port or secret, PodDisruptionBudget or NetworkPolicy,
+on Postgres as on SQLite. The first start installs Claude Code on that volume;
+Codex and its adapter, and gh, are in the image. See `ci/server.yaml` and
 the hub's documentation (docs/hub.md, "AgentBox server").
 
 ## Docker in runner pods

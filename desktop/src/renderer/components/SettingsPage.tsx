@@ -13,6 +13,7 @@ import type { Anchor } from '../lib/featureDots';
 import { dotLabel, dotOf, FeatureDot, usePendingFeatures, useSeeFeature } from './FeatureDot';
 import { Tip } from './ui/tooltip';
 import { pendingReveal, useReveal } from '../lib/reveal';
+import { useServer } from './ServerOff';
 
 // The Settings page once setup is done: a sidebar of sections, one open at a
 // time, with a search across all of them above it. It opens on Essentials, the
@@ -69,7 +70,9 @@ export function SettingsPage({ sections, icons, error }: { sections: SettingSect
   const searchBox = useRef<HTMLInputElement>(null);
   const installation = sections.filter((s) => s.scope === 'installation');
   const projects = sections.filter((s) => s.scope === 'project');
-  const essentials = essentialsSection(installation, t('settings.page.essentials'), t('settings.page.essentialsDescription'));
+  // A server has no VM to size.
+  const server = useServer();
+  const essentials = essentialsSection(installation, t('settings.page.essentials'), server ? t('settings.page.essentialsDescriptionServer') : t('settings.page.essentialsDescription'));
   // A section that's gone (a removed project, a section an older version
   // had) opens Essentials instead.
   const open = sections.find((s) => s.id === stored) ?? essentials;

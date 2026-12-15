@@ -13,10 +13,14 @@ import { t } from '../../shared/i18n/index.ts';
 
 export const localPlacement = 'local';
 const poolPrefix = 'pool:';
+// Another computer of the account is a machine, not a placement: the create
+// request takes it as `machine`, "connect:<ConnectMachine.id>" (the daemon's
+// connectOriginPrefix). The picker's value is "machine:connect:<id>".
+const computerPrefix = 'machine:connect:';
 
 // 'agentbox' is another AgentBox paired with this one: only a move goes there
 // (MoveAgentDialog), and the agent is that AgentBox's from then on.
-export type PlaceKind = 'local' | 'pool' | 'agentbox';
+export type PlaceKind = 'local' | 'computer' | 'pool' | 'agentbox';
 
 export interface Place {
   kind: PlaceKind;
@@ -31,6 +35,34 @@ export interface Place {
 // poolOf is the pool a placement names; undefined for this machine.
 export function poolOf(placement: string | undefined): string | undefined {
   return placement?.startsWith(poolPrefix) ? placement.slice(poolPrefix.length) : undefined;
+}
+
+// requestPlace splits a picker's value into what a create request takes: a
+// placement ("local", "pool:<name>") or, for another computer, its machine
+// ("connect:<id>", T.CreateAgentRequest.machine).
+export function requestPlace(value: string): Pick<T.CreateAgentRequest, 'placement' | 'machine'> {
+  if (value.startsWith('machine:')) return { machine: value.slice('machine:'.length) };
+  return value ? { placement: value } : {};
+}
+
+// computerOf is the id of the Connect computer a placement names; undefined
+// for anything else.
+export function computerOf(placement: string | undefined): string | undefined {
+  return placement?.startsWith(computerPrefix) ? placement.slice(computerPrefix.length) : undefined;
+}
+
+// computerPlaces are the account's other AgentBox Connect computers among a
+// project's machines (GET /v1/projects/{project}/machines, whose ids are
+// already "connect:<id>") as places. One that is off, that couldn't be asked,
+// or that doesn't have the project — the daemon never clones it there — is
+// listed greyed with the reason.
+export function computerPlaces(machines: T.Machine[]): Place[] {
+  return machines
+    .filter((m) => m.from === 'connect')
+    .map((m) => {
+      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : !m.hasProject ? t('placement.computerNoProject') : undefined;
+      return { kind: 'computer', value: 'machine:' + m.id, name: m.name || m.hostname || m.id, detail: t('placement.computerDetail'), unavailable };
+    });
 }
 
 // onPool says an agent's machine is a pool's pod: it has no snapshots,
@@ -59,14 +91,17 @@ export function hubHost(hub: string): string {
 // lets the project onto it (the daemon grants it in the same save), so every
 // connected pool is offered, and only a missing GitHub origin greys one out.
 //
+// computers are other computers of the account (computerPlaces), offered only where an agent is created: a project's default can't be one.
+//
 // On an AgentBox server (T.VersionInfo.server) there is one place, its pool:
 // it has no machine of its own for agents, and refuses any other pool.
-export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo): Place[] {
+export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placement'> | undefined, pools: T.Pool[], everyPool = false, server?: T.ServerInfo, computers: Place[] = []): Place[] {
   if (server) {
     return [{ kind: 'pool', value: poolPrefix + server.pool, name: t('placement.pool', { name: server.pool }), detail: server.hub ? t('placement.poolDetail', { hub: hubHost(server.hub) }) : '' }];
   }
   const out: Place[] = [{ kind: 'local', value: localPlacement, name: t('placement.local'), detail: t('placement.localDetail') }];
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
+  out.push(...computers);
   const saved = poolOf(project?.placement);
   for (const pool of pools) {
     if (project && !everyPool && !(pool.projects ?? []).includes(project.name)) {

@@ -540,6 +540,7 @@ export interface CreateAgentRequest {
   task?: string;
   issue?: number;
   project: string;
+  machine?: string;
   name?: string;
   title?: string;
   branch?: string;
@@ -591,6 +592,21 @@ export interface MoveResult {
   resumed: boolean;
   agentBox?: string;
   ref?: string;
+}
+
+export interface SyncedAgent {
+  id: string;
+  name: string;
+  title?: string;
+  ai: string;
+  branch: string;
+  status: string;
+  activity?: string;
+  computer: string;
+  computerName: string;
+  updatedAt: string;
+  syncedAt: string;
+  wip?: string;
 }
 
 export interface UpdateAgentRequest {
@@ -2606,6 +2622,7 @@ export interface Fleet {
   pullsFetchedAt?: string;
   remote?: RemoteAgent[];
   pullsRefreshing?: boolean;
+  elsewhere?: SyncedAgent[];
 }
 
 export interface RemoteAgent {
@@ -2620,6 +2637,7 @@ export interface RemoteAgent {
   updatedAt: string;
   shared?: boolean;
   here?: boolean;
+  synced?: boolean;
 }
 
 export interface Machine {
@@ -2631,6 +2649,8 @@ export interface Machine {
   project?: string;
   error?: string;
   shared?: boolean;
+  from?: string;
+  state: string;
 }
 
 export interface RemoteAgentsChange {
@@ -3415,6 +3435,8 @@ export interface LANAudit {
 export interface ConnectStatus {
   linked: boolean;
   service: string;
+  services: string[];
+  hub?: string;
   account?: ConnectAccount;
   machineId?: string;
   hostname?: string;
@@ -3461,6 +3483,7 @@ export interface ConnectLinkRequest {
 
 export interface UpdateConnectRequest {
   requireApproval?: boolean;
+  services?: string[];
 }
 
 export interface ConnectApproveRequest {
@@ -3497,6 +3520,27 @@ export interface ConnectOpen {
   url?: string;
   token?: string;
   approvalCode?: string;
+}
+
+export interface ProjectSync {
+  enabled: boolean;
+  linked: boolean;
+  owner?: ProjectSyncComputer;
+  ownerHere?: boolean;
+  computers: ProjectSyncComputer[];
+}
+
+export interface ProjectSyncComputer {
+  id: string;
+  name: string;
+  lastSynced?: string;
+  lastTry?: string;
+  error?: string;
+  approvalCode?: string;
+}
+
+export interface ProjectSyncRequest {
+  enabled: boolean;
 }
 
 export interface ShareStatus {
