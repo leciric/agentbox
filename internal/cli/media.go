@@ -67,6 +67,7 @@ It appears in the app's Media tab. Inside an agent, leave out the agent: the com
 		newMediaExportCmd(a),
 		newMediaSaveCmd(a),
 		newMediaPublishCmd(a),
+		newMediaPRCmd(a),
 		newMediaRmCmd(a),
 		newMediaDeleteCmd(a),
 		newMediaRetentionCmd(a),
