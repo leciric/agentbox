@@ -1,0 +1,5 @@
+# Values files CI renders the chart with: not part of the package.
+ci/
+*.orig
+*~
+.git*

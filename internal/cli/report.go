@@ -30,7 +30,7 @@ problem" (Settings, General) sends the same, with the app's own logs as well.
 
 Tokens, keys, email addresses and home directories are taken out of all of it, your message
 included, and the whole report is printed before anything is sent: leave a part out with
---without, or by its number when asked. It goes to agentbox.linting.dev, beside the update
+--without, or by its number when asked. It goes to useagentbox.dev, beside the update
 check, with the same random install ID.
 
 On a terminal, it asks for the message when -m doesn't give it, and asks before sending.

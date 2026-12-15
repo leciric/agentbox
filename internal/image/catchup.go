@@ -34,6 +34,7 @@ var Changes = []Change{
 	{"2026.10.02.1", "/etc/agentbox-image, a marker that tells the agentbox binary it's on an agent's machine"},
 	{"2026.10.19.1", "a network check that stops the build with the hop that fails, and time limits on apt and downloads"},
 	{"2026.10.20.1", "glxinfo (mesa-utils), which says what an agent's desktop renders on with GPU for agents"},
+	{"2026.11.20.1", "OpenSSH's server, started per connection when an editor opens the agent (no sshd service runs)"},
 }
 
 // OlderVersion reports whether image version a comes before b. Versions are
@@ -72,7 +73,7 @@ type Behind struct {
 	Image   bool
 	Changes []Change
 	// Components are the optional parts the image has and the machine was
-	// made without, for a person to read: "Incus", "Codex".
+	// made without, for a person to read: "Incus", "OpenCode".
 	Components []string
 	// Install are the pinned agent tools the machine doesn't have at their
 	// pinned version; Remove are the ones it has that tools.txt no longer pins
@@ -145,7 +146,6 @@ func BehindImage(machine, image Installed) Behind {
 		have, want bool
 	}{
 		{"the Android tools", have.Android, want.Android},
-		{"Codex", have.Codex, want.Codex},
 		{"OpenCode", have.OpenCode, want.OpenCode},
 		{"Incus", have.Incus, want.Incus},
 	} {
@@ -159,7 +159,6 @@ func BehindImage(machine, image Installed) Behind {
 	// its own.
 	b.components = Components{
 		Android:   have.Android || want.Android,
-		Codex:     have.Codex || want.Codex,
 		OpenCode:  have.OpenCode || want.OpenCode,
 		DevCaches: have.DevCaches,
 		Incus:     have.Incus || want.Incus,
@@ -194,7 +193,7 @@ func (b Behind) record() []string {
 	return append([]string{
 		versionKey + "=" + Version,
 		androidKey + "=" + envFlag(b.components.Android),
-		codexKey + "=" + envFlag(b.components.Codex),
+		codexKey + "=1",
 		opencodeKey + "=" + envFlag(b.components.OpenCode),
 		devCachesKey + "=" + envFlag(b.components.DevCaches),
 		incusKey + "=" + envFlag(b.components.Incus)},

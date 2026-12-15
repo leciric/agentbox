@@ -1,0 +1,131 @@
+// Signing in to AgentBox Connect (connection/connectSession.ts), above
+// pairing with a QR code: one button, then the account's computers, each
+// connected by itself. A computer that asks for new devices to be approved
+// shows the code to approve there; one that's off says so.
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { connectTo, refresh, signIn, signOut, useConnect, type MachineState } from '../../connection/connectSession.ts';
+import type { Machine } from '../../connection/connect.ts';
+import { openMachine, phoneName } from '../../connection/session.ts';
+import { useT } from '../../lib/i18n.tsx';
+import { ChevronRight, LogIn, LogOut, Monitor, RotateCw } from '../../ui/lucide.tsx';
+import { Button, Note } from '../../ui/parts.tsx';
+import { colors, mono } from '../../ui/theme.ts';
+
+export function ConnectMachines() {
+  const { account } = useConnect();
+  return account ? <Machines /> : <SignIn />;
+}
+
+function SignIn() {
+  const t = useT();
+  const { error: viewError } = useConnect();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const go = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await signIn(phoneName());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={styles.gap} testID="connect-sign-in">
+      <Text style={styles.label}>{t('mobile.connect.title')}</Text>
+      <Text style={styles.body}>{t('mobile.connect.body')}</Text>
+      <Button label={t('mobile.connect.signIn')} icon={LogIn} busy={busy} onPress={() => void go()} />
+      {(error || viewError) && <Note tone="error">{error || viewError}</Note>}
+    </View>
+  );
+}
+
+function Machines() {
+  const t = useT();
+  const router = useRouter();
+  const { account, machines, states, error } = useConnect();
+  useEffect(() => {
+    void refresh();
+    const id = setInterval(() => void refresh(), 15_000);
+    return () => clearInterval(id);
+  }, []);
+  if (!account) return null;
+  const open = async (m: Machine, s: MachineState | undefined) => {
+    if (s?.state === 'connected') {
+      await openMachine(m, s.session);
+      router.replace('/');
+    } else if (s?.state !== 'connecting' && s?.state !== 'approval') {
+      void connectTo(m);
+    }
+  };
+  return (
+    <View style={styles.gap} testID="connect-machines">
+      <Text style={styles.label}>{t('mobile.connect.machines')}</Text>
+      <Text style={styles.body}>{t('mobile.connect.signedInAs', { account: account.account.email || account.account.name || account.account.id })}</Text>
+      {machines === undefined && !error && <Text style={styles.small}>{t('mobile.connect.loading')}</Text>}
+      {error && <Note tone="error">{error}</Note>}
+      {machines?.length === 0 && <Note>{t('mobile.connect.none')}</Note>}
+      {machines?.map((m) => {
+        const s = states[m.id];
+        return (
+          <Pressable
+            key={m.id}
+            accessibilityRole="button"
+            accessibilityLabel={m.name}
+            onPress={() => void open(m, s)}
+            style={({ pressed }) => [styles.machine, pressed && { opacity: 0.6 }]}
+          >
+            <Monitor size={18} color={s?.state === 'connected' ? colors.emerald : s?.state === 'error' ? colors.rose : colors.subtle} />
+            <View style={styles.machineText}>
+              <Text style={styles.machineName} numberOfLines={1}>
+                {m.name}
+              </Text>
+              <MachineLine s={s} />
+            </View>
+            {s?.state === 'connected' ? <ChevronRight size={18} color={colors.subtle} /> : s?.state === 'error' || s?.state === 'offline' ? <RotateCw size={16} color={colors.subtle} /> : null}
+          </Pressable>
+        );
+      })}
+      <Button kind="secondary" label={t('mobile.connect.signOut')} icon={LogOut} onPress={() => void signOut()} />
+    </View>
+  );
+}
+
+function MachineLine({ s }: { s: MachineState | undefined }) {
+  const t = useT();
+  switch (s?.state) {
+    case 'connected':
+      return <Text style={styles.small}>{t('mobile.connect.connected')}</Text>;
+    case 'approval':
+      return (
+        <Text style={[styles.small, { color: colors.amber }]}>
+          {t.rich('mobile.connect.approve', { code: <Text style={[mono, { color: colors.title, fontSize: 13 }]}>{s.code}</Text> })}
+        </Text>
+      );
+    case 'offline':
+      return <Text style={styles.small}>{t('mobile.connect.offline')}</Text>;
+    case 'error':
+      return (
+        <Text style={[styles.small, { color: colors.rose }]} numberOfLines={3}>
+          {s.message}
+        </Text>
+      );
+    default:
+      return <Text style={styles.small}>{t('mobile.connect.connecting')}</Text>;
+  }
+}
+
+const styles = StyleSheet.create({
+  gap: { gap: 10 },
+  label: { color: colors.subtle, fontSize: 12, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 },
+  body: { color: colors.muted, fontSize: 14, lineHeight: 21 },
+  small: { color: colors.subtle, fontSize: 12, lineHeight: 17 },
+  machine: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth },
+  machineText: { flex: 1, minWidth: 0, gap: 2 },
+  machineName: { color: colors.title, fontSize: 15, fontWeight: '600' },
+});

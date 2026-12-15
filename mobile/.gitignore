@@ -39,3 +39,8 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+google-services.json
+GoogleService-Info.plist
+*.p8
+*.jks
+play-service-account*.json

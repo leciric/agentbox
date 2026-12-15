@@ -34,6 +34,13 @@ type subagent struct {
 	open        *api.ChatItem
 	openMessage string
 	tools       map[string]*api.ChatItem
+	// clocks time its tool calls still running (timing.go).
+	clocks map[string]*toolClock
+	// background is a subagent that was still running when its turn ended,
+	// or started with none running: listed as background work
+	// (background.go). endedAt is when it ended.
+	background bool
+	endedAt    time.Time
 }
 
 // Subagent states a card can be in. The adapter's own are completed, failed,
@@ -76,7 +83,10 @@ func (c *conversation) spawnSubagent(ad *adapter, parent *subagent, u acp.Sessio
 	if ad.subagents == nil {
 		ad.subagents = map[string]*subagent{}
 	}
-	ad.subagents[id] = &subagent{card: card, tools: map[string]*api.ChatItem{}}
+	ad.subagents[id] = &subagent{card: card, tools: map[string]*api.ChatItem{}, background: c.turn == nil}
+	if c.turn == nil {
+		c.syncBackground(ad)
+	}
 }
 
 // endSubagent records how a subagent ended.
@@ -86,9 +96,24 @@ func (c *conversation) endSubagent(ad *adapter, u acp.SessionUpdate) {
 		return
 	}
 	sa.closeOpen(c)
+	// A request still waiting on one of its tool calls is over with it: the
+	// subagent went on, or ended, without the answer (toolEnded).
+	for id, it := range sa.tools {
+		if toolOpen(it.Tool) {
+			c.toolEnded(id)
+		}
+	}
 	c.stopTools(sa.tools)
 	sa.card.Subagent.State = u.State
 	c.touch(sa.card)
+	if sa.background {
+		if u.State == subagentRunning {
+			sa.endedAt = time.Time{}
+		} else if sa.endedAt.IsZero() {
+			sa.endedAt = c.m.now()
+		}
+		c.syncBackground(ad)
+	}
 }
 
 // subagentUpdate takes an update sent under a subagent's own session.
@@ -163,9 +188,17 @@ func (sa *subagent) updateTool(c *conversation, u acp.SessionUpdate) {
 		it.Tool = &api.ChatTool{CallID: u.ToolCallID, Kind: "other", Status: "pending"}
 		sa.tools[u.ToolCallID] = it
 	}
+	open := toolOpen(it.Tool)
 	applyTool(it.Tool, u)
+	if sa.clocks == nil {
+		sa.clocks = map[string]*toolClock{}
+	}
+	c.clockTool(sa.clocks, it.Tool, open, u, sa.card.Subagent.Name, sa.card.Turn, time.Now())
 	c.sawTool(it.Tool)
 	c.touch(it)
+	if open && !toolOpen(it.Tool) {
+		c.toolEnded(u.ToolCallID)
+	}
 }
 
 // stopTools marks tool calls that never finished as stopped.

@@ -28,6 +28,8 @@ import (
 
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/dockerfw"
+	"agentbox/internal/hostincus"
+	"agentbox/internal/hostsetup"
 	"agentbox/internal/incus"
 )
 
@@ -95,15 +97,23 @@ func CheckHost(u User) error {
 // (ToolsVersion) moves them on in place, without a rebuild. Bumping it means
 // saying what changed in Changes, which is what a project base saved before it
 // is shown.
-const Version = "2026.10.20.1"
+const Version = "2026.11.20.1"
 
-// CodexMissing is what Setup and agent creation say about an image built
-// without Codex. Both use the same words, because the fix is the same one.
-// OpenCodeMissing says it for OpenCode, which is optional the same way.
-const (
-	CodexMissing    = "not built into the image; enable it and rebuild"
-	OpenCodeMissing = CodexMissing
-)
+// OpenCode2Version is the OpenCode 2 each agent installs on demand, beside
+// OpenCode 1 as `opencode2`, the first time it starts on OpenCode 2. The base
+// image carries none of it, so a choice of OpenCode 2 never needs a rebuild. It
+// is not in tools.txt: OpenCode 2 is not a mise tool here, it is the npm
+// platform binary the install links into place.
+const OpenCode2Version = "2.1.4"
+
+// OpenCodeMissing is what Setup and agent creation say about an image built
+// without OpenCode. Both use the same words, because the fix is the same one.
+const OpenCodeMissing = "not built into the image; enable it and rebuild"
+
+// CodexComing is what they say about a base image built before Codex was in
+// every image, whose agent tools haven't been updated in place yet
+// (UpdateTools adds it, with no rebuild).
+const CodexComing = "being added to the base image with its agent tools update"
 
 const (
 	versionKey   = "user.agentbox.image-version"
@@ -163,6 +173,17 @@ func InstalledFrom(config map[string]string) Installed {
 	}
 }
 
+// HasCodex reports whether the image has Codex. Every image made since Codex
+// is in all of them does, and an older one does once UpdateTools has added
+// it in place. One that doesn't record its tools has its tools all installed
+// again by that update, so it isn't held up here.
+func (i Installed) HasCodex() bool {
+	if i.Tools == nil {
+		return true
+	}
+	return slices.ContainsFunc(i.Tools, func(spec string) bool { return toolName(spec) == "codex" })
+}
+
 // Ready reports whether the base snapshot exists.
 //
 // It waits while a new base image is being swapped in, when for a moment
@@ -216,14 +237,16 @@ func EnsureProfile(ctx context.Context, inc incus.Client) error {
 }
 
 // Components are the parts of the base image that are only in it if you ask.
-// All are off by default: together they are about 650 MB on top of a 1.1 GB
+// All are off by default: together they are about 400 MB on top of a 1.6 GB
 // build, and most agents use none of them.
 type Components struct {
 	// Android adds scrcpy, which mirrors the screen of an agent's Android
 	// emulator. Only agents of Android projects ever use it.
 	Android bool
-	// Codex adds the Codex CLI and the ACP adapter the app's chat drives it
-	// with. An agent created with --ai codex needs them.
+	// Codex was the Codex CLI and its ACP adapter, which every image has
+	// now. It stays so older settings, requests and machines' records still
+	// read, and nothing in this package looks at it: turning it on asks for
+	// no rebuild and no local build.
 	Codex bool
 	// OpenCode adds the OpenCode CLI, which is its own ACP adapter
 	// (`opencode acp`). An agent created with --ai opencode needs it.
@@ -242,14 +265,22 @@ type Components struct {
 
 // Any reports whether any component is asked for.
 func (c Components) Any() bool {
-	return c.Android || c.Codex || c.OpenCode || c.DevCaches || c.Incus
+	return c.chosen() != Components{}
+}
+
+// chosen is the components without Codex, which is in every image: the ones
+// that make two images differ.
+func (c Components) chosen() Components {
+	c.Codex = false
+	return c
 }
 
 // NeedsLocalBuild reports whether a component asked for is one only a local
 // build makes, because provision.sh puts it in: scrcpy and its libraries, the
-// development caches, Incus and its packages. Codex and OpenCode are no more
+// development caches, Incus and its packages. OpenCode is no more
 // than tools.txt pins, which a machine installs on top of the published image
 // as it does the tools that image leaves out (fromPublished).
+// A published image from before Codex was in it gets Codex the same way.
 func (c Components) NeedsLocalBuild() bool {
 	return c.Android || c.DevCaches || c.Incus
 }
@@ -264,10 +295,7 @@ func (c Components) provisioned() Components {
 // these components, which AgentBox writes into later and so must belong to the
 // user rather than root: fromPublished makes them for the ones it installs.
 func (c Components) homeDirs() []string {
-	var dirs []string
-	if c.Codex {
-		dirs = append(dirs, "~/.codex")
-	}
+	dirs := []string{"~/.codex"}
 	if c.OpenCode {
 		dirs = append(dirs, "~/.local/share/opencode", "~/.config/opencode")
 	}
@@ -278,7 +306,8 @@ func (c Components) homeDirs() []string {
 func (c Components) Env() []string {
 	return []string{
 		"AGENTBOX_WITH_ANDROID=" + envFlag(c.Android),
-		"AGENTBOX_WITH_CODEX=" + envFlag(c.Codex),
+		// Codex is in every image: provision.sh then makes ~/.codex.
+		"AGENTBOX_WITH_CODEX=1",
 		"AGENTBOX_WITH_OPENCODE=" + envFlag(c.OpenCode),
 		"AGENTBOX_WITH_DEV_CACHES=" + envFlag(c.DevCaches),
 		"AGENTBOX_WITH_INCUS=" + envFlag(c.Incus),
@@ -290,9 +319,6 @@ func (c Components) Summary() string {
 	var on []string
 	if c.Android {
 		on = append(on, "the Android tools")
-	}
-	if c.Codex {
-		on = append(on, "Codex")
 	}
 	if c.OpenCode {
 		on = append(on, "OpenCode")
@@ -320,14 +346,38 @@ func envFlag(on bool) string {
 type Options struct {
 	// Components are the optional parts to put in it.
 	Components Components
-	// ImagesURL is where published images are (ImagesURL()). Empty builds
-	// the image here, as does any component, which no published image has.
-	ImagesURL string
+	// ImagesURLs are where published images are (ImagesURLs()), the first
+	// preferred. None builds the image here, as does any component that
+	// needs a local build, which no published image has.
+	ImagesURLs []string
 	// DownloadDir is where the published image is downloaded to before Incus
-	// imports it: a few hundred megabytes, on a disk rather than a tmpfs.
+	// imports it: a gigabyte or two, on a disk rather than a tmpfs. A
+	// download that fails leaves its parts there, for the next to resume.
 	DownloadDir string
+	// PrefetchDir is where another machine may have begun downloading the
+	// published image's parts (Prefetch): on Windows, the app's cache on
+	// Windows' own disk, seen through /mnt (PrefetchDirEnv). The download
+	// takes what it finds there and removes it. Empty for none.
+	PrefetchDir string
 	// HTTP downloads it; nil is http.DefaultClient.
 	HTTP *http.Client
+	// Source, when set, is told where the image comes from each time the
+	// build decides it: SourcePublished, SourceLocal, or
+	// SourceLocalAfterPublished when the published one couldn't be used.
+	Source func(string)
+}
+
+// Where an image comes from, as Options.Source is told.
+const (
+	SourcePublished           = "downloaded"
+	SourceLocal               = "built"
+	SourceLocalAfterPublished = "built_after_download_failed"
+)
+
+func (o Options) source(s string) {
+	if o.Source != nil {
+		o.Source(s)
+	}
 }
 
 // firewall runs the commands that let Docker's firewall pass the Incus bridge;
@@ -344,6 +394,15 @@ var checkBridge = func(ctx context.Context, inc incus.Client) (bridgecheck.Resul
 const readyTimeout = 2 * time.Minute
 
 // Copies must boot with a new machine-id, or DHCP gives them all the same address.
+// dropCaches deletes what installing left behind that nothing uses again: the
+// .deb files apt downloaded, and mise's downloads and version lists, about
+// 800 MB, most of it already compressed, and so most of what the published
+// image weighed beyond its contents. apt's package lists stay, so
+// `apt-get install` works without an update first.
+func dropCaches(user string) string {
+	return "apt-get clean && rm -rf /home/" + user + "/.cache/mise"
+}
+
 const scrubMachineID = "truncate -s0 /etc/machine-id && rm -f /var/lib/dbus/machine-id"
 
 // Build makes the base image and snapshots it. Existing agents are independent
@@ -353,6 +412,11 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 	// scrcpy is x86_64's, and so are the emulators it mirrors.
 	if opts.Components.Android && runtime.GOARCH != "amd64" {
 		return fmt.Errorf("the Android tools are x86_64 only, and this machine is %s: build the image without them", runtime.GOARCH)
+	}
+	// Before anything is downloaded or built: without a root disk and a
+	// network on the default profile, Incus can make no instance of either.
+	if err := EnsureHost(ctx, inc, log); err != nil {
+		return err
 	}
 	if err := EnsureProfile(ctx, inc); err != nil {
 		return err
@@ -385,6 +449,9 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 	if err := makeNext(ctx, inc, next, u, opts, log); err != nil {
 		return fail(err)
 	}
+	// Made, from the published image or not: a prefetch of it has no more
+	// use, wherever this build got.
+	dropPrefetched(opts.PrefetchDir)
 
 	step("Snapshotting the image as %s, before it is made yours", Generic)
 	// The components are recorded next to the version, so Setup can ask for a
@@ -395,7 +462,7 @@ func Build(ctx context.Context, inc incus.Client, u User, opts Options, log io.W
 			return inc.SetConfig(ctx, next, append([]string{
 				versionKey + "=" + Version,
 				androidKey + "=" + envFlag(opts.Components.Android),
-				codexKey + "=" + envFlag(opts.Components.Codex),
+				codexKey + "=1",
 				opencodeKey + "=" + envFlag(opts.Components.OpenCode),
 				devCachesKey + "=" + envFlag(opts.Components.DevCaches),
 				incusKey + "=" + envFlag(opts.Components.Incus)},
@@ -429,7 +496,10 @@ func swapIn(ctx context.Context, inc incus.Client, next string, log io.Writer) e
 	baseLock.Lock()
 	defer baseLock.Unlock()
 	old := Base + "-old"
-	_ = inc.Delete(ctx, old)
+	if err := remove(ctx, inc, old); err != nil {
+		_ = inc.Delete(context.WithoutCancel(ctx), next)
+		return err
+	}
 	// A new machine has no previous image, so there's nothing to delete after the swap.
 	replaced := false
 	if _, err := inc.Instance(ctx, Base); err == nil {
@@ -465,10 +535,13 @@ func DebianMirror() string {
 func makeNext(ctx context.Context, inc incus.Client, next string, u User, opts Options, log io.Writer) error {
 	step := stepper(log)
 	switch {
-	case opts.ImagesURL == "":
+	case len(opts.ImagesURLs) == 0:
+		opts.source(SourceLocal)
 	case opts.Components.NeedsLocalBuild():
+		opts.source(SourceLocal)
 		step("Building the image here: the published one has none of the optional components, and this one has %s", opts.Components.provisioned().Summary())
 	default:
+		opts.source(SourcePublished)
 		err := fromPublished(ctx, inc, next, u, opts, log)
 		if err == nil {
 			return nil
@@ -476,13 +549,54 @@ func makeNext(ctx context.Context, inc incus.Client, next string, u User, opts O
 		if ctx.Err() != nil {
 			return err
 		}
+		// A build here makes its instance the same way, and would fail
+		// the same way after half an hour of downloading packages.
+		if hostProblem(err) {
+			return fmt.Errorf("%w. Run host setup again: %s", err, hostsetup.Command)
+		}
 		step("The published image can't be used: %v", err)
 		step("Building it here instead")
+		opts.source(SourceLocalAfterPublished)
 		if err := remove(ctx, inc, next); err != nil {
 			return err
 		}
+		if err := buildLocally(ctx, inc, next, u, opts.Components, ToolsFor(opts.Components), log); err != nil {
+			return err
+		}
+		// What the download got is of no more use: the image it was for is
+		// made.
+		cleanDownloads(opts.DownloadDir, "")
+		return nil
 	}
 	return buildLocally(ctx, inc, next, u, opts.Components, ToolsFor(opts.Components), log)
+}
+
+// hostProblems are what Incus says when it can make no instance at all,
+// whatever the image: the host's storage or network isn't set up. EnsureHost
+// makes them before the build, so they only show up when something undid
+// that meanwhile.
+var hostProblems = []string{
+	"No root device could be found",
+	"Failed getting root disk",
+	"Failed loading storage pool",
+	"Storage pool not found",
+	"Failed to load network",
+	"Network not found",
+}
+
+// hostProblem reports whether err is the host's, not the published image's,
+// so a local build would fail at the same place.
+func hostProblem(err error) bool {
+	var h *HostError
+	if errors.As(err, &h) {
+		return true
+	}
+	var ie *importError
+	if !errors.As(err, &ie) {
+		return false
+	}
+	msg := err.Error()
+	return slices.ContainsFunc(hostProblems, func(p string) bool { return strings.Contains(msg, p) })
 }
 
 // buildLocally makes the image from scratch: Debian plus provision.sh, around
@@ -491,7 +605,7 @@ func buildLocally(ctx context.Context, inc incus.Client, next string, u User, co
 	step := stepper(log)
 	step("Creating %s from %s", next, Source)
 	if err := all(
-		func() error { return inc.Init(ctx, Source, next, "default", Profile) },
+		func() error { return inc.Init(ctx, Source, next, hostincus.DefaultProfile, Profile) },
 		// The host's map from the start, so Incus never has to shift the
 		// instance's files: agents copied from it use the same map.
 		func() error { return inc.SetConfig(ctx, next, "raw.idmap="+IDMap(u)) },
@@ -541,7 +655,7 @@ func buildLocally(ctx context.Context, inc incus.Client, next string, u User, co
 	}
 	return all(
 		func() error {
-			_, err := inc.Exec(ctx, next, "sh", "-c", "rm /root/provision.sh /root/system.sh /root/tools.sh /root/tools.list && "+scrubMachineID)
+			_, err := inc.Exec(ctx, next, "sh", "-c", "rm /root/provision.sh /root/system.sh /root/tools.sh /root/tools.list && "+dropCaches(Placeholder.Name)+" && "+scrubMachineID)
 			return err
 		},
 		func() error { return inc.Stop(ctx, next) },
@@ -581,13 +695,34 @@ func personaliseFor(ctx context.Context, inc incus.Client, next string, u User, 
 	)
 }
 
-// remove deletes an instance left behind by an interrupted build.
+// remove deletes an instance left behind by an interrupted build, or what's
+// left of it: an Incus interrupted copying or deleting it can keep its storage
+// and forget the instance, and every build after then fails making it again.
+// Any of the base's copies lost with it is taken back too, for the next
+// remove to delete. Recovering asks Incus' admin API: when that fails, the
+// build goes on as it did before, and fails making the copy only if there
+// really is one left.
 func remove(ctx context.Context, inc incus.Client, name string) error {
 	if _, err := inc.Instance(ctx, name); err != nil {
-		if errors.Is(err, incus.ErrNotFound) {
+		if !errors.Is(err, incus.ErrNotFound) {
+			return err
+		}
+		names := []string{name}
+		for _, n := range []string{Base + "-next", Base + "-old"} {
+			if n != name {
+				names = append(names, n)
+			}
+		}
+		recovered, err := inc.RecoverLeftovers(ctx, names...)
+		if err != nil {
+			if errors.Is(err, incus.ErrCantRecover) {
+				return err
+			}
 			return nil
 		}
-		return err
+		if !slices.Contains(recovered, name) {
+			return nil
+		}
 	}
 	return inc.Delete(ctx, name)
 }
