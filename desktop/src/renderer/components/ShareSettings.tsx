@@ -37,8 +37,8 @@ import { SettingNote } from "./ui/settings";
 // one is called (ShareSelf) are in Settings → Computers (Computers.tsx). Sharing
 // goes two ways, and the page says which:
 //
-//   - Pair: a one-time link for another AgentBox to paste (it reaches your
-//     projects), or its link pasted here (you reach its projects).
+//   - Pairing with another AgentBox (SharePair) is in Settings → Computers
+//     (Computers.tsx), which imports it from here.
 //   - Who your projects are shared with is each project's Settings → Sharing
 //     (ProjectSharing.tsx), which reuses the pieces exported here.
 //   - Shared with you: the AgentBoxes whose links were pasted here, each a row
@@ -47,21 +47,6 @@ import { SettingNote } from "./ui/settings";
 
 export function shareGroups(): SettingGroup[] {
   return [
-    {
-      id: "share-pair",
-      title: t("share.pair.title"),
-      description: t("share.pair.description"),
-      cards: true,
-      entries: [
-        {
-          id: "share-pair",
-          description: t("share.pair.giveText"),
-          label: t("share.pair.title"),
-          keywords: t("peers.peersKeywords"),
-          render: () => <SharePair />,
-        },
-      ],
-    },
     {
       id: "share-in",
       title: t("share.remotes.heading"),
