@@ -3373,6 +3373,24 @@ export interface LANPairRequest {
 export interface LANSession {
   phone: LANPhone;
   token?: string;
+  computer?: LANComputer;
+}
+
+export interface LANComputer {
+  id: string;
+  name: string;
+  routes: ComputerRoute[];
+}
+
+export interface ComputerRoute {
+  kind: string;
+  url: string;
+}
+
+export interface ComputerHello {
+  id: string;
+  name: string;
+  proof?: string;
 }
 
 export interface UpdateLANPhoneRequest {
