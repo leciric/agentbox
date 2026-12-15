@@ -33,10 +33,13 @@ hub:
 
   # The Ingress controller's (or load balancer's) addresses, as ranges like
   # 10.244.0.0/16 (the cluster's pod CIDR), whose X-Forwarded-For the hub
-  # believes (AGENTBOX_HUB_TRUSTED_PROXIES). Set it behind an Ingress: without
-  # it every client is the controller to the hub, and a few wrong sign-ins or
-  # phone pairing codes lock everyone out for a while. Never a range clients
-  # connect from directly: they could then say they're anyone.
+  # believes (AGENTBOX_HUB_TRUSTED_PROXIES). Set it behind an Ingress. Without
+  # it every request seems to come from the controller, so all the phones
+  # behind it share one address for the pairing limiter: a few wrong pairing
+  # codes from one phone lock every phone out of pairing with the AgentBox
+  # server for ten minutes, and the same goes for failed sign-ins to the hub.
+  # Never a range clients connect from directly: they could then claim any
+  # address. Example: ["10.244.0.0/16"]
   trustedProxies: []
 
   # How many hubs, on Postgres (database.mode postgres or external). Each
