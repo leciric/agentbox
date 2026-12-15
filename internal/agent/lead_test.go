@@ -940,6 +940,49 @@ func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
 	}
 }
 
+// A shell command a lead wrote (a schedule's precheck) runs, in the leads'
+// sandbox, with the lead's own environment: its HOME and the project's GitHub
+// account, not the hub's, nor only PATH and LANG. Without a sandbox it is
+// left as it was.
+func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	if err := f.m.Creds.SaveGitHubToken("work", "gho_work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Store.SetProjectGitHubAccount(ctx, "hello-stack", "work"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTBOX_HUB_SECRET_TEST", "hub")
+	cmd, err := f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", "true"))
+	if err != nil || cmd.Path == f.m.Binary || cmd.Env != nil {
+		t.Fatalf("without a sandbox: %v, %v, %v", cmd.Args, cmd.Env, err)
+	}
+	f.m.Binary, f.m.LeadSandbox = "/usr/local/bin/agentbox", "/run/agentbox-leads/sandbox.sock"
+	cmd, err = f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", `test -n "$HOME"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args[:5], " "); got != f.m.Binary+" lead-sandbox exec "+f.m.LeadSandbox+" --" {
+		t.Errorf("args start %q", got)
+	}
+	env := map[string]string{}
+	for _, kv := range cmd.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	if env["HOME"] != f.m.Paths.LeadHome("hello-stack") || env["GH_TOKEN"] != "gho_work" || env["PATH"] == "" || env["AGENTBOX_SOCKET"] == "" {
+		t.Errorf("env = %v", cmd.Env)
+	}
+	if _, ok := env["AGENTBOX_HUB_SECRET_TEST"]; ok {
+		t.Error("the hub's environment was passed on")
+	}
+}
+
 // A Gemini CLI lead finds AgentBox's tools in its settings.json, each server
 // with what `agentbox mcp` needs to find the daemon and the day-long timeout
 // a tool waiting on a person needs: an ACP session entry would replace it

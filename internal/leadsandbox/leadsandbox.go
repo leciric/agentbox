@@ -229,7 +229,7 @@ func command(req request, files []*os.File) (*exec.Cmd, error) {
 	if len(files) != 3 {
 		return nil, fmt.Errorf("%d descriptors, not 3", len(files))
 	}
-	path, err := lookPath(req.Args[0], req.Env)
+	path, err := lookPath(req.Args[0], req.Env, req.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +242,10 @@ func command(req request, files []*os.File) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-// lookPath finds name on the request's PATH, not the sandbox's.
-func lookPath(name string, env []string) (string, error) {
+// lookPath finds name on the request's PATH, not the sandbox's, with its
+// relative entries taken from the request's directory, dir, as they would be
+// in the caller's own process.
+func lookPath(name string, env []string, dir string) (string, error) {
 	if strings.Contains(name, "/") {
 		return name, nil
 	}
@@ -253,11 +255,14 @@ func lookPath(name string, env []string) (string, error) {
 			path = v
 		}
 	}
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
+	for _, entry := range filepath.SplitList(path) {
+		if entry == "" {
 			continue
 		}
-		p := filepath.Join(dir, name)
+		if !filepath.IsAbs(entry) && dir != "" {
+			entry = filepath.Join(dir, entry)
+		}
+		p := filepath.Join(entry, name)
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
 			return p, nil
 		}
@@ -293,6 +298,13 @@ func Exec(socket string, args []string) (int, error) {
 	}
 	defer func() { _ = c.Close() }()
 	dir, _ := os.Getwd()
+	// Caught from before the request goes: the command may start, and be
+	// waited on by whoever sends the signal, before the request's write
+	// returns. Those that come first wait in sigs until it has gone, the
+	// first frame.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2)
+	defer signal.Stop(sigs)
 	if err := sendFiles(c, []int{0, 1, 2}); err != nil {
 		return 126, err
 	}
@@ -300,9 +312,6 @@ func Exec(socket string, args []string) (int, error) {
 	if err := enc.write(request{Args: args, Env: os.Environ(), Dir: dir}); err != nil {
 		return 126, err
 	}
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2)
-	defer signal.Stop(sigs)
 	go func() {
 		for s := range sigs {
 			_ = enc.write(message{Signal: int(s.(syscall.Signal))})

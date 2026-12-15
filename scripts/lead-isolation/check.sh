@@ -115,12 +115,19 @@ canary="agentbox-canary-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 k exec "$pod" -c hub -- sh -c 'mkdir -p /var/lib/agentbox/config /var/lib/agentbox/data &&
   printf "%s\n" "$1" > /var/lib/agentbox/config/lead-isolation-canary &&
   printf "%s\n" "$1" > /var/lib/agentbox/data/lead-isolation-canary' sh "$canary"
+# And one a lead may read, in a part of the data volume mounted for it: the
+# probe has to find it, or it doesn't look where a lead can.
+visible="agentbox-visible-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+k exec "$pod" -c hub -- sh -c 'mkdir -p /var/lib/agentbox/data/projects &&
+  printf "%s\n" "$1" > /var/lib/agentbox/data/projects/lead-isolation-visible &&
+  chmod 644 /var/lib/agentbox/data/projects/lead-isolation-visible' sh "$visible"
 
 # What a process can read that could hold a secret: every visible
 # process's environment and command line, and every file it can read under
-# the data volume, /data, /run and /tmp.
+# the data volume, /data, /run and /tmp. Not -xdev: a lead's parts of the
+# data volume are mounts of their own (subPath), which it would skip.
 dump='for f in /proc/[0-9]*/environ /proc/[0-9]*/cmdline; do cat "$f" 2>/dev/null; echo; done
-find /var/lib/agentbox /data /run /tmp -xdev -type f -size -4M -readable 2>/dev/null | while read -r f; do cat "$f" 2>/dev/null; echo; done'
+find /var/lib/agentbox /data /run /tmp -type f -size -4M -readable 2>/dev/null | while read -r f; do cat "$f" 2>/dev/null; echo; done'
 # As the daemon starts a lead: `agentbox lead-sandbox exec` with the lead's
 # own environment (LeadChatCommand builds it from nothing), never the hub's,
 # which `kubectl exec` would otherwise hand it.
@@ -142,6 +149,9 @@ done
 say "the probe run as a lead, in the leads' sandbox"
 after=$(sandbox sh -c "$dump" | tr '\0' '\n')
 [[ -n $after ]] || fail "the sandbox printed nothing"
+if found "$after" "$visible"; then pass "the probe reads a lead's own mounts (data/projects)"; else
+  fail "the probe doesn't read a lead's own mounts: it would miss a leak there"; fi
+k exec "$pod" -c hub -- rm -f /var/lib/agentbox/data/projects/lead-isolation-visible
 for s in "${secrets[@]}"; do
   if found "$after" "${!s}"; then fail "a lead can read $s"; else pass "a lead can't read $s"; fi
 done

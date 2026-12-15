@@ -192,9 +192,11 @@ func (s *Server) precheck(ctx context.Context, sc state.Schedule) (string, error
 	cmd := exec.CommandContext(ctx, "sh", "-c", sc.Precheck)
 	cmd.Dir = lead.Worktree
 	// The lead writes prechecks (its schedules tool): on an AgentBox server
-	// they run in the leads' sandbox, with an environment of their own, not
-	// the hub's.
-	cmd = s.manager(nil).LeadCommand(cmd)
+	// they run in the leads' sandbox, with the lead's environment (its HOME,
+	// the project's GitHub account), not the hub's.
+	if cmd, err = s.manager(nil).LeadShellCommand(ctx, lead, cmd); err != nil {
+		return "", err
+	}
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return string(out), fmt.Errorf("it took longer than %s", precheckTimeout)

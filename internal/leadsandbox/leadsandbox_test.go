@@ -171,3 +171,22 @@ func waitGone(t *testing.T, pid int) {
 	}
 	t.Fatalf("process %d outlived exec", pid)
 }
+
+// A relative PATH entry is the caller's, taken from the directory it ran in,
+// not from the sandbox's own.
+func TestARelativePATHIsTheCallersDirectorys(t *testing.T) {
+	work := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(work, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(work, "bin", "tool")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := lookPath("tool", []string{"PATH=./bin:/nowhere"}, work); err != nil || got != tool {
+		t.Errorf("lookPath = %q, %v; want %q", got, err, tool)
+	}
+	if _, err := lookPath("tool", []string{"PATH=./bin"}, t.TempDir()); err == nil {
+		t.Error("found tool from another directory")
+	}
+}
