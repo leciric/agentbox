@@ -237,3 +237,15 @@ func TestMovedTodo(t *testing.T) {
 		t.Error("moved one that isn't there")
 	}
 }
+
+// The user's other computers' agents in a synced project are listed, each
+// with what move_agent needs to continue it here.
+func TestDescribeFleetElsewhere(t *testing.T) {
+	got := describeFleet(api.Fleet{Elsewhere: []api.SyncedAgent{{ID: "agt_7f3a", Name: "agent-05", Title: "Sync fixtures", Status: "ready", Activity: "working",
+		Branch: "agentbox/sync-fixtures", ComputerName: "Laptop", UpdatedAt: time.Now().Add(-3 * time.Minute)}}})
+	for _, want := range []string{"other computers", `move_agent to "local"`, "agent-05 on Laptop — Sync fixtures", "id: agt_7f3a", "(working)", "copy from 3m ago"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("describeFleet = %q; want %q in it", got, want)
+		}
+	}
+}

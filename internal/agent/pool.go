@@ -233,10 +233,16 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	}
 
 	m.logf("Cloning %s into the runner and checking out %s", gh, a.Branch)
+	// The clone commits as a local agent's worktree would (GitIdentity): the
+	// runner sets it in the repository, and signs its WIP commits with it.
+	gitName, gitEmail := m.GitIdentity(a.GitHubAccount)
+	if gitName == "" || gitEmail == "" {
+		gitName, gitEmail = "AgentBox", "agentbox@users.noreply.github.com"
+	}
 	info, err := c.Setup(ctx, placed.ID, runnerapi.Setup{
 		Repo: remote, Branch: a.Branch, Ref: ref, Commit: a.BaseCommit,
 		User:     runnerapi.User{Name: m.User.Name, UID: m.User.UID, GID: m.User.GID},
-		GitToken: token, GitName: "AgentBox", GitEmail: "agentbox@users.noreply.github.com",
+		GitToken: token, GitName: gitName, GitEmail: gitEmail,
 		Session: m.poolSession(ctx, a),
 	})
 	if err != nil {

@@ -33,10 +33,17 @@ agents here" for this AgentBox, and share the agent's project (the same GitHub
 repository) with it. The agent goes with its chat, timeline, checkpoints, pull
 request watch and review, runs there on that AgentBox's AI accounts and GitHub
 login, and is a past agent here. Only an agent on this machine goes; one on a
-pool moves here first.`,
+pool moves here first.
+
+An agent another of your computers runs, in a project synced with it ("Sync with
+my computers"), continues here with --to local, by its name there or its ID,
+even with that computer off: from the copy of it sync last brought, and its
+branch and work in progress as last pushed to GitHub. When that computer is
+back, it stops its copy and pushes any work it had that didn't come along.`,
 		Example: `  agentbox move pawly/agent-01 --to pool:aks
   agentbox move pawly/agent-01 --to local
-  agentbox move pawly/agent-01 --to "Ana's laptop"`,
+  agentbox move pawly/agent-01 --to "Ana's laptop"
+  agentbox move pawly/agt_7f3a --to local   # an agent from another of your computers`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(to) == "" {

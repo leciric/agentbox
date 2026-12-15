@@ -173,6 +173,14 @@ type Arrival struct {
 	Head, WIP string
 	Refs      []string
 	Bundle    string
+	// FromRemote takes its branch and work in progress from the project's
+	// GitHub repository instead of Bundle, as continuing an agent another of
+	// the user's computers ran does (ContinueHere): Head and WIP are then
+	// found there, not given, and Refs are none.
+	FromRemote bool
+	// Want, with FromRemote, is the work in progress the agent's record
+	// last named, which GitHub's is expected to be.
+	Want string
 	// Worktree is where its worktree was there, and Session a directory
 	// laid out as its home there with its AI tool's session, or "".
 	Worktree, Session string
@@ -186,6 +194,12 @@ type Arrival struct {
 // Arrived is what Arrive made.
 type Arrived struct {
 	Agent state.Agent
+	// Head is the commit its branch is on and WIP the work in progress put
+	// back on it ("" for none).
+	Head, WIP string
+	// StaleWIP, for an arrival FromRemote, is work in progress GitHub had
+	// that its branch has moved on from since, so it was left there.
+	StaleWIP string
 	// SessionCarried says its AI tool's session came along, for its chat to
 	// resume.
 	SessionCarried bool
@@ -315,26 +329,38 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 		return Arrived{}, &CreateError{Ref: project + "/" + name, Step: step, Err: err}
 	}
 
-	// Its git state, from the bundle, under refs of its own until it is
-	// known to be whole.
-	m.logf("Fetching its branch %s, its work in progress and %d checkpoint refs from what was sent", ar.Branch, len(ar.Refs))
+	// Its git state, from the bundle or GitHub, under refs of its own until
+	// it is known to be whole.
 	staging := "refs/agentbox/arriving/" + name + "/"
-	if err := gitRun(repo.Root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", ar.Bundle, "+refs/*:"+staging+"*"); err != nil {
-		return fail("fetching its branch", err)
-	}
 	defer func() {
 		refs, _ := repo.Refs(staging)
 		for _, ref := range refs {
 			_ = repo.DeleteRef(ref)
 		}
 	}()
+	if ar.FromRemote {
+		ar.Refs = nil
+		if out.StaleWIP, err = m.fetchContinued(ctx, repo, ghAccount, &ar, staging); err != nil {
+			return fail("fetching its branch", err)
+		}
+	} else {
+		m.logf("Fetching its branch %s, its work in progress and %d checkpoint refs from what was sent", ar.Branch, len(ar.Refs))
+		if err := gitRun(repo.Root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", ar.Bundle, "+refs/*:"+staging+"*"); err != nil {
+			return fail("fetching its branch", err)
+		}
+	}
 	for _, c := range []string{ar.Head, ar.WIP} {
+		if c == "" && ar.FromRemote {
+			continue // no work in progress: its branch as it was pushed
+		}
 		if _, err := repo.ResolveCommit(c + "^{commit}"); err != nil {
 			return fail("fetching its branch", fmt.Errorf("what was sent doesn't hold %s", shortCommit(c)))
 		}
 	}
-	if wipHead, err := repo.ResolveCommit(ar.WIP + "^1"); err != nil || wipHead != ar.Head {
-		return fail("fetching its branch", fmt.Errorf("its work in progress %s isn't on its branch's %s", shortCommit(ar.WIP), shortCommit(ar.Head)))
+	if ar.WIP != "" || !ar.FromRemote {
+		if wipHead, err := repo.ResolveCommit(ar.WIP + "^1"); err != nil || wipHead != ar.Head {
+			return fail("fetching its branch", fmt.Errorf("its work in progress %s isn't on its branch's %s", shortCommit(ar.WIP), shortCommit(ar.Head)))
+		}
 	}
 	oldTip, _ := repo.BranchTip(ar.Branch)
 	if oldTip != "" && oldTip != ar.Head && !repo.IsAncestor(oldTip, ar.Head) {
@@ -393,8 +419,10 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 		return fail("worktree", err)
 	}
 	undo = append(undo, func() { _ = repo.RemoveWorktree(a.Worktree) })
-	if err := gitrepo.ApplyTree(a.Worktree, ar.WIP); err != nil {
-		return fail("worktree", err)
+	if ar.WIP != "" {
+		if err := gitrepo.ApplyTree(a.Worktree, ar.WIP); err != nil {
+			return fail("worktree", err)
+		}
 	}
 
 	home, err := m.rehomeSession(ar, a.Worktree)
@@ -421,13 +449,31 @@ func (m *Manager) Arrive(ctx context.Context, project string, ar Arrival) (Arriv
 	m.EnsureDockerOnDemand(ctx, a)
 	m.EnsureBrowser(ctx, a)
 	m.EnsureNesting(ctx, a, p)
-	return Arrived{Agent: a, SessionCarried: home != ""}, nil
+	out.Agent, out.SessionCarried, out.Head, out.WIP = a, home != "", ar.Head, ar.WIP
+	return out, nil
 }
 
 // rehomeSession is the session an arrival brought, in a new temporary
 // directory laid out as its home, renamed for its worktree here: "" when it
 // brought none.
 func (m *Manager) rehomeSession(ar Arrival, worktree string) (string, error) {
+	if ar.Session != "" && ar.AI == "codex" && ar.SessionID != "" {
+		// A Codex rollout names no directory: it goes back as it was.
+		src := filepath.Join(ar.Session, ".codex", "sessions")
+		if _, err := os.Stat(src); err != nil {
+			return "", nil // none came: a paired AgentBox sends Claude Code's alone
+		}
+		tmp, err := os.MkdirTemp("", "agentbox-move-")
+		if err != nil {
+			return "", err
+		}
+		home := filepath.Join(tmp, "home")
+		if err := claudesession.CopyDir(src, filepath.Join(home, ".codex", "sessions"), "", ""); err != nil {
+			_ = os.RemoveAll(tmp)
+			return "", err
+		}
+		return home, nil
+	}
 	if ar.Session == "" || ar.AI != "claude" || !claudesession.ValidID(ar.SessionID) {
 		return "", nil
 	}

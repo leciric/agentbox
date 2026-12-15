@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -259,4 +260,13 @@ func removeChatItems(ctx context.Context, db *sql.DB, project, agent string) err
 	}
 	_, err := db.ExecContext(ctx, `DELETE FROM running_turns WHERE project = ? AND agent = ?`, project, agent)
 	return err
+}
+
+// ChatFingerprint is cheap to read and changes whenever an agent's
+// conversation does: how many items, the last one's position, and their
+// size together.
+func (s *Store) ChatFingerprint(ctx context.Context, project, agent string) (string, error) {
+	var n, last, size sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MAX(position), SUM(length(data)) FROM chat_items WHERE project = ? AND agent = ?`, project, agent).Scan(&n, &last, &size)
+	return fmt.Sprintf("%d:%d:%d", n.Int64, last.Int64, size.Int64), err
 }

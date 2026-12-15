@@ -36,7 +36,9 @@ ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi).
+# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi), once
+# -tags noagentbox leaves out --agentbox's daemon (agentbox_daemon.go), which
+# imports internal/ and is the server target's alone.
 COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
@@ -45,7 +47,7 @@ COPY hubapi ./hubapi
 # out the AgentBox server (agentbox_daemon.go), which needs the rest of the
 # module this stage doesn't copy: the server image (below) has it.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -tags noagentbox -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags noagentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
 
 # ---- the server's binaries: the hub, which then imports the daemon, and the
@@ -59,7 +61,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags agentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
       -o /out/agentbox ./cmd/agentbox

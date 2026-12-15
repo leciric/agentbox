@@ -293,6 +293,10 @@ const (
 	// machine. Made on the first check or problem report, so an installation
 	// that never sends either never has one.
 	SettingInstallID = "install_id"
+	// SettingComputerID is this computer's ID for its clients (api.LANComputer):
+	// random, made the first time a client asks, and kept. Not the install ID,
+	// which only the update server sees.
+	SettingComputerID = "computer_id"
 	// SettingDiskFloorMin and SettingDiskFloorPercent are the free space the
 	// disk guard keeps on every disk AgentBox writes to (agent.DiskFloor):
 	// bytes, and a percentage of the disk, the larger of the two. Empty means

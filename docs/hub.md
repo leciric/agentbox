@@ -190,6 +190,24 @@ helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentb
   --set runnerSecret.existingSecret=agentbox-runner
 ```
 
+### Behind an Ingress
+
+Set `hub.trustedProxies` (`--trusted-proxies`, or `AGENTBOX_HUB_TRUSTED_PROXIES`, outside the chart)
+to the addresses of the Ingress controller or load balancer in front of the hub, usually the cluster's
+pod CIDR:
+
+```bash
+helm upgrade pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox --reset-then-reuse-values \
+  --set 'hub.trustedProxies={10.244.0.0/16}'
+```
+
+The hub then takes each request's client from the `X-Forwarded-For` those proxies add, read from the
+right, and ignores whatever a client put there itself. Without it, every request seems to come from
+the Ingress controller. Every phone behind it shares that one address for the pairing limiter, so a
+few wrong pairing codes from one phone lock every phone out of pairing with the AgentBox server for ten
+minutes. The same goes for the hub's limits on failed sign-ins. Never list a range that clients
+connect from directly: they could then claim any address.
+
 ### Continue on another machine
 
 An agent moves between your machine and a pool, and carries on there from where it was: right-click it

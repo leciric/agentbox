@@ -69,6 +69,8 @@ type testDaemon struct {
 	// served is closed once its Serve has returned, whatever stopped it.
 	listener net.Listener
 	served   <-chan struct{}
+	// hub is a client of that listener: what its hub reaches.
+	hub *api.Client
 	// stop stops the daemon as its cleanup would, for a test that starts
 	// another on the same root; the cleanup then does nothing more.
 	stop func()
@@ -257,11 +259,13 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	done := make(chan error, 1)
 	socket := p.Socket()
 	var ln net.Listener
+	var hubClient *api.Client
 	served := make(chan struct{})
 	if tc.listen {
-		socket = filepath.Join(root, "embedded.sock")
+		embedded := filepath.Join(root, "embedded.sock")
+		hubClient = api.NewClient(embedded)
 		var err error
-		if ln, err = net.Listen("unix", socket); err != nil {
+		if ln, err = net.Listen("unix", embedded); err != nil {
 			t.Fatal(err)
 		}
 		go func() {
@@ -289,7 +293,7 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	// The sweeps' first passes are over nothing yet, and have to stay that
 	// way: one that ran late would find what the test had just made.
 	srv.firstSweeps.Wait()
-	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, listener: ln, served: served, stop: stop}
+	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, listener: ln, served: served, hub: hubClient, stop: stop}
 }
 
 // fixtureRepo is testutil.FixtureRepo under the daemon's root rather than a

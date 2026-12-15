@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { onPool, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { computerOf, computerPlaces, onPool, requestPlace, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { t } from '../../shared/i18n/index.ts';
 
 const pools: T.Pool[] = [
   { name: 'team', hub: 'https://hub.acme.dev/', projects: ['app'] },
@@ -142,4 +143,24 @@ test('an AgentBox server offers its pool alone, whatever else is connected', () 
     [['pool', 'pool:team', undefined]],
   );
   assert.equal(got[0].detail.includes('hub.acme.dev'), true);
+});
+
+test('other computers are places, greyed with the reason when off or without the project', () => {
+  const machines: T.Machine[] = [
+    { id: 'connect:m1', name: 'Studio', hostname: 'studio.local', online: true, hasProject: true, project: 'app', from: 'connect', state: '' },
+    { id: 'connect:m2', name: 'Laptop', hostname: 'laptop', online: true, hasProject: false, from: 'connect', state: '' },
+    { id: 'connect:m3', name: 'Desk', hostname: 'desk', online: false, hasProject: false, from: 'connect', error: 'off', state: '' },
+    { id: 'connect:m4', name: 'Den', hostname: 'den', online: true, hasProject: false, from: 'connect', error: 'Den asks for new devices to be approved', state: '' },
+    { id: 'vps', name: 'vps', online: true, hasProject: true, from: 'hub', state: '' },
+  ];
+  const got = computerPlaces(machines);
+  assert.deepEqual(got.map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
+  assert.deepEqual(got.map((p) => p.unavailable), [undefined, t('placement.computerNoProject'), t('placement.computerOffline'), 'Den asks for new devices to be approved']);
+  assert.equal(computerOf('machine:connect:m1'), 'm1');
+  assert.equal(computerOf('pool:x'), undefined);
+  assert.deepEqual(requestPlace('machine:connect:m1'), { machine: 'connect:m1' });
+  assert.deepEqual(requestPlace('pool:team'), { placement: 'pool:team' });
+  assert.deepEqual(requestPlace(''), {});
+  const all = places({ name: 'app', githubRepo: 'a/b' }, pools, false, undefined, got);
+  assert.deepEqual(all.filter((p) => p.kind === 'computer').map((p) => p.value), ['machine:connect:m1', 'machine:connect:m2', 'machine:connect:m3', 'machine:connect:m4']);
 });

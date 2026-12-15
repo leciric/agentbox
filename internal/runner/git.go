@@ -69,6 +69,16 @@ func (r *runner) clone(ctx context.Context, s runnerapi.Setup) (head string, res
 	if _, err := r.git(ctx, s, "init", "-q"); err != nil {
 		return "", false, err
 	}
+	// The agent commits as the daemon says, whatever its ~/.gitconfig ends
+	// up saying: in the repository's own config, which nothing rewrites.
+	if s.GitName != "" && s.GitEmail != "" {
+		if _, err := r.git(ctx, s, "config", "user.name", s.GitName); err != nil {
+			return "", false, err
+		}
+		if _, err := r.git(ctx, s, "config", "user.email", s.GitEmail); err != nil {
+			return "", false, err
+		}
+	}
 	if _, err := r.git(ctx, s, "remote", "add", "origin", s.Repo); err != nil {
 		return "", false, err
 	}
