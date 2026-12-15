@@ -4680,6 +4680,9 @@ export const enUS = {
   'vm.tokens.default': 'default',
 
   // web
+  'web.boot.failedTitle': 'AgentBox didn’t start',
+  'web.boot.failedBody': 'This page couldn’t load part of the app. If the server was just updated, loading the page again gets the new version.',
+  'web.boot.reload': 'Load again',
   'web.phone.chats': 'Chats',
   'web.phone.noProjects': 'There are no projects yet: add one in AgentBox on your computer.',
   'web.phone.projectChat': 'Project chat',

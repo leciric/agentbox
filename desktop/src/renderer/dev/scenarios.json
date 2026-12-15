@@ -3736,6 +3736,27 @@
     "height": 800
   },
   {
+    "id": "server-settings-phone-dark",
+    "description": "Settings → Phone on an AgentBox server: phones on, reached at the hub's /phone/, no port or tunnel — dark",
+    "query": "app=settings&settings=phone&server=team&lan=server&theme=dark",
+    "width": 1280,
+    "height": 1000
+  },
+  {
+    "id": "server-new-agent-dark",
+    "description": "New agent on an AgentBox server: its machine on the pool, no worktree — dark",
+    "query": "newagent=1&server=team&theme=dark",
+    "width": 900,
+    "height": 1000
+  },
+  {
+    "id": "chat-lead-gemini-signedout-dark",
+    "description": "The project's chat with its lead on Gemini and no Claude Code login: no 'Claude Code isn't signed in', Send enabled — dark",
+    "query": "app=project&leadtool=gemini&signedout=1&theme=dark",
+    "width": 1100,
+    "height": 800
+  },
+  {
     "id": "chat-people-banner-dark",
     "description": "The project's chat with Kelvin present and agents ready to review — dark: the review banner stays docked to the composer, the presence line above it",
     "query": "app=project&people=here&theme=dark",

@@ -328,6 +328,8 @@
 //                           (lib/groupIdle.ts; off otherwise)
 //   &idle=12                with ?app=, that many more projects with nothing going on, for Idle
 //   &signedout=1            Claude Code with no login: the composer's banner, and Send's tooltip
+//   &leadtool=gemini        the project's chat's lead on Gemini: with &signedout=1, no banner
+//   &lan=server             with ?server= and ?settings=phone, phones on, reached at the hub's /phone/
 //   &tabs=idle|busy         with ?app=, the panel's contextual views (lib/agentTabs.ts): idle,
 //                           agents with no snapshots, pages, emulator, media or Hatch pages; busy,
 //                           every agent with all four
@@ -1907,6 +1909,9 @@ function settingsBridge(): void {
       warning: `Windows Firewall may turn phones away on this private network: allow agentbox.exe when Windows asks, or in Windows Security → Firewall & network protection → Allow an app through firewall, or run in a terminal as administrator: netsh advfirewall firewall add rule name="AgentBox phones" dir=in action=allow protocol=TCP localport=7780 program="${exe}"`,
       webVersion: '0.17.0',
     };
+  } else if (params.get('lan') === 'server') {
+    // An AgentBox server's phones come through its hub (internal/daemon/lan.go's PhoneURL).
+    lan = { ...lan, enabled: true, listening: true, urls: ['https://agentbox.example.com/phone/'], webVersion: '0.17.0' };
   } else if (params.get('lan') === 'unreached') {
     lan = { ...lan, enabled: true, error: "phones can't reach AgentBox's VM on Windows yet: this works on Linux for now", webVersion: '0.17.0' };
   }
@@ -1997,12 +2002,13 @@ function settingsBridge(): void {
     // has connectors to pick from (dev/fixtures.ts's hooksRequest).
     const hookConnectors = params.get('hooks') && /^\/v1\/projects\/[^/]+\/connectors$/.test(path);
     if (method === 'GET' && lists.test(path) && !hookConnectors) return answer([]);
-    if (phone && method === 'PATCH' && path === '/v1/lan') {
+    const serverLan = params.get('lan') === 'server';
+    if ((phone || serverLan) && method === 'PATCH' && path === '/v1/lan') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateLANRequest;
       if (req.tunnelMode) lan = withMode(req.tunnelMode);
       return answer(lan);
     }
-    if (phone && method === 'POST' && path === '/v1/lan/pairings') {
+    if ((phone || serverLan) && method === 'POST' && path === '/v1/lan/pairings') {
       // A code-shaped pattern, not a scannable one.
       const qr = Array.from({ length: 25 }, (_, y) => Array.from({ length: 25 }, (_, x) => ((x * 7 + y * 13 + x * y) % 3 === 0 ? '1' : '0')).join(''));
       const pairing: T.LANPairing = { urls: lan.urls.map((u) => `${u}#pair=preview`), qr, expires: new Date(Date.now() + 5 * 60_000).toISOString() };

@@ -4681,6 +4681,9 @@ export const ptBR: Messages = {
   'vm.tokens.default': 'padrão',
 
   // web
+  'web.boot.failedTitle': 'O AgentBox não abriu',
+  'web.boot.failedBody': 'Esta página não conseguiu carregar uma parte do app. Se o servidor acabou de ser atualizado, carregar a página de novo traz a versão nova.',
+  'web.boot.reload': 'Carregar de novo',
   'web.phone.chats': 'Chats',
   'web.phone.noProjects': 'Ainda não há projetos: adicione um no AgentBox no seu computador.',
   'web.phone.projectChat': 'Chat do projeto',
