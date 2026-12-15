@@ -842,6 +842,9 @@ func (s *Server) run(ctx context.Context, ln net.Listener) error {
 		return err
 	}
 	defer unlock()
+	if err := s.saveServerPool(); err != nil {
+		return err
+	}
 	// A daemon that crashed left a record for this one to report; this one
 	// leaves its own, if it does (crashes.go). Not stopped when serve panics:
 	// the runtime writes its traceback after the deferred calls ran.
@@ -973,10 +976,11 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.runIssuePickup(ctx) })
 	// What looks after Incus, its bridge and its machines' caches; an
 	// AgentBox server has none of them (serverpool.go).
+	// Projects' base branches follow their remotes: git, here as anywhere.
+	loops.Go(func() { s.syncBases(ctx) })
 	if s.onServer() {
 		s.firstSweeps.Done() // dropOldLimits' share of the first sweeps
 	} else {
-		loops.Go(func() { s.syncBases(ctx) })
 		// Incus is asked only from here on: nothing before Serve may wait on it.
 		loops.Go(func() { s.watchIncus(ctx) })
 		loops.Go(func() { s.dropOldLimits(ctx) })
@@ -1049,9 +1053,13 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	}()
 	s.logf("AgentBox daemon %s listening on %s%s", Version, where, s.serverNote())
 	err := srv.Serve(ln)
+	// A listener that stopped on its own (the embedding program closed it)
+	// stops the daemon too: its jobs are cancelled rather than waited out.
+	stop()
 	s.jobs.wait()
 	s.logf("stopped")
-	if errors.Is(err, http.ErrServerClosed) {
+	// A listener closed by the program that gave it (Serve) is a stop too.
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
 		return nil
 	}
 	return err

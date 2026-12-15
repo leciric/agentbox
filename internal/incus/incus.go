@@ -280,6 +280,10 @@ func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
 
 // Instance returns one instance with its state, or ErrNotFound.
 func (c Client) Instance(ctx context.Context, name string) (Instance, error) {
+	if err := c.notAnsweringErr(); err != nil && c.Absent != "" {
+		// Instances answers none, which would read as "not found".
+		return Instance{}, c.fail([]string{"list", name}, err)
+	}
 	if !c.cli() {
 		var inst Instance
 		err := c.get(ctx, []string{"list", "--format", "json"}, "/instances/"+url.PathEscape(name)+"?recursion=1", &inst)

@@ -137,7 +137,33 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 		return add, err
 	}
 	add.Path = filepath.Join(root, slug)
+	if s.onServer() {
+		if err := s.clearServerCheckout(ctx, add.Path); err != nil {
+			return add, err
+		}
+	}
 	return add, nil
+}
+
+// clearServerCheckout takes away what a removed project left in a server's
+// checkout folder, so its link can be added again: the folder is the
+// server's own, which no client could otherwise reach to clear or reuse. A
+// folder a project still uses is left for the clone's check to refuse.
+func (s *Server) clearServerCheckout(ctx context.Context, path string) error {
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if filepath.Clean(p.Root) == path {
+			return nil
+		}
+	}
+	s.logf("clearing %s, left by a removed project, to clone into it again", path)
+	return os.RemoveAll(path)
 }
 
 // cloneAndAdd clones url into add.Path and adds it, and takes the clone away

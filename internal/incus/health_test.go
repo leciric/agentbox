@@ -54,9 +54,10 @@ func TestAbsentFailsEveryCall(t *testing.T) {
 	c.Absent = "not on an AgentBox server"
 	ctx := context.Background()
 	for name, call := range map[string]func() error{
-		"Ping":  func() error { return c.Ping(ctx) },
-		"Probe": func() error { return c.Probe(ctx) },
-		"Start": func() error { return c.Start(ctx, "ab-agent-01") },
+		"Ping":     func() error { return c.Ping(ctx) },
+		"Probe":    func() error { return c.Probe(ctx) },
+		"Start":    func() error { return c.Start(ctx, "ab-agent-01") },
+		"Instance": func() error { _, err := c.Instance(ctx, "ab-agent-01"); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrAbsent) || !strings.Contains(err.Error(), "AgentBox server") {
 			t.Errorf("%s = %v, want ErrAbsent and why", name, err)

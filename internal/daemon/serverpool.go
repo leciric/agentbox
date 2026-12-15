@@ -63,26 +63,40 @@ func (s *Server) notOnServer(what, how string) error {
 const absentIncus = "this is an AgentBox server, whose agents all run on a pool"
 
 // setupServer checks and completes cfg for an AgentBox server, before New
-// opens anything: the pool must be one this daemon can reach, saved now if
-// cfg gives its hub.
+// opens anything: the pool must be one this daemon can reach, connected
+// already or given by its hub and token, which saveServerPool saves once the
+// daemon holds its lock (a daemon refused for another one running mustn't
+// change that one's pool).
 func setupServer(cfg *Config) error {
 	name := cfg.PoolOnly
 	if err := pool.ValidName(name); err != nil {
 		return err
 	}
-	file := pool.File(cfg.Paths.Config)
 	if cfg.PoolHub != "" || cfg.PoolToken != "" {
-		if err := pool.Save(file, pool.Config{Name: name, Hub: cfg.PoolHub, Token: cfg.PoolToken}); err != nil {
+		c := pool.Config{Name: name, Hub: cfg.PoolHub, Token: cfg.PoolToken}
+		if err := c.Check(); err != nil {
 			return fmt.Errorf("the server's pool %s: %w", name, err)
 		}
-	}
-	if _, err := pool.Find(file, name); err != nil {
+	} else if _, err := pool.Find(pool.File(cfg.Paths.Config), name); err != nil {
 		return fmt.Errorf("an AgentBox server needs its pool: %w (or give its hub and token)", err)
 	}
 	cfg.Incus.Absent = absentIncus
 	// Nothing to fetch, nor any machine on this one's bridge to preview.
 	cfg.FetchImage = false
 	cfg.PreviewAddr = "off"
+	return nil
+}
+
+// saveServerPool saves the pool Config gave by its hub and token, replacing
+// one of that name: run's, once the daemon holds its lock.
+func (s *Server) saveServerPool() error {
+	if !s.onServer() || (s.cfg.PoolHub == "" && s.cfg.PoolToken == "") {
+		return nil
+	}
+	c := pool.Config{Name: s.cfg.PoolOnly, Hub: s.cfg.PoolHub, Token: s.cfg.PoolToken}
+	if err := pool.Save(s.poolsPath(), c); err != nil {
+		return fmt.Errorf("the server's pool %s: %w", c.Name, err)
+	}
 	return nil
 }
 
@@ -171,7 +185,7 @@ func (s *Server) serverCheckPlacement(placement string) (string, error) {
 		return "", s.notOnServer("A machine on this computer (local placement)", "leave the placement out, or give "+s.serverPlacement())
 	}
 	if name != s.cfg.PoolOnly {
-		return "", fmt.Errorf("an AgentBox server places every agent on its pool, %s, not %s", s.cfg.PoolOnly, name)
+		return "", s.notOnServer("The pool "+name, "leave the placement out, or give "+s.serverPlacement())
 	}
 	return s.serverPlacement(), nil
 }
@@ -208,8 +222,6 @@ func serverRefuses(pattern string) (what, how string) {
 		return "Moving a machine to or from another computer", ""
 	case strings.HasPrefix(path, "/v1/archived-agents/") && strings.HasSuffix(path, "/restore"):
 		return "Restoring a past agent's machine", "continue it instead"
-	case path == "/v1/usage":
-		return "The machines' CPU and memory", "the hub shows its pool's"
 	case path == "/v1/usage/disk/trim":
 		return "Trimming the VM's disk", ""
 	case path == "/v1/diagnostics/package-cache":
