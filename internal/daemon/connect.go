@@ -942,5 +942,6 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 	if req.Bearer {
 		out.Token = token
 	}
+	out.Computer, _ = s.lanComputer(ctx)
 	_ = writeJSON(w, http.StatusOK, out)
 }

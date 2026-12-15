@@ -5652,6 +5652,33 @@ pub struct LANSession {
     pub phone: LANPhone,
     #[serde(skip_serializing_if = "is_empty")]
     pub token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<LANComputer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LANComputer {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "nullable")]
+    pub routes: Vec<ComputerRoute>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComputerRoute {
+    pub kind: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComputerHello {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub proof: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

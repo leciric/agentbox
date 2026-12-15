@@ -16,7 +16,7 @@ import (
 //
 // The one exception is the AgentBox daemon that agentbox-hub --agentbox runs
 // in its process: only agentbox_daemon.go (and its test), built only on
-// Linux, imports it and what it needs to start.
+// Linux with -tags agentbox, imports it and what it needs to start.
 func TestHubImportsOnlyHubapi(t *testing.T) {
 	root := filepath.Join("..", "..") // hub/
 	fset := token.NewFileSet()

@@ -479,7 +479,7 @@ func (s *Server) connectToken(w http.ResponseWriter, r *http.Request) error {
 	if err := s.Store.CreateSession(r.Context(), sess); err != nil {
 		return err
 	}
-	s.logf("%s signed in %s through AgentBox Connect from %s", cmpOr(u.Email, u.ID), c.DeviceName, clientIP(r))
+	s.logf("%s signed in %s through AgentBox Connect from %s", cmpOr(u.Email, u.ID), c.DeviceName, s.clientIP(r))
 	return writeJSON(w, http.StatusOK, map[string]any{
 		"access_token": token,
 		"token_type":   "DPoP",
@@ -1168,7 +1168,7 @@ func (s *Server) connectMachineProxy(w http.ResponseWriter, r *http.Request) {
 			pr.Out.Header.Del(hubapi.HeaderPeer)
 			pr.Out.Header.Del(hubapi.HeaderPeerName)
 			pr.Out.Header.Del(hubapi.HeaderMCPPairing)
-			pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
+			pr.Out.Header.Set("X-Forwarded-For", s.clientIP(pr.In))
 			pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
 			pr.Out.Header.Set("X-Forwarded-Prefix", hubapi.ConnectMachinePath(id))
 			proto := "http"

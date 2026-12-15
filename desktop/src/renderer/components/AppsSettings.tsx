@@ -28,7 +28,7 @@ export function appsGroups(): SettingGroup[] {
   return [
     {
       id: 'apps',
-      title: t('settings.section.apps.title'),
+      title: t('computers.apps.title'),
       entries: [
         {
           id: 'apps-routes',
@@ -39,7 +39,7 @@ export function appsGroups(): SettingGroup[] {
         },
         {
           id: 'apps',
-          description: t('settings.section.apps.description'),
+          description: t('computers.apps.description'),
           label: t('settings.apps.pairedLabel'),
           keywords: t('settings.apps.keywords'),
           render: () => <PairedApps />,

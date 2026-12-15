@@ -13,9 +13,10 @@ import { ChevronRight, LogIn, LogOut, Monitor, RotateCw, Server } from '../../ui
 import { Button, Note } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
 
-export function ConnectMachines() {
+// current: the computer the phone is on (Settings lists it above), left out.
+export function ConnectMachines({ current }: { current?: string } = {}) {
   const { account } = useConnect();
-  return account ? <Machines /> : <SignIn />;
+  return account ? <Machines current={current} /> : <SignIn />;
 }
 
 // A hub is an AgentBox Connect service too, at the hub's own address: the
@@ -80,10 +81,11 @@ function hostOf(url: string): string {
   }
 }
 
-function Machines() {
+function Machines({ current }: { current?: string }) {
   const t = useT();
   const router = useRouter();
-  const { account, machines, states, error } = useConnect();
+  const { account, machines: all, states, error } = useConnect();
+  const machines = current ? all?.filter((m) => m.id !== current) : all;
   useEffect(() => {
     void refresh();
     const id = setInterval(() => void refresh(), 15_000);

@@ -143,6 +143,12 @@ default, when only the owner has them. The owner alone still can't be removed,
 and a setup link (`agentbox-hub link`) only ever signs the owner in. Each
 user's environments, devices and Microsoft account stay their own.
 
+Behind a reverse proxy or an Ingress, `--trusted-proxies 10.244.0.0/16` (or
+`AGENTBOX_HUB_TRUSTED_PROXIES`), a list of addresses and ranges separated by commas,
+names the proxies whose `X-Forwarded-For` the hub believes. The limits on failed
+sign-ins and pairing codes then count each client on its own, instead of
+everyone as the proxy.
+
 1. In the Entra admin center, register an app (single tenant) with a **Web**
    redirect URI of `<the hub's URL>/hub/auth/entra/callback`, and give it a
    client secret.

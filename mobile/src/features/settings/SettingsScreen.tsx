@@ -1,14 +1,17 @@
-// This phone: the AgentBox it's paired with, what its scopes let it do (set
-// on the computer, under Settings, Phone), its notifications, and
-// unpairing, which revokes it in AgentBox too.
-import { ArrowLeftRight, Check, LogOut, Minus, Unplug } from '../../ui/lucide.tsx';
+// This phone: the computers it reaches (the one it's on, and the AgentBox
+// Connect account's others to switch to, as the desktop app's Settings →
+// Computers lists them), what its scopes let it do (set on the computer,
+// under Settings → Computers), its notifications, and unpairing, which
+// revokes it in AgentBox too.
+import { ArrowLeftRight, Check, LogOut, Minus, Monitor, Unplug } from '../../ui/lucide.tsx';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { isPlainHTTP } from '../../connection/pairing.ts';
 import { signOut } from '../../connection/connectSession.ts';
-import { leave, unpair, useSession } from '../../connection/session.ts';
+import { leave, unpair, useSession, type Session } from '../../connection/session.ts';
+import { ConnectMachines } from '../pairing/ConnectMachines.tsx';
 import { useT } from '../../lib/i18n.tsx';
 import { Button, Note, ScreenHeader } from '../../ui/parts.tsx';
-import { colors, mono } from '../../ui/theme.ts';
+import { colors } from '../../ui/theme.ts';
 import { PushSettings } from './PushSettings.tsx';
 
 const scopes = ['read', 'chat', 'answer', 'todos', 'merge'] as const;
@@ -22,12 +25,12 @@ export function SettingsScreen() {
       <ScreenHeader title={t('mobile.settings.title')} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.body}>{t.rich('web.phone.pairedAs', { name: <Text style={{ color: colors.secondary }}>{session.phone.name}</Text> })}</Text>
-        {session.connect ? (
-          <Text style={styles.body}>{t('mobile.connect.through', { name: session.connect.name })}</Text>
-        ) : (
-          <Text style={[mono, styles.origin]}>{session.origin}</Text>
-        )}
-        {isPlainHTTP(session.origin) && <Note>{t('web.pair.plainHTTP')}</Note>}
+        <Text style={styles.label}>{t('computers.title')}</Text>
+        <CurrentComputer session={session} />
+        {session.route && isPlainHTTP(session.route.url) && <Note>{t('web.pair.plainHTTP')}</Note>}
+        {/* The account's other computers, each a tap away; signed out, the
+            way to add them. */}
+        <ConnectMachines current={session.connect?.machine} />
         <Text style={styles.label}>{t('mobile.settings.scopes')}</Text>
         {scopes.map((scope) => {
           const on = !!session.phone.scopes?.includes(scope);
@@ -42,7 +45,7 @@ export function SettingsScreen() {
         <Text style={styles.label}>{t('mobile.settings.notifications')}</Text>
         <PushSettings />
         {session.connect && (
-          <Button kind="secondary" label={t('mobile.connect.switch')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void leave()} />
+          <Button kind="secondary" label={t('mobile.computers.pair')} icon={ArrowLeftRight} style={{ marginTop: 16 }} onPress={() => void leave()} />
         )}
         {/* Through Connect, unpairing one computer would only last until
             the next list of computers connects to it again: the way out is
@@ -68,11 +71,44 @@ export function SettingsScreen() {
   );
 }
 
+function hostOf(origin: string): string {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
+}
+
+// CurrentComputer is the computer this phone is on: its name, and the route
+// its supervisor picked, only as a detail (the route is the app's to pick).
+function CurrentComputer({ session }: { session: Session }) {
+  const t = useT();
+  return (
+    <View style={styles.computer} testID="current-computer">
+      <Monitor size={18} color={session.route ? colors.emerald : colors.subtle} />
+      <View style={styles.computerText}>
+        <Text style={styles.computerName} numberOfLines={1}>
+          {session.name || hostOf(session.origin)}
+        </Text>
+        <Text style={styles.small} numberOfLines={1} testID="settings-route">
+          {session.route
+            ? t('computers.reachedOver', { route: t(`computers.route.${session.route.kind}`), host: hostOf(session.route.url) })
+            : t('computers.lookingForRoute', { name: session.name })}
+        </Text>
+      </View>
+      <Text style={styles.badge}>{t('mobile.computers.current')}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  computer: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderColor: colors.lineStrong, borderWidth: StyleSheet.hairlineWidth },
+  computerText: { flex: 1, minWidth: 0, gap: 2 },
+  computerName: { color: colors.title, fontSize: 15, fontWeight: '600' },
+  badge: { color: colors.subtle, fontSize: 11, fontWeight: '600' },
   root: { flex: 1, backgroundColor: colors.bg },
   content: { padding: 18, gap: 10 },
   body: { color: colors.muted, fontSize: 14 },
-  origin: { color: colors.subtle, fontSize: 12 },
   label: { color: colors.faint, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 1.3, marginTop: 14 },
   scope: { flexDirection: 'row', gap: 10, alignItems: 'center' },
   scopeText: { color: colors.primary, fontSize: 14 },

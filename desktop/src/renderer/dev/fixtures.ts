@@ -1778,6 +1778,7 @@ export function seedQueryClient(queryClient: QueryClient, data: FixtureData): vo
   queryClient.setQueryData(['hubs'], []);
   // ?server=team: the server's own view of them, every one on its pool, and
   // the environment the switcher starts on (dev/server.ts).
+  if (devHubs.length > 0) queryClient.removeQueries({ queryKey: ['hubs'] });
   if (devServerInfo) {
     queryClient.removeQueries({ queryKey: ['target'] });
     queryClient.removeQueries({ queryKey: ['hubs'] });
@@ -3316,6 +3317,7 @@ export function installDevBridge(): void {
     },
     openExternal: async () => {},
     openConnectMachine: async () => {},
+    computers: { list: async () => [] },
     notify: async () => false,
     hostPower: async () => ({ onBattery: false }),
     onHostPower: () => () => {},

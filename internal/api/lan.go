@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -186,6 +189,53 @@ type LANSession struct {
 	// Token is the phone's token, only in the answer to a pairing that asked
 	// for it (LANPairRequest.Bearer).
 	Token string `json:"token,omitempty"`
+	// Computer is the computer the phone is paired with: its stable ID and
+	// the routes it can be reached on right now, which clients keep as
+	// learned routes with the same token.
+	Computer *LANComputer `json:"computer,omitempty"`
+}
+
+// The kinds of route a client reaches a computer on, in the order it tries
+// them: the local network (a tailnet address counts), a tunnel (quick,
+// named, or the tailnet a hub gives), AgentBox Connect, a hub.
+const (
+	RouteLAN     = "lan"
+	RouteTunnel  = "tunnel"
+	RouteConnect = "connect"
+	RouteHub     = "hub"
+)
+
+// LANComputer is the computer a phone talks to, and the routes it reports.
+type LANComputer struct {
+	// ID stays the same across restarts and address changes: a client that
+	// finds another ID at a route sends it no credential.
+	ID     string          `json:"id"`
+	Name   string          `json:"name"`
+	Routes []ComputerRoute `json:"routes"`
+}
+
+// ComputerRoute is one address the computer is reached at.
+type ComputerRoute struct {
+	Kind string `json:"kind"` // RouteLAN, RouteTunnel, RouteConnect or RouteHub
+	URL  string `json:"url"`  // the origin, like http://192.168.1.20:7780
+}
+
+// ComputerHello is GET /lan/hello?nonce=…&phone=… on the network port, which
+// needs no credential: which computer answers, and, when phone names one
+// paired with it, Proof that it holds that phone's token: the hex HMAC-SHA256,
+// keyed by the hex SHA-256 of the token, of "agentbox-hello\n<id>\n<nonce>"
+// (HelloProof). A client checks both before it sends the token to a route.
+type ComputerHello struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Proof string `json:"proof,omitempty"`
+}
+
+// HelloProof is ComputerHello.Proof, from the hex SHA-256 of a phone's token.
+func HelloProof(tokenHash, id, nonce string) string {
+	m := hmac.New(sha256.New, []byte(tokenHash))
+	m.Write([]byte("agentbox-hello\n" + id + "\n" + nonce))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // What a phone may be sent a push notification about (PhonePush.Kinds).

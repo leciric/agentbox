@@ -69,6 +69,7 @@ func newServerCmd() *cobra.Command {
 	var poolMax int
 	var poolCost, poolRetention, metricsListen, internalListen string
 	var everyoneAdmin bool
+	var trustedProxies string
 	var drainTimeout, drainDelay time.Duration
 	var ts tailscaleFlags
 	var openSignup bool
@@ -118,7 +119,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			if agentbox {
 				if !agentboxBuilt {
-					return errors.New("--agentbox: this build of the hub has no AgentBox in it: use the hub's server image (packaging/hub/Dockerfile, target server), or build it on Linux without -tags noagentbox")
+					return errors.New("--agentbox: this build of the hub has no AgentBox in it: use the hub's server image (packaging/hub/Dockerfile, target server), or build it on Linux with -tags agentbox")
 				}
 				if cluster != nil {
 					return errors.New("--agentbox runs one AgentBox daemon, which owns its data: the hub can't run as one of several replicas (--internal-listen) with it")
@@ -174,6 +175,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 					return fmt.Errorf("$AGENTBOX_HUB_EVERYONE_ADMIN is %q: true or false", v)
 				}
 			}
+			if s.TrustedProxies, err = hub.ParseTrustedProxies(cmp.Or(trustedProxies, os.Getenv("AGENTBOX_HUB_TRUSTED_PROXIES"))); err != nil {
+				return err
+			}
 			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
 				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
 			}
@@ -218,11 +222,23 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			// SIGTERM: stop being ready, hand the tunnels over to the other
 			// replicas, finish what is in flight, then go.
+			// The hub's AgentBox stops first: it reaches the pool through
+			// this hub as it stops (rolling its jobs back), so the hub
+			// serves on until it has. Its agents go on, on their runners.
+			agentboxStopped := make(chan struct{})
+			if !agentbox {
+				close(agentboxStopped)
+			}
 			drained := make(chan struct{})
 			go func() {
 				defer close(drained)
 				<-ctx.Done()
 				start := time.Now()
+				select {
+				case <-agentboxStopped:
+				case <-time.After(agentboxStopWait):
+					_, _ = fmt.Fprintln(out, "the hub's AgentBox didn't stop in time")
+				}
 				_, _ = fmt.Fprintf(out, "Going away: draining for up to %s\n", drainTimeout)
 				drain, cancel := context.WithTimeout(context.Background(), drainTimeout)
 				defer cancel()
@@ -280,6 +296,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if agentbox {
 				agentboxDone = make(chan error, 1)
 				go func() {
+					defer close(agentboxStopped)
 					agentboxDone <- runAgentbox(ctx, agentboxConfig{
 						dir: agentboxData, store: store, srv: s, log: out, every: agentboxEvery,
 						hubURL: loopbackURL(ln), phoneURL: base + hub.PathPhone,
@@ -297,21 +314,10 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				if ctx.Err() == nil {
 					return fmt.Errorf("the hub's AgentBox stopped: %v", cmp.Or(errOrNil(err), "it was asked to"))
 				}
-				agentboxDone <- err
 			}
-			// Serve returns as Shutdown begins: wait for the drain.
+			// Serve returns as Shutdown begins, which is after the daemon
+			// stopped (or was given up on): wait for the drain.
 			<-drained
-			if agentboxDone != nil {
-				// And for the daemon to stop: it rolls its jobs back first.
-				// The agents go on, on their runners.
-				// What it ended with is in its log: its listener closing
-				// with the hub's tunnels, as it stops, is no error.
-				select {
-				case <-agentboxDone:
-				case <-time.After(agentboxStopWait):
-					_, _ = fmt.Fprintln(out, "the hub's AgentBox didn't stop in time")
-				}
-			}
 			return nil
 		},
 	}
@@ -325,6 +331,7 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&internalListen, "internal-listen", "", "run as one of several replicas on one Postgres database, serving the others on this address, like 0.0.0.0:8081: with $AGENTBOX_HUB_INTERNAL_SECRET (or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE), the same on each, $AGENTBOX_HUB_REPLICA_ID (default: the hostname) and $AGENTBOX_HUB_REPLICA_HOST, where the others reach this one, on the same port (default: the hostname; or all of it in $AGENTBOX_HUB_REPLICA_ADDRESS, host:port) (default: $AGENTBOX_HUB_INTERNAL_LISTEN; none: the only replica)")
 	cmd.Flags().DurationVar(&drainTimeout, "drain-timeout", 90*time.Second, "how long the hub takes, when it is told to stop, to hand its tunnels over to the other replicas and finish the requests in flight (default: $AGENTBOX_HUB_DRAIN_TIMEOUT, or 90s)")
 	cmd.Flags().DurationVar(&drainDelay, "drain-delay", 0, "how long the hub, told to stop, goes on serving as before but unready (/readyz answers 503), for its load balancer to stop sending it anything new, before it hands its tunnels over: part of --drain-timeout (default: $AGENTBOX_HUB_DRAIN_DELAY, or none)")
+	cmd.Flags().StringVar(&trustedProxies, "trusted-proxies", "", "the addresses or ranges (10.0.0.0/8), separated by commas, of the proxies in front of the hub, such as an Ingress controller, whose X-Forwarded-For says who a request is from: the limits on failed sign-ins and phones' pairing codes count each client by it, not all of them as the proxy (default: $AGENTBOX_HUB_TRUSTED_PROXIES; none: every request is from the address it came from)")
 	cmd.Flags().BoolVar(&everyoneAdmin, "everyone-admin", false, "give every signed-in user the owner's rights, for a team's hub: the agent pool (its tokens, agents, graph, history and report) and adding and removing users; only the owner can't be removed and is signed in by a setup link (default: $AGENTBOX_HUB_EVERYONE_ADMIN, or false)")
 	cmd.Flags().BoolVar(&agentbox, "agentbox", false, "also run an AgentBox in the hub's process, an environment of the hub's owner with every agent on the hub's pool, reached through the hub by the app, a browser and phones (at /phone/); it waits for the hub's owner and its pool's runner secret")
 	cmd.Flags().StringVar(&agentboxData, "agentbox-data", "/var/lib/agentbox", "with --agentbox, the directory the AgentBox keeps its configuration, data and projects in")

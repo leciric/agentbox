@@ -307,6 +307,8 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   // The editor runs where the files are: on the machine itself.
   editors: { list: async () => [], open: unavailable('web.bridge.openPath') },
   openConnectMachine: unavailable('web.bridge.openConnectMachine'),
+  // A browser saves no computers of its own (main/computers.ts).
+  computers: { list: async () => [] },
   openExternal: (url) => {
     window.open(url, '_blank', 'noopener');
     return Promise.resolve();

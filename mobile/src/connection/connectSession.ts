@@ -32,6 +32,7 @@ import {
   type DeviceKey,
   type Machine,
 } from './connect.ts';
+import { dropConnect } from './computers.ts';
 
 export interface ConnectAccount {
   service: string;
@@ -205,6 +206,7 @@ export function refresh(): Promise<void> {
       for (const id of Object.keys(sessions)) {
         if (!list.some((m) => m.id === id)) {
           delete sessions[id];
+          await dropConnect(id);
           setState(id, undefined);
           dropped = true;
         }
@@ -278,6 +280,7 @@ export async function dropSession(id: string): Promise<void> {
 
 async function clearConnect(): Promise<void> {
   sessions = {};
+  await dropConnect();
   await Promise.all([storage.remove(accountKey), storage.remove(sessionsKey)]);
   emit({ account: null, machines: undefined, states: {}, error: undefined });
 }

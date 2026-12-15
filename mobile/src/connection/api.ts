@@ -7,7 +7,7 @@
 import * as T from '../shared/api.ts';
 import * as P from './parse.ts';
 import { t } from '../shared/i18n.ts';
-import { forget, session, unreachable } from './session.ts';
+import { forget, session, supervisor, unreachable } from './session.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -44,6 +44,8 @@ async function request(method: string, path: string, body?: unknown): Promise<st
       });
       text = await res.text();
     } catch {
+      // Nothing answered on the route in use: its supervisor looks for another.
+      if (!abort.signal.aborted && s.route?.url === s.origin) supervisor()?.transportFailed('a request found nothing there');
       throw new ApiError(abort.signal.aborted ? t('mobile.timedOut', { host: new URL(s.origin).hostname }) : unreachable(s.origin).message, 0);
     }
   } finally {

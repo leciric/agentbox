@@ -4,7 +4,7 @@
 // so this is the same list as data. settingsCatalog.test.ts reads
 // SettingsView.tsx and fails when a setting there is missing here.
 //
-// A phone's and a project's settings come from phoneGroups() and
+// Settings → Computers' and a project's settings come from computersGroups() and
 // projectSettingGroups(), which are plain functions, so they aren't repeated.
 import type { MessageKey } from '../../shared/i18n/en-US.ts';
 
@@ -22,9 +22,8 @@ export const sectionTitles: Record<string, MessageKey> = {
   general: 'settings.section.general.title',
   notifications: 'settings.section.notifications.title',
   experimental: 'settings.section.experimental.title',
-  phone: 'settings.section.phone.title',
+  computers: 'settings.section.computers.title',
   agentboxes: 'settings.section.agentboxes.title',
-  apps: 'settings.section.apps.title',
   accounts: 'settings.section.accounts.title',
   models: 'settings.section.models.title',
   agents: 'settings.section.agents.title',

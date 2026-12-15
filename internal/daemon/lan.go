@@ -652,8 +652,11 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		case r.URL.Path == "/lan/session" && r.Method == http.MethodGet:
 			p, ok := s.lanPhoneOf(w, r, addr)
 			if ok {
-				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p)})
+				c, _ := s.lanComputer(r.Context())
+				_ = writeJSON(w, http.StatusOK, api.LANSession{Phone: lanPhone(p), Computer: c})
 			}
+		case r.URL.Path == "/lan/hello" && r.Method == http.MethodGet:
+			s.lanHello(w, r, addr)
 		case r.URL.Path == "/lan/unpair" && r.Method == http.MethodPost:
 			p, ok := s.lanPhoneOf(w, r, addr)
 			if !ok {
@@ -789,6 +792,7 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	if req.Bearer {
 		out.Token = token
 	}
+	out.Computer, _ = s.lanComputer(r.Context())
 	_ = writeJSON(w, http.StatusOK, out)
 }
 

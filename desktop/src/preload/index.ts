@@ -8,6 +8,7 @@ import type { ExtractResult } from '../main/browsercookies';
 import type { TraySettings } from '../main/tray';
 import type { Editor, openInEditor } from '../main/editors';
 import type { TrayTarget } from '../main/traymodel';
+import type { SavedComputerState } from '../main/computers';
 
 export interface ApiResponse {
   status: number;
@@ -207,6 +208,10 @@ export interface HubEnvironment {
   version?: string;
   hostname?: string;
   createdAt: string;
+  // Where its devices reach it directly, when the hub gave it an address
+  // (hubapi.HubEnvironment); an AgentBox server the hub runs itself has none.
+  transport?: string;
+  address?: string;
 }
 
 function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void): () => void {
@@ -411,7 +416,12 @@ const bridge = {
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
   // One of the AgentBox Connect account's other computers, in a window of its
   // own on its phone page, with the session the daemon got there (main/connectwindow.ts).
-  openConnectMachine: (url: string, token: string, name: string): Promise<void> => ipcRenderer.invoke('connect:openMachine', url, token, name),
+  openConnectMachine: (url: string, token: string, name: string, machine?: string): Promise<void> => ipcRenderer.invoke('connect:openMachine', url, token, name, machine),
+  // The computers this app saved (main/computers.ts), with the route each
+  // one's supervisor reaches it over: Settings → Computers shows it.
+  computers: {
+    list: (): Promise<SavedComputerState[]> => ipcRenderer.invoke('computers:list'),
+  },
   // An OS notification, shown only while the window isn't in front (main/notify.ts);
   // onNotificationClick gets its ID when it's clicked.
   notify: (notice: { id: string; title: string; body: string }): Promise<boolean> => ipcRenderer.invoke('notify:show', notice),

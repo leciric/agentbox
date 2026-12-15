@@ -202,6 +202,18 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	return p, err
 }
 
+// PhoneTokenHash is the stored hash of the token of the phone with ID id
+// (HashPhoneToken), which proves to a phone that this machine paired it
+// (api.HelloProof). ErrNotFound when no phone has that ID.
+func (s *Store) PhoneTokenHash(ctx context.Context, id string) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT token_hash FROM phones WHERE id = ?`, id).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return hash, err
+}
+
 // Phones lists the paired phones, the most recently paired first.
 func (s *Store) Phones(ctx context.Context) ([]Phone, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones ORDER BY created_at DESC, id`)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -136,6 +137,23 @@ func TestLocalEnvironment(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.Request.URL.Path != PathPhone {
 			t.Errorf("/phone went to %s", resp.Request.URL.Path)
+		}
+	})
+
+	t.Run("phones behind a trusted proxy are told apart", func(t *testing.T) {
+		pair := func() string {
+			// The phone claims to be 6.6.6.6; the proxy appends who it is.
+			got := decode[map[string]string](t, h.do("POST", PathPhone+"lan/pair", "", nil, "X-Forwarded-For", "6.6.6.6, 203.0.113.9"), 200)
+			return got["for"]
+		}
+		// Not trusted: a client's own header is never taken.
+		if got := pair(); got != "127.0.0.1" {
+			t.Errorf("with no trusted proxies the daemon was told %q; want the peer, 127.0.0.1", got)
+		}
+		h.server.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+		defer func() { h.server.TrustedProxies = nil }()
+		if got := pair(); got != "203.0.113.9" {
+			t.Errorf("behind a trusted proxy the daemon was told %q; want the client the proxy named, 203.0.113.9", got)
 		}
 	})
 

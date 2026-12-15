@@ -228,7 +228,7 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if u.ID == "" {
-		s.logf("sign in with GitHub refused for %s from %s: no verified email of it was added", login, clientIP(r))
+		s.logf("sign in with GitHub refused for %s from %s: no verified email of it was added", login, s.clientIP(r))
 		s.githubPage(w, r, http.StatusForbidden, fmt.Sprintf("No verified email of the GitHub account %s has been added to this hub: ask its owner to add your email.", login))
 		return
 	}
@@ -238,7 +238,7 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setCookie(w, r, tok, sess.ExpiresAt)
-	s.logf("%s signed in with GitHub (%s) from %s (%s)", cmpOr(u.Email, u.ID), login, clientIP(r), f.Label)
+	s.logf("%s signed in with GitHub (%s) from %s (%s)", cmpOr(u.Email, u.ID), login, s.clientIP(r), f.Label)
 	http.Redirect(w, r, f.Next, http.StatusSeeOther)
 }
 
