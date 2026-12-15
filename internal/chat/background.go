@@ -396,6 +396,48 @@ func (c *conversation) finishAwaited(end *TurnEnd) {
 	c.tellFinished(late)
 }
 
+// Stranded is the end of an agent's last turn if it ended waiting on
+// background work that can no longer wake it, reported as finished: the
+// waiting was judged by an earlier daemon, which held it in memory
+// (awaiting) and is gone, or by an AgentBox that counted Codex's background
+// terminals as work its session wakes on. Its stored result stops saying it
+// waits, so it is handed out once. A turn whose session still runs, and can
+// still wake on that work, goes back to waiting (awaitedEnded) instead.
+func (m *Manager) Stranded(a state.Agent) (TurnEnd, bool) {
+	if a.IsLead() {
+		return TurnEnd{}, false
+	}
+	c, err := m.conversation(a)
+	if err != nil {
+		return TurnEnd{}, false
+	}
+	defer c.mu.Unlock()
+	if c.turn != nil || c.rolling {
+		return TurnEnd{}, false
+	}
+	// The last turn's head: the user item its result is kept on.
+	var head *api.ChatItem
+	for i := len(c.items) - 1; i >= 0 && head == nil; i-- {
+		if it := c.items[i]; it.Kind == "user" {
+			head = it
+		}
+	}
+	if head == nil || head.Result == nil || len(head.Result.Background) == 0 {
+		return TurnEnd{}, false
+	}
+	end := TurnEnd{ChatTurnResult: *head.Result, LastMessage: strings.TrimSpace(c.lastSaid(head.ID)), Woken: head.Woken}
+	if now := c.waitsOn(c.adapter); len(now) > 0 {
+		// An adopted session, its work still running: it wakes on it.
+		c.awaiting = &end
+		return TurnEnd{}, false
+	}
+	head.Result.Background = nil
+	c.touch(head)
+	c.flush(true)
+	end.Background = nil
+	return end, true
+}
+
 // Background is what an agent's session has running in the background, by
 // description: nothing, when it has no session.
 func (m *Manager) Background(ref string) []string {
