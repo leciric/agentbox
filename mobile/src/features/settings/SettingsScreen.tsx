@@ -22,12 +22,14 @@ export function SettingsScreen() {
       <ScreenHeader title={t('mobile.settings.title')} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.body}>{t.rich('web.phone.pairedAs', { name: <Text style={{ color: colors.secondary }}>{session.phone.name}</Text> })}</Text>
-        {session.connect ? (
-          <Text style={styles.body}>{t('mobile.connect.through', { name: session.connect.name })}</Text>
-        ) : (
-          <Text style={[mono, styles.origin]}>{session.origin}</Text>
-        )}
-        {isPlainHTTP(session.origin) && <Note>{t('web.pair.plainHTTP')}</Note>}
+        <Text style={styles.body}>{session.name}</Text>
+        {/* The route is the app's to pick, and only said here. */}
+        <Text style={[mono, styles.origin]} testID="settings-route">
+          {session.route
+            ? t('computers.reachedOver', { route: t(`computers.route.${session.route.kind}`), host: new URL(session.route.url).host })
+            : t('computers.lookingForRoute', { name: session.name })}
+        </Text>
+        {session.route && isPlainHTTP(session.route.url) && <Note>{t('web.pair.plainHTTP')}</Note>}
         <Text style={styles.label}>{t('mobile.settings.scopes')}</Text>
         {scopes.map((scope) => {
           const on = !!session.phone.scopes?.includes(scope);
