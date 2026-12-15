@@ -948,7 +948,8 @@ export const api = {
   // says which page to open while it waits for you to approve it.
   startClaudeLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/claude/login', { account } satisfies T.ClaudeLoginRequest),
   claudeLogin: (job: string) => call<T.ClaudeLogin>('GET', `/v1/auth/claude/login/${encodeURIComponent(job)}`),
-  startCodexLogin: (account?: string) => call<T.Job>('POST', '/v1/auth/codex/login', { account } satisfies T.CodexLoginRequest),
+  startCodexLogin: (account?: string, deviceAuth?: boolean) =>
+    call<T.Job>('POST', '/v1/auth/codex/login', { account, deviceAuth: deviceAuth || undefined } satisfies T.CodexLoginRequest),
   codexLogin: (job: string) => call<T.CodexLogin>('GET', `/v1/auth/codex/login/${encodeURIComponent(job)}`),
   claudeLoginCode: (job: string, code: string) =>
     call<void>('POST', `/v1/auth/claude/login/${encodeURIComponent(job)}/code`, { code } satisfies T.ClaudeLoginCodeRequest),

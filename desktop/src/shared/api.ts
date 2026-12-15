@@ -1766,6 +1766,7 @@ export interface ClaudeLoginCodeRequest {
 
 export interface CodexLoginRequest {
   account?: string;
+  deviceAuth?: boolean;
 }
 
 export interface CodexLogin {

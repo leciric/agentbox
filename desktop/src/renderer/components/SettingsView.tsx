@@ -3753,9 +3753,10 @@ function ClaudeLogin({
 }
 
 // CodexLogin runs `codex login` on the daemon's machine and keeps the login it
-// writes, so signing in with ChatGPT needs no terminal. In a Linux host's VM,
-// whose localhost the browser can't reach, it is a one-time code to enter on
-// OpenAI's page; elsewhere approving the page is the whole login.
+// writes, so signing in with ChatGPT needs no terminal: approving the page is
+// the whole login, AgentBox's VM included, whose computer passes Codex's
+// callback port on to it. When that can't be (the port taken on the
+// computer), a failed login offers a one-time code to enter on OpenAI's page.
 function CodexLogin({
   accounts,
   onSaved,
@@ -3769,7 +3770,8 @@ function CodexLogin({
   const opened = useRef<string | null>(null);
 
   const start = useMutation({
-    mutationFn: () => api.startCodexLogin(account.trim() || undefined),
+    mutationFn: (deviceAuth: boolean) =>
+      api.startCodexLogin(account.trim() || undefined, deviceAuth),
     onSuccess: (started) => {
       opened.current = null;
       setJob(started.id);
@@ -3835,7 +3837,7 @@ function CodexLogin({
         <Button
           variant="primary"
           disabled={running || start.isPending}
-          onClick={() => start.mutate()}
+          onClick={() => start.mutate(false)}
         >
           {running || start.isPending ? (
             <LoaderCircle className="animate-spin" />
@@ -3881,6 +3883,19 @@ function CodexLogin({
                         ? t("settings.codexLogin.waiting")
                         : t("settings.codexLogin.starting")}
             </span>
+            {login.data?.status === "failed" && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="ml-auto"
+                disabled={start.isPending}
+                onClick={() => start.mutate(true)}
+                data-codex-use-code
+              >
+                <KeyRound />
+                {t("settings.codexLogin.useCode")}
+              </Button>
+            )}
             {url && running && (
               <Button
                 size="sm"

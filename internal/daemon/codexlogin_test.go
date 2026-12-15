@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"agentbox/internal/api"
@@ -48,31 +51,40 @@ func installFakeCodex(t *testing.T, d testDaemon) string {
 
 // TestCodexLoginAPI drives a login the way Settings → Accounts does: start it,
 // take the page (and code) to sign in with, approve it, and find the login
-// stored as a Codex account. In a Linux host's VM the browser can't reach
-// Codex's callback, so the login is by device code there. Nothing here talks
-// to OpenAI.
+// stored as a Codex account. In AgentBox's VM the login is in the browser too,
+// once the computer has opened Codex's callback port (logincallback.go), and
+// by device code only when asked. Nothing here talks to OpenAI.
 func TestCodexLoginAPI(t *testing.T) {
 	t.Parallel()
+	const browserURL = "https://auth.openai.com/oauth/authorize?response_type=code&state=x"
 	for _, tc := range []struct {
 		name               string
-		unreachable        bool
+		forwarded, device  bool
 		wantArgs, wantURL  string
 		wantCode, wantAcct string
 	}{
-		{"vm", true, "login --device-auth", "https://auth.openai.com/codex/device", "1GGO-D7PWF", "work"},
-		{"browser", false, "login", "https://auth.openai.com/oauth/authorize?response_type=code&state=x", "", credentials.DefaultAccount},
+		{"vm", true, false, "login", browserURL, "", "work"},
+		{"vm-device", true, true, "login --device-auth", "https://auth.openai.com/codex/device", "1GGO-D7PWF", "work"},
+		{"browser", false, false, "login", browserURL, "", credentials.DefaultAccount},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{loginCallbackUnreachable: tc.unreachable})
+			d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{loginCallbackForwarded: tc.forwarded})
 			ctx := context.Background()
 			out := installFakeCodex(t, d)
+			var opened atomic.Bool
+			if tc.forwarded {
+				runCallbackForward(t, d, func(int) (net.Listener, error) {
+					opened.Store(true)
+					return net.Listen("tcp", "127.0.0.1:0")
+				})
+			}
 
 			account := tc.wantAcct
 			if account == credentials.DefaultAccount {
 				account = ""
 			}
-			job, err := d.client.StartCodexLogin(ctx, api.CodexLoginRequest{Account: account})
+			job, err := d.client.StartCodexLogin(ctx, api.CodexLoginRequest{Account: account, DeviceAuth: tc.device})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,6 +101,9 @@ func TestCodexLoginAPI(t *testing.T) {
 			})
 			if login.URL != tc.wantURL || login.Code != tc.wantCode || login.Status != api.JobRunning {
 				t.Errorf("CodexLogin() = %+v", login)
+			}
+			if opened.Load() != (tc.forwarded && !tc.device) {
+				t.Errorf("the computer opened the callback port: %v", opened.Load())
 			}
 			if err := os.WriteFile(filepath.Join(out, "approved"), nil, 0o600); err != nil {
 				t.Fatal(err)
@@ -107,6 +122,37 @@ func TestCodexLoginAPI(t *testing.T) {
 			if err != nil || len(auth.CodexAccounts) != 1 || auth.CodexAccounts[0].Name != tc.wantAcct {
 				t.Errorf("Auth() = %+v, %v", auth.CodexAccounts, err)
 			}
+			if d.srv.loginCallback.open() {
+				t.Error("the callback port is still wanted after the login")
+			}
 		})
+	}
+}
+
+// TestCodexLoginWithTheCallbackPortTaken: when port 1455 is taken on the
+// user's computer (a Codex login there), the in-app login fails before
+// running Codex, saying so and that a one-time code is the way round it.
+func TestCodexLoginWithTheCallbackPortTaken(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{loginCallbackForwarded: true})
+	ctx := context.Background()
+	out := installFakeCodex(t, d)
+	runCallbackForward(t, d, func(int) (net.Listener, error) {
+		return nil, errors.New("listen tcp 127.0.0.1:1455: bind: address already in use")
+	})
+	job, err := d.client.StartCodexLogin(ctx, api.CodexLoginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var login api.CodexLogin
+	waitFor(t, "the login to end", func() bool {
+		login, _ = d.client.CodexLogin(ctx, job.ID)
+		return login.Status != api.JobRunning
+	})
+	if login.Status != api.JobFailed || !strings.Contains(login.Error, "address already in use") || !strings.Contains(login.Error, "one-time code") {
+		t.Errorf("CodexLogin() = %+v", login)
+	}
+	if _, err := os.Stat(filepath.Join(out, "args")); err == nil {
+		t.Error("Codex ran with nowhere for its callback to arrive")
 	}
 }

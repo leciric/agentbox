@@ -1613,6 +1613,7 @@ export const ptBR: Messages = {
   'settings.codexLogin.saved': 'Conta do Codex "{account}" salva para os agentes',
   'settings.codexLogin.cancelled': 'O login foi cancelado',
   'settings.codexLogin.failed': 'O login falhou',
+  'settings.codexLogin.useCode': 'Entrar com um código de uso único',
   'settings.claudeToken.intro': 'Execute <code>claude setup-token</code> em um terminal e cole o token que ele mostrar.',
   'settings.accounts.token': 'Token',
   'settings.toolAccounts.list': 'Contas do {tool}',
