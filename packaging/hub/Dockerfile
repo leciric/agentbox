@@ -36,14 +36,16 @@ ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi).
+# The hub imports only hubapi, of this module (TestHubImportsOnlyHubapi), once
+# -tags noagentbox leaves out --agentbox's daemon (agentbox_daemon.go), which
+# imports internal/ and is the server target's alone.
 COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
 # is the default data directory: a volume mounted there keeps the database, and
 # one that isn't is writable by the user below all the same.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags noagentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
 
 # ---- the server's binaries: the hub, which then imports the daemon, and the
