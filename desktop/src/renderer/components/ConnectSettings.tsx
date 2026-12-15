@@ -77,7 +77,7 @@ function ConnectAccount() {
   const [confirming, setConfirming] = useState(false);
   const [service, setService] = useState('');
   const [adding, setAdding] = useState(false);
-  const [hubURL, setHubURL] = useState('https://');
+  const [hubURL, setHubURL] = useState('');
   const services = st?.services ?? [defaultService];
   const chosen = services.includes(service) ? service : services[0];
   const link = useMutation({
@@ -92,10 +92,11 @@ function ConnectAccount() {
   // Adding a hub signs in to it straight away: the daemon finds its service
   // from the hub's address and adds it to the list.
   const addHub = () => {
-    const url = hubURL.trim().replace(/\/+$/, '');
+    let url = hubURL.trim().replace(/\/+$/, '');
+    if (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `https://${url}`;
     if (!/^https?:\/\/[^/]+/.test(url)) return;
     setAdding(false);
-    setHubURL('https://');
+    setHubURL('');
     link.mutate(url);
   };
   const unlink = useMutation({
