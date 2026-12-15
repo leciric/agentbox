@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dictationSupport, draftAt, heard, micMissing, micRefused, recognitionLang, speak, spoken } from './dictation.ts';
+import { dictationSupport, draftAt, heard, MAX_IDLE_RESTARTS, micMissing, micRefused, quietError, recognitionLang, shouldRestart, speak, spoken } from './dictation.ts';
 
 test('support: absent, insecure or ready', () => {
   assert.equal(dictationSupport({}), 'missing');
@@ -57,4 +57,17 @@ test('a missing mic is told apart from a refused one', () => {
   assert.equal(micMissing('audio-capture'), true);
   assert.equal(micMissing('not-allowed'), false);
   assert.equal(micRefused('audio-capture'), false);
+});
+
+test('a continuous session joins every segment it has heard', () => {
+  const r = (isFinal: boolean, transcript: string) => ({ isFinal, 0: { transcript } });
+  assert.deepEqual(heard([r(true, 'one two '), r(true, 'three '), r(false, 'fou')]), { final: 'one two three ', interim: 'fou' });
+});
+
+test('silence restarts the recogniser, a real error does not, and endless silence gives up', () => {
+  assert.ok(quietError('no-speech') && quietError('aborted'));
+  assert.ok(!quietError('network') && !quietError('not-allowed'));
+  assert.ok(shouldRestart(true, 0));
+  assert.ok(!shouldRestart(false, 0));
+  assert.ok(!shouldRestart(true, MAX_IDLE_RESTARTS));
 });
