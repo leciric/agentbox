@@ -2,30 +2,30 @@
 // the event stream, WebSocket streams and media files between the renderer and
 // the current environment (this machine's daemon, or one on a hub), signs in to
 // hubs, installs the command-line tool, and updates the app (updater.ts).
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { arch, hostname } from 'node:os';
-import { join } from 'node:path';
 import { AppLog, captureConsole, reportSections, type AppError } from './applog';
 import { agentboxBin, cliStatus, installCli } from './cli';
-import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, setTarget, type SavedHub, type Target } from './connection';
+import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, type SavedHub, type Target } from './connection';
 import { type ApiResponse, ensureDaemon, notListening, request, restartDaemon, restartIfStale, socketPath, stopHostDaemon, stopStartingDaemon, unreachable } from './daemon';
-import { EventStream } from './events';
 import { hostSetupStatus, onMac, runHostSetup, runVMMigration, stopVM, vmMigration, type HostSetupOptions } from './hostsetup';
 import { handleMedia, registerMediaScheme } from './media';
 import { registerBrowserKeys } from './browserkeys';
 import { installPhoneWeb } from './phoneweb';
 import { onWindows, startRelay, stopRelay } from './relay';
 import { guardStdio } from './stdio';
+import { shared } from './shared';
 import { showNotice, type OSNotice } from './notify';
 import { openChatFile } from './chatfiles';
 import { pageThumb } from './pagethumbs';
 import { registerRender } from './renders';
 import { enableShortcutPortal, registerSnapShortcut, showForSnap } from './snap';
-import { Streams } from './streams';
 import { installAppUpdates, restartingForUpdate } from './updater';
 import { learnMode, linuxVM } from './vmmode';
 import { denyMedia } from './permissions';
-import { keepWindowState, windowOptions } from './windowstate';
+import { keepAllOnClose, savedWindows } from './windowstate';
+import { alertWindow, allWindows, broadcast, frontWindow, linkOf, newWindow, openWindow, retarget, setAppMenu, setHooks, setRoute, startLinks, stopLinks, windowById, windowOf, type AppWindow } from './windows';
+import { validRoute } from './windowlist';
 import { distro, linuxPath, windowsPath } from './wslpaths';
 import { setLanguage, t } from '../shared/i18n/index.ts';
 import './vmpower';
@@ -37,30 +37,27 @@ guardStdio();
 // report (the renderer's lib/errorReports.ts).
 const appLog = new AppLog(app.getPath('logs'));
 captureConsole(appLog);
-process.on('uncaughtExceptionMonitor', (err) => send('app:error', appLog.error('main', err)));
+process.on('uncaughtExceptionMonitor', (err) => broadcast('app:error', appLog.error('main', err)));
 registerMediaScheme();
 registerBrowserKeys();
 enableShortcutPortal();
 
-let win: BrowserWindow | undefined;
+// Each window is on a computer of its own (windows.ts); what a window asks is
+// asked of its computer. A request from no window (there are none) goes to
+// the window in front's.
+const sender = (event: { sender: Electron.WebContents }): AppWindow | undefined => windowOf(event.sender);
+const targetOf = (event: { sender: Electron.WebContents }): Target => sender(event)?.target ?? currentTarget();
 
-const send = (channel: string, ...args: unknown[]) => {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
-};
-const streams = new Streams(send);
-const events = new EventStream(
-  (event) => {
-    send('daemon:event', event);
-    showForSnap(win, event);
-  },
-  (state) => {
-    send('daemon:connection', state);
-    // Each time the daemon is back, it may be one that hasn't the web
-    // version phones are served (phoneweb.ts).
-    if (state.state === 'connected')
+setHooks({
+  // A SnapShot brings forward the window that leads its computer's alerts.
+  onEvent: (link, event) => showForSnap(link.alerts?.win, event),
+  onConnection: (link, state) => {
+    // Each time this machine's daemon is back, it may be one that hasn't the
+    // web version phones are served (phoneweb.ts).
+    if (isLocal(link.target) && state.state === 'connected')
       void installPhoneWeb(app.getVersion()).catch((err: unknown) => console.error('phones:', err));
   },
-);
+});
 
 // api:request answers a request the daemon never saw, because there was no
 // daemon to reach, as the daemon would refuse it: a 503 saying why. That's an
@@ -68,20 +65,29 @@ const events = new EventStream(
 // forward to its daemon closes each connection then): the renderer shows it
 // from the event stream's connection state, and a rejection here would be
 // logged by Electron for every call.
-ipcMain.handle('api:request', async (_event, method: string, path: string, body?: unknown): Promise<ApiResponse> => {
+async function apiRequest(target: Target, method: string, path: string, body?: unknown): Promise<ApiResponse> {
   try {
-    return await request(method, path, body);
+    return await request(method, path, body, target);
   } catch (err) {
-    if (!isLocal() || !notListening(err)) return unreachable(err);
+    if (!isLocal(target) || !notListening(err)) return unreachable(err);
   }
   try {
     await ensureDaemon();
-    return await request(method, path, body);
+    return await request(method, path, body, target);
   } catch (err) {
     return unreachable(err);
   }
+}
+ipcMain.handle('api:request', (event, method: string, path: string, body?: unknown): Promise<ApiResponse> => {
+  const w = sender(event);
+  if (!w) return apiRequest(currentTarget(), method, path, body);
+  // Windows on one computer share its reads (windows.ts).
+  return linkOf(w).read(method, path, () => apiRequest(w.target, method, path, body));
 });
-ipcMain.handle('daemon:connection', () => events.state);
+ipcMain.handle('daemon:connection', (event) => {
+  const w = sender(event);
+  return w ? linkOf(w).events.state : { state: 'connecting' };
+});
 ipcMain.handle('app:info', () => ({
   socket: onWindows ? localSocket() : socketPath,
   version: app.getVersion(),
@@ -107,12 +113,15 @@ ipcMain.handle('report:sections', () =>
 ipcMain.on('report:windowError', (_event, err: Pick<AppError, 'name' | 'message' | 'stack'>) => appLog.windowError(err));
 ipcMain.handle('report:openLogs', () => shell.openPath(app.getPath('logs')));
 
-ipcMain.handle('stream:open', (_event, path: string) => {
+// Each window's WebSockets are its own: they close with it.
+ipcMain.handle('stream:open', (event, path: string) => {
   if (!path.startsWith('/v1/')) throw new Error(`not an API path: ${path}`);
-  return streams.open(path);
+  const w = sender(event);
+  if (!w) throw new Error('no window');
+  return w.streams.open(path, w.target);
 });
-ipcMain.on('stream:write', (_event, id: number, data: Uint8Array | string) => streams.write(id, data));
-ipcMain.on('stream:close', (_event, id: number) => streams.close(id));
+ipcMain.on('stream:write', (event, id: number, data: Uint8Array | string) => sender(event)?.streams.write(id, data));
+ipcMain.on('stream:close', (event, id: number) => sender(event)?.streams.close(id));
 
 // Hubs and environments.
 
@@ -170,38 +179,59 @@ ipcMain.handle('hubs:logout', async (_event, url: string) => {
   const hub = savedHub(url);
   await hubCall(url, 'POST', '/v1/auth/logout', hub.token).catch(() => {});
   saveHubs(savedHubs().filter((h) => h.url !== url));
-  const t = currentTarget();
-  if (t.kind === 'hub' && t.hub.url === url) switchTo({ kind: 'local' });
+  // Every window on that hub's environments goes back to this machine.
+  for (const w of allWindows()) if (w.target.kind === 'hub' && w.target.hub.url === url) switchTo(w, { kind: 'local' });
 });
-ipcMain.handle('hubs:environments', (_event, url: string) => hubCall(url, 'GET', '/v1/environments', savedHub(url).token));
+// Every window's switcher polls these, like host setup's status and the
+// command-line tool's below: one call answers them all (shared.ts).
+const hubEnvironments = shared((url: string) => hubCall(url, 'GET', '/v1/environments', savedHub(url).token));
+ipcMain.handle('hubs:environments', (_event, url: string) => hubEnvironments(url));
 ipcMain.handle('hubs:addEnvironment', (_event, url: string, name: string) => hubCall(url, 'POST', '/v1/environments', savedHub(url).token, { name }));
 
-function switchTo(next: Target): void {
-  streams.closeAll();
-  setTarget(next);
-  events.restart();
-  send('target:changed', describe(next));
+// switchTo moves one window to another computer; the others stay where they are.
+function switchTo(w: AppWindow, next: Target): void {
+  retarget(w, next);
+  if (!w.win.isDestroyed()) w.win.webContents.send('target:changed', describe(next));
 }
 
-ipcMain.handle('target:get', () => describe(currentTarget()));
-ipcMain.handle('target:set', (_event, next: EnvironmentTarget) => {
-  if (next.kind === 'local') switchTo({ kind: 'local' });
-  else switchTo({ kind: 'hub', hub: savedHub(next.hub ?? ''), environmentId: next.environmentId ?? '', environmentName: next.environmentName ?? '' });
-  return describe(currentTarget());
+ipcMain.handle('target:get', (event) => describe(targetOf(event)));
+ipcMain.handle('target:set', (event, next: EnvironmentTarget) => {
+  const w = sender(event);
+  if (!w) throw new Error('no window');
+  if (next.kind === 'local') switchTo(w, { kind: 'local' });
+  else switchTo(w, { kind: 'hub', hub: savedHub(next.hub ?? ''), environmentId: next.environmentId ?? '', environmentName: next.environmentName ?? '' });
+  return describe(w.target);
 });
 
-ipcMain.handle('cli:status', () => cliStatus());
+// Windows: a new one, on the asking window's computer, on a route of its or
+// that computer's Home; a window's route as it changes, kept for the next
+// launch; and whether this window leads its computer's alerts.
+ipcMain.on('window:new', (event, route?: unknown) => {
+  newWindow(sender(event) ?? frontWindow(), validRoute(route));
+});
+ipcMain.on('window:route', (event, route: unknown) => {
+  const w = sender(event);
+  if (w) setRoute(w, route);
+});
+ipcMain.handle('window:alerts', (event) => {
+  const w = sender(event);
+  return w ? alertWindow(w) : true;
+});
+
+const sharedCliStatus = shared(async () => cliStatus());
+ipcMain.handle('cli:status', () => sharedCliStatus());
 ipcMain.handle('cli:install', () => installCli());
 
 // Host setup runs the command-line tool as root through pkexec, not the
 // daemon: the daemon runs as you, and root is the point. Its output goes to
 // the Setup page as it comes, like a job's log.
-ipcMain.handle('hostsetup:status', () => hostSetupStatus());
+const sharedHostSetup = shared(hostSetupStatus);
+ipcMain.handle('hostsetup:status', () => sharedHostSetup());
 // On Linux, { vm: true } runs AgentBox in a VM instead (vmmode.ts), after
 // stopping the daemon this machine ran itself. On a Mac, { driver: 'vz' }
 // makes the experimental vz driver's VM instead of Lima's.
 ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 'vm' | 'cpus' | 'memoryCap' | 'driver'>) => {
-  await runHostSetup((text) => send('hostsetup:output', text), {
+  await runHostSetup((text) => broadcast('hostsetup:output', text), {
     vm: options?.vm === true,
     driver: options?.driver === 'vz' ? 'vz' : undefined,
     cpus: typeof options?.cpus === 'number' ? options.cpus : undefined,
@@ -219,7 +249,7 @@ ipcMain.handle('hostsetup:run', async (_event, options?: Pick<HostSetupOptions, 
 // init. Every page's data is the VM's daemon's afterwards.
 ipcMain.handle('vmmigrate:status', () => vmMigration());
 ipcMain.handle('vmmigrate:run', (_event, removeOld?: boolean) =>
-  runVMMigration((text) => send('vmmigrate:output', text), removeOld === true),
+  runVMMigration((text) => broadcast('vmmigrate:output', text), removeOld === true),
 );
 
 // On Windows the daemon only knows the WSL distro's paths: the picker starts in
@@ -227,9 +257,13 @@ ipcMain.handle('vmmigrate:run', (_event, removeOld?: boolean) =>
 // A folder on a Windows drive becomes /mnt/<drive>/..., which Add project then
 // offers to copy into the distro, since the daemon won't add it as it is.
 // The renderer says which language it speaks, for the dialogs opened here.
-ipcMain.on('app:language', (_event, tag: string) => setLanguage(tag));
+ipcMain.on('app:language', (_event, tag: string) => {
+  setLanguage(tag);
+  setAppMenu();
+});
 
-ipcMain.handle('dialog:directory', async () => {
+ipcMain.handle('dialog:directory', async (event: IpcMainInvokeEvent) => {
+  const win = sender(event)?.win;
   const options = {
     title: t('main.addProject'),
     properties: ['openDirectory' as const],
@@ -246,50 +280,44 @@ ipcMain.handle('dialog:directory', async () => {
 // The daemon's paths are the distro's; Explorer opens them through \\wsl.localhost.
 const hostPath = (path: string) => (onWindows ? windowsPath(path) : path);
 ipcMain.handle('shell:openPath', (_event, path: string) => shell.openPath(hostPath(path)));
-ipcMain.handle('chatFile:open', (_event, path: string, name: string) => openChatFile(path, name));
+ipcMain.handle('chatFile:open', (event, path: string, name: string) => openChatFile(path, name, targetOf(event)));
 ipcMain.handle('shell:showItem', (_event, path: string) => shell.showItemInFolder(hostPath(path)));
 ipcMain.handle('shell:openExternal', async (_event, url: string) => {
   if (!/^https?:\/\//.test(url)) throw new Error(t('web.main.notAWebAddress', { url }));
   await shell.openExternal(url);
 });
-ipcMain.handle('pageThumb:get', (_event, path: string, key: string) => pageThumb(path, key));
+ipcMain.handle('pageThumb:get', (event, path: string, key: string) => pageThumb(path, key, targetOf(event)));
 ipcMain.handle('render:register', (_event, html: string, network: boolean) => registerRender(String(html), !!network));
-ipcMain.handle('notify:show', (_event, notice: OSNotice) => showNotice(win, notice, (id) => send('notify:click', id)));
+// Only the window leading its computer's alerts shows an OS notification:
+// every window on it was told the same thing.
+ipcMain.handle('notify:show', (event, notice: OSNotice) => {
+  const w = sender(event);
+  if (!w || !alertWindow(w)) return false;
+  return showNotice(w.win, notice, (id) => w.win.webContents.send('notify:click', id));
+});
 ipcMain.on('clipboard:write', (_event, text: string) => clipboard.writeText(text));
 ipcMain.handle('clipboard:read', () => clipboard.readText());
-installAppUpdates(send);
+installAppUpdates(broadcast);
 
-function createWindow(): void {
-  win = new BrowserWindow({
-    ...windowOptions(),
-    title: 'AgentBox',
-    backgroundColor: '#07070b',
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      sandbox: true,
-    },
-  });
-  keepWindowState(win);
-  void win.loadFile(join(__dirname, '../renderer/index.html'));
-  win.on('closed', () => {
-    streams.closeAll();
-    win = undefined;
-  });
+// openSavedWindows opens the windows that were open when the app last
+// closed, each on its route and computer, or one new window on Home.
+function openSavedWindows(): void {
+  const saved = savedWindows();
+  for (const w of saved.length ? saved : [{}]) openWindow(w);
 }
 
 void app.whenReady().then(async () => {
-  handleMedia();
+  handleMedia((id) => windowById(id)?.target ?? currentTarget());
   denyMedia();
-  createWindow();
+  setAppMenu();
+  openSavedWindows();
   registerSnapShortcut();
   // The relay answers at once, whether or not WSL does: it only reaches into
   // the distro on the first request.
   if (onWindows) await startRelay(agentboxBin()).catch(() => {});
   await learnMode();
   await restartIfStale().catch(() => {});
-  events.start();
+  startLinks();
 });
 
 // On Linux, closing the app leaves the daemon and every agent running: they're
@@ -297,7 +325,7 @@ void app.whenReady().then(async () => {
 // that includes the VM: stopping it is the top bar's Free resources, not
 // quitting (vmmode.ts).
 app.on('window-all-closed', () => {
-  events.stop();
+  stopLinks();
   stopRelay();
   app.quit();
 });
@@ -312,12 +340,14 @@ const vmStopTimeout = 60_000;
 let vmStop: 'pending' | 'stopping' | 'done' = onMac && !process.env.AGENTBOX_NO_AUTOSTART ? 'pending' : 'done';
 
 app.on('before-quit', (event) => {
+  // Every window closing from here on is kept, to open again next launch.
+  keepAllOnClose();
   // Restarting into a new version (updater.ts): the VM stays up for it.
   if (vmStop === 'done' || restartingForUpdate()) return;
   event.preventDefault();
   if (vmStop === 'stopping') return;
   vmStop = 'stopping';
-  events.stop();
+  stopLinks();
   for (const window of BrowserWindow.getAllWindows()) window.hide();
   const stopped = stopStartingDaemon().then(stopVM);
   const timedOut = new Promise<void>((resolve) => setTimeout(resolve, vmStopTimeout));

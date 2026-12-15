@@ -38,6 +38,11 @@ export const ptBR: Messages = {
   'common.inDays': '{n} d',
   'main.addProject': 'Adicionar um projeto',
   'main.notInDistro': '{picked} não está na distro WSL do AgentBox ({distro}): clone o projeto lá, em \\\\wsl.localhost\\{distro}\\home',
+  'main.menu.file': 'Arquivo',
+  'main.menu.newWindow': 'Nova janela',
+  'window.new': 'Nova janela',
+  'window.openInNew': 'Abrir em nova janela',
+  'search.commands': 'Comandos',
   'common.language': 'Idioma',
   'common.languageDescription': 'O idioma em que o app do AgentBox é exibido. A ferramenta de linha de comando e os chats dos agentes continuam em inglês.',
 

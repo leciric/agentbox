@@ -1,8 +1,8 @@
-// Follows the current environment's event stream (server-sent events). When the
+// Follows one environment's event stream (server-sent events). When the
 // stream drops, it reconnects with backoff, starting this machine's daemon again
-// if needed; switching environments reconnects it to the new one.
+// if needed. Every window on that environment shares the one stream (windows.ts).
 import type http from 'node:http';
-import { isLocal, requestOptions } from './connection';
+import { isLocal, requestOptions, type Target } from './connection';
 import { ensureDaemon, onStartProgress, type StartProgress } from './daemon';
 import { parseEvents } from './sse';
 import { t } from '../shared/i18n/index.ts';
@@ -24,6 +24,7 @@ export class EventStream {
   private generation = 0;
 
   constructor(
+    private readonly target: Target,
     private readonly onEvent: (event: unknown) => void,
     private readonly onState: (state: ConnectionState) => void,
   ) {}
@@ -38,13 +39,6 @@ export class EventStream {
     this.generation++;
     clearTimeout(this.timer);
     this.req?.destroy();
-  }
-
-  // restart follows the current environment's stream instead.
-  restart(): void {
-    this.stop();
-    this.state = { state: 'connecting' };
-    this.start();
   }
 
   private setState(state: ConnectionState): void {
@@ -76,14 +70,14 @@ export class EventStream {
       this.setState(starting ? { ...rest, starting } : rest);
     });
     try {
-      if (isLocal()) await ensureDaemon();
+      if (isLocal(this.target)) await ensureDaemon();
     } catch (err) {
       return retry(err as Error);
     } finally {
       off();
     }
     if (generation !== this.generation) return;
-    const { module, options } = requestOptions('/v1/events');
+    const { module, options } = requestOptions('/v1/events', this.target);
     const req = module.request({ ...options, headers: { ...(options.headers as Record<string, string>), Accept: 'text/event-stream' } }, (res) => {
       if (res.statusCode !== 200) {
         let body = '';

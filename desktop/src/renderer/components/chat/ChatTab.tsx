@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, Archive, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, Search, Trash2 } from 'lucide-react';
+import type { View } from '../../App';
+import { AppWindow, ArrowDown, Archive, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
+import { canOpenWindows, openWindow } from '../../lib/windows';
 import { asleep, chatKey, dropWindow, fetchThread, isSilent, loadOlder, loadWindowNewer, loadWindowOlder, sessionShown, toolsReload } from '../../lib/chat';
 import { useT, type MessageKey } from '../../lib/i18n';
 import { useProjectName } from '../../lib/useProjectName';
@@ -406,6 +408,14 @@ export function ChatTab({
   );
 }
 
+// chatRoute is the page a chat is on: the Home chat's, a project's lead's
+// (its project's chat), or an agent's.
+function chatRoute(ref: string): View {
+  if (isHomeChat(ref)) return { kind: 'homeChat' };
+  if (isProjectChat(ref)) return { kind: 'project', project: ref.split('/')[0], tab: 'chat' };
+  return { kind: 'agent', ref, tab: 'chat' };
+}
+
 // The chat's controls live in its page's ⋯ menu, not in a row of buttons over
 // it: useChatMenu gives a caller (AgentView, ProjectView, HomeChatPanel) the
 // chat's items for its menu — Find in chat, Files, New chat, Reload tools —
@@ -466,6 +476,11 @@ export function useChatMenu(agent: T.Agent | undefined): { items: ReactNode; but
         <MenuCheckboxItem icon={FolderTree} hint={shortcut('P')} checked={panel.open} onCheckedChange={(open) => setPanelPrefs({ open })} data-files-toggle>
           {t('files.panel.files')}
         </MenuCheckboxItem>
+      )}
+      {canOpenWindows() && (
+        <MenuItem icon={AppWindow} onSelect={() => openWindow(chatRoute(agent.ref))} data-chat-new-window>
+          {t('window.openInNew')}
+        </MenuItem>
       )}
       {newChatItem}
       {reloadItem}

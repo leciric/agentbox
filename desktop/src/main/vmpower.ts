@@ -31,6 +31,7 @@
 // VM's state says.
 import { execFile } from 'node:child_process';
 import { ipcMain } from 'electron';
+import { shared } from './shared';
 import type { VMPower, VMPowerAction, VMPowerState } from '../preload';
 import type { VMDisk, VMHomeDisk } from '../shared/api';
 import { t } from '../shared/i18n/index.ts';
@@ -134,9 +135,12 @@ function run(args: string[]): Promise<string> {
   });
 }
 
-ipcMain.handle('vm:power', () => vmPower());
+// Every window polls these: one run of the command answers them all (shared.ts).
+const sharedPower = shared(vmPower);
+const sharedDisk = shared(vmDisk);
+ipcMain.handle('vm:power', () => sharedPower());
 ipcMain.handle('vm:act', (_event, action: VMPowerAction) => actOnVM(action));
-ipcMain.handle('vm:disk', () => vmDisk());
+ipcMain.handle('vm:disk', () => sharedDisk());
 
 // fake is AGENTBOX_FAKE_VM's VM: 24 GiB at most, and a few seconds for each
 // transition, so every state shows long enough to see.

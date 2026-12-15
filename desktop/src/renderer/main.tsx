@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { initialRoute } from './lib/windows';
 import { Toasts } from './components/Toasts';
 import { TooltipProvider } from './components/ui/tooltip';
 import { api } from './lib/api';
@@ -47,7 +48,7 @@ function Root() {
   }, [timezone]);
   return (
     <TooltipProvider delayDuration={250}>
-      <App />
+      <App initial={initialRoute()} />
       <Toasts />
     </TooltipProvider>
   );

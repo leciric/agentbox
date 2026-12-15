@@ -4,7 +4,7 @@ import { app } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { agentboxBin } from './cli';
-import { isLocal, requestOptions } from './connection';
+import { currentTarget, isLocal, requestOptions, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
 import { progressStep, startFailure } from './startfailure';
@@ -15,17 +15,21 @@ import { wslStoppedByUser } from './vmpower';
 
 export { socketPath };
 
+// The daemon this app starts, checks and stops is always this machine's,
+// whichever environment the window in front manages.
+const local: Target = { kind: 'local' };
+
 export interface ApiResponse {
   status: number;
   body: string;
   contentType: string;
 }
 
-// request sends an API request to the current environment: this machine's
-// daemon, or one on a hub.
-export function request(method: string, path: string, body?: unknown): Promise<ApiResponse> {
+// request sends an API request to an environment: this machine's daemon, or
+// one on a hub; the current one (the window in front's) when none is given.
+export function request(method: string, path: string, body?: unknown, target: Target = currentTarget()): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
-  const { module, options } = requestOptions(path);
+  const { module, options } = requestOptions(path, target);
   const headers: Record<string, string | number> = {
     ...(options.headers as Record<string, string>),
     ...(payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }),
@@ -37,7 +41,7 @@ export function request(method: string, path: string, body?: unknown): Promise<A
       res.on('error', reject);
       res.on('end', () => {
         // On Windows the relay answers for a daemon it couldn't reach.
-        if (onWindows && isLocal() && relayRefused(res.statusCode ?? 0, res.headers)) {
+        if (onWindows && isLocal(target) && relayRefused(res.statusCode ?? 0, res.headers)) {
           let reason = "the AgentBox daemon isn't running";
           try {
             reason = JSON.parse(Buffer.concat(chunks).toString('utf8')).error ?? reason;
@@ -78,7 +82,7 @@ let reached = false;
 
 async function answers(): Promise<boolean> {
   try {
-    const ok = (await request('GET', '/v1/version')).status === 200;
+    const ok = (await request('GET', '/v1/version', undefined, local)).status === 200;
     reached ||= ok;
     return ok;
   } catch {
@@ -144,7 +148,7 @@ export async function stopStartingDaemon(): Promise<void> {
 export async function restartIfStale(): Promise<void> {
   let info: { version?: string; groups?: number[]; incus?: boolean };
   try {
-    info = JSON.parse((await request('GET', '/v1/version')).body);
+    info = JSON.parse((await request('GET', '/v1/version', undefined, local)).body);
   } catch {
     return; // not running: the first request starts the current one
   }
@@ -181,12 +185,12 @@ export async function restartDaemon(): Promise<boolean> {
 // alone, and the switch waits.
 export async function stopHostDaemon(onOutput: (text: string) => void): Promise<void> {
   if (!(await answers())) return;
-  const jobs = JSON.parse((await request('GET', '/v1/jobs')).body) as { status: string }[];
+  const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   if (jobs.some((job) => job.status === 'running')) {
     throw new Error(t('web.main.daemonRunningJobs'));
   }
   onOutput("$ agentbox daemon stop    # this machine's own daemon, for the VM's\n");
-  await request('POST', '/v1/shutdown');
+  await request('POST', '/v1/shutdown', undefined, local);
   for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   if (await answers()) throw new Error(t('web.main.daemonDidntStop'));
 }
@@ -194,9 +198,9 @@ export async function stopHostDaemon(onOutput: (text: string) => void): Promise<
 // restart stops the running daemon and starts this app's own, unless it has
 // jobs going.
 async function restart(): Promise<boolean> {
-  const jobs = JSON.parse((await request('GET', '/v1/jobs')).body) as { status: string }[];
+  const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   if (jobs.some((job) => job.status === 'running')) return false;
-  await request('POST', '/v1/shutdown');
+  await request('POST', '/v1/shutdown', undefined, local);
   for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   await ensureDaemon();
   return true;

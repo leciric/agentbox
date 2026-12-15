@@ -37,6 +37,11 @@ export const enUS = {
   'common.inDays': '{n}d',
   'main.addProject': 'Add a project',
   'main.notInDistro': '{picked} isn’t in AgentBox’s WSL distro ({distro}): clone the project there, under \\\\wsl.localhost\\{distro}\\home',
+  'main.menu.file': 'File',
+  'main.menu.newWindow': 'New window',
+  'window.new': 'New window',
+  'window.openInNew': 'Open in new window',
+  'search.commands': 'Commands',
   'common.language': 'Language',
   'common.languageDescription': 'The language AgentBox’s app is shown in. The command-line tool and the agents’ chats stay in English.',
 

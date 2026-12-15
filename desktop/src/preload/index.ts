@@ -167,6 +167,34 @@ function listen<A extends unknown[]>(channel: string, fn: (...args: A) => void):
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// The app's windows (main/windows.ts). Each window is loaded with its id and
+// the route it opens on in its address (?window=<id>&route=<View as JSON>).
+const query = new URLSearchParams(location.search);
+const windowId = query.get('window');
+// This window's media URLs name it, so they come from its computer (main/media.ts).
+const windowHost = windowId && /^\d+$/.test(windowId) ? `w${windowId}.` : '';
+
+const windows = {
+  // initialRoute is the page this window opens on: where it was when the app
+  // last closed, or what was opened in a new window; null for Home.
+  initialRoute: (): unknown => {
+    try {
+      return JSON.parse(query.get('route') ?? 'null');
+    } catch {
+      return null;
+    }
+  },
+  // open opens a new window on this window's computer, on route or Home.
+  open: (route?: unknown) => ipcRenderer.send('window:new', route),
+  // setRoute tells the main process the page this window shows, to open on next launch.
+  setRoute: (route: unknown) => ipcRenderer.send('window:route', route),
+  // leadsAlerts is whether this window is the one, of those on its computer,
+  // that sounds and shows OS notifications: the one last in front.
+  leadsAlerts: (): Promise<boolean> => ipcRenderer.invoke('window:alerts'),
+  onLeadsAlerts: (fn: (leads: boolean) => void) => listen('window:alerts', fn),
+};
+export type WindowsBridge = typeof windows;
+
 const bridge = {
   request: (method: string, path: string, body?: unknown): Promise<ApiResponse> =>
     ipcRenderer.invoke('api:request', method, path, body),
@@ -249,9 +277,10 @@ const bridge = {
     set: (target: EnvironmentTarget): Promise<EnvironmentTarget> => ipcRenderer.invoke('target:set', target),
     onChange: (fn: (target: EnvironmentTarget) => void) => listen('target:changed', fn),
   },
-  // mediaUrl is where the renderer loads a media item's file from; main/media.ts serves it.
+  // mediaUrl is where the renderer loads a media item's file from; main/media.ts
+  // serves it, from this window's computer.
   mediaUrl: (id: string, path?: string): string =>
-    `agentbox-media://media/${encodeURIComponent(id)}${path ? '/' + path.split('/').map(encodeURIComponent).join('/') : ''}`,
+    `agentbox-media://${windowHost}media/${encodeURIComponent(id)}${path ? '/' + path.split('/').map(encodeURIComponent).join('/') : ''}`,
   // Updating the app in place (main/updater.ts): whether this install can,
   // and the update itself, which restarts the app when it succeeds.
   appUpdate: {
@@ -262,7 +291,7 @@ const bridge = {
   // chatImageUrl is where the renderer loads a picture sent in a chat, given
   // its daemon path (.../chat/images/<id>), or frames a Hatch page
   // (.../artifacts/<id>/page); main/media.ts serves it too.
-  chatImageUrl: (path: string): string => `agentbox-media://api${path}`,
+  chatImageUrl: (path: string): string => `agentbox-media://${windowHost}api${path}`,
   // pageThumb is a Hatch page's thumbnail as a data: URL, drawn offscreen from
   // its daemon path and kept by key (<id>@<version>), or null when its HTML
   // can't be had (main/pagethumbs.ts).
@@ -300,8 +329,10 @@ const bridge = {
   // setLanguage tells the main process the app's language, for its dialogs.
   setLanguage: (tag: string) => ipcRenderer.send('app:language', tag),
   readText: (): Promise<string> => ipcRenderer.invoke('clipboard:read'),
+  windows,
 };
 
 contextBridge.exposeInMainWorld('agentbox', bridge);
 
-export type Bridge = typeof bridge;
+// The web app has one page, no windows: it leaves windows out.
+export type Bridge = Omit<typeof bridge, 'windows'> & { windows?: WindowsBridge };

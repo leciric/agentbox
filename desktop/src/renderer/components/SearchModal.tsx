@@ -1,6 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
+  AppWindow,
   Archive,
   ArrowDownUp,
   Bot,
@@ -32,7 +33,8 @@ import { projectLabel } from '../lib/projectName';
 import { highlight, moveActive, newestFirst, searchItems, searchTarget, type SearchItem, type SearchTarget } from '../lib/search';
 import { closeSearch, sinceTime, useSearchModal, type SearchScope, type SearchSince } from '../lib/searchOpen';
 import { countFeature } from '../lib/usageStats';
-import { cn, errorMessage, timeAgo } from '../lib/utils';
+import { cn, errorMessage, onMac, timeAgo } from '../lib/utils';
+import { canOpenWindows, openWindow } from '../lib/windows';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './ui/menu';
 
 const kinds: Record<string, { label: MessageKey; icon: LucideIcon }> = {
@@ -100,6 +102,21 @@ export function SearchModal({ onOpen }: { onOpen: (target: SearchTarget) => void
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );
+}
+
+interface PaletteCommand {
+  id: string;
+  icon: LucideIcon;
+  label: string;
+  shortcut?: string;
+  run: () => void;
+}
+
+// paletteCommands are what the palette does besides finding things: a new
+// window, in the desktop app (lib/windows.ts), with the menu's shortcut.
+function paletteCommands(t: ReturnType<typeof useT>): PaletteCommand[] {
+  if (!canOpenWindows()) return [];
+  return [{ id: 'new-window', icon: AppWindow, label: t('window.new'), shortcut: onMac ? '⇧⌘N' : 'Ctrl+Shift+N', run: () => openWindow() }];
 }
 
 function Searching({ scope, onOpen }: { scope: SearchScope; onOpen: (target: SearchTarget) => void }) {
@@ -177,7 +194,15 @@ function Searching({ scope, onOpen }: { scope: SearchScope; onOpen: (target: Sea
   // A chat message opens at itself, or, asked to find there, with the chat's
   // find bar on what was searched for.
   const open = (item: SearchItem | undefined, find = false) => item && onOpen(searchTarget(item, find && item.kind === T.SearchChats ? asked : undefined));
-  const current = items[active];
+  // The palette's commands, before what's found: those whose name has what's
+  // typed in it, every one while nothing is.
+  const typed = query.trim().toLowerCase();
+  const commands = paletteCommands(t).filter((c) => !typed || c.label.toLowerCase().includes(typed));
+  const run = (command: PaletteCommand) => {
+    closeSearch();
+    command.run();
+  };
+  const current = items[active - commands.length];
 
   // The chips: every kind something was found of, with how many, and the
   // picked one even when it found nothing.
@@ -204,10 +229,11 @@ function Searching({ scope, onOpen }: { scope: SearchScope; onOpen: (target: Sea
           onKeyDown={(event) => {
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
               event.preventDefault();
-              setActive((i) => moveActive(i, event.key === 'ArrowDown' ? 1 : -1, items.length));
+              setActive((i) => moveActive(i, event.key === 'ArrowDown' ? 1 : -1, commands.length + items.length));
             } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              if (!pending) return open(items[active], event.shiftKey);
+              if (active < commands.length) return run(commands[active]);
+              if (!pending) return open(items[active - commands.length], event.shiftKey);
               setAsked(query.trim());
               setOpenWhenAnswered(true);
             }
@@ -263,6 +289,27 @@ function Searching({ scope, onOpen }: { scope: SearchScope; onOpen: (target: Sea
 
       <div className="flex min-h-0 flex-1">
         <div ref={list} className="min-w-0 flex-1 overflow-y-auto overscroll-contain p-2" role="listbox" aria-label={t('search.results')}>
+          {commands.length > 0 && (
+            <div className="pb-1" data-search-commands>
+              <div className="px-3 pb-1 pt-1 text-[11px] text-subtle">{t('search.commands')}</div>
+              {commands.map((c, i) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  role="option"
+                  aria-selected={i === active}
+                  data-search-command={c.id}
+                  data-search-active={i === active || undefined}
+                  className={cn('flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors', i === active ? 'bg-surface-raised' : 'hover:bg-surface-faint')}
+                  onClick={() => run(c)}
+                >
+                  <c.icon className={cn('size-4 shrink-0', i === active ? 'text-brand-300' : 'text-subtle')} />
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-primary">{c.label}</span>
+                  {c.shortcut && <kbd className="shrink-0 rounded-md border border-line px-1.5 py-0.5 font-mono text-[10.5px] text-subtle">{c.shortcut}</kbd>}
+                </button>
+              ))}
+            </div>
+          )}
           {asked === '' ? (
             <p className="px-3 py-8 text-center text-[13px] text-muted">{t('search.hint')}</p>
           ) : results.error ? (
@@ -281,7 +328,8 @@ function Searching({ scope, onOpen }: { scope: SearchScope; onOpen: (target: Sea
                     {newest ? t('search.sort.newest') : t('search.sort.best')}
                   </button>
                 </div>
-                {items.map((item, i) => {
+                {items.map((item, at) => {
+                  const i = at + commands.length;
                   const { hit } = item;
                   const k = kindOf(item.kind);
                   const where = whereOf(item);

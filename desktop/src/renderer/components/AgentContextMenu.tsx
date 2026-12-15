@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
-import { CircleX, GitBranch, GitPullRequest, Info, Monitor, MessageSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
+import { AppWindow, CircleX, GitBranch, GitPullRequest, Info, Monitor, MessageSquare, Moon, Pause, Play, Square, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -17,6 +17,7 @@ import { useUiV2 } from '../lib/uiV2';
 import { openPanelOn } from '../lib/rightPanel';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuMore, ContextMenuSeparator, ContextMenuTrigger } from './ui/context-menu';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { canOpenWindows, openWindow } from '../lib/windows';
 
 // The actions an agent already offers, wherever it's listed: the rail, the
 // all-agents list, and a project's fleet. One component, so an agent has the
@@ -145,6 +146,11 @@ export function AgentContextMenu({
           {!v2 && usesChat(agent) && (
             <ContextMenuItem icon={MessageSquare} onSelect={counted(T.FeatureMenuOpenChat, () => onSelect({ kind: 'agent', ref: agent.ref, tab: 'chat' }))}>
               {t('agent.menu.openChat')}
+            </ContextMenuItem>
+          )}
+          {canOpenWindows() && (
+            <ContextMenuItem icon={AppWindow} onSelect={() => openWindow({ kind: 'agent', ref: agent.ref, tab: 'chat' })} data-agent-new-window>
+              {t('window.openInNew')}
             </ContextMenuItem>
           )}
           <ContextMenuItem icon={SquareTerminal} onSelect={counted(T.FeatureMenuOpenTerminal, () => onSelect({ kind: 'agent', ref: agent.ref, tab: 'terminal' }))}>

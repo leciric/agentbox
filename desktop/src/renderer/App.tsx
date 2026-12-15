@@ -70,6 +70,7 @@ import { setupCard } from "./lib/setup";
 import { useHostTheme } from "./lib/theme";
 import { markSeen, shouldShowAutomatically } from "./lib/whatsnew";
 import { TodayView } from "./components/timeline/TodayView";
+import { leadsAlerts, reportRoute } from "./lib/windows";
 
 export type View =
   | { kind: "home" }
@@ -86,8 +87,9 @@ export type View =
   // A group of agents given one task, side by side (components/groups).
   | { kind: "group"; id: string };
 
-// initial is the view the app opens on: Home, except in the dev preview
-// (dev/preview.tsx's ?app=), which opens it where a scenario points.
+// initial is the view the window opens on: Home, or where this window was when
+// the app last closed, or what was opened in a new window (lib/windows.ts); in
+// the dev preview (dev/preview.tsx's ?app=), where a scenario points.
 export function App({ initial }: { initial?: View } = {}) {
   const t = useT();
   // UI v2, the lead-first layout (Settings → General → Layout): its own
@@ -95,6 +97,8 @@ export function App({ initial }: { initial?: View } = {}) {
   // the review's decision in the carousel. It switches as the setting does.
   const v2 = useUiV2();
   const [view, setView] = useState<View>(initial ?? { kind: "home" });
+  // Each window remembers its page for the next launch (main/windows.ts).
+  useEffect(() => reportRoute(view), [view]);
   const [tabs, setTabs] = useState<Record<string, AgentPlaceName>>({});
   const [addingProject, setAddingProject] = useState(false);
   const [newAgentProject, setNewAgentProject] = useState<string | null>(null);
@@ -146,7 +150,9 @@ export function App({ initial }: { initial?: View } = {}) {
     refetchInterval: 3_000,
   });
   const setup = setupCard(connection, hostSetup.data);
-  const seen = useRef<string | null>(null);
+  // An agent this window shows that is gone goes back to its project; a
+  // window reopened on an agent that went meanwhile too.
+  const seen = useRef<string | null>(initial?.kind === "agent" ? initial.ref : null);
   const queryClient = useQueryClient();
   // AgentBox wears the theme of the desktop it runs on, unless that is turned
   // off in Settings. Here, at the root, because it styles the whole window.
@@ -357,7 +363,9 @@ export function App({ initial }: { initial?: View } = {}) {
     );
     // A finish's chime is the ready alert's (useReadyAlerts): only a question
     // or an error sounds here.
-    if (mayNotify(kind, "sound")) playReadySound();
+    // With several windows on this computer, only the one last in front
+    // sounds, and the main process shows its OS notification only.
+    if (mayNotify(kind, "sound") && leadsAlerts()) playReadySound();
     if (mayNotify(kind, "system"))
       void window.agentbox.notify({ id: n.id, ...noticeText(n, projectName) });
   };

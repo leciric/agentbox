@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { shell } from 'electron';
-import { requestOptions } from './connection';
+import { requestOptions, type Target } from './connection';
 
 // chatFilePath is the one daemon path this reads: a file of an agent's chat or a project's.
 export const chatFilePath = /^\/v1\/(projects\/[^/]+|agents\/[^/]+\/[^/]+)\/chat\/files\/([0-9a-f]{16})$/;
@@ -22,7 +22,7 @@ export function localName(name: string): string {
   return safe || 'file';
 }
 
-export async function openChatFile(path: string, name: string): Promise<string> {
+export async function openChatFile(path: string, name: string, target: Target): Promise<string> {
   const id = chatFilePath.exec(path)?.[2];
   if (!id) return 'not a chat file';
   const dir = join(tmpdir(), 'agentbox-chat-files', id);
@@ -32,7 +32,7 @@ export async function openChatFile(path: string, name: string): Promise<string> 
     await mkdir(dir, { recursive: true });
     // Kept under another name until it is whole, so a download cut short isn't taken for the file.
     const part = `${file}.part`;
-    await download(path, part).catch(async (err: unknown) => {
+    await download(path, part, target).catch(async (err: unknown) => {
       await rm(part, { force: true });
       throw err;
     });
@@ -41,8 +41,8 @@ export async function openChatFile(path: string, name: string): Promise<string> 
   return shell.openPath(file);
 }
 
-function download(path: string, to: string): Promise<void> {
-  const { module, options } = requestOptions(path);
+function download(path: string, to: string, target: Target): Promise<void> {
+  const { module, options } = requestOptions(path, target);
   return new Promise((resolve, reject) => {
     const req = module.request({ ...options, method: 'GET' }, (res) => {
       if (res.statusCode !== 200) {
