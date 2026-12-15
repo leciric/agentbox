@@ -168,7 +168,7 @@ function AccessSelect({
   const t = useT();
   return (
     <div
-      className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-1 sm:w-60 sm:shrink-0"
+      className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)] gap-1 sm:w-80 sm:shrink-0"
       data-share-access={value || "unknown"}
       data-share-access-side={data}
     >
