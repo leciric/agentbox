@@ -36,3 +36,25 @@ test('the environment this window is on is current, even when its hub no longer 
   const list = listComputers({ web: false, target, hubs: [{ url: 'https://h', environments: [] }] });
   assert.deepEqual(list.map((c) => [c.key, c.current, c.name]), [['this', false, ''], ['hub:https://h#gone', true, 'old']]);
 });
+
+test('a Connect computer its supervisor reaches over the local network says so', () => {
+  const list = listComputers({
+    web: false,
+    connect: { linked: true, machineId: 'me' },
+    connectMachines: [machine('m3', 'zed', false)],
+    saved: [
+      { key: 'c1', name: 'zed', machine: 'm3', phase: 'connected', route: { kind: 'lan', url: 'http://192.168.1.9:7780' } },
+      { key: 'c2', name: 'far', machine: 'm9', phase: 'connected', route: { kind: 'tunnel', url: 'https://far.example' } },
+      { key: 'c3', name: 'idle', machine: 'm8', phase: 'unfollowed' },
+    ],
+    hubs: [],
+  });
+  assert.deepEqual(
+    list.map((c) => [c.key, c.route, c.via, c.online]),
+    [
+      ['this', 'local', undefined, true],
+      ['connect:m9', 'tunnel', 'far.example', true],
+      ['connect:m3', 'lan', '192.168.1.9:7780', true],
+    ],
+  );
+});

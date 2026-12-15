@@ -3320,6 +3320,7 @@ export function installDevBridge(): void {
     },
     openExternal: async () => {},
     openConnectMachine: async () => {},
+    computers: { list: async () => [] },
     notify: async () => false,
     hostPower: async () => ({ onBattery: false }),
     onHostPower: () => () => {},

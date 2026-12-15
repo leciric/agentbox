@@ -57,6 +57,12 @@ export class ConnectionRegistry {
     return s;
   }
 
+  // following is the supervisor of a computer this registry follows, without
+  // starting one: what a list shows of a computer nothing has opened.
+  following(key: string): ConnectionSupervisor | undefined {
+    return this.supervisors.get(this.store.get(key)?.key ?? key)?.s;
+  }
+
   // release stops following a computer.
   release(key: string): void {
     const k = this.store.get(key)?.key ?? key;

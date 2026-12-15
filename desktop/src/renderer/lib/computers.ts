@@ -14,12 +14,14 @@
 // environments) are read by the caller; this file only merges them, so the
 // list's order and merging are tested without a page.
 import type { ConnectMachine, ConnectStatus } from '../../shared/api';
+import type { RouteKind } from '../../shared/computers/model.ts';
 
 export type ComputerKind = 'this' | 'connect' | 'hub' | 'server';
 
-// The way the app reaches a computer: on it, through a Connect address, or
-// through a hub.
-export type ComputerRoute = 'local' | 'connect' | 'hub';
+// The way the app reaches a computer: on it, or one of a saved computer's
+// routes (shared/computers): the local network, a tunnel, AgentBox Connect,
+// a hub.
+export type ComputerRoute = 'local' | RouteKind;
 
 export interface Computer {
   // key is unique in the list and stable across refreshes.
@@ -66,6 +68,19 @@ export interface ComputerSources {
   connect?: Pick<ConnectStatus, 'linked' | 'machineId'>;
   connectMachines?: ConnectMachine[];
   hubs: { url: string; environments?: HubEnvironmentLike[] }[];
+  // saved are the computers this app saved itself (main/computers.ts), with
+  // the route each one's supervisor reaches it over while it follows one:
+  // a Connect computer opened in its window moves to the local network once
+  // that answers, and the list says so.
+  saved?: SavedComputerLike[];
+}
+
+export interface SavedComputerLike {
+  key: string;
+  name: string;
+  machine?: string;
+  phase: string;
+  route?: { kind: RouteKind; url: string };
 }
 
 export function hostOf(url: string): string {
@@ -91,11 +106,18 @@ export function listComputers(src: ComputerSources): Computer[] {
   if (!src.web) {
     out.push({ key: 'this', kind: 'this', name: src.thisName || '', online: true, route: 'local', current: !remote });
   }
+  const savedBy = new Map((src.saved ?? []).filter((s) => s.machine).map((s) => [s.machine!, s]));
+  const withSaved = (c: Computer, s: SavedComputerLike | undefined): Computer => {
+    if (!s?.route) return c;
+    return { ...c, online: true, route: s.route.kind, via: hostOf(s.route.url) };
+  };
   if (src.connect?.linked) {
     for (const m of src.connectMachines ?? []) {
       // The account lists this computer too: it is the row above.
       if (m.id === src.connect.machineId) continue;
-      out.push({
+      const s = savedBy.get(m.id);
+      savedBy.delete(m.id);
+      out.push(withSaved({
         key: `connect:${m.id}`,
         kind: 'connect',
         name: m.name || m.hostname,
@@ -107,8 +129,15 @@ export function listComputers(src: ComputerSources): Computer[] {
         approvalCode: m.approvalCode,
         lastSeen: m.lastSeen || undefined,
         hostname: m.hostname,
-      });
+      }, s));
     }
+  }
+  // A saved Connect computer the daemon's list doesn't have (it hasn't
+  // answered, or this window is on another computer) is still listed while
+  // its supervisor reaches it.
+  for (const s of savedBy.values()) {
+    if (!s.route || s.machine === src.connect?.machineId) continue;
+    out.push(withSaved({ key: `connect:${s.machine}`, kind: 'connect', name: s.name, route: 'connect', current: false, connectId: s.machine }, s));
   }
   for (const hub of src.hubs) {
     for (const env of hub.environments ?? []) {

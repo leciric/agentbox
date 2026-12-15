@@ -55,12 +55,15 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loa
   const connect = useQuery({ queryKey: ['connect'], queryFn: api.connect, enabled: local });
   const machines = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled: local && !!connect.data?.linked, refetchInterval: 30_000 });
   const share = useQuery({ queryKey: ['share'], queryFn: api.share, enabled: local, staleTime: 60_000 });
+  // The desktop app's saved computers and their routes; a browser has none.
+  const saved = useQuery({ queryKey: ['saved-computers'], queryFn: () => window.agentbox.computers.list(), enabled: !web, refetchInterval: 5_000 });
   const computers = listComputers({
     web,
     target,
     thisName: share.data?.name,
     connect: local ? connect.data : undefined,
     connectMachines: machines.data?.machines,
+    saved: saved.data,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
   });
   return { computers, hubs: hubs.data ?? [], loading: !target || hubs.isPending };
@@ -148,6 +151,9 @@ export function routeLine(c: Computer, tr: typeof t = t): string {
   switch (c.route) {
     case 'local':
       return tr('computers.route.local');
+    case 'lan':
+    case 'tunnel':
+      return tr('computers.reachedOver', { route: tr(`computers.route.${c.route}`), host: c.via ?? '' });
     case 'connect':
       return c.via ? tr('computers.route.connectVia', { host: c.via }) : tr('computers.route.connect');
     case 'hub':
