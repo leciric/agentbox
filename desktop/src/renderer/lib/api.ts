@@ -635,6 +635,8 @@ export const api = {
     window.agentbox.pageThumb(pagePath(name, id), key),
 
   fleet: (project: string) => call<T.Fleet>('GET', `/v1/projects/${encodeURIComponent(project)}/fleet`),
+  // The project's other machines (hub, AgentBox Connect, paired), each asked whether it has the project.
+  projectMachines: (project: string) => call<T.Machine[]>('GET', `/v1/projects/${encodeURIComponent(project)}/machines`),
   // When each of the project's agents last used its desktop (components/pip).
   projectDesktops: (project: string) => call<T.DesktopUse[]>('GET', `/v1/projects/${encodeURIComponent(project)}/desktops`),
   projectCredentials: (project: string) => call<T.ToolCredential[]>('GET', `/v1/projects/${encodeURIComponent(project)}/credentials`),
