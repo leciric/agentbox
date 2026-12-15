@@ -3706,5 +3706,47 @@
     "query": "settings=agentboxes&share=many&theme=dark",
     "width": 480,
     "height": 2000
+  },
+  {
+    "id": "chat-people-banner-dark",
+    "description": "The project's chat with Kelvin present and agents ready to review — dark: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=here&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "chat-people-banner-light",
+    "description": "The project's chat with Kelvin present and agents ready to review — light: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=here&theme=light",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "chat-people-typing-dark",
+    "description": "Same, Kelvin typing — dark: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=typing&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "chat-people-typing-light",
+    "description": "Same, Kelvin typing — light: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=typing&theme=light",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "chat-people-narrow-dark",
+    "description": "Same, narrow window — dark: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=typing&theme=dark",
+    "width": 480,
+    "height": 900
+  },
+  {
+    "id": "chat-people-narrow-light",
+    "description": "Same, narrow window — light: the review banner stays docked to the composer, the presence line above it",
+    "query": "app=project&people=typing&theme=light",
+    "width": 480,
+    "height": 900
   }
 ]
