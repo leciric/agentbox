@@ -41,9 +41,11 @@ COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
 # is the default data directory: a volume mounted there keeps the database, and
-# one that isn't is writable by the user below all the same.
+# one that isn't is writable by the user below all the same. noagentbox leaves
+# out the AgentBox server (agentbox_daemon.go), which needs the rest of the
+# module this stage doesn't copy: the server image (below) has it.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -tags noagentbox -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
 
 # ---- the server's binaries: the hub, which then imports the daemon, and the
