@@ -49,6 +49,10 @@ type Session struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	LastSeenAt time.Time
+	// JKT is the thumbprint of the DPoP key a device signed in through the
+	// hub's AgentBox Connect API holds (connectapi.go): its token is useless
+	// without that key. Empty for every other session.
+	JKT string
 }
 
 // SetupLink is a one-time link made on the hub's machine: with no UserID it
@@ -71,6 +75,13 @@ type Environment struct {
 	LastSeenAt time.Time // zero until it first connects
 	Version    string    // the AgentBox version it last connected with
 	Hostname   string
+	// ConnectKey is the Ed25519 public key (raw, base64url) of a computer
+	// linked through the hub's AgentBox Connect API (connectapi.go), which
+	// signs its requests and its answers to the hub; empty for one that
+	// paired the hub's own way. ConnectClientJKT is the DPoP key it reaches
+	// the account's other computers with, once it did.
+	ConnectKey       string
+	ConnectClientJKT string
 }
 
 // EnvironmentTunnel is how an environment's devices reach it directly. It
@@ -169,6 +180,13 @@ type Store interface {
 	// SeenEnvironment records that an environment connected, or was connected, at seen.
 	SeenEnvironment(ctx context.Context, id string, seen time.Time, version, hostname string) error
 	DeleteEnvironment(ctx context.Context, id string) error
+	// SetEnvironmentToken replaces an environment's token: a computer
+	// linking again through Connect with the same key keeps its environment.
+	SetEnvironmentToken(ctx context.Context, id, tokenHash string) error
+	SetEnvironmentClientJKT(ctx context.Context, id, jkt string) error
+	// InitSetting stores value under name unless one is stored already, and
+	// answers the one stored: the first replica to start decides.
+	InitSetting(ctx context.Context, name, value string) (string, error)
 
 	// SaveEnvironmentTunnel adds an environment's tunnel or replaces it.
 	SaveEnvironmentTunnel(ctx context.Context, t EnvironmentTunnel) error

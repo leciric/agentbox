@@ -33,15 +33,12 @@ func newRemoteCmd(a *app) *cobra.Command {
 	var tokenStdin bool
 	connect := &cobra.Command{
 		Use:   "connect <hub URL>",
-		Short: "Connect this machine to a hub, once a device signed in to it approves",
-		Long: `Connects this machine to a hub as an environment. It shows a code, and
-connects once a device signed in to the hub approves it: open the link it
-prints in a browser signed in to the hub, scan its QR code with a phone that
-is, or type the code into the AgentBox app (Approve a device…).
+		Short: "Connect this machine to a hub as an environment, with an environment's token",
+		Long: `Connects this machine to a hub as an environment, with an environment's
+token from agentbox remote env add (--token or --token-stdin).
 
-In the app, "Connect this AgentBox to the hub" does all of this in one click.
-With --token, it connects with an environment's token instead, from
-agentbox env add.`,
+To sign a computer in to a hub so your phones and other computers reach it, use
+agentbox connect --service <hub URL>: a hub is an AgentBox Connect service.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tokenStdin {
@@ -57,35 +54,10 @@ agentbox env add.`,
 			}
 			out := cmd.OutOrStdout()
 			if strings.TrimSpace(token) == "" {
-				st, err := c.PairRemote(cmd.Context(), api.RemotePairRequest{Hub: args[0], Name: name})
-				if err != nil {
-					return err
-				}
-				if st.Pairing == nil {
-					return errors.New("the daemon didn't start pairing")
-				}
-				printPairing(out, st.Pairing.Code, st.Pairing.ApproveURL, st.Pairing.QR)
-				for {
-					select {
-					case <-cmd.Context().Done():
-						return cmd.Context().Err()
-					case <-time.After(time.Second):
-					}
-					st, err = c.RemoteStatus(cmd.Context())
-					if err != nil {
-						return err
-					}
-					if st.Pairing != nil && st.Pairing.Error != "" {
-						return errors.New(st.Pairing.Error)
-					}
-					if st.Pairing == nil && st.Connected {
-						_, _ = fmt.Fprintf(out, "Approved: connected to %s. This machine reconnects by itself, also after restarts.\n", st.Hub)
-						return nil
-					}
-					if st.Pairing == nil && st.Configured && st.Error != "" {
-						return fmt.Errorf("approved, but couldn't connect yet: %s (it keeps trying)", st.Error)
-					}
-				}
+				// Pairing by code is gone: a hub signs computers in as
+				// AgentBox Connect does. Machines connected before keep
+				// their connection.
+				return fmt.Errorf("a hub signs computers in through AgentBox Connect now: run agentbox connect --service %s (or pass --token from agentbox remote env add)", args[0])
 			}
 			st, err := c.ConnectRemote(cmd.Context(), api.RemoteConnectRequest{Hub: args[0], Token: token})
 			if err != nil {

@@ -167,6 +167,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			if s.Entra, err = entraConfig(); err != nil {
 				return err
 			}
+			if s.GitHub, err = githubConfig(); err != nil {
+				return err
+			}
 			if v := os.Getenv("AGENTBOX_HUB_EVERYONE_ADMIN"); v != "" && !cmd.Flags().Changed("everyone-admin") {
 				if everyoneAdmin, err = strconv.ParseBool(v); err != nil {
 					return fmt.Errorf("$AGENTBOX_HUB_EVERYONE_ADMIN is %q: true or false", v)
@@ -177,6 +180,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 			}
 			if s.EveryoneAdmin = everyoneAdmin; everyoneAdmin {
 				_, _ = fmt.Fprintln(out, "Every signed-in user is an admin, with the owner's rights over the agent pool and the users")
+			}
+			if s.GitHub != nil && publicURL == "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with GitHub is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its callback URL is taken from each request's Host, which must match the one registered on GitHub")
 			}
 			if s.Entra != nil && publicURL == "" {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Sign in with Microsoft is on, but the hub has no public URL (--url or $AGENTBOX_HUB_URL): its redirect URI is taken from each request's Host, which must match the one registered in Entra ID")
@@ -595,6 +601,25 @@ func entraConfig() (*hub.Entra, error) {
 		return nil, fmt.Errorf("%w (set $AGENTBOX_HUB_ENTRA_TENANT, $AGENTBOX_HUB_ENTRA_CLIENT_ID and $AGENTBOX_HUB_ENTRA_CLIENT_SECRET or $AGENTBOX_HUB_ENTRA_CLIENT_SECRET_FILE)", err)
 	}
 	return e, nil
+}
+
+// githubConfig is the hub's GitHub OAuth app, for Sign in with GitHub, or nil
+// when none is set. Its callback URL is the hub's URL followed by
+// /hub/auth/github/callback.
+func githubConfig() (*hub.GitHub, error) {
+	clientID := strings.TrimSpace(os.Getenv("AGENTBOX_HUB_GITHUB_CLIENT_ID"))
+	clientSecret, err := secret("AGENTBOX_HUB_GITHUB_CLIENT_SECRET", "the GitHub client secret")
+	if err != nil {
+		return nil, err
+	}
+	if clientID == "" && clientSecret == "" {
+		return nil, nil
+	}
+	g, err := hub.NewGitHub(clientID, clientSecret)
+	if err != nil {
+		return nil, fmt.Errorf("%w (set $AGENTBOX_HUB_GITHUB_CLIENT_ID and $AGENTBOX_HUB_GITHUB_CLIENT_SECRET or $AGENTBOX_HUB_GITHUB_CLIENT_SECRET_FILE)", err)
+	}
+	return g, nil
 }
 
 // cloudflareConfig is where the hub makes environments' addresses for phones,

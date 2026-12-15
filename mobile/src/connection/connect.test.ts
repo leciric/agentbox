@@ -8,7 +8,7 @@ const { jwkThumbprint, verifyDPoP } = (await import(servicePath)) as {
   jwkThumbprint: (jwk: Record<string, string>) => Promise<string>;
   verifyDPoP: (proof: string | null, method: string, url: string, now: number, token?: string) => Promise<{ jkt: string; jti: string }>;
 };
-import { authorizeURL, base64url, Client, dpopProof, fromBase64url, newDeviceKey, normalizeService, parseRedirect, pkceChallenge, redeem, sortMachines, thumbprint, type Machine } from './connect.ts';
+import { authorizeURL, base64url, Client, discoverService, dpopProof, fromBase64url, newDeviceKey, normalizeService, originOf, parseRedirect, pkceChallenge, redeem, sortMachines, thumbprint, type Machine } from './connect.ts';
 
 const key = newDeviceKey(new Uint8Array(randomBytes(48)));
 
@@ -54,6 +54,8 @@ test('the sign-in page and where it comes back to', () => {
   assert.equal(normalizeService('connect.example/'), 'https://connect.example');
   assert.equal(normalizeService('http://localhost:8787'), 'http://localhost:8787');
   assert.equal(normalizeService('ftp://x'), null);
+  // A hub serves Connect under its own address.
+  assert.equal(normalizeService('hub.example.com/connect/'), 'https://hub.example.com/connect');
 });
 
 test('computers seen lately come first', () => {
@@ -77,4 +79,14 @@ test('the client signs each call with a fresh proof, and reads refusals', async 
   await verifyDPoP(seen[0].proof, 'GET', 'https://connect.example/v1/machines', Math.floor(Date.now() / 1000), 'tok');
   await assert.rejects(c.bootstrap('m1'), (e: Error & { status?: number; code?: string }) => e.status === 503 && e.code === 'machine_offline' && e.message === 'mac is off');
   await assert.rejects(redeem(key, 'https://ab-m1.example/connect/redeem', 'cred', 'jti-redeem01', fake), (e: Error & { body?: Record<string, unknown> }) => e.body?.approvalRequired === true && e.body?.approvalCode === '1234');
+});
+
+test('a hub: its service is found from its address, and its computers are under it', async () => {
+  const answer = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
+  assert.equal(await discoverService('https://hub.example.com', answer({ service: 'https://hub.example.com/connect' })), 'https://hub.example.com/connect');
+  // An answer pointing elsewhere isn't taken; nor is one that isn't there.
+  assert.equal(await discoverService('https://hub.example.com', answer({ service: 'https://evil.example/connect' })), 'https://hub.example.com');
+  assert.equal(await discoverService('https://connect.example', answer({}, 404)), 'https://connect.example');
+  assert.equal(originOf('https://ab-1.useagentbox.dev/connect/redeem'), 'https://ab-1.useagentbox.dev');
+  assert.equal(originOf('https://hub.example.com/connect/m/env_1/connect/redeem'), 'https://hub.example.com/connect/m/env_1');
 });

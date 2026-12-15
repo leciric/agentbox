@@ -32,7 +32,11 @@ address of its own, like https://ab-1a2b3c4d5e.useagentbox.dev, through a Cloudf
 Tunnel; the sign-in service is never in between your devices and this computer.
 
 Signing in on the phone's AgentBox app with the same account is all it takes
-there. Pairing with a QR code (agentbox phone) keeps working without an account.`,
+there. Pairing with a QR code (agentbox phone) keeps working without an account.
+
+A team's own hub is an AgentBox Connect service too: --service https://hub.example.com
+signs in with the hub's accounts (Microsoft, GitHub), and this computer is reached
+through the hub instead of a Cloudflare Tunnel.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client(cmd)
@@ -81,7 +85,7 @@ there. Pairing with a QR code (agentbox phone) keeps working without an account.
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&service, "service", "", "the AgentBox Connect service (default https://connect.useagentbox.dev, or $AGENTBOX_CONNECT_URL)")
+	cmd.Flags().StringVar(&service, "service", "", "the AgentBox Connect service, or a hub's address (default https://connect.useagentbox.dev, or $AGENTBOX_CONNECT_URL)")
 	cmd.Flags().StringVar(&name, "name", "", "what your devices list this computer as (default: its hostname)")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "only print the link; don't open a browser")
 

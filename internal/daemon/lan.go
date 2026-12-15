@@ -572,7 +572,14 @@ const (
 	// over the same listener as the API: it says in X-Forwarded-For,
 	// X-Forwarded-Host and X-Forwarded-Proto who asked, and where.
 	lanViaHub
+	// lanViaConnectHub is a hub this machine is linked to as its Connect
+	// service (connecthub.go), over the hub's tunnel: what lanViaConnect
+	// serves, saying who asked as lanViaHub does.
+	lanViaConnectHub
 )
+
+// connect says the requests come through a Connect service's tunnel.
+func (v lanVia) connect() bool { return v == lanViaConnect || v == lanViaConnectHub }
 
 // https says requests come over https, through a tunnel.
 func (v lanVia) https() bool { return v == lanViaTunnel || v == lanViaConnect }
@@ -580,13 +587,13 @@ func (v lanVia) https() bool { return v == lanViaTunnel || v == lanViaConnect }
 // secure says r came over https: through a tunnel, or to the hub serving
 // this daemon over https.
 func (v lanVia) secure(r *http.Request) bool {
-	return v.https() || (v == lanViaHub && r.Header.Get("X-Forwarded-Proto") == "https")
+	return v.https() || ((v == lanViaHub || v == lanViaConnectHub) && r.Header.Get("X-Forwarded-Proto") == "https")
 }
 
 // lanHandler is what a phone reaches: the web app, pairing, and the chat's
 // part of the API.
 func (s *Server) lanHandler(via lanVia) http.Handler {
-	viaSocket := via == lanViaSocket || via == lanViaHub
+	viaSocket := via == lanViaSocket || via == lanViaHub || via == lanViaConnectHub
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -599,7 +606,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		// Every answer, not only the page: a picture or a file sent in a
 		// chat and opened on its own runs nothing either.
 		h.Set("Content-Security-Policy", lanCSP(host))
-		if via == lanViaConnect {
+		if via.connect() {
 			if !s.connectLinked(r.Context()) {
 				http.Error(w, "This computer isn't signed in to AgentBox Connect.", http.StatusServiceUnavailable)
 				return
@@ -629,7 +636,7 @@ func (s *Server) lanHandler(via lanVia) http.Handler {
 		if via.secure(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if via == lanViaConnect && strings.HasPrefix(r.URL.Path, "/connect/") {
+		if via.connect() && strings.HasPrefix(r.URL.Path, "/connect/") {
 			// The service's relay requests and devices' redeems: no cookie,
 			// each checked by its own signature (connect.go).
 			s.connectEndpoint(w, r, addr)

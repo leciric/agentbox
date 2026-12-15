@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,9 @@ type Server struct {
 	// Entra signs users in with their Microsoft account (entra.go); nil
 	// offers no such button.
 	Entra *Entra
+	// GitHub signs users in with their GitHub account (github.go); nil
+	// offers no such button.
+	GitHub *GitHub
 	// EveryoneAdmin gives every signed-in user the owner's rights, for a
 	// team's hub (admin in users.go): the agent pool, its graph and history,
 	// and its users. The owner alone still recovers the hub with a setup
@@ -125,6 +129,10 @@ type Server struct {
 	poolClosing bool
 	queued      chan struct{}
 	poolUpkept  time.Time
+
+	// connectSigningKey signs the hub's requests to computers linked
+	// through its Connect API (connectapi.go), once loaded.
+	connectSigningKey ed25519.PrivateKey
 }
 
 type tunnel struct {
@@ -224,6 +232,7 @@ func (s *Server) Handler() http.Handler {
 	s.mcpRoutes(mux, h)
 	s.poolRoutes(h)
 	s.userRoutes(h)
+	s.connectRoutes(mux)
 	s.pages(mux)
 	if s.Web != nil {
 		mux.Handle("/", webApp(s.Web))
@@ -589,11 +598,17 @@ func (s *Server) createEnvironment(w http.ResponseWriter, r *http.Request) error
 // addEnvironment adds an environment, and its token. With another name taken,
 // rename gives it the first free one of name-2, name-3…; without, it fails.
 func (s *Server) addEnvironment(ctx context.Context, u User, name string, rename bool) (Environment, string, error) {
+	return s.addEnvironmentWith(ctx, u, name, rename, "")
+}
+
+// addEnvironmentWith is addEnvironment for a computer linked through
+// Connect with connectKey, or none.
+func (s *Server) addEnvironmentWith(ctx context.Context, u User, name string, rename bool, connectKey string) (Environment, string, error) {
 	if !namePatten.MatchString(name) {
 		return Environment{}, "", fmt.Errorf("%q can't name an environment: use lowercase letters, digits and dashes, like vps or home-pc", name)
 	}
 	token := newToken(environmentPrefix)
-	e := Environment{ID: newID("env_"), OwnerID: u.ID, Name: name, TokenHash: hashToken(token), CreatedAt: time.Now()}
+	e := Environment{ID: newID("env_"), OwnerID: u.ID, Name: name, TokenHash: hashToken(token), CreatedAt: time.Now(), ConnectKey: connectKey}
 	for n := 2; ; n++ {
 		err := s.Store.CreateEnvironment(ctx, e)
 		if err == nil {
@@ -796,6 +811,11 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if e.ConnectKey != "" {
+		// Linked through Connect: it serves the hub only what a device
+		// reaches with its own credentials (connectapi.go).
+		return httpError{http.StatusForbidden, fmt.Sprintf("%s was linked through AgentBox Connect: open it from the AgentBox app's computers, not through the hub's API", e.Name)}
+	}
 	t := s.heldEnvironment(e.ID)
 	if (t == nil || s.draining.Load()) && s.forward(w, r, tunnelEnvironment, e.ID) {
 		return nil
@@ -858,7 +878,7 @@ func (s *Server) listPeers(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := make([]hubapi.HubEnvironment, 0, len(envs))
 	for _, e := range envs {
-		if e.ID != self.ID {
+		if e.ID != self.ID && e.ConnectKey == "" {
 			out = append(out, s.toAPIEnvironment(r.Context(), e))
 		}
 	}
@@ -874,7 +894,7 @@ func (s *Server) peerProxy(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	e, err := s.Store.Environment(r.Context(), r.PathValue("id"))
-	if err != nil || e.OwnerID != self.OwnerID || e.ID == self.ID {
+	if err != nil || e.OwnerID != self.OwnerID || e.ID == self.ID || e.ConnectKey != "" {
 		return httpError{http.StatusNotFound, "no such environment"}
 	}
 	t := s.heldEnvironment(e.ID)
