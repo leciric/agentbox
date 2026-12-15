@@ -20,6 +20,11 @@ const (
 	SettingConnectAccountName  = "connect_account_name"
 	SettingConnectKey          = "connect_key"          // secret: the machine's Ed25519 seed, base64url
 	SettingConnectTunnelToken  = "connect_tunnel_token" // secret
+	// SettingConnectClientKey is the P-256 key this machine reaches the
+	// account's other machines with, and SettingConnectPeers its sessions
+	// there, by machine id (internal/daemon/connectpeers.go): both secret.
+	SettingConnectClientKey = "connect_client_key"
+	SettingConnectPeers     = "connect_peers"
 	// SettingConnectApproval, a flag, makes a new device wait for someone at
 	// this machine to approve its key before its first session.
 	SettingConnectApproval = "connect_require_approval"

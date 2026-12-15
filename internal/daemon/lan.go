@@ -276,7 +276,7 @@ func (s *Server) lanStatus(ctx context.Context) (api.LANStatus, error) {
 }
 
 func lanPhone(p state.Phone) api.LANPhone {
-	return api.LANPhone{ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr, Scopes: p.Scopes, Hub: p.HubAccount, Connect: p.ConnectKey != ""}
+	return api.LANPhone{ID: p.ID, Name: p.Name, Paired: p.Created, LastSeen: p.LastSeen, LastAddr: p.LastAddr, Scopes: p.Scopes, Connect: p.ConnectKey != ""}
 }
 
 // publishLAN says something in GET /v1/lan changed, without saying what: the
@@ -373,9 +373,16 @@ func (s *Server) addLANPairing(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) removeLANPhone(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	if err := s.dropPhone(r.Context(), id); err != nil {
+	if err := s.store.RemovePhone(r.Context(), id); err != nil {
 		return err
 	}
+	s.lan.mu.Lock()
+	for cancel := range s.lan.open[id] {
+		(*cancel)()
+	}
+	delete(s.lan.seen, id)
+	s.lan.mu.Unlock()
+	s.publishLAN(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -758,10 +765,6 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 // phone's counts against its address, as a wrong pairing code does: a
 // request with none, a phone that isn't paired yet, doesn't.
 func (s *Server) lanPhoneOf(w http.ResponseWriter, r *http.Request, addr string) (state.Phone, bool) {
-	// A phone the hub passed through, already known (hubphones.go).
-	if p, ok := r.Context().Value(hubPhoneKey{}).(state.Phone); ok {
-		return p, true
-	}
 	token, bearer := lanBearer(r)
 	if !bearer {
 		if c, err := r.Cookie(lanCookie); err == nil {
@@ -1092,7 +1095,7 @@ var lanNever = []struct {
 	{"connectors", regexp.MustCompile(`^\S+ .*/connectors?(/|$)`)},
 	{"terminals", regexp.MustCompile(`^\S+ .*/terminal(/|$)`)},
 	{"the browser and Android views", regexp.MustCompile(`^\S+ /v1/agents/[^/]+/[^/]+/(browser|android)(/|$)`)},
-	{"pairing and the phone, share, remote and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share)(/|$)`)},
+	{"pairing and the phone, share, remote, Connect and tunnel settings", regexp.MustCompile(`^\S+ /v1/(lan|remote|share|connect)(/|$)`)},
 	// Retiring one agent (POST /v1/projects/{project}/retire) isn't here: a
 	// phone may stop one named agent that way (lanRetireRefusal), which keeps
 	// its worktree and branch. Destroying one is here.

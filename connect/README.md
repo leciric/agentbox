@@ -69,6 +69,29 @@ You need a Cloudflare login (`npx wrangler login`) on the AgentBox account
 To limit who may sign in, set `vars.ALLOWED_EMAILS` to a comma-separated list of addresses and
 `@domains`.
 
+## Running it locally
+
+`wrangler dev` runs the Worker against a local D1. GitHub and Google can't call back to it, and
+tunnels can't be made without the real Cloudflare API, so a local run needs a web session put into
+D1 by hand, and a fake Cloudflare API, which `CF_API_URL` points the Worker at:
+
+```bash
+printf 'SIGNING_KEY=%s\nGITHUB_CLIENT_SECRET=x\nGOOGLE_CLIENT_SECRET=x\nCF_API_TOKEN=x\n' "$(node scripts/keygen.mjs)" > .dev.vars
+npx wrangler d1 migrations apply agentbox-connect --local
+npx wrangler dev --port 8787 --local-upstream localhost:8787 \
+  --var PUBLIC_URL:http://localhost:8787 --var CF_API_URL:http://127.0.0.1:8790 \
+  --var GITHUB_CLIENT_ID:dev --var GOOGLE_CLIENT_ID:dev
+```
+
+- `--local-upstream` matters: without it, wrangler rewrites the `Origin` header to the route's
+  host, and every form the pages post is refused as coming from another site.
+- The fake Cloudflare API only has to answer `{success: true, result}`: an `id` for
+  `POST …/cfd_tunnel` and `POST …/dns_records`, and a string for `GET …/token`.
+- Sign a daemon in with `AGENTBOX_CONNECT_URL=http://localhost:8787`. Its tunnel's token is a fake
+  one, so to reach it, run `cloudflared tunnel --url http://127.0.0.1:7783` and put the quick
+  tunnel's hostname in both the `machines` row and the daemon's `connect_hostname` setting.
+- The phone app takes the service's address from `EXPO_PUBLIC_AGENTBOX_CONNECT_URL`.
+
 ## The client API
 
 This is for the phone app and other AgentBox clients. Every call after sign-in carries a
@@ -150,6 +173,12 @@ answers `{machine}` when the computer is up.
 | `POST /v1/machine/heartbeat` | machine signature | marks the machine seen, and answers `unlinked` (404) once it is gone |
 | `GET /v1/machine/tunnel-token` | machine signature | the tunnel token again |
 | `DELETE /v1/machine` | machine signature | unlinks itself |
+| `GET /v1/machine/machines` | machine signature | `{machines}`: the account's other computers, as `GET /v1/machines` lists them |
+| `POST /v1/machine/machines/{id}/bootstrap` | machine signature and a DPoP proof (no `ath`) | a credential for that computer, as `POST /v1/machines/{id}/bootstrap` gives a device, bound to the proof's P-256 key |
+
+The last two let the desktop app open the account's other computers with no sign-in of its
+own: the computer is the client, known to the others as `machine_<id>`. The service remembers its
+key's thumbprint, so unlinking it tells the others to end the sessions they gave it.
 
 A machine signature is `Authorization: AgentBox-Machine <JWS>`. The JWS has typ
 `agentbox-machine-auth+jwt` and is signed with the machine's Ed25519 key. Its claims are `iss`

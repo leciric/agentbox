@@ -218,6 +218,53 @@ describe('devices', () => {
   });
 });
 
+describe('a computer reaching the others', () => {
+  it("lists the account's other computers and gets a credential for one, bound to its own P-256 key", async () => {
+    const cookie = await w.signIn('github', ana);
+    const a = await w.link(cookie);
+    const b = await w.link(cookie);
+    const list = await w.call('/v1/machine/machines', { headers: { Authorization: await a.auth('GET', '/v1/machine/machines') } });
+    expect(((await list.json()) as { machines: { id: string }[] }).machines.map((x) => x.id)).toEqual([b.id]);
+    const key = await FakeDevice.make();
+    const path = `/v1/machine/machines/${b.id}/bootstrap`;
+    const res = await w.call(path, { method: 'POST', headers: { Authorization: await a.auth('POST', path), DPoP: await key.proof('POST', `https://connect.test${path}`) } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ credential: 'cred-123', redeemUrl: `https://${b.hostname}/connect/redeem` });
+    expect(b.seen.at(-1)).toMatchObject({ op: 'mint', device: { id: `machine_${a.id}`, jkt: key.jkt } });
+  });
+
+  it('needs both the signature and a proof, and reaches only its own account', async () => {
+    const cookie = await w.signIn('github', ana);
+    const a = await w.link(cookie);
+    const b = await w.link(cookie);
+    const stranger = await w.link(await w.signIn('github', bo));
+    const key = await FakeDevice.make();
+    const path = (id: string) => `/v1/machine/machines/${id}/bootstrap`;
+    const noProof = await w.call(path(b.id), { method: 'POST', headers: { Authorization: await a.auth('POST', path(b.id)) } });
+    expect(noProof.status).toBe(401);
+    const noSig = await w.call(path(b.id), { method: 'POST', headers: { DPoP: await key.proof('POST', `https://connect.test${path(b.id)}`) } });
+    expect(noSig.status).toBe(401);
+    const other = await w.call(path(stranger.id), {
+      method: 'POST',
+      headers: { Authorization: await a.auth('POST', path(stranger.id)), DPoP: await key.proof('POST', `https://connect.test${path(stranger.id)}`) },
+    });
+    expect(other.status).toBe(404);
+    expect(stranger.seen).toEqual([]);
+  });
+
+  it('tells the others to end its sessions when it is unlinked', async () => {
+    const cookie = await w.signIn('github', ana);
+    const a = await w.link(cookie);
+    const b = await w.link(cookie);
+    const key = await FakeDevice.make();
+    const path = `/v1/machine/machines/${b.id}/bootstrap`;
+    await w.call(path, { method: 'POST', headers: { Authorization: await a.auth('POST', path), DPoP: await key.proof('POST', `https://connect.test${path}`) } });
+    expect((await w.call('/v1/machine', { method: 'DELETE', headers: { Authorization: await a.auth('DELETE', '/v1/machine') } })).status).toBe(204);
+    await Promise.all(w.waits);
+    expect(b.seen.at(-1)).toMatchObject({ op: 'revoke', device: { id: `machine_${a.id}`, jkt: key.jkt } });
+  });
+});
+
 describe('housekeeping', () => {
   it('clears what has expired', async () => {
     await env.DB.prepare('INSERT INTO nonces (jti, expires_at) VALUES (?, ?), (?, ?)').bind('old', 1, 'new', 4_000_000_000).run();

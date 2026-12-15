@@ -433,6 +433,9 @@ const bridge = {
     open: (id: string, instance: string, worktree: string): Promise<EditorOpened> => ipcRenderer.invoke('editors:open', id, instance, worktree),
   },
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:openExternal', url),
+  // One of the AgentBox Connect account's other computers, in a window of its
+  // own on its phone page, with the session the daemon got there (main/connectwindow.ts).
+  openConnectMachine: (url: string, token: string, name: string): Promise<void> => ipcRenderer.invoke('connect:openMachine', url, token, name),
   // An OS notification, shown only while the window isn't in front (main/notify.ts);
   // onNotificationClick gets its ID when it's clicked.
   notify: (notice: { id: string; title: string; body: string }): Promise<boolean> => ipcRenderer.invoke('notify:show', notice),

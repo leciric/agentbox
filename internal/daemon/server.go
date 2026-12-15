@@ -1617,6 +1617,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("DELETE /v1/connect/link", s.cancelConnectLink)
 	h("POST /v1/connect/approve", s.approveConnect)
 	h("DELETE /v1/connect/devices/{key}", s.removeConnectDevice)
+	h("GET /v1/connect/machines", s.listConnectMachines)
+	h("POST /v1/connect/machines/{id}/open", s.openConnectMachine)
 	h("PUT /v1/vm/share", s.shareReport)
 	h("PUT /v1/lan/web/{version}/files/{path...}", s.putLANWebFile)
 	h("POST /v1/lan/web/{version}", s.installLANWeb)

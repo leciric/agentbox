@@ -5209,8 +5209,6 @@ pub struct HubDevice {
     pub last_seen_at: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub current: bool,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub phone: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5514,8 +5512,6 @@ pub struct LANPhone {
     pub scopes: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub connect: bool,
-    #[serde(skip_serializing_if = "is_empty")]
-    pub hub: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

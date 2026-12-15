@@ -150,6 +150,8 @@ async function route(req: Request, url: URL, env: Env, ctx: Ctx, fetcher: Fetch)
   if (p === '/v1/machine/heartbeat' && m === 'POST') return machineSelf(req, env, true);
   if (p === '/v1/machine/tunnel-token' && m === 'GET') return machineTunnelToken(req, env, fetcher);
   if (p === '/v1/machine' && m === 'DELETE') return machineUnlinkSelf(req, env, ctx, fetcher);
+  if (p === '/v1/machine/machines' && m === 'GET') return machinePeers(req, env);
+  if ((match = p.match(/^\/v1\/machine\/machines\/([a-z0-9]+)\/bootstrap$/)) && m === 'POST') return machineBootstrap(req, env, fetcher, match[1]);
 
   // Devices (the client API).
   if (p === '/oauth/token' && m === 'POST') return token(req, env);
@@ -321,6 +323,7 @@ interface MachineRow {
   version: string;
   created_at: number;
   last_seen_at: number;
+  client_jkt: string;
 }
 
 interface DeviceRow {
@@ -463,6 +466,7 @@ async function linkMachine(env: Env, fetcher: Fetch, acct: Account, lr: LinkRow)
     version: lr.version,
     created_at: now(),
     last_seen_at: 0,
+    client_jkt: '',
   };
   try {
     await env.DB.prepare(
@@ -703,7 +707,11 @@ async function machineOf(env: Env, accountId: string, id: string): Promise<Machi
 // bootstrap asks a machine for a one-time credential for this device.
 async function bootstrap(req: Request, env: Env, fetcher: Fetch, id: string): Promise<Response> {
   const { device: d, account } = await device(req, env);
-  const x = await machineOf(env, account.id, id);
+  return mint(env, fetcher, await machineOf(env, account.id, id), d);
+}
+
+// mint asks machine x for a one-time credential for the client d's key.
+async function mint(env: Env, fetcher: Fetch, x: MachineRow, d: { id: string; name: string; jkt: string }): Promise<Response> {
   const reply = await relay(env, fetcher, x, 'mint', { device: { id: d.id, name: d.name, jkt: d.jkt } });
   if (reply.jkt !== d.jkt || typeof reply.credential !== 'string' || typeof reply.expires_at !== 'number') {
     throw new HTTPError(502, 'bad_machine_reply', `${x.name} answered something that isn't a credential for this device.`);
@@ -771,6 +779,11 @@ async function unlinkMachine(env: Env, ctx: Ctx, fetcher: Fetch, x: MachineRow, 
     await relay(env, fetcher, x, 'unlink', {}).catch(() => {});
   }
   await env.DB.prepare('DELETE FROM machines WHERE id = ?').bind(x.id).run();
+  // The account's other computers end the sessions they gave this one.
+  if (x.client_jkt) {
+    const others = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ?').bind(x.account_id).all<MachineRow>()).results;
+    ctx.waitUntil(Promise.allSettled(others.map((o) => relay(env, fetcher, o, 'revoke', { device: { id: machineClientId(x.id), jkt: x.client_jkt } }))));
+  }
   ctx.waitUntil(
     deleteTunnel(env, fetcher, { tunnelId: x.tunnel_id, dnsRecordId: x.dns_record_id }).catch((err) =>
       console.error(`connect: removing machine ${x.id}'s tunnel:`, err instanceof Error ? err.message : err),
@@ -920,6 +933,27 @@ async function machineTunnelToken(req: Request, env: Env, fetcher: Fetch): Promi
   const x = await machineAuth(req, env);
   if (!x.tunnel_id) throw new HTTPError(409, 'no_tunnel', 'This computer has no tunnel: link it again.');
   return json({ tunnelToken: await tunnelToken(env, fetcher, x.tunnel_id), hostname: x.hostname });
+}
+
+// A linked computer reaches the account's other computers as their client,
+// like a signed-in device but with no second sign-in: its signature says
+// which account it is on, and a DPoP proof of a P-256 key of its own (an
+// Ed25519 machine key can't make one) is what the credential is bound to.
+const machineClientId = (id: string) => `machine_${id}`;
+
+async function machinePeers(req: Request, env: Env): Promise<Response> {
+  const x = await machineAuth(req, env);
+  const rows = (await env.DB.prepare('SELECT * FROM machines WHERE account_id = ? AND id != ? ORDER BY created_at').bind(x.account_id, x.id).all<MachineRow>()).results;
+  return json({ machines: rows.map(machineJSON) });
+}
+
+async function machineBootstrap(req: Request, env: Env, fetcher: Fetch, id: string): Promise<Response> {
+  const x = await machineAuth(req, env);
+  const proof = await dpop(req, env);
+  if (id === x.id) throw new HTTPError(400, 'invalid_request', 'A computer has no need to reach itself.');
+  const peer = await machineOf(env, x.account_id, id);
+  if (x.client_jkt !== proof.jkt) await env.DB.prepare('UPDATE machines SET client_jkt = ? WHERE id = ?').bind(proof.jkt, x.id).run();
+  return mint(env, fetcher, peer, { id: machineClientId(x.id), name: x.name, jkt: proof.jkt });
 }
 
 async function machineUnlinkSelf(req: Request, env: Env, ctx: Ctx, fetcher: Fetch): Promise<Response> {

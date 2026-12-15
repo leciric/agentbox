@@ -1944,6 +1944,17 @@ function settingsBridge(): void {
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
+    if (method === 'GET' && path === '/v1/connect/machines') {
+      const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+      const machines: T.ConnectMachine[] = connectStatus.linked
+        ? [
+            { id: 'k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', url: 'https://ab-k3d9x2m1pq.useagentbox.dev', lastSeen: ago(2), connected: true },
+            { id: 'z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', url: 'https://ab-z8w4n6b2rt.useagentbox.dev', lastSeen: ago(90), connected: false, approvalCode: 'QX4-7KP' },
+            { id: 'h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', url: 'https://ab-h5c1v7l9ds.useagentbox.dev', lastSeen: ago(60 * 26), connected: false },
+          ]
+        : [];
+      return answer({ machines } satisfies T.ConnectMachines);
+    }
     if (method === 'GET' && path === '/v1/remote/mcp') return answer(mcpApps);
     if (method === 'PATCH' && path === '/v1/remote/mcp') {
       const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.UpdateMCPRequest;

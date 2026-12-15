@@ -3116,7 +3116,6 @@ export interface HubDevice {
   createdAt: string;
   lastSeenAt?: string;
   current?: boolean;
-  phone?: boolean;
 }
 
 export interface HubEnvironment {
@@ -3309,7 +3308,6 @@ export interface LANPhone {
   lastAddr?: string;
   scopes: string[];
   connect?: boolean;
-  hub?: string;
 }
 
 export interface PhonePush {
@@ -3445,6 +3443,27 @@ export interface ConnectRedeemRequest {
 export interface ConnectRedeemRefusal {
   error: string;
   approvalRequired?: boolean;
+  approvalCode?: string;
+}
+
+export interface ConnectMachines {
+  machines: ConnectMachine[];
+}
+
+export interface ConnectMachine {
+  id: string;
+  name: string;
+  hostname: string;
+  url: string;
+  version?: string;
+  lastSeen: string;
+  connected: boolean;
+  approvalCode?: string;
+}
+
+export interface ConnectOpen {
+  url?: string;
+  token?: string;
   approvalCode?: string;
 }
 

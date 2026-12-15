@@ -19,7 +19,7 @@ export interface Tunnel {
 type Fetch = typeof fetch;
 
 async function cfRequest<T>(env: Env, fetcher: Fetch, method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetcher(`https://api.cloudflare.com/client/v4${path}`, {
+  const res = await fetcher(`${env.CF_API_URL || 'https://api.cloudflare.com/client/v4'}${path}`, {
     method,
     headers: { Authorization: `Bearer ${env.CF_API_TOKEN}`, 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),

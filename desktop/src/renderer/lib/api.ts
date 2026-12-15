@@ -246,6 +246,8 @@ export const api = {
   updateConnect: (req: T.UpdateConnectRequest) => call<T.ConnectStatus>('PATCH', '/v1/connect', req),
   approveConnect: (code: string) => call<T.ConnectStatus>('POST', '/v1/connect/approve', { code } satisfies T.ConnectApproveRequest),
   removeConnectDevice: (key: string) => call<void>('DELETE', `/v1/connect/devices/${encodeURIComponent(key)}`),
+  connectMachines: () => call<T.ConnectMachines>('GET', '/v1/connect/machines'),
+  openConnectMachine: (id: string) => call<T.ConnectOpen>('POST', `/v1/connect/machines/${encodeURIComponent(id)}/open`),
   // This machine's connection to a hub, as an environment.
   remote: () => call<T.RemoteStatus>('GET', '/v1/remote'),
   pairRemote: (req: T.RemotePairRequest) => call<T.RemoteStatus>('POST', '/v1/remote/pair', req),
