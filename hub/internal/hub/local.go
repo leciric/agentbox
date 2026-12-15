@@ -105,7 +105,21 @@ func (s *Server) ServeLocal(ctx context.Context, opts LocalEnvironment) (net.Lis
 		return nil, Environment{}, errDraining
 	}
 	go s.holdEnvironment(held, e, t, opts.Version, opts.Hostname)
-	return ln, e, nil
+	return localListener{ln}, e, nil
+}
+
+// localListener is the daemon's end of the local tunnel. Once the hub closed
+// it, Accept says net.ErrClosed, as any listener closed under its server
+// does, rather than yamux's ErrSessionShutdown: the daemon takes that for a
+// stop, not a failure.
+type localListener struct{ *yamux.Session }
+
+func (l localListener) Accept() (net.Conn, error) {
+	c, err := l.Session.Accept()
+	if errors.Is(err, yamux.ErrSessionShutdown) {
+		err = fmt.Errorf("the hub closed its AgentBox's tunnel: %w", net.ErrClosed)
+	}
+	return c, err
 }
 
 // localEnvironment is the ID of the environment ServeLocal serves, or "".

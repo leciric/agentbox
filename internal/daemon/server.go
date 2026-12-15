@@ -896,23 +896,33 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	defer func() { _ = s.store.Close() }()
 	defer s.chat.Close() // before the store closes: it stores what the sessions haven't
 
+	// The socket is always there, for this machine's own clients: the CLI,
+	// and the agentbox the leads run (AGENTBOX_SOCKET). A listener the
+	// embedding program gave (Serve) is its hub's tunnel, which is served
+	// what any hub is (embeddedHandler), never the socket's API.
+	hubLn := ln
 	where := socket
-	if ln == nil {
-		if err := claimSocket(socket); err != nil {
+	if err := claimSocket(socket); err != nil {
+		return err
+	}
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	// Closing it would unlink the path whoever's socket it is by then.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	defer removeOwnSocket(socket)()
+	if err := os.Chmod(socket, 0o600); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	if hubLn != nil {
+		where += " and " + hubLn.Addr().Network() + " " + hubLn.Addr().String()
+		// What tells the CLI never to start a daemon of its own here.
+		if err := MarkServerData(s.cfg.Paths.Data); err != nil {
+			_ = ln.Close()
 			return err
 		}
-		var err error
-		if ln, err = net.Listen("unix", socket); err != nil {
-			return err
-		}
-		// Closing it would unlink the path whoever's socket it is by then.
-		ln.(*net.UnixListener).SetUnlinkOnClose(false)
-		defer removeOwnSocket(socket)()
-		if err := os.Chmod(socket, 0o600); err != nil {
-			return err
-		}
-	} else {
-		where = ln.Addr().Network() + " " + ln.Addr().String()
 	}
 
 	s.reconcile(ctx)
@@ -1062,19 +1072,37 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	})
 
 	srv := &http.Server{Handler: s.socketHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	var hubSrv *http.Server
+	if hubLn != nil {
+		hubSrv = &http.Server{Handler: s.embeddedHandler(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	}
 	shutDown := make(chan struct{})
 	go func() {
 		defer close(shutDown)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if hubSrv != nil {
+			_ = hubSrv.Shutdown(shutdown)
+		}
 		_ = srv.Shutdown(shutdown)
 		s.closeAgentAPIs()
 		s.closeLeadAPIs()
 		s.connectors.Close()
 	}()
 	s.logf("AgentBox daemon %s listening on %s%s", Version, where, s.serverNote())
-	err := srv.Serve(ln)
+	if hubSrv != nil {
+		// The embedding program's listener is the one whose end ends the
+		// daemon; the socket stops with it.
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				s.logf("the socket %s stopped: %v", socket, err)
+			}
+		}()
+		err = hubSrv.Serve(hubLn)
+	} else {
+		err = srv.Serve(ln)
+	}
 	// A listener that stopped on its own (the embedding program closed it)
 	// stops the daemon too: its jobs are cancelled rather than waited out.
 	stop()
