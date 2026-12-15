@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/acp"
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
@@ -61,6 +62,14 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 	if a.IsLead() {
 		launch = m.LeadChatCommand
 	}
+	// A Gemini CLI lead is given AgentBox's tools in its session too
+	// (LeadSessionMCP), not only in the settings.json it was started with.
+	var leadMCP []acp.McpServer
+	if a.IsLead() {
+		if leadMCP, err = m.LeadSessionMCP(ctx, a); err != nil {
+			return nil, err
+		}
+	}
 	cmd, err := launch(ctx, a, status)
 	if err != nil {
 		return nil, err
@@ -70,6 +79,7 @@ func (s *Server) launchChat(ctx context.Context, a state.Agent, status func(stri
 		return nil, err
 	}
 	if a.IsLead() {
+		proc.MCPServers = leadMCP
 		// Under the lead chats' shared limit, before it starts anything.
 		s.capLeadChat(a, proc, cmd.Process.Pid)
 	}

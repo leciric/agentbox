@@ -909,3 +909,41 @@ func TestLeadIsGivenItsProjectsConnectors(t *testing.T) {
 		t.Errorf("the rest of ~/.claude.json was lost:\n%s", b)
 	}
 }
+
+// A Gemini CLI lead is given AgentBox's tools in its ACP session, where a
+// session reads no settings.json it can rely on, as an agent's tools come from
+// its machine; a lead on another tool has them from its own configuration.
+func TestGeminiLeadSessionGetsAgentboxTools(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	f.m.Binary = "/usr/bin/agentbox"
+	f.m.LeadSocketPath = func(project, session string) string { return "/run/lead-" + session + ".sock" }
+	t.Setenv("AGENTBOX_HOST_OS", "linux")
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.m.LeadSessionMCP(ctx, a); err != nil || got != nil {
+		t.Errorf("a Claude Code lead's session MCP is %v, %v", got, err)
+	}
+	a.AI = "gemini"
+	got, err := f.m.LeadSessionMCP(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "agentbox" || got[0].Command != "/usr/bin/agentbox" || !slices.Equal(got[0].Args, []string{"mcp"}) {
+		t.Fatalf("a Gemini CLI lead's session MCP is %+v", got)
+	}
+	env := map[string]string{}
+	for _, kv := range got[0].Env {
+		env[kv.Name] = kv.Value
+	}
+	if env["AGENTBOX_SOCKET"] != "/run/lead-"+a.Session()+".sock" || env["AGENTBOX_NO_AUTOSTART"] != "1" ||
+		env["AGENTBOX_FRONT_END"] != "host" || env["AGENTBOX_HOST_OS"] != "linux" {
+		t.Errorf("its environment is %v", env)
+	}
+	f.m.LeadSocketPath = nil
+	if got, _ := f.m.LeadSessionMCP(ctx, a); got != nil {
+		t.Errorf("a lead with no socket was given %+v", got)
+	}
+}
