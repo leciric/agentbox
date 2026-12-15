@@ -10,7 +10,7 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type * as T from '../shared/api.ts';
-import { ComputerStore, ConnectionRegistry, type HelloDeps, type KeyValue, type SavedComputer } from '../shared/computers/index.ts';
+import { ComputerStore, ConnectionRegistry, type ConnectionState, type HelloDeps, type KeyValue, type Route, type SavedComputer } from '../shared/computers/index.ts';
 
 const file = () => join(app.getPath('userData'), 'computers.json');
 
@@ -87,5 +87,31 @@ export async function saveConnectComputer(url: string, token: string, name: stri
     name: name || session.computer?.name,
     reported: session.computer?.routes,
     ...(machine ? { connect: { machine } } : {}),
+  });
+}
+
+// SavedComputerState is what Settings → Computers and the computer switcher
+// show of a saved computer (renderer/lib/computers.ts): which one it is, and
+// the route its supervisor reaches it over, while one follows it.
+export interface SavedComputerState {
+  key: string;
+  name: string;
+  machine?: string;
+  phase: ConnectionState['phase'] | 'unfollowed';
+  route?: { kind: Route['kind']; url: string };
+}
+
+export async function savedComputerStates(): Promise<SavedComputerState[]> {
+  await loadComputers();
+  return store.list().map((c) => {
+    const s = registry.following(c.key);
+    const st = s?.current;
+    return {
+      key: c.key,
+      name: c.name,
+      machine: c.connect?.machine,
+      phase: st ? st.phase : 'unfollowed',
+      route: st?.phase === 'connected' ? { kind: st.route.kind, url: st.route.url } : undefined,
+    };
   });
 }

@@ -5,6 +5,7 @@
 // keeps the tray icon (tray.ts).
 import { isSafeExternalUrl } from './externalurl';
 import { openConnectWindow } from './connectwindow';
+import { savedComputerStates } from './computers';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -429,6 +430,7 @@ ipcMain.handle('editors:list', () => listEditors());
 ipcMain.handle('editors:open', (_event, id: string, instance: string, worktree: string) =>
   openInEditor(String(id), String(instance), String(worktree), agentboxBin(), (url) => shell.openExternal(url)),
 );
+ipcMain.handle('computers:list', () => savedComputerStates());
 ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string, machine?: string) =>
   openConnectWindow(String(url), String(token), String(name), typeof machine === 'string' && machine ? machine : undefined),
 );

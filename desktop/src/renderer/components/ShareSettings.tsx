@@ -40,35 +40,18 @@ import { SettingNote } from "./ui/settings";
 
 // Settings → Other AgentBoxes: sharing projects with another AgentBox
 // (internal/daemon/sharepeers.go and shareremote.go), a section of its own,
-// apart from the phone. Sharing goes two ways, and the page says which at every
-// step, in this order:
+// apart from the phone. Pairing with another AgentBox (SharePair) and what this
+// one is called (ShareSelf) are in Settings → Computers (Computers.tsx). Sharing
+// goes two ways, and the page says which:
 //
-//   - Pair: a one-time link for another AgentBox to paste (it reaches your
-//     projects), or its link pasted here (you reach its projects).
 //   - You share: the AgentBoxes given a link, each a row with its access (the
 //     AccessSelect) and, opened, its projects, limits and activity.
 //   - Shared with you: the AgentBoxes whose links were pasted here, each a row
 //     with the access its owner gave you, in the same AccessSelect, read-only
 //     since only the owner can change it, and what its leads may message.
-//   - This AgentBox: what the others call it, and the default agent limit.
 
 export function shareGroups(): SettingGroup[] {
   return [
-    {
-      id: "share-pair",
-      title: t("share.pair.title"),
-      description: t("share.pair.description"),
-      cards: true,
-      entries: [
-        {
-          id: "share-pair",
-          description: t("share.pair.giveText"),
-          label: t("share.pair.title"),
-          keywords: t("peers.peersKeywords"),
-          render: () => <SharePair />,
-        },
-      ],
-    },
     {
       id: "share-out",
       title: t("share.peers.heading"),
@@ -96,21 +79,6 @@ export function shareGroups(): SettingGroup[] {
           label: t("share.remotes.heading"),
           keywords: t("peers.joinKeywords"),
           render: () => <ShareRemotes />,
-        },
-      ],
-    },
-    {
-      id: "share-self",
-      title: t("share.self.heading"),
-      description: t("share.self.description"),
-      cards: true,
-      entries: [
-        {
-          id: "share-self",
-          description: t("peers.slotsDetails"),
-          label: t("share.self.heading"),
-          keywords: t("share.self.keywords"),
-          render: () => <ShareSelf />,
         },
       ],
     },
@@ -248,7 +216,7 @@ function EmptyList({
 }
 
 // SharePair pairs another AgentBox either way: a link for it, or its link.
-function SharePair() {
+export function SharePair() {
   const t = useT();
   const share = useShare();
   const queryClient = useQueryClient();
@@ -1311,7 +1279,7 @@ function ShareRemotes() {
 
 // ShareSelf is this AgentBox's side of it: what it is called, and how many
 // agents each peer may run here unless its card says otherwise.
-function ShareSelf() {
+export function ShareSelf() {
   const t = useT();
   const share = useShare();
   const queryClient = useQueryClient();

@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Globe, KeyRound, LogIn, LogOut, Monitor } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Globe, KeyRound, LogIn, LogOut } from 'lucide-react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { formatDate, t, useT } from '../lib/i18n';
-import type { SettingGroup } from '../lib/settingsSearch';
+import { formatDate, useT } from '../lib/i18n';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
@@ -16,35 +15,6 @@ import { Switch } from './ui/switch';
 // an account on connect.useagentbox.dev, so the account's phones and
 // computers reach it from anywhere, at an address of its own.
 
-export function connectGroups(): SettingGroup[] {
-  return [
-    {
-      id: 'connect',
-      title: t('connect.title'),
-      entries: [
-        {
-          id: 'connect-account',
-          label: t('connect.accountLabel'),
-          keywords: t('connect.keywords'),
-          render: () => <ConnectAccount />,
-        },
-        {
-          id: 'connect-machines',
-          label: t('connect.machinesLabel'),
-          keywords: t('connect.machinesKeywords'),
-          render: () => <ConnectMachines />,
-        },
-        {
-          id: 'connect-approval',
-          label: t('connect.approvalLabel'),
-          keywords: t('connect.approvalKeywords'),
-          render: () => <ConnectApproval />,
-        },
-      ],
-    },
-  ];
-}
-
 export function useConnect() {
   return useQuery({ queryKey: ['connect'], queryFn: api.connect });
 }
@@ -54,7 +24,7 @@ function useSave() {
   return (next: T.ConnectStatus) => queryClient.setQueryData(['connect'], next);
 }
 
-function ConnectAccount() {
+export function ConnectAccount() {
   const t = useT();
   const q = useConnect();
   const save = useSave();
@@ -148,7 +118,7 @@ function ConnectAccount() {
   );
 }
 
-function ConnectApproval() {
+export function ConnectApproval() {
   const t = useT();
   const q = useConnect();
   const save = useSave();
@@ -210,87 +180,6 @@ function ConnectApproval() {
               </Button>
             </li>
           ))}
-        </ul>
-      )}
-    </SettingRow>
-  );
-}
-
-// The account's other computers (internal/daemon/connectpeers.go), each
-// opened in a window of its own on its phone page, as a signed-in phone
-// opens it (main/connectwindow.ts). One that asks for new devices to be
-// approved shows its code here until someone there approves this computer.
-function ConnectMachines() {
-  const t = useT();
-  const st = useConnect().data;
-  const linked = !!st?.linked;
-  const q = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled: linked, refetchInterval: 30_000 });
-  const [waiting, setWaiting] = useState<Record<string, string>>({});
-  const [opening, setOpening] = useState<string>();
-  const open = async (m: T.ConnectMachine) => {
-    setOpening(m.id);
-    try {
-      const out = await api.openConnectMachine(m.id);
-      if (out.approvalCode) {
-        setWaiting((w) => ({ ...w, [m.id]: out.approvalCode! }));
-        return;
-      }
-      setWaiting((w) => {
-        const rest = { ...w };
-        delete rest[m.id];
-        return rest;
-      });
-      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, m.name, m.id);
-    } catch (err) {
-      toast.error(t('connect.openFailed', { name: m.name }), { description: errorMessage(err) });
-    } finally {
-      setOpening(undefined);
-    }
-  };
-  // While one waits for approval there, ask again every few seconds: it
-  // opens as soon as someone approves it.
-  const waitingIds = Object.keys(waiting).join(',');
-  useEffect(() => {
-    if (!waitingIds) return;
-    const id = setInterval(() => {
-      for (const m of q.data?.machines ?? []) if (waitingIds.split(',').includes(m.id)) void open(m);
-    }, 4000);
-    return () => clearInterval(id);
-    // oxlint-disable-next-line react/exhaustive-deps -- open reads fresh state each tick
-  }, [waitingIds, q.data]);
-  return (
-    <SettingRow label={t('connect.machinesLabel')} description={t('connect.machinesDescription')}>
-      {!linked && <SettingNote>{t('connect.machinesSignIn')}</SettingNote>}
-      {linked && q.isPending && <SettingNote>{t('connect.machinesLoading')}</SettingNote>}
-      {linked && q.error && <SettingNote tone="error">{errorMessage(q.error)}</SettingNote>}
-      {linked && q.data?.machines.length === 0 && <SettingNote>{t('connect.machinesNone')}</SettingNote>}
-      {linked && !!q.data?.machines.length && (
-        <ul className="grid gap-2" data-connect-machines>
-          {q.data.machines.map((m) => {
-            const code = waiting[m.id] || m.approvalCode;
-            return (
-              <li key={m.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-2.5" data-connect-machine={m.id}>
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Monitor className={`size-4 shrink-0 ${m.connected ? 'text-emerald-400' : 'text-muted'}`} />
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-medium text-title">{m.name}</p>
-                    {code ? (
-                      <p className="text-[12px] text-amber-300">
-                        {t.rich('connect.machineApprove', { code: (c) => <span className="font-mono font-semibold text-title">{c}</span>, value: code })}
-                      </p>
-                    ) : (
-                      <p className="truncate text-[12px] text-muted">
-                        {m.lastSeen ? t('connect.machineSeen', { date: formatDate(m.lastSeen) }) : t('connect.machineNeverSeen')}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <Button size="sm" variant="secondary" disabled={opening === m.id} onClick={() => void open(m)}>
-                  <ExternalLink className="size-3.5" /> {t('connect.machineOpen')}
-                </Button>
-              </li>
-            );
-          })}
         </ul>
       )}
     </SettingRow>
