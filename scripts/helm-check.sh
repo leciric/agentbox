@@ -149,7 +149,7 @@ done
 leads=$(awk '/^        - name: leads$/{p=1} p && /^      [a-zA-Z]/{exit} p' <<<"$hub")
 [[ -n $leads ]] || fail "the AgentBox server has no leads container"
 for want in 'lead-sandbox, serve, /run/agentbox-leads/sandbox.sock' '^ +memory: 6Gi$' '^ +mountPath: /run/agentbox-leads$' \
-  '^ +subPath: data/projects$' '^ +subPath: data/run/leads$' 'drop: \[ALL\]' 'allowPrivilegeEscalation: false'; do
+  '^ +subPath: data/projects$' '^ +subPath: data/run$' 'drop: \[ALL\]' 'allowPrivilegeEscalation: false'; do
   grep -qE -- "$want" <<<"$leads" || fail "the leads container lacks: $want"
 done
 if grep -qE '^ +subPath: config|^ +mountPath: /var/lib/agentbox$|^ +mountPath: /data$|^ +- name: AGENTBOX_HUB_' <<<"$leads"; then
