@@ -122,9 +122,10 @@ func TestServerStartsWithoutIncus(t *testing.T) {
 	if c, err := pool.Find(pool.File(d.paths.Config), "team"); err != nil || c.Hub != hub.URL || c.Token != hub.PoolToken() {
 		t.Fatalf("the saved pool = %+v, %v", c, err)
 	}
-	// Served on the listener it was given, not on a socket of its own.
-	if _, err := os.Stat(d.paths.Socket()); err == nil {
-		t.Errorf("the daemon listened on %s too", d.paths.Socket())
+	// Served on the listener it was given, and on its own socket too, which
+	// its leads' agentbox reaches (AGENTBOX_SOCKET).
+	if v, err := d.hub.Version(ctx); err != nil || v.Server == nil {
+		t.Errorf("Version() on the listener = %+v, %v", v, err)
 	}
 	// Setup asks for its pool, not for Incus, a user mapping or an image.
 	setup, err := d.client.Setup(ctx)
