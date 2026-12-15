@@ -8,13 +8,17 @@ the data volume) and refuses --internal-listen. */}}
 {{- /* What of the data volume (--agentbox-data, paths.In) the leads'
 container mounts, at the same paths as the hub has them. Not config/
 (credentials, the secrets key, the pool token), data/state.db or the rest of
-data/. */}}
+data/. data/run holds the daemon's sockets: each project's lead socket
+(run/leads), which a lead's MCP server reaches, and the daemon's own
+(run/agentbox.sock), which the `agentbox` in a lead's shell reaches, as a
+lead on a person's machine does. Read-only: a socket connects all the same,
+and a lead can't put another in its place. */}}
 {{- $leadMounts := list
   (dict "path" "data/projects" "readOnly" false)
   (dict "path" "data/worktrees" "readOnly" true)
   (dict "path" "data/checkouts" "readOnly" true)
   (dict "path" "data/tools" "readOnly" true)
-  (dict "path" "data/run/leads" "readOnly" true)
+  (dict "path" "data/run" "readOnly" true)
   (dict "path" "home/.local/share" "readOnly" true)
   (dict "path" "home/.local/bin" "readOnly" true) }}
 {{- include "agentbox-pool.serverChecks" . }}

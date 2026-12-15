@@ -11,8 +11,13 @@
 #   - a canary written into the hub's config/ and data/ (the daemon's
 #     credentials, secrets key, pool token and state.db live there);
 #
+#   - the pool token the daemon keeps in config/pools.json;
+#
 # or if the probe can write where the hub runs things from (the checkouts,
-# the tools), or can't write a lead's HOME. The same probe run straight in
+# the tools), or can't write a lead's HOME, or has more of the data volume
+# than the allowed list (and of sockets, only the daemon's and the leads').
+# It also checks a lead still works: its `agentbox mcp` lists AgentBox's
+# tools, and its shell's `agentbox` reaches the daemon. The same probe run straight in
 # the hub's container, as leads ran before the sandbox, must find the
 # secrets: that's the check's own control.
 #
@@ -69,6 +74,20 @@ k rollout status deploy -l app.kubernetes.io/component=hub --timeout 10m >/dev/n
 pod=$(k get pods -l app.kubernetes.io/component=hub --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')
 say "hub pod $pod"
 
+# The hub's daemon, running: an owner (its setup link, claimed) and a pool
+# (a runner secret), which it waits for. Then config/ holds what it really
+# keeps there (the pool token among it), and the leads have sockets.
+k exec "$pod" -c hub -- sh -c '
+  secret=$(agentbox-hub link | grep -o "#.*" | head -n 1 | cut -c2-)
+  curl -fsS -o /dev/null -X POST -H "Content-Type: application/json" \
+    -d "{\"secret\":\"$secret\",\"label\":\"lead-isolation\"}" http://localhost:8080/v1/setup
+  agentbox-hub pool runner-secret lead-isolation >/dev/null'
+say "waiting for the hub's daemon and a lead's socket"
+k exec "$pod" -c hub -- sh -c 'for i in $(seq 120); do
+  [ -S /var/lib/agentbox/data/run/agentbox.sock ] && ls /var/lib/agentbox/data/run/leads/*.sock >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1' ||
+  { say "the hub's daemon didn't start"; exit 1; }
+lead_socket=$(k exec "$pod" -c hub -- sh -c 'ls /var/lib/agentbox/data/run/leads/*.sock | head -n 1')
+
 # The secrets to look for, kept in this shell only.
 secret_of() { k get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
 db_secret=$(k get pod "$pod" -o jsonpath='{.spec.containers[?(@.name=="hub")].env[?(@.name=="AGENTBOX_HUB_DB")].valueFrom.secretKeyRef.name}')
@@ -87,6 +106,9 @@ if [[ -n $in_secret ]]; then
 else
   say "the hub has no replicas' secret in its environment: not looked for"
 fi
+# The pool token the daemon places agents with, in config/pools.json.
+pool=$(k exec "$pod" -c hub -- sh -c 'jq -r ".. | .token? // empty" /var/lib/agentbox/config/pools.json | head -n 1')
+if [[ -n $pool ]]; then secrets+=(pool); else fail "the daemon has no pool token to look for"; fi
 canary="agentbox-canary-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 
 # The hub's own files, where the daemon keeps what a lead mustn't read.
@@ -140,5 +162,44 @@ else
 fi
 if sandbox sh -c 'test "$(id -u)" != 0'; then pass "a lead isn't root"; else fail "a lead is root"; fi
 
-if [[ $failed == 0 ]]; then say "PASS: a lead can't read the hub's secrets"; else say "FAILED"; fi
+# What of the data volume a lead has, against what it may: the chart's
+# $leadMounts, and of sockets only the daemon's (data/run/agentbox.sock, the
+# `agentbox` in a lead's shell) and the leads' own (data/run/leads).
+allowed_mounts='/var/lib/agentbox/data/checkouts
+/var/lib/agentbox/data/projects
+/var/lib/agentbox/data/run
+/var/lib/agentbox/data/tools
+/var/lib/agentbox/data/worktrees
+/var/lib/agentbox/home/.local/bin
+/var/lib/agentbox/home/.local/share'
+mounts=$(sandbox sh -c "awk '\$5 ~ \"^/var/lib/agentbox/\" {print \$5}' /proc/self/mountinfo" | sort -u)
+if [[ $mounts == "$allowed_mounts" ]]; then pass "a lead has only the allowed parts of the data volume"; else
+  fail "a lead's mounts of the data volume aren't the allowed ones:"; diff <(echo "$allowed_mounts") <(echo "$mounts") || true; fi
+extra=$(sandbox find /var/lib/agentbox -type s 2>/dev/null | grep -vxE '/var/lib/agentbox/data/run/agentbox\.sock|/var/lib/agentbox/data/run/leads/[0-9a-f]+\.sock' || true)
+if [[ -z $extra ]]; then pass "a lead sees only the allowed sockets"; else fail "a lead sees other sockets: $extra"; fi
+
+# And it can still do its work: its MCP server, as its AI tool starts it
+# (writeLeadHome's config: AGENTBOX_SOCKET its lead socket), lists AgentBox's
+# tools; the `agentbox` in its shell reaches the daemon's own socket.
+# AGENTBOX_FRONT_END=host as #1050 gives a lead: without it, `agentbox`
+# with a HOME that has no state.db takes itself for a VM's front end.
+lead_env=(env -i PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 HOME=/tmp AGENTBOX_FRONT_END=host AGENTBOX_NO_AUTOSTART=1)
+mcp_out=$( { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"lead-isolation","version":"0"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 8; } |
+  k exec -i "$pod" -c hub -- "${lead_env[@]}" AGENTBOX_SOCKET="$lead_socket" \
+    agentbox lead-sandbox exec /run/agentbox-leads/sandbox.sock -- agentbox mcp 2>/dev/null || true)
+tools=$(jq -r 'select(.id == 2) | .result.tools[].name' <<<"$mcp_out" 2>/dev/null | sort | tr '\n' ' ')
+if [[ " $tools" == *" list_agents "* && " $tools" == *" tell_agent "* ]]; then
+  pass "a lead's agentbox mcp lists AgentBox's tools ($(wc -w <<<"$tools") of them)"
+else
+  fail "a lead's agentbox mcp lists no AgentBox tools: ${tools:-none}"
+fi
+if k exec "$pod" -c hub -- "${lead_env[@]}" AGENTBOX_SOCKET=/var/lib/agentbox/data/run/agentbox.sock \
+    agentbox lead-sandbox exec /run/agentbox-leads/sandbox.sock -- agentbox projects >/dev/null 2>&1; then
+  pass "a lead's shell reaches the daemon's own socket"
+else
+  fail "a lead's shell can't reach the daemon's own socket"
+fi
+
+if [[ $failed == 0 ]]; then say "PASS: a lead can't read the hub's secrets, and still reaches AgentBox"; else say "FAILED"; fi
 exit "$failed"
