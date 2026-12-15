@@ -122,6 +122,11 @@ type Phone struct {
 	// device this session was issued to (connect.go), or "" for a phone
 	// paired with a QR code.
 	ConnectKey string
+	// ConnectMachine is the AgentBox Connect id of the account's computer
+	// this session was issued to, when the service asked for it on behalf of
+	// one (a device id "machine_<id>"), and "" for a phone or a browser.
+	// Only such a session may direct agents here (connectlead.go).
+	ConnectMachine string
 }
 
 // Can says the phone has scope.
@@ -189,7 +194,7 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	if token == "" {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
 	p, err := scanPhone(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Phone{}, ErrNotFound
@@ -197,9 +202,21 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	return p, err
 }
 
+// PhoneTokenHash is the stored hash of the token of the phone with ID id
+// (HashPhoneToken), which proves to a phone that this machine paired it
+// (api.HelloProof). ErrNotFound when no phone has that ID.
+func (s *Store) PhoneTokenHash(ctx context.Context, id string) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT token_hash FROM phones WHERE id = ?`, id).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return hash, err
+}
+
 // Phones lists the paired phones, the most recently paired first.
 func (s *Store) Phones(ctx context.Context) ([]Phone, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key FROM phones ORDER BY created_at DESC, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones ORDER BY created_at DESC, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +251,7 @@ func (s *Store) SetPhoneScopes(ctx context.Context, id string, scopes []string) 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key FROM phones WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones WHERE id = ?`, id)
 	return scanPhone(row)
 }
 
@@ -305,7 +322,7 @@ func scanPhone(row interface{ Scan(...any) error }) (Phone, error) {
 	var p Phone
 	var created, seen int64
 	var scopes string
-	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes, &p.ConnectKey); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes, &p.ConnectKey, &p.ConnectMachine); err != nil {
 		return Phone{}, err
 	}
 	p.Scopes = parseScopes(scopes)

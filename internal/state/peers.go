@@ -96,3 +96,9 @@ func (s *Store) RemoteAgents(ctx context.Context, project string) ([]RemoteAgent
 	}
 	return out, rows.Err()
 }
+
+// RemoveRemoteAgent forgets one of a project's agents on another machine.
+func (s *Store) RemoveRemoteAgent(ctx context.Context, project, machineID, agent string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM remote_agents WHERE project = ? AND machine_id = ? AND agent = ?`, project, machineID, agent)
+	return err
+}

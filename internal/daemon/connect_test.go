@@ -100,7 +100,13 @@ func (f *fakeConnect) link() connect.Link {
 // linkedDaemon is a daemon signed in to the fake service, its tunnel up.
 func linkedDaemon(t *testing.T) (testDaemon, *fakeConnect, string, string) {
 	t.Helper()
-	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	return linkedDaemonOn(t, fakeIncus)
+}
+
+// linkedDaemonOn is linkedDaemon with the fake Incus it runs on.
+func linkedDaemonOn(t *testing.T, incus string) (testDaemon, *fakeConnect, string, string) {
+	t.Helper()
+	d := startTestDaemon(t, t.TempDir(), incus)
 	f := newFakeConnect(t)
 	dir, find := fakeCloudflared(t)
 	port := freePort(t)

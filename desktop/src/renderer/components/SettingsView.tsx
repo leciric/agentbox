@@ -35,10 +35,8 @@ import {
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
-  Smartphone,
+  MonitorSmartphone,
   Network,
-  Globe,
-  Blocks,
   Sparkles,
   SquareTerminal,
   Sun,
@@ -114,14 +112,11 @@ import { AutoCleanup } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
-import { appsGroups } from "./AppsSettings";
-import { phoneGroups } from "./PhoneSettings";
-import { connectGroups } from "./ConnectSettings";
+import { ComputerSwitcher, computersGroups } from "./Computers";
 import { JobsView } from "./JobsView";
 import { shareGroups } from "./ShareSettings";
 import { SettingsPage, openSettingsSection, type SectionIcons } from "./SettingsPage";
 import { SettingNote, SettingRow } from "./ui/settings";
-import { EnvironmentSwitcher } from "./EnvironmentSwitcher";
 import { Input, Label } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { DoNotDisturbSetting, ChimeVolume, NotificationKinds, NotificationModeChoice } from "./NotificationSettings";
@@ -1082,8 +1077,8 @@ function InstalledSettings({
               modified: uiOffice,
               render: () => <OfficeSetting />,
             },
-            // The sidebar keeps only Settings and Past agents at its foot, so
-            // which AgentBox this window drives is chosen here.
+            // Which computer this window manages: the sidebar's switcher too,
+            // and every computer is in Settings → Computers.
             {
               id: "environment",
               description: t("settings.environment.description"),
@@ -1298,17 +1293,13 @@ function InstalledSettings({
         },
       ],
     },
-    ...(phones
-      ? [
-          {
-            id: "phone",
-            title: t("settings.section.phone.title"),
-            description: t("settings.section.phone.description"),
-            scope: "installation" as const,
-            groups: phoneGroups(!!server),
-          },
-        ]
-      : []),
+    {
+      id: "computers",
+      title: t("settings.section.computers.title"),
+      description: t("settings.section.computers.description"),
+      scope: "installation" as const,
+      groups: computersGroups(local, !local && phones),
+    },
     ...(local
       ? [
           {
@@ -1317,24 +1308,6 @@ function InstalledSettings({
             description: t("settings.section.agentboxes.description"),
             scope: "installation" as const,
             groups: shareGroups(),
-          },
-          {
-            id: "connect",
-            title: t("settings.section.connect.title"),
-            description: t("settings.section.connect.description"),
-            scope: "installation" as const,
-            groups: connectGroups(),
-          },
-        ]
-      : []),
-    ...(local
-      ? [
-          {
-            id: "apps",
-            title: t("settings.section.apps.title"),
-            description: t("settings.section.apps.description"),
-            scope: "installation" as const,
-            groups: appsGroups(),
           },
         ]
       : []),
@@ -2191,10 +2164,8 @@ const sectionIcons: SectionIcons = {
   instructions: ScrollText,
   secrets: Lock,
   memory: Brain,
-  phone: Smartphone,
+  computers: MonitorSmartphone,
   agentboxes: Network,
-  connect: Globe,
-  apps: Blocks,
   agents: Bot,
   resources: Cpu,
   accounts: KeyRound,
@@ -2761,7 +2732,7 @@ function EnvironmentSetting() {
       description={t("settings.environment.description")}
       control={
         <div className="w-60">
-          <EnvironmentSwitcher />
+          <ComputerSwitcher />
         </div>
       }
     />

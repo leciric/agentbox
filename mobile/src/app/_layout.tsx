@@ -62,12 +62,13 @@ export default function RootLayout() {
   const boot = bootState();
   const [retried, setRetried] = useState(false);
   const safe = boot.mode === 'safe' && !retried;
-  // One cache per daemon: nothing read from another, or before unpairing, is kept.
-  const origin = session?.origin;
+  // One cache per computer, whatever route reaches it: nothing read from
+  // another, or before unpairing, is kept.
+  const computer = session?.key;
   const queryClient = useMemo(
     () => new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 5_000, refetchOnWindowFocus: false } } }),
-    // oxlint-disable-next-line react/exhaustive-deps -- a new cache for each daemon
-    [origin],
+    // oxlint-disable-next-line react/exhaustive-deps -- a new cache for each computer
+    [computer],
   );
   if (session === undefined) return <View style={styles.root} />;
   if (safe && session) {
@@ -82,14 +83,14 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <StatusBar style="light" />
-        <ErrorBoundary label="app" resetKey={origin} onError={recordCrash} fallback={(error, retry) => <Crashed error={`${error.name}: ${error.message}`} onRetry={retry} />}>
+        <ErrorBoundary label="app" resetKey={computer} onError={recordCrash} fallback={(error, retry) => <Crashed error={`${error.name}: ${error.message}`} onRetry={retry} />}>
           {/* Every screen gives way to the keyboard here, at the top of the
               window: a screen's own would measure itself from below the
               connection bar, and stop short of the keyboard by its height.
               Padding on Android too: edge to edge (Android 15 on), the window
               no longer shrinks for the keyboard (adjustResize). */}
           <KeyboardAvoidingView behavior="padding" style={[styles.root, Platform.OS === 'web' && styles.webColumn]}>
-            {session && <Paired key={session.origin} queryClient={queryClient} />}
+            {session && <Paired key={session.key} queryClient={queryClient} />}
             <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'slide_from_right' }}>
               <Stack.Protected guard={!!session}>
                 <Stack.Screen name="index" />

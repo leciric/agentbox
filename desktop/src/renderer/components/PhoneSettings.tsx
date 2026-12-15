@@ -4,8 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { formatDate, formatDateTime, t, useT, type MessageKey } from '../lib/i18n';
-import type { SettingGroup } from '../lib/settingsSearch';
+import { formatDate, formatDateTime, useT, type MessageKey } from '../lib/i18n';
 import { cn, errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
@@ -23,47 +22,11 @@ import { Switch } from './ui/switch';
 // pair with: no port is opened on a network and there is no tunnel to run,
 // so turning it on asks nothing and Reach from anywhere is left out.
 
-export function phoneGroups(server = false): SettingGroup[] {
-  return [
-    {
-      id: 'phone',
-      title: t('defaults.phone.title'),
-      entries: [
-        {
-          id: 'phone-chat',
-          description: server ? t('defaults.phone.serverChatDescription') : t('defaults.phone.chatDescription'),
-          label: t('defaults.phone.chatLabel'),
-          keywords: t('defaults.phone.chatKeywords'),
-          render: () => <PhoneChat server={server} />,
-        },
-        ...(server
-          ? []
-          : [
-              {
-                id: 'phone-tunnel',
-                description: t('defaults.phone.tunnelDescription'),
-                label: t('defaults.phone.tunnelLabel'),
-                keywords: t('defaults.phone.tunnelKeywords'),
-                render: () => <PhoneTunnel />,
-              },
-            ]),
-        {
-          id: 'phones',
-          description: t('defaults.phone.pairedDescription'),
-          label: t('defaults.phone.pairedLabel'),
-          keywords: t('defaults.phone.pairedKeywords'),
-          render: () => <PairedPhones />,
-        },
-      ],
-    },
-  ];
-}
-
 function useLAN() {
   return useQuery({ queryKey: ['lan'], queryFn: api.lan });
 }
 
-function PhoneChat({ server }: { server: boolean }) {
+export function PhoneChat({ server = false }: { server?: boolean }) {
   const t = useT();
   const lan = useLAN();
   const queryClient = useQueryClient();
@@ -208,7 +171,7 @@ function ServeConfirm({ open, onOpenChange, port, onConfirm }: { open: boolean; 
 // them: the hub's stable address first, the default when connected to a hub.
 const tunnelModes = ['hub', 'quick', 'named'] as const;
 
-function PhoneTunnel() {
+export function PhoneTunnel() {
   const t = useT();
   const lan = useLAN();
   const queryClient = useQueryClient();
@@ -451,7 +414,7 @@ export function QRCode({ rows, size }: { rows: string[]; size: number }) {
   );
 }
 
-function PairedPhones() {
+export function PairedPhones() {
   const t = useT();
   const lan = useLAN();
   const phones = lan.data?.phones ?? [];

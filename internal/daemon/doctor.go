@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -73,6 +74,9 @@ func (s *Server) doctor(w http.ResponseWriter, r *http.Request) error {
 // logins they run with.
 func (s *Server) doctorReport(ctx context.Context) (api.DoctorReport, error) {
 	checks := []api.DoctorCheck{{ID: "daemon", Title: "Daemon", Status: api.DoctorOK, Message: "running AgentBox " + Version}}
+	if s.onServer() {
+		return api.DoctorReport{Version: Version, Checks: append(checks, s.serverDoctorChecks(ctx)...)}, nil
+	}
 
 	incus, incusErr := s.incusSetupCheck(ctx)
 	checks = append(checks, fromSetupCheck(incus))
@@ -122,6 +126,52 @@ func (s *Server) doctorReport(ctx context.Context) (api.DoctorReport, error) {
 	checks = append(checks, s.homeToolChecks(ctx)...)
 	checks = append(checks, s.githubChecks()...)
 	return api.DoctorReport{Version: Version, Checks: checks}, nil
+}
+
+// serverDoctorChecks are an AgentBox server's checks, after the daemon's: it
+// has no Incus, user mapping, storage pool or base image to check, nor any
+// host setup to suggest, only its pool, which has them all, whether it
+// answers, its own disk, git, GitHub, and the logins and tools the lead runs
+// with here.
+func (s *Server) serverDoctorChecks(ctx context.Context) []api.DoctorCheck {
+	checks := []api.DoctorCheck{s.serverPoolCheck(ctx)}
+	checks = append(checks, diskCheck(s.diskStatus()))
+	gitCheck := api.DoctorCheck{ID: "git", Title: "Git", Status: api.DoctorOK, Message: "installed, for cloning projects and the lead"}
+	if _, err := exec.LookPath("git"); err != nil {
+		gitCheck.Status, gitCheck.Message = api.DoctorFail, "not on the server's PATH: projects can't be cloned"
+		gitCheck.Fix = "use the hub's server image (packaging/hub/Dockerfile, target server), which has git"
+	}
+	checks = append(checks, gitCheck)
+	// Only GitHub: a server downloads no image.
+	for _, c := range s.networkChecks(ctx) {
+		if c.ID == "network-github" {
+			checks = append(checks, c)
+		}
+	}
+	checks = append(checks, s.homeToolChecks(ctx)...)
+	return append(checks, s.githubChecks()...)
+}
+
+// serverPoolCheck is Setup's check of the server's pool, and whether its hub
+// answers: every agent waits on it.
+func (s *Server) serverPoolCheck(ctx context.Context) api.DoctorCheck {
+	c := fromSetupCheck(s.serverSetupCheck())
+	hub := s.serverInfo().Hub
+	if c.Status != api.DoctorOK || hub == "" {
+		return c
+	}
+	probe := s.probe
+	if probe == nil {
+		probe = probeURL
+	}
+	if err := probe(ctx, hub); err != nil {
+		c.Status = api.DoctorFail
+		c.Message = fmt.Sprintf("the pool %s's hub, %s, doesn't answer: %s", s.cfg.PoolOnly, urlHost(hub), firstLine(err))
+		c.Fix = "check that the hub is running and that this server reaches " + urlHost(hub)
+	} else {
+		c.Message += ", which answers"
+	}
+	return c
 }
 
 // fromSetupCheck is one of Setup's checks as the doctor says it: a required

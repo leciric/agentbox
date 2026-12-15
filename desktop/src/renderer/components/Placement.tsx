@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
+import { computerPlaces, placementValue, places, poolOf, type Place, type PlaceKind } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
@@ -18,11 +18,25 @@ import { ServerNote, useServer } from './ServerOff';
 // Pools (lib/placement.ts). The project's settings choose where its new agents
 // go, and the new agent dialog where one goes.
 
-const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, pool: Cloud, agentbox: Laptop };
+const kindIcon: Record<PlaceKind, typeof Monitor> = { local: Monitor, computer: Laptop, pool: Cloud, agentbox: Laptop };
 
 // usePools lists the pools this machine can place agents on.
 export function usePools() {
   return useQuery({ queryKey: ['pools'], queryFn: api.pools });
+}
+
+// useComputers lists the account's other computers on AgentBox Connect as
+// places for a project, each asked whether it has the project; none when this
+// one isn't linked, or no project is chosen yet.
+export function useComputers(project: string | undefined, enabled = true) {
+  const q = useQuery({
+    queryKey: ['project-machines', project],
+    queryFn: () => api.projectMachines(project ?? ''),
+    enabled: enabled && !!project,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+  return computerPlaces(q.data ?? []);
 }
 
 // PlacementPicker is a menu of places, grouped by kind: this machine, then

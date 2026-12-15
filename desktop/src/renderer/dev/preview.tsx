@@ -173,20 +173,21 @@
 //                           tools; =empty with no hooks yet; &hookError=1
 //                           refuses every save as the daemon would a bad
 //                           placeholder (fixtures.ts's hooksRequest)
-//   ?phones=long            with ?settings=phone: a paired phone last seen from a long IPv6 address
+//   ?phones=long            with ?settings=computers: a paired phone last seen from a long IPv6 address
 //   ?share=many             with ?settings=agentboxes: Other AgentBoxes with several paired
 //                           AgentBoxes, thirty-odd projects and two sharing
 //                           theirs (dev/share.ts); a pairing link is taken
 //                           eight seconds after it is made; =none with nothing paired
-//   ?tunnel=hub             with ?settings=phone: chatting from a phone on, reached
+//   ?tunnel=hub             with ?settings=computers: chatting from a phone on, reached
 //                           from anywhere at the hub's stable address; the address
 //                           choice switches, as the daemon would (?tunnel=nohub: no hub;
 //                           ?tunnel=tailscale: a hub on Tailscale, the address in its tailnet)
-//   ?lan=windows            with ?settings=phone: chatting from a phone on, on
+//   ?lan=windows            with ?settings=computers: chatting from a phone on, on
 //                           Windows, its port open with Windows Firewall's
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
-//   ?connect=linked         with ?settings=connect: signed in to AgentBox Connect,
+//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)
 //   ?topbar=detailed        the top bar's machine as the detailed strip
@@ -330,7 +331,7 @@
 //   &signedout=1            Claude Code with no login: the composer's banner, and Send's tooltip
 //   &leadtool=gemini        the project's chat's leads on Gemini, its second session shown: with
 //                           &signedout=1, no Claude Code login banner
-//   &lan=server             with ?server= and ?settings=phone, phones on, reached at the hub's /phone/
+//   &lan=server             with ?server= and ?settings=computers, phones on, reached at the hub's /phone/
 //   &tabs=idle|busy         with ?app=, the panel's contextual views (lib/agentTabs.ts): idle,
 //                           agents with no snapshots, pages, emulator, media or Hatch pages; busy,
 //                           every agent with all four
@@ -465,7 +466,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -742,7 +743,16 @@ function linuxBeforeSetupBridge(kvmProblem: 'denied' | 'module' | 'novirt' | nul
 const chat = params.get('chat');
 const asleepRef = `${PROJECT}/asleep`;
 const fixtures = buildFixtures();
-if (params.get('remote') === '1') fixtures.fleet.remote = remoteAgents();
+if (params.get('remote') === '1') {
+  fixtures.fleet.remote = remoteAgents();
+  // Continue here: the copies of the user's other computers' agents.
+  const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
+  const inner = bridge.request;
+  bridge.request = async (method, path, body) => {
+    if (method === 'GET' && path === `/v1/projects/${PROJECT}/synced-agents`) return { status: 200, body: JSON.stringify(syncedAgents()), contentType: 'application/json' };
+    return inner(method, path, body);
+  };
+}
 if (github) {
   // Two GitHub accounts, and a project that picked the second one while it
   // limits its Claude Code accounts to one called "work".
@@ -872,6 +882,29 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // A project's other machines (GET /v1/projects/{project}/machines), for
+    // the "Runs on" picker: a Connect computer with the project, one without
+    // it, and one that is off.
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/machines$/.test(path)) {
+      const project = decodeURIComponent(path.split('/')[3]);
+      const machines: T.Machine[] = [
+        { id: 'connect:k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', online: true, hasProject: true, project, from: 'connect', state: `reachable, has this project as ${project}` },
+        { id: 'connect:z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', online: true, hasProject: false, from: 'connect', state: "reachable, doesn't have this project" },
+        { id: 'connect:h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', online: false, hasProject: false, from: 'connect', error: "off, or AgentBox isn't running there", state: "off, or AgentBox isn't running there" },
+      ];
+      return { status: 200, body: JSON.stringify(machines), contentType: 'application/json' };
+    }
+    // The account's other computers, for the "Runs on" picker: one online, one
+    // waiting for approval, one long offline.
+    if (method === 'GET' && path === '/v1/connect/machines') {
+      const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+      const machines: T.ConnectMachine[] = [
+        { id: 'k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', url: '', lastSeen: ago(1), connected: true },
+        { id: 'z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', url: '', lastSeen: ago(90), connected: false, approvalCode: 'QX4-7KP' },
+        { id: 'h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', url: '', lastSeen: ago(60 * 26), connected: false },
+      ];
+      return { status: 200, body: JSON.stringify({ machines } satisfies T.ConnectMachines), contentType: 'application/json' };
+    }
     // A paired AgentBox this one pasted the link of, which a move can go to,
     // and one that can't be reached now.
     if (method === 'GET' && path === '/v1/share') return { status: 200, body: JSON.stringify(movePeers), contentType: 'application/json' };
@@ -2000,6 +2033,18 @@ function settingsBridge(): void {
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
+    // A project's other machines (GET /v1/projects/{project}/machines), for
+    // the "Runs on" picker: a Connect computer with the project, one without
+    // it, and one that is off.
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/machines$/.test(path)) {
+      const project = decodeURIComponent(path.split('/')[3]);
+      const machines: T.Machine[] = [
+        { id: 'connect:k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', online: true, hasProject: true, project, from: 'connect', state: `reachable, has this project as ${project}` },
+        { id: 'connect:z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', online: true, hasProject: false, from: 'connect', state: "reachable, doesn't have this project" },
+        { id: 'connect:h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', online: false, hasProject: false, from: 'connect', error: "off, or AgentBox isn't running there", state: "off, or AgentBox isn't running there" },
+      ];
+      return answer(connectStatus.linked ? machines : []);
+    }
     if (method === 'GET' && path === '/v1/connect/machines') {
       const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       const machines: T.ConnectMachine[] = connectStatus.linked

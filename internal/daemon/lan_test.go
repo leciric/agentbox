@@ -485,6 +485,29 @@ func TestPhoneThroughTheHub(t *testing.T) {
 	if len(st.Phones) != 1 || st.Phones[0].LastAddr != "203.0.113.9" {
 		t.Errorf("Phones = %+v", st.Phones)
 	}
+
+	// Every phone's request comes from the hub, so wrong codes count against
+	// the phone the hub names, not the hub: one guessing locks only itself out.
+	hdr := func(addr string) []string {
+		return []string{"X-Forwarded-For", addr, "X-Forwarded-Host", "hub.example.com", "X-Forwarded-Proto", "https", "Origin", "https://hub.example.com"}
+	}
+	guesser := newPhone(t, "http://daemon"+lanNetPrefix, d.client.HTTPClient().Transport)
+	for i := range d.srv.lan.limiter.PerAddr {
+		if code, body := guesser.do("POST", "/lan/pair", `{"secret":"wrong","name":"x"}`, hdr("198.51.100.7")...); code != http.StatusForbidden {
+			t.Fatalf("wrong code %d = %d %s", i, code, body)
+		}
+	}
+	if code, _ := guesser.do("POST", "/lan/pair", `{"secret":"wrong","name":"x"}`, hdr("198.51.100.7")...); code != http.StatusTooManyRequests {
+		t.Errorf("the guesser after %d wrong codes = %d; want 429", d.srv.lan.limiter.PerAddr, code)
+	}
+	pairing, err = d.client.PairLAN(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newPhone(t, "http://daemon"+lanNetPrefix, d.client.HTTPClient().Transport)
+	if code, body := other.do("POST", "/lan/pair", `{"secret":"`+secretOf(t, pairing)+`","name":"Pixel"}`, hdr("192.0.2.44")...); code != http.StatusOK {
+		t.Errorf("another phone pairing through the hub after one was locked out = %d %s", code, body)
+	}
 }
 
 // In a VM on a Mac or Windows, the daemon leaves the port to the process on
