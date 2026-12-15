@@ -46,3 +46,15 @@ hub.url is not set: the hub's links will say http://localhost:8080. Set it to th
 
      kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- /agentbox-hub pool token <their label>
 {{- end }}
+{{- if .Values.server.enabled }}
+
+AgentBox server is on: the hub runs {{ include "agentbox-pool.hubImage" . }} with --agentbox, an AgentBox
+daemon in its process whose agents all run on this pool and whose leads run in the hub's container. Its
+data (the daemon's state, the projects, the leads' HOME) is on the PVC {{ default (printf "%s-server-data" (include "agentbox-pool.fullname" .)) .Values.server.persistence.existingClaim }}, at /var/lib/agentbox.
+The first start installs Claude Code there in the background (about a minute); its log:
+
+     kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "agentbox-pool.fullname" . }}-hub -- cat /var/lib/agentbox/home/.cache/agentbox/tools-install.log
+
+The hub is one pod, replaced on upgrade (Recreate): its leads and connections drop for the moment that takes.
+Note: --agentbox needs a hub that has it; until then this hub refuses to start with an unknown flag.
+{{- end }}

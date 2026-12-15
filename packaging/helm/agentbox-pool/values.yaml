@@ -36,7 +36,9 @@ hub:
   # which, and the others pass requests for it there, on an internal port
   # (8081) that only the replicas reach, with a secret they share. SQLite
   # takes one writer: with it, the hub is 1 replica replaced with Recreate,
-  # and an upgrade drops every connection for the moment it takes.
+  # and an upgrade drops every connection for the moment it takes. An
+  # AgentBox server (server.enabled) must be 1 too: set it, or the chart
+  # refuses to render.
   replicas: 2
 
   # Rolled one pod at a time, a new one ready before an old one goes. The
@@ -192,6 +194,7 @@ hub:
       ephemeral-storage: 180Gi     # the 200 GB ephemeral OS disk, on local NVMe
     budgetPerMonth: 300            # what the estimates are measured against; 0: none
 
+  # The broker's own needs; an AgentBox server uses server.resources instead.
   resources:
     requests:
       cpu: 100m
@@ -205,6 +208,40 @@ hub:
     - {key: agentbox.io/pool, operator: Equal, value: hub, effect: NoSchedule}
   affinity: {}
   priorityClassName: ""
+
+# --- AgentBox server ----------------------------------------------------------
+# The hub with an AgentBox daemon in its process (`agentbox-hub --agentbox`,
+# COMING: the flag is not in a released hub yet). Its agents all run on this
+# pool, and its leads (each project's chat) run their AI tools in the hub's
+# own container, so when it's on the hub:
+# - runs the server image (<hub.image.repository>:<tag>-server: Debian, git,
+#   ssh, Node, Codex; Claude Code is installed on the volume at first start),
+#   with --agentbox --agentbox-data /var/lib/agentbox;
+# - keeps the daemon's state, the projects' clones and the leads' HOME
+#   (their tools' logins) on a PVC of its own, mounted at /var/lib/agentbox;
+# - is one pod, replaced with Recreate: one daemon owns the volume. Set
+#   hub.replicas to 1: the chart refuses to render otherwise;
+# - gets server.resources instead of hub.resources: leads are AI tools,
+#   hundreds of MB to a few GB each, not a broker.
+# The hub's database (database.*) is unchanged and separate from this volume.
+server:
+  enabled: false
+  image:
+    repository: ""     # default: hub.image.repository
+    tag: ""            # default: hub.image.tag (or the chart's appVersion) + "-server"
+  persistence:
+    size: 50Gi
+    storageClassName: ""     # "": the cluster's default class
+    existingClaim: ""        # a PVC you made; none is made then
+  # Sized for a few leads at once; raise memory with the number of projects
+  # whose chats run at the same time. A memory limit, so a runaway tool is
+  # killed rather than the node's other pods.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 4Gi
+    limits:
+      memory: 8Gi
 
 # --- The hub's database ------------------------------------------------------
 database:

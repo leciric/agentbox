@@ -8,6 +8,31 @@
         "mode": { "enum": ["postgres", "external", "sqlite"] }
       }
     },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "type": "string" },
+            "tag": { "type": "string" }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": { "type": "string", "minLength": 1 },
+            "storageClassName": { "type": "string" },
+            "existingClaim": { "type": "string" }
+          }
+        },
+        "resources": { "type": "object" }
+      }
+    },
     "hub": {
       "type": "object",
       "properties": {

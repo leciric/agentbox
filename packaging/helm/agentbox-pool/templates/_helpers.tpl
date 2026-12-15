@@ -36,7 +36,20 @@ app.kubernetes.io/component: {{ .component }}
 
 {{/* Images: the tag defaults to the chart's appVersion, which the release workflow sets to the image's. */}}
 {{- define "agentbox-pool.hubImage" -}}
+{{- if .Values.server.enabled -}}
+{{- $repo := default .Values.hub.image.repository .Values.server.image.repository -}}
+{{- $tag := default (printf "%s-server" (default .Chart.AppVersion .Values.hub.image.tag)) .Values.server.image.tag -}}
+{{- printf "%s:%s" $repo $tag -}}
+{{- else -}}
 {{- printf "%s:%s" .Values.hub.image.repository (default .Chart.AppVersion .Values.hub.image.tag) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* AgentBox server (server.enabled): one hub, which owns its data volume. */}}
+{{- define "agentbox-pool.serverChecks" -}}
+{{- if and .Values.server.enabled (ne (int .Values.hub.replicas) 1) -}}
+{{- fail (printf "server.enabled: an AgentBox server is one hub (its daemon owns the data volume), but hub.replicas is %v: set hub.replicas=1" .Values.hub.replicas) -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "agentbox-pool.runnerImage" -}}

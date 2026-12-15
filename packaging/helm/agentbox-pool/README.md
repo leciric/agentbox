@@ -136,6 +136,19 @@ owner's alone: nobody can remove the owner, and the setup link
 (`agentbox-hub link`) only ever signs the owner in. Each user's own
 environments, devices and Microsoft account stay theirs.
 
+## AgentBox server
+
+`server.enabled` (off by default; the hub's `--agentbox` flag is coming) makes
+the hub an AgentBox of its own: an AgentBox daemon in the hub's process, its
+agents all on this pool, its leads (each project's chat) running their AI tools
+in the hub's container. It needs `hub.replicas: 1`, or the chart refuses to
+render: one daemon owns the data. The hub then runs the server image
+(`<hub.image.repository>:<tag>-server`), with `--agentbox --agentbox-data
+/var/lib/agentbox`, a PVC there (`server.persistence`), strategy `Recreate`,
+`server.resources` instead of `hub.resources`, and a writable root filesystem.
+The first start installs Claude Code on that volume. See `ci/server.yaml` and
+the hub's documentation (docs/hub.md, "AgentBox server").
+
 ## Docker in runner pods
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker

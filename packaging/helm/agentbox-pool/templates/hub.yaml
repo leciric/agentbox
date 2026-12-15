@@ -1,5 +1,7 @@
 {{- $fullname := include "agentbox-pool.fullname" . }}
 {{- $sqlite := eq .Values.database.mode "sqlite" }}
+{{- $server := .Values.server.enabled }}
+{{- include "agentbox-pool.serverChecks" . }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -22,7 +24,14 @@ metadata:
   labels:
     {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
 spec:
-  {{- if $sqlite }}
+  {{- if $server }}
+  # An AgentBox server: one hub, whose daemon owns the data volume (and the
+  # volume is ReadWriteOnce), so the old pod must be gone before the new one
+  # starts.
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else if $sqlite }}
   # One hub on SQLite: the volume is ReadWriteOnce, and SQLite takes one
   # writer, so the old pod must be gone before the new one starts. Upgrades
   # without downtime need Postgres (database.mode postgres or external).
@@ -82,6 +91,12 @@ spec:
           args:
             - --listen
             - 0.0.0.0:8080
+            {{- if $server }}
+            # An AgentBox daemon in the hub's process, its agents on this pool.
+            - --agentbox
+            - --agentbox-data
+            - /var/lib/agentbox
+            {{- end }}
             {{- with .Values.hub.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -209,10 +224,12 @@ spec:
             periodSeconds: 20
             failureThreshold: 3
           resources:
-            {{- toYaml .Values.hub.resources | nindent 12 }}
+            {{- toYaml (ternary .Values.server.resources .Values.hub.resources $server) | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
+            {{- /* An AgentBox server's leads run AI tools, and whatever they
+            run, which expect to write where a machine lets them. */}}
+            readOnlyRootFilesystem: {{ not $server }}
             capabilities:
               drop: [ALL]
           volumeMounts:
@@ -222,6 +239,11 @@ spec:
             - name: data
               mountPath: /data
             {{- end }}
+            {{- if $server }}
+            # The daemon's state, the projects, and the leads' HOME.
+            - name: agentbox
+              mountPath: /var/lib/agentbox
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -229,6 +251,11 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-hub-data" $fullname) .Values.database.sqlite.persistence.existingClaim }}
+        {{- end }}
+        {{- if $server }}
+        - name: agentbox
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-server-data" $fullname) .Values.server.persistence.existingClaim }}
         {{- end }}
       {{- with .Values.hub.nodeSelector }}
       nodeSelector:
