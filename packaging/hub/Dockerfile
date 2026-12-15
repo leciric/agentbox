@@ -57,7 +57,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
+    go build -trimpath -tags agentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X agentbox/internal/cli.version=$VERSION -X agentbox/internal/daemon.Version=$VERSION" \
       -o /out/agentbox ./cmd/agentbox

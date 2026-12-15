@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -239,7 +240,8 @@ func (s *Server) shareURLs(ctx context.Context) ([]string, bool) {
 }
 
 // shareURLList is a list of addresses one side of a pairing said it is at:
-// an http or https host with nothing after it, at most eight.
+// an http or https host, perhaps with a path where its phone page is (a hub
+// serving an AgentBox has it at /phone), and nothing else, at most eight.
 func shareURLList(in []string) ([]string, error) {
 	if len(in) > 8 {
 		return nil, errors.New("more than 8 addresses")
@@ -247,11 +249,16 @@ func shareURLList(in []string) ([]string, error) {
 	out := []string{}
 	for _, raw := range in {
 		u, err := url.Parse(strings.TrimSpace(raw))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
-			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil {
 			return nil, fmt.Errorf("%q isn't an AgentBox's address", raw)
 		}
-		if v := u.Scheme + "://" + u.Host; !slices.Contains(out, v) {
+		p := strings.TrimRight(u.EscapedPath(), "/")
+		if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+			u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			(p != "" && (p != u.Path && p+"/" != u.Path || path.Clean(p) != p)) {
+			return nil, fmt.Errorf("%q isn't an AgentBox's address", raw)
+		}
+		if v := u.Scheme + "://" + u.Host + p; !slices.Contains(out, v) {
 			out = append(out, v)
 		}
 	}
