@@ -136,7 +136,10 @@ COPY --from=build-server /out/agentbox /usr/local/bin/agentbox
 COPY --chmod=0755 packaging/hub/server-entrypoint.sh /usr/local/bin/agentbox-server-entrypoint
 
 USER 65532:65532
-WORKDIR /var/lib/agentbox/home
+# Not HOME: on a fresh volume mounted at /var/lib/agentbox, the runtime would
+# make a missing working directory as root, and HOME must be the user's.
+# server-entrypoint.sh makes HOME and changes into it.
+WORKDIR /var/lib/agentbox
 # Quick proof, as the user, that the baked tools run; HOME is left empty, for
 # the volume.
 RUN node --version && gh --version | head -n 1 && codex --version && command -v codex-acp \

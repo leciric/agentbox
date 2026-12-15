@@ -148,7 +148,15 @@ jobs:
           owner=${GITHUB_REPOSITORY_OWNER,,}
           # Each image: its repository on GHCR, its Dockerfile and target, and
           # what its tag adds to the version.
-          images='[{"name":"hub","repo":"agentbox-hub","file":"packaging/hub/Dockerfile","target":"hub","suffix":""},{"name":"runner","repo":"agentbox-runner","file":"packaging/runner/Dockerfile","target":"","suffix":""}'
+          images='[{"name":"hub","repo":"agentbox-hub","file":"packaging/hub/Dockerfile","target":"","suffix":""},{"name":"runner","repo":"agentbox-runner","file":"packaging/runner/Dockerfile","target":"","suffix":""}'
+          # A tag from before the server target (v0.20 and earlier) has no
+          # such stage to build: its hub and runner are built, not this.
+          if [ "$server" = true ] && [ -n "$tag" ] \
+              && ! gh api "repos/$REPO/contents/packaging/hub/Dockerfile?ref=$tag" -H 'Accept: application/vnd.github.raw' 2>/dev/null \
+                | grep -qE '^FROM .* AS server$'; then
+            echo "$tag's packaging/hub/Dockerfile has no server target: not building the server image"
+            server=false
+          fi
           if [ "$server" = true ]; then
             images+=',{"name":"server","repo":"agentbox-hub","file":"packaging/hub/Dockerfile","target":"server","suffix":"-server"}'
           fi

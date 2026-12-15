@@ -185,7 +185,7 @@ claim), is replaced rather than rolled on upgrade, and has `server.resources` (a
 the leads) instead of `hub.resources`. The hub's database is unchanged.
 
 ```bash
-helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox \
+helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox --reset-then-reuse-values \
   --set server.enabled=true --set hub.replicas=1 --set server.persistence.size=100Gi \
   --set runnerSecret.existingSecret=agentbox-runner
 ```

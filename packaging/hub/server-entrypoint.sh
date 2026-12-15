@@ -27,6 +27,7 @@ if ! mkdir -p "$home/.local/bin" "$home/.local/share/mise" "$home/.cache/agentbo
   log "error: HOME ($home) is not writable by $(id -u):$(id -g); the data volume must be (the chart's fsGroup 65532 does that)"
   exit 1
 fi
+cd "$home" || exit 1
 
 install_tools() {
   local missing=() name
