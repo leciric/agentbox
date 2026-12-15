@@ -1441,11 +1441,7 @@ set-environment -g DO_NOT_TRACK 1
 // written inside the agent; nothing from the host's home is mounted.
 func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFiles []string, task string) error {
 	home := "/home/" + m.User.Name
-	type file struct {
-		path    string
-		content string
-		mode    os.FileMode
-	}
+	type file = homeFile
 	var files []file
 
 	gh, err := m.Creds.GitHubToken(a.GitHubAccount)
@@ -1470,87 +1466,13 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 		file{home + "/.config/agentbox/env", env, 0o600},
 		file{m.BashEnvPath(), m.bashEnv(), 0o644},
 		file{m.SecretsPath(), secretsEnv, 0o600},
-		file{home + "/.tmux.conf", tmuxConfig, 0o644},
 	)
 
-	// The other tools' logins, each where its tool reads it: Codex's
-	// ~/.codex/auth.json, Cursor's SDK's ~/.cursor/sdk/auth.json (an API key
-	// or a browser sign-in alike, credentials.CursorLogin), and OpenCode's
-	// every provider in $XDG_DATA_HOME/opencode — the agent's own home, never
-	// the host's (D6). OpenCode 2 keeps its credentials in a database there
-	// instead of an auth.json, so they are imported after these files are
-	// written (importOpenCodeAccounts).
-	logins, err := m.toolLoginFiles(ctx, a)
+	tools, err := m.toolHomeFiles(ctx, a)
 	if err != nil {
 		return err
 	}
-	for rel, auth := range logins {
-		files = append(files, file{home + "/" + rel, string(auth), 0o600})
-	}
-
-	// Skip Claude Code's onboarding and the tools' trust prompts for the
-	// workspace, and give every AI tool the MCP servers AgentBox provides: two
-	// that drive the agent's display — Playwright inside Chromium's pages, and
-	// AgentBox's own desktop server for everything outside them
-	// (D64) — and one for the
-	// project's memory. In Claude Code the desktop server is its desktop
-	// subagent's rather than the agent's own
-	// (D83).
-	// And one for each of the connectors it is given (connectors.go).
-	connectorNames, err := m.connectorNames(ctx, a)
-	if err != nil {
-		return err
-	}
-	servers := agentMCPServers(home, connectorNames)
-	// Claude Code gets every server but the two that drive the display, which
-	// are declared in the desktop subagent's definition instead, so that
-	// screenshots and page snapshots land in the subagent's context rather
-	// than the agent's, and a recording is driven with the real cursor
-	// (subagents.go, D83).
-	claudeServers := claudeMCPServers(servers)
-	desktopDefinition, err := desktopAgent(displayServers(servers)...)
-	if err != nil {
-		return err
-	}
-	exploreDefinition, err := exploreAgent()
-	if err != nil {
-		return err
-	}
-	claudeState, err := json.Marshal(map[string]any{
-		"hasCompletedOnboarding": true,
-		"projects":               map[string]any{a.Worktree: map[string]any{"hasTrustDialogAccepted": true}},
-		"mcpServers":             claudeServers,
-	})
-	if err != nil {
-		return err
-	}
-	// Read once and used for both Codex's config.toml below and, for Claude
-	// Code, the settings.json block at the end of this function (D83): the
-	// window chosen for this agent's chat, if one was (D91).
-	window, err := m.agentCompactWindow(ctx, a)
-	if err != nil {
-		return err
-	}
-	codexConfig := codexConfigFor(a.Worktree, servers, window)
-	ocVersion, err := m.openCodeVersion(ctx)
-	if err != nil {
-		return err
-	}
-	opencodeConfig, err := openCodeConfig(ocVersion, servers, a.Autonomous)
-	if err != nil {
-		return err
-	}
-	files = append(files,
-		file{home + "/.claude.json", string(claudeState), 0o600},
-		file{home + "/" + desktopAgentFile, desktopDefinition, 0o644},
-		file{home + "/" + exploreAgentFile, exploreDefinition, 0o644},
-		file{home + "/.codex/config.toml", codexConfig, 0o600},
-		file{home + "/.config/opencode/opencode.json", string(opencodeConfig), 0o600},
-		file{home + "/" + cursorMCPFile, string(cursorMCPConfig(servers)), 0o600},
-		file{home + "/" + geminiSettingsFile, string(geminiSettings(servers, m.geminiAuthType(ctx, a))), 0o600},
-		file{home + "/" + copilotMCPFile, string(copilotMCPConfig(servers, nil)), 0o600},
-		file{home + "/" + copilotSettingsFile, string(copilotSettings(a.Worktree)), 0o600},
-	)
+	files = append(files, tools...)
 
 	text, err := m.brief(ctx, a, ip, envFiles, task)
 	if err != nil {
@@ -1564,6 +1486,10 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 		if err := m.Runtime.WriteFile(ctx, a.Instance, f.path, []byte(f.content), m.User.UID, m.User.GID, f.mode); err != nil {
 			return err
 		}
+	}
+	ocVersion, err := m.openCodeVersion(ctx)
+	if err != nil {
+		return err
 	}
 	if err := m.importOpenCodeAccounts(ctx, a, ocVersion); err != nil {
 		return err
@@ -1579,6 +1505,10 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 	// caps, written whole rather than merged, so there is nothing more to layer
 	// on here.
 	if a.AI == "claude" {
+		window, err := m.agentCompactWindow(ctx, a)
+		if err != nil {
+			return err
+		}
 		if err := m.prepareAgentClaudeSettings(ctx, a, func(b []byte) ([]byte, error) {
 			return withClaudeSettings(b,
 				func(b []byte) ([]byte, error) { return withClaudeCompactWindow(b, window) },
@@ -1596,6 +1526,105 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 		}
 	}
 	return nil
+}
+
+// homeFile is one file AgentBox writes into an agent's home.
+type homeFile struct {
+	path    string
+	content string
+	mode    os.FileMode
+}
+
+// toolHomeFiles are the files in an agent's home its AI tools read when they
+// start: their logins, Claude Code's ~/.claude.json, the subagents' and every
+// tool's configuration with AgentBox's MCP servers, and tmux's. configure
+// writes them when the agent is made, and restoreHomeFiles writes those of
+// them that have gone missing since, before the agent starts.
+func (m *Manager) toolHomeFiles(ctx context.Context, a state.Agent) ([]homeFile, error) {
+	home := "/home/" + m.User.Name
+	type file = homeFile
+	var files []file
+	// The other tools' logins, each where its tool reads it: Codex's
+	// ~/.codex/auth.json, Cursor's SDK's ~/.cursor/sdk/auth.json (an API key
+	// or a browser sign-in alike, credentials.CursorLogin), and OpenCode's
+	// every provider in $XDG_DATA_HOME/opencode — the agent's own home, never
+	// the host's (D6). OpenCode 2 keeps its credentials in a database there
+	// instead of an auth.json, so they are imported after these files are
+	// written (importOpenCodeAccounts).
+	logins, err := m.toolLoginFiles(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	for rel, auth := range logins {
+		files = append(files, file{home + "/" + rel, string(auth), 0o600})
+	}
+
+	// Skip Claude Code's onboarding and the tools' trust prompts for the
+	// workspace, and give every AI tool the MCP servers AgentBox provides: two
+	// that drive the agent's display — Playwright inside Chromium's pages, and
+	// AgentBox's own desktop server for everything outside them
+	// (D64) — and one for the
+	// project's memory. In Claude Code the desktop server is its desktop
+	// subagent's rather than the agent's own
+	// (D83).
+	// And one for each of the connectors it is given (connectors.go).
+	connectorNames, err := m.connectorNames(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	servers := agentMCPServers(home, connectorNames)
+	// Claude Code gets every server but the two that drive the display, which
+	// are declared in the desktop subagent's definition instead, so that
+	// screenshots and page snapshots land in the subagent's context rather
+	// than the agent's, and a recording is driven with the real cursor
+	// (subagents.go, D83).
+	claudeServers := claudeMCPServers(servers)
+	desktopDefinition, err := desktopAgent(displayServers(servers)...)
+	if err != nil {
+		return nil, err
+	}
+	exploreDefinition, err := exploreAgent()
+	if err != nil {
+		return nil, err
+	}
+	claudeState, err := json.Marshal(map[string]any{
+		"hasCompletedOnboarding": true,
+		"projects":               map[string]any{a.Worktree: map[string]any{"hasTrustDialogAccepted": true}},
+		"mcpServers":             claudeServers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// For Codex's config.toml below, as configure's settings.json block is
+	// for Claude Code (D83): the window chosen for this agent's chat, if one
+	// was (D91).
+	window, err := m.agentCompactWindow(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	codexConfig := codexConfigFor(a.Worktree, servers, window)
+	ocVersion, err := m.openCodeVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	opencodeConfig, err := openCodeConfig(ocVersion, servers, a.Autonomous)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files,
+		file{home + "/.tmux.conf", tmuxConfig, 0o644},
+		file{home + "/.claude.json", string(claudeState), 0o600},
+		file{home + "/" + desktopAgentFile, desktopDefinition, 0o644},
+		file{home + "/" + exploreAgentFile, exploreDefinition, 0o644},
+		file{home + "/.codex/config.toml", codexConfig, 0o600},
+		file{home + "/.config/opencode/opencode.json", string(opencodeConfig), 0o600},
+		file{home + "/" + cursorMCPFile, string(cursorMCPConfig(servers)), 0o600},
+		file{home + "/" + geminiSettingsFile, string(geminiSettings(servers, m.geminiAuthType(ctx, a))), 0o600},
+		file{home + "/" + copilotMCPFile, string(copilotMCPConfig(servers, nil)), 0o600},
+		file{home + "/" + copilotSettingsFile, string(copilotSettings(a.Worktree)), 0o600},
+	)
+
+	return files, nil
 }
 
 // agentCompactWindow is where an agent's Claude Code compacts: the context
@@ -2461,6 +2490,11 @@ func (m *Manager) Start(ctx context.Context, a state.Agent) (incus.Instance, err
 	// paused couldn't be written in then, so it's written fresh now, before
 	// anything inside reads it.
 	if err := m.writeAgentEnv(ctx, a); err != nil {
+		return inst, err
+	}
+	// And the logins and configuration its AI tools read, those of them the
+	// home has lost since it was made (homefiles.go).
+	if err := m.restoreHomeFiles(ctx, a); err != nil {
 		return inst, err
 	}
 	// The shared package caches, mounted before anything inside installs: an
