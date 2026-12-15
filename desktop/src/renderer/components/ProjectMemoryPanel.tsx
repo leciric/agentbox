@@ -50,7 +50,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 // project is doing *right now*, memories are judgements worth keeping,
 // events are the raw history nothing decided to keep, search reaches all
 // three at once, and reports are what an agent said as it finished.
-export function ProjectMemoryPanel({ project, onOpenMedia }: { project: string; onOpenMedia: () => void }) {
+export function ProjectMemoryPanel({ project, onOpenMedia, onOpenSettings }: { project: string; onOpenMedia: () => void; onOpenSettings: () => void }) {
   const t = useT();
   const [section, setSection] = useState<'memories' | 'search' | 'events' | 'reports' | 'context'>(() => revealedIn(pendingReveal(), project)?.section ?? 'memories');
   // A search result opened here, while the page was already open.
@@ -101,7 +101,7 @@ export function ProjectMemoryPanel({ project, onOpenMedia }: { project: string; 
           <MemoryReportsSection project={project} onOpenMedia={onOpenMedia} />
         </TabsContent>
         <TabsContent value="context" className="mt-4">
-          <ContextSection project={project} />
+          <ContextSection project={project} onOpenSettings={onOpenSettings} />
         </TabsContent>
       </Tabs>
     </div>
@@ -1009,13 +1009,13 @@ function ArtifactRow({ artifact, onOpenMedia }: { artifact: T.MemoryArtifact; on
 // "Consolidation"). Everything here reads what the builder already records —
 // nothing is computed twice — and the budget control writes through the same
 // PATCH `agentbox context-budget` uses.
-function ContextSection({ project }: { project: string }) {
+function ContextSection({ project, onOpenSettings }: { project: string; onOpenSettings: () => void }) {
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const current = projects.data?.find((p) => p.name === project);
 
   return (
     <div className="grid gap-4">
-      <ContextCostCard project={project} current={current} />
+      <ContextCostCard project={project} current={current} onOpenSettings={onOpenSettings} />
       <ConsolidationPassesCard project={project} />
       <DuplicatePairsCard project={project} />
       <ContextPreviewCard project={project} budget={current?.contextBudget} />
@@ -1040,27 +1040,14 @@ function describeRatio(ratio: number, t: Translate): string {
   return factor >= 2 ? t('memory.context.ratio.smaller', { n: factor }) : t('memory.context.ratio.percent', { n: Math.round(ratio * 100) });
 }
 
-function ContextCostCard({ project, current }: { project: string; current?: T.Project }) {
+// The budget itself is set in the project's Settings → Advanced, the one
+// place a project setting lives; the card says what it is and links there.
+function ContextCostCard({ project, current, onOpenSettings }: { project: string; current?: T.Project; onOpenSettings: () => void }) {
   const t = useT();
-  const queryClient = useQueryClient();
   const stats = useQuery({ queryKey: ['memoryContextStats', project], queryFn: () => api.memoryContextStats(project) });
   const account = stats.data;
   const latest = account?.recent?.[0];
   const trend = [...(account?.recent ?? [])].reverse().map((s) => s.tokens);
-
-  const savedBudget = current?.contextBudget ?? 0;
-  const [draft, setDraft] = useState<string | null>(null);
-  const budgetValue = draft ?? (savedBudget ? String(savedBudget) : '');
-  const dirty = draft !== null && draft !== (savedBudget ? String(savedBudget) : '');
-  const save = useMutation({
-    mutationFn: (contextBudget: number) => api.updateProject(project, { contextBudget }),
-    onSuccess: async (updated) => {
-      setDraft(null);
-      toast(t('memory.context.budgetSaved', { name: updated.name, tokens: formatTokens(updated.contextBudget) }));
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
 
   return (
     <Card
@@ -1104,28 +1091,11 @@ function ContextCostCard({ project, current }: { project: string; current?: T.Pr
         </div>
       )}
 
-      <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-line-faint pt-3.5">
-        <Field label={t('memory.context.budget')} htmlFor="context-budget" hint={t('memory.context.budgetHint')}>
-          <Input
-            id="context-budget"
-            type="number"
-            min={500}
-            max={32000}
-            step={100}
-            className="w-40"
-            value={budgetValue}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </Field>
-        <Button size="sm" disabled={!dirty || !Number(budgetValue) || save.isPending} onClick={() => save.mutate(Number(budgetValue))}>
-          {save.isPending ? t('common.saving') : t('common.save')}
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line-faint pt-3.5" data-context-budget>
+        <p className="min-w-0 flex-1 text-caption text-subtle">{t('memory.context.budgetIs', { tokens: formatTokens(current?.contextBudget ?? 0) })}</p>
+        <Button size="sm" variant="secondary" onClick={onOpenSettings}>
+          {t('memory.context.budgetChange')}
         </Button>
-        {dirty && (
-          <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => setDraft(null)}>
-            {t('memory.revert')}
-          </Button>
-        )}
-        {save.error && <Notice className="w-full">{errorMessage(save.error)}</Notice>}
       </div>
     </Card>
   );

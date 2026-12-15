@@ -2,7 +2,7 @@ import { ArrowLeft, ChevronRight, FolderGit2, Search, SearchX, Star, X, type Luc
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import * as T from '../../shared/api';
 import { countFeature, settingsSectionFeatures } from '../lib/usageStats';
-import { countEntries, essentialsId, essentialsSection, search, splitEssentials, type SettingEntry, type SettingGroup, type SettingSection } from '../lib/settingsSearch';
+import { countEntries, essentialsId, essentialsSection, search, type SettingEntry, type SettingGroup, type SettingSection } from '../lib/settingsSearch';
 import { cn } from '../lib/utils';
 import { Logo } from './Logo';
 import { Kbd, Notice, Panel } from './ui/card';
@@ -452,18 +452,15 @@ function AdvancedToggle({ open, onToggle, children }: { open: boolean; onToggle:
   );
 }
 
-// SettingGroups draws a page of settings as Settings opens: the essential
-// ones under their groups, then the rest folded under Advanced, still under
-// theirs. A project's Settings tab draws its settings with this, so a setting
-// looks the same on either page.
+// SettingGroups draws groups of settings one after the other, as a section of
+// Settings draws them. A project's Settings tab draws each of its sections
+// with this, so a setting looks the same on either page.
 export function SettingGroups({ groups }: { groups: SettingGroup[] }) {
-  const { essentials, advanced } = splitEssentials(groups);
   return (
     <>
-      {essentials.map((group) => (
+      {groups.map((group) => (
         <Group key={group.id} group={group} />
       ))}
-      {advanced.length > 0 && <Advanced groups={advanced} />}
     </>
   );
 }
@@ -568,32 +565,6 @@ function Entry({ entry }: { entry: SettingEntry }) {
       )}
       {entry.render()}
     </div>
-  );
-}
-
-// Advanced is the settings most people never change, folded until asked for,
-// as Raycast and VS Code keep theirs, each still under its group. It says how
-// many it holds and how many of them are changed, so a change never hides
-// behind the fold.
-function Advanced({ groups }: { groups: SettingGroup[] }) {
-  const t = useT();
-  const entries = groups.flatMap((g) => g.entries);
-  // Opened from the command palette at a setting folded here, it unfolds.
-  const asked = (id?: string) => !!id && entries.some((e) => e.id === id);
-  const [open, setOpen] = useState(() => asked(pendingReveal()?.setting));
-  const reveal = useReveal();
-  useEffect(() => {
-    if (asked(pendingReveal()?.setting)) setOpen(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reveal]);
-  const changed = entries.filter((e) => e.modified).length;
-  return (
-    <section className="grid grid-cols-1 gap-8" data-settings-advanced>
-      <AdvancedToggle open={open} onToggle={() => setOpen((o) => !o)}>
-        {t(changed > 0 ? 'settings.page.advancedCountChanged' : 'settings.page.advancedCount', { count: entries.length, changed })}
-      </AdvancedToggle>
-      {open && groups.map((group) => <Group key={group.id} group={group} />)}
-    </section>
   );
 }
 

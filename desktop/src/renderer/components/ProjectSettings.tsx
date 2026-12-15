@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, CircleAlert, GitBranch, LoaderCircle, Search, Sparkles } from 'lucide-react';
+import { Bot, Check, ChevronsUpDown, CircleAlert, FolderOpen, GitBranch, GitPullRequest, LoaderCircle, MessageSquare, Search, SlidersHorizontal, Sparkles, Users, Wrench, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -31,16 +31,22 @@ import { ProjectPlacement } from './Placement';
 import { withoutServerGroups } from '../lib/server';
 import { projectSharingGroup } from './ProjectSharing';
 import { ServerNote, useServer } from './ServerOff';
+import { ProjectBasePanel } from './ProjectBasePanel';
+import { ProjectIcon, ProjectIconDialog } from './ProjectIcon';
+import type { ProjectSection } from '../lib/tabs';
 
 // The settings that belong to one project rather than to the whole
 // installation. They're a section of Settings, under Projects, and the
-// project's Settings tab draws the same groups, so a setting looks the same
-// and says the same whichever page it's on.
+// project's Settings tab draws the same groups, a section of its own each, so a
+// setting looks the same and says the same whichever page it's on, and lives in
+// one place only.
 //
-// The groups follow what someone comes looking for: the project itself, what
-// its agents start with, where they run, everything GitHub, the AI tools'
-// accounts, the lead chat, and tests. Each row's label says what it controls
-// and its description what it does, in the words a user would search for.
+// The sections are what someone comes looking for, in their words: General
+// (what the project is called and where its code is), Agents (where they run
+// and what they start with), Pull requests (everything GitHub), Lead chat (how
+// the chat directs the agents), Sharing (people and your own computers), and
+// Advanced (what most projects never touch). Each row's label says what it
+// controls and its description, one line, what it does.
 //
 // Each has a default every project starts on, which is how a row knows it's
 // been changed. A setting a project can leave to Settings (the model, the pull
@@ -49,7 +55,17 @@ import { ServerNote, useServer } from './ServerOff';
 //
 // agents, when known, are every agent on this machine (unused since the AI
 // tools' accounts moved to Settings → AI accounts; kept for the callers).
-export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): SettingGroup[] {
+// onOpenAgent opens an agent, for the base a project's machines start from,
+// saved from one of them.
+export type ProjectSettingsSection = { id: ProjectSection; title: string; icon: LucideIcon; groups: SettingGroup[] };
+
+// The defaults a new project starts on (internal/state): what a row compares
+// against to say it's been changed.
+const defaultRollover = 80;
+const defaultConsolidation = 200;
+const defaultContextBudget = 4000;
+
+export function projectSettingSections(project: T.Project, _agents?: T.Agent[], onOpenAgent?: (ref: string) => void): ProjectSettingsSection[] {
   const name = projectLabel(project);
   const rows = agentToolRows(project);
   // The AI tools' accounts aren't set here: Settings → AI accounts says
@@ -71,12 +87,14 @@ export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): S
     },
   ];
 
-  return [
+  const general: SettingEntry[] = [
     {
-      id: 'name',
-      title: t('defaults.project.groupProject'),
-      description: t('defaults.project.groupProjectDescription'),
-      entries: [
+      id: 'icon',
+      description: t('projectSettings.iconDescription'),
+      label: t('projectIcon.label'),
+      keywords: t('projectSettings.iconKeywords'),
+      render: () => <ProjectIconRow project={project} />,
+    },
         {
           id: 'name',
           description: t('defaults.project.nameDescription', { id: project.name }),
@@ -95,73 +113,13 @@ export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): S
           modified: project.section !== '',
           render: () => <FolderPicker project={project} />,
         },
-      ],
-    },
     {
-      id: 'agents',
-      title: t('defaults.project.groupAgents'),
-      description: t('defaults.project.groupAgentsDescription', { name }),
-      entries: [
-        {
-          id: 'tool',
-          description: t('defaults.project.toolDescription'),
-          essential: true,
-          label: t('defaults.project.toolLabel'),
-          keywords: t('defaults.project.toolKeywords'),
-          modified: project.agentTool !== '',
-          render: () => <AgentToolPicker project={project} />,
-        },
-        // Each row below is a setting of the project's tool, and only the
-        // rows that tool has are offered (agentToolRows).
-        ...(rows.model
-          ? [
-              {
-                id: 'model',
-                description: t('defaults.project.modelDescription'),
-                essential: true,
-                label: t('defaults.project.modelLabel'),
-                keywords: t('defaults.project.modelKeywords'),
-                modified: project.agentModel !== '',
-                render: () => <AgentModelPicker project={project} />,
-              },
-            ]
-          : []),
-        ...(rows.effort
-          ? [
-              {
-                id: 'effort',
-                description: t('defaults.project.effortDescription'),
-                label: t('defaults.project.effortLabel'),
-                keywords: t('defaults.project.effortKeywords'),
-                modified: project.agentEffort !== '',
-                render: () => <AgentEffortPicker project={project} />,
-              },
-            ]
-          : []),
-        ...(rows.window
-          ? [
-              {
-                id: 'context-window',
-                description: t('defaults.project.windowDescription'),
-                label: t('defaults.project.windowLabel'),
-                keywords: t('defaults.project.windowKeywords'),
-                modified: project.agentContextWindow !== '',
-                render: () => <AgentWindowPicker project={project} />,
-              },
-            ]
-          : []),
-        ...(rows.modes.length > 0
-          ? [
-              {
-                id: 'mode',
-                description: t('defaults.project.modeDescription'),
-                label: t('defaults.project.modeLabel'),
-                keywords: t('defaults.project.modeKeywords'),
-                modified: project.agentMode !== '',
-                render: () => <AgentModePicker project={project} />,
-              },
-            ]
-          : []),
+      id: 'repository',
+      description: t('projectSettings.repositoryDescription'),
+      label: t('projectSettings.repositoryLabel'),
+      keywords: t('projectSettings.repositoryKeywords'),
+      render: () => <RepositoryRow project={project} />,
+    },
         {
           id: 'branch-prefix',
           description: t('defaults.project.prefixDescription', { example: `${project.branchPrefix}fix-login-redirect` }),
@@ -171,66 +129,6 @@ export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): S
           // Keyed on the saved value, so a save (or another client's) starts the draft over.
           render: () => <BranchPrefixField key={project.branchPrefix} project={project} />,
         },
-      ],
-    },
-    {
-      id: 'placement',
-      title: t('defaults.project.groupPlacement'),
-      description: t('defaults.project.groupPlacementDescription'),
-      entries: [
-        {
-          id: 'placement',
-          description: t('placement.description'),
-          label: t('placement.label'),
-          keywords: t('settings.entry.pools.keywords'),
-          modified: !!project.placement,
-          render: () => <ProjectPlacement project={project} />,
-        },
-        {
-          id: 'nesting',
-          description: t('defaults.project.nestingDescription'),
-          label: t('defaults.project.nestingLabel'),
-          keywords: t('defaults.project.nestingKeywords'),
-          modified: project.nesting,
-          render: () => <NestingToggle project={project} />,
-        },
-        {
-          id: 'sync',
-          description: t('defaults.project.mySyncDescription'),
-          label: t('defaults.project.mySyncLabel'),
-          keywords: t('defaults.project.mySyncKeywords'),
-          render: () => <SyncToggle project={project} />,
-        },
-        // The ports an iOS project's agents may forward to the Mac, for the
-        // simulator's apps: none until the user names them.
-        ...(project.ios
-          ? [
-              {
-                id: 'ios-ports',
-                description: t('defaults.project.iosPortsDescription'),
-                label: t('defaults.project.iosPortsLabel'),
-                keywords: t('defaults.project.iosPortsKeywords'),
-                modified: project.iosForwardPorts.length > 0,
-                render: () => <IOSPortsField key={project.iosForwardPorts.join(',')} project={project} />,
-              },
-            ]
-          : []),
-      ],
-    },
-    {
-      id: 'github',
-      title: t('defaults.project.groupGitHub'),
-      description: t('defaults.project.groupGitHubDescription'),
-      entries: [
-        {
-          id: 'github-account',
-          description: t('project.accounts.githubDescription'),
-          essential: true,
-          label: t('defaults.project.githubAccountLabel'),
-          keywords: t('defaults.project.githubAccountKeywords'),
-          modified: project.githubAccount !== '',
-          render: () => <GitHubAccountPicker project={project} />,
-        },
         {
           id: 'sync-base',
           description: t('defaults.project.syncDescription'),
@@ -239,135 +137,351 @@ export function projectSettingGroups(project: T.Project, _agents?: T.Agent[]): S
           modified: !project.syncBase,
           render: () => <SyncBaseToggle project={project} />,
         },
+  ];
+
+  return [
+    {
+      id: 'general',
+      title: t('projectSettings.general'),
+      icon: SlidersHorizontal,
+      groups: [{ id: 'general', title: t('projectSettings.general'), description: t('projectSettings.generalDescription'), entries: general }],
+    },
+    {
+      id: 'agents',
+      title: t('projectSettings.agents'),
+      icon: Bot,
+      groups: [
         {
-          id: 'agent-prs',
-          description: t('defaults.project.agentPRsDescription'),
-          label: t('defaults.project.agentPRsLabel'),
-          keywords: t('defaults.project.agentPRsKeywords'),
-          modified: project.agentPRs,
-          render: () => <AgentPRsToggle project={project} />,
+          id: 'agents',
+          title: t('projectSettings.agents'),
+          description: t('projectSettings.agentsDescription', { name }),
+          entries: [
+            {
+              id: 'placement',
+              description: t('placement.description'),
+              label: t('placement.label'),
+              keywords: t('settings.entry.pools.keywords'),
+              modified: !!project.placement,
+              render: () => <ProjectPlacement project={project} />,
+            },
+            {
+              id: 'tool',
+              description: t('defaults.project.toolDescription'),
+              essential: true,
+              label: t('defaults.project.toolLabel'),
+              keywords: t('defaults.project.toolKeywords'),
+              modified: project.agentTool !== '',
+              render: () => <AgentToolPicker project={project} />,
+            },
+            // Each row below is a setting of the project's tool, and only the
+            // rows that tool has are offered (agentToolRows).
+            ...(rows.model
+              ? [
+                  {
+                    id: 'model',
+                    description: t('defaults.project.modelDescription'),
+                    essential: true,
+                    label: t('defaults.project.modelLabel'),
+                    keywords: t('defaults.project.modelKeywords'),
+                    modified: project.agentModel !== '',
+                    render: () => <AgentModelPicker project={project} />,
+                  },
+                ]
+              : []),
+            ...(rows.effort
+              ? [
+                  {
+                    id: 'effort',
+                    description: t('defaults.project.effortDescription'),
+                    label: t('defaults.project.effortLabel'),
+                    keywords: t('defaults.project.effortKeywords'),
+                    modified: project.agentEffort !== '',
+                    render: () => <AgentEffortPicker project={project} />,
+                  },
+                ]
+              : []),
+            ...(rows.window
+              ? [
+                  {
+                    id: 'context-window',
+                    description: t('defaults.project.windowDescription'),
+                    label: t('defaults.project.windowLabel'),
+                    keywords: t('defaults.project.windowKeywords'),
+                    modified: project.agentContextWindow !== '',
+                    render: () => <AgentWindowPicker project={project} />,
+                  },
+                ]
+              : []),
+            ...(rows.modes.length > 0
+              ? [
+                  {
+                    id: 'mode',
+                    description: t('defaults.project.modeDescription'),
+                    label: t('defaults.project.modeLabel'),
+                    keywords: t('defaults.project.modeKeywords'),
+                    modified: project.agentMode !== '',
+                    render: () => <AgentModePicker project={project} />,
+                  },
+                ]
+              : []),
+            {
+              id: 'full-test-suite',
+              description: t('defaults.project.fullSuiteDescription'),
+              label: t('defaults.project.fullSuiteLabel'),
+              keywords: t('defaults.project.fullSuiteKeywords'),
+              modified: project.fullTestSuite,
+              render: () => <FullTestSuiteToggle project={project} />,
+            },
+          ],
         },
         {
-          id: 'pick-up-issues',
-          description: t('defaults.project.pickUpDescription'),
-          label: t('defaults.project.pickUpLabel'),
-          keywords: t('defaults.project.pickUpKeywords'),
-          modified: project.pickUpIssues,
-          render: () => <PickUpIssuesToggle project={project} />,
-        },
-        {
-          id: 'pr-watch',
-          description: t('defaults.project.prWatchDescription'),
-          label: t('defaults.project.prWatchLabel'),
-          keywords: t('defaults.project.prWatchKeywords'),
-          modified: project.prWatch !== '',
-          render: () => <PRWatchPicker project={project} />,
-        },
-        {
-          id: 'pulls-tab',
-          description: t('defaults.project.pullsTabDescription'),
-          label: t('defaults.project.pullsTabLabel'),
-          keywords: t('defaults.project.pullsTabKeywords'),
-          modified: !project.pullRequests,
-          render: () => <PullsTabToggle project={project} />,
+          id: 'accounts',
+          title: t('defaults.project.groupAccounts'),
+          description: t('defaults.project.groupAccountsDescription'),
+          entries: [
+            ...accounts,
+            // Not a setting: what each running agent's tool is really signed in
+            // with, read from the agents, folded since it's for checking up.
+            {
+              id: 'tool-credentials',
+              description: t('project.accounts.runningOnDescription'),
+              fold: t('project.accounts.runningOnLabel'),
+              label: t('project.accounts.runningOnLabel'),
+              keywords: t('project.accounts.runningOnKeywords'),
+              modified: false,
+              render: () => (
+                <div className="grid min-w-0 gap-2 px-5 py-4">
+                  <p className="text-caption leading-relaxed text-subtle">{t('project.accounts.runningOnDescription')}</p>
+                  <ProjectToolCredentials project={project.name} />
+                </div>
+              ),
+            },
+          ],
         },
       ],
     },
     {
-      id: 'accounts',
-      title: t('defaults.project.groupAccounts'),
-      description: t('defaults.project.groupAccountsDescription'),
-      entries: [
-        ...accounts,
-        // Not a setting: what each running agent's tool is really signed in
-        // with, read from the agents, folded since it's for checking up.
+      id: 'pull-requests',
+      title: t('projectSettings.pullRequests'),
+      icon: GitPullRequest,
+      groups: [
         {
-          id: 'tool-credentials',
-          description: t('project.accounts.runningOnDescription'),
-          fold: t('project.accounts.runningOnLabel'),
-          label: t('project.accounts.runningOnLabel'),
-          keywords: t('project.accounts.runningOnKeywords'),
-          modified: false,
-          render: () => (
-            <div className="grid min-w-0 gap-2 px-5 py-4">
-              <p className="text-caption leading-relaxed text-subtle">{t('project.accounts.runningOnDescription')}</p>
-              <ProjectToolCredentials project={project.name} />
-            </div>
-          ),
+          id: 'pull-requests',
+          title: t('projectSettings.pullRequests'),
+          description: t('projectSettings.pullRequestsDescription'),
+          entries: [
+            {
+              id: 'github-account',
+              description: t('project.accounts.githubDescription'),
+              essential: true,
+              label: t('defaults.project.githubAccountLabel'),
+              keywords: t('defaults.project.githubAccountKeywords'),
+              modified: project.githubAccount !== '',
+              render: () => <GitHubAccountPicker project={project} />,
+            },
+            {
+              id: 'agent-prs',
+              description: t('defaults.project.agentPRsDescription'),
+              label: t('defaults.project.agentPRsLabel'),
+              keywords: t('defaults.project.agentPRsKeywords'),
+              modified: project.agentPRs,
+              render: () => <AgentPRsToggle project={project} />,
+            },
+            {
+              id: 'pr-watch',
+              description: t('defaults.project.prWatchDescription'),
+              label: t('defaults.project.prWatchLabel'),
+              keywords: t('defaults.project.prWatchKeywords'),
+              modified: project.prWatch !== '',
+              render: () => <PRWatchPicker project={project} />,
+            },
+            {
+              id: 'pick-up-issues',
+              description: t('defaults.project.pickUpDescription'),
+              label: t('defaults.project.pickUpLabel'),
+              keywords: t('defaults.project.pickUpKeywords'),
+              modified: project.pickUpIssues,
+              render: () => <PickUpIssuesToggle project={project} />,
+            },
+            {
+              id: 'pulls-tab',
+              description: t('defaults.project.pullsTabDescription'),
+              label: t('defaults.project.pullsTabLabel'),
+              keywords: t('defaults.project.pullsTabKeywords'),
+              modified: !project.pullRequests,
+              render: () => <PullsTabToggle project={project} />,
+            },
+          ],
         },
       ],
     },
     {
-      id: 'chat',
-      title: t('defaults.project.groupChat'),
-      description: t('defaults.project.groupChatDescription', { name }),
-      entries: [
+      id: 'lead',
+      title: t('projectSettings.lead'),
+      icon: MessageSquare,
+      groups: [
         {
-          id: 'autonomy',
-          description: t('defaults.project.autonomyDescription'),
-          label: t('defaults.project.autonomyLabel'),
-          keywords: t('defaults.project.autonomyKeywords'),
-          modified: project.autonomy === 'on',
-          render: () => <AutonomyToggle project={project} />,
-        },
-        {
-          id: 'finish-notices',
-          description: t('defaults.project.finishDescription'),
-          label: t('defaults.project.finishLabel'),
-          keywords: t('defaults.project.finishKeywords'),
-          modified: project.finishNotices !== 'lead',
-          render: () => <FinishNoticesPicker project={project} />,
-        },
-        {
-          id: 'review-finishes',
-          description: t('defaults.project.reviewDescription'),
-          label: t('defaults.project.reviewLabel'),
-          keywords: t('defaults.project.reviewKeywords'),
-          modified: !project.reviewFinishes,
-          render: () => <ReviewFinishesToggle project={project} />,
-        },
-        {
-          id: 'settle-sessions',
-          description: t('defaults.project.settleDescription'),
-          label: t('defaults.project.settleLabel'),
-          keywords: t('defaults.project.settleKeywords'),
-          modified: project.settleHours !== 24,
-          render: () => <SettlePicker project={project} />,
+          id: 'lead',
+          title: t('projectSettings.lead'),
+          description: t('projectSettings.leadDescription', { name }),
+          entries: [
+            {
+              id: 'autonomy',
+              description: t('defaults.project.autonomyDescription'),
+              label: t('defaults.project.autonomyLabel'),
+              keywords: t('defaults.project.autonomyKeywords'),
+              modified: project.autonomy === 'on',
+              render: () => <AutonomyToggle project={project} />,
+            },
+            {
+              id: 'finish-notices',
+              description: t('defaults.project.finishDescription'),
+              label: t('defaults.project.finishLabel'),
+              keywords: t('defaults.project.finishKeywords'),
+              modified: project.finishNotices !== 'lead',
+              render: () => <FinishNoticesPicker project={project} />,
+            },
+            {
+              id: 'review-finishes',
+              description: t('defaults.project.reviewDescription'),
+              label: t('defaults.project.reviewLabel'),
+              keywords: t('defaults.project.reviewKeywords'),
+              modified: !project.reviewFinishes,
+              render: () => <ReviewFinishesToggle project={project} />,
+            },
+            {
+              id: 'settle-sessions',
+              description: t('defaults.project.settleDescription'),
+              label: t('defaults.project.settleLabel'),
+              keywords: t('defaults.project.settleKeywords'),
+              modified: project.settleHours !== 24,
+              render: () => <SettlePicker project={project} />,
+            },
+            {
+              id: 'rollover',
+              description: t('projectSettings.rolloverDescription'),
+              label: t('projectSettings.rolloverLabel'),
+              keywords: t('projectSettings.rolloverKeywords'),
+              modified: project.rolloverThreshold !== defaultRollover,
+              render: () => <RolloverPicker project={project} />,
+            },
+          ],
         },
       ],
     },
     {
-      id: 'hooks',
-      title: t('defaults.project.groupHooks'),
-      description: t('defaults.project.groupHooksDescription', { name }),
-      entries: [
+      id: 'sharing',
+      title: t('projectSettings.sharing'),
+      icon: Users,
+      groups: [
+        // Who the project is shared with: a local project only, since a
+        // remote one is somebody else's.
+        ...(project.remote ? [] : [projectSharingGroup(project)]),
+        {
+          id: 'sync',
+          title: t('projectSettings.syncGroup'),
+          description: t('projectSettings.syncGroupDescription'),
+          entries: [
+            {
+              id: 'sync',
+              description: t('defaults.project.mySyncDescription'),
+              label: t('defaults.project.mySyncLabel'),
+              keywords: t('defaults.project.mySyncKeywords'),
+              render: () => <SyncToggle project={project} />,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'advanced',
+      title: t('projectSettings.advanced'),
+      icon: Wrench,
+      groups: [
+        {
+          id: 'advanced',
+          title: t('projectSettings.advanced'),
+          description: t('projectSettings.advancedDescription'),
+          entries: [
+            {
+              id: 'nesting',
+              description: t('defaults.project.nestingDescription'),
+              label: t('defaults.project.nestingLabel'),
+              keywords: t('defaults.project.nestingKeywords'),
+              modified: project.nesting,
+              render: () => <NestingToggle project={project} />,
+            },
+            // The ports an iOS project's agents may forward to the Mac, for the
+            // simulator's apps: none until the user names them.
+            ...(project.ios
+              ? [
+                  {
+                    id: 'ios-ports',
+                    description: t('defaults.project.iosPortsDescription'),
+                    label: t('defaults.project.iosPortsLabel'),
+                    keywords: t('defaults.project.iosPortsKeywords'),
+                    modified: project.iosForwardPorts.length > 0,
+                    render: () => <IOSPortsField key={project.iosForwardPorts.join(',')} project={project} />,
+                  },
+                ]
+              : []),
+            {
+              id: 'consolidation',
+              description: t('projectSettings.consolidationDescription'),
+              label: t('projectSettings.consolidationLabel'),
+              keywords: t('projectSettings.consolidationKeywords'),
+              modified: project.consolidation !== defaultConsolidation,
+              render: () => <ConsolidationPicker project={project} />,
+            },
+            {
+              id: 'context-budget',
+              description: t('projectSettings.budgetDescription'),
+              label: t('projectSettings.budgetLabel'),
+              keywords: t('projectSettings.budgetKeywords'),
+              modified: project.contextBudget !== defaultContextBudget,
+              render: () => <ContextBudgetPicker project={project} />,
+            },
+          ],
+        },
         {
           id: 'hooks',
-          label: t('defaults.project.hooksLabel'),
-          keywords: t('defaults.project.hooksKeywords'),
-          render: () => <ProjectHooks project={project} />,
+          title: t('defaults.project.groupHooks'),
+          description: t('defaults.project.groupHooksDescription', { name }),
+          entries: [
+            {
+              id: 'hooks',
+              label: t('defaults.project.hooksLabel'),
+              keywords: t('defaults.project.hooksKeywords'),
+              render: () => <ProjectHooks project={project} />,
+            },
+          ],
         },
-      ],
-    },
-    // Who the project is shared with: a local project only, since a remote
-    // one is somebody else's.
-    ...(project.remote ? [] : [projectSharingGroup(project)]),
-    {
-      id: 'tests',
-      title: t('defaults.project.groupTests'),
-      description: t('defaults.project.groupTestsDescription'),
-      entries: [
+        // The machine image this project's agents start from, saved from one
+        // of them: its cards are the base panel's own.
         {
-          id: 'full-test-suite',
-          description: t('defaults.project.fullSuiteDescription'),
-          label: t('defaults.project.fullSuiteLabel'),
-          keywords: t('defaults.project.fullSuiteKeywords'),
-          modified: project.fullTestSuite,
-          render: () => <FullTestSuiteToggle project={project} />,
+          id: 'base',
+          title: t('projectSettings.baseGroup'),
+          description: t('projectSettings.baseGroupDescription'),
+          cards: true,
+          entries: [
+            {
+              id: 'base',
+              label: t('projectSettings.baseGroup'),
+              description: t('projectSettings.baseGroupDescription'),
+              keywords: t('projectSettings.baseKeywords'),
+              render: () => <ProjectBasePanel project={project} onOpenAgent={onOpenAgent ?? (() => undefined)} />,
+            },
+          ],
         },
       ],
     },
   ];
+}
+
+// projectSettingGroups is every group of a project's settings, in their
+// sections' order: what Settings and the palette search.
+export function projectSettingGroups(project: T.Project, agents?: T.Agent[], onOpenAgent?: (ref: string) => void): SettingGroup[] {
+  return projectSettingSections(project, agents, onOpenAgent).flatMap((s) => s.groups);
 }
 
 // projectSection is a project's settings as a section of the Settings page.
@@ -381,20 +495,189 @@ export function projectSection(project: T.Project, agents?: T.Agent[]): SettingS
   };
 }
 
-// ProjectSettings is the same groups, on the project's Settings tab: its
-// essential ones (its name, its agents' tool and model, and the accounts they
-// get), and the rest folded under Advanced.
-export function ProjectSettings({ project }: { project: T.Project }) {
+// ProjectSettings is one section of the same groups, on the project's
+// Settings tab, which lists the sections down its side.
+export function ProjectSettings({ project, section, onOpenAgent }: { project: T.Project; section: ProjectSection; onOpenAgent: (ref: string) => void }) {
   useT();
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents });
-  // An AgentBox server has no nesting or iOS ports (lib/server.ts).
+  // An AgentBox server has no nesting, iOS ports or base (lib/server.ts).
   const server = useServer();
-  const groups = projectSettingGroups(project, agents.data);
+  const groups = projectSettingSections(project, agents.data, onOpenAgent).find((s) => s.id === section)?.groups ?? [];
   return (
     <div className="grid gap-8">
-      {server && <ServerNote server={server} />}
+      {server && section === 'advanced' && <ServerNote server={server} />}
       <SettingGroups groups={server ? withoutServerGroups(groups) : groups} />
     </div>
+  );
+}
+
+// projectSettingsSectionIds are the sections of a project's Settings tab that
+// hold its settings, in order; the tab's other sections are places.
+export const projectSettingsSectionIds: readonly ProjectSection[] = ['general', 'agents', 'pull-requests', 'lead', 'sharing', 'advanced'];
+
+// ProjectIconRow is the project's icon, shown as the sidebar shows it, and
+// the button that changes it.
+function ProjectIconRow({ project }: { project: T.Project }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <SettingRow
+      label={t('projectIcon.label')}
+      description={t('projectSettings.iconDescription')}
+      control={
+        <div className="flex items-center gap-3">
+          <ProjectIcon project={project} className="size-8 rounded-lg text-body" />
+          <Button size="sm" variant="secondary" onClick={() => setOpen(true)} data-project-settings-icon>
+            {t('projectIcon.change')}
+          </Button>
+          <ProjectIconDialog project={project} open={open} onOpenChange={setOpen} />
+        </div>
+      }
+    />
+  );
+}
+
+// RepositoryRow is where the project's code is: its folder, the branch new
+// agents start from, and the env files they get. Not a setting (adding the
+// project chose them), but what someone opening General looks for first.
+function RepositoryRow({ project }: { project: T.Project }) {
+  const t = useT();
+  // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this row asks for them.
+  const detail = useQuery({ queryKey: ['project', project.name], queryFn: () => api.project(project.name) });
+  const envFiles = detail.data?.envFiles ?? [];
+  const line = (label: string, value: string, title?: string) => (
+    <div className="grid min-w-0 grid-cols-[8rem_minmax(0,1fr)] gap-3 text-caption">
+      <dt className="text-subtle">{label}</dt>
+      <dd className="min-w-0 truncate font-mono text-secondary" title={title ?? value}>
+        {value}
+      </dd>
+    </div>
+  );
+  return (
+    <SettingRow
+      label={t('projectSettings.repositoryLabel')}
+      description={t('projectSettings.repositoryDescription')}
+      control={
+        // A server's projects are on the server, with no folder here to open.
+        !project.remote && window.agentbox?.openPath ? (
+          <Button size="sm" variant="secondary" onClick={() => void window.agentbox.openPath(project.root)}>
+            <FolderOpen />
+            {t('project.view.openFolder')}
+          </Button>
+        ) : undefined
+      }
+    >
+      <dl className="grid min-w-0 gap-1.5" data-project-repository>
+        {line(t('project.view.folder'), project.root)}
+        {line(t('project.view.newAgentsFrom'), project.branch)}
+        {line(t('project.view.envFiles'), envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone'))}
+      </dl>
+    </SettingRow>
+  );
+}
+
+// numberPicker is a project setting that's one of a few numbers: the choices
+// offered, and the saved value among them when it's something else (set from
+// the CLI).
+function useNumberSetting(project: T.Project, field: 'rolloverThreshold' | 'consolidation' | 'contextBudget') {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (value: number) => api.updateProject(project.name, { [field]: value }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return { save, value: save.isPending ? (save.variables ?? project[field]) : project[field] };
+}
+
+function NumberChoice({ id, label, value, choices, disabled, name, onChange }: { id: string; label: string; value: number; choices: number[]; disabled: boolean; name: (n: number) => string; onChange: (n: number) => void }) {
+  return (
+    <Select id={id} aria-label={label} value={String(value)} disabled={disabled} onChange={(v) => onChange(Number(v))}>
+      {[...new Set([...choices, value])]
+        .sort((a, b) => a - b)
+        .map((n) => (
+          <SelectOption key={n} value={String(n)}>
+            {name(n)}
+          </SelectOption>
+        ))}
+    </Select>
+  );
+}
+
+// RolloverPicker is how full the lead chat's context gets before AgentBox
+// carries the conversation on in a fresh session with a recap
+// (`agentbox rollover`): 80% by default, or never.
+function RolloverPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const { save, value } = useNumberSetting(project, 'rolloverThreshold');
+  return (
+    <SettingRow
+      label={t('projectSettings.rolloverLabel')}
+      description={t('projectSettings.rolloverDescription')}
+      details={t('projectSettings.rolloverDetails')}
+      control={
+        <NumberChoice
+          id="project-rollover"
+          label={t('projectSettings.rolloverLabel')}
+          value={value}
+          choices={[0, 60, 70, 80, 90]}
+          disabled={save.isPending}
+          name={(n) => (n === 0 ? t('projectSettings.rolloverOff') : n === defaultRollover ? t('projectSettings.percentDefault', { n }) : t('projectSettings.percent', { n }))}
+          onChange={(n) => save.mutate(n)}
+        />
+      }
+    />
+  );
+}
+
+// ConsolidationPicker is how many new events the project gathers before its
+// chat distils them into memories (D76): 200 by default, or never.
+function ConsolidationPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const { save, value } = useNumberSetting(project, 'consolidation');
+  return (
+    <SettingRow
+      label={t('projectSettings.consolidationLabel')}
+      description={t('projectSettings.consolidationDescription')}
+      details={t('projectSettings.consolidationDetails')}
+      control={
+        <NumberChoice
+          id="project-consolidation"
+          label={t('projectSettings.consolidationLabel')}
+          value={value}
+          choices={[0, 100, 200, 500, 1000]}
+          disabled={save.isPending}
+          name={(n) => (n === 0 ? t('projectSettings.consolidationOff') : n === defaultConsolidation ? t('projectSettings.eventsDefault', { n }) : t('projectSettings.events', { n }))}
+          onChange={(n) => save.mutate(n)}
+        />
+      }
+    />
+  );
+}
+
+// ContextBudgetPicker is how many tokens one context built from the project's
+// memory may cost (D75): 4,000 by default. Memory shows what it costs.
+function ContextBudgetPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const { save, value } = useNumberSetting(project, 'contextBudget');
+  return (
+    <SettingRow
+      label={t('projectSettings.budgetLabel')}
+      description={t('projectSettings.budgetDescription')}
+      details={t('projectSettings.budgetDetails')}
+      control={
+        <NumberChoice
+          id="project-context-budget"
+          label={t('projectSettings.budgetLabel')}
+          value={value}
+          choices={[2000, 4000, 8000, 16000]}
+          disabled={save.isPending}
+          name={(n) => (n === defaultContextBudget ? t('projectSettings.tokensDefault', { tokens: formatTokens(n) }) : t('projectSettings.tokens', { tokens: formatTokens(n) }))}
+          onChange={(n) => save.mutate(n)}
+        />
+      }
+    />
   );
 }
 

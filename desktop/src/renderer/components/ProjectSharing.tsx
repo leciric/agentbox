@@ -112,10 +112,12 @@ export function ProjectSharing({ project }: { project: T.Project }) {
   }, [peers, pairing]);
   if (!share.data) return null;
   const st = share.data;
-  const people = st.peers.filter((p) =>
+  // An AgentBox that never paired answers with no list at all (a nil slice).
+  const all = st.peers ?? [];
+  const people = all.filter((p) =>
     reached(p, local).includes(project.name),
   );
-  const others = st.peers.filter((p) => !people.includes(p));
+  const others = all.filter((p) => !people.includes(p));
   return (
     <Panel data-project-sharing>
       {people.length === 0 ? (

@@ -184,7 +184,7 @@ test('the panel is remembered, but not what Evidence was opened on; a panel save
   assert.deepEqual(fresh.panelState().chats, { 'pawly/lead': { open: true } });
   assert.deepEqual(fresh.panelState().views, {});
   assert.equal(fresh.panelState().width, 500);
-  assert.equal(fresh.panelState().section, 'repository');
+  assert.equal(fresh.panelState().section, 'general');
 });
 
 test('a recording’s chapters are the titled steps it shows, from the one under way as it started', () => {

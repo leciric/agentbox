@@ -209,7 +209,7 @@ const isView = (v: unknown): v is PanelView => panelViews.includes(v as PanelVie
 const strings = (x: unknown): Record<string, string> => Object.fromEntries(Object.entries(x && typeof x === 'object' ? x : {}).filter(([, v]) => typeof v === 'string'));
 
 function load(): PanelState {
-  const base: PanelState = { width: panelDefault, section: 'repository', chats: {}, views: {}, last: {} };
+  const base: PanelState = { width: panelDefault, section: 'general', chats: {}, views: {}, last: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}') as Partial<PanelState>;
     const chats: Record<string, ChatPanel> = {};

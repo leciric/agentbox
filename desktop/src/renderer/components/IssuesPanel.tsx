@@ -13,7 +13,6 @@ import { GitHubErrorFix, stateLabels, stateVariants } from './PullRequestsPanel'
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { EmptyState, Notice } from './ui/card';
-import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 
 type IssuesFilter = 'waiting' | 'handed' | 'all';
@@ -35,7 +34,7 @@ export function filterIssues(issues: T.Issue[], filter: IssuesFilter): T.Issue[]
 // project's GitHub account like its pull requests, and hands one to a new
 // agent whose task is the issue and whose pull request closes it. An issue
 // already handed over shows its agent, and the pull request that agent opened.
-export function IssuesPanel({ project, onSelect, onOpenAccount }: { project: string; onSelect: (view: View) => void; onOpenAccount: () => void }) {
+export function IssuesPanel({ project, onSelect, onOpenAccount, onOpenSettings }: { project: string; onSelect: (view: View) => void; onOpenAccount: () => void; onOpenSettings: () => void }) {
   const t = useT();
   const queryClient = useQueryClient();
   // Every minute, or every few seconds while an agent is being made, so the
@@ -63,15 +62,6 @@ export function IssuesPanel({ project, onSelect, onOpenAccount }: { project: str
     onError: (err) => toast.error(errorMessage(err)),
     onSettled: () => setHanding(null),
   });
-  const pickUp = useMutation({
-    mutationFn: (pickUpIssues: boolean) => api.updateProject(project, { pickUpIssues }),
-    onSuccess: async (updated) => {
-      toast(updated.pickUpIssues ? t('defaults.project.pickUpOnToast', { name: updated.name }) : t('defaults.project.pickUpOffToast', { name: updated.name }));
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['projects'] }), queryClient.invalidateQueries({ queryKey: ['issues', project] })]);
-    },
-    onError: (err) => toast.error(errorMessage(err)),
-  });
-
   const data = issues.data;
   if (!data) {
     return <div className="p-6 text-sm text-subtle">{issues.error ? errorMessage(issues.error) : t('common.loading')}</div>;
@@ -113,7 +103,9 @@ export function IssuesPanel({ project, onSelect, onOpenAccount }: { project: str
         </Notice>
       )}
       {data.github && (
-        <label className="panel flex cursor-pointer items-center gap-3 rounded-2xl px-4 py-3" data-issues-pickup={data.pickUpIssues || undefined}>
+        // Whether labelled issues get agents is a project setting, changed in
+        // Settings → Pull requests, the one place it lives; here it's said.
+        <div className="panel flex items-center gap-3 rounded-2xl px-4 py-3" data-issues-pickup={data.pickUpIssues || undefined}>
           <Sparkles className="size-4 shrink-0 text-subtle" />
           <span className="min-w-0 flex-1">
             <span className="block text-ui font-medium text-primary">{t('issues.pickupSwitch')}</span>
@@ -127,8 +119,10 @@ export function IssuesPanel({ project, onSelect, onOpenAccount }: { project: str
               })}
             </span>
           </span>
-          <Switch checked={data.pickUpIssues} disabled={pickUp.isPending} onCheckedChange={(on) => pickUp.mutate(on)} aria-label={t('defaults.project.pickUpLabel')} />
-        </label>
+          <Button size="sm" variant="secondary" onClick={onOpenSettings}>
+            {t('issues.pickupChange')}
+          </Button>
+        </div>
       )}
 
       {data.issues.length === 0 ? (
