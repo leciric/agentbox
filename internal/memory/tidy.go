@@ -316,7 +316,11 @@ func (s *Store) mergeDuplicates(ctx context.Context, project string, items, corp
 	if err != nil {
 		return nil, err
 	}
-	merges := sameTopic(items, corpus, anchors)
+	// Nothing a person wrote is folded into what an agent or a distillation
+	// wrote (author.go): that would be the less trusted one replacing it.
+	merges := slices.DeleteFunc(sameTopic(items, corpus, anchors), func(m Merge) bool {
+		return !mayReplace(m.Into.Author, m.Memory.Author)
+	})
 	if !apply {
 		return merges, nil
 	}
@@ -439,6 +443,54 @@ func (s *Store) OpenIssues(ctx context.Context, project string, since time.Time,
 	}
 	return s.queryMemories(ctx, `WHERE m.project = ? AND m.kind = ? AND `+live+`
 		AND max(m.created_at, m.mentioned_at) >= ?
-		ORDER BY `+standingSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`,
+		ORDER BY `+standingSQL+` DESC, `+authorTrustSQL+` DESC, m.importance DESC, m.created_at DESC, m.rowid DESC LIMIT ?`,
 		project, KindIssue, millis(since), limitOf(limit))
+}
+
+// MaxSimilar is how many near-duplicates SimilarMemories answers.
+const MaxSimilar = 3
+
+// SimilarMemories are the live memories of the project that read as the same
+// topic as m, best match first, at most MaxSimilar: what a writer is told when
+// it saves something that may already be there, so it can supersede one
+// instead of adding a duplicate. It uses the same matching as the merge of
+// open items (topicVector, titleWithin, the thresholds above), and the kind
+// doesn't matter: a decision restating an issue is still a restatement. m
+// itself and the memory it supersedes aren't answered. Nothing is written.
+func (s *Store) SimilarMemories(ctx context.Context, m Memory) ([]Memory, error) {
+	corpus, err := s.liveMemories(ctx, m.Project)
+	if err != nil {
+		return nil, err
+	}
+	idf := inverseFrequency(corpus)
+	vec := topicVector(m, idf)
+	title := titleTokens(m.Title)
+	type hit struct {
+		m     Memory
+		score float64
+	}
+	var hits []hit
+	for _, c := range corpus {
+		if c.ID == m.ID || c.ID == m.SupersedesID {
+			continue
+		}
+		score := cosine(vec, topicVector(c, idf))
+		if score >= sameTopicScore || (score >= sameTitleScore && titleWithin(title, titleTokens(c.Title))) {
+			hits = append(hits, hit{c, score})
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b hit) int {
+		switch {
+		case a.score > b.score:
+			return -1
+		case a.score < b.score:
+			return 1
+		}
+		return 0
+	})
+	var out []Memory
+	for _, h := range hits[:min(len(hits), MaxSimilar)] {
+		out = append(out, h.m)
+	}
+	return out, nil
 }

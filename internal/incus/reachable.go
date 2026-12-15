@@ -25,6 +25,9 @@ func SocketPath() string {
 // says no while the process asking says yes is one that started before host
 // setup, and has to be restarted to see Incus.
 func (c Client) Reachable() bool {
+	if c.Absent != "" {
+		return false
+	}
 	if _, err := exec.LookPath(c.Path()); err != nil {
 		return false
 	}

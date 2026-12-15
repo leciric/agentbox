@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Writes a downloads page for the R2 bucket (scripts/r2-publish.sh).
+"""Writes index.html for the R2 bucket (scripts/r2-releases-json.sh): the page
+useagentbox.dev/downloads serves.
 
-    r2-page.py <releases.json> <notes dir> [tag]
+    r2-page.py <releases.json>
 
-The page shows every release in releases.json (the newest stable and the
-newest nightly) as a card, its assets grouped by platform, and leads with a
-download button for the visitor's OS taken from tag's release (the stable one
-when no tag is given). <notes dir>/<tag>.html, when there, is the release's
-notes as GitHub renders them. It looks like agentbox.linting.dev (zinc,
+The page shows the newest stable release and the newest nightly in
+releases.json as cards, their assets grouped by platform, each linking to the
+GitHub release asset the list names, and leads with a download button for the
+visitor's OS taken from the stable release (the nightly when there is none).
+Any older releases in the list follow under "Older releases". It looks like useagentbox.dev (zinc,
 violet, Inter where installed, light and dark) and is one file that requests
-nothing else: downloads are absolute URLs, so the same page works at the
-bucket's root and in releases/<tag>/.
+nothing else: downloads are absolute URLs.
 """
 
 import html
@@ -45,8 +45,21 @@ THEME = (
 
 # What each asset is, by its name: (pattern, platform, label, detail, OS the
 # button offers it to), listed in this order. Anything unmatched
-# (latest-linux.yml, blockmaps) isn't listed.
+# (latest-linux.yml, blockmaps) isn't listed. The native app's experimental
+# builds (scripts/native-package.sh) come first, so that their .deb isn't taken
+# for the Electron app's, and the download button never offers them.
 KINDS = [
+    (r"^AgentBox-Native-experimental-.*\.tar\.gz$", "native", "Linux", ".tar.gz archive, x86_64", None),
+    (r"^AgentBox-Native-experimental-.*\.deb$", "native", "Ubuntu 24.04", ".deb package", None),
+    (r"^AgentBox-Native-experimental-.*\.pacman$", "native", "Arch Linux", ".pacman package, install with pacman -U", None),
+    (r"^AgentBox-Native-experimental-.*-setup\.exe$", "native", "Windows", "installer, x64, no administrator needed", None),
+    (r"^AgentBox-Native-experimental-.*\.zip$", "native", "Windows", ".zip of the .exe, x64", None),
+    (r"^AgentBox-Native-experimental-.*-mac-arm64\.dmg$", "native", "macOS", ".dmg disk image, Apple Silicon", None),
+    (r"^AgentBox-Native-experimental-", None, None, None, None),
+    # The native app's own update downloads these (update.rs, asset_name):
+    # its AppImage listed, so that it isn't taken for the Electron app's.
+    (r"^agentbox-native-.*\.AppImage$", "native", "Linux", "AppImage, x86_64; updates itself", None),
+    (r"^agentbox-native-", None, None, None, None),
     (r"\.AppImage$", "linux", "AppImage", "Any distribution; updates itself", "linux"),
     (r"\.deb$", "linux", "Debian and Ubuntu", ".deb package", None),
     (r"\.pacman$", "linux", "Arch Linux", ".pacman package", None),
@@ -61,7 +74,8 @@ KINDS = [
     (r"-darwin-arm64$", "cli", "macOS", "Apple Silicon", None),
     (r"-darwin-amd64$", "cli", "macOS", "Intel", None),
 ]
-PLATFORMS = [("linux", "Linux"), ("mac", "macOS"), ("windows", "Windows"), ("cli", "Command line")]
+PLATFORMS = [("linux", "Linux"), ("mac", "macOS"), ("windows", "Windows"), ("cli", "Command line"),
+             ("native", "Native app (experimental)")]
 OS_NAMES = {"linux": "Linux", "mac": "macOS", "windows": "Windows"}
 
 
@@ -89,11 +103,12 @@ def day(iso):
 def kind(name):
     for i, (pattern, platform, label, detail, os_) in enumerate(KINDS):
         if re.search(pattern, name):
-            return platform, label, detail, os_, i
+            # Another native asset: listed nowhere, rather than as Electron's.
+            return (platform, label, detail, os_, i) if platform else None
     return None
 
 
-def card(rel, notes_dir, focus):
+def card(rel, focus):
     tag = rel["tag_name"]
     version = tag.removeprefix("v")
     nightly = bool(rel.get("prerelease"))
@@ -130,19 +145,16 @@ def card(rel, notes_dir, focus):
             )
         out.append("</ul></div>")
     out.append("</div>")
-    notes = Path(notes_dir, f"{tag}.html")
-    if notes.is_file() and notes.read_text().strip():
-        out.append(f'<details class="notes"{"" if nightly else " open"}><summary>Release notes</summary>'
-                   f'<div class="markdown">{notes.read_text()}</div></details>')
     out.append("</section>")
     return "\n".join(out)
 
 
-def page(releases, notes_dir, focus_tag=None):
+def page(releases):
     stable = [r for r in releases if not r.get("prerelease")]
     nightly = [r for r in releases if r.get("prerelease")]
     ordered = stable[:1] + nightly[:1]
-    focus = next((r for r in ordered if r["tag_name"] == focus_tag), ordered[0] if ordered else None)
+    older = [r for r in releases if r not in ordered]
+    focus = ordered[0] if ordered else None
     if focus is None:
         sys.exit("releases.json lists no release")
     # The button's choices, one per OS, from the focused release; Linux is the
@@ -162,7 +174,9 @@ def page(releases, notes_dir, focus_tag=None):
             f'<span id="download-label">Download for {OS_NAMES["linux" if "linux" in choices else next(iter(choices))]}</span></a>'
             f'<p class="muted small" id="download-what">{esc(first["what"])}</p>'
         )
-    cards = "\n".join(card(r, notes_dir, r is focus and len(ordered) > 1) for r in ordered)
+    cards = "\n".join(card(r, r is focus and len(ordered) > 1) for r in ordered)
+    if older:
+        cards += '\n<h2 class="older">Older releases</h2>\n' + "\n".join(card(r, False) for r in older)
     return TEMPLATE.format(
         title=esc(title),
         logo=LOGO,
@@ -234,15 +248,7 @@ header .wrap{{display:flex;align-items:center;height:4rem;gap:.625rem}}
 .label{{font-weight:500;color:var(--strong);font-size:.875rem}}
 .detail{{font-size:.75rem;color:var(--muted)}}
 .size{{font-size:.75rem;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}}
-.notes{{margin-top:1.5rem;border-top:1px solid var(--line);padding-top:1rem}}
-.notes summary{{cursor:pointer;font-weight:500;color:var(--strong);font-size:.875rem}}
-.markdown{{font-size:.875rem;overflow-wrap:anywhere}}
-.markdown h1,.markdown h2,.markdown h3{{color:var(--strong);font-size:1rem;margin:1.25rem 0 .5rem}}
-.markdown a{{color:var(--accent-fg)}}
-.markdown code{{background:var(--code);padding:.1rem .3rem;border-radius:.25rem;font-size:.8125rem}}
-.markdown pre{{background:var(--code);padding:.75rem;border-radius:.5rem;overflow:auto}}
-.markdown pre code{{background:none;padding:0}}
-.markdown ul{{padding-left:1.25rem}}
+.older{{margin:1.5rem 0 0;font-size:1rem;font-weight:600;color:var(--strong)}}
 footer{{border-top:1px solid var(--line);padding:2rem 0;font-size:.8125rem;color:var(--muted)}}
 footer a:hover{{color:var(--strong)}}
 @media (max-width:640px){{.hero h1{{font-size:2rem}}.hero{{padding:2.5rem 0 2rem}}}}
@@ -250,7 +256,7 @@ footer a:hover{{color:var(--strong)}}
 </head>
 <body>
 <header><div class="wrap">
-<a class="brand" href="https://agentbox.linting.dev">{logo}AgentBox</a>
+<a class="brand" href="https://useagentbox.dev">{logo}AgentBox</a>
 <button class="toggle" id="theme" type="button" aria-label="Switch theme">{theme}</button>
 </div></header>
 <main class="wrap">
@@ -264,7 +270,7 @@ footer a:hover{{color:var(--strong)}}
 {cards}
 </div>
 </main>
-<footer><div class="wrap">AgentBox · <a href="https://agentbox.linting.dev">agentbox.linting.dev</a> · check a download against its release’s SHA256SUMS</div></footer>
+<footer><div class="wrap">AgentBox · <a href="https://useagentbox.dev">useagentbox.dev</a> · check a download against its release’s SHA256SUMS</div></footer>
 <script>
 (function(){{
   var c={choices},ua=navigator.userAgent,os=/Mac/.test(ua)?"mac":/Win/.test(ua)?"windows":"linux",n={{linux:"Linux",mac:"macOS",windows:"Windows"}};
@@ -282,7 +288,7 @@ footer a:hover{{color:var(--strong)}}
 """
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) != 2:
         sys.exit(__doc__)
     releases = json.loads(Path(sys.argv[1]).read_text())
-    sys.stdout.write(page(releases, sys.argv[2], sys.argv[3] if len(sys.argv) == 4 else None))
+    sys.stdout.write(page(releases))

@@ -1,0 +1,24 @@
+{{- /*
+The AgentBox server's data (server.enabled): the daemon's state, the projects'
+clones and the leads' HOME, at /var/lib/agentbox in the hub. Kept when the
+release is uninstalled, like the hub's SQLite volume.
+*/ -}}
+{{- if and .Values.server.enabled (not .Values.server.persistence.existingClaim) }}
+{{- $p := .Values.server.persistence }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "agentbox-pool.fullname" . }}-server-data
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $p.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $p.size }}
+{{- end }}

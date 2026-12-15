@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parsePatch } from './pulls.ts';
-import { inNote, noteAt, noteRange, splitGitDiff, whereLabel } from './reviewNotes.ts';
+import { inNote, noteAt, noteRange, parseNumstat, splitGitDiff, whereLabel } from './reviewNotes.ts';
 
 const patch = ['@@ -10,4 +10,4 @@ func save() {', ' keep()', '-old()', '+renamed()', '+added()', ' last()'].join('\n');
 const lines = parsePatch(patch);
@@ -56,4 +56,13 @@ test('a whole diff is cut into its files, from their first hunk', () => {
     { path: 'logo.png', patch: '' },
     { path: 'gone.txt', patch: '@@ -1 +0,0 @@\n-bye' },
   ]);
+});
+
+test('parseNumstat reads the daemon file list, and refuses a whole diff', () => {
+  assert.deepEqual(parseNumstat('3\t1\tsrc/a b.ts\n-\t-\timg/x.png\n'), [
+    { path: 'src/a b.ts', added: 3, removed: 1, binary: false },
+    { path: 'img/x.png', added: 0, removed: 0, binary: true },
+  ]);
+  assert.deepEqual(parseNumstat(''), []);
+  assert.equal(parseNumstat('diff --git a/x b/x\n--- a/x\n'), undefined);
 });

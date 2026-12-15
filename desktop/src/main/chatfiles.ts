@@ -41,7 +41,7 @@ export async function openChatFile(path: string, name: string, target: Target): 
   return shell.openPath(file);
 }
 
-function download(path: string, to: string, target: Target): Promise<void> {
+export function download(path: string, to: string, target: Target): Promise<void> {
   const { module, options } = requestOptions(path, target);
   return new Promise((resolve, reject) => {
     const req = module.request({ ...options, method: 'GET' }, (res) => {

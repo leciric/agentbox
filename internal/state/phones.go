@@ -64,6 +64,12 @@ const (
 	SettingLANTunnelHubToken    = "lan_tunnel_hub_token"
 	SettingLANTunnelHubHostname = "lan_tunnel_hub_hostname"
 	SettingLANTunnelHubFor      = "lan_tunnel_hub_for"
+	// SettingLANTunnelHubTransport is how the hub's address reaches this
+	// machine: hubapi.TransportCloudflare ("" too, as kept before Tailscale)
+	// or TransportTailscale, when the token is an auth key into the tailnet
+	// SettingLANTunnelHubTailnet names and the hostname is the node's name.
+	SettingLANTunnelHubTransport = "lan_tunnel_hub_transport"
+	SettingLANTunnelHubTailnet   = "lan_tunnel_hub_tailnet"
 )
 
 // DefaultLANTunnelPort is the port, on the loopback address of AgentBox's own
@@ -88,16 +94,21 @@ const (
 	// back about an agent's finished work: marking it reviewed and asking it
 	// for changes (there is no separate review scope).
 	PhoneScopeAnswer = "answer"
+	// PhoneScopeTodos keeps a project's todo list: adds, edits, checks off,
+	// orders and deletes todos. Starting one, which creates an agent, is no
+	// scope's.
+	PhoneScopeTodos = "todos"
 	// PhoneScopeMerge merges pull requests. Never given at pairing: the user
 	// turns it on for a phone in the app on the computer.
 	PhoneScopeMerge = "merge"
 )
 
 // PhoneScopes are every scope, in the order the app lists them.
-var PhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeMerge}
+var PhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeTodos, PhoneScopeMerge}
 
-// DefaultPhoneScopes are what a phone gets when it pairs.
-var DefaultPhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer}
+// DefaultPhoneScopes are what a phone gets when it pairs. A phone paired
+// before "todos" existed doesn't get it on its own: the user turns it on.
+var DefaultPhoneScopes = []string{PhoneScopeRead, PhoneScopeChat, PhoneScopeAnswer, PhoneScopeTodos}
 
 // Phone is a paired phone.
 type Phone struct {
@@ -107,6 +118,15 @@ type Phone struct {
 	LastSeen time.Time // zero until it first connects after pairing
 	LastAddr string
 	Scopes   []string // in PhoneScopes' order
+	// ConnectKey is the thumbprint of the DPoP key of the AgentBox Connect
+	// device this session was issued to (connect.go), or "" for a phone
+	// paired with a QR code.
+	ConnectKey string
+	// ConnectMachine is the AgentBox Connect id of the account's computer
+	// this session was issued to, when the service asked for it on behalf of
+	// one (a device id "machine_<id>"), and "" for a phone or a browser.
+	// Only such a session may direct agents here (connectlead.go).
+	ConnectMachine string
 }
 
 // Can says the phone has scope.
@@ -174,7 +194,7 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	if token == "" {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones WHERE token_hash = ?`, HashPhoneToken(token))
 	p, err := scanPhone(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Phone{}, ErrNotFound
@@ -182,9 +202,21 @@ func (s *Store) PhoneByToken(ctx context.Context, token string) (Phone, error) {
 	return p, err
 }
 
+// PhoneTokenHash is the stored hash of the token of the phone with ID id
+// (HashPhoneToken), which proves to a phone that this machine paired it
+// (api.HelloProof). ErrNotFound when no phone has that ID.
+func (s *Store) PhoneTokenHash(ctx context.Context, id string) (string, error) {
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT token_hash FROM phones WHERE id = ?`, id).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return hash, err
+}
+
 // Phones lists the paired phones, the most recently paired first.
 func (s *Store) Phones(ctx context.Context) ([]Phone, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones ORDER BY created_at DESC, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones ORDER BY created_at DESC, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +251,7 @@ func (s *Store) SetPhoneScopes(ctx context.Context, id string, scopes []string) 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Phone{}, ErrNotFound
 	}
-	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes FROM phones WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT id, name, created_at, last_seen_at, last_addr, scopes, connect_key, connect_machine FROM phones WHERE id = ?`, id)
 	return scanPhone(row)
 }
 
@@ -290,7 +322,7 @@ func scanPhone(row interface{ Scan(...any) error }) (Phone, error) {
 	var p Phone
 	var created, seen int64
 	var scopes string
-	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &created, &seen, &p.LastAddr, &scopes, &p.ConnectKey, &p.ConnectMachine); err != nil {
 		return Phone{}, err
 	}
 	p.Scopes = parseScopes(scopes)

@@ -124,6 +124,20 @@ export function setHooks(next: Hooks): void {
   hooks = next;
 }
 
+// setWindowHook is called with each window as it's made, for what the main
+// process watches on every one (a renderer that went).
+let windowHook: (w: AppWindow) => void = () => {};
+export function setWindowHook(fn: (w: AppWindow) => void): void {
+  windowHook = fn;
+}
+
+// setCloseGuard says when closing the last window only hides it (kept
+// running in the tray): the window and its pages stay, to come back as they were.
+let closeGuard: () => boolean = () => false;
+export function setCloseGuard(fn: () => boolean): void {
+  closeGuard = fn;
+}
+
 export function windowOf(contents: WebContents): AppWindow | undefined {
   return byContents.get(contents.id);
 }
@@ -239,6 +253,12 @@ export function openWindow(saved: SavedWindow, from?: AppWindow): AppWindow {
     leadAlerts(linkOf(w), w);
   });
   const contentsId = win.webContents.id;
+  windowHook(w);
+  win.on('close', (event) => {
+    if (windows.size !== 1 || !closeGuard()) return;
+    event.preventDefault();
+    win.hide();
+  });
   win.on('closed', () => {
     w.streams.closeAll();
     detach(w);

@@ -1,4 +1,5 @@
-// Serves media to the renderer as agentbox-media://media/<id>[/<path in a directory>],
+// Serves media to the renderer as agentbox-media://media/<id>[/<path in a directory>]
+// and its thumbnail as agentbox-media://thumb/<id>,
 // streamed from the daemon with range requests, so videos can seek and HTML
 // reports can load their own files; and the pictures sent in a chat, as
 // agentbox-media://api/v1/.../chat/images/<id>; and the pictures in a pull
@@ -8,6 +9,7 @@
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
 import { requestOptions, type Target } from './connection';
+import { apiPath } from './mediapaths';
 import { thumbScheme } from './pagethumbs';
 import { renderResponse } from './renders';
 
@@ -31,18 +33,6 @@ const cors = {
   'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Type',
 };
 
-// chatImage and artifactPage are the daemon paths agentbox-media://api/...
-// reaches: a picture sent in an agent's chat, or in a project's, or a SnapShot
-// waiting to be; and the HTML of a page a project's chats published on Hatch,
-// which the daemon sends with a sandboxing Content-Security-Policy, framed by
-// the page's preview.
-const chatImage = /^\/v1\/((projects\/[^/]+|agents\/[^/]+\/[^/]+)\/chat\/images\/[0-9a-f]{16}|snaps\/[0-9a-f]{16}\/image)$/;
-const artifactPage = /^\/v1\/projects\/[^/]+\/artifacts\/[A-Za-z0-9_-]+\/page$/;
-// pullImage is a picture in a pull request's description, which the daemon
-// reads from GitHub with the project's account: a private repository's
-// attachments need its token, which never reaches the renderer.
-const pullImage = /^\/v1\/projects\/[^/]+\/pulls\/image$/;
-
 // mediaHost splits a URL's host into what it serves and the window it's for.
 export function mediaHost(host: string): { kind: string; window?: number } {
   const m = /^w(\d+)\.(.+)$/.exec(host);
@@ -59,11 +49,14 @@ export function handleMedia(targetOf: (window?: number) => Target): void {
     // A page a chat rendered (main/renders.ts), which is the app's own, not the daemon's.
     if (host.kind === 'render') return renderResponse(url.pathname.replace(/^\//, ''));
     let path: string;
-    if (host.kind === 'api') {
+    if (host.kind === 'thumb') {
+      // A screenshot's or recording's thumbnail, for a gallery's card.
+      path = `/v1/media/${encodeURIComponent(decodeURIComponent(url.pathname.replace(/^\//, '')))}/thumb`;
+    } else if (host.kind === 'api') {
       // A picture sent in a chat or in a pull request, or a Hatch page, and nothing else of the daemon's API.
-      if (pullImage.test(url.pathname)) path = url.pathname + url.search;
-      else if (chatImage.test(url.pathname) || artifactPage.test(url.pathname)) path = url.pathname;
-      else return new Response('not found', { status: 404, headers: cors });
+      const allowed = apiPath(url);
+      if (allowed === null) return new Response('not found', { status: 404, headers: cors });
+      path = allowed;
     } else {
       const [id = '', ...rest] = url.pathname.replace(/^\//, '').split('/');
       const sub = rest.map(decodeURIComponent).join('/');

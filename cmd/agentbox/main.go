@@ -3,11 +3,14 @@
 package main
 
 import (
+	"agentbox/internal/leadsandbox"
 	"os"
 
 	"agentbox/internal/cli"
+	"agentbox/internal/homehost"
 	"agentbox/internal/hostvm"
 	"agentbox/internal/hostwsl"
+	"agentbox/internal/iossim"
 )
 
 func main() {
@@ -16,11 +19,29 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "machines" {
 		os.Exit(cli.Execute())
 	}
+	// `agentbox home-host` is the user's computer's, wherever the daemon runs:
+	// it runs the Home chat's AI tool there, for the daemon (homehost).
+	if len(os.Args) > 1 && os.Args[1] == "home-host" {
+		os.Exit(homehost.Main(os.Args[2:], cli.Version()))
+	}
+	// `agentbox lead-sandbox` runs an AgentBox server's leads apart from its
+	// hub (serve, in the leads' container), and starts them there (exec, for
+	// the daemon): no daemon, VM or front end of its own.
+	if len(os.Args) > 1 && os.Args[1] == leadsandbox.Command {
+		os.Exit(leadsandbox.Main(os.Args[2:]))
+	}
+	// The iOS Simulator's helper runs beside the simulator, on the Mac,
+	// which the front end starts there (internal/iossim).
+	if len(os.Args) > 1 && os.Args[1] == iossim.HelperCommand {
+		os.Exit(iossim.Main(os.Args[2:], cli.Version()))
+	}
 	// `agentbox snap` and `agentbox browser-cookies` are the user's machine's
 	// too, VM or not: the window they capture and the export they read are
 	// here. They reach the daemon in the VM through its socket, forwarded to
-	// its usual path, and never start one here.
-	if len(os.Args) > 1 && (os.Args[1] == "snap" || os.Args[1] == "browser-cookies") && hostvm.Front() {
+	// its usual path, and never start one here. So is `agentbox ssh-config`:
+	// the ssh config and key it writes are this machine's, for its ssh and
+	// editors, whose ProxyCommand (ssh-proxy) is then forwarded to the VM.
+	if len(os.Args) > 1 && (os.Args[1] == "snap" || os.Args[1] == "browser-cookies" || os.Args[1] == "ssh-config") && hostvm.Front() {
 		_ = os.Setenv("AGENTBOX_NO_AUTOSTART", "1")
 		os.Exit(cli.Execute())
 	}

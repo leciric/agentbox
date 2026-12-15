@@ -27,10 +27,42 @@ A QR code pairs one phone, within ten minutes. A phone that isn't paired sees on
 itself. Unpairing a phone, from Settings, `agentbox phone revoke` or the phone itself, cuts it off at
 once, open chat included.
 
+### What a paired phone may do
+
+Each paired phone has its own switches in **Settings → Phone**, under its name:
+
+- **Read**: projects, chats, the review, pull requests with their checks and labels, and each
+  project's todo list.
+- **Chat**: send messages, start, pause and stop an agent.
+- **Answer questions**: agents' questions and permission requests; mark work reviewed or ask for
+  changes.
+- **Keep todos**: add, check off, reorder and delete a project's todos. Starting a todo as an agent's
+  task stays on the computer.
+- **Merge and label pull requests**: off until you turn it on. Merge a pull request, at once or when
+  its checks pass, each merge confirmed on the phone too; and put labels on it or take them off.
+
+A new phone gets everything but merging. A phone paired before **Keep todos** existed doesn't have
+it until you turn it on.
+
 The phone connects to port 7780 (`agentbox phone on --port <port>` moves it). If a firewall runs on
 the computer, it has to let that port in from the local network.
 
+AgentBox runs in a VM, whose network a phone can't reach: AgentBox opens the port on the computer
+itself, on Linux, on a Mac and on Windows alike, and passes what the phone sends on to the VM.
+
+- **On Windows**, the app opens it, so a phone reaches AgentBox while the app is open. The first time,
+  Windows Firewall asks whether to allow `agentbox.exe`: allow it on private networks. If it was
+  turned down, or the computer is on a network Windows calls public, **Settings → Phone** says so and
+  what to allow (Windows Security → Firewall & network protection → Allow an app through firewall).
+- **On a Mac**, if the firewall is on (System Settings → Network → Firewall), macOS may ask whether
+  `agentbox` may accept incoming network connections: allow it. **Settings → Phone** says when the
+  firewall blocks it.
+
 ## From anywhere
+
+The simplest way is [AgentBox Connect](connect.md): sign the computer in under **Settings →
+Connect**, then sign in to the same account in the AgentBox app on your phone, with nothing to pair.
+The rest of this section is for doing it without an account.
 
 On the local network only, the phone stops working once you leave the house. **Reach from anywhere**
 puts the same page on an https address on the internet, through a
@@ -41,6 +73,17 @@ to Cloudflare, and Cloudflare brings the phone's requests back through that conn
 In the app: **Settings → Phone**, turn on **Reach from anywhere**. The first time, AgentBox downloads
 Cloudflare's `cloudflared` (about 40 MiB, checked against the release's published checksum). Once
 the tunnel is up, the QR code carries its https address; pair the phone with it as usual.
+
+### Which way the app goes
+
+You never pick a route. A paired computer tells the AgentBox app every address it is reached at: its
+local network (and tailnet) addresses, its tunnel, AgentBox Connect, a hub. The app keeps them and
+uses the first that works, in that order. At home it switches to the local network by itself; out
+of the house it falls back to the tunnel or Connect, and moves back up when the faster way answers
+again. **Settings** in the app shows which one it is using.
+
+Before the app sends its token to an address, the computer there has to prove that it is the one
+the phone paired with. An address that now belongs to some other machine gets nothing.
 
 ```bash
 agentbox phone tunnel on       # turn it on (and chatting from a phone), and print a QR code
@@ -55,7 +98,9 @@ and the tunnel's token: the phone's traffic goes through Cloudflare straight to 
 through the hub, and phones still pair with a QR code from this computer, which the hub can't make.
 Choose it in **Settings → Phone → Stable address (via hub)**, or `agentbox phone tunnel on --hub`.
 A hub gives out addresses only once whoever runs it gives it a Cloudflare zone (see the hub's
-README); one that doesn't leaves you on a quick tunnel.
+README); one that doesn't leaves you on a quick tunnel. A hub on Tailscale gives an address in
+your tailnet instead, which only your devices reach, with Tailscale on: see
+[Tailscale instead of Cloudflare](hub.md#tailscale-instead-of-cloudflare).
 
 Otherwise it's a **quick tunnel**: no Cloudflare account, on a random `trycloudflare.com` address
 that changes every time AgentBox starts. A phone's pairing belongs to the address it paired on, so
@@ -80,6 +125,30 @@ without a QR code you made in the last ten minutes, and each code pairs one phon
 unknown phones are counted by address, and an address that keeps getting them wrong is turned away
 for a few minutes. Over the tunnel the connection is https all the way to the phone, and the phone's
 pairing cookie is only ever sent over https. A paired phone still reaches only the chats.
+
+## Keeping it on the home screen
+
+Over the https address of **Reach from anywhere**, the phone page installs as an app of its own, with
+AgentBox's icon, opening full screen without the browser's bars:
+
+- **Android** (Chrome): the page offers **Install AgentBox**, at the bottom of the pairing page and of
+  the chat list; or use Chrome's menu → **Add to Home screen**.
+- **iPhone and iPad** (Safari): **Share → Add to Home Screen**.
+
+An app installed on an iPhone doesn't share Safari's cookies, so it isn't paired even when Safari
+was: open it, make a new QR code on the computer (**Pair a phone** in Settings → Phone, or
+`agentbox phone pair`), and either tap **Scan the QR code**, which uses the phone's camera from inside
+the app, or paste the pairing link (the computer shows it under the QR code, with a button that copies
+it) into **Or paste the pairing link**. Android's installed app shares Chrome's pairing.
+
+The app keeps its own copy of the page, its scripts, styles, fonts and icons (a service worker), so
+it opens without a network and says when it can't reach AgentBox. Chats, pairing and everything else
+the daemon answers always come from the daemon, never from that copy. When the app on the computer
+updates, the daemon's page changes version and phones drop the old copy the next time they open it.
+
+On the local network's plain HTTP, browsers don't install pages as apps (a service worker needs
+https), and the phone's camera can't be used from the page either: the page says so, and pairing
+works as before, by opening the QR code's link with the phone's own camera app.
 
 ## Plain HTTP
 
