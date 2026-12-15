@@ -824,6 +824,7 @@ var shareNever = []struct {
 	{"stopping agents, or deleting past agents, of every project at once", regexp.MustCompile(`^POST /v1/(agents/stop|archived-agents/delete)/?$`)},
 	{"forking or remaking agents, which its slots can't count yet: make a new agent", regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(fork|recreate)/?$`)},
 	{"pools, which a pool token connects", regexp.MustCompile(`^\S+ /v1/pools(/|$)`)},
+	{"the owner's other machines, which only the owner runs agents on", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/machines/?$`)},
 	{"scheduled tasks, whose agents its slots can't count", regexp.MustCompile(`^\S+ /v1/projects/[^/]+/schedules(/|$)`)},
 }
 

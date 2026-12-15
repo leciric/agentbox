@@ -5,11 +5,12 @@
 // keeps the tray icon (tray.ts).
 import { isSafeExternalUrl } from './externalurl';
 import { openConnectWindow } from './connectwindow';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
+import { app, BrowserWindow, clipboard, nativeImage, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import { arch, hostname } from 'node:os';
+import { arch, homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { AppLog, captureConsole, reportSections, type AppError } from './applog';
+import { refreshIntegration } from './appimageintegration';
 import { agentboxBin, cliStatus, installCli } from './cli';
 import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, setTarget, type SavedHub, type Target } from './connection';
 import {
@@ -507,6 +508,11 @@ void app.whenReady().then(async () => {
   createWindow();
   tray.start();
   registerSnapShortcut();
+  // After an update the launcher still has the old icon: refresh what's there.
+  void refreshIntegration(
+    { appImage: process.env.APPIMAGE, appDir: process.env.APPDIR, home: homedir() },
+    { resize: (png, size) => nativeImage.createFromBuffer(png).resize({ width: size, height: size, quality: 'best' }).toPNG() },
+  ).catch(() => {});
   // The relay answers at once, whether or not WSL does: it only reaches into
   // the distro on the first request.
   if (onWindows) await startRelay(agentboxBin()).catch(() => {});

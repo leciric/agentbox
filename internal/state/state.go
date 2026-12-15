@@ -2194,6 +2194,10 @@ var migrations = []string{
 	// reads phones_hub_revoked any more. The hub_session and hub_account
 	// columns of phones, and their index, stay, unused.
 	`DROP TABLE phones_hub_revoked`,
+	// A Connect session another computer of the account redeemed says which
+	// computer, so its lead may direct agents here (connectlead.go); a phone's
+	// stays ''.
+	`ALTER TABLE phones ADD COLUMN connect_machine TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

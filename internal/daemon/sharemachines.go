@@ -289,7 +289,7 @@ func (s *Server) shareMachines(ctx context.Context, project string) []api.Machin
 			continue
 		}
 		m := s.shareMachine(p.ID)
-		out = append(out, api.Machine{ID: shareOriginPrefix + p.ID, Name: p.Name, Online: m != nil, Shared: true})
+		out = append(out, api.Machine{ID: shareOriginPrefix + p.ID, Name: p.Name, Online: m != nil, Shared: true, From: api.MachineFromShare})
 		i := len(out) - 1
 		switch {
 		case m == nil:

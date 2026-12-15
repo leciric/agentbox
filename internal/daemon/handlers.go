@@ -1335,6 +1335,9 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
+	if strings.TrimSpace(req.Machine) != "" {
+		return s.createAgentOnMachine(w, r, req) // connectlead.go
+	}
 	return s.createAgentFrom(w, r, req, false)
 }
 

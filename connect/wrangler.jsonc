@@ -15,7 +15,7 @@
       "binding": "DB",
       "database_name": "agentbox-connect",
       // Printed by `npx wrangler d1 create agentbox-connect`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "16760a1f-65e0-4996-912d-b023fcbaf55b",
       "migrations_dir": "migrations"
     }
   ],
@@ -30,7 +30,7 @@
     "ORIGIN_PORT": "7783",
     "MAX_MACHINES": "10",
     "GITHUB_CLIENT_ID": "",
-    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_CLIENT_ID": "453914473607-frvks6ue4i4jr5gkvp30ovu7t4p8ecls.apps.googleusercontent.com",
     // Empty lets anyone sign in; otherwise a comma-separated list of
     // addresses and @domains.
     "ALLOWED_EMAILS": ""

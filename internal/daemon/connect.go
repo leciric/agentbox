@@ -916,7 +916,14 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 	}
 	delete(l.creds, req.Credential)
 	l.mu.Unlock()
-	p, token, err := s.store.AddConnectPhone(ctx, cr.name, cr.jkt)
+	// The service asks for another computer of the account as the device
+	// "machine_<id>" (connect/src/index.ts, machineBootstrap): its session
+	// may direct agents here (connectlead.go); a phone's may not.
+	machine, _ := strings.CutPrefix(cr.device, connectMachineDevice)
+	if machine == cr.device {
+		machine = ""
+	}
+	p, token, err := s.store.AddConnectPhone(ctx, cr.name, cr.jkt, machine)
 	if err != nil {
 		writeLANError(w, http.StatusInternalServerError, err.Error())
 		return
