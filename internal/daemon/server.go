@@ -456,6 +456,8 @@ type Server struct {
 	health    healthStats    // what the next health event counts (healthevent.go)
 	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
 	connect   *connectState  // AgentBox Connect, the hosted sign-in (connect.go)
+	// connectList is the account's other Connect computers, for their leads (connectlead.go).
+	connectList connectComputers
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).

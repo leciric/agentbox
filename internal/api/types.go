@@ -2684,7 +2684,8 @@ type Machine struct {
 	Hostname string `json:"hostname,omitempty"`
 	// HasProject is whether it has this project, found by its repository's
 	// URL, and Project what the project is called there. A machine without
-	// it clones it when the lead first creates an agent on it.
+	// it clones it when the lead first creates an agent on it, unless it is a
+	// Connect computer, which never clones one.
 	HasProject bool   `json:"hasProject"`
 	Project    string `json:"project,omitempty"`
 	// Error is why the machine couldn't be asked, when it couldn't.
@@ -2693,7 +2694,17 @@ type Machine struct {
 	// shared with, not one of the hub account's: its agents run on that
 	// person's AI accounts and GitHub access.
 	Shared bool `json:"shared,omitempty"`
+	// From is where it is one of this machine's: the hub account, AgentBox
+	// Connect, or a paired AgentBox (MachineFrom*).
+	From string `json:"from,omitempty"`
 }
+
+// Where a Machine comes from.
+const (
+	MachineFromHub     = "hub"
+	MachineFromConnect = "connect"
+	MachineFromShare   = "share"
+)
 
 // RetireAdvice is whether an agent can be retired, and what would keep its
 // work. An agent's deliverable is its branch, which outlives the agent.

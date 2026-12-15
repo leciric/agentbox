@@ -2631,6 +2631,7 @@ export interface Machine {
   project?: string;
   error?: string;
   shared?: boolean;
+  from?: string;
 }
 
 export interface RemoteAgentsChange {
