@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { agentboxBin, daemonVersion } from './cli';
-import { isLocal, requestOptions } from './connection';
+import { currentTarget, isLocal, requestOptions, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
 import { staleSocketRetry } from './staleSocket';
@@ -20,17 +20,21 @@ import { isOutdated, type StaleDaemon, StaleTracker } from './staledaemon';
 
 export { socketPath };
 
+// The daemon this app starts, checks and stops is always this machine's,
+// whichever environment the window in front manages.
+const local: Target = { kind: 'local' };
+
 export interface ApiResponse {
   status: number;
   body: string;
   contentType: string;
 }
 
-// request sends an API request to the current environment: this machine's
-// daemon, or one on a hub.
-export function request(method: string, path: string, body?: unknown, retried = false): Promise<ApiResponse> {
+// request sends an API request to an environment: this machine's daemon, or
+// one on a hub; the current one (the window in front's) when none is given.
+export function request(method: string, path: string, body?: unknown, target: Target = currentTarget(), retried = false): Promise<ApiResponse> {
   const payload = body === undefined ? undefined : JSON.stringify(body);
-  const { module, options } = requestOptions(path);
+  const { module, options } = requestOptions(path, target);
   const headers: Record<string, string | number> = {
     ...(options.headers as Record<string, string>),
     ...(payload === undefined ? {} : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }),
@@ -42,7 +46,7 @@ export function request(method: string, path: string, body?: unknown, retried = 
       res.on('error', reject);
       res.on('end', () => {
         // On Windows the relay answers for a daemon it couldn't reach.
-        if (onWindows && isLocal() && relayRefused(res.statusCode ?? 0, res.headers)) {
+        if (onWindows && isLocal(target) && relayRefused(res.statusCode ?? 0, res.headers)) {
           let reason = "the AgentBox daemon isn't running";
           try {
             reason = JSON.parse(Buffer.concat(chunks).toString('utf8')).error ?? reason;
@@ -63,7 +67,7 @@ export function request(method: string, path: string, body?: unknown, retried = 
     req.setTimeout(idle, () => req.destroy(new DaemonTimeoutError(method, path, idle)));
     req.on('error', (err) => {
       // A pooled socket the far end closed while idle: once more, on a new one.
-      if (!retried && staleSocketRetry(method, err, req.reusedSocket)) resolve(request(method, path, body, true));
+      if (!retried && staleSocketRetry(method, err, req.reusedSocket)) resolve(request(method, path, body, target, true));
       else reject(err);
     });
     req.end(payload);
@@ -85,7 +89,7 @@ let reached = false;
 async function probe(): Promise<Probe> {
   let found: Probe;
   try {
-    found = probeOf(await request('GET', '/v1/version'));
+    found = probeOf(await request('GET', '/v1/version', undefined, local));
   } catch (err) {
     found = probeOf(undefined, err);
   }
@@ -179,7 +183,7 @@ function stale(): StaleTracker | undefined {
   tracker ??= new StaleTracker(
     version,
     {
-      version: async () => (JSON.parse((await request('GET', '/v1/version')).body) as { version?: string }).version,
+      version: async () => (JSON.parse((await request('GET', '/v1/version', undefined, local)).body) as { version?: string }).version,
       runningJobs,
       restart: async () => void (await restart(true)),
       publish: (s) => staleListeners.forEach((fn) => fn(s)),
@@ -230,7 +234,7 @@ async function checkStale(): Promise<void> {
   if (!isLocal()) return tracker?.clear();
   let info: { version?: string; groups?: number[]; incus?: boolean };
   try {
-    info = JSON.parse((await request('GET', '/v1/version')).body);
+    info = JSON.parse((await request('GET', '/v1/version', undefined, local)).body);
   } catch {
     return; // not running: the first request starts the current one
   }
@@ -268,18 +272,18 @@ export async function restartDaemon(): Promise<boolean> {
 // alone, and the switch waits.
 export async function stopHostDaemon(onOutput: (text: string) => void): Promise<void> {
   if (!(await answers())) return;
-  const jobs = JSON.parse((await request('GET', '/v1/jobs')).body) as { status: string }[];
+  const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   if (jobs.some((job) => job.status === 'running')) {
     throw new Error(t('web.main.daemonRunningJobs'));
   }
   onOutput("$ agentbox daemon stop    # this machine's own daemon, for the VM's\n");
-  await request('POST', '/v1/shutdown');
+  await request('POST', '/v1/shutdown', undefined, local);
   for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   if (await answers()) throw new Error(t('web.main.daemonDidntStop'));
 }
 
 async function runningJobs(): Promise<number> {
-  const jobs = JSON.parse((await request('GET', '/v1/jobs')).body) as { status: string }[];
+  const jobs = JSON.parse((await request('GET', '/v1/jobs', undefined, local)).body) as { status: string }[];
   return jobs.filter((job) => job.status === 'running').length;
 }
 
@@ -287,7 +291,7 @@ async function runningJobs(): Promise<number> {
 // jobs going and isn't forced to.
 async function restart(force = false): Promise<boolean> {
   if (!force && (await runningJobs()) > 0) return false;
-  await request('POST', '/v1/shutdown');
+  await request('POST', '/v1/shutdown', undefined, local);
   for (let i = 0; i < 300 && (await answers()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
   await ensureDaemon();
   return true;

@@ -85,6 +85,7 @@ import { FirstRun, firstRunMark, setFirstRunMark } from "./components/FirstRun";
 import { useHostTheme } from "./lib/theme";
 import { useCustomization } from "./lib/customization";
 import { lastSeenVersion, markSeen, shouldShowAutomatically } from "./lib/whatsnew";
+import { leadsAlerts, reportRoute } from "./lib/windows";
 import { WorkPage } from "./components/WorkView";
 import { markOpen } from "./lib/appTiming";
 import { RecapView } from "./components/RecapView";
@@ -115,11 +116,14 @@ export type View =
   // Settings.cockpitMode: every project's lead and agent at once.
   | { kind: "cockpit" };
 
-// initial is the view the app opens on: Home, except in the dev preview
-// (dev/preview.tsx's ?app=), which opens it where a scenario points.
+// initial is the view the window opens on: Home, or where this window was when
+// the app last closed, or what was opened in a new window (lib/windows.ts); in
+// the dev preview (dev/preview.tsx's ?app=), where a scenario points.
 export function App({ initial }: { initial?: View } = {}) {
   const t = useT();
   const [view, setView] = useState<View>(initial ?? { kind: "home" });
+  // Each window remembers its page for the next launch (main/windows.ts).
+  useEffect(() => reportRoute(view), [view]);
   // This window's presence lease (lib/presence.ts): the project or agent on
   // screen, so the daemon's housekeeping backs off for the rest.
   useEffect(() => startPresence(), []);
@@ -231,7 +235,9 @@ export function App({ initial }: { initial?: View } = {}) {
   // fullPage: the first run or the setup is the page, with nothing of the
   // app's own beside it.
   const fullPage = firstRun || !!setup;
-  const seen = useRef<string | null>(null);
+  // An agent this window shows that is gone goes back to its project; a
+  // window reopened on an agent that went meanwhile too.
+  const seen = useRef<string | null>(initial?.kind === "agent" ? initial.ref : null);
   const queryClient = useQueryClient();
   // AgentBox wears the theme of the desktop it runs on, unless that is turned
   // off in Settings. Here, at the root, because it styles the whole window.
@@ -506,7 +512,9 @@ export function App({ initial }: { initial?: View } = {}) {
     );
     // A finish's chime is the ready alert's (useReadyAlerts): only a question
     // or an error sounds here.
-    if (mayNotify(kind, "sound")) playReadySound();
+    // With several windows on this computer, only the one last in front
+    // sounds, and the main process shows its OS notification only.
+    if (mayNotify(kind, "sound") && leadsAlerts()) playReadySound();
     if (mayNotify(kind, "system"))
       void window.agentbox.notify({ id: n.id, ...noticeText(n, projectName) });
   };

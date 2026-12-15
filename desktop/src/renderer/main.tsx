@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { initialRoute } from './lib/windows';
 import { AppCrash } from './components/AppCrash';
 import { SettledToasts } from './components/chat/SettledToasts';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -62,7 +63,7 @@ function Root() {
       {/* A render error anywhere the app has no closer boundary shows what
           happened and a way back, not a black window (components/AppCrash). */}
       <ErrorBoundary fallback={(error, retry) => <AppCrash error={error} retry={retry} />}>
-        <App />
+        <App initial={initialRoute()} />
       </ErrorBoundary>
       <Toasts />
       <SettledToasts />

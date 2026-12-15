@@ -3,6 +3,7 @@
 // Settings at it. Matching and ranking are lib/palette.ts's.
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import {
+  AppWindow,
   BellOff,
   BellRing,
   Bot,
@@ -68,6 +69,7 @@ import { setSheetOpen } from '../lib/shortcuts';
 import type { AgentPlaceName } from '../lib/tabs';
 import { startTour, welcomeTour } from '../lib/tours';
 import { errorMessage } from '../lib/utils';
+import { canOpenWindows, openWindow } from '../lib/windows';
 import { computerName, computersGroups, routeLine, useComputers, useOpenComputer } from './Computers';
 import { shareGroups } from './ShareSettings';
 import { projectSettingGroups } from './ProjectSettings';
@@ -199,6 +201,8 @@ export function usePaletteCommands(ctx: PaletteContext, queryClient: QueryClient
     action('new-agent', Plus, () => ctx.newAgent(currentProject(ctx.view) ?? '')),
     action('new-task', ListTodo, () => openNewTask(), { keys: ['Mod', 'N'] }),
     action('add-project', FolderPlus, () => ctx.addProject()),
+    // Another window, in the desktop app (lib/windows.ts); the menu's shortcut.
+    ...(canOpenWindows() ? [action('new-window', AppWindow, () => openWindow(), { keys: ['Shift', 'Mod', 'N'] })] : []),
     project('fan-out', Users, (name) => openFanOut({ project: name })),
 
     // An agent's machine.

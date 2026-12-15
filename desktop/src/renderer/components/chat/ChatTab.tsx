@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { View } from '../../App';
 import { ChatPeople } from '../People';
-import { ArrowDown, Archive, CloudOff, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { AppWindow, ArrowDown, Archive, CloudOff, Ellipsis, EyeOff, FolderTree, LoaderCircle, MessageSquarePlus, Play, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
+import { canOpenWindows, openWindow } from '../../lib/windows';
 import type { Wake } from '../v2/ReviewV2';
 import { asleep, chatKey, chatLoadRetry, loadErrorMessage, dropWindow, fetchThread, isSilent, loadOlder, loadWindowNewer, loadWindowOlder, sessionShown, takesMessages, toolsReload } from '../../lib/chat';
 import { useT, type MessageKey } from '../../lib/i18n';
@@ -477,6 +479,14 @@ export function ChatTab({
   );
 }
 
+// chatRoute is the page a chat is on: the Home chat's, a project's lead's
+// (its project's chat), or an agent's.
+function chatRoute(ref: string): View {
+  if (isHomeChat(ref)) return { kind: 'homeChat' };
+  if (isProjectChat(ref)) return { kind: 'project', project: ref.split('/')[0], tab: 'chat' };
+  return { kind: 'agent', ref, tab: 'chat' };
+}
+
 // The chat's controls live in its page's ⋯ menu, not in a row of buttons over
 // it: useChatMenu gives a caller (AgentView, ProjectView, HomeChatPanel) the
 // chat's items for its menu — Find in chat, Files, New chat, Reload tools —
@@ -530,6 +540,11 @@ export function useChatMenu(agent: T.Agent | undefined): { items: ReactNode; but
       {hasFiles(agent.ref) && (
         <MenuItem icon={FolderTree} hint={shortcut('P')} onSelect={() => openPanelOn(agent.ref, 'files', agent.ref)} data-files-toggle>
           {t('files.panel.files')}
+        </MenuItem>
+      )}
+      {canOpenWindows() && (
+        <MenuItem icon={AppWindow} onSelect={() => openWindow(chatRoute(agent.ref))} data-chat-new-window>
+          {t('window.openInNew')}
         </MenuItem>
       )}
       {newChatItem}

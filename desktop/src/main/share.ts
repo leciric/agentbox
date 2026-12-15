@@ -5,13 +5,14 @@ import { rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, dialog, shell, type BrowserWindow } from 'electron';
 import { download, localName } from './chatfiles';
+import type { Target } from './connection';
 import { t } from '../shared/i18n/index.ts';
 
 // sharePath is the one daemon path this reads: an agent's page.
 export const sharePath = /^\/v1\/agents\/[^/]+\/[^/]+\/share$/;
 
 // saveShare answers where the page was saved, or '' when the user didn't pick a place.
-export async function saveShare(win: BrowserWindow | undefined, path: string, name: string): Promise<string> {
+export async function saveShare(win: BrowserWindow | undefined, path: string, name: string, target: Target): Promise<string> {
   if (!sharePath.test(path)) throw new Error('not an agent page');
   const options = {
     title: t('main.sharePage'),
@@ -21,7 +22,7 @@ export async function saveShare(win: BrowserWindow | undefined, path: string, na
   const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
   if (picked.canceled || !picked.filePath) return '';
   const part = `${picked.filePath}.part`;
-  await download(path, part).catch(async (err: unknown) => {
+  await download(path, part, target).catch(async (err: unknown) => {
     await rm(part, { force: true });
     throw err;
   });

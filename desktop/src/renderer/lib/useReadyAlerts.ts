@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type * as T from '../../shared/api';
 import { useReviewHead } from './inboxPages';
 import { mayNotify } from './notifyPrefs';
+import { leadsAlerts } from './windows';
 import { batch, detectNewlyReady, playReadySound, useReviewing } from './reviewAlert';
 
 // useReadyAlerts watches Ready to review (every project's, the newest page of
@@ -18,7 +19,8 @@ export function useReadyAlerts(onReady: (items: T.ReviewItem[]) => void) {
   onReadyRef.current = onReady;
   const pending = useRef<ReturnType<typeof batch<T.ReviewItem>> | null>(null);
   pending.current ??= batch<T.ReviewItem>(1500, (items) => {
-    if (mayNotify('review', 'sound')) playReadySound();
+    // One window per computer chimes (lib/windows.ts).
+    if (mayNotify('review', 'sound') && leadsAlerts()) playReadySound();
     onReadyRef.current(items);
   });
   // When it was last turned on: a list read before then is the baseline's
