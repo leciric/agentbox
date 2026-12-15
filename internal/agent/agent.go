@@ -1303,13 +1303,17 @@ func (m *Manager) ClaudeAccountFor(p state.Project, account string) (string, err
 		return "", err
 	}
 	if len(p.ClaudeAccounts) > 0 && !slices.Contains(p.ClaudeAccounts, name) {
-		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
+		return "", fmt.Errorf("%s may only use the Claude Code accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts", p.Name, strings.Join(p.ClaudeAccounts, ", "), name)
 	}
 	return name, nil
 }
 
 func (m *Manager) resolveClaudeAccount(p state.Project, account string) (string, error) {
-	for _, name := range []string{account, p.ClaudeAccount} {
+	if len(p.Allowed["claude"]) == 0 && len(p.ClaudeAccounts) > 0 {
+		// A Project made in code before Allowed, with only ClaudeAccounts.
+		p.Allowed = state.AccountLists{"claude": p.ClaudeAccounts}
+	}
+	for _, name := range []string{account, p.ClaudeAccount, m.allowedDefault(p, "claude", "")} {
 		if name == "" {
 			continue
 		}

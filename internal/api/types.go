@@ -77,6 +77,11 @@ type Project struct {
 	CursorAccount    string            `json:"cursorAccount"`
 	GeminiAccount    string            `json:"geminiAccount"`
 	CopilotAccount   string            `json:"copilotAccount"`
+	// AllowedAccounts are the accounts of each AI tool the project's agents
+	// and chat may use, by tool ("claude", "codex", "cursor", "gemini",
+	// "copilot", or "opencode/<provider>"); a tool it doesn't list may use
+	// every account. Set under Settings → AI accounts.
+	AllowedAccounts map[string][]string `json:"allowedAccounts"`
 	// Autonomy is how much this project's chat does on its own: "ask" (propose
 	// and wait for you) or "on" (act, within a budget of turns).
 	Autonomy string `json:"autonomy"`
@@ -399,6 +404,11 @@ type UpdateProjectRequest struct {
 	CursorAccount    *string            `json:"cursorAccount,omitempty"`
 	GeminiAccount    *string            `json:"geminiAccount,omitempty"`
 	CopilotAccount   *string            `json:"copilotAccount,omitempty"`
+	// AllowedAccounts replaces, for each tool it names (as
+	// Project.AllowedAccounts keys them), the accounts the project's agents
+	// and chat may use; an empty list allows every account. Each must
+	// include the tool's default, as it is after this request's defaults.
+	AllowedAccounts map[string][]string `json:"allowedAccounts,omitempty"`
 	// MoveClaudeAgents, alongside ClaudeAccount, also moves the project's
 	// agents still on the account it replaces to the new one; ignored without
 	// ClaudeAccount, and when there's nothing on the old account to move.

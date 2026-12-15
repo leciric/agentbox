@@ -570,22 +570,22 @@ func TestLeadFollowsTheProjectsClaudeAccount(t *testing.T) {
 		t.Errorf("moving the lead to another account lost its conversation: %v", err)
 	}
 
-	// A project that leaves nothing it may use is refused, rather than left
-	// running its chat on an account it no longer allows.
+	// A project whose list leaves out the machine's default runs its chat on
+	// an account it allows, rather than on the default or not at all.
 	if err := f.st.SetProjectClaudeAccounts(ctx, "hello-stack", "", []string{"personal"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.m.Creds.SetDefaultClaudeAccount("default"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.m.EnsureLead(ctx, "hello-stack"); err == nil || !strings.Contains(err.Error(), `not "default"`) {
+	if _, err := f.m.EnsureLead(ctx, "hello-stack"); err != nil {
 		t.Errorf("EnsureLead() on a project that doesn't allow the default account: %v", err)
 	}
-	if err := f.m.ReconfigureLead(ctx, "hello-stack"); err == nil {
-		t.Error("ReconfigureLead() says nothing about an account the project doesn't allow")
+	if err := f.m.ReconfigureLead(ctx, "hello-stack"); err != nil {
+		t.Errorf("ReconfigureLead(): %v", err)
 	}
 	if got := stored(); got != "personal" {
-		t.Errorf("a refused account moved the lead to %q", got)
+		t.Errorf("the lead moved to %q, want the account the project allows", got)
 	}
 }
 

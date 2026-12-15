@@ -15,10 +15,11 @@ import { JobProgress } from './JobProgress';
 import { Select, SelectOption } from './ui/select';
 import { Switch } from './ui/switch';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
-import { ClaudeAccountState, ToolAccountState } from './ProjectAccounts';
+import { ToolAccountState } from './ProjectAccounts';
 import { AIIcon, aiLabel } from './state';
 import { accountsOf } from './ToolAccounts';
 import { useServer } from './ServerOff';
+import { openSettingsSection } from './SettingsPage';
 
 // A project is a repository that's already there, one AgentBox starts (a
 // new folder, git init on main and an initial commit, so agents have
@@ -74,13 +75,7 @@ export function AddProjectDialog({
   const clonePath = !server && looksLikeLink(url.trim()) ? joinPath(cloneParent.trim(), repoName(url.trim())) : '';
   // "" is this machine's default account, which is what a project gets until
   // it picks one; the accounts only show up when there is a choice to make.
-  const [claudeAccount, setClaudeAccount] = useState('');
   const [githubAccount, setGitHubAccount] = useState('');
-  const [codexAccount, setCodexAccount] = useState('');
-  const [cursorAccount, setCursorAccount] = useState('');
-  const [geminiAccount, setGeminiAccount] = useState('');
-  const [copilotAccount, setCopilotAccount] = useState('');
-  const [openCodeAccounts, setOpenCodeAccounts] = useState<Record<string, string>>({});
   // The AI tool the project's agents run when they name none; "" keeps what
   // every project does without one (Project.agentTool).
   const [agentTool, setAgentTool] = useState('');
@@ -107,13 +102,7 @@ export function AddProjectDialog({
   // folder itself, which git would be slow in there (D91).
   const onWindowsDrive = mode === 'existing' && !remote && windowsDrive.test(path.trim());
   const accounts = {
-    claudeAccount: claudeAccount || undefined,
     githubAccount: githubAccount || undefined,
-    codexAccount: codexAccount || undefined,
-    cursorAccount: cursorAccount || undefined,
-    geminiAccount: geminiAccount || undefined,
-    copilotAccount: copilotAccount || undefined,
-    openCodeAccounts: Object.values(openCodeAccounts).some(Boolean) ? openCodeAccounts : undefined,
     agentPRs: agentPRs ? undefined : false,
   };
   const added = async (project: T.Project) => {
@@ -176,13 +165,7 @@ export function AddProjectDialog({
     setName('');
     setParent('');
     setFolderName('');
-    setClaudeAccount('');
     setGitHubAccount('');
-    setCodexAccount('');
-    setCursorAccount('');
-    setGeminiAccount('');
-    setCopilotAccount('');
-    setOpenCodeAccounts({});
     add.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -405,47 +388,21 @@ export function AddProjectDialog({
             <fieldset className="grid min-w-0 gap-2" data-project-accounts>
               <legend className="mb-1 text-ui font-medium text-secondary">{t('project.add.accountsLabel')}</legend>
               <p className="-mt-1 text-xs text-subtle">{t('project.add.accountsHint')}</p>
-              {claudeAccounts.length > 0 && (
-                <AccountRow tool="claude" label={aiLabel('claude')} accounts={claudeAccounts} value={claudeAccount} onChange={setClaudeAccount}>
-                  <ClaudeAccountState chosen={claudeAccount} />
-                </AccountRow>
-              )}
-              {codexAccounts.length > 0 && (
-                <AccountRow tool="codex" label={aiLabel('codex')} accounts={codexAccounts} value={codexAccount} onChange={setCodexAccount}>
-                  <ToolAccountState accounts={codexAccounts} chosen={codexAccount} />
-                </AccountRow>
-              )}
-              {providers.map((provider) => {
-                  const mine = openCodeAll.filter((a) => a.provider === provider);
-                  const value = openCodeAccounts[provider] ?? '';
-                  return (
-                    <AccountRow
-                      key={provider}
-                      tool="opencode"
-                      label={`${aiLabel('opencode')} · ${provider}`}
-                      accounts={mine}
-                      value={value}
-                      onChange={(v) => setOpenCodeAccounts((was) => ({ ...was, [provider]: v }))}
+              {/* The AI tools' accounts aren't chosen here: Settings → AI
+                  accounts says which each project may use, all in one place. */}
+              <p className="text-caption leading-snug text-subtle" data-ai-accounts-note>
+                {t.rich('project.add.aiAccountsNote', {
+                  link: (c) => (
+                    <button type="button" className="font-medium text-brand-300 hover:underline" onClick={() => {
+                        onOpenChange(false);
+                        openSettingsSection('accounts', 'project-accounts');
+                      }}
                     >
-                      <ToolAccountState accounts={mine} chosen={value} />
-                    </AccountRow>
-                  );
+                      {c}
+                    </button>
+                  ),
                 })}
-              {cursorAccounts.length > 0 && (
-                <AccountRow tool="cursor" label={aiLabel('cursor')} accounts={cursorAccounts} value={cursorAccount} onChange={setCursorAccount}>
-                  <ToolAccountState accounts={cursorAccounts} chosen={cursorAccount} />
-                </AccountRow>
-              )}
-              {geminiAccounts.length > 0 && (
-                <AccountRow tool="gemini" label={aiLabel('gemini')} accounts={geminiAccounts} value={geminiAccount} onChange={setGeminiAccount}>
-                  <ToolAccountState accounts={geminiAccounts} chosen={geminiAccount} />
-                </AccountRow>
-              )}
-              {copilotAccounts.length > 0 && (
-                <AccountRow tool="copilot" label={aiLabel('copilot')} accounts={copilotAccounts} value={copilotAccount} onChange={setCopilotAccount}>
-                  <ToolAccountState accounts={copilotAccounts} chosen={copilotAccount} />
-                </AccountRow>
-              )}
+              </p>
               {githubAccounts.length > 0 && (
                 <AccountRow tool="github" label="GitHub" accounts={githubAccounts} value={githubAccount} onChange={setGitHubAccount} named={githubLabel}>
                   <ToolAccountState

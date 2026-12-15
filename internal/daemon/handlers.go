@@ -105,7 +105,7 @@ func (s *Server) projectList(ctx context.Context) ([]api.Project, error) {
 // which can take seconds on a large one shared from a Mac.
 func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Project {
 	info := api.Project{PRWatch: p.PRWatch, PRWatching: s.prWatchOn(ctx, p), Name: p.Name, DisplayName: p.DisplayName, Root: p.Root, EnvFiles: []string{},
-		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
+		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
 		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
@@ -513,6 +513,13 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		}
 		p.BranchPrefix = prefix
 		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
+	}
+	if list, ok := req.AllowedAccounts["claude"]; ok {
+		// Claude Code's list goes with its account, as ClaudeAccounts.
+		if req.ClaudeAccounts == nil {
+			req.ClaudeAccounts = &list
+		}
+		delete(req.AllowedAccounts, "claude")
 	}
 	if req.ClaudeAccount != nil || req.ClaudeAccounts != nil {
 		account, allowed := p.ClaudeAccount, p.ClaudeAccounts

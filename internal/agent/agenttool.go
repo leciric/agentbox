@@ -14,7 +14,7 @@ import (
 )
 
 // A new agent that names no AI tool runs the one its project's lead runs, on
-// the account the lead runs it on: a user who moves the lead to Cursor
+// the project's default account for it: a user who moves the lead to Cursor
 // because their Claude quota ran out moves its agents with it. What decides
 // is the lead's composer (LeadChoice), its pending switch first, since that is
 // the user's latest word. A tool the agents can't run here — not built into
@@ -78,33 +78,14 @@ func (m *Manager) LeadToolDefault(ctx context.Context, p state.Project) ToolDefa
 		return ToolDefault{AI: "claude"}
 	}
 	tool := cmp.Or(choice.NextTool, choice.Tool)
-	want := leadAgentLogins(tool, choice)
+	// The account is the project's default for the tool (Settings → AI
+	// accounts), not the one the chat's composer chose for itself.
+	want := Logins{}
 	err = m.agentsCanRun(ctx, p, tool, want)
-	if err != nil && want.Claude+want.Codex+want.Cursor+want.Gemini+want.Copilot != "" {
-		// The lead's own account for it is gone, or no longer allowed: the
-		// project's, as for the lead itself (leadLogins).
-		want = Logins{}
-		err = m.agentsCanRun(ctx, p, tool, want)
-	}
 	if err != nil {
 		return ToolDefault{AI: "claude", Fallback: fmt.Sprintf("This agent runs Claude Code, not %s like you: %v.", ChatAdapters[tool].Tool, err)}
 	}
 	return ToolDefault{AI: tool, Logins: want}
-}
-
-// leadAgentLogins is the account the lead's composer chose for tool, as an
-// agent's Logins: Claude Code's, Codex's, Cursor's, Gemini CLI's or Copilot's. OpenCode's are always
-// the project's, for the lead too.
-func leadAgentLogins(tool string, choice LeadChoice) Logins {
-	switch tool {
-	case "claude":
-		return Logins{Claude: choice.Account}
-	case "codex":
-		return Logins{Codex: choice.ToolAccounts["codex"]}
-	case "cursor", "gemini", "copilot":
-		return LoginsFor(tool, choice.ToolAccounts[tool])
-	}
-	return Logins{}
 }
 
 // agentsCanRun says why an agent of p can't run tool on want's accounts: nil

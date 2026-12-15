@@ -2254,6 +2254,51 @@ var migrations = []string{
 		left_noted     TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY (sync_id, agent_id)
 	)`,
+	// The accounts of each AI tool a project's agents and chat may use, one
+	// place for every tool (Settings → AI accounts): "key=a|b;key=c", a key
+	// being a tool or "opencode/<provider>" (state.AccountLists). A tool with
+	// no list may use every account, as every tool but Claude Code could.
+	`ALTER TABLE projects ADD COLUMN allowed_accounts TEXT NOT NULL DEFAULT ''`,
+	// Claude Code's allow-list moves into it, and claude_accounts goes unused.
+	`UPDATE projects SET allowed_accounts = 'claude=' || replace(claude_accounts, ',', '|'), claude_accounts = ''
+		WHERE claude_accounts != ''`,
+	// A project's chat's composer chose the account its tool ran on, and new
+	// agents that named none took it (agent.LeadToolDefault). The project's
+	// default per tool is now the one place for that, and the composer
+	// chooses for its own chat only: the account the chat chose for the tool
+	// it runs becomes the project's default, which is what its new agents
+	// already got, and the chat goes back to following it.
+	`UPDATE projects SET claude_account = (SELECT c.account FROM chats c WHERE c.project = projects.name AND c.agent = 'lead')
+		WHERE EXISTS (SELECT 1 FROM chats c WHERE c.project = projects.name AND c.agent = 'lead' AND c.account != ''
+			AND COALESCE(NULLIF(c.next_tool, ''), NULLIF(c.tool, ''), 'claude') = 'claude')`,
+	`UPDATE chats SET account = '' WHERE agent = 'lead' AND account != ''
+		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'claude'
+		AND project IN (SELECT name FROM projects)`,
+	`UPDATE projects SET codex_account = (SELECT substr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',codex=') + 7), 1, instr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',codex=') + 7), ',') - 1) FROM chats c WHERE c.project = projects.name AND c.agent = 'lead')
+		WHERE EXISTS (SELECT 1 FROM chats c WHERE c.project = projects.name AND c.agent = 'lead'
+			AND instr(',' || c.tool_accounts, ',codex=') > 0 AND COALESCE(NULLIF(c.next_tool, ''), NULLIF(c.tool, ''), 'claude') = 'codex')`,
+	`UPDATE projects SET cursor_account = (SELECT substr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',cursor=') + 8), 1, instr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',cursor=') + 8), ',') - 1) FROM chats c WHERE c.project = projects.name AND c.agent = 'lead')
+		WHERE EXISTS (SELECT 1 FROM chats c WHERE c.project = projects.name AND c.agent = 'lead'
+			AND instr(',' || c.tool_accounts, ',cursor=') > 0 AND COALESCE(NULLIF(c.next_tool, ''), NULLIF(c.tool, ''), 'claude') = 'cursor')`,
+	`UPDATE projects SET gemini_account = (SELECT substr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',gemini=') + 8), 1, instr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',gemini=') + 8), ',') - 1) FROM chats c WHERE c.project = projects.name AND c.agent = 'lead')
+		WHERE EXISTS (SELECT 1 FROM chats c WHERE c.project = projects.name AND c.agent = 'lead'
+			AND instr(',' || c.tool_accounts, ',gemini=') > 0 AND COALESCE(NULLIF(c.next_tool, ''), NULLIF(c.tool, ''), 'claude') = 'gemini')`,
+	`UPDATE projects SET copilot_account = (SELECT substr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',copilot=') + 9), 1, instr(substr(',' || c.tool_accounts || ',', instr(',' || c.tool_accounts || ',', ',copilot=') + 9), ',') - 1) FROM chats c WHERE c.project = projects.name AND c.agent = 'lead')
+		WHERE EXISTS (SELECT 1 FROM chats c WHERE c.project = projects.name AND c.agent = 'lead'
+			AND instr(',' || c.tool_accounts, ',copilot=') > 0 AND COALESCE(NULLIF(c.next_tool, ''), NULLIF(c.tool, ''), 'claude') = 'copilot')`,
+	// And those chats' tool_accounts lose the entry for the tool they run.
+	`UPDATE chats SET tool_accounts = trim(replace(',' || tool_accounts || ',', ',codex=' || substr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',codex=') + 7), 1, instr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',codex=') + 7), ',') - 1) || ',', ','), ',')
+		WHERE agent = 'lead' AND instr(',' || tool_accounts, ',codex=') > 0
+		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'codex' AND project IN (SELECT name FROM projects)`,
+	`UPDATE chats SET tool_accounts = trim(replace(',' || tool_accounts || ',', ',cursor=' || substr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',cursor=') + 8), 1, instr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',cursor=') + 8), ',') - 1) || ',', ','), ',')
+		WHERE agent = 'lead' AND instr(',' || tool_accounts, ',cursor=') > 0
+		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'cursor' AND project IN (SELECT name FROM projects)`,
+	`UPDATE chats SET tool_accounts = trim(replace(',' || tool_accounts || ',', ',gemini=' || substr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',gemini=') + 8), 1, instr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',gemini=') + 8), ',') - 1) || ',', ','), ',')
+		WHERE agent = 'lead' AND instr(',' || tool_accounts, ',gemini=') > 0
+		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'gemini' AND project IN (SELECT name FROM projects)`,
+	`UPDATE chats SET tool_accounts = trim(replace(',' || tool_accounts || ',', ',copilot=' || substr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',copilot=') + 9), 1, instr(substr(',' || tool_accounts || ',', instr(',' || tool_accounts || ',', ',copilot=') + 9), ',') - 1) || ',', ','), ',')
+		WHERE agent = 'lead' AND instr(',' || tool_accounts, ',copilot=') > 0
+		AND COALESCE(NULLIF(next_tool, ''), NULLIF(tool, ''), 'claude') = 'copilot' AND project IN (SELECT name FROM projects)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2423,8 +2468,12 @@ type Project struct {
 	ClaudeAccount string
 	// ClaudeAccounts are the Claude Code accounts this project's agents may
 	// use, in the order they were given; empty allows every account.
-	// When it isn't empty, ClaudeAccount is one of them or empty.
+	// When it isn't empty, ClaudeAccount is one of them or empty. It is
+	// Allowed["claude"], read back.
 	ClaudeAccounts []string
+	// Allowed are the accounts of each AI tool this project's agents and chat
+	// may use (AccountLists); a tool with none listed may use every account.
+	Allowed AccountLists
 	// GitHubAccount is the GitHub account this project's new agents use;
 	// empty means the machine's default account.
 	GitHubAccount string
@@ -2804,7 +2853,7 @@ func (s *Store) SetProjectAgentDefaults(ctx context.Context, name string, d Proj
 	return err
 }
 
-const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, claude_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account, full_test_suite, pick_up_issues, pulls_off, agent_tool, agent_effort, agent_context_window, agent_mode, gemini_account, settle_hours, ios_forward_ports, copilot_account, finish_review_off, placement`
+const projectColumns = `name, display_name, root, created_at, claude_account, autonomy, github_account, media_retention_days, finish_notices, agent_model, rollover_threshold, context_budget, consolidation, consolidation_model, allowed_accounts, branch_prefix, nesting, agent_prs, pr_watch, base_sync_off, codex_account, opencode_accounts, cursor_account, full_test_suite, pick_up_issues, pulls_off, agent_tool, agent_effort, agent_context_window, agent_mode, gemini_account, settle_hours, ios_forward_ports, copilot_account, finish_review_off, placement`
 
 // projectPlacement is where the project sits in the sidebar (D79), read
 // beside the columns above rather than with them: it is written by the
@@ -2895,7 +2944,7 @@ func (s *Store) AddProject(ctx context.Context, p Project) error {
 		`INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Name, p.DisplayName, p.Root, p.CreatedAt.Unix(), p.ClaudeAccount, p.Autonomy, p.GitHubAccount, p.MediaRetentionDays,
 		p.FinishNotices, p.AgentModel, p.RolloverThreshold, p.ContextBudget, p.Consolidation, p.ConsolidationModel,
-		strings.Join(p.ClaudeAccounts, ","), p.BranchPrefix, p.Nesting, p.AgentPRs, p.PRWatch, p.BaseSyncOff,
+		insertedAllowed(p).String(), p.BranchPrefix, p.Nesting, p.AgentPRs, p.PRWatch, p.BaseSyncOff,
 		p.CodexAccount, p.OpenCodeAccounts.String(), p.CursorAccount, p.FullTestSuite, p.PickUpIssues, p.PullsOff, p.AgentTool, p.AgentEffort, p.AgentContextWindow, p.AgentMode, p.GeminiAccount, p.SettleHours, joinPorts(p.IOSForwardPorts), p.CopilotAccount, p.FinishReviewOff, p.Placement)
 	return err
 }
@@ -3021,7 +3070,8 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
-		p.ClaudeAccounts = splitAccounts(allowed)
+		p.Allowed = ParseAccountLists(allowed)
+		p.ClaudeAccounts = p.Allowed["claude"]
 		p.OpenCodeAccounts = ParseAccountMap(opencode)
 		p.IOSForwardPorts = splitPorts(ports)
 		projects = append(projects, p)
@@ -3206,15 +3256,22 @@ func (s *Store) SetProjectClaudeAccounts(ctx context.Context, name, account stri
 		return fmt.Errorf("%s may only use the Claude Code accounts %s, and its own account %q isn't one of them: add it, or make one of those the project's account",
 			name, strings.Join(list, ", "), account)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET claude_account = ?, claude_accounts = ? WHERE name = ?`,
-		account, strings.Join(list, ","), name)
+	p, err := s.Project(ctx, name)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	_, err = s.db.ExecContext(ctx, `UPDATE projects SET claude_account = ?, allowed_accounts = ? WHERE name = ?`,
+		account, p.Allowed.with("claude", list).String(), p.Name)
+	return err
+}
+
+// insertedAllowed is a project being added's Allowed, with its
+// ClaudeAccounts, which callers made before Allowed still set.
+func insertedAllowed(p Project) AccountLists {
+	if len(p.ClaudeAccounts) > 0 {
+		return p.Allowed.with("claude", p.ClaudeAccounts)
 	}
-	return nil
+	return p.Allowed
 }
 
 // ClaudeAccountRename is what renaming a Claude Code account carried over.
@@ -3242,13 +3299,13 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.QueryContext(ctx, `SELECT name, claude_account, claude_accounts FROM projects ORDER BY name`)
+	rows, err := tx.QueryContext(ctx, `SELECT name, claude_account, allowed_accounts FROM projects ORDER BY name`)
 	if err != nil {
 		return done, err
 	}
 	type project struct {
 		name, account string
-		allowed       []string
+		allowed       AccountLists
 	}
 	var changed []project
 	for rows.Next() {
@@ -3258,25 +3315,16 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 			_ = rows.Close()
 			return done, err
 		}
-		p.allowed = splitAccounts(allowed)
-		if p.account != old && !slices.Contains(p.allowed, old) {
+		// The new name was free, but an allow-list may still name a removed
+		// account of that name: it keeps one entry, where the old one was.
+		lists, named := ParseAccountLists(allowed).renamed("claude", old, name)
+		if p.account != old && !named {
 			continue
 		}
 		if p.account == old {
 			p.account = name
 		}
-		// The new name was free, but an allow-list may still name a removed
-		// account of that name: it keeps one entry, where the old one was.
-		var renamed []string
-		for _, a := range p.allowed {
-			if a == old {
-				a = name
-			}
-			if !slices.Contains(renamed, a) {
-				renamed = append(renamed, a)
-			}
-		}
-		p.allowed = renamed
+		p.allowed = lists
 		changed = append(changed, p)
 	}
 	_ = rows.Close()
@@ -3284,8 +3332,8 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 		return done, err
 	}
 	for _, p := range changed {
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET claude_account = ?, claude_accounts = ? WHERE name = ?`,
-			p.account, strings.Join(p.allowed, ","), p.name); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET claude_account = ?, allowed_accounts = ? WHERE name = ?`,
+			p.account, p.allowed.String(), p.name); err != nil {
 			return done, err
 		}
 		done.Projects = append(done.Projects, p.name)
@@ -3325,13 +3373,6 @@ func (s *Store) RenameClaudeAccount(ctx context.Context, old, name string, move 
 		return ClaudeAccountRename{}, err
 	}
 	return done, nil
-}
-
-func splitAccounts(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, ",")
 }
 
 // SetProjectGitHubAccount picks the GitHub account a project's new agents use.
@@ -3657,7 +3698,8 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position)
-	p.ClaudeAccounts = splitAccounts(allowed)
+	p.Allowed = ParseAccountLists(allowed)
+	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
 	p.IOSForwardPorts = splitPorts(ports)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -55,9 +55,19 @@ func (m *Manager) CheckLogin(ai string, p state.Project, want Logins) (Logins, e
 		return Logins{Claude: account}, err
 	case "codex", "cursor", "gemini", "copilot":
 		named := map[string]string{"codex": want.Codex, "cursor": want.Cursor, "gemini": want.Gemini, "copilot": want.Copilot}[ai]
-		account, err := m.toolAccountFor(ai, cmpOr(named, projectToolAccount(p, ai)))
+		if named != "" && !p.Allowed.Allows(ai, named) {
+			return Logins{}, notAllowed(p, ai, named)
+		}
+		chosen := cmpOr(named, projectToolAccount(p, ai))
+		if chosen == "" {
+			chosen = m.allowedDefault(p, ai, "")
+		}
+		account, err := m.toolAccountFor(ai, chosen)
 		if err != nil {
 			return Logins{}, err
+		}
+		if !p.Allowed.Allows(ai, account) {
+			return Logins{}, notAllowed(p, ai, account)
 		}
 		return LoginsFor(ai, account), nil
 	case "opencode":
@@ -130,9 +140,32 @@ func (m *Manager) toolAccountFor(tool, name string) (string, error) {
 // openCodeAccountsFor resolves OpenCode's account for each provider: want's,
 // else the project's, else the provider's default.
 func (m *Manager) openCodeAccountsFor(p state.Project, want state.AccountMap) (state.AccountMap, error) {
+	for provider, account := range want.Clean() {
+		if !p.Allowed.Allows(state.OpenCodeKey(provider), account) {
+			return nil, notAllowed(p, state.OpenCodeKey(provider), account)
+		}
+	}
 	chosen := p.OpenCodeAccounts.Clean()
 	maps.Copy(chosen, want.Clean())
+	// A provider the project lists accounts for, but chose none of, gets
+	// its default when that's allowed, else the first it allows.
+	if providers, err := m.Creds.OpenCodeProviders(); err == nil {
+		for _, provider := range providers {
+			if chosen[provider] == "" {
+				if account := m.allowedDefault(p, "opencode", provider); account != "" {
+					chosen[provider] = account
+				}
+			}
+		}
+	}
 	auth, used, err := m.Creds.OpenCodeAuth(chosen)
+	if err == nil {
+		for provider, account := range used {
+			if !p.Allowed.Allows(state.OpenCodeKey(provider), account) {
+				return nil, notAllowed(p, state.OpenCodeKey(provider), account)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +173,53 @@ func (m *Manager) openCodeAccountsFor(p state.Project, want state.AccountMap) (s
 		return nil, errors.New("agents have no OpenCode login: run agentbox auth opencode (or use --ai claude)")
 	}
 	return used, nil
+}
+
+// allowedDefault is the account a project that names none for a tool (or an
+// OpenCode provider) gets when its allow-list leaves out the machine's
+// default: the first account it allows that this machine still has. "" leaves
+// it to the machine's default, which the caller then checks.
+func (m *Manager) allowedDefault(p state.Project, tool, provider string) string {
+	key := tool
+	if tool == "opencode" {
+		key = state.OpenCodeKey(provider)
+	}
+	list := p.Allowed[key]
+	if len(list) == 0 {
+		return ""
+	}
+	var def string
+	if tool == "claude" {
+		def, _ = m.Creds.DefaultClaudeAccount()
+	} else {
+		def, _ = m.Creds.DefaultToolAccount(tool, provider)
+	}
+	if slices.Contains(list, def) {
+		return ""
+	}
+	for _, name := range list {
+		var ok bool
+		if tool == "claude" {
+			ok, _ = m.Creds.HasClaudeAccount(name)
+		} else {
+			ok, _ = m.Creds.HasToolAccount(tool, provider, name)
+		}
+		if ok {
+			return name
+		}
+	}
+	return ""
+}
+
+// notAllowed refuses an account a project may not use, saying which it may.
+func notAllowed(p state.Project, key, account string) error {
+	tool, provider, _ := strings.Cut(key, "/")
+	what := ChatAdapters[tool].Tool
+	if provider != "" {
+		what += " (" + provider + ")"
+	}
+	return fmt.Errorf("%s may only use the %s accounts %s, not %q: use one of those, or allow it for the project under Settings → AI accounts",
+		p.Name, what, strings.Join(p.Allowed[key], ", "), account)
 }
 
 // toolAccountsHint says what to do about an unknown account name.

@@ -1255,8 +1255,16 @@ func describeToolAccounts(accounts []api.ToolAccount, p api.Project) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\nThe other tools' accounts, for an agent that runs them:\n")
+	b.WriteString("\nThe other tools' accounts this project may use, for an agent that runs them:\n")
 	for _, a := range accounts {
+		// Only what the lead may hand out: create_agent refuses the rest.
+		key := a.Tool
+		if a.Provider != "" {
+			key += "/" + a.Provider
+		}
+		if list := p.AllowedAccounts[key]; len(list) > 0 && !slices.Contains(list, a.Name) {
+			continue
+		}
 		name := a.Name
 		own := map[string]string{"codex": p.CodexAccount, "cursor": p.CursorAccount, "gemini": p.GeminiAccount, "copilot": p.CopilotAccount, "opencode": p.OpenCodeAccounts[a.Provider]}[a.Tool]
 		label := map[string]string{"codex": "Codex", "opencode": "OpenCode", "cursor": "Cursor", "gemini": "Gemini CLI", "copilot": "GitHub Copilot CLI"}[a.Tool]

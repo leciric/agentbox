@@ -32,6 +32,8 @@ pub struct Project {
     pub gemini_account: String,
     #[serde(rename = "copilotAccount")]
     pub copilot_account: String,
+    #[serde(rename = "allowedAccounts", deserialize_with = "nullable")]
+    pub allowed_accounts: BTreeMap<String, Vec<String>>,
     pub autonomy: String,
     #[serde(rename = "agentModel")]
     pub agent_model: String,
@@ -256,6 +258,12 @@ pub struct UpdateProjectRequest {
     pub gemini_account: Option<String>,
     #[serde(rename = "copilotAccount", skip_serializing_if = "Option::is_none")]
     pub copilot_account: Option<String>,
+    #[serde(
+        rename = "allowedAccounts",
+        deserialize_with = "nullable",
+        skip_serializing_if = "is_empty"
+    )]
+    pub allowed_accounts: BTreeMap<String, Vec<String>>,
     #[serde(rename = "moveClaudeAgents", skip_serializing_if = "is_empty")]
     pub move_claude_agents: bool,
     #[serde(rename = "moveGitHubAgents", skip_serializing_if = "is_empty")]

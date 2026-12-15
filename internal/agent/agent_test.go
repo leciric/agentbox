@@ -598,8 +598,8 @@ func TestClaudeAccountResolution(t *testing.T) {
 }
 
 // TestClaudeAccountAllowList: a project limited to some accounts has
-// every level of the resolution refused outside that list, the machine's
-// default included, and the error names the accounts it may use. Moving an
+// every account asked for refused outside that list, and the error names the
+// accounts it may use; with none asked for, it gets one it allows. Moving an
 // agent and a fork go through the same ClaudeAccountFor, and so does the lead.
 func TestClaudeAccountAllowList(t *testing.T) {
 	f := setup(t, fakeIncus(t, `exit 0`))
@@ -622,9 +622,11 @@ func TestClaudeAccountAllowList(t *testing.T) {
 			t.Errorf("%s: %v, want it refused naming work and spare", what, err)
 		}
 	}
-	// The machine's default, personal, is outside the list.
-	_, err = f.m.ClaudeAccountFor(p, "")
-	refused("the machine's default", err)
+	// The machine's default, personal, is outside the list: a project that
+	// names none gets the first account it allows instead.
+	if got, err := f.m.ClaudeAccountFor(p, ""); got != "work" || err != nil {
+		t.Errorf("with the machine's default outside the list = %q, %v; want work", got, err)
+	}
 	_, err = f.m.ClaudeAccountFor(p, "personal")
 	refused("an account asked for", err)
 	if got, err := f.m.ClaudeAccountFor(p, "spare"); got != "spare" || err != nil {
@@ -636,8 +638,6 @@ func TestClaudeAccountAllowList(t *testing.T) {
 	}
 	_, err = f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "claude", ClaudeAccount: "personal"})
 	refused("creating an agent", err)
-	_, err = f.m.EnsureLead(ctx, "hello-stack")
-	refused("the lead", err)
 
 	if err := f.st.SetProjectClaudeAccount(ctx, "hello-stack", "work"); err != nil {
 		t.Fatal(err)
@@ -647,6 +647,45 @@ func TestClaudeAccountAllowList(t *testing.T) {
 	}
 	if got, err := f.m.ClaudeAccountFor(p, ""); got != "work" || err != nil {
 		t.Errorf("the project's account = %q, %v", got, err)
+	}
+}
+
+// TestToolAccountAllowList: Codex's and OpenCode's accounts are limited by
+// the project's lists like Claude Code's, for agents, forks and the lead.
+func TestToolAccountAllowList(t *testing.T) {
+	f := setup(t, fakeIncus(t, `exit 0`))
+	ctx := context.Background()
+	for _, account := range []string{"default", "work", "home"} {
+		if err := f.m.Creds.SaveToolAccount("codex", "", account, []byte(`{"tokens": {}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.m.Creds.SaveToolAccount("opencode", "anthropic", account, []byte(`{"type": "api", "key": "sk-`+account+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.st.SetProjectToolAccounts(ctx, "hello-stack", state.ProjectAccountsChange{Allowed: map[string][]string{"codex": {"work", "home"}, "opencode/anthropic": {"home"}}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.st.Project(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.CheckLogin("codex", p, agent.Logins{Codex: "default"}); err == nil ||
+		!strings.Contains(err.Error(), `may only use the Codex accounts work, home, not "default"`) {
+		t.Errorf("an account outside the list: %v", err)
+	}
+	// None named: the machine's default isn't allowed, so the first that is.
+	if got, err := f.m.CheckLogin("codex", p, agent.Logins{}); got.Codex != "work" || err != nil {
+		t.Errorf("none named = %+v, %v; want work", got, err)
+	}
+	if got, err := f.m.CheckLogin("codex", p, agent.Logins{Codex: "home"}); got.Codex != "home" || err != nil {
+		t.Errorf("an allowed account = %+v, %v", got, err)
+	}
+	if _, err := f.m.CheckLogin("opencode", p, agent.Logins{OpenCode: state.AccountMap{"anthropic": "work"}}); err == nil || !strings.Contains(err.Error(), "OpenCode (anthropic) accounts home") {
+		t.Errorf("an OpenCode account outside the list: %v", err)
+	}
+	if got, err := f.m.CheckLogin("opencode", p, agent.Logins{}); got.OpenCode["anthropic"] != "home" || err != nil {
+		t.Errorf("OpenCode with none named = %+v, %v; want home", got, err)
 	}
 }
 
