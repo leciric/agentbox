@@ -1,0 +1,71 @@
+{{- /*
+The hub's replicas (cluster.go), with Postgres: the secret they trust one
+another with, a PodDisruptionBudget so that a node drain never takes them all,
+and a NetworkPolicy that keeps their internal port to themselves. On SQLite
+there is one hub, and none of this.
+*/ -}}
+{{- if ne .Values.database.mode "sqlite" }}
+{{- $fullname := include "agentbox-pool.fullname" . }}
+{{- if not .Values.hub.internalSecret.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullname }}-hub-internal
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+type: Opaque
+stringData:
+  # Made once and kept across upgrades (read back with `lookup`): replicas of
+  # two releases rolling side by side must share it. Rendered without a
+  # cluster to look in (Argo CD, `helm template`), give one in
+  # hub.internalSecret.existingSecret instead.
+  secret: {{ include "agentbox-pool.internalSecret" . | quote }}
+---
+{{- end }}
+{{- if and .Values.hub.podDisruptionBudget.enabled (gt (int .Values.hub.replicas) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  {{- with .Values.hub.podDisruptionBudget.maxUnavailable }}
+  maxUnavailable: {{ . }}
+  {{- else }}
+  minAvailable: {{ .Values.hub.podDisruptionBudget.minAvailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 6 }}
+---
+{{- end }}
+{{- if .Values.hub.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "hub") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    # The hub's own port, and its metrics', from anywhere, as without this
+    # policy.
+    - ports:
+        - port: http
+        {{- if .Values.hub.metrics.enabled }}
+        - port: metrics
+        {{- end }}
+    # The internal port only from the other replicas.
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "hub") | nindent 14 }}
+      ports:
+        - port: internal
+{{- end }}
+{{- end }}

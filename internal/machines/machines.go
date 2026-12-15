@@ -29,6 +29,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"agentbox/internal/gitsafe"
 )
 
 // Backend runs machines, one per worktree.
@@ -225,7 +227,7 @@ func Worktree(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output(); err == nil {
+	if out, err := gitsafe.Command(context.Background(), dir, "rev-parse", "--show-toplevel").Output(); err == nil {
 		if top := strings.TrimSpace(string(out)); top != "" {
 			dir = top
 		}

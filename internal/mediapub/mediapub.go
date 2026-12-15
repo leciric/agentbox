@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"agentbox/internal/gitsafe"
 )
 
 // Branch is the orphan branch the media is committed to.
@@ -130,7 +132,7 @@ func Publish(ctx context.Context, items []Item, opts Options) (Result, error) {
 		if err != nil || opts.NoPush {
 			break
 		}
-		_, err = git(ctx, opts.Repo, nil, "push", "--quiet", opts.Remote, commit+":refs/heads/"+Branch)
+		_, err = git(ctx, opts.Repo, nil, "push", "--quiet", gitsafe.ReceivePack, "--end-of-options", opts.Remote, commit+":refs/heads/"+Branch)
 		if err == nil || attempt == 2 {
 			break
 		}
@@ -315,7 +317,7 @@ func commitFiles(ctx context.Context, repo, remote, dir, work string, files []st
 	if fetchFirst {
 		// A branch that doesn't exist yet is the one case where this fails
 		// and publishing goes on: the first publish creates it.
-		if _, err := git(ctx, repo, nil, "fetch", "--quiet", "--no-tags", remote, "refs/heads/"+Branch); err == nil {
+		if _, err := git(ctx, repo, nil, "fetch", "--quiet", "--no-tags", gitsafe.UploadPack, "--end-of-options", remote, "refs/heads/"+Branch); err == nil {
 			parent, _ = git(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}")
 		}
 	}
@@ -383,8 +385,8 @@ func identity(ctx context.Context, repo string) []string {
 }
 
 func git(ctx context.Context, repo string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", repo}, args...)...)
-	cmd.Env = append(os.Environ(), env...)
+	cmd := gitsafe.Command(ctx, repo, args...)
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

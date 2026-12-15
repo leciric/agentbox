@@ -39,7 +39,9 @@ export function applyEvent(thread: T.ChatThread, ev: T.ChatEvent): T.ChatThread 
     next.items = i < 0 ? [...thread.items, ev.item] : thread.items.with(i, ev.item);
   } else if (ev.append) {
     const i = indexOf(thread.items, ev.append.id);
-    if (i >= 0) next.items = thread.items.with(i, { ...thread.items[i], text: (thread.items[i].text ?? '') + ev.append.text });
+    // A thought is read lean, as a line the timeline doesn't show: its text
+    // streamed in isn't kept either.
+    if (i >= 0 && thread.items[i].kind !== 'thought') next.items = thread.items.with(i, { ...thread.items[i], text: (thread.items[i].text ?? '') + ev.append.text });
   } else if (ev.after) {
     // A rollback: what came after the turn it went back to is gone.
     next.items = thread.items.slice(0, indexOf(thread.items, ev.after) + 1);
@@ -95,4 +97,27 @@ export function isActive(it: T.ChatItem | undefined): boolean {
       (it.kind === 'tool' && (it.tool?.status === 'pending' || it.tool?.status === 'in_progress')) ||
       (it.kind === 'subagent' && it.subagent?.state === 'running'))
   );
+}
+
+// A query as chatLoad reads it: react-query's isLoading (fetching with
+// nothing yet, never a query that is off) and its error.
+interface Loading {
+  isLoading: boolean;
+  error: Error | null;
+  data?: unknown;
+}
+
+export type ChatLoad = { kind: 'loading' } | { kind: 'error'; error: string } | { kind: 'ready' };
+
+// chatLoad is where a chat's screen stands: loading while the queries it
+// needs are read for the first time, an error when one failed with nothing
+// to show, ready otherwise, the thread empty or not started included. A
+// thread that's off (no chat to read yet) is never loading: it waited on it
+// forever before.
+export function chatLoad(thread: Loading, needs: Loading[]): ChatLoad {
+  if (thread.data) return { kind: 'ready' };
+  const failed = [...needs, thread].find((q) => q.error && !q.data);
+  if (failed?.error) return { kind: 'error', error: failed.error.message };
+  if (thread.isLoading || needs.some((q) => q.isLoading)) return { kind: 'loading' };
+  return { kind: 'ready' };
 }

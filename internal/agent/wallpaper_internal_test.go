@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/incus"
 	"agentbox/internal/state"
 	"agentbox/internal/testutil"
@@ -29,7 +30,7 @@ case "$1" in
 esac`
 	incusPath := filepath.Join(t.TempDir(), "incus")
 	testutil.WriteExecutable(t, incusPath, []byte(script))
-	m := &Manager{Incus: incus.Client{Bin: incusPath}}
+	m := &Manager{Runtime: agentrt.Incus{Client: incus.Client{Bin: incusPath}}}
 	a := state.Agent{Instance: "ab-hello-stack-agent-01"}
 
 	t.Setenv("HASH", "")

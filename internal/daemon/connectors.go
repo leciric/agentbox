@@ -69,6 +69,7 @@ func (s *Server) connectorRoutes(h func(string, func(http.ResponseWriter, *http.
 		h("POST "+scope.prefix+"/{name}/disconnect", func(w http.ResponseWriter, r *http.Request) error { return s.disconnectConnector(w, r, of) })
 	}
 	h("PUT /v1/projects/{project}/connectors/{name}/override", s.setConnectorOverride)
+	h("GET /v1/projects/{project}/connectors/{name}/tools", s.connectorTools)
 	h("POST /v1/connectors/scan", s.scanConnectors)
 	h("POST /v1/connectors/import", s.importConnectors)
 }
@@ -578,4 +579,35 @@ func (s *Server) leadConnectorMCP(project string) http.HandlerFunc {
 		}
 		s.connectors.Proxy(w, r, c, "")
 	}
+}
+
+// connectorToolsTimeout is how long listing a connector's tools may take.
+const connectorToolsTimeout = 20 * time.Second
+
+// connectorTools lists a project's connector's tools, with the project's
+// credentials, as a hook would call them: the app's hook editor picks a
+// hook's tool from them.
+func (s *Server) connectorTools(w http.ResponseWriter, r *http.Request) error {
+	project, _, err := s.projectConnectorScope(r)
+	if err != nil {
+		return err
+	}
+	c, err := s.store.ProjectConnector(r.Context(), project, r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	if !c.Enabled {
+		return fmt.Errorf("the connector %s is turned off in this project", c.Name)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), connectorToolsTimeout)
+	defer cancel()
+	found, err := s.connectors.Tools(ctx, c, "")
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.Name, err)
+	}
+	out := make([]api.ConnectorTool, 0, len(found))
+	for _, t := range found {
+		out = append(out, api.ConnectorTool{Name: t.Name, Title: t.Title, Description: t.Description})
+	}
+	return writeJSON(w, http.StatusOK, out)
 }
