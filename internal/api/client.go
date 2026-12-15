@@ -157,6 +157,13 @@ func (c *Client) Fleet(ctx context.Context, project string) (Fleet, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/fleet", nil, &out)
 }
 
+// Machines lists a project's other machines (hub, AgentBox Connect, paired),
+// each with whether it is online and has the project, and its State.
+func (c *Client) Machines(ctx context.Context, project string) ([]Machine, error) {
+	var out []Machine
+	return out, c.do(ctx, http.MethodGet, "/v1/projects/"+url.PathEscape(project)+"/machines", nil, &out)
+}
+
 // StartHeavy asks, inside an agent, to start a heavy command, waiting while
 // the VM's memory is under pressure (HeavyRequest).
 func (c *Client) StartHeavy(ctx context.Context, req HeavyRequest) (HeavyStart, error) {

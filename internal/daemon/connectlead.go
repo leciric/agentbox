@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -127,6 +128,9 @@ func (s *Server) connectComputerList(ctx context.Context, fresh bool) (peers []c
 // name or Connect id. linked is false when this computer isn't signed in to
 // Connect, and then nothing else is said.
 func (s *Server) findConnectMachine(ctx context.Context, name string) (connect.Peer, bool, error) {
+	if id, ok := strings.CutPrefix(name, connectOriginPrefix); ok {
+		name = id // the app names it by its ID (api.Machine)
+	}
 	find := func(peers []connect.Peer) (connect.Peer, bool) {
 		for _, p := range peers {
 			if p.Name == name || p.ID == name {
@@ -509,4 +513,39 @@ func (s *Server) deliverConnectEvent(id, name string, ev peerEvent) {
 		}
 	}
 	s.logf("connect: couldn't tell %s about %s (%s): %v", name, ev.Agent, ev.Status, err)
+}
+
+// createAgentOnMachine is the app's create (POST /v1/agents) with a machine:
+// sent to it as the project's lead sends its create_agent there
+// (leadOnMachine), so the agent's notices come back to the project's chat.
+func (s *Server) createAgentOnMachine(w http.ResponseWriter, r *http.Request, req api.CreateAgentRequest) error {
+	machine := strings.TrimSpace(req.Machine)
+	if peer, ok := sharePeerFrom(r.Context()); ok && peer.ID != "" {
+		return shareRefused{"run agents on this AgentBox's other machines"}
+	}
+	if _, err := s.store.Project(r.Context(), req.Project); err != nil {
+		return err
+	}
+	req.Machine = ""
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	out, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		"/v1/project/machines/"+url.PathEscape(machine)+"/api/v1/project/agents", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	out.Header.Set("Content-Type", "application/json")
+	s.leadRoutes(req.Project, "").ServeHTTP(w, out)
+	return nil
+}
+
+// projectMachines answers GET /v1/projects/{project}/machines: the
+// project's other machines, as list_resources machines lists them.
+func (s *Server) projectMachines(w http.ResponseWriter, r *http.Request) error {
+	if _, err := s.store.Project(r.Context(), r.PathValue("project")); err != nil {
+		return err
+	}
+	return s.leadMachines(w, r)
 }

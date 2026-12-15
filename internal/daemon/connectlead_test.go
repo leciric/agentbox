@@ -86,10 +86,15 @@ func reachEachOther(t *testing.T, from testDaemon, ffrom *fakeConnect, fromID, f
 	from.srv.connect.mu.Unlock()
 }
 
+// readyTwoAgentsIncus is readyOneAgentIncus with agent-02 running too: the
+// lead's create and the app's.
+var readyTwoAgentsIncus = strings.Replace(readyOneAgentIncus, `}}}}]'`,
+	`}}}}, {"name": "ab-hello-stack-agent-02", "status": "Running", "state": {"network": {"eth0": {"addresses": [{"family": "inet", "address": "10.1.2.4"}]}}}}]'`, 1)
+
 func startConnectPair(t *testing.T) connectPair {
 	t.Helper()
 	ctx := context.Background()
-	laptop, fl, originLaptop, _ := linkedDaemonOn(t, readyOneAgentIncus)
+	laptop, fl, originLaptop, _ := linkedDaemonOn(t, readyTwoAgentsIncus)
 	desk, fd, originDesk, _ := linkedDaemon(t)
 	off := new(atomic.Bool)
 	reachEachOther(t, desk, fd, "mA", "Desk", originLaptop, fl, "mB", "Laptop", off)
@@ -133,6 +138,13 @@ func TestLeadDirectsAgentsOnAConnectComputer(t *testing.T) {
 		}
 	})
 
+	t.Run("the app lists the machines with why it can't make agents there", func(t *testing.T) {
+		got, err := m.desk.client.Machines(ctx, "hello-stack")
+		if err != nil || len(got) != 1 || got[0].ID != "connect:mB" || !got[0].Online || !strings.Contains(got[0].State, "doesn't have this project") {
+			t.Fatalf("GET machines = %+v, %v", got, err)
+		}
+	})
+
 	repo := m.laptop.fixtureRepo(t, "hello-stack")
 	gitIn(t, repo, "remote", "add", "origin", "git@github.com:acme/hello-stack.git")
 	if _, err := m.laptop.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
@@ -159,10 +171,15 @@ func TestLeadDirectsAgentsOnAConnectComputer(t *testing.T) {
 
 	remoteAgent := func() api.RemoteAgent {
 		fleet, err := m.desk.client.Fleet(ctx, "hello-stack")
-		if err != nil || len(fleet.Remote) != 1 {
+		if err != nil {
 			return api.RemoteAgent{}
 		}
-		return fleet.Remote[0]
+		for _, r := range fleet.Remote {
+			if r.Name == "agent-01" {
+				return r
+			}
+		}
+		return api.RemoteAgent{}
 	}
 	waitFor(t, "desk to hear agent-01 started on Laptop", func() bool {
 		r := remoteAgent()
@@ -179,6 +196,34 @@ func TestLeadDirectsAgentsOnAConnectComputer(t *testing.T) {
 	if _, err := m.lead.OnMachine("Laptop").TellAgent(ctx, "agent-01", "Use the existing date picker."); err != nil {
 		t.Errorf("tell_agent agent-01@Laptop: %v", err)
 	}
+
+	t.Run("the app's create runs on a machine it names", func(t *testing.T) {
+		job, err := m.desk.client.CreateAgent(ctx, api.CreateAgentRequest{Project: "hello-stack", Machine: "connect:mB", Title: "Settings", Task: "add it"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.laptop.client.FollowJobLog(ctx, job.ID, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if o, err := m.laptop.srv.store.PeerAgent(ctx, "hello-stack", "agent-02"); err != nil || o.OriginID != "connect:mA" {
+			t.Fatalf("laptop's record of who made agent-02 = %+v, %v", o, err)
+		}
+		waitFor(t, "desk to hear agent-02 started on Laptop", func() bool {
+			fleet, err := m.desk.client.Fleet(ctx, "hello-stack")
+			if err != nil {
+				return false
+			}
+			for _, r := range fleet.Remote {
+				if r.Name == "agent-02" && r.MachineID == "connect:mB" {
+					return true
+				}
+			}
+			return false
+		})
+		if got, err := m.desk.client.Machines(ctx, "hello-stack"); err != nil || len(got) != 1 || got[0].State != "reachable, has this project as hello-stack" {
+			t.Errorf("GET machines with the project = %+v, %v", got, err)
+		}
+	})
 
 	t.Run("its finish comes back to the lead that made it", func(t *testing.T) {
 		a, _ := m.laptop.srv.store.Agent(ctx, "hello-stack", "agent-01")

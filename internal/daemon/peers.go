@@ -440,7 +440,7 @@ func (s *Server) leadMachines(w http.ResponseWriter, r *http.Request) error {
 	shared = append(shared, connected...)
 	cfg, peers, err := s.hubPeers(r.Context(), true)
 	if errors.Is(err, errNoHub) && (len(shared) > 0 || s.connectLinked(r.Context())) {
-		return writeJSON(w, http.StatusOK, shared)
+		return writeMachines(w, shared)
 	}
 	if err != nil {
 		return err
@@ -469,7 +469,18 @@ func (s *Server) leadMachines(w http.ResponseWriter, r *http.Request) error {
 		})
 	}
 	wg.Wait()
-	return writeJSON(w, http.StatusOK, append(shared, out...))
+	return writeMachines(w, append(shared, out...))
+}
+
+// writeMachines answers with machines, each saying its state.
+func writeMachines(w http.ResponseWriter, machines []api.Machine) error {
+	for i := range machines {
+		machines[i].State = api.MachineState(machines[i])
+	}
+	if machines == nil {
+		machines = []api.Machine{}
+	}
+	return writeJSON(w, http.StatusOK, machines)
 }
 
 // peerProjectAnswer is GET /v1/peer/project's answer.

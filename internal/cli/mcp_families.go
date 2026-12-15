@@ -733,20 +733,11 @@ func describeMachines(machines []api.Machine) string {
 		case m.From == api.MachineFromHub:
 			b.WriteString(" (from the hub account)")
 		}
-		switch {
-		case !m.Online && m.Error != "":
-			fmt.Fprintf(&b, ": %s", m.Error)
-		case !m.Online:
-			b.WriteString(": offline")
-		case m.Error != "":
-			fmt.Fprintf(&b, ": reachable, but couldn't say whether it has this project: %s", m.Error)
-		case m.HasProject:
-			fmt.Fprintf(&b, ": reachable, has this project as %s", m.Project)
-		case m.From == api.MachineFromConnect:
-			b.WriteString(": reachable, doesn't have this project; agents can't be made there until it is added there from the same repository")
-		default:
-			b.WriteString(": reachable, doesn't have this project yet (create_agent with machine clones it)")
+		state := api.MachineState(m)
+		if !m.HasProject && m.Online && m.Error == "" && m.From != api.MachineFromConnect {
+			state = "reachable, doesn't have this project yet (create_agent with machine clones it)"
 		}
+		fmt.Fprintf(&b, ": %s", state)
 		b.WriteString("\n")
 	}
 	return b.String()

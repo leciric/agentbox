@@ -1283,6 +1283,9 @@ var lanRefused = []struct {
 	{"Declining an agent's work closes its pull request and stops it: the phone's review sends it back or approves, and Decline is the computer's", []string{
 		"POST /v1/agents/{project}/{agent}/decline",
 	}},
+	{"The computer's other machines (hub, AgentBox Connect, paired), which only its owner runs agents on, from the computer", []string{
+		"GET /v1/projects/{project}/machines",
+	}},
 	{"Pool benchmarks, which measure the runner pool for the computer's owner", []string{
 		"POST /v1/agents/{project}/{agent}/pool-bench",
 	}},
