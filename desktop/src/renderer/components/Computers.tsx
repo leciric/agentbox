@@ -58,7 +58,7 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loa
   const computers = listComputers({
     web,
     target,
-    thisName: share.data?.name || connect.data?.hostname,
+    thisName: share.data?.name,
     connect: local ? connect.data : undefined,
     connectMachines: machines.data?.machines,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
@@ -257,7 +257,7 @@ function ComputerList() {
                   <p className="flex min-w-0 items-center gap-2 text-ui font-medium text-title">
                     <span className="truncate">{computerName(c, t)}</span>
                     {c.current && <span className="shrink-0 rounded-full bg-brand-500/15 px-1.5 py-px text-micro font-medium text-brand-300">{t('computers.current')}</span>}
-                    {c.kind === 'server' && <span className="shrink-0 rounded-full bg-surface-strong px-1.5 py-px text-micro text-tertiary">{t('computers.server')}</span>}
+                    {c.kind === 'server' && c.name !== t('computers.server') && <span className="shrink-0 rounded-full bg-surface-strong px-1.5 py-px text-micro text-tertiary">{t('computers.server')}</span>}
                   </p>
                   {code ? (
                     <p className="text-caption text-amber-300">

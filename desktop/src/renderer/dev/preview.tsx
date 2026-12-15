@@ -186,6 +186,7 @@
 //                           Windows, its port open with Windows Firewall's
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
+//   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)
