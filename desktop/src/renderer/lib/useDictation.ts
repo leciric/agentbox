@@ -42,6 +42,10 @@ export function useDictation({
   const phone = useContext(PhoneMode);
   const [listening, setListening] = useState(false);
   const rec = useRef<Recognition | null>(null);
+  // wanted: the person started and hasn't stopped, so an end we didn't ask for
+  // is the browser's pause handling, and we listen again.
+  const wanted = useRef(false);
+  const idle = useRef(0);
   const latest = useRef({ current, onText, onRefused, onNoMic });
   latest.current = { current, onText, onRefused, onNoMic };
   const support: Support = dictationSupport(window as unknown as Parameters<typeof dictationSupport>[0]);
@@ -54,11 +58,6 @@ export function useDictation({
     },
     [],
   );
-
-  // wanted: the person started and hasn't stopped, so an end we didn't ask for
-  // is the browser's pause handling, and we listen again.
-  const wanted = useRef(false);
-  const idle = useRef(0);
 
   // stop ends the listening now and drops what it hasn't delivered: the
   // composer was sent or cleared, or the agent changed.
