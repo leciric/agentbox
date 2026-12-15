@@ -114,14 +114,14 @@ func newConnectState() *connectState {
 
 // connectInfo is the link as stored.
 type connectInfo struct {
-	link        connect.Link
-	hostname    string
+	link     connect.Link
+	hostname string
 	// transport is hubapi.ConnectTransportHub for a hub's service, whose
 	// tunnel endpoint is at hub; url is where devices reach this machine.
 	transport, hub, url string
-	email, name string
-	key         ed25519.PrivateKey
-	tunnelToken string
+	email, name         string
+	key                 ed25519.PrivateKey
+	tunnelToken         string
 }
 
 func (s *Server) connectInfo(ctx context.Context) (connectInfo, bool, error) {
