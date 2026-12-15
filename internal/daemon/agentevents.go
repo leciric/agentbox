@@ -78,6 +78,9 @@ func finishNotice(ev api.AgentEvent) string {
 	if ev.PR != nil {
 		notice += fmt.Sprintf(" PR #%d, %s: %s.", ev.PR.Number, ev.PR.State, ev.PR.URL)
 	}
+	if len(ev.Flagged) > 0 {
+		notice += flaggedNotice(ev.Flagged)
+	}
 	if ev.Summary == "" {
 		// Nothing to quote, so reading the conversation is the first step again.
 		return notice + fmt.Sprintf("\n\nIt left no summary. Read what it did with read_agent(%q).", ev.Agent)

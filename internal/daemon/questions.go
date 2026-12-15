@@ -515,6 +515,7 @@ func (s *Server) noticeAgentFinished(ctx context.Context, a state.Agent, end cha
 	s.prWatch.poke(a.Project)
 	s.pullsMoved(a.Project)
 	ev := finishedEvent(a, changes, pr, end.LastMessage, time.Now())
+	ev.Flagged = flaggedFilesOf(a)
 	ev.Outcome = api.AgentOutcomeIdle
 	if shows(changes, pr) {
 		ev.Outcome = api.AgentOutcomeDone

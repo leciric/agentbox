@@ -1091,6 +1091,13 @@ func (c *Client) Diff(ctx context.Context, ref string, stat bool) (string, error
 	return out, c.agentDo(ctx, http.MethodGet, ref, "/diff?stat="+strconv.FormatBool(stat), nil, &out)
 }
 
+// FlaggedFiles lists the files an agent's branch adds or changes that make AI
+// tools, editors or CI run code.
+func (c *Client) FlaggedFiles(ctx context.Context, ref string) ([]FlaggedFile, error) {
+	var out []FlaggedFile
+	return out, c.agentDo(ctx, http.MethodGet, ref, "/flagged-files", nil, &out)
+}
+
 func (c *Client) Snapshots(ctx context.Context, ref string) ([]Snapshot, error) {
 	var out []Snapshot
 	return out, c.agentDo(ctx, http.MethodGet, ref, "/snapshots", nil, &out)

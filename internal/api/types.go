@@ -1831,6 +1831,16 @@ type RetiredAgent struct {
 	Reason string `json:"reason,omitempty"` // why it was skipped, or what failed
 }
 
+// FlaggedFile is a file an agent's branch adds or changes that makes an AI tool,
+// an editor or CI run code (internal/execfiles): the review warns about it and
+// asks the agent to justify it. Kind is the rule's kind (ai-tool, editor, ci,
+// git-hook).
+type FlaggedFile struct {
+	Path  string `json:"path"`
+	Kind  string `json:"kind"`
+	Added bool   `json:"added,omitempty"` // new on the branch, not changed
+}
+
 // AgentChanges is the size of an agent's diff against the commit it started from.
 type AgentChanges struct {
 	Files      int  `json:"files"`
@@ -1866,6 +1876,9 @@ type AgentEvent struct {
 	// finished, and are only set on a finish.
 	Changes *AgentChanges `json:"changes,omitempty"`
 	PR      *PullRequest  `json:"pr,omitempty"`
+	// Flagged are the files of its changes that make tools run code, on a
+	// finish.
+	Flagged []FlaggedFile `json:"flagged,omitempty"`
 	// Outcome is how the turn left the agent, on finished (done or idle),
 	// asking and failed: one of AgentOutcome*.
 	Outcome string `json:"outcome,omitempty"`

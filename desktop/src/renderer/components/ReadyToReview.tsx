@@ -18,6 +18,7 @@ import { languageOfPath, parsePatch } from '../lib/pulls';
 import { drafts, splitGitDiff } from '../lib/reviewNotes';
 import { Markdown } from './chat/Markdown';
 import { DiffTable, useHighlighted } from './DiffTable';
+import { FlaggedFiles, scrollToFile, useFlaggedFiles } from './FlaggedFiles';
 import { NotesList, ReviewNotesContext, reviewNotesKey, useReviewNotes } from './ReviewNotes';
 import { MoreMedia } from './MediaTab';
 import { ReviewProof, type ProofHandle } from './ReviewProof';
@@ -331,6 +332,7 @@ function ReviewCarousel({
   const proof = proofOf(media.data ?? [], pagesFor(pages.data, item.ref));
   const [pane, setPane] = useState<Pane>('proof');
   const toggle = (p: Pane) => setPane((now) => (now === p ? 'proof' : p));
+  const flagged = useFlaggedFiles(item.ref);
   const [help, setHelp] = useState(false);
   const labels = usePullLabels(item.project);
   // The review's own "Merged" toast says whose it was and where it went.
@@ -613,6 +615,15 @@ function ReviewCarousel({
               </div>
             </div>
           </header>
+          {flagged.data && flagged.data.length > 0 && (
+            <FlaggedFiles
+              files={flagged.data}
+              onOpenDiff={(path) => {
+                setPane('diff');
+                scrollToFile(path);
+              }}
+            />
+          )}
           <section ref={body} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden" inert={help} data-review-body>
             {pane === 'proof' &&
               (media.isPending ? <div className="p-6 text-[13px] text-subtle">{t('common.loading')}</div> : <ReviewProof ref={proofView} key={item.ref} project={item.project} proof={proof} />)}

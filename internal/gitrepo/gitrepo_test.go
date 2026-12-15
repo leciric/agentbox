@@ -496,3 +496,44 @@ func TestCheckedOutSince(t *testing.T) {
 		t.Errorf("a missing worktree has checked out %q", got)
 	}
 }
+
+func TestChangedFiles(t *testing.T) {
+	dir := t.TempDir()
+	g := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("init", "-q")
+	must := func(name, body string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("a.txt", "1")
+	must("gone.txt", "1")
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	base := g("rev-parse", "HEAD")
+	must("a.txt", "2")
+	must(".mcp.json", "{}") // untracked still counts
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := gitrepo.ChangedFiles(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []gitrepo.ChangedFile{{Path: ".mcp.json", Added: true}, {Path: "a.txt"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ChangedFiles = %+v, want %+v", got, want)
+	}
+}

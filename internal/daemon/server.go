@@ -854,6 +854,7 @@ func (s *Server) routes() http.Handler {
 		h("POST /v1/agents/{project}/{agent}/"+action, s.agentAction(action))
 	}
 	h("GET /v1/agents/{project}/{agent}/diff", s.diff)
+	h("GET /v1/agents/{project}/{agent}/flagged-files", s.flaggedFiles)
 	h("GET /v1/agents/{project}/{agent}/disk", s.agentDisk)
 	h("GET /v1/agents/{project}/{agent}/credential", s.agentCredential)
 	h("GET /v1/agents/{project}/{agent}/files", s.listFiles(s.agentFromPath))

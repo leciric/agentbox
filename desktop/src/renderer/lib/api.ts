@@ -250,6 +250,8 @@ export const api = {
   diffStat: (ref: string) => text('GET', `${agent(ref)}/diff?stat=true`),
   // diff is the agent's whole diff against its base, for a review with no pull request.
   diff: (ref: string) => text('GET', `${agent(ref)}/diff`),
+  // flaggedFiles are the files its branch adds or changes that make tools run code.
+  flaggedFiles: (ref: string) => call<T.FlaggedFile[]>('GET', `${agent(ref)}/flagged-files`),
 
   // Past agents: an agent whose machine was removed is kept, with its chat,
   // until it is deleted here. Its chat reads through the live routes

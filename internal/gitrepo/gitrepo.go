@@ -422,6 +422,32 @@ func DiffWorktree(worktree, base string, stat bool, paths ...string) (string, er
 	return output(worktree, nil, args...)
 }
 
+// ChangedFile is a file the worktree adds or changes against a base.
+type ChangedFile struct {
+	Path  string
+	Added bool // false: it existed in base and its content differs
+}
+
+// ChangedFiles lists the files the worktree adds or modifies against base,
+// uncommitted and untracked ones included. Deleted files aren't listed.
+func ChangedFiles(worktree, base string) ([]ChangedFile, error) {
+	tree, err := worktreeTree(worktree)
+	if err != nil {
+		return nil, err
+	}
+	out, err := output(worktree, nil, "diff", "--name-status", "--no-renames", "-z", "--diff-filter=AM", base, tree)
+	if err != nil {
+		return nil, err
+	}
+	// "A\0path\0M\0path\0"
+	f := strings.Split(out, "\x00")
+	var files []ChangedFile
+	for i := 0; i+1 < len(f); i += 2 {
+		files = append(files, ChangedFile{Path: f[i+1], Added: f[i] == "A"})
+	}
+	return files, nil
+}
+
 func run(dir string, args ...string) (string, error) {
 	out, err := output(dir, nil, args...)
 	return strings.TrimSpace(out), err

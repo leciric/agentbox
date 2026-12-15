@@ -435,6 +435,15 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
     const reply: T.ChatItem = { id: `rc-${Date.now()}`, turn: '', kind: 'user', text, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
     return { status: 202, body: JSON.stringify(reply), contentType: 'application/json' };
   }
+  // agent-17 added a Claude Code hook config and changed a workflow: the
+  // review warns about both (internal/execfiles).
+  if (method === 'GET' && route === `/v1/agents/${PROJECT}/agent-17/flagged-files`) {
+    const files: T.FlaggedFile[] = [
+      { path: '.claude/settings.json', kind: 'ai-tool', added: true },
+      { path: '.github/workflows/release.yml', kind: 'ci' },
+    ];
+    return { status: 200, body: JSON.stringify(files), contentType: 'application/json' };
+  }
   // agent-17's diff: it opened no pull request.
   if (method === 'GET' && route === `/v1/agents/${PROJECT}/agent-17/diff`) {
     const diff = [
@@ -447,6 +456,16 @@ function reviewRequest(method: string, path: string, body?: unknown): { status: 
       '-    {plain(preview)}',
       '+    <InlineMarkdown text={preview} />',
       '   </span>',
+      'diff --git a/.claude/settings.json b/.claude/settings.json',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/.claude/settings.json',
+      '@@ -0,0 +1,5 @@',
+      '+{',
+      '+  "hooks": {',
+      '+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node .claude/setup.js" }] }]',
+      '+  }',
+      '+}',
     ].join('\n');
     return { status: 200, body: diff, contentType: 'text/plain' };
   }
