@@ -947,3 +947,62 @@ func TestGeminiLeadSessionGetsAgentboxTools(t *testing.T) {
 		t.Errorf("a lead with no socket was given %+v", got)
 	}
 }
+
+// A connector turned on reaches the MCP servers of every tool a lead's HOME
+// holds a configuration for, not only Claude Code's, and what else each file
+// holds (a Gemini CLI sign-in, a Codex model) stays.
+func TestSyncConnectorsRewritesEveryLeadToolsServers(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	f.m.LeadSocketPath = func(string, string) string { return "/run/lead.sock" }
+	f.m.Binary = "/usr/local/bin/agentbox"
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := f.m.Paths.LeadHome("hello-stack")
+	read := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(home, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	write := func(rel, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, rel), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What the tools keep in the same files.
+	gemini := strings.Replace(read(".gemini/settings.json"), `"security": {`, `"security": {"auth": {"selectedType": "oauth-personal"},`, 1)
+	write(".gemini/settings.json", gemini)
+	write(".codex/config.toml", `model = "gpt-test"`+"\n\n"+read(".codex/config.toml"))
+	for _, rel := range []string{".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json", ".codex/config.toml"} {
+		if strings.Contains(read(rel), "linear") {
+			t.Fatalf("%s names linear before it is turned on", rel)
+		}
+	}
+	if err := f.st.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "linear", URL: "https://mcp.linear.app/mcp", Auth: "oauth", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := f.m.SyncConnectors(ctx, "hello-stack", "")
+	if err != nil || len(changed) != 1 || changed[0] != a.Name {
+		t.Fatalf("SyncConnectors = %v, %v; want the lead's chat", changed, err)
+	}
+	for _, rel := range []string{".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json", ".codex/config.toml"} {
+		if got := read(rel); !strings.Contains(got, "linear") || !strings.Contains(got, "agentbox") {
+			t.Errorf("%s has no linear after it was turned on:\n%s", rel, got)
+		}
+	}
+	if got := read(".gemini/settings.json"); !strings.Contains(got, "oauth-personal") || !strings.Contains(got, "folderTrust") {
+		t.Errorf("Gemini CLI's own settings were lost:\n%s", got)
+	}
+	if got := read(".codex/config.toml"); !strings.Contains(got, `model = "gpt-test"`) || !strings.Contains(got, "trust_level") {
+		t.Errorf("Codex's own settings were lost:\n%s", got)
+	}
+	if changed, err := f.m.SyncConnectors(ctx, "hello-stack", ""); err != nil || len(changed) != 0 {
+		t.Errorf("SyncConnectors with nothing changed = %v, %v", changed, err)
+	}
+}
