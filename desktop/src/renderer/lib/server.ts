@@ -25,7 +25,11 @@ export function isNotOnServer(err: unknown): err is Error & { code: string } {
 // Simulator's ports on a Mac. A section of Settings that loses one says why in
 // one line (withoutServerSettings).
 export const serverSettings: ReadonlySet<string> = new Set([
-  // Settings → Resources: the VM's disk and caches, and the VM itself.
+  // Settings → Resources: each agent's share of the VM's memory, the VM's
+  // disk and caches, and the VM itself; a pool's pods have their own limits.
+  'agent-memory',
+  'fewer-workers',
+  'docker-prune',
   'disk-usage',
   'disk-floor',
   'docker-image-cache',

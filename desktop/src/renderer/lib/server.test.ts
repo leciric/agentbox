@@ -37,7 +37,7 @@ test('a section that lost some says why; one it emptied goes; one untouched is a
 });
 
 test('nothing a server answers is left out', () => {
-  for (const id of ['placement', 'appearance', 'media-retention', 'agent-memory', 'pools']) assert.equal(serverSettings.has(id), false, id);
+  for (const id of ['placement', 'appearance', 'media-retention', 'pools', 'connectors']) assert.equal(serverSettings.has(id), false, id);
 });
 
 test('a 501 not-on-server is told from other errors, and the reason names the pool', () => {

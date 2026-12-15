@@ -24,6 +24,13 @@ export const devServerInfo: T.ServerInfo | undefined = pool ? { pool, hub } : un
 const serverTarget: Target = { kind: 'hub', hub, environmentId: 'srv', environmentName: 'AgentBox server' };
 let target: Target = devServerInfo && params.get('env') !== 'local' ? serverTarget : { kind: 'local' };
 const listeners = new Set<(t: Target) => void>();
+const reseeds = new Set<() => void>();
+
+// onDevSwitch runs fn after each switch of environment: preview.tsx seeds
+// its fixtures again.
+export function onDevSwitch(fn: () => void): void {
+  reseeds.add(fn);
+}
 
 // onServer: the preview is on the server now.
 export const onDevServer = () => !!devServerInfo && target.kind === 'hub';
@@ -34,6 +41,9 @@ export const devTarget = {
   set: async (next: Target) => {
     target = next;
     for (const fn of listeners) fn(next);
+    // App starts over from an empty query cache; the preview's fixtures
+    // are put back once it has, since the bridge answers only some of them.
+    setTimeout(() => reseeds.forEach((fn) => fn()), 0);
     return next;
   },
   onChange: (fn: (t: Target) => void) => {

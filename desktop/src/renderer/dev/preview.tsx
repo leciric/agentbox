@@ -495,6 +495,7 @@ import { seedOffice, stubProjectChats } from './office';
 import { seedCockpit } from './cockpit';
 import { setGroupIdle } from '../lib/groupIdle';
 import { setTourState, tours, welcomeTour } from '../lib/tours';
+import { onDevSwitch } from './server';
 
 installDevBridge();
 
@@ -906,6 +907,7 @@ if (pool) {
   };
 }
 seedQueryClient(queryClient, fixtures);
+onDevSwitch(() => seedQueryClient(queryClient, fixtures));
 // No pool: none connected, as a daemon answers.
 if (!pool) {
   queryClient.setQueryData(['pools'], []);
