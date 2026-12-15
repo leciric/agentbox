@@ -734,7 +734,7 @@ var hostOnly = map[string]bool{
 	"AGENTBOX_FRONT_END": true, "AGENTBOX_VM": true, "AGENTBOX_VM_TYPE": true,
 	"AGENTBOX_LIMACTL": true, "AGENTBOX_LINUX_BINARY": true, "AGENTBOX_BIN": true,
 	"AGENTBOX_SOCKET": true, iossim.StateFileEnv: true, "AGENTBOX_WORKTREES": true, paths.SharedWorktreesEnv: true, "AGENTBOX_MEDIA": true, hostos.Env: true, hostos.HomeEnv: true, hostos.VMDisksEnv: true,
-	vmMemoryCapEnv: true,
+	vmMemoryCapEnv: true, hostos.NameEnv: true,
 }
 
 // vmMemoryCapEnv is agent.VMMemoryCapEnv, which package agent reads in the
@@ -760,6 +760,11 @@ func (v *VM) vmEnv() []string {
 		"AGENTBOX_WORKTREES=",
 		paths.SharedWorktreesEnv + "=" + v.Paths.Worktrees(),
 		"AGENTBOX_MEDIA=" + v.Paths.Media(),
+	}
+	// The computer's name, which the VM's hostname isn't: its AgentBox is
+	// called after it (hostos.ComputerName).
+	if name, err := os.Hostname(); err == nil && name != "" {
+		env = append(env, hostos.NameEnv+"="+name)
 	}
 	// The install ID is kept on the host, so a VM made again is the same install.
 	if file := v.installIDFile(); file != "" {

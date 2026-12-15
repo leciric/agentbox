@@ -244,15 +244,25 @@ server:
     size: 50Gi
     storageClassName: ""     # "": the cluster's default class
     existingClaim: ""        # a PVC you made; none is made then
-  # Sized for a few leads at once; raise memory with the number of projects
-  # whose chats run at the same time. A memory limit, so a runaway tool is
-  # killed rather than the node's other pods.
+  # The hub and its daemon. The leads have a container of their own (below).
   resources:
     requests:
-      cpu: "1"
-      memory: 4Gi
+      cpu: 500m
+      memory: 1Gi
     limits:
-      memory: 8Gi
+      memory: 2Gi
+  leads:
+    # The leads' container: every project's chat, its AI tool and what that
+    # runs, apart from the hub and its secrets. Sized for a few leads at
+    # once; raise memory with the number of projects whose chats run at the
+    # same time. A memory limit, so a runaway tool is killed rather than the
+    # hub or the node's other pods.
+    resources:
+      requests:
+        cpu: "1"
+        memory: 3Gi
+      limits:
+        memory: 6Gi
 
 # --- The hub's database ------------------------------------------------------
 database:

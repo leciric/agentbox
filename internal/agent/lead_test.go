@@ -910,6 +910,36 @@ func TestLeadIsGivenItsProjectsConnectors(t *testing.T) {
 	}
 }
 
+// On an AgentBox server the lead's chat runs in the leads' sandbox: the
+// daemon starts `agentbox lead-sandbox exec`, which takes the chat's own
+// command, environment and directory there (package leadsandbox).
+func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.m.Binary, f.m.LeadSandbox = "/usr/local/bin/agentbox", "/run/agentbox-leads/sandbox.sock"
+	env := leadEnv(t, f, a)
+	if env["HOME"] != f.m.Paths.LeadHome("hello-stack") {
+		t.Errorf("HOME = %q, want the lead's own", env["HOME"])
+	}
+	cmd, err := f.m.LeadChatCommand(ctx, a, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Path != f.m.Binary {
+		t.Errorf("runs %q, want %q", cmd.Path, f.m.Binary)
+	}
+	if got := strings.Join(cmd.Args[:5], " "); got != f.m.Binary+" lead-sandbox exec "+f.m.LeadSandbox+" --" {
+		t.Errorf("args start %q", got)
+	}
+	if cmd.Dir != a.Worktree {
+		t.Errorf("Dir = %q, want the lead's worktree %q", cmd.Dir, a.Worktree)
+	}
+}
+
 // A Gemini CLI lead is given AgentBox's tools in its ACP session, where a
 // session reads no settings.json it can rely on, as an agent's tools come from
 // its machine; a lead on another tool has them from its own configuration.

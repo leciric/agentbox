@@ -258,3 +258,59 @@ func TestHostToolsCommandRunsNodeScriptsWithItsNode(t *testing.T) {
 		t.Errorf("command() for a non-Node adapter = %q %q", cmd, args)
 	}
 }
+
+// writeNPMManifest lays out package.json for pkg (name@version) as an npm
+// prefix has it beside its bin directory, or, with dotBin, as mise's npm
+// backend does beside node_modules/.bin.
+func writeNPMManifest(t *testing.T, bin, pkg, version string, dotBin bool) {
+	t.Helper()
+	name := pkg[:strings.LastIndex(pkg, "@")]
+	path := filepath.Join(bin, "..", "lib", "node_modules", filepath.FromSlash(name), "package.json")
+	if dotBin {
+		path = filepath.Join(bin, "..", filepath.FromSlash(name), "package.json")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, fmt.Appendf(nil, `{"name":%q,"version":%q}`, name, version), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The AgentBox server's image has the adapters behind mise's shims, at the
+// pinned versions: a lead runs those, resolved, rather than installing its own.
+// At another version, AgentBox's own copy is installed as before.
+func TestAPinnedToolBehindAShimIsUsedAsItIs(t *testing.T) {
+	claudeACP := ChatAdapters["claude"]
+	codex := leadNPMTools["codex"]
+	mm := newMiseMachine(t, true, claudeACP.Command, codex.bin)
+	t.Setenv("PATH", strings.Join([]string{mm.shims, filepath.Dir(mm.mise), "/usr/bin", "/bin"}, string(os.PathListSeparator)))
+	claudePkg := strings.TrimPrefix(claudeACP.Package, "npm:")
+
+	writeNPMManifest(t, mm.real, codex.pkg, "0.0.1", true)
+	if got := pinnedOnPath(codex.pkg, codex.bin); got != "" {
+		t.Errorf("pinnedOnPath took %s at another version", got)
+	}
+	writeNPMManifest(t, mm.real, codex.pkg, pinnedVersion(codex.pkg), true)
+	writeNPMManifest(t, mm.real, claudePkg, pinnedVersion(claudePkg), false)
+
+	m := &Manager{Paths: paths.Paths{Data: t.TempDir()}}
+	stubHostBasics(t, m)
+	fakeNode(t, m.nodeDir())
+	for _, tool := range []string{"claude", "codex"} {
+		if !m.LeadToolInstalled(context.Background(), tool) {
+			t.Errorf("LeadToolInstalled(%s) = false with the pinned one on PATH", tool)
+		}
+	}
+	tools, err := m.hostTools(context.Background(), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(mm.real, claudeACP.Command); tools.Adapter != want {
+		t.Errorf("Adapter = %q, want the PATH's %q", tools.Adapter, want)
+	}
+	path, _, err := m.ensureNPMTool(context.Background(), "codex", codex, func(string) {})
+	if want := filepath.Join(mm.real, codex.bin); err != nil || path != want {
+		t.Errorf("ensureNPMTool = %q, %v; want the PATH's %q", path, err, want)
+	}
+}

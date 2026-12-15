@@ -1,12 +1,12 @@
 package connect
 
 import (
+	"agentbox/hubapi/connectproto"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,43 +43,13 @@ func DecodeClientKey(s string) (*ecdsa.PrivateKey, error) {
 	return ecdsa.ParseRawPrivateKey(elliptic.P256(), b)
 }
 
-func clientJWK(k *ecdsa.PrivateKey) (x, y string) {
-	pub, _ := k.PublicKey.Bytes() // 0x04 || X || Y
-	return b64.EncodeToString(pub[1:33]), b64.EncodeToString(pub[33:65])
-}
-
 // ClientThumbprint is the key's RFC 7638 thumbprint, the jkt machines know
 // this client by.
-func ClientThumbprint(k *ecdsa.PrivateKey) string { return Thumbprint(clientJWK(k)) }
+var ClientThumbprint = connectproto.ClientThumbprint
 
 // DPoPProof is a proof of k for one request (RFC 9449, ES256), with ath when
 // token isn't "".
-func DPoPProof(k *ecdsa.PrivateKey, method, rawURL, token string, now time.Time) (string, error) {
-	x, y := clientJWK(k)
-	h, err := json.Marshal(map[string]any{"typ": TypDPoP, "alg": "ES256", "jwk": map[string]string{"kty": "EC", "crv": "P-256", "x": x, "y": y}})
-	if err != nil {
-		return "", err
-	}
-	claims := map[string]any{"htm": method, "htu": stripQuery(rawURL), "iat": now.Unix(), "jti": Random(16)}
-	if token != "" {
-		sum := sha256.Sum256([]byte(token))
-		claims["ath"] = b64.EncodeToString(sum[:])
-	}
-	p, err := json.Marshal(claims)
-	if err != nil {
-		return "", err
-	}
-	input := b64.EncodeToString(h) + "." + b64.EncodeToString(p)
-	sum := sha256.Sum256([]byte(input))
-	r, s, err := ecdsa.Sign(rand.Reader, k, sum[:])
-	if err != nil {
-		return "", err
-	}
-	sig := make([]byte, 64)
-	r.FillBytes(sig[:32])
-	s.FillBytes(sig[32:])
-	return input + "." + b64.EncodeToString(sig), nil
-}
+var DPoPProof = connectproto.DPoPProof
 
 // Peer is another machine of the account, as GET /v1/machine/machines lists it.
 type Peer struct {

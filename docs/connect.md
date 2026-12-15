@@ -17,7 +17,7 @@ service never sees them, and it never holds a session that could read them.
 
 ## Signing a computer in
 
-**In the app**: open **Settings → Connect** and click **Sign in**. A page opens in your browser.
+**In the app**: open **Settings → Computers** and click **Sign in**. A page opens in your browser.
 Sign in, check that the page shows the same code as the app, and approve the computer.
 
 **From a terminal**:
@@ -58,7 +58,7 @@ devices. To keep a device out, sign it out on your account page (see below).
 
 ## Opening your other computers from the app
 
-On a computer signed in to Connect, **Settings → Connect → Your other computers** lists the other
+On a computer signed in to Connect, **Settings → Computers** lists the other
 computers on the same account. Click **Open** to open one in a window of its own. The window shows
 the same page your phone uses, so you can read and answer that computer's chats and review its
 agents' work.
@@ -70,14 +70,14 @@ requires it. Signing the computer you open from out of Connect ends its sessions
 ## Requiring approval for new devices
 
 By default, any device signed in to your account can connect. If you turn on **Require approval for
-new devices** in **Settings → Connect**, a new device has to wait. It shows a short code, and it
+new devices** in **Settings → Computers**, a new device has to wait. It shows a short code, and it
 connects only after you approve that code on the computer:
 
-- in **Settings → Connect**, where the waiting device is listed with its code, or
+- in **Settings → Computers**, where the waiting device is listed with its code, or
 - with `agentbox connect approve <code>`.
 
 Each computer remembers the devices you approved, so a device is asked only once per computer. To
-make a device ask again, forget it under **Settings → Connect**, or run
+make a device ask again, forget it under **Settings → Computers**, or run
 `agentbox connect forget <key>` with the key `agentbox connect status` shows. Forgetting a device
 also ends its sessions on that computer.
 
@@ -89,7 +89,7 @@ connect, whatever the service says.
 - **Sign a device out**: on your account page at `https://connect.useagentbox.dev`, choose **Sign
   out** next to the device. Every computer on the account ends that device's sessions.
 - **Unlink a computer**: choose **Unlink** next to it on your account page, run
-  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Connect**. Its address
+  `agentbox connect logout` on it, or click **Sign out** in its **Settings → Computers**. Its address
   is removed. The phones and computers that came through Connect lose their sessions there.
 - **QR code phones are not affected**: a phone paired with a QR code stays paired when you sign a
   computer out of Connect.
@@ -105,6 +105,26 @@ AgentBox Connect is optional, and every other way to reach your computers keeps 
 
 Connect runs alongside all of these. If a computer is signed in to Connect and also uses a phone
 tunnel or a hub, each keeps its own address.
+
+## Your team's own hub
+
+A hub (`agentbox-hub`) is an AgentBox Connect service too. Everything on this page works the same
+with it; only the address you sign in to changes, and the accounts are the hub's: its users sign in
+with Microsoft, GitHub, or a browser approved from a device already signed in.
+
+- **A computer**: in **Settings → Computers**, click **Add a hub**, type the hub's address (such as
+  `https://hub.example.com`) and sign in. From a terminal:
+  `agentbox connect --service https://hub.example.com`. The computer is then reached through the hub,
+  at an address under it, instead of a Cloudflare Tunnel of its own.
+- **Your phone**: under AgentBox Connect, type the hub's address and sign in. The hubs you signed in
+  to before are listed there.
+
+AgentBox's own service stays in the list: you choose which one to sign in to.
+
+Before this, computers and the app signed in to a hub with a pairing code. Those that did keep
+working: the app still lists the hubs it signed in to, and a computer connected to a hub as an
+environment stays connected. To connect a new one, sign in through Connect as above.
+`agentbox remote connect` now only takes an environment's token (`--token`).
 
 ## What it costs and what is kept
 

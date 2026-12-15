@@ -107,7 +107,8 @@ export function dpopProof(k: DeviceKey, o: ProofOptions): string {
 }
 
 // normalizeService reads a service's address: https:// when no scheme is
-// given, without a trailing slash. null when it isn't one.
+// given, without a trailing slash or a query. Its path stays: a hub serves
+// Connect under its own address's /connect. null when it isn't one.
 export function normalizeService(raw: string): string | null {
   let text = raw.trim();
   if (!text) return null;
@@ -115,7 +116,7 @@ export function normalizeService(raw: string): string | null {
   try {
     const url = new URL(text);
     if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname) return null;
-    return url.origin;
+    return url.origin + url.pathname.replace(/\/+$/, '');
   } catch {
     return null;
   }
@@ -292,5 +293,26 @@ export async function redeem(key: DeviceKey, redeemUrl: string, credential: stri
 }
 
 // originOf is the address the phone reaches a computer at: what it would
-// otherwise have paired with.
-export const originOf = (redeemUrl: string) => new URL(redeemUrl).origin;
+// otherwise have paired with. On Connect it is the computer's own hostname;
+// on a hub, a path under the hub's address, which the redeem URL is under too.
+export function originOf(redeemUrl: string): string {
+  const u = new URL(redeemUrl);
+  return u.origin + u.pathname.replace(/\/connect\/redeem$/, '').replace(/\/+$/, '');
+}
+
+// discoverService finds the Connect service at what someone typed: a hub
+// answers its service (the hub's address followed by /connect) at
+// /.well-known/agentbox-connect, at its root as at the service's. An address
+// that doesn't answer so is taken as the service itself. Only a service under
+// what was typed is taken, so an answer can't send the sign-in elsewhere.
+export async function discoverService(typed: string, fetchFn: typeof fetch = fetch): Promise<string> {
+  try {
+    const res = await fetchFn(`${typed}/.well-known/agentbox-connect`);
+    if (!res.ok) return typed;
+    const wk = (await res.json()) as { service?: string; issuer?: string };
+    const found = normalizeService(wk.service ?? wk.issuer ?? '');
+    return found && found.startsWith(typed) ? found : typed;
+  } catch {
+    return typed;
+  }
+}

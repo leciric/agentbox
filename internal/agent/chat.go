@@ -197,7 +197,7 @@ func (m *Manager) LeadChatCommand(ctx context.Context, a state.Agent, status fun
 		env = append(env, "GH_TOKEN="+gh, "GITHUB_TOKEN="+gh)
 	}
 	cmd.Env = env
-	return cmd, nil
+	return m.LeadCommand(cmd), nil
 }
 
 // ChatCommand prepares the command that runs an agent's ACP adapter, as the

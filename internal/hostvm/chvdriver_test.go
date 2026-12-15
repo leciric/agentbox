@@ -525,8 +525,10 @@ func TestCHVForward(t *testing.T) {
 	}
 
 	got := vm.ForwardArgs(vm.Home, []string{"create", "app"})
+	hostName, _ := os.Hostname()
 	wantArgs := []string{filepath.Join(dir, "ssh"), "env",
 		hostos.Env + "=linux", hostos.HomeEnv + "=" + vm.Home, "AGENTBOX_WORKTREES=", paths.SharedWorktreesEnv + "=" + vm.Paths.Worktrees(), "AGENTBOX_MEDIA=" + vm.Paths.Media(),
+		hostos.NameEnv + "=" + hostName,
 		vmMemoryCapEnv + "=25769803776", report.VMLogEnv + "=" + vm.CHV.Layout.Log(), hostos.VMDisksEnv + "=" + vm.CHV.Layout.Dir(), "AGENTBOX_PREVIEW_ADDR=127.0.0.1:17777",
 		"/usr/local/bin/agentbox", "create", "app"}
 	if !slices.Equal(got, wantArgs) {
@@ -902,5 +904,26 @@ func TestHelp(t *testing.T) {
 		if Help(args) {
 			t.Errorf("Help(%q) = true, want it forwarded (or the front end's own vm)", args)
 		}
+	}
+}
+
+// The VM is told the computer's name, not its own hostname, and a host's own
+// AGENTBOX_HOST_NAME doesn't override it.
+func TestForwardEnvTellsTheComputersName(t *testing.T) {
+	state, steps := api.VMRunning, []string{}
+	vm, _ := fakeCHV(t, &state, &steps)
+	t.Setenv(hostos.NameEnv, "something else")
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		t.Skip("no hostname")
+	}
+	var found []string
+	for _, kv := range vm.forwardEnv() {
+		if strings.HasPrefix(kv, hostos.NameEnv+"=") {
+			found = append(found, kv)
+		}
+	}
+	if !slices.Equal(found, []string{hostos.NameEnv + "=" + host}) {
+		t.Errorf("forwarded %q, want the host's hostname %q", found, host)
 	}
 }

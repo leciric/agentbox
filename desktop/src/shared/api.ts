@@ -3435,6 +3435,8 @@ export interface LANAudit {
 export interface ConnectStatus {
   linked: boolean;
   service: string;
+  services: string[];
+  hub?: string;
   account?: ConnectAccount;
   machineId?: string;
   hostname?: string;
@@ -3481,6 +3483,7 @@ export interface ConnectLinkRequest {
 
 export interface UpdateConnectRequest {
   requireApproval?: boolean;
+  services?: string[];
 }
 
 export interface ConnectApproveRequest {

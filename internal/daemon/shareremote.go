@@ -63,6 +63,7 @@ type remoteConn struct {
 	token  string
 	cancel context.CancelFunc
 	parent context.Context // what runRemote ran it in, which a move runs the new one in
+	srv    *Server         // whose name its requests say (sharename.go); nil in tests
 
 	mu       sync.Mutex
 	projects []json.RawMessage // its shared projects, renamed, the last time it answered
@@ -103,6 +104,13 @@ const (
 	remoteRetryMax   = time.Minute
 )
 
+// sayName tells the owner what this AgentBox is called now.
+func (c *remoteConn) sayName(ctx context.Context, h http.Header) {
+	if c.srv != nil {
+		c.srv.setShareName(ctx, h)
+	}
+}
+
 func (c *remoteConn) base() string { return strings.TrimRight(c.r.URL, "/") + "/share/api" }
 
 // requestAt is a request to the owner's own path, outside its API.
@@ -121,6 +129,7 @@ func (c *remoteConn) request(ctx context.Context, client *http.Client, method, p
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
+	c.sayName(req.Context(), req.Header)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -167,7 +176,7 @@ func (s *Server) runRemoteFrom(ctx context.Context, r state.ShareRemote, was *re
 	}
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
-	c := &remoteConn{r: r, token: token, cancel: cancel, parent: parent, outbox: make(chan struct{}, 1)}
+	c := &remoteConn{r: r, token: token, cancel: cancel, parent: parent, srv: s, outbox: make(chan struct{}, 1)}
 	if was != nil {
 		was.mu.Lock()
 		c.projects, c.agents = was.projects, was.agents
@@ -390,6 +399,9 @@ func (s *Server) remoteEventsOnce(ctx context.Context, c *remoteConn) error {
 		switch ev.Type {
 		case api.EventHere:
 			s.remoteHere(c.r.ID, data)
+		case shareNameEventType:
+			s.remoteRenamed(ctx, c, ev.Data)
+			continue
 		case shareNoticeEvent:
 			// A notification for this AgentBox's user (sharenotices.go).
 			s.remoteNoticeIn(ctx, data)
@@ -427,9 +439,11 @@ const remoteSilence = time.Minute
 // events back (shareEvents); an AgentBox from before that answers with
 // server-sent events instead, read as they come.
 func (s *Server) openRemoteEvents(ctx context.Context, c *remoteConn) (next func() (api.Event, error), done func(), err error) {
+	header := http.Header{"Authorization": {"Bearer " + c.token}}
+	c.sayName(ctx, header)
 	conn, resp, err := websocket.Dial(ctx, c.base()+"/v1/events", &websocket.DialOptions{
 		HTTPClient: s.peering.remotes.client,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.token}},
+		HTTPHeader: header,
 	})
 	switch {
 	case err == nil:

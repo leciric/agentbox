@@ -49,6 +49,10 @@ type pageData struct {
 	EntraLinked bool
 	EntraUser   string
 	Error       string // entra: why the sign-in failed
+	// Provider names the sign-in that failed, on the entra page: Microsoft
+	// unless set. GitHub is set when the hub signs in with GitHub.
+	Provider string
+	GitHub   bool
 }
 
 // Console is whether the page is drawn in the console's frame, with its
@@ -132,11 +136,12 @@ func (s *Server) pages(mux *http.ServeMux) {
 	mux.HandleFunc("GET /hub/qr.svg", s.qrImage)
 	mux.HandleFunc("POST /hub/session", s.browserSession)
 	s.entraRoutes(mux)
+	s.githubRoutes(mux)
 }
 
 func (s *Server) pageData(r *http.Request, name string) pageData {
 	ctx := r.Context()
-	d := pageData{Page: name, Version: s.Version, Entra: s.Entra != nil}
+	d := pageData{Page: name, Version: s.Version, Entra: s.Entra != nil, GitHub: s.GitHub != nil, Provider: "Microsoft"}
 	d.Claimed = s.claimed(ctx)
 	if n, err := s.Store.CountPasswords(ctx); err == nil {
 		d.Passwords = n > 0

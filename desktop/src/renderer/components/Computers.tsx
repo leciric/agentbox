@@ -1,5 +1,5 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, Cloud, Laptop, Link2, LoaderCircle, LogIn, LogOut, Monitor, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck } from 'lucide-react';
+import { Check, ChevronsUpDown, Cloud, Laptop, LoaderCircle, LogIn, LogOut, Monitor, MonitorSmartphone, Plus, Server, Settings2, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { EnvironmentTarget, HubAccount } from '../../preload';
@@ -11,7 +11,7 @@ import type { SettingGroup } from '../lib/settingsSearch';
 import { cn, errorMessage } from '../lib/utils';
 import { appsGroups } from './AppsSettings';
 import { ConnectAccount, ConnectApproval, useConnect } from './ConnectSettings';
-import { ApproveDeviceDialog, ConnectHubDialog, ConnectThisDialog, DevicesDialog } from './HubDialogs';
+import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
 import { PairedPhones, PhoneChat, PhoneTunnel } from './PhoneSettings';
 import { openSettingsSection } from './SettingsPage';
 import { SharePair, ShareSelf } from './ShareSettings';
@@ -174,7 +174,6 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
   const { computers, hubs } = useComputers();
   const { open, opening } = useOpenComputer();
   const current = currentComputer(computers);
-  const [connecting, setConnecting] = useState(false);
   const web = useWeb();
   return (
     <>
@@ -225,7 +224,7 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
               <MenuItem icon={Plus} data-computer-add onSelect={() => openSettingsSection('computers')}>
                 {t('computers.add')}
               </MenuItem>
-              <MenuItem icon={LogIn} onSelect={() => setConnecting(true)}>
+              <MenuItem icon={LogIn} onSelect={() => openSettingsSection('computers', 'connect-account')}>
                 {t('shell.env.connect')}
               </MenuItem>
               <MenuItem icon={Settings2} data-computer-manage onSelect={() => openSettingsSection('computers')}>
@@ -235,7 +234,6 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
           )}
         </MenuContent>
       </Menu>
-      <ConnectHubDialog open={connecting} onOpenChange={setConnecting} />
     </>
   );
 }
@@ -305,10 +303,8 @@ function HubAccounts() {
   const hubs = useQuery({ queryKey: ['hubs'], queryFn: () => window.agentbox.hubs.list(), staleTime: Infinity });
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: (hubs.data?.length ?? 0) > 0 });
   const remote = useQuery({ queryKey: ['remote-status'], queryFn: () => api.remote(), enabled: local && (hubs.data?.length ?? 0) > 0, refetchInterval: 10_000 });
-  const [connecting, setConnecting] = useState(false);
   const [approving, setApproving] = useState<string | null>(null);
   const [listing, setListing] = useState<string | null>(null);
-  const [connectingThis, setConnectingThis] = useState<string | null>(null);
   const logout = useMutation({
     mutationFn: (url: string) => window.agentbox.hubs.logout(url),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['hubs'] }),
@@ -318,7 +314,7 @@ function HubAccounts() {
       label={t('computers.hubLabel')}
       description={t('computers.hubDescription')}
       control={
-        <Button size="sm" variant="secondary" onClick={() => setConnecting(true)} data-computers-hub-signin>
+        <Button size="sm" variant="secondary" onClick={() => openSettingsSection('computers', 'connect-account')} data-computers-hub-signin>
           <LogIn className="size-3.5" /> {t('computers.hubSignIn')}
         </Button>
       }
@@ -341,16 +337,11 @@ function HubAccounts() {
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {local &&
-                    (joined ? (
-                      <span className="inline-flex items-center gap-1.5 px-1 text-caption text-subtle">
-                        <OnlineDot online={remote.data?.connected} /> {t('shell.env.thisConnected')}
-                      </span>
-                    ) : (
-                      <Button size="sm" variant="ghost" onClick={() => setConnectingThis(hub.url)}>
-                        <Link2 className="size-3.5" /> {t('shell.env.connectThis')}
-                      </Button>
-                    ))}
+                  {local && joined && (
+                    <span className="inline-flex items-center gap-1.5 px-1 text-caption text-subtle">
+                      <OnlineDot online={remote.data?.connected} /> {t('shell.env.thisConnected')}
+                    </span>
+                  )}
                   <Button size="sm" variant="ghost" onClick={() => setApproving(hub.url)}>
                     <ShieldCheck className="size-3.5" /> {t('shell.env.approve')}
                   </Button>
@@ -366,10 +357,8 @@ function HubAccounts() {
           })}
         </ul>
       )}
-      <ConnectHubDialog open={connecting} onOpenChange={setConnecting} />
       <ApproveDeviceDialog hub={approving} onClose={() => setApproving(null)} />
       <DevicesDialog hub={listing} onClose={() => setListing(null)} />
-      <ConnectThisDialog hub={connectingThis} onClose={() => setConnectingThis(null)} />
     </SettingRow>
   );
 }
@@ -377,7 +366,10 @@ function HubAccounts() {
 // computersGroups is Settings → Computers. local: the window manages this
 // computer, so what belongs to it (its name, phones, Connect, apps) is here;
 // on another computer, only the list and the hubs are.
-export function computersGroups(local: boolean): SettingGroup[] {
+// server: the window is on an AgentBox server, whose phones pair through its
+// hub: the phone entries are there, without a tunnel to run.
+export function computersGroups(local: boolean, server = false): SettingGroup[] {
+  const phones = local || server;
   const list: SettingGroup = {
     id: 'computers',
     title: t('computers.title'),
@@ -413,14 +405,19 @@ export function computersGroups(local: boolean): SettingGroup[] {
         keywords: t('computers.hubKeywords'),
         render: () => <HubAccounts />,
       },
-      ...(local
+      ...(phones
         ? [
             {
               id: 'phone-chat',
               label: t('defaults.phone.chatLabel'),
+              description: server ? t('defaults.phone.serverChatDescription') : undefined,
               keywords: t('defaults.phone.chatKeywords'),
-              render: () => <PhoneChat />,
+              render: () => <PhoneChat server={server} />,
             },
+          ]
+        : []),
+      ...(local
+        ? [
             {
               id: 'share-pair',
               label: t('share.pair.title'),
@@ -432,7 +429,23 @@ export function computersGroups(local: boolean): SettingGroup[] {
         : []),
     ],
   };
-  if (!local) return [list, add];
+  if (!local) {
+    if (!server) return [list, add];
+    const paired: SettingGroup = {
+      id: 'computers-this',
+      title: t('computers.thisTitle'),
+      description: t('computers.thisDescription'),
+      entries: [
+        {
+          id: 'phones',
+          label: t('defaults.phone.pairedLabel'),
+          keywords: t('defaults.phone.pairedKeywords'),
+          render: () => <PairedPhones />,
+        },
+      ],
+    };
+    return [list, add, paired];
+  }
   const self: SettingGroup = {
     id: 'computers-this',
     title: t('computers.thisTitle'),

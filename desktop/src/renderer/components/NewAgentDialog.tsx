@@ -268,7 +268,7 @@ export function NewAgentDialog({
         <DialogHeader>
           <DialogTitle>{job ? (form.title.trim() ? t('project.newAgent.creatingTitled', { title: form.title.trim() }) : t('project.newAgent.creating')) : t('project.newAgent.title')}</DialogTitle>
           <DialogDescription>
-            {job ? t('project.newAgent.keepsRunning') : t('project.newAgent.description')}
+            {job ? t('project.newAgent.keepsRunning') : server ? t('project.newAgent.descriptionServer', { pool: server.pool }) : t('project.newAgent.description')}
           </DialogDescription>
         </DialogHeader>
 
@@ -579,7 +579,7 @@ export function NewAgentDialog({
                     hint={
                       selected?.claudeAccount
                         ? t('project.newAgent.accountUses', { project: selected.name, account: selected.claudeAccount })
-                        : t('project.newAgent.accountDefault', { account: defaultAccount })
+                        : t(server ? 'project.newAgent.accountDefaultServer' : 'project.newAgent.accountDefault', { account: defaultAccount })
                     }
                   >
                     <Select id="agent-claude-account" value={form.claudeAccount} onChange={(value) => set('claudeAccount', value)}>
@@ -599,7 +599,7 @@ export function NewAgentDialog({
                     hint={
                       selected?.githubAccount
                         ? t('project.newAgent.accountUses', { project: selected.name, account: selected.githubAccount })
-                        : t('project.newAgent.accountDefault', { account: defaultGitHubAccount })
+                        : t(server ? 'project.newAgent.accountDefaultServer' : 'project.newAgent.accountDefault', { account: defaultGitHubAccount })
                     }
                   >
                     <Select id="agent-github-account" value={form.githubAccount} onChange={(value) => set('githubAccount', value)}>

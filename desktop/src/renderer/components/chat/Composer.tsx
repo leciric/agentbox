@@ -41,7 +41,7 @@ import { api, isHomeChat, isProjectChat, sessionOfRef } from '../../lib/api';
 import { chooseSession, topicFrom } from '../../lib/sessions';
 import { composerSkills, searchSkills, skillMentionAt, withOrgSkills, type ComposerSkill } from '../../lib/skills';
 import { SkillTile } from '../SkillsPanel';
-import { contextBadge, contextHint, currentPlan, forgetThread, formatTokens, isMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
+import { chatTool, contextBadge, contextHint, currentPlan, forgetThread, formatTokens, isMessage, pendingPermissions, toolOf, toolsReload } from '../../lib/chat';
 import { choiceName, currentFirst, groupChoices, isRecommended, matchesQuery, searchThreshold, unavailableValue } from '../../lib/modelChoices';
 import { FileLinks } from '../files/FilePanel';
 import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type MentionItem } from '../../lib/mentions';
@@ -125,7 +125,10 @@ export function Composer({
   const busy = !!session?.turnStartedAt;
   const requests = thread ? pendingPermissions(thread) : [];
   const plan = thread ? currentPlan(thread) : undefined;
-  const tool = aiLabel(agent.ai);
+  // The tool the next turn runs on: a lead's is the one picked for it, not
+  // the Claude Code it is handed to ChatTab as (leadAgentFrom).
+  const ai = chatTool(agent, session);
+  const tool = aiLabel(ai);
 
   // Who the message goes to (shared/messageTarget.ts): in a project's chat,
   // its lead or one of the project's agents, as the To: chip at the left of
@@ -263,13 +266,13 @@ export function Composer({
   const auth = useQuery({
     queryKey: ['auth'],
     queryFn: api.auth,
-    enabled: agent.ai === 'claude',
+    enabled: ai === 'claude',
     refetchInterval: (q) => (q.state.data && q.state.data.claudeAccounts.length === 0 ? 5_000 : false),
   });
   // A project another AgentBox shares runs its chat on that AgentBox's
   // accounts, not this one's: being signed out here doesn't stop it.
   const remote = agent.project.includes('~');
-  const signedOut = !remote && agent.ai === 'claude' && auth.data !== undefined && auth.data.claudeAccounts.length === 0;
+  const signedOut = !remote && ai === 'claude' && auth.data !== undefined && auth.data.claudeAccounts.length === 0;
 
   // Pictures go to the AI tool as ACP image blocks, which only an adapter that
   // said promptCapabilities.image takes; for one that didn't, they go as

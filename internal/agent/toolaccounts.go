@@ -510,6 +510,9 @@ func (m *Manager) writeLeadLogin(ctx context.Context, a state.Agent, home string
 			cmd := exec.CommandContext(ctx, command, args...)
 			cmd.Dir = home
 			cmd.Env = []string{"HOME=" + home, "PATH=" + nodeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "LANG=C.UTF-8"}
+			// The lead's HOME, which the lead writes: what OpenCode loads
+			// from it (its plugins) must not run in the hub's process.
+			cmd = m.LeadCommand(cmd)
 			cmd.Stdin = stdin
 			var out bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &out

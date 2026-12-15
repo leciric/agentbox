@@ -52,6 +52,7 @@ type Hub struct {
 	pairings map[string]*pairing    // by code
 	mcp      map[string]*mcpPairing // by ID
 	pool     poolState
+	cx       connectState
 }
 
 // mcpPairing is an app paired over MCP: the environment it reaches, and the
@@ -135,6 +136,7 @@ func (h *Hub) handler() http.Handler {
 	mux.HandleFunc(http.MethodDelete+" "+hubapi.PathMCPPairings+"/{id}", h.deleteMCPPairing)
 	mux.HandleFunc(hubapi.PathMCP, h.mcpProxy)
 	h.registerPool(mux)
+	h.registerConnect(mux)
 	return mux
 }
 

@@ -160,6 +160,39 @@ everyone as the proxy.
 
 Without them the hub has no Microsoft button at all.
 
+## Sign in with GitHub
+
+A user the owner added by email can also sign in with a GitHub account that has
+that email, verified by GitHub (`internal/hub/github.go`). The email is looked up
+at each sign-in; an account nobody added is refused, and none is made.
+
+1. On GitHub, register an OAuth app with the callback URL
+   `<the hub's URL>/hub/auth/github/callback`.
+2. Give the hub `AGENTBOX_HUB_GITHUB_CLIENT_ID` and the secret in
+   `AGENTBOX_HUB_GITHUB_CLIENT_SECRET` or a file named by
+   `AGENTBOX_HUB_GITHUB_CLIENT_SECRET_FILE`, and set `--url`.
+
+## AgentBox Connect
+
+The hub serves AgentBox Connect's client and machine API (`connect/README.md`)
+at `<the hub's URL>/connect` (`internal/hub/connectapi.go`), so the AgentBox
+app, the phone and `agentbox connect --service <the hub's URL>` sign in to it
+as they do to `connect.useagentbox.dev`, with the hub's own sign-ins.
+
+- A device signed in through it is a session bound to its DPoP key: the hub's
+  own API doesn't take its token.
+- A computer linked through it is an environment that dials the hub's tunnel
+  endpoint with its environment token, and serves there only the phone API and
+  Connect's `/connect/relay` and `/connect/redeem`: the hub's environment proxy
+  refuses it. Devices reach it at `<the hub's URL>/connect/m/<id>`.
+- The hub signs its requests to computers with an Ed25519 key it makes once and
+  keeps in its database (`hub_settings`). Set `--url`: computers know the
+  service by the URL they linked to.
+
+With several replicas, signing a device out ends its sessions on the computers
+whose tunnels the replica it lands on holds; the others keep theirs until
+they're revoked on the computer.
+
 ## Where it came from
 
 The hub was `internal/hub/` and `agentbox server` in AgentBox until

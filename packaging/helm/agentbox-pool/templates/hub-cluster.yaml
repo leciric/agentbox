@@ -2,9 +2,10 @@
 The hub's replicas (cluster.go), with Postgres: the secret they trust one
 another with, a PodDisruptionBudget so that a node drain never takes them all,
 and a NetworkPolicy that keeps their internal port to themselves. On SQLite
-there is one hub, and none of this.
+there is one hub, and none of this; nor for an AgentBox server (server.enabled),
+which is one hub too.
 */ -}}
-{{- if ne .Values.database.mode "sqlite" }}
+{{- if and (ne .Values.database.mode "sqlite") (not .Values.server.enabled) }}
 {{- $fullname := include "agentbox-pool.fullname" . }}
 {{- if not .Values.hub.internalSecret.existingSecret }}
 apiVersion: v1
