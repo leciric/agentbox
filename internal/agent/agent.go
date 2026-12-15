@@ -279,8 +279,11 @@ type Manager struct {
 	// AgentBox server's daemon, which has no Incus, and refuses to make or
 	// move a machine anywhere else (daemon.Config.PoolOnly).
 	PoolOnly string
-	Paths    paths.Paths
-	Creds    credentials.Store
+	// LeadSandbox, when set, is where what a lead controls runs
+	// (daemon.Config.LeadSandbox, LeadCommand), through Binary.
+	LeadSandbox string
+	Paths       paths.Paths
+	Creds       credentials.Store
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
 	// file inside each one (secrets.go).
 	Secrets secrets.Store
