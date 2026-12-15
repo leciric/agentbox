@@ -578,19 +578,30 @@ func TestServerClonesOfOneLinkAtOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if len(started) != 1 {
-		t.Fatalf("%d of %d clones started; want 1", len(started), n)
+	// One that asked just before the first was added may have gone into a
+	// folder of its own (hello-stack-2), to fail on the name and take only
+	// that away: one clone succeeds, whatever the timing.
+	succeeded := 0
+	for _, id := range started {
+		if j := waitJobDone(t, d, id); j.Status == api.JobSucceeded {
+			succeeded++
+		}
 	}
-	if j := waitJobDone(t, d, started[0]); j.Status != api.JobSucceeded {
-		t.Fatalf("the clone = %+v", j)
+	if len(started) == 0 || succeeded != 1 {
+		t.Fatalf("%d clones started, %d succeeded; want 1 to", len(started), succeeded)
 	}
 	dest := filepath.Join(d.paths.Data, "checkouts", "hello-stack")
-	if _, err := os.Stat(filepath.Join(dest, "README.md")); err != nil {
-		if entries, _ := os.ReadDir(dest); len(entries) == 0 {
-			t.Fatalf("the checkout is empty or gone after the others: %v", err)
-		}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
+		t.Fatalf("the checkout after the others: %v", err)
 	}
 	if p, err := d.srv.store.Project(ctx, "hello-stack"); err != nil || p.Root != dest {
 		t.Fatalf("the project = %+v, %v", p, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(dest)); len(entries) != 1 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("checkouts = %v; want only hello-stack", names)
 	}
 }
