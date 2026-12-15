@@ -257,6 +257,9 @@ export const api = {
   removeConnectDevice: (key: string) => call<void>('DELETE', `/v1/connect/devices/${encodeURIComponent(key)}`),
   connectMachines: () => call<T.ConnectMachines>('GET', '/v1/connect/machines'),
   openConnectMachine: (id: string) => call<T.ConnectOpen>('POST', `/v1/connect/machines/${encodeURIComponent(id)}/open`),
+  // A project's "Sync with my computers" (internal/api/projectsync.go).
+  projectSync: (project: string) => call<T.ProjectSync>('GET', `/v1/projects/${encodeURIComponent(project)}/sync`),
+  setProjectSync: (project: string, enabled: boolean) => call<T.ProjectSync>('PUT', `/v1/projects/${encodeURIComponent(project)}/sync`, { enabled } satisfies T.ProjectSyncRequest),
   // This machine's connection to a hub, as an environment.
   remote: () => call<T.RemoteStatus>('GET', '/v1/remote'),
   pairRemote: (req: T.RemotePairRequest) => call<T.RemoteStatus>('POST', '/v1/remote/pair', req),
@@ -820,6 +823,9 @@ export const api = {
   fork: (ref: string, req: T.ForkRequest) => call<T.Job>('POST', `${agent(ref)}/fork`, req),
   // Continue on another machine: a job answering a T.MoveResult.
   moveAgent: (ref: string, req: T.MoveRequest) => call<T.Job>('POST', `${agent(ref)}/move`, req),
+  // The agents the user's other computers carry on in a synced project;
+  // moveAgent("<project>/<id>", { to: 'local' }) carries one on here.
+  syncedAgents: (name: string) => call<T.SyncedAgent[]>('GET', `${project(name)}/synced-agents`),
   checkpoints: (ref: string) => call<T.Checkpoint[]>('GET', `${agent(ref)}/checkpoints`),
   rollback: (ref: string, checkpoint: string) => call<T.RollbackResult>('POST', `${agent(ref)}/rollback`, { checkpoint } satisfies T.RollbackRequest),
 

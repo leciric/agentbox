@@ -594,6 +594,21 @@ export interface MoveResult {
   ref?: string;
 }
 
+export interface SyncedAgent {
+  id: string;
+  name: string;
+  title?: string;
+  ai: string;
+  branch: string;
+  status: string;
+  activity?: string;
+  computer: string;
+  computerName: string;
+  updatedAt: string;
+  syncedAt: string;
+  wip?: string;
+}
+
 export interface UpdateAgentRequest {
   title?: string;
   claudeAccount?: string;
@@ -2607,6 +2622,7 @@ export interface Fleet {
   pullsFetchedAt?: string;
   remote?: RemoteAgent[];
   pullsRefreshing?: boolean;
+  elsewhere?: SyncedAgent[];
 }
 
 export interface RemoteAgent {
@@ -2621,6 +2637,7 @@ export interface RemoteAgent {
   updatedAt: string;
   shared?: boolean;
   here?: boolean;
+  synced?: boolean;
 }
 
 export interface Machine {
@@ -3485,6 +3502,27 @@ export interface ConnectOpen {
   url?: string;
   token?: string;
   approvalCode?: string;
+}
+
+export interface ProjectSync {
+  enabled: boolean;
+  linked: boolean;
+  owner?: ProjectSyncComputer;
+  ownerHere?: boolean;
+  computers: ProjectSyncComputer[];
+}
+
+export interface ProjectSyncComputer {
+  id: string;
+  name: string;
+  lastSynced?: string;
+  lastTry?: string;
+  error?: string;
+  approvalCode?: string;
+}
+
+export interface ProjectSyncRequest {
+  enabled: boolean;
 }
 
 export interface ShareStatus {

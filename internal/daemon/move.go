@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
+	"agentbox/internal/state"
 )
 
 // "Continue on another machine": an agent moved, with its work and its
@@ -26,10 +28,19 @@ import (
 // /v1/project/agents/{agent}/move (move_agent).
 func (s *Server) move(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.agentFromPath(r)
+	var req api.MoveRequest
+	if errors.Is(err, state.ErrNotFound) {
+		// One of the user's other computers' agents, carried on here.
+		if rerr := readJSON(r, &req); rerr != nil {
+			return rerr
+		}
+		if handled, cerr := s.startContinueHere(w, r, r.PathValue("project"), r.PathValue("agent"), req.To); handled {
+			return cerr
+		}
+	}
 	if err != nil {
 		return err
 	}
-	var req api.MoveRequest
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}

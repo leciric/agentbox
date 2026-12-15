@@ -466,6 +466,8 @@ type Server struct {
 	// peerState is the account's other machines, for leads directing
 	// agents on them (peers.go).
 	peerState peerState
+	// projectSync is computer sync's (projectsync.go).
+	projectSync projectSyncState
 	// A test replaces agent.Manager.Clone with cloneHook, and ~/src, where
 	// projects added from a link are cloned by default, with cloneRoot
 	// (clone.go).
@@ -935,6 +937,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	defer s.closeMCPLocal()
 	s.startConnect(ctx)
 	defer s.closeConnect()
+	s.startProjectSync(ctx)
 	s.watchTheme(ctx)
 	defer s.fileWatches.closeAll()
 	// Run's own loops end with it, and it waits for them: deferred after the
@@ -1330,6 +1333,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/icon", s.getProjectIcon)
 	h("GET /v1/projects/{project}/icon/candidates", s.projectIconCandidates)
 	h("GET /v1/projects/{project}/terminals", s.terminalTails)
+	h("GET /v1/projects/{project}/synced-agents", s.listSyncedAgents)
 	h("PUT /v1/projects/{project}/icon", s.setProjectIcon)
 	h("DELETE /v1/projects/{project}/icon", s.deleteProjectIcon)
 	h("GET /v1/projects/{project}/brief", s.brief)
@@ -1344,6 +1348,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	s.hookRoutes("/v1/projects/{project}", "user", h)
 	h("GET /v1/projects/{project}/notes", s.getNotes)
 	h("PUT /v1/projects/{project}/notes", s.setNotes)
+	h("GET /v1/projects/{project}/sync", s.getProjectSync)
+	h("PUT /v1/projects/{project}/sync", s.setProjectSync)
 	// The chat's sessions (leadsessions.go). Every route of the project's
 	// chat is also under /sessions/{session}/, for one session; without one,
 	// or ?session=, it is the session most recently active.
