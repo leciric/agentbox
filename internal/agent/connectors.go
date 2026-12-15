@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -306,24 +307,35 @@ func (m *Manager) leadMCPServers(socket string, connectors []string) map[string]
 	servers := map[string]any{
 		"agentbox": map[string]any{
 			"type": "stdio", "command": m.Binary, "args": []string{"mcp"},
-			"env": map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"},
+			"env": m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"}),
 		},
 	}
 	for _, name := range connectors {
 		servers[name] = map[string]any{
 			"type": "stdio", "command": m.Binary, "args": []string{"connector", "mcp", name},
-			"env": map[string]string{"AGENTBOX_IN_AGENT_SOCKET": socket},
+			"env": m.leadServerEnv(map[string]string{"AGENTBOX_IN_AGENT_SOCKET": socket}),
 		}
 	}
 	return servers
 }
 
-// syncLeadConnectors rewrites one of a project's chat sessions' mcpServers
-// after a change to its project's connectors, leaving the rest of its
-// ~/.claude.json — Claude Code's own state — as it was. A project never
-// chatted with has no lead and nothing to rewrite: configureLead gives the
-// chat its connectors when it is made. It says the lead's name when its MCP
-// servers changed, and nothing otherwise.
+// leadServerEnv is env, for one of a lead's MCP servers, with what an
+// AgentBox server's daemon adds (frontEndEnv).
+func (m *Manager) leadServerEnv(env map[string]string) map[string]string {
+	if m.PoolOnly != "" {
+		env["AGENTBOX_FRONT_END"] = "host"
+	}
+	return env
+}
+
+// syncLeadConnectors rewrites one of a project's chat sessions' MCP servers
+// after a change to its project's connectors, in the file of every AI tool
+// its HOME holds one for (leadToolFiles writes them all, whichever tool runs,
+// so a switch finds them), leaving the rest of each as it was: Claude Code's
+// own state in ~/.claude.json, a Gemini CLI lead's sign-in, a model chosen.
+// A project never chatted with has no lead and nothing to rewrite:
+// configureLead gives the chat its connectors when it is made. It says the
+// lead's name when any file's MCP servers changed, and nothing otherwise.
 func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (changed string, err error) {
 	socket := m.LeadSocket(a)
 	if socket == "" || m.Binary == "" {
@@ -333,17 +345,97 @@ func (m *Manager) syncLeadConnectors(ctx context.Context, a state.Agent) (change
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(m.leadHome(a), ".claude.json")
-	existing, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	merged, err := withMCPServers(existing, m.leadMCPServers(socket, names))
+	servers := m.leadMCPServers(socket, names)
+	home := m.leadHome(a)
+	version, err := m.openCodeVersion(ctx)
 	if err != nil {
 		return "", err
 	}
-	if sameMCPServers("claude", existing, merged) {
+	fresh, _, err := m.leadToolFiles(home, a.Worktree, "", servers, version)
+	if err != nil {
+		return "", err
+	}
+	moved := false
+	for _, ai := range slices.Sorted(maps.Keys(toolMCPFiles)) {
+		rel := toolMCPFiles[ai]
+		path := filepath.Join(home, rel)
+		existing, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		var merged []byte
+		switch ai {
+		case "claude":
+			merged, err = withMCPServers(existing, servers)
+		case "codex":
+			merged = withCodexMCPTables(existing, fresh[rel])
+		default:
+			merged, err = withJSONKey(existing, fresh[rel], mcpKey(ai))
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", rel, err)
+		}
+		if sameMCPServers(ai, existing, merged) {
+			continue
+		}
+		if err := writePrivate(home, rel, merged); err != nil {
+			return "", err
+		}
+		moved = true
+	}
+	if !moved {
 		return "", nil
 	}
-	return a.Name, os.WriteFile(path, merged, 0o600)
+	return a.Name, nil
+}
+
+// mcpKey is the top-level key of a tool's JSON file that holds its MCP servers.
+func mcpKey(ai string) string {
+	if ai == "opencode" {
+		return "mcp"
+	}
+	return "mcpServers"
+}
+
+// withJSONKey sets one top-level key of a JSON file to its value in fresh and
+// leaves every other key as it was. A file that isn't a JSON object is
+// replaced by fresh, which is what a tool's own broken file asks for.
+func withJSONKey(existing, fresh []byte, key string) ([]byte, error) {
+	var want map[string]json.RawMessage
+	if err := json.Unmarshal(fresh, &want); err != nil {
+		return nil, err
+	}
+	var config map[string]json.RawMessage
+	if json.Unmarshal(existing, &config) != nil || config == nil {
+		return fresh, nil
+	}
+	config[key] = want[key]
+	return json.Marshal(config)
+}
+
+// withCodexMCPTables replaces the [mcp_servers.*] tables of a Codex
+// config.toml with those of fresh, leaving the rest (its trusted projects, the
+// model) as it was.
+func withCodexMCPTables(existing, fresh []byte) []byte {
+	var keep, tables strings.Builder
+	split := func(b []byte, mcp *strings.Builder, other *strings.Builder) {
+		in := false
+		for line := range strings.Lines(string(b)) {
+			if t := strings.TrimSpace(line); strings.HasPrefix(t, "[") {
+				in = strings.HasPrefix(t, "[mcp_servers.")
+			}
+			if in {
+				mcp.WriteString(line)
+			} else if other != nil {
+				other.WriteString(line)
+			}
+		}
+	}
+	split(existing, &strings.Builder{}, &keep)
+	split(fresh, &tables, nil)
+	out := strings.TrimRight(keep.String(), "\n")
+	if out != "" {
+		out += "\n\n"
+	}
+	return []byte(out + strings.TrimLeft(tables.String(), "\n"))
 }

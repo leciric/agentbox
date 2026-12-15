@@ -45,7 +45,9 @@ COPY hub ./hub
 COPY hubapi ./hubapi
 # modernc.org/sqlite and pgx are pure Go: no cgo, so a static binary. /out/data
 # is the default data directory: a volume mounted there keeps the database, and
-# one that isn't is writable by the user below all the same.
+# one that isn't is writable by the user below all the same. noagentbox leaves
+# out the AgentBox server (agentbox_daemon.go), which needs the rest of the
+# module this stage doesn't copy: the server image (below) has it.
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -tags noagentbox -ldflags "-s -w -X main.version=$VERSION" -o /out/agentbox-hub ./hub/cmd/agentbox-hub \
  && mkdir -p /out/data
@@ -158,6 +160,10 @@ COPY --chmod=0755 packaging/hub/server-entrypoint.sh /usr/local/bin/agentbox-ser
 COPY --from=web /src/desktop/out/web /usr/local/share/agentbox/web
 
 USER 65532:65532
+# There is no VM here, so no `agentbox` in this image is a front end for one:
+# a lead's `agentbox mcp` runs in a HOME with no state.db, which hostvm.Front
+# would otherwise take for a front end ("the Linux VM isn't set up").
+ENV AGENTBOX_FRONT_END=host
 # Not HOME: on a fresh volume mounted at /var/lib/agentbox, the runtime would
 # make a missing working directory as root, and HOME must be the user's.
 # server-entrypoint.sh makes HOME and changes into it.

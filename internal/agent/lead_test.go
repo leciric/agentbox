@@ -939,3 +939,151 @@ func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
 		t.Errorf("Dir = %q, want the lead's worktree %q", cmd.Dir, a.Worktree)
 	}
 }
+
+// A Gemini CLI lead is given AgentBox's tools in its ACP session, where a
+// session reads no settings.json it can rely on, as an agent's tools come from
+// its machine; a lead on another tool has them from its own configuration.
+func TestGeminiLeadSessionGetsAgentboxTools(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	f.m.Binary = "/usr/bin/agentbox"
+	f.m.LeadSocketPath = func(project, session string) string { return "/run/lead-" + session + ".sock" }
+	t.Setenv("AGENTBOX_HOST_OS", "linux")
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.m.LeadSessionMCP(ctx, a); err != nil || got != nil {
+		t.Errorf("a Claude Code lead's session MCP is %v, %v", got, err)
+	}
+	a.AI = "gemini"
+	got, err := f.m.LeadSessionMCP(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Name != "agentbox" || got[0].Command != "/usr/bin/agentbox" || !slices.Equal(got[0].Args, []string{"mcp"}) {
+		t.Fatalf("a Gemini CLI lead's session MCP is %+v", got)
+	}
+	env := map[string]string{}
+	for _, kv := range got[0].Env {
+		env[kv.Name] = kv.Value
+	}
+	if env["AGENTBOX_SOCKET"] != "/run/lead-"+a.Session()+".sock" || env["AGENTBOX_NO_AUTOSTART"] != "1" ||
+		env["AGENTBOX_FRONT_END"] != "host" || env["AGENTBOX_HOST_OS"] != "linux" {
+		t.Errorf("its environment is %v", env)
+	}
+	f.m.LeadSocketPath = nil
+	if got, _ := f.m.LeadSessionMCP(ctx, a); got != nil {
+		t.Errorf("a lead with no socket was given %+v", got)
+	}
+}
+
+// A connector turned on reaches the MCP servers of every tool a lead's HOME
+// holds a configuration for, not only Claude Code's, and what else each file
+// holds (a Gemini CLI sign-in, a Codex model) stays.
+func TestSyncConnectorsRewritesEveryLeadToolsServers(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	f.m.LeadSocketPath = func(string, string) string { return "/run/lead.sock" }
+	f.m.Binary = "/usr/local/bin/agentbox"
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := f.m.Paths.LeadHome("hello-stack")
+	read := func(rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(home, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	write := func(rel, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(home, rel), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What the tools keep in the same files.
+	gemini := strings.Replace(read(".gemini/settings.json"), `"security": {`, `"security": {"auth": {"selectedType": "oauth-personal"},`, 1)
+	write(".gemini/settings.json", gemini)
+	write(".codex/config.toml", `model = "gpt-test"`+"\n\n"+read(".codex/config.toml"))
+	for _, rel := range []string{".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json", ".codex/config.toml"} {
+		if strings.Contains(read(rel), "linear") {
+			t.Fatalf("%s names linear before it is turned on", rel)
+		}
+	}
+	if err := f.st.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "linear", URL: "https://mcp.linear.app/mcp", Auth: "oauth", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := f.m.SyncConnectors(ctx, "hello-stack", "")
+	if err != nil || len(changed) != 1 || changed[0] != a.Name {
+		t.Fatalf("SyncConnectors = %v, %v; want the lead's chat", changed, err)
+	}
+	for _, rel := range []string{".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json", ".codex/config.toml"} {
+		if got := read(rel); !strings.Contains(got, "linear") || !strings.Contains(got, "agentbox") {
+			t.Errorf("%s has no linear after it was turned on:\n%s", rel, got)
+		}
+	}
+	if got := read(".gemini/settings.json"); !strings.Contains(got, "oauth-personal") || !strings.Contains(got, "folderTrust") {
+		t.Errorf("Gemini CLI's own settings were lost:\n%s", got)
+	}
+	if got := read(".codex/config.toml"); !strings.Contains(got, `model = "gpt-test"`) || !strings.Contains(got, "trust_level") {
+		t.Errorf("Codex's own settings were lost:\n%s", got)
+	}
+	if changed, err := f.m.SyncConnectors(ctx, "hello-stack", ""); err != nil || len(changed) != 0 {
+		t.Errorf("SyncConnectors with nothing changed = %v, %v", changed, err)
+	}
+}
+
+// On an AgentBox server, which has no VM, a lead's tool and every MCP server
+// it runs get AGENTBOX_FRONT_END=host: the `agentbox mcp` they start sits in a
+// HOME with no state.db, which would otherwise read as a front end that has no
+// VM to start, and quit. Anywhere else nothing is added.
+func TestServerLeadsAreNotTakenForAFrontEnd(t *testing.T) {
+	ctx := context.Background()
+	for _, server := range []bool{false, true} {
+		f := leadFixture(t)
+		if err := f.m.Creds.SaveToolAccount("gemini", "", "", []byte(`{"GEMINI_API_KEY":"AIza-test"}`)); err != nil {
+			t.Fatal(err)
+		}
+		f.m.LeadSocketPath = func(string, string) string { return "/run/lead.sock" }
+		f.m.Binary = "/usr/local/bin/agentbox"
+		if server {
+			f.m.PoolOnly = "hub"
+		}
+		if err := f.st.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "notion", URL: "https://mcp.notion.com/mcp", Auth: "oauth", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := f.m.EnsureLead(ctx, "hello-stack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if server {
+			want = 1
+		}
+		home := f.m.Paths.LeadHome("hello-stack")
+		// Every tool's file: one entry per server (agentbox, notion).
+		for _, rel := range []string{".claude.json", ".gemini/settings.json", ".cursor/mcp.json", ".copilot/mcp-config.json", ".config/opencode/opencode.json"} {
+			b, err := os.ReadFile(filepath.Join(home, rel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(b), "AGENTBOX_FRONT_END"); got != 2*want {
+				t.Errorf("server=%v: %s names AGENTBOX_FRONT_END %d times, want %d", server, rel, got, 2*want)
+			}
+		}
+		if b, _ := os.ReadFile(filepath.Join(home, ".codex/config.toml")); strings.Count(string(b), "AGENTBOX_FRONT_END") != 2*want {
+			t.Errorf("server=%v: Codex's config.toml:\n%s", server, b)
+		}
+		for _, ai := range []string{"claude", "gemini"} {
+			a.AI = ai
+			got := leadEnv(t, f, a)["AGENTBOX_FRONT_END"]
+			if (got == "host") != server || (got != "" && got != "host") {
+				t.Errorf("server=%v: a %s lead's AGENTBOX_FRONT_END is %q", server, ai, got)
+			}
+		}
+	}
+}

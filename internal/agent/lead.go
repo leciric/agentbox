@@ -667,7 +667,7 @@ func (m *Manager) writeLeadHome(home, worktree, text, socket string, mcpEnv map[
 		"projects":               map[string]any{worktree: map[string]any{"hasTrustDialogAccepted": true}},
 	}
 	if socket != "" && m.Binary != "" {
-		env := map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"}
+		env := m.leadServerEnv(map[string]string{"AGENTBOX_SOCKET": socket, "AGENTBOX_NO_AUTOSTART": "1"})
 		for k, v := range mcpEnv {
 			env[k] = v
 		}
