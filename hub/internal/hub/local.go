@@ -62,6 +62,8 @@ func (s *Server) ServeLocal(ctx context.Context, opts LocalEnvironment) (net.Lis
 	} else if err != nil {
 		return nil, Environment{}, err
 	}
+	s.localMu.Lock()
+	defer s.localMu.Unlock()
 	var e Environment
 	if opts.ID != "" {
 		if e, err = s.Store.Environment(ctx, opts.ID); err != nil && !errors.Is(err, ErrNotFound) {

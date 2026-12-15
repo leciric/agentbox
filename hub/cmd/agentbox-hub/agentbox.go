@@ -4,8 +4,9 @@ package main
 // process (an "AgentBox server"), with every agent on the hub's own pool, and
 // serves it as one of its owner's environments (hub.ServeLocal). The daemon
 // itself is in agentbox_daemon.go, the one file of the hub that imports the
-// rest of AgentBox (TestHubImportsOnlyHubapi lets it), and only on Linux:
-// the hub's npm packages are built without it (-tags noagentbox).
+// rest of AgentBox (TestHubImportsOnlyHubapi lets it), and only on Linux
+// with -tags agentbox: without it, the hub builds from hub/ and hubapi/ alone,
+// at half the size, as its image and npm packages do.
 
 import (
 	"bufio"
