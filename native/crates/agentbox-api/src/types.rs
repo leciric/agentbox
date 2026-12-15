@@ -4395,6 +4395,8 @@ pub struct RemoteAgent {
     pub shared: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub here: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub synced: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

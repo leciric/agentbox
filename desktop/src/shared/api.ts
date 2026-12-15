@@ -2620,6 +2620,7 @@ export interface RemoteAgent {
   updatedAt: string;
   shared?: boolean;
   here?: boolean;
+  synced?: boolean;
 }
 
 export interface Machine {

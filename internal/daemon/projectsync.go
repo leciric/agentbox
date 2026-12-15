@@ -717,8 +717,8 @@ func (s *Server) syncNoteAll(ctx context.Context, p connect.Peer, err error) {
 // the same repository, or one cloned for it.
 func (s *Server) syncAdopt(ctx context.Context, l syncListed, from connect.Peer) (state.SyncProject, error) {
 	if sp, err := s.store.SyncProjectByID(ctx, l.SyncID); err == nil || !errors.Is(err, state.ErrNotFound) {
-		if err == nil && sp.OwnerName == "" && l.OwnerName != "" {
-			sp.OwnerName = l.OwnerName
+		if err == nil && l.Owner == sp.Owner && sp.Owner == from.ID && from.Name != "" && sp.OwnerName != from.Name {
+			sp.OwnerName = from.Name
 			_ = s.store.SaveSyncProject(ctx, sp)
 		}
 		return sp, err
@@ -737,8 +737,10 @@ func (s *Server) syncAdopt(ctx context.Context, l syncListed, from connect.Peer)
 			return state.SyncProject{}, err
 		}
 	}
+	// The owner by the name the account knows it by, when it is the
+	// computer asked; otherwise as that one names it.
 	ownerName := l.OwnerName
-	if ownerName == "" && l.Owner == from.ID {
+	if l.Owner == from.ID && from.Name != "" {
 		ownerName = from.Name
 	}
 	sp := state.SyncProject{Project: p.Name, SyncID: l.SyncID, Owner: l.Owner, OwnerName: ownerName, Enabled: true, CreatedAt: l.CreatedAt}
