@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, ChevronRight, Gauge, Menu as MenuIcon, Search as SearchIcon, TriangleAlert } from 'lucide-react';
 import type { View } from '../App';
 import { api } from '../lib/api';
+import { displayName } from '../lib/agentName';
 import { BusyMarks } from './BusyMarks';
 import { useConnection } from '../lib/events';
 import type { MachineState } from '../lib/firstRun';
@@ -68,7 +69,8 @@ export function TopBar({
 
   // The project is named once, by its icon, in the top bar's breadcrumb.
   const crumbProject = (view.kind === 'project' || view.kind === 'agent') ? projects.data?.find((p) => p.name === (view.kind === 'project' ? view.project : view.ref.split('/')[0])) : undefined;
-  const crumbThen = view.kind === 'project' ? T.LeadName : view.kind === 'agent' ? agents.data?.find((a) => a.ref === view.ref)?.title || view.ref.split('/')[1] : '';
+  const crumbAgent = view.kind === 'agent' ? agents.data?.find((a) => a.ref === view.ref) : undefined;
+  const crumbThen = view.kind === 'project' ? T.LeadName : view.kind === 'agent' ? crumbAgent?.title || (crumbAgent ? displayName(crumbAgent) : view.ref.split('/')[1]) : '';
 
   const crumbs: { label: string; mono?: boolean; view?: View }[] = [];
   switch (view.kind) {

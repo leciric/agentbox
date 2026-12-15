@@ -19,6 +19,7 @@ import { SessionTabs } from './chat/SessionTabs';
 import { Button } from './ui/button';
 import { EmptyState } from './ui/card';
 import { ReviewCount } from './v2/ReviewV2';
+import { offline } from '../lib/agentName';
 
 // leadAgentFrom builds the Agent ChatTab expects out of a project's chat: the
 // lead runs on the host, with no machine of its own, so it's not a real entry
@@ -86,6 +87,7 @@ function showSession(project: string, s: T.LeadSession) {
 // and effort of the session shown, with its composer focused, and its first
 // turn names it (internal/daemon/sessionname.go).
 export function ProjectChatPanel({ project }: { project: T.Project }) {
+  const t = useT();
   const openAt = useChatOpenAt(project.name);
   return (
     <SessionChatPanel project={project.name} card>
@@ -98,6 +100,9 @@ export function ProjectChatPanel({ project }: { project: T.Project }) {
           onStart={() => {}}
           openAt={inSession(openAt, current.id)}
           aboveComposer={<ReviewCount project={project.name} variant="banner" />}
+          // Another Connect computer's session while that one is offline: its
+          // last synced copy, read-only.
+          offlineNote={offline(current) ? t('chat.computerOffline', { computer: current.computer!.name || current.computer!.id }) : undefined}
         />
       )}
     </SessionChatPanel>
@@ -353,7 +358,7 @@ export function SessionChatPanel({ project, card, children }: { project: string;
           open(current?.id);
           return;
         case 'close':
-          if (current) close(current.id);
+          if (current && !current.computer) close(current.id);
           return;
         case 'next':
         case 'previous': {

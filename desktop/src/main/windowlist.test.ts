@@ -40,6 +40,8 @@ test('a route is a known page with string fields, and short', () => {
 test('a computer is kept without its hub session\'s token', () => {
   assert.deepEqual(validTarget({ kind: 'hub', hub: 'https://h', environmentId: 'e', token: 'secret' }), { kind: 'hub', hub: 'https://h', environmentId: 'e', environmentName: '' });
   assert.equal(validTarget({ kind: 'hub', hub: 'https://h' }), undefined);
+  assert.deepEqual(validTarget({ kind: 'connect', machineId: 'm2', name: 'laptop' }), { kind: 'connect', machineId: 'm2', name: 'laptop' });
+  assert.equal(validTarget({ kind: 'connect' }), undefined);
 });
 
 test('a new window cascades from the one it was opened from, within the work area', () => {

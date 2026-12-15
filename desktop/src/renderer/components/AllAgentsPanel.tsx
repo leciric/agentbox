@@ -3,6 +3,7 @@ import { ChevronRight, FolderGit2, Plus } from 'lucide-react';
 import type * as T from '../../shared/api';
 import type { View } from '../App';
 import { api } from '../lib/api';
+import { displayName } from '../lib/agentName';
 import { Fragment } from 'react';
 import { useT } from '../lib/i18n';
 import { useProjectName } from '../lib/useProjectName';
@@ -198,7 +199,7 @@ function AgentFleetRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-ui font-medium text-primary">{agent.title || agent.name}</span>
+          <span className="truncate text-ui font-medium text-primary">{agent.title || displayName(agent)}</span>
           <PlaceBadge agent={agent} />
           {agent.title && <span className="hidden shrink-0 font-mono text-xs text-faint lg:inline">{agent.name}</span>}
         </span>

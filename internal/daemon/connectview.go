@@ -117,9 +117,13 @@ type mounts struct {
 type mountList struct {
 	agents   []api.Agent
 	sessions []api.LeadSession
-	at       time.Time // when it last answered
-	tried    time.Time // when it was last asked
-	busy     bool
+	// What the app counts and lists of them besides: their questions,
+	// review items and fleet entries (pull requests, changes), renamed.
+	questions, review, fleet []json.RawMessage
+	fleetAt                  time.Time
+	at                       time.Time // when it last answered
+	tried                    time.Time // when it was last asked
+	busy                     bool
 }
 
 type mountProject struct {
@@ -129,6 +133,7 @@ type mountProject struct {
 
 type mountRelay struct {
 	touched time.Time
+	cancel  context.CancelFunc
 }
 
 func mountKey(machine, project string) string { return machine + "\x00" + project }
@@ -305,8 +310,20 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	agents, sessions, err := s.fetchMount(ctx, m, project)
 	key := mountKey(m.ID, project)
+	s.mounts.mu.Lock()
+	var was mountList
+	if l := s.mounts.lists[key]; l != nil {
+		was = *l
+	}
+	s.mounts.mu.Unlock()
+	got, err := s.fetchMount(ctx, m, project, was)
+	if err == nil {
+		s.mounts.mu.Lock()
+		rp := s.mounts.projects[mountKey(m.ID, project)].name
+		s.mounts.mu.Unlock()
+		s.watchMount(m, project, rp)
+	}
 	s.mounts.mu.Lock()
 	l := s.mounts.lists[key]
 	if l == nil {
@@ -316,8 +333,10 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 	l.busy = false
 	var changed bool
 	if err == nil {
-		changed = !sameJSON(l.agents, agents) || !sameJSON(l.sessions, sessions) || l.at.IsZero()
-		l.agents, l.sessions, l.at = agents, sessions, time.Now()
+		changed = l.at.IsZero() || !sameJSON(l.agents, got.agents) || !sameJSON(l.sessions, got.sessions) ||
+			!sameJSON(l.questions, got.questions) || !sameJSON(l.review, got.review) || !sameJSON(l.fleet, got.fleet)
+		got.at, got.tried = time.Now(), l.tried
+		*l = got
 	}
 	s.mounts.mu.Unlock()
 	flipped := s.mountReached(m.ID, err == nil)
@@ -335,6 +354,43 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 func (s *Server) publishMountChange(project, machine string) {
 	s.events.publish(api.EventAgent, api.AgentChange{Ref: project + "/" + mountSep + machine, State: "unknown"})
 	s.events.publish(api.EventLeadSessions, api.LeadSessionsChange{Project: project})
+	s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: project})
+	s.events.publish(api.EventReview, struct{}{})
+}
+
+// mountedExtra is what the other computers last listed of project besides
+// their agents: pick chooses which.
+func (s *Server) mountedExtra(ctx context.Context, project string, pick func(mountList) []json.RawMessage) []json.RawMessage {
+	var out []json.RawMessage
+	for _, m := range s.mountMachines(ctx, project) {
+		if l, ok := s.mountListOf(m, project); ok {
+			out = append(out, pick(l)...)
+		}
+	}
+	return out
+}
+
+// mountsOnKey marks a request that came in on the socket, whose lists have
+// the other computers' agents in them (mountProxy): not one another
+// computer sent, which would get its own back.
+type mountsOnKey struct{}
+
+func mountsOn(ctx context.Context) bool { return ctx.Value(mountsOnKey{}) != nil }
+
+// mountedReview are the other computers' agents of project ready to review,
+// for a review list asked for on the socket.
+func (s *Server) mountedReview(ctx context.Context, project string) []api.ReviewItem {
+	if !mountsOn(ctx) {
+		return nil
+	}
+	var out []api.ReviewItem
+	for _, raw := range s.mountedExtra(ctx, project, func(l mountList) []json.RawMessage { return l.review }) {
+		var it api.ReviewItem
+		if json.Unmarshal(raw, &it) == nil {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func sameJSON(a, b any) bool {
@@ -343,42 +399,79 @@ func sameJSON(a, b any) bool {
 	return bytes.Equal(x, y)
 }
 
-func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string) ([]api.Agent, []api.LeadSession, error) {
+func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string, was mountList) (mountList, error) {
+	var out mountList
 	rp, err := s.mountProjectName(ctx, m, project)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
 	r := mountRenamer{local: project, remote: rp, machine: m.ID, on: m.on(true)}
-	var raw json.RawMessage
-	if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectAPIPath+"/v1/agents?project="+url.QueryEscape(rp), nil, nil, &raw); err != nil {
-		return nil, nil, err
+	get := func(path string, into any) error {
+		var raw json.RawMessage
+		if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectAPIPath+path, nil, nil, &raw); err != nil {
+			return err
+		}
+		return json.Unmarshal(r.rename(raw), into)
 	}
 	known := map[string]bool{}
 	for _, a := range m.Agents {
 		known[a.Agent] = true
 	}
+	mine := func(ref string) bool {
+		_, name, _ := strings.Cut(ref, "/")
+		base, _, ok := splitMount(name)
+		return ok && (known[base] || m.Synced)
+	}
 	var all []api.Agent
-	if err := json.Unmarshal(r.rename(raw), &all); err != nil {
-		return nil, nil, err
+	if err := get("/v1/agents?project="+url.QueryEscape(rp), &all); err != nil {
+		return out, err
 	}
-	agents := []api.Agent{}
+	out.agents = []api.Agent{}
 	for _, a := range all {
-		base, _, _ := splitMount(a.Name)
-		if a.Project == project && (known[base] || m.Synced) && a.Computer != nil {
-			agents = append(agents, a)
+		if a.Project == project && a.Computer != nil && mine(a.Ref) {
+			out.agents = append(out.agents, a)
 		}
 	}
-	sessions := []api.LeadSession{}
+	keep := func(items []json.RawMessage) []json.RawMessage {
+		var kept []json.RawMessage
+		for _, it := range items {
+			var x struct {
+				Ref string `json:"ref"`
+			}
+			if json.Unmarshal(it, &x) == nil && mine(x.Ref) {
+				kept = append(kept, it)
+			}
+		}
+		return kept
+	}
+	base := "/v1/projects/" + url.PathEscape(rp)
+	var items []json.RawMessage
+	if err := get(base+"/questions", &items); err != nil {
+		return out, err
+	}
+	out.questions = keep(items)
+	items = nil
+	if err := get(base+"/review", &items); err != nil {
+		return out, err
+	}
+	out.review = keep(items)
+	// The fleet measures each agent's changes there: read less often.
+	out.fleet, out.fleetAt = was.fleet, was.fleetAt
+	if time.Since(was.fleetAt) > 30*time.Second {
+		var fleet struct {
+			Agents []json.RawMessage `json:"agents"`
+		}
+		if err := get(base+"/fleet", &fleet); err == nil {
+			out.fleet, out.fleetAt = keep(fleet.Agents), time.Now()
+		}
+	}
+	out.sessions = []api.LeadSession{}
 	if m.Synced {
-		raw = nil
-		if err := s.connectCall(ctx, m.peer(), http.MethodGet, connectAPIPath+"/v1/projects/"+url.PathEscape(rp)+"/sessions", nil, nil, &raw); err != nil {
-			return nil, nil, err
-		}
-		if err := json.Unmarshal(r.rename(raw), &sessions); err != nil {
-			return nil, nil, err
+		if err := get(base+"/sessions", &out.sessions); err != nil {
+			return out, err
 		}
 	}
-	return agents, sessions, nil
+	return out, nil
 }
 
 // mountedAgents are the other computers' agents in project, as listed here.
@@ -634,8 +727,15 @@ func (m mountRenamer) renameValue(v any) any {
 		if renamed == "" {
 			break
 		}
-		if name, _ := x["name"].(string); name == renamed {
-			x["name"] = m.localName(renamed)
+		for _, k := range []string{"name", "agent"} {
+			if name, _ := x[k].(string); name == renamed {
+				x[k] = m.localName(renamed)
+			}
+		}
+		if _, isQuestion := x["question"]; isQuestion {
+			if id, _ := x["id"].(string); id != "" {
+				x["id"] = id + mountSep + m.machine
+			}
 		}
 		_, isSession := x["topic"]
 		if id, _ := x["id"].(string); isSession && id != "" {
@@ -683,9 +783,11 @@ func (m mountRenamer) unrenameQuery(q url.Values) url.Values {
 // mountAgentRoute and mountProjectRoute are the routes about one agent and
 // one project; mountSessionRoute a route about one session.
 var (
-	mountAgentRoute   = regexp.MustCompile(`^/v1/(agents|archived-agents)/([^/]+)/([^/]+)(/.*)?$`)
-	mountProjectRoute = regexp.MustCompile(`^/v1/projects/([^/]+)(/chat(/.*)?)$`)
-	mountSessionRoute = regexp.MustCompile(`^/v1/projects/([^/]+)/sessions/([^/]+)(/.*)?$`)
+	mountAgentRoute    = regexp.MustCompile(`^/v1/(agents|archived-agents)/([^/]+)/([^/]+)(/.*)?$`)
+	mountProjectRoute  = regexp.MustCompile(`^/v1/projects/([^/]+)(/chat(/.*)?)$`)
+	mountSessionRoute  = regexp.MustCompile(`^/v1/projects/([^/]+)/sessions/([^/]+)(/.*)?$`)
+	mountQuestionRoute = regexp.MustCompile(`^/v1/projects/([^/]+)/questions/([^/]+)(/.*)?$`)
+	mountListRoute     = regexp.MustCompile(`^/v1/projects/([^/]+)/(questions|fleet)$`)
 )
 
 // mountProxy is the socket's API with the other computers' agents and
@@ -704,6 +806,17 @@ func (s *Server) mountProxy(next http.Handler) http.Handler {
 				s.toMount(w, r, m[1], machine, "/v1/projects/{project}/sessions/"+url.PathEscape(base)+m[3], true, base)
 				return
 			}
+		}
+		if m := mountQuestionRoute.FindStringSubmatch(path); m != nil {
+			if base, machine, ok := splitMount(m[2]); ok {
+				s.toMount(w, r, m[1], machine, "/v1/projects/{project}/questions/"+url.PathEscape(base)+m[3], false, base)
+				return
+			}
+		}
+		r = r.WithContext(context.WithValue(r.Context(), mountsOnKey{}, true))
+		if m := mountListRoute.FindStringSubmatch(path); m != nil && r.Method == http.MethodGet {
+			s.withMountedList(w, r, next, m[1], m[2])
+			return
 		}
 		if m := mountProjectRoute.FindStringSubmatch(path); m != nil {
 			if base, machine, ok := splitMount(r.URL.Query().Get("session")); ok {
@@ -755,6 +868,43 @@ func (s *Server) mountProjects(ctx context.Context, project string) []string {
 		out = append(out, p.Name)
 	}
 	return out
+}
+
+// withMountedList serves a project's questions or fleet with the other
+// computers' added.
+func (s *Server) withMountedList(w http.ResponseWriter, r *http.Request, next http.Handler, project, what string) {
+	pick := func(l mountList) []json.RawMessage { return l.questions }
+	if what == "fleet" {
+		pick = func(l mountList) []json.RawMessage { return l.fleet }
+	}
+	extra := s.mountedExtra(r.Context(), project, pick)
+	if len(extra) == 0 {
+		next.ServeHTTP(w, r)
+		return
+	}
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		copyRecorded(w, rec)
+		return
+	}
+	if what == "questions" {
+		var items []json.RawMessage
+		if json.Unmarshal(rec.Body.Bytes(), &items) != nil {
+			copyRecorded(w, rec)
+			return
+		}
+		_ = writeJSON(w, http.StatusOK, append(items, extra...))
+		return
+	}
+	var fleet map[string]json.RawMessage
+	var agents []json.RawMessage
+	if json.Unmarshal(rec.Body.Bytes(), &fleet) != nil || json.Unmarshal(fleet["agents"], &agents) != nil && fleet["agents"] != nil {
+		copyRecorded(w, rec)
+		return
+	}
+	fleet["agents"], _ = json.Marshal(append(agents, extra...))
+	_ = writeJSON(w, http.StatusOK, fleet)
 }
 
 // withMounted serves a list with what more adds to it.
@@ -932,7 +1082,24 @@ func (s *Server) connectReverseProxy(w http.ResponseWriter, r *http.Request, tar
 // touchMount follows computer m's events of project (rp there) while
 // something of it is open here, until mountIdle after the last request.
 func (s *Server) touchMount(m mountMachine, project, rp string) {
+	s.followMount(m, project, rp, false)
+}
+
+// watchMount follows the events that move what the app counts of computer
+// m's agents in project, all the while the app lists them (mountWatchIdle
+// after it last did): their state, the state of their chats (not what they
+// say), their questions, reviews and notifications (?lite=1).
+func (s *Server) watchMount(m mountMachine, project, rp string) {
+	s.followMount(m, project, rp, true)
+}
+
+const mountWatchIdle = 10 * time.Minute
+
+func (s *Server) followMount(m mountMachine, project, rp string, lite bool) {
 	key := mountKey(m.ID, project)
+	if lite {
+		key = "lite\x00" + key
+	}
 	s.mounts.mu.Lock()
 	if s.mounts.relays == nil {
 		s.mounts.relays = map[string]*mountRelay{}
@@ -946,16 +1113,23 @@ func (s *Server) touchMount(m mountMachine, project, rp string) {
 	rl.touched = time.Now()
 	s.mounts.mu.Unlock()
 	if start {
-		go s.relayMount(m, project, rp, rl)
+		go s.relayMount(m, project, rp, key, rl, lite)
 	}
 }
 
-func (s *Server) relayMount(m mountMachine, project, rp string, rl *mountRelay) {
+// fullRelay says whether project's events on computer m are followed whole
+// now, which a lite relay then leaves to it.
+func (s *Server) fullRelay(machine, project string) bool {
+	s.mounts.mu.Lock()
+	defer s.mounts.mu.Unlock()
+	return s.mounts.relays[mountKey(machine, project)] != nil
+}
+
+func (s *Server) relayMount(m mountMachine, project, rp, key string, rl *mountRelay, lite bool) {
 	ctx := s.runCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	key := mountKey(m.ID, project)
 	defer func() {
 		s.mounts.mu.Lock()
 		if s.mounts.relays[key] == rl {
@@ -963,16 +1137,38 @@ func (s *Server) relayMount(m mountMachine, project, rp string, rl *mountRelay) 
 		}
 		s.mounts.mu.Unlock()
 	}()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mounts.mu.Lock()
+	rl.cancel = cancel
+	s.mounts.mu.Unlock()
 	rn := mountRenamer{local: project, remote: rp, machine: m.ID, on: m.on(true)}
+	idleAfter := mountIdle
+	query := "?project=" + url.QueryEscape(rp)
+	if lite {
+		idleAfter, query = mountWatchIdle, query+"&lite=1"
+	}
 	idle := func() bool {
 		s.mounts.mu.Lock()
 		defer s.mounts.mu.Unlock()
-		return time.Since(rl.touched) > mountIdle
+		return time.Since(rl.touched) > idleAfter
 	}
 	wait := time.Second
 	for ctx.Err() == nil && !idle() {
-		err := s.followConnectEvents(ctx, m.peer(), "?project="+url.QueryEscape(rp), idle, func(ev api.Event) {
-			if ev.Type == api.EventLAN || ev.Type == api.EventShare || ev.Type == api.EventNotification {
+		err := s.followConnectEvents(ctx, m.peer(), query, idle, func(ev api.Event) {
+			if ev.Type == api.EventLAN || ev.Type == api.EventShare {
+				return
+			}
+			// A notification comes once, by the lite relay; the rest of the
+			// project's events by the whole one while it runs.
+			notice := ev.Type == api.EventNotification
+			switch {
+			case lite && notice:
+			case lite:
+				if s.fullRelay(m.ID, project) {
+					return
+				}
+			case notice:
 				return
 			}
 			s.events.publish(ev.Type, json.RawMessage(rn.rename(ev.Data)))
@@ -1169,6 +1365,25 @@ func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return project == "" || eventProject(ev.Data) == project
 	}
+	// lite is what moves the counts only: a chat event's session, not its
+	// items, which a chat open there asks for whole.
+	lite := r.URL.Query().Get("lite") == "1"
+	slim := func(ev api.Event) (api.Event, bool) {
+		if !lite || ev.Type != api.EventChat {
+			return ev, true
+		}
+		var ce api.ChatEvent
+		if json.Unmarshal(ev.Data, &ce) != nil || ce.Session == nil {
+			return ev, false
+		}
+		ce.Item, ce.Append = nil, nil
+		data, err := json.Marshal(ce)
+		if err != nil {
+			return ev, false
+		}
+		ev.Data = data
+		return ev, true
+	}
 	send := func(ev api.Event) error {
 		data, _ := json.Marshal(ev)
 		wctx, cancel := context.WithTimeout(ctx, shareWriteTimeout)
@@ -1192,9 +1407,24 @@ func (s *Server) connectPeerStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case ev := <-events:
-			if wants(ev) && send(ev) != nil {
+			if !wants(ev) {
+				continue
+			}
+			if ev, ok := slim(ev); ok && send(ev) != nil {
 				return
 			}
 		}
+	}
+}
+
+// stopMountRelays stops following every other computer's events.
+func (s *Server) stopMountRelays() {
+	s.mounts.mu.Lock()
+	defer s.mounts.mu.Unlock()
+	for key, rl := range s.mounts.relays {
+		if rl.cancel != nil {
+			rl.cancel()
+		}
+		delete(s.mounts.relays, key)
 	}
 }

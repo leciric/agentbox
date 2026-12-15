@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
+import { displayName } from '../lib/agentName';
 import { chatKey, fetchThread } from '../lib/chat';
 import { prChecksText, prState, usageTip } from '../lib/agentStatus';
 import { t as tt, useT } from '../lib/i18n';
@@ -78,7 +79,7 @@ export function AgentInfoCard({ agent, pr }: { agent: T.Agent; pr?: T.PullReques
     // full width, pushing every value past the card's right edge.
     <div className="grid w-64 grid-cols-1 gap-2" data-agent-info={agent.ref}>
       <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 truncate text-ui font-medium text-primary">{agent.title || agent.name}</span>
+        <span className="min-w-0 truncate text-ui font-medium text-primary">{agent.title || displayName(agent)}</span>
         <span className="shrink-0">
           <StateBadge state={agent.state} />
         </span>

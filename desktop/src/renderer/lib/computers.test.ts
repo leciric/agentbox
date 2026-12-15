@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listComputers } from './computers.ts';
+import { listComputers, showComputers } from './computers.ts';
 
 const machine = (id: string, name: string, connected: boolean) => ({ id, name, hostname: name, url: `https://ab-${id}.useagentbox.dev`, lastSeen: '', connected });
 
@@ -37,24 +37,36 @@ test('the environment this window is on is current, even when its hub no longer 
   assert.deepEqual(list.map((c) => [c.key, c.current, c.name]), [['this', false, ''], ['hub:https://h#gone', true, 'old']]);
 });
 
-test('a Connect computer its supervisor reaches over the local network says so', () => {
+test('a window on a Connect computer: that one is current, this computer is not, and is not listed twice', () => {
   const list = listComputers({
     web: false,
-    connect: { linked: true, machineId: 'me' },
-    connectMachines: [machine('m3', 'zed', false)],
-    saved: [
-      { key: 'c1', name: 'zed', machine: 'm3', phase: 'connected', route: { kind: 'lan', url: 'http://192.168.1.9:7780' } },
-      { key: 'c2', name: 'far', machine: 'm9', phase: 'connected', route: { kind: 'tunnel', url: 'https://far.example' } },
-      { key: 'c3', name: 'idle', machine: 'm8', phase: 'unfollowed' },
-    ],
+    target: { kind: 'connect', machineId: 'm3', environmentName: 'zed' },
+    // The Connect computer's daemon answers: its own machine, and the account's.
+    connect: { linked: true, machineId: 'm3' },
+    connectMachines: [machine('m1', 'desk', true), machine('m3', 'zed', true), machine('m2', 'laptop', false)],
+    thisMachineId: 'm1',
     hubs: [],
   });
   assert.deepEqual(
-    list.map((c) => [c.key, c.route, c.via, c.online]),
+    list.map((c) => [c.key, c.current]),
     [
-      ['this', 'local', undefined, true],
-      ['connect:m9', 'tunnel', 'far.example', true],
-      ['connect:m3', 'lan', '192.168.1.9:7780', true],
+      ['this', false],
+      ['connect:m3', true],
+      ['connect:m2', false],
     ],
   );
+});
+
+test('a window on a Connect computer the list lacks still says where it is', () => {
+  const list = listComputers({ web: false, target: { kind: 'connect', machineId: 'm9', environmentName: 'far' }, hubs: [] });
+  assert.deepEqual(list.map((c) => [c.key, c.current, c.name]), [['this', false, ''], ['connect:m9', true, 'far']]);
+});
+
+test('computers show only once there is another computer than this one', () => {
+  const alone = listComputers({ web: false, target: { kind: 'local' }, connect: { linked: true, machineId: 'm1' }, connectMachines: [machine('m1', 'desk', true)], hubs: [] });
+  assert.equal(showComputers(alone), false);
+  assert.equal(showComputers(listComputers({ web: false, target: { kind: 'local' }, hubs: [{ url: 'https://h', environments: [] }] })), false);
+  const two = listComputers({ web: false, target: { kind: 'local' }, connect: { linked: true, machineId: 'm1' }, connectMachines: [machine('m1', 'desk', true), machine('m2', 'laptop', false)], hubs: [] });
+  assert.equal(showComputers(two), true);
+  assert.equal(showComputers(listComputers({ web: false, target: { kind: 'local' }, hubs: [{ url: 'https://h', environments: [{ id: 'e1', name: 'box', online: true, hostname: 'box' }] }] })), true);
 });

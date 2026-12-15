@@ -4,8 +4,6 @@
 // hubs, installs the command-line tool, updates the app (updater.ts), and
 // keeps the tray icon (tray.ts).
 import { isSafeExternalUrl } from './externalurl';
-import { openConnectWindow } from './connectwindow';
-import { savedComputerStates } from './computers';
 import { app, BrowserWindow, clipboard, nativeImage, dialog, ipcMain, ClipboardItem, powerMonitor, powerSaveBlocker, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { arch, homedir, hostname } from 'node:os';
@@ -13,7 +11,7 @@ import { join } from 'node:path';
 import { AppLog, captureConsole, reportSections, type AppError } from './applog';
 import { refreshIntegration } from './appimageintegration';
 import { agentboxBin, cliStatus, installCli } from './cli';
-import { currentTarget, isLocal, localSocket, savedHubs, saveHubs, type SavedHub, type Target } from './connection';
+import { currentTarget, isLocal, localSocket, throughLocalDaemon, savedHubs, saveHubs, type SavedHub, type Target } from './connection';
 import {
   type ApiResponse,
   ensureDaemon,
@@ -158,7 +156,7 @@ async function apiRequest(target: Target, method: string, path: string, body?: u
   try {
     return await request(method, path, body, target);
   } catch (err) {
-    if (!isLocal(target) || !notListening(err)) return unreachable(err);
+    if (!throughLocalDaemon(target) || !notListening(err)) return unreachable(err);
   }
   try {
     await ensureDaemon();
@@ -206,7 +204,7 @@ const appReportSections = () =>
     chrome: process.versions.chrome,
     platform: process.platform,
     arch: arch(),
-    target: currentTarget().kind === 'local' ? 'this machine' : 'an environment on a hub',
+    target: { local: 'this machine', hub: 'an environment on a hub', connect: 'another computer, through AgentBox Connect' }[currentTarget().kind],
     vmMode: linuxVM(),
   });
 ipcMain.handle('report:sections', appReportSections);
@@ -235,15 +233,20 @@ ipcMain.on('stream:close', (event, id: number) => sender(event)?.streams.close(i
 // Hubs and environments.
 
 export interface EnvironmentTarget {
-  kind: 'local' | 'hub';
+  kind: 'local' | 'hub' | 'connect';
   hub?: string;
   email?: string;
   environmentId?: string;
   environmentName?: string;
+  // machineId: the Connect computer a 'connect' target is, reached through
+  // this machine's daemon (connection.ts).
+  machineId?: string;
 }
 
 function describe(t: Target): EnvironmentTarget {
-  return t.kind === 'local' ? { kind: 'local' } : { kind: 'hub', hub: t.hub.url, email: t.hub.email, environmentId: t.environmentId, environmentName: t.environmentName };
+  if (t.kind === 'local') return { kind: 'local' };
+  if (t.kind === 'connect') return { kind: 'connect', machineId: t.machineId, environmentName: t.name };
+  return { kind: 'hub', hub: t.hub.url, email: t.hub.email, environmentId: t.environmentId, environmentName: t.environmentName };
 }
 
 // hubCall calls a hub's own API, and throws its error message.
@@ -325,7 +328,10 @@ ipcMain.handle('target:set', (event, next: EnvironmentTarget) => {
   const w = sender(event);
   if (!w) throw new Error('no window');
   if (next.kind === 'local') switchTo(w, { kind: 'local' });
-  else switchTo(w, { kind: 'hub', hub: savedHub(next.hub ?? ''), environmentId: next.environmentId ?? '', environmentName: next.environmentName ?? '' });
+  else if (next.kind === 'connect') {
+    if (typeof next.machineId !== 'string' || !next.machineId) throw new Error('no computer');
+    switchTo(w, { kind: 'connect', machineId: next.machineId, name: String(next.environmentName ?? '') });
+  } else switchTo(w, { kind: 'hub', hub: savedHub(next.hub ?? ''), environmentId: next.environmentId ?? '', environmentName: next.environmentName ?? '' });
   return describe(w.target);
 });
 
@@ -444,10 +450,6 @@ ipcMain.handle('shell:showItem', (_event, path: string) => shell.showItemInFolde
 ipcMain.handle('editors:list', () => listEditors());
 ipcMain.handle('editors:open', (_event, id: string, instance: string, worktree: string) =>
   openInEditor(String(id), String(instance), String(worktree), agentboxBin(), (url) => shell.openExternal(url)),
-);
-ipcMain.handle('computers:list', () => savedComputerStates());
-ipcMain.handle('connect:openMachine', (_event, url: string, token: string, name: string, machine?: string) =>
-  openConnectWindow(String(url), String(token), String(name), typeof machine === 'string' && machine ? machine : undefined),
 );
 ipcMain.handle('shell:openExternal', async (_event, url: string) => {
   if (!isSafeExternalUrl(url)) throw new Error(t('web.main.notAWebAddress', { url }));

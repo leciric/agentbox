@@ -1,5 +1,7 @@
-// Where the app's requests go: this machine's daemon over its unix socket, or
-// an environment on a hub, over HTTPS with the hub session's token. Everything
+// Where the app's requests go: this machine's daemon over its unix socket, an
+// environment on a hub, over HTTPS with the hub session's token, or another
+// computer of the AgentBox Connect account, through this machine's daemon,
+// which serves that computer's API at /v1/connect/machines/<id>/api. Everything
 // that talks to a daemon (API calls, the event stream, WebSocket streams, media)
 // asks this module for the way there, so switching environments is one place.
 import { app, safeStorage } from 'electron';
@@ -16,7 +18,10 @@ export interface SavedHub {
   token: string;
 }
 
-export type Target = { kind: 'local' } | { kind: 'hub'; hub: SavedHub; environmentId: string; environmentName: string };
+export type Target =
+  | { kind: 'local' }
+  | { kind: 'hub'; hub: SavedHub; environmentId: string; environmentName: string }
+  | { kind: 'connect'; machineId: string; name: string };
 
 let target: Target = { kind: 'local' };
 const listeners = new Set<(target: Target) => void>();
@@ -42,6 +47,17 @@ export function isLocal(t: Target = target): t is { kind: 'local' } {
   return t.kind === 'local';
 }
 
+// throughLocalDaemon: the target is reached through this machine's daemon,
+// which has to be running for it (this machine, or a Connect computer).
+export function throughLocalDaemon(t: Target = target): boolean {
+  return t.kind === 'local' || t.kind === 'connect';
+}
+
+// connectPath is where this machine's daemon serves a Connect computer's API.
+function connectPath(machineId: string, path: string): string {
+  return `/v1/connect/machines/${encodeURIComponent(machineId)}/api${path}`;
+}
+
 // localSocket is where this machine's daemon is reached: its unix socket, or on
 // Windows the relay's named pipe into AgentBox's WSL distro (relay.ts), which
 // node:http and ws connect to the same way.
@@ -52,6 +68,7 @@ export function localSocket(): string {
 // requestOptions are node:http(s) options for an API path on the current target.
 export function requestOptions(path: string, t: Target = target): { module: typeof http | typeof https; options: http.RequestOptions } {
   if (t.kind === 'local') return { module: http, options: { socketPath: localSocket(), path } };
+  if (t.kind === 'connect') return { module: http, options: { socketPath: localSocket(), path: connectPath(t.machineId, path) } };
   const url = new URL(`${t.hub.url}/v1/environments/${encodeURIComponent(t.environmentId)}/api${path}`);
   return {
     module: url.protocol === 'https:' ? https : http,
@@ -69,8 +86,9 @@ export function requestOptions(path: string, t: Target = target): { module: type
 // current target. A named pipe's path doesn't fit in a ws+unix: URL, so on
 // Windows the socket is given as an option instead.
 export function webSocketAddress(path: string, t: Target = target): { url: string; headers: Record<string, string>; socketPath?: string } {
-  if (t.kind === 'local' && onWindows) return { url: `ws://agentbox${path}`, headers: {}, socketPath: relaySocket() };
-  if (t.kind === 'local') return { url: `ws+unix://${socketPath}:${path}`, headers: {} };
+  if (t.kind === 'connect') path = connectPath(t.machineId, path);
+  if (t.kind !== 'hub' && onWindows) return { url: `ws://agentbox${path}`, headers: {}, socketPath: relaySocket() };
+  if (t.kind !== 'hub') return { url: `ws+unix://${socketPath}:${path}`, headers: {} };
   const base = t.hub.url.replace(/^http/, 'ws');
   return { url: `${base}/v1/environments/${encodeURIComponent(t.environmentId)}/api${path}`, headers: { Authorization: `Bearer ${t.hub.token}` } };
 }

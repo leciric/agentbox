@@ -876,6 +876,8 @@ pub struct Agent {
     pub ip: String,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<OnComputer>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4446,6 +4448,8 @@ pub struct FleetAgent {
     pub ip: String,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<OnComputer>,
     #[serde(rename = "sessionTopic", skip_serializing_if = "is_empty")]
     pub session_topic: String,
     pub changes: AgentChanges,
@@ -7252,6 +7256,16 @@ pub struct LeadSession {
     pub pinned: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub group: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computer: Option<OnComputer>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnComputer {
+    pub id: String,
+    pub name: String,
+    pub online: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

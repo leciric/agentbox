@@ -154,6 +154,47 @@ func TestConnectComputersAgentsOpenHere(t *testing.T) {
 		t.Errorf("laptop's chat of agent-01 lacks the message: %v", err)
 	}
 
+	t.Run("its questions and pull request count here as a local agent's", func(t *testing.T) {
+		q := state.Question{ID: "q-remote-1", Project: "hello-stack", Agent: "agent-01", Text: "Which date format?", Status: state.QuestionEscalated, CreatedAt: time.Now()}
+		if err := m.laptop.srv.store.AddQuestion(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		var got api.Question
+		waitFor(t, "desk to list agent-01's question", func() bool {
+			qs, err := m.desk.client.Questions(ctx, "hello-stack", false)
+			if err != nil {
+				return false
+			}
+			for _, x := range qs {
+				if x.Ref == ref {
+					got = x
+					return true
+				}
+			}
+			return false
+		})
+		if got.ID != "q-remote-1@mB" || got.Agent != "agent-01@mB" || got.Question != "Which date format?" {
+			t.Errorf("the question here = %+v", got)
+		}
+		if _, err := m.desk.client.AnswerQuestion(ctx, "hello-stack", got.ID, "ISO 8601"); err != nil {
+			t.Fatalf("answering it through desk: %v", err)
+		}
+		if after, err := m.laptop.srv.store.Question(ctx, "q-remote-1"); err != nil || after.Answer != "ISO 8601" {
+			t.Errorf("laptop's question after the answer = %+v, %v", after, err)
+		}
+		fleet, err := m.desk.client.Fleet(ctx, "hello-stack")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range fleet.Agents {
+			found = found || a.Ref == ref
+		}
+		if !found {
+			t.Errorf("desk's fleet lacks %s", ref)
+		}
+	})
+
 	t.Run("the whole computer is an environment", func(t *testing.T) {
 		code, body := socketGet(t, m.desk, "/v1/connect/machines/mB/api/v1/projects")
 		if code != 200 || !strings.Contains(body, `"hello-stack"`) {
@@ -289,6 +330,7 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 	b.srv.mounts.mu.Lock()
 	b.srv.mounts.lists = nil
 	b.srv.mounts.mu.Unlock()
+	b.srv.stopMountRelays()
 	b.srv.mountReached("m1abcdefgh", false)
 	off := other(b, "m1abcdefgh")
 	if len(off) != 1 || off[0].Computer.Online || off[0].Topic != "Plan the release" {

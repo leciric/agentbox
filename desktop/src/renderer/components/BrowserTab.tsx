@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api, browserViewPath } from '../lib/api';
+import { displayName } from '../lib/agentName';
 import { useT } from '../lib/i18n';
 import { clock } from '../lib/media';
 import { useFullscreen } from '../lib/useFullscreen';
@@ -201,7 +202,7 @@ export function BrowserTab({ agent, onOpenMedia }: { agent: T.Agent; onOpenMedia
                 <Monitor className="size-5 text-muted" />
               </div>
               <p className="text-sm text-tertiary">
-                {running ? t('agent.browser.notRunning', { name: agent.name }) : t('agent.view.isState', { name: agent.title || agent.name, state: stateLabel(agent.state) })}
+                {running ? t('agent.browser.notRunning', { name: agent.name }) : t('agent.view.isState', { name: agent.title || displayName(agent), state: stateLabel(agent.state) })}
               </p>
               <p className="text-xs leading-relaxed text-subtle">
                 {t.rich('agent.browser.explain', { code: (c) => <Code>{c}</Code> })}

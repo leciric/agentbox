@@ -2,7 +2,7 @@
 // stream drops, it reconnects with backoff, starting this machine's daemon again
 // if needed. Every window on that environment shares the one stream (windows.ts).
 import type http from 'node:http';
-import { isLocal, requestOptions, type Target } from './connection';
+import { requestOptions, throughLocalDaemon, type Target } from './connection';
 import { DaemonSlowError, ensureDaemon, onStartProgress, type StartProgress } from './daemon';
 import { parseEvents } from './sse';
 import { t } from '../shared/i18n/index.ts';
@@ -74,7 +74,7 @@ export class EventStream {
       this.setState(starting ? { ...rest, starting } : rest);
     });
     try {
-      if (isLocal(this.target)) await ensureDaemon();
+      if (throughLocalDaemon(this.target)) await ensureDaemon();
     } catch (err) {
       return retry(err as Error);
     } finally {

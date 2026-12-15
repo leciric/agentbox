@@ -31,17 +31,23 @@ export interface AppWindow {
 }
 
 export function targetKey(target: Target): string {
-  return target.kind === 'local' ? 'local' : `hub:${target.hub.url}#${target.environmentId}`;
+  if (target.kind === 'local') return 'local';
+  if (target.kind === 'connect') return `connect:${target.machineId}`;
+  return `hub:${target.hub.url}#${target.environmentId}`;
 }
 
 export function savedTarget(target: Target): SavedTarget {
-  return target.kind === 'local' ? { kind: 'local' } : { kind: 'hub', hub: target.hub.url, environmentId: target.environmentId, environmentName: target.environmentName };
+  if (target.kind === 'local') return { kind: 'local' };
+  if (target.kind === 'connect') return { kind: 'connect', machineId: target.machineId, name: target.name };
+  return { kind: 'hub', hub: target.hub.url, environmentId: target.environmentId, environmentName: target.environmentName };
 }
 
 // liveTarget is a saved computer with its hub's session, or this machine when
-// that hub was signed out of since.
+// that hub was signed out of since. A Connect computer needs nothing saved:
+// this machine's daemon reaches it.
 function liveTarget(saved: SavedTarget | undefined): Target {
   if (!saved || saved.kind === 'local') return { kind: 'local' };
+  if (saved.kind === 'connect') return { kind: 'connect', machineId: saved.machineId, name: saved.name };
   const hub = savedHubs().find((h) => h.url === saved.hub);
   return hub ? { kind: 'hub', hub, environmentId: saved.environmentId, environmentName: saved.environmentName } : { kind: 'local' };
 }
