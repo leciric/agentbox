@@ -174,15 +174,16 @@ AgentBox daemon in the hub's process, with every agent on the hub's own pool and
 
 It runs from the hub's **server image**, `agentbox-hub:<version>-server` (`packaging/hub/Dockerfile`,
 target `server`): Debian instead of distroless, with git, ssh, Node, gh, Codex and its ACP adapter
-at the versions the agents' image pins. Claude Code and its adapter, which may not be redistributed,
+at the versions the agents' image pins, which the leads use as they are. Claude Code and its adapter, which may not be redistributed,
 are installed on the data volume the first time the container starts. It runs as an unprivileged user
 whose home is on that volume, so the AI tools' sign-ins survive restarts.
 
 With the Helm chart, turn on `server.enabled` and set `hub.replicas=1`, which the chart insists on: one
-daemon owns the data. The hub then gets the server image and `--agentbox --agentbox-data
-/var/lib/agentbox`, a PVC of its own there (`server.persistence`: size, storage class or an existing
+daemon owns the data. The hub then gets the server image, `--agentbox --agentbox-data
+/var/lib/agentbox` and `--web` (the app, built into the image, at the hub's root), a PVC of its own there (`server.persistence`: size, storage class or an existing
 claim), is replaced rather than rolled on upgrade, and has `server.resources` (a few GB of memory, for
-the leads) instead of `hub.resources`. The hub's database is unchanged.
+the leads) instead of `hub.resources`. The hub's database is unchanged; on Postgres it is still one hub,
+with none of the replicas' internal port.
 
 ```bash
 helm upgrade --install pool oci://ghcr.io/leciric/charts/agentbox-pool -n agentbox --reset-then-reuse-values \

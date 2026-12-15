@@ -140,7 +140,7 @@ func (m *Manager) LeadToolInstalled(ctx context.Context, tool string) bool {
 		return m.cursorSDKVersion() == cursor.SDKVersion()
 	}
 	t, err := m.leadNPMTool(ctx, tool)
-	return err == nil && usable(m.npmBin(t.bin)) && m.npmVersion(t.pkg) == pinnedVersion(t.pkg)
+	return err == nil && (usable(m.npmBin(t.bin)) && m.npmVersion(t.pkg) == pinnedVersion(t.pkg) || pinnedOnPath(t.pkg, t.bin) != "")
 }
 
 // leadAccount is the Claude Code account a lead on tool runs on: the one its
@@ -220,6 +220,11 @@ func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, sta
 	installed := m.npmVersion(pkg)
 	if usable(own) && installed == pinnedVersion(pkg) {
 		return own, nodeBin, nil
+	}
+	// The machine's own, at the pinned version: the AgentBox server's image
+	// bakes Codex's adapter in.
+	if path := pinnedOnPath(pkg, bin); path != "" {
+		return path, nodeBin, nil
 	}
 	name := ChatAdapters[tool].Tool
 	if installed == "" {
