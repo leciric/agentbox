@@ -594,6 +594,21 @@ export interface MoveResult {
   ref?: string;
 }
 
+export interface SyncedAgent {
+  id: string;
+  name: string;
+  title?: string;
+  ai: string;
+  branch: string;
+  status: string;
+  activity?: string;
+  computer: string;
+  computerName: string;
+  updatedAt: string;
+  syncedAt: string;
+  wip?: string;
+}
+
 export interface UpdateAgentRequest {
   title?: string;
   claudeAccount?: string;

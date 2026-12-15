@@ -823,6 +823,9 @@ export const api = {
   fork: (ref: string, req: T.ForkRequest) => call<T.Job>('POST', `${agent(ref)}/fork`, req),
   // Continue on another machine: a job answering a T.MoveResult.
   moveAgent: (ref: string, req: T.MoveRequest) => call<T.Job>('POST', `${agent(ref)}/move`, req),
+  // The agents the user's other computers carry on in a synced project;
+  // moveAgent("<project>/<id>", { to: 'local' }) carries one on here.
+  syncedAgents: (name: string) => call<T.SyncedAgent[]>('GET', `${project(name)}/synced-agents`),
   checkpoints: (ref: string) => call<T.Checkpoint[]>('GET', `${agent(ref)}/checkpoints`),
   rollback: (ref: string, checkpoint: string) => call<T.RollbackResult>('POST', `${agent(ref)}/rollback`, { checkpoint } satisfies T.RollbackRequest),
 

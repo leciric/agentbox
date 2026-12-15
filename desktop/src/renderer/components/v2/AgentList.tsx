@@ -37,6 +37,7 @@ import { isUnread, pickSession, sessionColor, useChosenSession, useSeenAt } from
 import { SessionStatusMark } from '../chat/SessionStatusMark';
 import { cn, errorMessage, humanBytes, timeAgo } from '../../lib/utils';
 import { AgentContextMenu } from '../AgentContextMenu';
+import { ContinueHereDialog } from '../ContinueHereDialog';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
 import { PrChip } from '../PrChip';
 import { LiveDesktop } from '../pip/LiveDesktop';
@@ -242,7 +243,7 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
           </h3>
           <div className="flex flex-col gap-px">
             {[...rail.remoteMoving, ...rail.remoteDone].map((a) => (
-              <RemoteLine key={`${a.machineId}/${a.name}`} agent={a} />
+              <RemoteLine key={`${a.machineId}/${a.name}`} project={project} agent={a} />
             ))}
           </div>
         </section>
@@ -442,8 +443,11 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
 // AgentBox (T.RemoteAgent.here). The daemon keeps what its notices last said,
 // not the agent, so the row opens nothing here: the project's chat directs
 // it, and its tooltip says what it last reported.
-function RemoteLine({ agent: a }: { agent: T.RemoteAgent }) {
+// One of the user's other computers' agents in a synced project (synced) can
+// be carried on here: "Continue here" (ContinueHereDialog).
+function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAgent }) {
   const t = useT();
+  const [continuing, setContinuing] = useState(false);
   const status: Record<string, MessageKey> = {
     creating: 'panel.remote.creating',
     working: 'panel.remote.working',
@@ -495,9 +499,20 @@ function RemoteLine({ agent: a }: { agent: T.RemoteAgent }) {
               {a.synced ? t('panel.remote.synced', { machine: a.machine }) : where}
             </span>
             <span className="shrink-0 font-mono">{a.name}</span>
+            {a.synced && !a.here && (
+              <button
+                type="button"
+                className="ml-auto shrink-0 rounded px-1 text-micro font-medium text-brand-200 hover:bg-surface-raised"
+                onClick={() => setContinuing(true)}
+                data-continue-here-open={a.name}
+              >
+                {t('agent.continueHere.button')}
+              </button>
+            )}
           </span>
         </span>
       </div>
+      {continuing && <ContinueHereDialog project={project} agent={a} open={continuing} onOpenChange={setContinuing} />}
     </Tip>
   );
 }

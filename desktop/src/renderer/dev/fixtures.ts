@@ -3555,6 +3555,17 @@ export function remoteAgents(): T.RemoteAgent[] {
     // A paired AgentBox's computer (sharemachines.go): Bob's, and in Bob's
     // view of the project his own.
     { machine: 'Bob', machineId: 'share:peer_1', name: 'agent-02', title: 'Dark mode', status: 'working', shared: true, here: true, updatedAt: at(1) },
+    // Another of the user's computers, the project synced with it (computer
+    // sync): one it can carry on here (Continue here).
+    { machine: 'Home desktop', machineId: 'connect:m_home', name: 'agent-07', title: 'Fix the login redirect', branch: 'agentbox/login-redirect', status: 'working', synced: true, updatedAt: at(18) },
+  ];
+}
+
+// syncedAgents is GET …/synced-agents for remoteAgents' synced one.
+export function syncedAgents(): T.SyncedAgent[] {
+  const at = new Date(Date.now() - 18 * 60_000).toISOString();
+  return [
+    { id: 'agt_7f3a', name: 'agent-07', title: 'Fix the login redirect', ai: 'claude', branch: 'agentbox/login-redirect', status: 'ready', activity: 'working', computer: 'm_home', computerName: 'Home desktop', updatedAt: at, syncedAt: at, wip: '3e1f0c2d9a7b' },
   ];
 }
 

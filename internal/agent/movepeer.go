@@ -461,7 +461,7 @@ func (m *Manager) rehomeSession(ar Arrival, worktree string) (string, error) {
 		// A Codex rollout names no directory: it goes back as it was.
 		src := filepath.Join(ar.Session, ".codex", "sessions")
 		if _, err := os.Stat(src); err != nil {
-			return "", fmt.Errorf("its session %s wasn't in what was sent", ar.SessionID)
+			return "", nil // none came: a paired AgentBox sends Claude Code's alone
 		}
 		tmp, err := os.MkdirTemp("", "agentbox-move-")
 		if err != nil {
