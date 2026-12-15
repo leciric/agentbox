@@ -38,10 +38,9 @@ export function poolOf(placement: string | undefined): string | undefined {
 }
 
 // requestPlace splits a picker's value into what a create request takes: a
-// placement ("local", "pool:<name>") or, for another computer, a machine. The
-// request type is generated from Go (shared/api.ts), which has `machine` once
-// the daemon's side lands; until then the field is carried beside it.
-export function requestPlace(value: string): { placement?: string; machine?: string } {
+// placement ("local", "pool:<name>") or, for another computer, its machine
+// ("connect:<id>", T.CreateAgentRequest.machine).
+export function requestPlace(value: string): Pick<T.CreateAgentRequest, 'placement' | 'machine'> {
   if (value.startsWith('machine:')) return { machine: value.slice('machine:'.length) };
   return value ? { placement: value } : {};
 }
@@ -52,19 +51,18 @@ export function computerOf(placement: string | undefined): string | undefined {
   return placement?.startsWith(computerPrefix) ? placement.slice(computerPrefix.length) : undefined;
 }
 
-// A computer the service heard from within this long is online.
-const onlineWithinMs = 3 * 60_000;
-
-// computerPlaces are the account's other computers (GET /v1/connect/machines)
-// as places: "computer:<id>". One that is offline, or waits for someone there
-// to approve this computer, is listed greyed with the reason.
-export function computerPlaces(machines: T.ConnectMachine[], now = Date.now()): Place[] {
-  return machines.map((m) => {
-    const seen = Date.parse(m.lastSeen);
-    const online = m.connected || (Number.isFinite(seen) && seen > 0 && now - seen < onlineWithinMs);
-    const unavailable = m.approvalCode ? t('placement.computerApproval') : !online ? t('placement.computerOffline') : undefined;
-    return { kind: 'computer', value: computerPrefix + m.id, name: m.name || m.hostname, detail: m.hostname && m.hostname !== m.name ? m.hostname : t('placement.computerDetail'), unavailable };
-  });
+// computerPlaces are the account's other AgentBox Connect computers among a
+// project's machines (GET /v1/projects/{project}/machines, whose ids are
+// already "connect:<id>") as places. One that is off, that couldn't be asked,
+// or that doesn't have the project — the daemon never clones it there — is
+// listed greyed with the reason.
+export function computerPlaces(machines: T.Machine[]): Place[] {
+  return machines
+    .filter((m) => m.from === 'connect')
+    .map((m) => {
+      const unavailable = !m.online ? t('placement.computerOffline') : m.error ? m.error : !m.hasProject ? t('placement.computerNoProject') : undefined;
+      return { kind: 'computer', value: 'machine:' + m.id, name: m.name || m.hostname || m.id, detail: t('placement.computerDetail'), unavailable };
+    });
 }
 
 // onPool says an agent's machine is a pool's pod: it has no snapshots,

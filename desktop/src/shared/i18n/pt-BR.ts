@@ -1316,7 +1316,7 @@ export const ptBR: Messages = {
   'placement.savedLocal': 'Os agentes novos de {name} rodam nesta máquina',
   'placement.computerDetail': 'Outro computador da sua conta, pelo AgentBox Connect',
   'placement.computerOffline': 'Offline no momento',
-  'placement.computerApproval': 'Aguardando aprovação nesse computador',
+  'placement.computerNoProject': 'Não tem este projeto: adicione-o lá a partir do mesmo repositório',
   'placement.savedPool': 'Os agentes novos de {name} rodam no pool {pool}',
   'settings.entry.agent-gpu.label': 'GPU para os agentes',
   'settings.entry.agent-gpu.keywords': 'gpu gráficos aceleração renderização opengl vulkan d3d12 wsl dxg graphics acceleration render',

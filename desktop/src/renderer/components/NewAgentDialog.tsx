@@ -124,7 +124,7 @@ export function NewAgentDialog({
   const selected = projects.data?.find((p) => p.name === form.project);
   // Where it can run: offered once there is a pool to choose (Settings → General → Pools).
   const pools = useQuery({ queryKey: ['pools'], queryFn: api.pools, enabled: open });
-  const computers = useComputers(open && !server);
+  const computers = useComputers(selected?.name, open && !server);
   const placeOptions = places(selected, pools.data ?? [], false, server, computers);
   const allowedAccounts = selected?.claudeAccounts ?? [];
   const accounts = (auth.data?.claudeAccounts ?? []).filter((a) => allowedAccounts.length === 0 || allowedAccounts.includes(a.name));

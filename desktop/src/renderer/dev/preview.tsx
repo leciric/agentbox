@@ -869,6 +869,18 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    // A project's other machines (GET /v1/projects/{project}/machines), for
+    // the "Runs on" picker: a Connect computer with the project, one without
+    // it, and one that is off.
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/machines$/.test(path)) {
+      const project = decodeURIComponent(path.split('/')[3]);
+      const machines: T.Machine[] = [
+        { id: 'connect:k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', online: true, hasProject: true, project, from: 'connect', state: `reachable, has this project as ${project}` },
+        { id: 'connect:z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', online: true, hasProject: false, from: 'connect', state: "reachable, doesn't have this project" },
+        { id: 'connect:h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', online: false, hasProject: false, from: 'connect', error: "off, or AgentBox isn't running there", state: "off, or AgentBox isn't running there" },
+      ];
+      return { status: 200, body: JSON.stringify(machines), contentType: 'application/json' };
+    }
     // The account's other computers, for the "Runs on" picker: one online, one
     // waiting for approval, one long offline.
     if (method === 'GET' && path === '/v1/connect/machines') {
@@ -1979,6 +1991,18 @@ function settingsBridge(): void {
     if (method === 'GET' && /^\/v1\/usage(\?|$)/.test(path) && queryClient.getQueryData(['usage'])) return answer(queryClient.getQueryData(['usage']));
     if (method === 'GET' && path === '/v1/lan') return answer(lan);
     if (method === 'GET' && path === '/v1/connect') return answer(connectStatus);
+    // A project's other machines (GET /v1/projects/{project}/machines), for
+    // the "Runs on" picker: a Connect computer with the project, one without
+    // it, and one that is off.
+    if (method === 'GET' && /^\/v1\/projects\/[^/]+\/machines$/.test(path)) {
+      const project = decodeURIComponent(path.split('/')[3]);
+      const machines: T.Machine[] = [
+        { id: 'connect:k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', online: true, hasProject: true, project, from: 'connect', state: `reachable, has this project as ${project}` },
+        { id: 'connect:z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', online: true, hasProject: false, from: 'connect', state: "reachable, doesn't have this project" },
+        { id: 'connect:h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', online: false, hasProject: false, from: 'connect', error: "off, or AgentBox isn't running there", state: "off, or AgentBox isn't running there" },
+      ];
+      return answer(connectStatus.linked ? machines : []);
+    }
     if (method === 'GET' && path === '/v1/connect/machines') {
       const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       const machines: T.ConnectMachine[] = connectStatus.linked

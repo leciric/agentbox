@@ -26,10 +26,17 @@ export function usePools() {
 }
 
 // useComputers lists the account's other computers on AgentBox Connect as
-// places; none when this one isn't linked (the request is refused then).
-export function useComputers(enabled = true) {
-  const q = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled, retry: false, refetchInterval: 30_000 });
-  return computerPlaces(q.data?.machines ?? []);
+// places for a project, each asked whether it has the project; none when this
+// one isn't linked, or no project is chosen yet.
+export function useComputers(project: string | undefined, enabled = true) {
+  const q = useQuery({
+    queryKey: ['project-machines', project],
+    queryFn: () => api.projectMachines(project ?? ''),
+    enabled: enabled && !!project,
+    retry: false,
+    refetchInterval: 30_000,
+  });
+  return computerPlaces(q.data ?? []);
 }
 
 // PlacementPicker is a menu of places, grouped by kind: this machine, then
