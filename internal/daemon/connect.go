@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"agentbox/hubapi"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
 	"agentbox/internal/state"
@@ -55,8 +56,14 @@ import (
 // spent until someone approves its code in the app or with
 // `agentbox connect approve`.
 //
-// The QR code pairing on the network, its tunnels and a self-hosted hub are
-// all untouched: Connect runs beside them.
+// A self-hosted hub is a Connect service too (hub/internal/hub/connectapi.go,
+// at the hub's URL followed by /connect): linking to one is the same, but its
+// answer names the hub as the transport (connecthub.go). The machine then
+// dials the hub's tunnel endpoint with its tunnel token, serving there what
+// it serves cloudflared here, and devices reach it under the hub's URL.
+//
+// The QR code pairing on the network, its tunnels and a hub this machine
+// connected to as an environment are all untouched: Connect runs beside them.
 
 const (
 	// connectCredTTL is how long a minted credential can be redeemed, and
@@ -109,6 +116,9 @@ func newConnectState() *connectState {
 type connectInfo struct {
 	link        connect.Link
 	hostname    string
+	// transport is hubapi.ConnectTransportHub for a hub's service, whose
+	// tunnel endpoint is at hub; url is where devices reach this machine.
+	transport, hub, url string
 	email, name string
 	key         ed25519.PrivateKey
 	tunnelToken string
@@ -123,6 +133,10 @@ func (s *Server) connectInfo(ctx context.Context) (connectInfo, bool, error) {
 	c.link = connect.Link{Service: get(state.SettingConnectService), ServiceKey: get(state.SettingConnectServiceKey),
 		Machine: get(state.SettingConnectMachine), Account: get(state.SettingConnectAccount)}
 	c.hostname, c.email, c.name = get(state.SettingConnectHostname), get(state.SettingConnectAccountEmail), get(state.SettingConnectAccountName)
+	c.transport, c.hub, c.url = get(state.SettingConnectTransport), get(state.SettingConnectHub), get(state.SettingConnectURL)
+	if c.url == "" && c.hostname != "" {
+		c.url = "https://" + c.hostname
+	}
 	if c.link.Machine == "" {
 		return c, false, nil
 	}
@@ -226,7 +240,7 @@ func machineName(name string) string {
 func (s *Server) applyConnect(ctx context.Context) {
 	c, linked, err := s.connectInfo(ctx)
 	want := linked && err == nil && c.tunnelToken != ""
-	key := c.tunnelToken + "\x00" + c.hostname
+	key := c.tunnelToken + "\x00" + c.hostname + "\x00" + c.transport + "\x00" + c.hub
 	l := s.connect
 	l.mu.Lock()
 	if want && l.tunnel != nil && l.tunnel.key == key && l.tunnel.err == "" {
@@ -240,6 +254,8 @@ func (s *Server) applyConnect(ctx context.Context) {
 		old.srv = nil
 	}
 	switch {
+	case want && c.transport == hubapi.ConnectTransportHub:
+		l.tunnel = s.startConnectHubTunnel(ctx, c, key)
 	case want:
 		l.tunnel = s.startConnectTunnel(ctx, c, key)
 	case linked && err != nil:
@@ -310,7 +326,8 @@ func (s *Server) closeConnect() {
 // so linking again to the same account keeps its address.
 func (s *Server) clearConnect(ctx context.Context) {
 	for _, k := range []string{state.SettingConnectService, state.SettingConnectServiceKey, state.SettingConnectMachine, state.SettingConnectHostname,
-		state.SettingConnectAccount, state.SettingConnectAccountEmail, state.SettingConnectAccountName} {
+		state.SettingConnectAccount, state.SettingConnectAccountEmail, state.SettingConnectAccountName,
+		state.SettingConnectTransport, state.SettingConnectHub, state.SettingConnectURL} {
 		_ = s.store.SetSetting(ctx, k, "")
 	}
 	_ = s.secrets().SetSetting(ctx, state.SettingConnectTunnelToken, "")
@@ -355,13 +372,14 @@ func (s *Server) endPhone(id string) {
 
 func (s *Server) connectStatus(ctx context.Context) (api.ConnectStatus, error) {
 	c, linked, err := s.connectInfo(ctx)
-	out := api.ConnectStatus{Linked: linked, Service: c.link.Service, Tunnel: "off", Pending: []api.ConnectPending{}, Approved: []api.ConnectDevice{}}
+	out := api.ConnectStatus{Linked: linked, Service: c.link.Service, Tunnel: "off", Pending: []api.ConnectPending{}, Approved: []api.ConnectDevice{},
+		Services: s.connectServices(ctx)}
 	if out.Service == "" {
 		out.Service = connectService("")
 	}
 	if linked {
 		out.Account = &api.ConnectAccount{ID: c.link.Account, Email: c.email, Name: c.name}
-		out.MachineID, out.Hostname, out.URL = c.link.Machine, c.hostname, "https://"+c.hostname
+		out.MachineID, out.Hostname, out.URL, out.Hub = c.link.Machine, c.hostname, c.url, c.hub
 	}
 	if err != nil {
 		out.Error = err.Error()
@@ -427,7 +445,8 @@ func connectService(asked string) string {
 
 func validService(raw string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.Path != "" && u.Path != "/" {
+	// A path: a hub serves Connect under its own URL's /connect.
+	if err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return fmt.Errorf("%q isn't the address of an AgentBox Connect service, like %s", raw, connect.DefaultService)
 	}
 	if u.Scheme == "https" {
@@ -454,6 +473,13 @@ func (s *Server) linkConnect(w http.ResponseWriter, r *http.Request) error {
 	if err := validService(service); err != nil {
 		return err
 	}
+	if req.Service != "" && service != connect.DefaultService {
+		// A hub's own address finds its service.
+		service = connect.Discover(ctx, s.connect.http, service)
+		if err := validService(service); err != nil {
+			return err
+		}
+	}
 	key, err := s.connectKey(ctx)
 	if err != nil {
 		return err
@@ -473,6 +499,9 @@ func (s *Server) linkConnect(w http.ResponseWriter, r *http.Request) error {
 	}
 	l.linking, l.err = lk, ""
 	l.mu.Unlock()
+	if err := s.addConnectService(ctx, service); err != nil {
+		s.logf("connect: remembering %s: %v", service, err)
+	}
 	s.logf("connect: approve %s at %s to link this computer", started.UserCode, started.VerificationURI)
 	go s.collectLink(lctx, cl, lk)
 	s.publishConnect()
@@ -554,13 +583,22 @@ func (s *Server) saveLink(ctx context.Context, lk *connectLinking, l connect.Lin
 	if l.Machine.ID == "" || l.TunnelToken == "" || l.ServiceKey == "" || l.Account.ID == "" {
 		return errors.New("AgentBox Connect's answer is missing the link")
 	}
-	host, err := tunnelHostname(l.Machine.Hostname)
-	if err != nil {
-		return fmt.Errorf("AgentBox Connect's answer: %w", err)
-	}
 	service := lk.service
 	if l.Service != "" {
 		service = strings.TrimSuffix(l.Service, "/")
+	}
+	var host, transport, hub, machineURL string
+	if l.Transport == hubapi.ConnectTransportHub {
+		var err error
+		if host, hub, machineURL, err = hubLink(service, l); err != nil {
+			return fmt.Errorf("the hub's answer: %w", err)
+		}
+		transport = hubapi.ConnectTransportHub
+	} else {
+		var err error
+		if host, err = tunnelHostname(l.Machine.Hostname); err != nil {
+			return fmt.Errorf("AgentBox Connect's answer: %w", err)
+		}
 	}
 	if err := s.secrets().SetSetting(ctx, state.SettingConnectTunnelToken, l.TunnelToken); err != nil {
 		return err
@@ -568,6 +606,7 @@ func (s *Server) saveLink(ctx context.Context, lk *connectLinking, l connect.Lin
 	for k, v := range map[string]string{
 		state.SettingConnectService: service, state.SettingConnectServiceKey: l.ServiceKey, state.SettingConnectHostname: host,
 		state.SettingConnectAccount: l.Account.ID, state.SettingConnectAccountEmail: l.Account.Email, state.SettingConnectAccountName: l.Account.Name,
+		state.SettingConnectTransport: transport, state.SettingConnectHub: hub, state.SettingConnectURL: machineURL,
 	} {
 		if err := s.store.SetSetting(ctx, k, v); err != nil {
 			return err
@@ -616,6 +655,11 @@ func (s *Server) updateConnect(w http.ResponseWriter, r *http.Request) error {
 	var req api.UpdateConnectRequest
 	if err := readJSON(r, &req); err != nil {
 		return err
+	}
+	if req.Services != nil {
+		if err := s.setConnectServices(r.Context(), *req.Services); err != nil {
+			return err
+		}
 	}
 	if req.RequireApproval != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingConnectApproval, *req.RequireApproval); err != nil {
@@ -840,7 +884,7 @@ func (s *Server) connectRedeem(w http.ResponseWriter, r *http.Request, addr stri
 		writeLANError(w, http.StatusServiceUnavailable, "this computer isn't signed in to AgentBox Connect")
 		return
 	}
-	proof, err := connect.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, "https://"+c.hostname+"/connect/redeem", time.Now(), &s.connect.nonces)
+	proof, err := connect.VerifyDPoP(r.Header.Get("DPoP"), http.MethodPost, c.url+"/connect/redeem", time.Now(), &s.connect.nonces)
 	if err != nil {
 		s.lan.limiter.Fail(addr)
 		writeLANError(w, http.StatusUnauthorized, err.Error())

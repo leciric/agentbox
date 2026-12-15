@@ -1941,6 +1941,7 @@ function settingsBridge(): void {
   const connectStatus: T.ConnectStatus = {
     linked: connectMode === 'linked',
     service: 'https://connect.useagentbox.dev',
+    services: ['https://connect.useagentbox.dev', 'https://hub.example.com/connect'],
     tunnel: connectMode === 'linked' ? 'running' : 'off',
     requireApproval: connectMode === 'linked',
     pending: connectMode === 'linked' ? [{ code: 'K7M-3QX', name: 'Pixel 9', key: 'p9', expires: soon }] : [],

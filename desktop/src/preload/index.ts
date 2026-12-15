@@ -198,29 +198,6 @@ export interface HubAccount {
   email: string;
 }
 
-// HubAppPairing is this app waiting for a hub to approve it: the code to
-// show, and its ID for hubs.pairWait. The secret stays in the main process.
-export interface HubAppPairing {
-  id: string;
-  url: string;
-  code: string;
-  approveURL: string;
-  expiresAt: string;
-  qr: string[];
-  // passwords: the hub has accounts from before pairing, which can sign in
-  // with a password instead.
-  passwords: boolean;
-}
-
-// HubConnectResult: a setup link signed in at once (account); an address
-// asks for approval (pairing); a hub from before pairing takes only a
-// password (passwordOnly, its address).
-export interface HubConnectResult {
-  account?: HubAccount;
-  pairing?: HubAppPairing;
-  passwordOnly?: string;
-}
-
 export interface HubEnvironment {
   id: string;
   name: string;
@@ -354,12 +331,11 @@ const bridge = {
   // Hubs this app is connected to, their environments and devices.
   hubs: {
     list: (): Promise<HubAccount[]> => ipcRenderer.invoke('hubs:list'),
+    // A password, for accounts made on a hub before pairing: the hub's web
+    // app signs in with it (web/SignIn.tsx).
     login: (url: string, email: string, password: string): Promise<HubAccount> => ipcRenderer.invoke('hubs:login', url, email, password),
     logout: (url: string): Promise<void> => ipcRenderer.invoke('hubs:logout', url),
     environments: (url: string): Promise<HubEnvironment[]> => ipcRenderer.invoke('hubs:environments', url),
-    connect: (input: string): Promise<HubConnectResult> => ipcRenderer.invoke('hubs:connect', input),
-    pairWait: (id: string): Promise<HubAccount> => ipcRenderer.invoke('hubs:pairWait', id),
-    pairCancel: (id: string): Promise<void> => ipcRenderer.invoke('hubs:pairCancel', id),
     // A pairing another device or an environment asked for, to approve it.
     pairing: (url: string, code: string): Promise<T.HubPairingInfo> => ipcRenderer.invoke('hubs:pairing', url, code),
     decide: (url: string, code: string, approve: boolean): Promise<T.HubPairingInfo> => ipcRenderer.invoke('hubs:decide', url, code, approve),

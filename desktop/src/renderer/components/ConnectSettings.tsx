@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Globe, KeyRound, LogIn, LogOut, Monitor } from 'lucide-react';
+import { ExternalLink, Globe, KeyRound, LogIn, LogOut, Monitor, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -9,12 +9,27 @@ import type { SettingGroup } from '../lib/settingsSearch';
 import { errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { Select, SelectOption } from './ui/select';
 import { SettingNote, SettingRow } from './ui/settings';
 import { Switch } from './ui/switch';
 
 // AgentBox Connect (internal/daemon/connect.go): this computer signed in to
-// an account on connect.useagentbox.dev, so the account's phones and
+// an account on connect.useagentbox.dev, or on a team's own hub, which speaks
+// the same API at its URL followed by /connect, so the account's phones and
 // computers reach it from anywhere, at an address of its own.
+
+const defaultService = 'https://connect.useagentbox.dev';
+
+// serviceLabel names a service: AgentBox's own, or a hub by its host.
+export function serviceLabel(service: string): string {
+  if (service === defaultService) return t('connect.serviceDefault');
+  try {
+    return new URL(service).host;
+  } catch {
+    return service;
+  }
+}
 
 export function connectGroups(): SettingGroup[] {
   return [
@@ -60,8 +75,13 @@ function ConnectAccount() {
   const save = useSave();
   const st = q.data;
   const [confirming, setConfirming] = useState(false);
+  const [service, setService] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [hubURL, setHubURL] = useState('https://');
+  const services = st?.services ?? [defaultService];
+  const chosen = services.includes(service) ? service : services[0];
   const link = useMutation({
-    mutationFn: () => api.linkConnect({}),
+    mutationFn: (to: string) => api.linkConnect({ service: to }),
     onSuccess: (next) => {
       save(next);
       if (next.link?.verificationUri) window.agentbox.openExternal(next.link.verificationUri);
@@ -69,6 +89,15 @@ function ConnectAccount() {
     onError: (err) => toast.error(t('connect.signInFailed'), { description: errorMessage(err) }),
   });
   const cancel = useMutation({ mutationFn: api.cancelConnectLink, onSettled: () => void q.refetch() });
+  // Adding a hub signs in to it straight away: the daemon finds its service
+  // from the hub's address and adds it to the list.
+  const addHub = () => {
+    const url = hubURL.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/[^/]+/.test(url)) return;
+    setAdding(false);
+    setHubURL('https://');
+    link.mutate(url);
+  };
   const unlink = useMutation({
     mutationFn: api.unlinkConnect,
     onSuccess: save,
@@ -87,7 +116,7 @@ function ConnectAccount() {
           </Button>
         ) : (
           !pending && (
-            <Button size="sm" data-connect-signin disabled={!st || link.isPending} onClick={() => link.mutate()}>
+            <Button size="sm" data-connect-signin disabled={!st || link.isPending} onClick={() => link.mutate(chosen)}>
               <LogIn className="size-3.5" /> {t('connect.signIn')}
             </Button>
           )
@@ -102,13 +131,59 @@ function ConnectAccount() {
         confirmLabel={t('connect.signOut')}
         onConfirm={() => unlink.mutateAsync()}
       />
+      {st && !st.linked && !pending && (
+        <div className="grid gap-2" data-connect-services>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="text-[13px] text-muted">{t('connect.serviceLabel')}</span>
+            <Select className="w-auto min-w-0 flex-1" value={chosen} onChange={setService} aria-label={t('connect.serviceLabel')} data-connect-service>
+              {services.map((s) => (
+                <SelectOption key={s} value={s}>
+                  {serviceLabel(s)}
+                </SelectOption>
+              ))}
+            </Select>
+            {!adding && (
+              <Button size="sm" variant="ghost" data-connect-add-hub onClick={() => setAdding(true)}>
+                <Plus className="size-3.5" /> {t('connect.addHub')}
+              </Button>
+            )}
+          </div>
+          {adding && (
+            <form
+              className="flex min-w-0 flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                addHub();
+              }}
+            >
+              <Input
+                autoFocus
+                className="min-w-0 flex-1 font-mono"
+                value={hubURL}
+                onChange={(e) => setHubURL(e.target.value)}
+                placeholder="https://hub.example.com"
+                aria-label={t('connect.hubURL')}
+                data-connect-hub-url
+              />
+              <Button size="sm" type="submit" disabled={link.isPending}>
+                <LogIn className="size-3.5" /> {t('connect.signInToHub')}
+              </Button>
+              <Button size="sm" variant="ghost" type="button" onClick={() => setAdding(false)}>
+                {t('connect.cancel')}
+              </Button>
+            </form>
+          )}
+          {adding && <SettingNote>{t('connect.hubHint')}</SettingNote>}
+        </div>
+      )}
       {st?.linked && st.account && (
         <div className="grid gap-2" data-connect-linked>
           <SettingNote>
             {t.rich('connect.signedInAs', {
               who: (c) => <span className="font-medium text-title">{c}</span>,
               account: st.account.name && st.account.name !== st.account.email ? `${st.account.name} (${st.account.email})` : st.account.email,
-            })}
+            })}{' '}
+            {st.service !== defaultService && t('connect.onHub', { host: serviceLabel(st.service) })}
           </SettingNote>
           {st.tunnel === 'running' ? (
             <SettingNote>

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"agentbox/internal/api"
@@ -156,10 +157,12 @@ func (s *Server) openConnectPeer(ctx context.Context, id string) (api.ConnectOpe
 		return api.ConnectOpen{}, err
 	}
 	u, err := url.Parse(b.RedeemURL)
-	if err != nil {
-		return api.ConnectOpen{}, err
+	if err != nil || u.Host == "" {
+		return api.ConnectOpen{}, fmt.Errorf("the service gave no address for that computer: %q", b.RedeemURL)
 	}
-	p := connectPeer{Origin: u.Scheme + "://" + u.Host, Token: sess.Token}
+	// Its address is what the redeem URL is under: its own hostname on
+	// Connect, a path under the hub on a hub.
+	p := connectPeer{Origin: strings.TrimSuffix(u.Scheme+"://"+u.Host+u.Path, "/connect/redeem"), Token: sess.Token}
 	peers = s.connectPeers(ctx)
 	peers[id] = p
 	if err := s.saveConnectPeers(ctx, peers); err != nil {
