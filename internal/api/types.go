@@ -1303,6 +1303,13 @@ type CreateAgentRequest struct {
 	// and Branch are made from the issue when left empty.
 	Issue   int    `json:"issue,omitempty"`
 	Project string `json:"project"`
+	// Machine, when set, runs the agent on another machine of the project
+	// (GET /v1/projects/{project}/machines): a hub machine by name or ID,
+	// "connect:<id>" for a computer of the AgentBox Connect account, or
+	// "share:<id>" for a paired AgentBox's. The job is that machine's, its
+	// notices come back here as the lead's do, and the project's chat hears
+	// them. Empty is this machine.
+	Machine string `json:"machine,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Title   string `json:"title,omitempty"`
 	// Branch is the slug the agent's branch is named with, after the
@@ -2689,7 +2696,8 @@ type Machine struct {
 	Hostname string `json:"hostname,omitempty"`
 	// HasProject is whether it has this project, found by its repository's
 	// URL, and Project what the project is called there. A machine without
-	// it clones it when the lead first creates an agent on it.
+	// it clones it when the lead first creates an agent on it, unless it is a
+	// Connect computer, which never clones one.
 	HasProject bool   `json:"hasProject"`
 	Project    string `json:"project,omitempty"`
 	// Error is why the machine couldn't be asked, when it couldn't.
@@ -2698,7 +2706,39 @@ type Machine struct {
 	// shared with, not one of the hub account's: its agents run on that
 	// person's AI accounts and GitHub access.
 	Shared bool `json:"shared,omitempty"`
+	// From is where it is one of this machine's: the hub account, AgentBox
+	// Connect, or a paired AgentBox (MachineFrom*).
+	From string `json:"from,omitempty"`
+	// State says, in a sentence, whether agents can be made there and why
+	// not: offline, off, can't be asked, or without the project and what
+	// that means for it (MachineState).
+	State string `json:"state"`
 }
+
+// MachineState is m.State: what list_resources machines and the app say of
+// it.
+func MachineState(m Machine) string {
+	switch {
+	case !m.Online && m.Error != "":
+		return m.Error
+	case !m.Online:
+		return "offline"
+	case m.Error != "":
+		return "reachable, but couldn't say whether it has this project: " + m.Error
+	case m.HasProject:
+		return "reachable, has this project as " + m.Project
+	case m.From == MachineFromConnect:
+		return "reachable, doesn't have this project; agents can't be made there until it is added there from the same repository"
+	}
+	return "reachable, doesn't have this project yet (creating an agent there clones it)"
+}
+
+// Where a Machine comes from.
+const (
+	MachineFromHub     = "hub"
+	MachineFromConnect = "connect"
+	MachineFromShare   = "share"
+)
 
 // RetireAdvice is whether an agent can be retired, and what would keep its
 // work. An agent's deliverable is its branch, which outlives the agent.

@@ -2194,13 +2194,15 @@ var migrations = []string{
 	// reads phones_hub_revoked any more. The hub_session and hub_account
 	// columns of phones, and their index, stay, unused.
 	`DROP TABLE phones_hub_revoked`,
+	// A Connect session another computer of the account redeemed says which
+	// computer, so its lead may direct agents here (connectlead.go); a phone's
+	// stays ''.
+	`ALTER TABLE phones ADD COLUMN connect_machine TEXT NOT NULL DEFAULT ''`,
 	// Computer sync (projectsync.go in the daemon): which projects are kept in
 	// step across the user's Connect computers, the records each holds — its
 	// own and copies of the others' — and how each other computer last
-	// answered. A Connect session remembers the device the service minted it
-	// for, so a sync request can be told to be from one of the account's
-	// computers (machine_<id>) rather than a phone.
-	`ALTER TABLE phones ADD COLUMN connect_device TEXT NOT NULL DEFAULT ''`,
+	// answered. A sync request is told to be from one of the account's
+	// computers by the session's connect_machine.
 	`CREATE TABLE sync_projects (
 		project    TEXT PRIMARY KEY,
 		sync_id    TEXT NOT NULL UNIQUE,

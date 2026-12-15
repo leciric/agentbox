@@ -29,6 +29,7 @@ import { Switch } from './ui/switch';
 import { ProjectToolCredentials } from './ToolCredential';
 import { ProjectPlacement } from './Placement';
 import { withoutServerGroups } from '../lib/server';
+import { projectSharingGroup } from './ProjectSharing';
 import { ServerNote, useServer } from './ServerOff';
 
 // The settings that belong to one project rather than to the whole
@@ -424,6 +425,9 @@ export function projectSettingGroups(project: T.Project, agents?: T.Agent[]): Se
         },
       ],
     },
+    // Who the project is shared with: a local project only, since a remote
+    // one is somebody else's.
+    ...(project.remote ? [] : [projectSharingGroup(project)]),
     {
       id: 'tests',
       title: t('defaults.project.groupTests'),

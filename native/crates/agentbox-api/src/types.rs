@@ -1021,6 +1021,8 @@ pub struct CreateAgentRequest {
     pub issue: i64,
     pub project: String,
     #[serde(skip_serializing_if = "is_empty")]
+    pub machine: String,
+    #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub title: String,
@@ -4415,6 +4417,9 @@ pub struct Machine {
     pub error: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub shared: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub from: String,
+    pub state: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -540,6 +540,7 @@ export interface CreateAgentRequest {
   task?: string;
   issue?: number;
   project: string;
+  machine?: string;
   name?: string;
   title?: string;
   branch?: string;
@@ -2632,6 +2633,8 @@ export interface Machine {
   project?: string;
   error?: string;
   shared?: boolean;
+  from?: string;
+  state: string;
 }
 
 export interface RemoteAgentsChange {

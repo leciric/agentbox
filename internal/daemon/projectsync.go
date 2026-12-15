@@ -70,7 +70,7 @@ import (
 // does (peerProjectFor) — and (3) pulls each project they share
 // (POST /sync/pull) and applies what came. The serving side answers only a
 // session the service minted for one of the account's computers
-// (connect_device "machine_<id>").
+// (phones.connect_machine).
 //
 // Secrets go only to the account's computers, sealed to the asking computer's
 // own Connect client key (connect.SealTo), checked against the key its
@@ -117,8 +117,6 @@ const (
 	settingSyncDeclined = "sync_declined"
 	// syncConnectPrefix is a synced computer in a remote agent's MachineID.
 	syncConnectPrefix = "connect:"
-	// syncDevicePrefix is how the service names a computer as a device.
-	syncDevicePrefix = "machine_"
 )
 
 // Record kinds.
@@ -383,9 +381,8 @@ func (s *Server) syncServe(w http.ResponseWriter, r *http.Request, addr string) 
 	if !ok {
 		return
 	}
-	device, err := s.store.ConnectDevice(ctx, phone.ID)
-	asker, isComputer := strings.CutPrefix(device, syncDevicePrefix)
-	if err != nil || !isComputer || phone.ConnectKey == "" {
+	asker := phone.ConnectMachine
+	if asker == "" || phone.ConnectKey == "" {
 		// A session from before sessions kept their device: the asking
 		// computer drops it and opens another.
 		_ = writeJSON(w, http.StatusForbidden, map[string]string{"error": "only another of this account's computers may sync, with a session opened for it", "code": "resession"})

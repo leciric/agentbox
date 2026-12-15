@@ -456,6 +456,8 @@ type Server struct {
 	health    healthStats    // what the next health event counts (healthevent.go)
 	phonePush phonePushState // push notifications to the phones' app (phonepush.go)
 	connect   *connectState  // AgentBox Connect, the hosted sign-in (connect.go)
+	// connectList is the account's other Connect computers, for their leads (connectlead.go).
+	connectList connectComputers
 	// connectorsGiven is whether each connector was last given to agents,
 	// by scope and name, so only a change to that rewrites their MCP
 	// servers (connectors.go).
@@ -1404,6 +1406,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/lead", s.projectChat)
 	sessionRoute("DELETE /v1/projects/{project}/lead", s.resetProjectChat)
 	h("GET /v1/projects/{project}/fleet", s.fleet)
+	h("GET /v1/projects/{project}/machines", s.projectMachines)
 	h("GET /v1/projects/{project}/desktops", s.projectDesktops)
 	h("GET /v1/projects/{project}/credentials", s.projectCredentials)
 	h("GET /v1/projects/{project}/agent-events", s.projectAgentEvents)

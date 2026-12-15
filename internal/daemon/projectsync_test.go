@@ -290,7 +290,7 @@ func TestComputerSyncServesOnlyTheAccountsComputers(t *testing.T) {
 	a.srv.syncRound(ctx)
 	sp, _ := a.srv.store.SyncProjectOf(ctx, "hello-stack")
 
-	_, token, err := a.srv.store.AddConnectPhone(ctx, "Ana's phone", "phonejkt", "dev_phone")
+	_, token, err := a.srv.store.AddConnectPhone(ctx, "Ana's phone", "phonejkt", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestComputerSyncServesOnlyTheAccountsComputers(t *testing.T) {
 
 	// A computer's session, but asking with another key than its own: no
 	// secrets come.
-	_, token, err = a.srv.store.AddConnectPhone(ctx, "Laptop", "notthiskey", "machine_"+laptopID)
+	_, token, err = a.srv.store.AddConnectPhone(ctx, "Laptop", "notthiskey", laptopID)
 	if err != nil {
 		t.Fatal(err)
 	}
