@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Brain, Wand2, Coins, FileText, FolderGit2, FolderOpen, KeyRound, Moon, NotebookPen, Plug, SlidersHorizontal, Smile, Trash } from 'lucide-react';
+import { Brain, Wand2, Coins, FileText, FolderOpen, KeyRound, Moon, NotebookPen, Plug, Trash } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import * as T from '../../shared/api';
@@ -14,22 +14,21 @@ import { ChatStatus, useChatMenu } from './chat/ChatTab';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectorsTab } from './ConnectorsTab';
 import { leadAgentFrom, ProjectChatPanel, useCurrentSession } from './ProjectChatPanel';
-import { ProjectBasePanel } from './ProjectBasePanel';
 import { ProjectMemoryPanel } from './ProjectMemoryPanel';
-import { ProjectSettings } from './ProjectSettings';
+import { ProjectSettings, projectSettingSections, projectSettingsSectionIds } from './ProjectSettings';
+import { SettingsGroup } from './ui/settings';
 import { SecretsTab } from './SecretsTab';
 import { SettingsSections, type SettingsSection } from './SettingsSections';
 import { SkillsPanel } from './SkillsPanel';
 import { TokensPanel } from './TokensPanel';
 import { Button } from './ui/button';
-import { Card, Row } from './ui/card';
+import { Card } from './ui/card';
 import { Textarea } from './ui/input';
-import { ProjectIcon, ProjectIconDialog } from './ProjectIcon';
+import { ProjectIconDialog } from './ProjectIcon';
 import { InTopBar, ProjectMenu } from './v2/ProjectHeader';
 import { AgentMentionsProvider } from './pip/Mentions';
 import { PanelButton } from './v2/PanelButton';
 import { openPanelOn, setPanel } from '../lib/rightPanel';
-import { useServer } from './ServerOff';
 
 // The project's notes: what every agent of it is told, over and above the brief
 // AgentBox writes. The user writes them here, and the project's chat adds what
@@ -103,10 +102,9 @@ function ProjectNotes({ project, className }: { project: string; className?: str
 // the page showed before is the Settings tab, beside what used to be tabs of
 // their own: memory, tokens, secrets and connectors. `where` is a tab or a
 // Settings section, by name (lib/tabs.ts).
-const projectSettingsSections = (t: Translate): SettingsSection<ProjectSection>[] => [
-  { id: 'repository', title: t('project.view.section.repository'), icon: FolderGit2 },
-  { id: 'general', title: t('project.view.section.general'), icon: SlidersHorizontal },
-  { id: 'brief', title: t('project.view.section.brief'), icon: FileText },
+const projectSettingsSections = (project: T.Project, t: Translate): SettingsSection<ProjectSection>[] => [
+  ...projectSettingSections(project).map(({ id, title, icon }) => ({ id, title, icon })),
+  { id: 'brief', title: t('project.view.section.brief'), icon: FileText, divided: true },
   { id: 'memory', title: t('project.view.section.memory'), icon: Brain },
   { id: 'tokens', title: t('project.view.section.tokens'), icon: Coins },
   { id: 'secrets', title: t('project.view.section.secrets'), icon: KeyRound },
@@ -230,8 +228,8 @@ function ProjectActions({ project, onSelect }: { project: T.Project; onSelect: (
   const mine = agents.data?.filter((a) => a.project === project.name) ?? [];
   const { retire, setFreeing, setRemoving, dialogs } = useProjectActions(project.name, onSelect);
   return (
-    <Card className="mt-4" title={t('project.view.actions')} icon={FolderGit2}>
-      <div className="flex flex-wrap gap-2" data-project-actions>
+    <SettingsGroup className="mt-8" title={t('project.view.actions')}>
+      <div className="flex flex-wrap gap-2 px-5 py-4" data-project-actions>
         <Button size="sm" variant="secondary" onClick={() => void window.agentbox.openPath(project.root)}>
           <FolderOpen />
           {t('project.view.openFolder')}
@@ -246,7 +244,7 @@ function ProjectActions({ project, onSelect }: { project: T.Project; onSelect: (
         </Button>
       </div>
       {dialogs}
-    </Card>
+    </SettingsGroup>
   );
 }
 
@@ -256,42 +254,15 @@ function ProjectActions({ project, onSelect }: { project: T.Project; onSelect: (
 export function ProjectSettingsBody({ project, section, onSection, onSelect, onOpenMedia }: { project: T.Project; section: ProjectSection; onSection: (section: ProjectSection) => void; onSelect: (view: View) => void; onOpenMedia: () => void }) {
   const t = useT();
   const name = project.name;
-  const [iconOpen, setIconOpen] = useState(false);
   const [showBrief, setShowBrief] = useState(false);
-  const server = useServer();
   const brief = useQuery({ queryKey: ['brief', name], queryFn: () => api.brief(name), enabled: section === 'brief' && showBrief });
-  // The projects list leaves envFiles empty (scanning for them walks the whole repository): only this tab asks for them.
-  const detail = useQuery({ queryKey: ['project', name], queryFn: () => api.project(name), enabled: section === 'repository' });
-  const envFiles = detail.data?.envFiles ?? [];
   return (
     <>
-    <SettingsSections label={t('project.view.settingsLabel', { name })} sections={projectSettingsSections(t)} value={section} onValueChange={onSection}>
-      {section === 'repository' && (
-        <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-6 px-4 py-6 md:px-8 md:py-7">
-          <Card title={t('project.view.section.repository')} icon={FolderGit2}>
-            <Row label={t('project.view.folder')} mono>
-              <span className="truncate" title={project.root}>
-                {project.root}
-              </span>
-            </Row>
-            <Row label={t('project.view.newAgentsFrom')} mono>
-              {project.branch}
-            </Row>
-            <Row label={t('project.view.envFiles')} mono>
-              {envFiles.length > 0 ? envFiles.join(', ') : detail.isPending ? '…' : t('project.view.envNone')}
-            </Row>
-          </Card>
-          {/* A base is a machine's image, which an AgentBox server has none of. */}
-          {!server && <ProjectBasePanel project={project} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />}
-        </div>
-      )}
-      {section === 'general' && (
+    <SettingsSections label={t('project.view.settingsLabel', { name })} sections={projectSettingsSections(project, t)} value={section} onValueChange={onSection}>
+      {(projectSettingsSectionIds as readonly string[]).includes(section) && (
         <div className="mx-auto w-full max-w-3xl px-4 py-6 md:px-8 md:py-7">
-          <Card className="mb-4" title={t('projectIcon.label')} icon={Smile} description={t('projectIcon.description')} action={<Button size="sm" onClick={() => setIconOpen(true)} data-project-settings-icon>{t('projectIcon.change')}</Button>}>
-            <ProjectIcon project={project} className="size-10 rounded-xl text-heading" />
-          </Card>
-          <ProjectSettings project={project} />
-          <ProjectActions project={project} onSelect={onSelect} />
+          <ProjectSettings project={project} section={section} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
+          {section === 'general' && <ProjectActions project={project} onSelect={onSelect} />}
         </div>
       )}
       {section === 'brief' && (
@@ -316,7 +287,7 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
           </Card>
         </div>
       )}
-      {section === 'memory' && <ProjectMemoryPanel project={name} onOpenMedia={onOpenMedia} />}
+      {section === 'memory' && <ProjectMemoryPanel project={name} onOpenMedia={onOpenMedia} onOpenSettings={() => onSection('advanced')} />}
       {section === 'tokens' && (
         <div className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-7">
           <TokensPanel project={name} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} />
@@ -326,7 +297,6 @@ export function ProjectSettingsBody({ project, section, onSection, onSelect, onO
       {section === 'connectors' && <ConnectorsTab target={name} />}
       {section === 'skills' && <SkillsPanel project={name} />}
     </SettingsSections>
-      <ProjectIconDialog project={project} open={iconOpen} onOpenChange={setIconOpen} />
     </>
   );
 }

@@ -1175,7 +1175,7 @@ function ProjectView({ project, chat, view, section, titled, onSelect }: { proje
             project={project}
             onSelect={onSelect}
             onOpenAccount={() => {
-              setPanel({ section: 'general' });
+              setPanel({ section: 'pull-requests' });
               openPanelOn(chat, 'settings');
             }}
           />
@@ -1192,7 +1192,11 @@ function ProjectView({ project, chat, view, section, titled, onSelect }: { proje
             project={project}
             onSelect={onSelect}
             onOpenAccount={() => {
-              setPanel({ section: 'general' });
+              setPanel({ section: 'pull-requests' });
+              openPanelOn(chat, 'settings');
+            }}
+            onOpenSettings={() => {
+              setPanel({ section: 'pull-requests' });
               openPanelOn(chat, 'settings');
             }}
           />

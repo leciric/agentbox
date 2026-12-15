@@ -79,9 +79,11 @@ export const serverSettings: ReadonlySet<string> = new Set([
   // Settings → Transfer.
   'export',
   'import',
-  // A project's: nesting is a machine's own Incus, and iOS ports are a Mac's.
+  // A project's: nesting is a machine's own Incus, iOS ports are a Mac's, and
+  // a base is a machine's image.
   'nesting',
   'ios-ports',
+  'base',
 ]);
 
 type Group<E> = { entries: E[] };
