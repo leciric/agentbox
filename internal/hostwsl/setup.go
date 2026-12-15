@@ -1,6 +1,7 @@
 package hostwsl
 
 import (
+	"archive/tar"
 	"bufio"
 	"context"
 	_ "embed"
@@ -13,6 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agentbox/internal/paths"
+	"agentbox/internal/setupfunnel"
 )
 
 //go:embed configure.sh
@@ -30,19 +34,40 @@ const RootfsURL = "https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ub
 // again, which is how a half-done setup is finished.
 func (d *Distro) Init(ctx context.Context) error {
 	if d.WSL == "" {
-		return errNoWSL
+		return d.explainSetup(ctx, errNoWSL)
 	}
 	v, err := d.Version(ctx)
 	if err != nil {
-		return err
+		return d.explainSetup(ctx, err)
 	}
 	_, _ = fmt.Fprintf(d.Log, "==> WSL %s\n", v)
+	if err := d.fitMemory(); err != nil {
+		_, _ = fmt.Fprintf(d.Log, "note: %v\n", err)
+	}
 	st, err := d.State(ctx)
 	if err != nil {
 		return err
 	}
+	// A first install downloads the base image on Windows meanwhile, or
+	// carries on with what an earlier init got (prefetch.go).
+	var pf *prefetch
+	if !st.Exists || d.hasPrefetch() {
+		d.downloads = newMeter(d.Log)
+		defer func() { d.downloads = nil }()
+		pf = d.startPrefetch(ctx, d.downloads)
+		defer pf.stop()
+	}
 	if !st.Exists {
+		if err := d.explainSetup(ctx, nil); err != nil {
+			return err
+		}
 		if err := d.Import(ctx); err != nil {
+			if errors.Is(err, ErrNoVirtualization) {
+				d.markNoWSL2(ctx)
+				if s := d.Diagnose(ctx); s.Step == StepNestedOff || s.Step == StepFirmwareOff {
+					return &SetupError{s}
+				}
+			}
 			return err
 		}
 	} else if st.Version == 1 {
@@ -61,6 +86,7 @@ func (d *Distro) Init(ctx context.Context) error {
 	who, _ := d.exec(ctx, false, nil, "id", "-un")
 	if strings.TrimSpace(init) != "systemd" || strings.TrimSpace(who) != d.User {
 		_, _ = fmt.Fprintf(d.Log, "==> Restarting %s with systemd, and %s as its user\n", d.Name, d.User)
+		d.stopDaemon(ctx)
 		if err := d.Shutdown(ctx); err != nil {
 			return err
 		}
@@ -77,8 +103,51 @@ func (d *Distro) Init(ctx context.Context) error {
 		return fmt.Errorf("host setup in %s: %w", d.Name, err)
 	}
 	d.copyGitIdentity(ctx)
+	// The daemon builds the base image as soon as it starts: from here on
+	// the download is its, starting from what the prefetch got.
+	pf.handOver(d.Log)
 	_, _ = fmt.Fprintln(d.Log, "==> Starting the daemon")
-	return d.StartDaemon(ctx)
+	if err := d.StartDaemon(ctx); err != nil {
+		return err
+	}
+	d.writeMarks(setupMarks{}) // nothing left to resume
+	return nil
+}
+
+// explainSetup is what stops init before it makes the distro: the first
+// step Diagnose finds in the way, or else err (nil to go on).
+// AGENTBOX_WSL_SKIP_CHECKS=1 skips it, for a Windows that answers wrong.
+func (d *Distro) explainSetup(ctx context.Context, err error) error {
+	if os.Getenv("AGENTBOX_WSL_SKIP_CHECKS") != "" {
+		return err
+	}
+	if s := d.Diagnose(ctx); blocks(s.Step) {
+		return &SetupError{s}
+	}
+	return err
+}
+
+// initNoting is Init, kept for the setup funnel as the VM's making, with what
+// was kept handed to the daemon once it is up (package setupfunnel).
+func (d *Distro) initNoting(ctx context.Context) error {
+	began := time.Now()
+	err := d.Init(ctx)
+	p, perr := paths.Default()
+	if perr != nil {
+		return err
+	}
+	outcome := setupfunnel.OK
+	if err != nil {
+		outcome = setupfunnel.Failed
+	}
+	setupfunnel.Note(p, setupfunnel.VMReady, outcome, began, err)
+	if err == nil {
+		setupfunnel.Hand(ctx, p, func(ctx context.Context, report io.Reader) error {
+			_, err := d.exec(ctx, false, report, "agentbox", "setup-funnel")
+			return err
+		})
+	}
+	return err
 }
 
 // waitSystemd waits for systemd to finish booting. "degraded" (a unit
@@ -146,7 +215,7 @@ func (d *Distro) rootfs(ctx context.Context) (string, error) {
 	}
 	dst := filepath.Join(d.Dir, "rootfs.tar.gz")
 	_, _ = fmt.Fprintf(d.Log, "==> Downloading %s\n", src)
-	if err := download(ctx, src, dst); err != nil {
+	if err := download(ctx, src, dst, d.downloads); err != nil {
 		return "", err
 	}
 	if check {
@@ -203,7 +272,8 @@ func fetch(ctx context.Context, url string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 }
 
-func download(ctx context.Context, url, dst string) error {
+// download fetches url into dst, its progress going to m, which may be nil.
+func download(ctx context.Context, url, dst string, m *meter) error {
 	resp, err := get(ctx, url)
 	if err != nil {
 		return err
@@ -213,7 +283,11 @@ func download(ctx context.Context, url, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, resp.Body)
+	var w io.Writer = f
+	if m != nil && resp.ContentLength > 0 {
+		w = io.MultiWriter(f, &counting{m: m, name: meterUbuntu, total: resp.ContentLength})
+	}
+	_, err = io.Copy(w, resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -311,7 +385,7 @@ func (d *Distro) Shell(ctx context.Context) (int, error) {
 // is what the app's setup card looks for to show the same steps with a copy
 // button.
 var ErrNoVirtualization = errors.New("WSL can't start a WSL 2 distro: Windows' Virtual Machine Platform is off, or virtualization is off in the BIOS/UEFI. " +
-	"In PowerShell, as administrator, run: wsl --install --no-distribution (or: dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart), then restart Windows. " +
+	"Run agentbox wsl fix (one administrator prompt), or in PowerShell, as administrator: wsl --install --no-distribution (or: dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart), then restart Windows. " +
 	"If it still fails, turn on virtualization (Intel VT-x / AMD SVM) in the BIOS/UEFI: Task Manager > Performance > CPU shows \"Virtualization: Enabled\"")
 
 // noVirtualization reports whether what wsl.exe said means WSL 2 can't create
@@ -348,9 +422,41 @@ func explainImport(err error) error {
 	return err
 }
 
-// checkVirtualization imports a tiny empty image as a throwaway WSL 2 distro,
-// which fails the way the real import would, so a machine that can't run WSL 2
-// is told before the 300 MB Ubuntu image is downloaded.
+// probeTar writes the smallest archive newer WSL accepts as a distro: the
+// top-level directories of a Linux root and an /etc/os-release. An empty one
+// (two zero blocks) is rejected as "not a valid Linux distribution".
+func probeTar(path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(f)
+	for _, dir := range []string{"bin/", "dev/", "etc/", "home/", "proc/", "root/", "run/", "sys/", "tmp/", "usr/", "usr/bin/", "var/"} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o755}); err != nil {
+			_ = f.Close()
+			return err
+		}
+	}
+	osRelease := []byte("NAME=\"AgentBox probe\"\nID=agentbox-probe\n")
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "etc/os-release", Mode: 0o644, Size: int64(len(osRelease))}); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := tw.Write(osRelease); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// checkVirtualization imports a tiny image as a throwaway WSL 2 distro, which
+// fails the way the real import would, so a machine that can't run WSL 2 is
+// told before the 300 MB Ubuntu image is downloaded. It returns an error only
+// for that; any other failure is the real import's to meet and say.
 func (d *Distro) checkVirtualization(ctx context.Context) error {
 	probe := d.Name + "-probe"
 	dir, err := os.MkdirTemp(d.Dir, "probe-")
@@ -358,9 +464,8 @@ func (d *Distro) checkVirtualization(ctx context.Context) error {
 		return nil
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	tarball := filepath.Join(dir, "empty.tar")
-	// A tar archive ends with two zero blocks: this is an empty one.
-	if err := os.WriteFile(tarball, make([]byte, 1024), 0o644); err != nil {
+	tarball := filepath.Join(dir, "probe.tar")
+	if err := probeTar(tarball); err != nil {
 		return nil
 	}
 	_, err = d.run(ctx, nil, "--import", probe, filepath.Join(dir, "disk"), tarball, "--version", "2")
@@ -368,7 +473,9 @@ func (d *Distro) checkVirtualization(ctx context.Context) error {
 		_, _ = d.run(ctx, nil, "--unregister", probe)
 		return nil
 	}
-	// Only this failure is the probe's to report: anything else, the real
-	// import will meet and say.
-	return explainImport(err)
+	var we *wslError
+	if errors.As(err, &we) && noVirtualization(we.said) {
+		return explainImport(err)
+	}
+	return nil
 }

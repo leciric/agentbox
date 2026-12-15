@@ -5,23 +5,54 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
-	"strings"
+	"syscall"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"agentbox/internal/api"
 	"agentbox/internal/daemon"
+	"agentbox/internal/hostos"
+	"agentbox/internal/inagent"
 	"agentbox/internal/incus"
+	"agentbox/internal/paths"
 )
 
 func newDaemonCmd(a *app) *cobra.Command {
+	var poolOnly, hub, dataDir string
 	cmd := &cobra.Command{
 		Use:   "daemon",
 		Short: "Run the AgentBox daemon in the foreground (other commands start it on demand)",
-		Args:  cobra.NoArgs,
+		Long: `Run the AgentBox daemon in the foreground (other commands start it on demand).
+
+With --pool-only, it runs as an AgentBox server does: with no Incus and no VM,
+every project's agents placed on that pool, and what needs Incus (snapshots,
+devices, Android, base images, nesting, local machines) refused. The pool is
+one connected already (agentbox pool connect), or the hub given with --hub and
+the pool token in AGENTBOX_POOL_TOKEN. Projects are added from GitHub links
+(agentbox add https://github.com/owner/repo) and cloned under its data
+directory: --data-dir keeps all of it in one directory, whose socket is
+<dir>/data/run/agentbox.sock (point AGENTBOX_SOCKET at it).`,
+		Example: `  AGENTBOX_POOL_TOKEN=abx_k_… agentbox daemon --pool-only team --hub https://hub.example.com --data-dir /t/server`,
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			p := a.paths
+			if dataDir != "" {
+				abs, err := filepath.Abs(dataDir)
+				if err != nil {
+					return err
+				}
+				p = paths.In(abs)
+			}
+			if hub != "" && poolOnly == "" {
+				return errors.New("--hub is the hub of --pool-only's pool: give that too")
+			}
+			token := os.Getenv("AGENTBOX_POOL_TOKEN")
+			if hub != "" && token == "" {
+				return errors.New("--hub needs the pool's token in AGENTBOX_POOL_TOKEN")
+			}
 			u, err := hostUser()
 			if err != nil {
 				return err
@@ -31,7 +62,7 @@ func newDaemonCmd(a *app) *cobra.Command {
 				return err
 			}
 			srv, err := daemon.New(daemon.Config{
-				Paths:  a.paths,
+				Paths:  p,
 				Incus:  incus.Client{},
 				User:   u,
 				Binary: exe,
@@ -41,14 +72,26 @@ func newDaemonCmd(a *app) *cobra.Command {
 				UpdateURL:   os.Getenv("AGENTBOX_UPDATE_URL"),
 				ReleasesURL: os.Getenv("AGENTBOX_RELEASES_URL"),
 				PreviewAddr: os.Getenv("AGENTBOX_PREVIEW_ADDR"),
-				TraceDir:    filepath.Dir(a.paths.StateDB()),
+				TraceDir:    filepath.Dir(p.StateDB()),
+				FetchImage:  hostos.InVM(),
+				CrashOutput: true,
+				PoolOnly:    poolOnly,
+				PoolHub:     hub,
+				PoolToken:   token,
 			})
 			if err != nil {
 				return err
 			}
-			return srv.Run(cmd.Context())
+			// SIGHUP is a stop like SIGTERM: on Windows the daemon runs under a
+			// detached wsl.exe, and when that dies the daemon is sent SIGHUP.
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGHUP)
+			defer stop()
+			return srv.Run(ctx)
 		},
 	}
+	cmd.Flags().StringVar(&poolOnly, "pool-only", "", "run as an AgentBox server: no Incus, every agent on this pool")
+	cmd.Flags().StringVar(&hub, "hub", "", "with --pool-only, the pool's hub (its token in AGENTBOX_POOL_TOKEN)")
+	cmd.Flags().StringVar(&dataDir, "data-dir", "", "keep the daemon's configuration and data in this one directory")
 	cmd.AddCommand(newDaemonStartCmd(a), newDaemonStopCmd(a), newDaemonInstallCmd(), newDaemonUninstallCmd())
 	return cmd
 }
@@ -169,60 +212,26 @@ func newDaemonUninstallCmd() *cobra.Command {
 	}
 }
 
-// inAgentMarker is api.InAgentMarker, unless AGENTBOX_IN_AGENT_MARKER says
-// otherwise: a seam so tests can point insideAgent at a marker they control.
-func inAgentMarker() string {
-	if s := os.Getenv("AGENTBOX_IN_AGENT_MARKER"); s != "" {
-		return s
-	}
-	return api.InAgentMarker
-}
+// insideAgent reports whether this process runs on an agent's own machine
+// (inagent.Inside).
+func insideAgent() bool { return inagent.Inside() }
 
-// insideAgentHostnamePrefix is agent.InstanceName's "ab-" prefix, kept here
-// as a literal instead of importing internal/agent: Incus names every
-// agent's container ab-<project>-<agent> and sets that as its hostname by
-// default, so it's there even on an agent whose image predates the marker.
-const insideAgentHostnamePrefix = "ab-"
-
-// insideAgentHostname is os.Hostname, unless AGENTBOX_IN_AGENT_HOSTNAME says
-// otherwise: a seam so tests, which may themselves run on an agent whose own
-// hostname starts with "ab-", can simulate a front end's instead.
-func insideAgentHostname() (string, error) {
-	if s := os.Getenv("AGENTBOX_IN_AGENT_HOSTNAME"); s != "" {
-		return s, nil
-	}
-	return os.Hostname()
-}
-
-// insideAgent reports whether this process runs on an agent's own machine.
-// The marker provision.sh writes into every agent is the normal way to tell,
-// but an agent made before the marker existed has none until its image is
-// rebuilt, and its in-agent API socket (api.InAgentSocket) can be missing
-// for a while right after boot (internal/agent/agentapi.go's
-// replugHiddenSocket): fall back to the socket, then to the container's own
-// hostname, so an older or just-booted agent is never mistaken for a
-// non-agent machine.
-func insideAgent() bool {
-	if _, err := os.Stat(inAgentMarker()); err == nil {
+// onAgentMachine is insideAgent without its hostname fallback: what a guard
+// that refuses work uses, so a host that happens to be named ab-… isn't
+// taken for an agent.
+func onAgentMachine() bool {
+	if _, err := os.Stat(inagent.Marker()); err == nil {
 		return true
 	}
-	if _, err := os.Stat(inAgentSocket()); err == nil {
-		return true
-	}
-	host, err := insideAgentHostname()
-	return err == nil && strings.HasPrefix(host, insideAgentHostnamePrefix)
+	_, err := os.Stat(inAgentSocket())
+	return err == nil
 }
 
 // inAgentSocket is api.InAgentSocket, unless AGENTBOX_IN_AGENT_SOCKET says
 // otherwise: a seam so tests can point whoami at a path they control instead
 // of the real in-agent socket, which may or may not exist on the machine
 // running the tests.
-func inAgentSocket() string {
-	if s := os.Getenv("AGENTBOX_IN_AGENT_SOCKET"); s != "" {
-		return s
-	}
-	return api.InAgentSocket
-}
+func inAgentSocket() string { return inagent.Socket() }
 
 func newWhoamiCmd() *cobra.Command {
 	return &cobra.Command{

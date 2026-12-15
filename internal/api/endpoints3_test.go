@@ -342,6 +342,26 @@ func TestSecretsClientMethodsEncodeRequestsAndDecodeResponses(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "LeadIssues", method: http.MethodGet, path: "/v1/project/issues",
+			resp: `{"project":"pawly","issues":[{"number":7,"title":"Crash","url":"u","handed":{"agent":"agent-01","at":"2026-10-24T00:00:00Z"}}],"pickUpIssues":false,"label":"agentbox"}`,
+			run: func(t *testing.T, c *Client) {
+				got, err := c.LeadIssues(context.Background())
+				if err != nil || len(got.Issues) != 1 || got.Issues[0].Handed == nil || got.Issues[0].Handed.Agent != "agent-01" {
+					t.Errorf("LeadIssues() = %+v, %v", got, err)
+				}
+			},
+		},
+		{
+			name: "ProjectIssues", method: http.MethodGet, path: "/v1/projects/pawly/issues",
+			resp: `{"project":"pawly","issues":[],"pickUpIssues":true,"label":"agentbox"}`,
+			run: func(t *testing.T, c *Client) {
+				got, err := c.ProjectIssues(context.Background(), "pawly")
+				if err != nil || !got.PickUpIssues {
+					t.Errorf("ProjectIssues() = %+v, %v", got, err)
+				}
+			},
+		},
 	})
 }
 
@@ -392,6 +412,8 @@ func TestThemeAppliedAndDescribe(t *testing.T) {
 		{"follow with nothing found", Theme{Appearance: AppearanceFollow, Available: false}, false, "AgentBox's own colours"},
 		{"follow with a theme but no name", Theme{Appearance: AppearanceFollow, Available: true}, true, "this machine's theme"},
 		{"follow with a named theme", Theme{Appearance: AppearanceFollow, Available: true, Name: "tokyo-night"}, true, "tokyo-night"},
+		{"dracula", DraculaTheme, true, "Dracula"},
+		{"deep ocean", DeepOceanTheme, true, "Deep Ocean"},
 	}
 	for _, tt := range tests {
 		if got := tt.theme.Applied(); got != tt.wantApplied {
@@ -401,4 +423,40 @@ func TestThemeAppliedAndDescribe(t *testing.T) {
 			t.Errorf("%s: Describe() = %q, want %q", tt.name, got, tt.wantDescribe)
 		}
 	}
+}
+
+// Timing's query and EndHeavy's body: every field the query sets, none for
+// a zero one, and how a heavy command ended.
+func TestTimingAndHeavyEndEndpoints(t *testing.T) {
+	runEndpointCases(t, []endpointCase{
+		{
+			name: "Timing with a full query", method: http.MethodGet,
+			path: "/v1/timing?agent=agent-01&project=pawly&since=2026-01-02T03%3A04%3A05Z&top=3",
+			resp: `{"turns":2,"modelMS":1500,"agents":[{"ref":"pawly/agent-01","turns":2}]}`,
+			run: func(t *testing.T, c *Client) {
+				r, err := c.Timing(context.Background(), TimingQuery{Project: "pawly", Agent: "agent-01", Since: testTime, Top: 3})
+				if err != nil || r.Turns != 2 || r.ModelMS != 1500 || len(r.Agents) != 1 || r.Agents[0].Turns != 2 {
+					t.Errorf("Timing() = %+v, %v", r, err)
+				}
+			},
+		},
+		{
+			name: "Timing with a zero query", method: http.MethodGet, path: "/v1/timing", resp: `{}`,
+			run: func(t *testing.T, c *Client) {
+				if _, err := c.Timing(context.Background(), TimingQuery{}); err != nil {
+					t.Errorf("Timing() = %v", err)
+				}
+			},
+		},
+		{
+			name: "EndHeavy says how it ended", method: http.MethodDelete, path: "/v1/self/heavy/heavy-1",
+			body: `{"command":"go test ./...","jobs":4,"exitCode":1,"durationMS":61000}`,
+			run: func(t *testing.T, c *Client) {
+				end := HeavyEnd{Command: "go test ./...", Jobs: 4, ExitCode: 1, DurationMS: 61000}
+				if err := c.EndHeavy(context.Background(), "heavy-1", end); err != nil {
+					t.Errorf("EndHeavy() = %v", err)
+				}
+			},
+		},
+	})
 }
