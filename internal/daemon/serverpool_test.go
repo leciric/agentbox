@@ -244,24 +244,24 @@ func TestServerRefusesWhatNeedsIncus(t *testing.T) {
 		var dl net.Dialer
 		return dl.DialContext(ctx, "unix", filepath.Join(d.root, "embedded.sock"))
 	}}}
-	for _, call := range []struct{ method, path, body string }{
-		{"GET", "/v1/agents/hello-stack/agent-01/snapshots", ""},
-		{"POST", "/v1/agents/hello-stack/agent-01/snapshots", `{}`},
-		{"POST", "/v1/agents/hello-stack/agent-01/restore", `{}`},
-		{"POST", "/v1/agents/hello-stack/agent-01/fork", `{}`},
-		{"GET", "/v1/agents/hello-stack/agent-01/android", ""},
-		{"POST", "/v1/agents/hello-stack/agent-01/android/start", `{}`},
-		{"GET", "/v1/projects/hello-stack/base", ""},
-		{"POST", "/v1/projects/hello-stack/base", `{}`},
-		{"GET", "/v1/image", ""},
-		{"POST", "/v1/image/build", `{}`},
-		{"GET", "/v1/stopped-machines", ""},
-		{"POST", "/v1/projects", `{"path": "/tmp"}`},
-		{"PATCH", "/v1/projects/hello-stack", `{"nesting": true}`},
-		{"PATCH", "/v1/projects/hello-stack", `{"placement": "local"}`},
-		{"PATCH", "/v1/projects/hello-stack", `{"placement": "pool:other"}`},
-		{"POST", "/v1/agents", `{"project": "hello-stack", "ai": "none", "placement": "local"}`},
-		{"POST", "/v1/projects/clone", `{"url": "https://github.com/acme/other", "path": "/home/me/other"}`},
+	for _, call := range []struct{ method, path, body, feature string }{
+		{"GET", "/v1/agents/hello-stack/agent-01/snapshots", "", api.ServerFeatureSnapshots},
+		{"POST", "/v1/agents/hello-stack/agent-01/snapshots", `{}`, api.ServerFeatureSnapshots},
+		{"POST", "/v1/agents/hello-stack/agent-01/restore", `{}`, api.ServerFeatureSnapshots},
+		{"POST", "/v1/agents/hello-stack/agent-01/fork", `{}`, api.ServerFeatureFork},
+		{"GET", "/v1/agents/hello-stack/agent-01/android", "", api.ServerFeatureAndroid},
+		{"POST", "/v1/agents/hello-stack/agent-01/android/start", `{}`, api.ServerFeatureAndroid},
+		{"GET", "/v1/projects/hello-stack/base", "", api.ServerFeatureProjectBase},
+		{"POST", "/v1/projects/hello-stack/base", `{}`, api.ServerFeatureProjectBase},
+		{"GET", "/v1/image", "", api.ServerFeatureBaseImage},
+		{"POST", "/v1/image/build", `{}`, api.ServerFeatureBaseImage},
+		{"GET", "/v1/stopped-machines", "", api.ServerFeatureStoppedMachines},
+		{"POST", "/v1/projects", `{"path": "/tmp"}`, api.ServerFeatureAddFolder},
+		{"PATCH", "/v1/projects/hello-stack", `{"nesting": true}`, api.ServerFeatureNesting},
+		{"PATCH", "/v1/projects/hello-stack", `{"placement": "local"}`, api.ServerFeaturePlacement},
+		{"PATCH", "/v1/projects/hello-stack", `{"placement": "pool:other"}`, api.ServerFeaturePlacement},
+		{"POST", "/v1/agents", `{"project": "hello-stack", "ai": "none", "placement": "local"}`, api.ServerFeaturePlacement},
+		{"POST", "/v1/projects/clone", `{"url": "https://github.com/acme/other", "path": "/home/me/other"}`, api.ServerFeatureCloneFolder},
 	} {
 		req, err := http.NewRequestWithContext(ctx, call.method, "http://agentbox"+call.path, strings.NewReader(call.body))
 		if err != nil {
@@ -274,8 +274,8 @@ func TestServerRefusesWhatNeedsIncus(t *testing.T) {
 		var body api.Error
 		_ = json.NewDecoder(resp.Body).Decode(&body)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotImplemented || body.Code != api.ErrorNotOnServer || !strings.Contains(body.Error, "AgentBox server") {
-			t.Errorf("%s %s = %d %+v; want %d, %s", call.method, call.path, resp.StatusCode, body, http.StatusNotImplemented, api.ErrorNotOnServer)
+		if resp.StatusCode != http.StatusNotImplemented || body.Code != api.ErrorNotOnServer || body.Feature != call.feature || !strings.Contains(body.Error, "AgentBox server") {
+			t.Errorf("%s %s = %d %+v; want %d, %s, %s", call.method, call.path, resp.StatusCode, body, http.StatusNotImplemented, api.ErrorNotOnServer, call.feature)
 		}
 	}
 	// The pool itself is fine to name.

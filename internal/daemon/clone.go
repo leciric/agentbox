@@ -135,7 +135,7 @@ func (s *Server) cloneRequest(ctx context.Context, url string, add api.AddProjec
 		// The folder would be named on the asker's computer, and the
 		// clone made on the server's.
 		if strings.TrimSpace(add.Path) != "" {
-			return add, s.notOnServer("Cloning into a folder of your choice", "leave the folder out: an AgentBox server clones every project under its data directory")
+			return add, s.notOnServer(api.ServerFeatureCloneFolder, "Cloning into a folder of your choice", "leave the folder out: an AgentBox server clones every project under its data directory")
 		}
 		if _, err := github.ParseRemote(url); err != nil {
 			return add, fmt.Errorf("an AgentBox server's projects are on GitHub, where its pool's runners clone them from: %w", err)

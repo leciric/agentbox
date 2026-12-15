@@ -58,22 +58,22 @@ export const devEnvironments = async () =>
 const json = (status: number, body: unknown): Answer => ({ status, body: JSON.stringify(body), contentType: 'application/json' });
 
 // refused mirrors serverRefuses: what the route needs that a server hasn't.
-function refused(path: string): string | undefined {
+function refused(path: string): [feature: string, what: string] | undefined {
   const p = path.split('?')[0];
   const agent = /^\/v1\/agents\/[^/]+\/[^/]+\/([^/]+)/.exec(p)?.[1];
-  if (agent === 'snapshots' || agent === 'restore') return 'Snapshots';
-  if (agent === 'fork') return 'Forking an agent (it copies its machine’s snapshot); make a new agent from its branch instead';
-  if (agent === 'recreate') return 'Recreating a machine';
-  if (agent === 'android') return 'Android';
-  if (agent === 'ios') return 'The iOS Simulator';
-  if (agent === 'disk') return 'A machine’s disk';
-  if (/^\/v1\/projects\/[^/]+\/base/.test(p)) return 'A project’s base image';
-  if (p.startsWith('/v1/image')) return 'The base image; the pool’s runner image is every agent’s';
-  if (p.startsWith('/v1/stopped-machines')) return 'Stopped machines';
-  if (p.startsWith('/v1/transfer/')) return 'Moving a machine to or from another computer';
-  if (p === '/v1/usage/disk/trim') return 'Trimming the VM’s disk';
-  if (p === '/v1/diagnostics/package-cache') return 'The machines’ package cache';
-  if (p === '/v1/vm/share') return 'The VM’s share';
+  if (agent === 'snapshots' || agent === 'restore') return [T.ServerFeatureSnapshots, 'Snapshots'];
+  if (agent === 'fork') return [T.ServerFeatureFork, 'Forking an agent (it copies its machine’s snapshot); make a new agent from its branch instead'];
+  if (agent === 'recreate') return [T.ServerFeatureRecreate, 'Recreating a machine'];
+  if (agent === 'android') return [T.ServerFeatureAndroid, 'Android'];
+  if (agent === 'ios') return [T.ServerFeatureIOS, 'The iOS Simulator'];
+  if (agent === 'disk') return [T.ServerFeatureMachineDisk, 'A machine’s disk'];
+  if (/^\/v1\/projects\/[^/]+\/base/.test(p)) return [T.ServerFeatureProjectBase, 'A project’s base image'];
+  if (p.startsWith('/v1/image')) return [T.ServerFeatureBaseImage, 'The base image; the pool’s runner image is every agent’s'];
+  if (p.startsWith('/v1/stopped-machines')) return [T.ServerFeatureStoppedMachines, 'Stopped machines'];
+  if (p.startsWith('/v1/transfer/')) return [T.ServerFeatureTransfer, 'Moving a machine to or from another computer'];
+  if (p === '/v1/usage/disk/trim') return [T.ServerFeatureDiskTrim, 'Trimming the VM’s disk'];
+  if (p === '/v1/diagnostics/package-cache') return [T.ServerFeaturePackageCache, 'The machines’ package cache'];
+  if (p === '/v1/vm/share') return [T.ServerFeatureVMShare, 'The VM’s share'];
   return undefined;
 }
 
@@ -84,10 +84,11 @@ export function serverRequest(method: string, path: string): Answer | undefined 
     return json(200, onDevServer() ? { version: 'dev', server: devServerInfo } : { version: 'dev', incus: true });
   }
   if (!onDevServer()) return undefined;
-  const what = refused(path);
-  if (what) {
+  const refusal = refused(path);
+  if (refusal) {
+    const [feature, what] = refusal;
     const [name, how] = what.split('; ');
-    return json(501, { error: `${name}: not available on an AgentBox server, which has no Incus and runs every agent on the pool ${pool}${how ? `; ${how}` : ''}`, code: T.ErrorNotOnServer });
+    return json(501, { error: `${name}: not available on an AgentBox server, which has no Incus and runs every agent on the pool ${pool}${how ? `; ${how}` : ''}`, code: T.ErrorNotOnServer, feature } satisfies T.Error);
   }
   if (method === 'GET' && path === '/v1/setup') {
     const none: T.ImageComponents = { android: false, codex: false, opencode: false, devCaches: false, incus: false };

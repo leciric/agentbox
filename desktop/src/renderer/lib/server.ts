@@ -5,7 +5,7 @@
 // those things up front, with one line saying why where something is left
 // out; this is the part of that with no React in it, so it can be tested.
 import * as T from '../../shared/api.ts';
-import { t } from '../../shared/i18n/index.ts';
+import { t, type MessageKey } from '../../shared/i18n/index.ts';
 
 // serverReason is the one line that says why something isn't there on a
 // server.
@@ -17,6 +17,37 @@ export function serverReason(server: T.ServerInfo): string {
 // says is the daemon's own sentence, which names the feature and the pool.
 export function isNotOnServer(err: unknown): err is Error & { code: string } {
   return err instanceof Error && (err as { code?: string }).code === T.ErrorNotOnServer;
+}
+
+// refusedKeys words each feature a server refuses (T.Error.feature, one of
+// the ServerFeature* constants), in the app's language.
+const refusedKeys: Record<string, MessageKey> = {
+  [T.ServerFeatureSnapshots]: 'server.refused.snapshots',
+  [T.ServerFeatureFork]: 'server.refused.fork',
+  [T.ServerFeatureRecreate]: 'server.refused.recreate',
+  [T.ServerFeatureAndroid]: 'server.refused.android',
+  [T.ServerFeatureIOS]: 'server.refused.ios',
+  [T.ServerFeatureMachineDisk]: 'server.refused.machineDisk',
+  [T.ServerFeatureProjectBase]: 'server.refused.projectBase',
+  [T.ServerFeatureBaseImage]: 'server.refused.baseImage',
+  [T.ServerFeatureStoppedMachines]: 'server.refused.stoppedMachines',
+  [T.ServerFeatureTransfer]: 'server.refused.transfer',
+  [T.ServerFeaturePastAgentRestore]: 'server.refused.pastAgentRestore',
+  [T.ServerFeatureDiskTrim]: 'server.refused.diskTrim',
+  [T.ServerFeaturePackageCache]: 'server.refused.packageCache',
+  [T.ServerFeatureVMShare]: 'server.refused.vmShare',
+  [T.ServerFeatureAddFolder]: 'server.refused.addFolder',
+  [T.ServerFeatureCloneFolder]: 'server.refused.cloneFolder',
+  [T.ServerFeatureNesting]: 'server.refused.nesting',
+  [T.ServerFeaturePlacement]: 'server.refused.placement',
+};
+
+// notOnServerSentence is what a 501 not-on-server says: the app's own words
+// for the feature refused, or the daemon's English sentence (daemon) for one
+// this app doesn't know, such as a newer daemon's.
+export function notOnServerSentence(feature: string | undefined, daemon: string): string {
+  const key = feature ? refusedKeys[feature] : undefined;
+  return key ? t(key) : daemon;
 }
 
 // serverSettings are the settings, by SettingEntry id, that a server has no

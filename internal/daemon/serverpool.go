@@ -42,9 +42,10 @@ func (s *Server) serverNote() string {
 // notOnServer is the error for what an AgentBox server can't do: it has no
 // Incus, no VM, and no folders of the user's.
 type notOnServer struct {
-	what string // "Snapshots", "Android", …
-	pool string
-	how  string // what to do instead, if anything
+	feature string // api.ServerFeature*, which the app words itself
+	what    string // "Snapshots", "Android", …
+	pool    string
+	how     string // what to do instead, if anything
 }
 
 func (e notOnServer) Error() string {
@@ -55,8 +56,8 @@ func (e notOnServer) Error() string {
 	return msg
 }
 
-func (s *Server) notOnServer(what, how string) error {
-	return notOnServer{what: what, pool: s.cfg.PoolOnly, how: how}
+func (s *Server) notOnServer(feature, what, how string) error {
+	return notOnServer{feature: feature, what: what, pool: s.cfg.PoolOnly, how: how}
 }
 
 // absentIncus is Config.Incus.Absent on a server: what every Incus call says.
@@ -182,10 +183,10 @@ func (s *Server) serverCheckPlacement(placement string) (string, error) {
 		return "", err
 	}
 	if name == "" {
-		return "", s.notOnServer("A machine on this computer (local placement)", "leave the placement out, or give "+s.serverPlacement())
+		return "", s.notOnServer(api.ServerFeaturePlacement, "A machine on this computer (local placement)", "leave the placement out, or give "+s.serverPlacement())
 	}
 	if name != s.cfg.PoolOnly {
-		return "", s.notOnServer("The pool "+name, "leave the placement out, or give "+s.serverPlacement())
+		return "", s.notOnServer(api.ServerFeaturePlacement, "The pool "+name, "leave the placement out, or give "+s.serverPlacement())
 	}
 	return s.serverPlacement(), nil
 }
@@ -193,7 +194,7 @@ func (s *Server) serverCheckPlacement(placement string) (string, error) {
 // serverRefuses names what a route of the API needs that a server hasn't,
 // or "" for a route a server answers. A route is matched by its pattern, as
 // apiRoutes registers it.
-func serverRefuses(pattern string) (what, how string) {
+func serverRefuses(pattern string) (feature, what, how string) {
 	_, path, _ := strings.Cut(pattern, " ")
 	agentRoute := func(rest string) bool {
 		r, ok := strings.CutPrefix(path, "/v1/agents/{project}/{agent}/")
@@ -201,35 +202,35 @@ func serverRefuses(pattern string) (what, how string) {
 	}
 	switch {
 	case agentRoute("snapshots"), agentRoute("restore"):
-		return "Snapshots", ""
+		return api.ServerFeatureSnapshots, "Snapshots", ""
 	case agentRoute("fork"):
-		return "Forking an agent (it copies its machine's snapshot)", "make a new agent from its branch instead"
+		return api.ServerFeatureFork, "Forking an agent (it copies its machine's snapshot)", "make a new agent from its branch instead"
 	case agentRoute("recreate"):
-		return "Recreating a machine", ""
+		return api.ServerFeatureRecreate, "Recreating a machine", ""
 	case agentRoute("android"):
-		return "Android", ""
+		return api.ServerFeatureAndroid, "Android", ""
 	case agentRoute("ios"):
-		return "The iOS Simulator", ""
+		return api.ServerFeatureIOS, "The iOS Simulator", ""
 	case agentRoute("disk"):
-		return "A machine's disk", ""
+		return api.ServerFeatureMachineDisk, "A machine's disk", ""
 	case strings.HasPrefix(path, "/v1/projects/{project}/base"):
-		return "A project's base image", ""
+		return api.ServerFeatureProjectBase, "A project's base image", ""
 	case strings.HasPrefix(path, "/v1/image"):
-		return "The base image", "the pool's runner image is every agent's"
+		return api.ServerFeatureBaseImage, "The base image", "the pool's runner image is every agent's"
 	case strings.HasPrefix(path, "/v1/stopped-machines"):
-		return "Stopped machines", ""
+		return api.ServerFeatureStoppedMachines, "Stopped machines", ""
 	case strings.HasPrefix(path, "/v1/transfer/"):
-		return "Moving a machine to or from another computer", ""
+		return api.ServerFeatureTransfer, "Moving a machine to or from another computer", ""
 	case strings.HasPrefix(path, "/v1/archived-agents/") && strings.HasSuffix(path, "/restore"):
-		return "Restoring a past agent's machine", "continue it instead"
+		return api.ServerFeaturePastAgentRestore, "Restoring a past agent's machine", "continue it instead"
 	case path == "/v1/usage/disk/trim":
-		return "Trimming the VM's disk", ""
+		return api.ServerFeatureDiskTrim, "Trimming the VM's disk", ""
 	case path == "/v1/diagnostics/package-cache":
-		return "The machines' package cache", ""
+		return api.ServerFeaturePackageCache, "The machines' package cache", ""
 	case path == "/v1/vm/share":
-		return "The VM's share", ""
+		return api.ServerFeatureVMShare, "The VM's share", ""
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // serverRoute wraps a route's handler on a server: what serverRefuses names
@@ -238,15 +239,15 @@ func (s *Server) serverRoute(pattern string, fn func(w http.ResponseWriter, r *h
 	if !s.onServer() {
 		return fn
 	}
-	what, how := serverRefuses(pattern)
+	feature, what, how := serverRefuses(pattern)
 	if what == "" {
 		return fn
 	}
-	return func(http.ResponseWriter, *http.Request) error { return s.notOnServer(what, how) }
+	return func(http.ResponseWriter, *http.Request) error { return s.notOnServer(feature, what, how) }
 }
 
 // errNoLocalFolders is a server refusing a folder of this machine's as a
 // project: what it serves is somebody else's, on another computer.
 func (s *Server) errNoLocalFolders() error {
-	return s.notOnServer("Adding a folder", "add a project from its GitHub link: agentbox add https://github.com/owner/repo")
+	return s.notOnServer(api.ServerFeatureAddFolder, "Adding a folder", "add a project from its GitHub link: agentbox add https://github.com/owner/repo")
 }

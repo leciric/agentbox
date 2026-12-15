@@ -4023,6 +4023,10 @@ type Error struct {
 	// Code, when there is one, says which refusal this is, for a client that
 	// offers a way past it rather than only showing the message.
 	Code string `json:"code,omitempty"`
+	// Feature, with ErrorNotOnServer, is which feature the server refused
+	// (ServerFeature*), so a client can say so in its own words and language;
+	// Error is the daemon's sentence in English.
+	Feature string `json:"feature,omitempty"`
 	// Skipped, with ErrorNotARepository and ErrorFolderNotEmpty, is what the
 	// initial commit the same request with Init (or CommitFiles) makes would
 	// leave out on top of the folder's .gitignore, biggest first.
@@ -4080,6 +4084,29 @@ type ServerInfo struct {
 // because it needs what such a server doesn't have: Incus, a VM or this
 // machine's own folders (VersionInfo.Server).
 const ErrorNotOnServer = "not-on-server"
+
+// The features an AgentBox server refuses, as Error.Feature names them with
+// ErrorNotOnServer.
+const (
+	ServerFeatureSnapshots        = "snapshots"
+	ServerFeatureFork             = "fork"
+	ServerFeatureRecreate         = "recreate"
+	ServerFeatureAndroid          = "android"
+	ServerFeatureIOS              = "ios"
+	ServerFeatureMachineDisk      = "machine-disk"
+	ServerFeatureProjectBase      = "project-base"
+	ServerFeatureBaseImage        = "base-image"
+	ServerFeatureStoppedMachines  = "stopped-machines"
+	ServerFeatureTransfer         = "transfer"
+	ServerFeaturePastAgentRestore = "past-agent-restore"
+	ServerFeatureDiskTrim         = "disk-trim"
+	ServerFeaturePackageCache     = "package-cache"
+	ServerFeatureVMShare          = "vm-share"
+	ServerFeatureAddFolder        = "add-folder"
+	ServerFeatureCloneFolder      = "clone-folder"
+	ServerFeatureNesting          = "nesting"
+	ServerFeaturePlacement        = "placement"
+)
 
 // UpdateStatus is what GET /v1/update reports: whether the daily update check
 // runs, and what it last found.

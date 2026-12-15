@@ -1787,6 +1787,12 @@ func writeError(w http.ResponseWriter, err error) {
 		body.Code = api.ErrorShareSlotsFull
 	case errors.As(err, new(notOnServer)), errors.Is(err, incus.ErrAbsent), errors.Is(err, agent.ErrPoolOnly):
 		body.Code = api.ErrorNotOnServer
+		if refused := (notOnServer{}); errors.As(err, &refused) {
+			body.Feature = refused.feature
+		} else if errors.Is(err, agent.ErrPoolOnly) {
+			// A new agent placed on this computer or another pool.
+			body.Feature = api.ServerFeaturePlacement
+		}
 	}
 	if skipping := (skippingError{}); errors.As(err, &skipping) {
 		body.Skipped = toAPISkipped(skipping.skipped)

@@ -47,3 +47,27 @@ test('a 501 not-on-server is told from other errors, and the reason names the po
   assert.equal(isNotOnServer('not-on-server'), false);
   assert.match(serverReason({ pool: 'team', hub: 'https://hub.acme.dev' }), /team/);
 });
+
+test('a refusal is said in the app’s words when its feature is known, else in the daemon’s', async () => {
+  const { notOnServerSentence } = await import('./server.ts');
+  const { setLanguage } = await import('../../shared/i18n/index.ts');
+  const daemon = 'Snapshots: not available on an AgentBox server, which has no Incus and runs every agent on the pool team';
+  setLanguage('pt-BR');
+  try {
+    assert.match(notOnServerSentence(T.ServerFeatureSnapshots, daemon), /^Snapshots não estão disponíveis num servidor AgentBox/);
+    assert.match(notOnServerSentence(T.ServerFeaturePlacement, daemon), /pool/);
+    assert.equal(notOnServerSentence('something-newer', daemon), daemon);
+    assert.equal(notOnServerSentence(undefined, daemon), daemon);
+  } finally {
+    setLanguage('en-US');
+  }
+  assert.match(notOnServerSentence(T.ServerFeatureSnapshots, daemon), /^Snapshots aren’t available/);
+});
+
+test('every feature the API names has the app’s own words', async () => {
+  const { notOnServerSentence } = await import('./server.ts');
+  for (const [name, feature] of Object.entries(T)) {
+    if (!name.startsWith('ServerFeature')) continue;
+    assert.notEqual(notOnServerSentence(feature as string, 'daemon'), 'daemon', name);
+  }
+});
