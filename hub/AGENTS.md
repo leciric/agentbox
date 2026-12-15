@@ -14,6 +14,10 @@ imports it. The daemon is served as one more environment of the hub's owner, thr
 made in memory (`hub.ServeLocal`, `internal/hub/local.go`), and phones reach it at `/phone/`. The
 daemon is in only with `-tags agentbox` (the server image's build): without it, the hub builds
 from `hub/` and `hubapi/` alone, at half the size, as its image and npm packages do.
+Its leads never run in the hub's container, whose environment and files hold the hub's secrets:
+the daemon starts them through `agentbox lead-sandbox` (`internal/leadsandbox`) in the chart's
+`leads` container, which sees only part of the data volume; `scripts/lead-isolation/check.sh`
+checks that in kind.
 
 ```bash
 go test ./hub/... ./hubapi/...

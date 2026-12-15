@@ -1,6 +1,18 @@
 {{- $fullname := include "agentbox-pool.fullname" . }}
 {{- $sqlite := eq .Values.database.mode "sqlite" }}
 {{- $server := .Values.server.enabled }}
+{{- /* What of the data volume (--agentbox-data, paths.In) the leads'
+container mounts, at the same paths as the hub has them. Not config/
+(credentials, the secrets key, the pool token), data/state.db or the rest of
+data/. */}}
+{{- $leadMounts := list
+  (dict "path" "data/projects" "readOnly" false)
+  (dict "path" "data/worktrees" "readOnly" true)
+  (dict "path" "data/checkouts" "readOnly" true)
+  (dict "path" "data/tools" "readOnly" true)
+  (dict "path" "data/run/leads" "readOnly" true)
+  (dict "path" "home/.local/share" "readOnly" true)
+  (dict "path" "home/.local/bin" "readOnly" true) }}
 {{- include "agentbox-pool.serverChecks" . }}
 apiVersion: v1
 kind: Service
@@ -201,6 +213,12 @@ spec:
                   name: {{ include "agentbox-pool.internalSecretName" . }}
                   key: {{ include "agentbox-pool.internalSecretKey" . }}
             {{- end }}
+            {{- if $server }}
+            # Where the daemon runs what its leads control: the "leads"
+            # container below, not this one (package leadsandbox).
+            - name: AGENTBOX_LEAD_SANDBOX
+              value: /run/agentbox-leads/sandbox.sock
+            {{- end }}
             {{- with .Values.hub.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -249,10 +267,75 @@ spec:
             # The daemon's state, the projects, and the leads' HOME.
             - name: agentbox
               mountPath: /var/lib/agentbox
+            - name: leads-run
+              mountPath: /run/agentbox-leads
             {{- end }}
+        {{- if $server }}
+        # The leads (the projects' chats, their AI tools and whatever those
+        # run) and their schedules' prechecks, apart from the hub: the hub's
+        # daemon starts them here through the socket in leads-run
+        # (`agentbox lead-sandbox`). Its own PID namespace, so no
+        # /proc/<hub>/environ; none of the hub's environment, so no database
+        # password or replicas' secret; and of the data volume only what a
+        # lead uses, so none of the daemon's state, credentials or pool
+        # token. What the hub runs from (the tools, the checkouts) is
+        # read-only here, so a lead can't change what the hub runs next.
+        # scripts/lead-isolation checks it.
+        - name: leads
+          image: {{ include "agentbox-pool.hubImage" . | quote }}
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          command: [/usr/bin/tini, --, /usr/local/bin/agentbox, lead-sandbox, serve, /run/agentbox-leads/sandbox.sock]
+          resources:
+            {{- toYaml .Values.server.leads.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: leads-tmp
+              mountPath: /tmp
+            - name: leads-run
+              mountPath: /run/agentbox-leads
+            {{- range $leadMounts }}
+            - name: agentbox
+              mountPath: /var/lib/agentbox/{{ .path }}
+              subPath: {{ .path }}
+              readOnly: {{ .readOnly }}
+            {{- end }}
+        {{- end }}
+      {{- if $server }}
+      # Makes the directories the leads' container mounts, as the hub's
+      # user, before either container starts: a subPath the kubelet made
+      # would be root's.
+      initContainers:
+        - name: lead-dirs
+          image: {{ include "agentbox-pool.hubImage" . | quote }}
+          imagePullPolicy: {{ .Values.hub.image.pullPolicy }}
+          command:
+            - mkdir
+            - -p
+            {{- range $leadMounts }}
+            - /var/lib/agentbox/{{ .path }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: agentbox
+              mountPath: /var/lib/agentbox
+      {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if $server }}
+        - name: leads-run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: leads-tmp
+          emptyDir: {}
+        {{- end }}
         {{- if $sqlite }}
         - name: data
           persistentVolumeClaim:

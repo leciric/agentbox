@@ -20,6 +20,7 @@ import (
 	"agentbox/hubapi"
 	"agentbox/internal/daemon"
 	"agentbox/internal/image"
+	"agentbox/internal/leadsandbox"
 	"agentbox/internal/paths"
 	"agentbox/internal/pool"
 )
@@ -84,6 +85,10 @@ func runAgentbox(ctx context.Context, c agentboxConfig) error {
 		PoolHub:   c.hubURL,
 		PoolToken: token,
 		PhoneURL:  c.phoneURL,
+		// Where its leads run: a container of their own (the chart's
+		// "leads"), not this one, whose environment and files hold the
+		// hub's secrets. Unset, they run here, as the hub.
+		LeadSandbox: os.Getenv(leadsandbox.SocketEnv),
 		// Pointed elsewhere to try it against a local server, as the
 		// agentbox daemon's are; empty is the real one.
 		UpdateURL:   os.Getenv("AGENTBOX_UPDATE_URL"),

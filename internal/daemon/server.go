@@ -109,6 +109,12 @@ type Config struct {
 	// PoolHub and PoolToken, with PoolOnly, are that pool's hub and token:
 	// saved as the pool as the daemon starts, replacing one of that name.
 	PoolHub, PoolToken string
+	// LeadSandbox, when set, is the socket of `agentbox lead-sandbox serve`
+	// (package leadsandbox), where whatever a lead controls runs rather
+	// than in this process's container: its chat, its schedules' prechecks.
+	// An AgentBox server's hub sets it, so its leads can't read the hub's
+	// secrets; it needs Binary.
+	LeadSandbox string
 	// PhoneURL is where phones reach this daemon through the program that
 	// embeds it (the hub of an AgentBox server, at its /phone/), which
 	// passes their requests on to hubapi.EnvironmentPhonePath on the
@@ -644,6 +650,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Incus.Health == nil {
 		cfg.Incus.Health = new(incus.Health) // incuswatch.go
+	}
+	if cfg.LeadSandbox != "" && cfg.Binary == "" {
+		return nil, errors.New("daemon: a lead sandbox needs the agentbox binary (Config.Binary) to reach it")
 	}
 	if cfg.PoolOnly != "" {
 		if err := setupServer(&cfg); err != nil {
@@ -1243,6 +1252,7 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		WorktreeTrashed:  s.worktreeTrashed,
 		PoolRemote:       s.poolRemote,
 		PoolOnly:         s.cfg.PoolOnly,
+		LeadSandbox:      s.cfg.LeadSandbox,
 	}
 }
 
