@@ -285,17 +285,19 @@ function WorkRow({ items, live, chatRef }: { items: T.ChatItem[]; live: boolean;
   const last = items.at(-1)!;
   const Icon = iconOf(last);
   return (
-    <Pressable onPress={() => setOpen((o) => !o)} style={styles.work} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
-      <View style={styles.workHead}>
+    // Only the head folds and unfolds: a step that opens is a button of its
+    // own, never one inside another.
+    <View style={styles.work}>
+      <Pressable onPress={() => setOpen((o) => !o)} style={styles.workHead} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
         <Icon size={15} color={live ? colors.secondary : colors.subtle} strokeWidth={1.8} />
         <Text style={[styles.workText, live && { color: colors.secondary }]} numberOfLines={1}>
           {workLabel(last)}
         </Text>
         {items.length > 1 && <Text style={styles.workCount}>{t('mobile.chat.steps', { count: items.length })}</Text>}
         <ChevronRight size={13} color={colors.faint} style={open ? { transform: [{ rotate: '90deg' }] } : undefined} />
-      </View>
+      </Pressable>
       {open && items.map((it) => <WorkStep key={it.id} item={it} chatRef={chatRef} />)}
-    </Pressable>
+    </View>
   );
 }
 
