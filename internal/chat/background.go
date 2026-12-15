@@ -27,6 +27,17 @@ import (
 // a command is backgrounded or a monitor starts, a state update when it ends.
 // While any runs the session isn't done, whatever its turn says
 // (api.ChatSession.Background).
+//
+// Only a tool that wakes its session when such work ends is waiting on it
+// (wakesOnBackground). codex-acp reports the background terminals it leaves —
+// a dev server, a watcher — as async tasks too, but its turn is over when its
+// prompt call answers, and nothing starts another: counting them held Codex
+// agents in "awaiting background work" for as long as the server lived, and
+// they never finished.
+//
+// A turn that ended waiting is reported again once the work ends without
+// waking the session — its process killed, the adapter gone — so the daemon
+// hears it finish (awaitedEnded).
 
 // wokenQuiet is how long a woken turn may go without a word from the adapter,
 // with none of its tool calls running, before it is taken to have ended. The
@@ -88,19 +99,78 @@ func (ad *adapter) background() []string {
 	return names
 }
 
-// syncBackground shows what the adapter has running on the session. The
+// wakesOnBackground says whether ai's session starts a turn by itself when
+// work it left running ends, so that a turn ending on such work isn't the
+// agent finishing. Only Claude Code's does (wakes).
+func wakesOnBackground(ai string) bool { return ai == "claude" }
+
+// waitsOn is the background work ad's session waits on, by description:
+// nothing for a tool that doesn't wake when it ends.
+func (c *conversation) waitsOn(ad *adapter) []string {
+	if ad == nil || !wakesOnBackground(c.agent.AI) {
+		return nil
+	}
+	return ad.background()
+}
+
+// syncBackground shows what the adapter's session waits on. The
 // conversation is locked.
 func (c *conversation) syncBackground(ad *adapter) {
 	var now []string
-	if ad != nil && c.adapter == ad {
-		now = ad.background()
+	if c.adapter == ad {
+		now = c.waitsOn(ad)
 	}
-	if slices.Equal(now, c.session.Background) {
+	if !slices.Equal(now, c.session.Background) {
+		c.session.Background = now
+		c.markSession()
+		c.flush(true)
+	}
+	if len(now) == 0 {
+		c.awaitedEnded(ad)
+	}
+}
+
+// wakeGrace is how long a session has, once the background work its last
+// turn waited on has ended, to wake on it before that turn is reported as
+// finished after all.
+const wakeGrace = 2 * time.Minute
+
+// awaitedEnded follows the background work the last turn ended waiting on
+// ending: with the adapter gone (ad nil) nothing can wake the session, and
+// the turn is reported finished now; otherwise the session has wakeGrace to
+// start the turn that is the finish. The conversation is locked.
+func (c *conversation) awaitedEnded(ad *adapter) {
+	end := c.awaiting
+	if end == nil || c.turn != nil {
+		// Nothing waited on, or a turn runs whose own end is the finish.
 		return
 	}
-	c.session.Background = now
-	c.markSession()
-	c.flush(true)
+	if ad == nil {
+		c.finishAwaited(end)
+		return
+	}
+	grace := c.m.wakeGrace
+	if grace == 0 {
+		grace = wakeGrace
+	}
+	time.AfterFunc(grace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.awaiting == end && c.turn == nil && len(c.session.Background) == 0 && !c.m.closing.Load() {
+			c.finishAwaited(end)
+		}
+	})
+}
+
+// finishAwaited reports the turn that ended waiting on background work again,
+// with nothing left running: the finish, judged and reviewed like any other.
+// Once: a later turn's end replaces it. The conversation is locked.
+func (c *conversation) finishAwaited(end *TurnEnd) {
+	c.awaiting = nil
+	late := *end
+	late.Background = nil
+	c.m.logf("chat %s: the background work its last turn waited on ended without waking it; reporting the turn finished", c.agent.Ref())
+	c.tellFinished(late)
 }
 
 // Background is what an agent's session has running in the background, by
@@ -194,6 +264,10 @@ func (c *conversation) watchWoken(ad *adapter, t *turn) {
 // no prompt call to fail. The conversation is locked and c.adapter is no
 // longer the adapter that went.
 func (c *conversation) adapterGone(why error) {
+	if errors.Is(why, errAdapterStopped) || c.m.closing.Load() {
+		// Stopped on purpose, or AgentBox stopping: not a finish.
+		c.awaiting = nil
+	}
 	c.syncBackground(nil)
 	if t := c.turn; t != nil && t.woken {
 		if t.cancelled {
