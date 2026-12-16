@@ -208,15 +208,27 @@ type Comment struct {
 	URL       string    `json:"url,omitempty"`
 }
 
-// Issue is one of a repository's issues.
+// Issue is one of a repository's issues, as the Issues tab and an agent's
+// task show it. Number is GitLab's iid.
 type Issue struct {
-	Number    int        `json:"number"`
-	Title     string     `json:"title"`
-	State     string     `json:"state"` // open or closed
-	URL       string     `json:"url"`
-	Author    string     `json:"author,omitempty"`
-	Labels    []string   `json:"labels,omitempty"`
-	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	Number       int
+	Title        string
+	Body         string
+	URL          string
+	State        string // open or closed
+	Author       string
+	AuthorAvatar string
+	Labels       []Label
+	Comments     int
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// IssueComment is one comment on an issue, oldest first.
+type IssueComment struct {
+	Author    string
+	Body      string
+	CreatedAt time.Time
 }
 
 // NewIssue is an issue to open.

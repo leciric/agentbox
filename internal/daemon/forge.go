@@ -106,21 +106,6 @@ func pullsAbsent(err error) bool {
 	return errors.Is(err, errNoGitHubToken) || errors.Is(err, github.ErrNoRepo)
 }
 
-// githubOnlyFor is forgeFor for what only GitHub does (issues, retargeting a
-// stack's pull requests): a project on another forge answers like one whose
-// origin isn't on GitHub.
-func (s *Server) githubOnlyFor(p state.Project) (github.Client, github.Repo, error) {
-	f, repo, err := s.forgeFor(p)
-	if err != nil {
-		return github.Client{}, repo, err
-	}
-	c, ok := f.(github.Client)
-	if !ok {
-		return github.Client{}, repo, &github.NotGitHubError{Remote: f.Kind().Name() + " " + repo.String()}
-	}
-	return c, repo, nil
-}
-
 // What only some forges do. GitHub's client has all of these; the daemon asks
 // for each where it needs it and does without on another forge.
 

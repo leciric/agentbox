@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -190,36 +191,85 @@ func (c Client) AddComment(ctx context.Context, repo forge.Repo, number int, bod
 }
 
 type rawIssue struct {
-	IID       int       `json:"iid"`
-	Title     string    `json:"title"`
-	State     string    `json:"state"`
-	WebURL    string    `json:"web_url"`
-	Labels    []string  `json:"labels"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Author    *struct {
-		Username string `json:"username"`
+	IID            int       `json:"iid"`
+	Title          string    `json:"title"`
+	Description    string    `json:"description"`
+	State          string    `json:"state"`
+	WebURL         string    `json:"web_url"`
+	Labels         labels    `json:"labels"`
+	UserNotesCount int       `json:"user_notes_count"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Author         *struct {
+		Username  string `json:"username"`
+		AvatarURL string `json:"avatar_url"`
 	} `json:"author"`
 }
 
 func (r rawIssue) issue() forge.Issue {
-	out := forge.Issue{Number: r.IID, Title: r.Title, State: stateOf(r.State), URL: r.WebURL, Labels: r.Labels, UpdatedAt: &r.UpdatedAt}
+	out := forge.Issue{
+		Number: r.IID, Title: r.Title, Body: r.Description, URL: r.WebURL, State: stateOf(r.State),
+		Labels: r.Labels, Comments: r.UserNotesCount, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
 	if r.Author != nil {
-		out.Author = r.Author.Username
+		out.Author, out.AuthorAvatar = r.Author.Username, r.Author.AvatarURL
 	}
 	return out
 }
 
-// Issues lists a project's open issues, most recently updated first.
-func (c Client) Issues(ctx context.Context, repo forge.Repo) ([]forge.Issue, error) {
-	var list []rawIssue
-	if err := c.get(ctx, project(repo)+"/issues?state=opened&order_by=updated_at&sort=desc&per_page=100", &list); err != nil {
-		return nil, err
-	}
-	out := make([]forge.Issue, 0, len(list))
-	for _, r := range list {
-		out = append(out, r.issue())
+const issuePages = 5
+
+// Issues lists a project's open issues, most recently updated first, only
+// those carrying label when one is given.
+func (c Client) Issues(ctx context.Context, repo forge.Repo, label string) ([]forge.Issue, error) {
+	out := []forge.Issue{}
+	for page := 1; page <= issuePages; page++ {
+		q := url.Values{"state": {"opened"}, "order_by": {"updated_at"}, "sort": {"desc"},
+			"with_labels_details": {"true"}, "per_page": {"100"}, "page": {fmt.Sprint(page)}}
+		if label != "" {
+			q.Set("labels", label)
+		}
+		var list []rawIssue
+		if err := c.get(ctx, project(repo)+"/issues?"+q.Encode(), &list); err != nil {
+			return nil, err
+		}
+		for _, r := range list {
+			out = append(out, r.issue())
+		}
+		if len(list) < 100 {
+			break
+		}
 	}
 	return out, nil
+}
+
+// Issue reads one issue with its notes, oldest first and without GitLab's
+// system notes. GitLab numbers issues and merge requests apart, so a merge
+// request's number is simply another issue, or none.
+func (c Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.Issue, []forge.IssueComment, error) {
+	var raw rawIssue
+	base := fmt.Sprintf("%s/issues/%d", project(repo), number)
+	if err := c.get(ctx, base, &raw); err != nil {
+		return forge.Issue{}, nil, err
+	}
+	comments := []forge.IssueComment{}
+	if raw.UserNotesCount > 0 {
+		var list []rawNote
+		if err := c.get(ctx, base+"/notes?sort=asc&order_by=created_at&per_page=100", &list); err != nil {
+			return forge.Issue{}, nil, err
+		}
+		for _, n := range list {
+			if n.System {
+				continue
+			}
+			one := forge.IssueComment{Body: n.Body, CreatedAt: n.CreatedAt}
+			if n.Author != nil {
+				one.Author = n.Author.Username
+			}
+			comments = append(comments, one)
+		}
+	}
+	return raw.issue(), comments, nil
 }
 
 // CreateIssue opens an issue.

@@ -110,6 +110,12 @@ type Forge interface {
 	Comments(ctx context.Context, repo Repo, number int) ([]Comment, error)
 	AddComment(ctx context.Context, repo Repo, number int, body string) (Comment, error)
 
+	// Issues lists open issues, most recently updated first, only those
+	// carrying label when one is given; Issue reads one with its comments,
+	// refusing a pull request's number; CreateIssue opens one.
+	Issues(ctx context.Context, repo Repo, label string) ([]Issue, error)
+	Issue(ctx context.Context, repo Repo, number int) (Issue, []IssueComment, error)
+	CreateIssue(ctx context.Context, repo Repo, issue NewIssue) (Issue, error)
 
 	// Image fetches an image a pull request's description links to, with the
 	// token when the forge hosts it. ErrUnsupported when the forge has none.

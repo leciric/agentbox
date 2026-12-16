@@ -90,3 +90,18 @@ func (c Client) AddComment(ctx context.Context, repo Repo, number int, body stri
 	}{body}, &raw)
 	return raw.comment(), err
 }
+
+// CreateIssue opens an issue.
+func (c Client) CreateIssue(ctx context.Context, repo Repo, issue forge.NewIssue) (Issue, error) {
+	body := struct {
+		Title  string   `json:"title"`
+		Body   string   `json:"body,omitempty"`
+		Labels []string `json:"labels,omitempty"`
+	}{issue.Title, issue.Body, issue.Labels}
+	var raw rawIssue
+	path := fmt.Sprintf("/repos/%s/%s/issues", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
+	if err := c.do(ctx, http.MethodPost, path, body, &raw); err != nil {
+		return Issue{}, err
+	}
+	return raw.issue(), nil
+}

@@ -5,30 +5,16 @@ import (
 	"fmt"
 	"net/url"
 	"time"
+
+	"agentbox/internal/forge"
 )
 
-// Issue is one of a repository's issues, as AgentBox lists it and hands it to
-// an agent.
-type Issue struct {
-	Number       int
-	Title        string
-	Body         string
-	URL          string
-	State        string // open or closed
-	Author       string
-	AuthorAvatar string
-	Labels       []Label
-	Comments     int
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-}
-
-// IssueComment is one comment on an issue, oldest first in what Issue returns.
-type IssueComment struct {
-	Author    string
-	Body      string
-	CreatedAt time.Time
-}
+// Issue and IssueComment are the forge layer's (internal/forge), which began
+// as this package's own.
+type (
+	Issue        = forge.Issue
+	IssueComment = forge.IssueComment
+)
 
 // rawIssue is an issue as GitHub's REST API shapes it. The issues endpoints
 // return pull requests too, marked by PullRequest.

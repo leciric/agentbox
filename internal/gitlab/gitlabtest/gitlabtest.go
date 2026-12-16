@@ -71,6 +71,7 @@ type Issue struct {
 	Title  string
 	Body   string
 	Labels []string
+	Notes  []Note
 }
 
 // Label is a project label.
@@ -276,10 +277,29 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.Uploads = append(s.Uploads, header.Filename)
 		u := fmt.Sprintf("/uploads/%032d/%s", len(s.Uploads), header.Filename)
 		writeJSON(w, http.StatusCreated, map[string]any{"url": u, "markdown": "![" + header.Filename + "](" + u + ")"})
-	case parts[0] == "issues" && r.Method == http.MethodGet:
+	case parts[0] == "issues" && len(parts) == 1 && r.Method == http.MethodGet:
 		out := []map[string]any{}
 		for _, is := range s.Issues {
+			if l := q.Get("labels"); l != "" && !contains(is.Labels, l) {
+				continue
+			}
 			out = append(out, s.issueJSON(is))
+		}
+		writeJSON(w, http.StatusOK, out)
+	case parts[0] == "issues" && len(parts) >= 2 && r.Method == http.MethodGet:
+		iid, _ := strconv.Atoi(parts[1])
+		if iid < 1 || iid > len(s.Issues) {
+			writeJSON(w, http.StatusNotFound, map[string]any{"message": "404 Not found"})
+			return
+		}
+		is := s.Issues[iid-1]
+		if len(parts) == 2 {
+			writeJSON(w, http.StatusOK, s.issueJSON(is))
+			return
+		}
+		out := []map[string]any{}
+		for _, n := range is.Notes {
+			out = append(out, map[string]any{"id": n.ID, "body": n.Body, "system": n.System, "author": map[string]any{"username": n.Author}, "created_at": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	case parts[0] == "issues" && r.Method == http.MethodPost:
@@ -297,8 +317,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueJSON(is *Issue) map[string]any {
-	return map[string]any{"iid": is.IID, "title": is.Title, "state": "opened", "web_url": s.webURL("issues", is.IID),
-		"labels": append([]string{}, is.Labels...), "author": map[string]any{"username": s.Username}, "updated_at": time.Now()}
+	return map[string]any{"iid": is.IID, "title": is.Title, "description": is.Body, "state": "opened", "web_url": s.webURL("issues", is.IID),
+		"labels": append([]string{}, is.Labels...), "author": map[string]any{"username": s.Username}, "updated_at": time.Now(),
+		"user_notes_count": countUserNotes(is.Notes)}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) sorted() []*MR {

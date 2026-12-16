@@ -199,14 +199,27 @@ func TestLabels(t *testing.T) {
 }
 
 func TestIssues(t *testing.T) {
-	_, c := fake(t)
-	is, err := c.CreateIssue(context.Background(), repo, forge.NewIssue{Title: "Flaky", Body: "sometimes", Labels: []string{"ci"}})
-	if err != nil || is.Number != 1 || is.State != "open" || is.Labels[0] != "ci" {
+	s, c := fake(t)
+	ctx := context.Background()
+	is, err := c.CreateIssue(ctx, repo, forge.NewIssue{Title: "Flaky", Body: "sometimes", Labels: []string{"ci"}})
+	if err != nil || is.Number != 1 || is.State != "open" || is.Labels[0].Name != "ci" || is.Body != "sometimes" {
 		t.Fatalf("%+v %v", is, err)
 	}
-	list, err := c.Issues(context.Background(), repo)
-	if err != nil || len(list) != 1 || list[0].Title != "Flaky" {
+	s.Issues = append(s.Issues, &gitlabtest.Issue{IID: 2, Title: "Other", Notes: []gitlabtest.Note{{ID: 1, Body: "me too", Author: "ana"}, {ID: 2, Body: "closed via !3", System: true}}})
+	list, err := c.Issues(ctx, repo, "")
+	if err != nil || len(list) != 2 {
 		t.Fatalf("%+v %v", list, err)
+	}
+	list, err = c.Issues(ctx, repo, "ci")
+	if err != nil || len(list) != 1 || list[0].Title != "Flaky" {
+		t.Fatalf("by label: %+v %v", list, err)
+	}
+	one, comments, err := c.Issue(ctx, repo, 2)
+	if err != nil || one.Comments != 1 || len(comments) != 1 || comments[0].Author != "ana" {
+		t.Fatalf("%+v %+v %v", one, comments, err)
+	}
+	if _, _, err := c.Issue(ctx, repo, 9); !errors.Is(err, forge.ErrNoAccess) {
+		t.Fatalf("a missing issue: %v", err)
 	}
 }
 
