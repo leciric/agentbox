@@ -22,7 +22,8 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { store } from '../../connection/computers.ts';
+import { helloDeps, store } from '../../connection/computers.ts';
+import { preflight } from '../../shared/computers.ts';
 import { language, subscribe, t } from '../../shared/i18n.ts';
 import { speakPhoneLanguage } from '../../lib/i18n.tsx';
 import {
@@ -39,6 +40,7 @@ import {
   targetsFor,
   type Answer,
   type Outcome,
+  type Target,
 } from './answerRules.ts';
 
 const task = 'agentbox-notification-answer';
@@ -76,7 +78,8 @@ export async function handle(response: Notifications.NotificationResponse): Prom
   const a = answerOf(data, response.actionIdentifier, response.userText);
   if (!a || !once.first(`${n.request.identifier}/${response.actionIdentifier}`)) return;
   if (!store.list().length) await store.load().catch(() => {});
-  const { outcome } = await sendAnswer(a, targetsFor(store.list(), a.phone), (url, init) => fetch(url, init));
+  const proven = async (t: Target) => (await preflight(helloDeps, t.computer, t.route)).result === 'ready';
+  const { outcome } = await sendAnswer(a, targetsFor(store.list(), a.phone), (url, init) => fetch(url, init), proven);
   const id = n.request.identifier;
   await Notifications.dismissNotificationAsync(id).catch(() => {});
   await Notifications.scheduleNotificationAsync({

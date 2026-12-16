@@ -7,7 +7,7 @@
 // the app answers on already, with the token of the pairing the push names
 // (data.phone), on that computer's routes in their usual order.
 import type * as T from '../../shared/api.ts';
-import { usableRoutes, type SavedComputer } from '../../shared/computers.ts';
+import { usableRoutes, type Route, type SavedComputer } from '../../shared/computers.ts';
 
 // The categories the daemon names, and their buttons.
 export const questionCategory = 'agentbox-question';
@@ -49,22 +49,25 @@ export function answerOf(data: Record<string, unknown> | undefined, action: stri
   return undefined;
 }
 
-// Target is one way to the computer: a route's origin and the token it sends.
+// Target is one way to the computer: a route's origin and the token it sends,
+// with the computer and route, which are checked before the token goes there
+// (shared/computers/hello.ts: a learned address may be another machine now).
 export interface Target {
   origin: string;
   token: string;
+  computer: SavedComputer;
+  route: Route;
 }
 
 // targetsFor is every route to the computer this phone was paired with as
 // phone, in the order they are tried, each with its credential's token.
 export function targetsFor(computers: readonly SavedComputer[], phone: string): Target[] {
   for (const c of computers) {
-    const creds = Object.entries(c.credentials).filter(([, cred]) => cred.phone === phone);
-    if (creds.length === 0) continue;
-    const keys = new Set(creds.map(([k]) => k));
+    const keys = new Set(Object.entries(c.credentials).filter(([, cred]) => cred.phone === phone).map(([k]) => k));
+    if (keys.size === 0) continue;
     return usableRoutes(c)
       .filter((r) => keys.has(r.credential))
-      .map((r) => ({ origin: r.url, token: c.credentials[r.credential].token }));
+      .map((r) => ({ origin: r.url, token: c.credentials[r.credential].token, computer: c, route: r }));
   }
   return [];
 }
@@ -91,10 +94,21 @@ export function outcomeOf(status: number, body: string): Outcome {
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
 
 // sendAnswer sends a on each route in turn until one answers: a route that
-// can't be reached is the next one's turn; any reply ends it.
-export async function sendAnswer(a: Answer, targets: readonly Target[], fetch: Fetch, timeoutMs = 15_000): Promise<{ outcome: Outcome; error?: string }> {
+// can't be reached, or that doesn't prove it is the computer (proven), is the
+// next one's turn; any reply ends it.
+export async function sendAnswer(
+  a: Answer,
+  targets: readonly Target[],
+  fetch: Fetch,
+  proven: (t: Target) => Promise<boolean>,
+  timeoutMs = 15_000,
+): Promise<{ outcome: Outcome; error?: string }> {
   let error = 'no route to the computer this phone was paired with';
   for (const t of targets) {
+    if (!(await proven(t).catch(() => false))) {
+      error = `${t.origin} did not answer as the computer`;
+      continue;
+    }
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), timeoutMs);
     try {
@@ -159,7 +173,8 @@ export function dataOf(data: unknown): Record<string, unknown> | undefined {
 // afterAnswer is the data the notification that replaces an answered one
 // keeps: what a tap opens, without what answered it.
 export function afterAnswer(data: Record<string, unknown> | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
+  // outcome marks it, so it shows even over its own chat (push.ts).
+  const out: Record<string, string> = { outcome: '1' };
   for (const k of ['kind', 'ref', 'pr']) if (typeof data?.[k] === 'string') out[k] = data[k] as string;
   return out;
 }

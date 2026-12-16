@@ -39,11 +39,12 @@ test('the answer goes to the computer that paired the phone, on its routes in or
       { url: 'http://192.168.1.5:8787', kind: 'lan', learned: false, credential: 'qr' },
     ],
   });
-  assert.deepEqual(targetsFor([other, mine], 'ph1'), [
-    { origin: 'http://192.168.1.5:8787', token: 'tok1' },
-    { origin: 'https://t.example', token: 'tok1' },
+  const brief = (ts: ReturnType<typeof targetsFor>) => ts.map((t) => ({ origin: t.origin, token: t.token, computer: t.computer.key, route: t.route.url }));
+  assert.deepEqual(brief(targetsFor([other, mine], 'ph1')), [
+    { origin: 'http://192.168.1.5:8787', token: 'tok1', computer: 'c1', route: 'http://192.168.1.5:8787' },
+    { origin: 'https://t.example', token: 'tok1', computer: 'c1', route: 'https://t.example' },
   ]);
-  assert.deepEqual(targetsFor([other, mine], 'ph2'), [{ origin: 'https://relay.example', token: 'tok2' }]);
+  assert.deepEqual(brief(targetsFor([other, mine], 'ph2')), [{ origin: 'https://relay.example', token: 'tok2', computer: 'c1', route: 'https://relay.example' }]);
   assert.deepEqual(targetsFor([other, mine], 'gone'), []);
 });
 
@@ -66,20 +67,25 @@ test('a route that is unreachable gives way to the next; a reply ends it', async
     if (url.startsWith('https://tunnel')) return { status: 409, text: async () => '{"error":"x","code":"settled"}' };
     return { status: 200, text: async () => '{}' };
   };
-  const targets = [
-    { origin: 'http://lan', token: 't' },
-    { origin: 'https://tunnel', token: 't' },
-    { origin: 'https://hub', token: 't' },
-  ];
-  assert.deepEqual(await sendAnswer(a, targets, fetch), { outcome: 'already' });
+  const c = computer({});
+  const target = (origin: string) => ({ origin, token: 't', computer: c, route: { url: origin, kind: 'lan' as const, learned: true, credential: 'qr' } });
+  const targets = [target('http://lan'), target('https://tunnel'), target('https://hub')];
+  const all = async () => true;
+  assert.deepEqual(await sendAnswer(a, targets, fetch, all), { outcome: 'already' });
   assert.deepEqual(calls, [
     'http://lan/api/v1/agents/my%20app/agent-3/chat/permissions/i1 Bearer t {"optionId":"once"}',
     'https://tunnel/api/v1/agents/my%20app/agent-3/chat/permissions/i1 Bearer t {"optionId":"once"}',
   ]);
-  assert.deepEqual(await sendAnswer(a, targets.slice(0, 1), fetch), { outcome: 'failed', error: 'Network request failed' });
-  assert.equal((await sendAnswer(a, [], fetch)).outcome, 'failed');
+  assert.deepEqual(await sendAnswer(a, targets.slice(0, 1), fetch, all), { outcome: 'failed', error: 'Network request failed' });
+  assert.equal((await sendAnswer(a, [], fetch, all)).outcome, 'failed');
   const refused: Fetch = async () => ({ status: 403, text: async () => '{"error":"this phone may not answer"}' });
-  assert.deepEqual(await sendAnswer(a, targets, refused), { outcome: 'failed', error: 'this phone may not answer' });
+  assert.deepEqual(await sendAnswer(a, targets, refused, all), { outcome: 'failed', error: 'this phone may not answer' });
+  // A route that doesn't prove it is the computer never gets the token.
+  calls.length = 0;
+  const notLan = async (t: { origin: string }) => !t.origin.startsWith('http://lan');
+  assert.deepEqual(await sendAnswer(a, [target('http://lan'), target('https://hub')], fetch, notLan), { outcome: 'answered' });
+  assert.deepEqual(calls.map((c) => c.split(' ')[0]), ['https://hub/api/v1/agents/my%20app/agent-3/chat/permissions/i1']);
+  assert.deepEqual(await sendAnswer(a, [target('http://lan')], fetch, notLan), { outcome: 'failed', error: 'http://lan did not answer as the computer' });
 });
 
 test('one tap is answered once', () => {
@@ -96,5 +102,5 @@ test('the data, wherever the delivery put it, and what the replacement keeps', (
   assert.deepEqual(dataOf({ dataString: JSON.stringify(question) }), { dataString: JSON.stringify(question), ...question });
   assert.deepEqual(dataOf(question), question);
   assert.equal(dataOf(null), undefined);
-  assert.deepEqual(afterAnswer({ ...permission, pr: '7' }), { kind: 'needs_you', ref: 'my app/agent-3', pr: '7' });
+  assert.deepEqual(afterAnswer({ ...permission, pr: '7' }), { outcome: '1', kind: 'needs_you', ref: 'my app/agent-3', pr: '7' });
 });

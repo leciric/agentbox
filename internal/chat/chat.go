@@ -1164,6 +1164,11 @@ func (m *Manager) Answer(a state.Agent, itemID, optionID string) (api.ChatItem, 
 	}
 	reply := c.pending[itemID]
 	if reply == nil {
+		if it.Permission.Outcome == "" {
+			// Still open, but its AI tool isn't there to take an answer yet
+			// (a pool chat reattaching): not settled, try again.
+			return api.ChatItem{}, errors.New("that request can't take an answer right now: try again in a moment")
+		}
 		return api.ChatItem{}, state.Settled("that request isn't waiting for an answer anymore")
 	}
 	if optionID != "" && !slices.ContainsFunc(it.Permission.Options, func(o api.ChatPermissionOption) bool { return o.ID == optionID }) {
