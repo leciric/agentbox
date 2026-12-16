@@ -75,6 +75,7 @@ export const catalog: CatalogSetting[] = [
   { section: 'accounts', group: 'accounts.profiles.groupTitle', id: 'project-accounts', label: 'accounts.profiles.projectsLabel', keywords: 'accounts.profiles.projectsKeywords' },
   { section: 'accounts', group: 'settings.group.ai.title', id: 'cursor', label: 'settings.setup.title.cursor', keywords: 'settings.setup.desc.cursor' },
   { section: 'accounts', group: 'settings.group.github.title', id: 'github', label: 'settings.setup.title.github', keywords: 'settings.setup.desc.github' },
+  { section: 'accounts', group: 'settings.group.gitlab.title', id: 'gitlab', label: 'settings.entry.gitlab.label', keywords: 'settings.entry.gitlab.keywords' },
   { section: 'models', group: 'settings.group.new-agents.title', id: 'agent-model', label: 'settings.entry.agent-model.label', keywords: 'settings.entry.agent-model.keywords' },
   { section: 'models', group: 'settings.group.new-agents.title', id: 'agent-window', label: 'settings.entry.agent-window.label', keywords: 'settings.entry.agent-window.keywords' },
   { section: 'models', group: 'settings.group.new-agents.title', id: 'agent-effort', label: 'settings.entry.agent-effort.label', keywords: 'settings.entry.agent-effort.keywords' },
