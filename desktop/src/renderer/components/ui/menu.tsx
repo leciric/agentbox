@@ -37,9 +37,9 @@ export function MenuItem({
       )}
       {...props}
     >
-      {Icon && <Icon className={cn('size-4 text-subtle', destructive && 'text-rose-400')} />}
-      <span className="flex-1">{children}</span>
-      {hint && <span className="text-caption text-subtle">{hint}</span>}
+      {Icon && <Icon className={cn('size-4 shrink-0 text-subtle', destructive && 'text-rose-400')} />}
+      <span className="min-w-0 flex-1">{children}</span>
+      {hint && <span className="shrink-0 text-caption text-subtle">{hint}</span>}
     </MenuPrimitive.Item>
   );
 }

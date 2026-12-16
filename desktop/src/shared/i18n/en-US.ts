@@ -1018,6 +1018,8 @@ export const enUS = {
   'computers.connectHint': 'Sign in to AgentBox Connect below to list your other computers here.',
   'computers.route.local': 'On this computer',
   'computers.route.connectVia': 'Through Connect · {host}',
+  'computers.route.throughConnect': 'Through Connect',
+  'computers.route.offline': 'Offline',
   'computers.route.hubVia': 'Through the hub · {host}',
   'computers.route.serverVia': 'Runs on the hub · {host}',
   'computers.addTitle': 'Add a computer',

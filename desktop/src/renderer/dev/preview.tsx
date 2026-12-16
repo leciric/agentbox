@@ -186,6 +186,7 @@
 //                           Windows, its port open with Windows Firewall's
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
+//   ?computers=long         like many, plus computers with a long name and host on Connect and the hub
 //   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
 //   ?mounted=1              another Connect computer's agents and lead sessions,
 //                           mounted in the project: agent-07@k3d9x2m1pq (online),
@@ -2064,6 +2065,12 @@ function settingsBridge(): void {
             { id: 'k3d9x2m1pq', name: 'Studio Mac', hostname: 'ab-k3d9x2m1pq.useagentbox.dev', url: 'https://ab-k3d9x2m1pq.useagentbox.dev', lastSeen: ago(2), connected: true },
             { id: 'z8w4n6b2rt', name: 'Home desktop', hostname: 'ab-z8w4n6b2rt.useagentbox.dev', url: 'https://ab-z8w4n6b2rt.useagentbox.dev', lastSeen: ago(90), connected: false, approvalCode: 'QX4-7KP' },
             { id: 'h5c1v7l9ds', name: 'build-box', hostname: 'ab-h5c1v7l9ds.useagentbox.dev', url: 'https://ab-h5c1v7l9ds.useagentbox.dev', lastSeen: ago(60 * 26), connected: false },
+            ...(params.get('computers') === 'long'
+              ? [
+                  { id: 'phxdcq3ufs', name: 'ab-desktop-3lkg3ki-with-a-very-long-name', hostname: 'ab-phxdcq3ufs.useagentbox.dev', url: 'https://ab-phxdcq3ufs-with-a-very-long-address.useagentbox.dev', lastSeen: ago(1), connected: true },
+                  { id: 'q7r2t5v8wx', name: 'ab-laptop-9zz81q-with-a-very-long-name', hostname: 'ab-q7r2t5v8wx.useagentbox.dev', url: 'https://ab-q7r2t5v8wx-with-a-very-long-address.useagentbox.dev', lastSeen: ago(60 * 5), connected: false },
+                ]
+              : []),
           ]
         : [];
       return answer({ machines } satisfies T.ConnectMachines);
