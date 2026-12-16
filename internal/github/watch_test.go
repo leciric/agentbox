@@ -35,7 +35,7 @@ func TestWatchPullRequests(t *testing.T) {
 	}))
 	defer stub.Close()
 	c := Client{Token: "tok", BaseURL: stub.URL}
-	w, err := c.WatchPullRequests(context.Background(), Repo{"acme", "hello"}, []int{5, 4})
+	w, err := c.WatchPullRequests(context.Background(), Repo{Owner: "acme", Name: "hello"}, []int{5, 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestWatchPullRequests(t *testing.T) {
 	if pr.Checks != "failing" || pr.Mergeable != "conflicting" || pr.Review != "changes_requested" || pr.State != "open" {
 		t.Errorf("open pull request = %+v", pr)
 	}
-	if len(pr.Failing) != 2 || pr.Failing[0] != (FailingCheck{"test", "https://ci/test"}) || pr.Failing[1].Name != "ci/legacy" {
+	if len(pr.Failing) != 2 || pr.Failing[0] != (FailingCheck{Name: "test", URL: "https://ci/test"}) || pr.Failing[1].Name != "ci/legacy" {
 		t.Errorf("Failing = %+v", pr.Failing)
 	}
 	if got := w.Asked[4]; got.State != "merged" {
@@ -87,7 +87,7 @@ func TestWatchPullRequestsRateLimits(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { c.answer(w) }))
 			defer stub.Close()
-			_, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{"acme", "hello"}, nil)
+			_, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{Owner: "acme", Name: "hello"}, nil)
 			var limited *RateLimitError
 			if !errors.As(err, &limited) || !errors.Is(err, ErrRateLimited) {
 				t.Fatalf("err = %v, want a RateLimitError", err)
@@ -105,7 +105,7 @@ func TestWatchPullRequestsNoAccess(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}`))
 	}))
 	defer stub.Close()
-	_, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{"acme", "hello"}, nil)
+	_, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{Owner: "acme", Name: "hello"}, nil)
 	if !errors.Is(err, ErrNoAccess) {
 		t.Fatalf("err = %v, want ErrNoAccess", err)
 	}
@@ -128,7 +128,7 @@ func TestWatchRepositoryEvents(t *testing.T) {
 	}))
 	defer stub.Close()
 	c := Client{Token: "tok", BaseURL: stub.URL}
-	w, err := c.WatchRepository(context.Background(), Repo{"acme", "hello"}, nil, WatchOptions{Events: true, Labels: []string{"bug", "p\"1"}})
+	w, err := c.WatchRepository(context.Background(), Repo{Owner: "acme", Name: "hello"}, nil, WatchOptions{Events: true, Labels: []string{"bug", "p\"1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestWatchRepositoryEvents(t *testing.T) {
 		t.Errorf("pull request = %+v", pr)
 	}
 	// Without events, none of it is asked for.
-	if _, err := c.WatchPullRequests(context.Background(), Repo{"acme", "hello"}, nil); err != nil {
+	if _, err := c.WatchPullRequests(context.Background(), Repo{Owner: "acme", Name: "hello"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(query, `\n  viewer {`) || strings.Contains(query, "defaultBranchRef") || strings.Contains(query, "issues(") {
@@ -374,7 +374,7 @@ func TestWatchChecksJudgedApartFromTheRollup(t *testing.T) {
 				}}})
 			}))
 			defer stub.Close()
-			w, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{"acme", "hello"}, nil)
+			w, err := Client{BaseURL: stub.URL}.WatchPullRequests(context.Background(), Repo{Owner: "acme", Name: "hello"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -105,6 +105,19 @@ func TestRender(t *testing.T) {
 			GitHub:   true,
 			AgentPRs: true,
 		},
+		// A project on GitLab, with GitLab turned on: a GitLab section, with
+		// agentbox pr and GITLAB_TOKEN, in place of the GitHub one.
+		"gitlab": {
+			Project:  "pawly",
+			Agent:    "agent-09",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/agent-09",
+			Branch:   "agentbox/feat-csv-export",
+			BaseRef:  "main",
+			IP:       "10.239.149.28",
+			GitHub:   true,
+			Forge:    "GitLab",
+			AgentPRs: true,
+		},
 		// The user lets commits credit the AI tool: no line asking not to.
 		"credit-ai-tool": {
 			Project:        "pawly",

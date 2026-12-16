@@ -199,7 +199,7 @@ func TestRestackForcesOnlyOverTheChildsOwnHead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, repo, err := d.srv.githubFor(p)
+			client, repo, err := d.srv.forgeFor(p)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
@@ -57,7 +58,7 @@ func (s *Server) mergeWhenGreen(w http.ResponseWriter, r *http.Request) error {
 	if !method.Valid() {
 		return fmt.Errorf("invalid merge method %q: use merge, squash or rebase", req.Method)
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return noGitHubToken(err)
 	}
@@ -200,7 +201,7 @@ var (
 // it stayed unmergeable past the limits. It answers whether one still waits on
 // something GitHub is working out (checks running, mergeability unknown), for
 // the watch's pace.
-func (s *Server) mergeGreen(ctx context.Context, p state.Project, client github.Client, repo github.Repo, marks []state.MergeWhenGreen, read map[int]github.WatchedPR) (waiting bool) {
+func (s *Server) mergeGreen(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, marks []state.MergeWhenGreen, read map[int]github.WatchedPR) (waiting bool) {
 	now := s.prWatch.now()
 	for _, m := range marks {
 		pr, ok := read[m.Number]

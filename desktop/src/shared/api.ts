@@ -268,6 +268,7 @@ export interface Settings {
   builtWithBadge: boolean;
   builtWithBadgeOffer: boolean;
   seenFeatures: string[];
+  forgeGitLab: boolean;
   claudeCompactWindow: number;
   updateCheck: boolean;
   usageStats: boolean;
@@ -362,6 +363,7 @@ export interface UpdateSettingsRequest {
   builtWithBadge?: boolean;
   dismissBuiltWithBadgeOffer?: boolean;
   seeFeature?: string;
+  forgeGitLab?: boolean;
   claudeCompactWindow?: number;
   updateCheck?: boolean;
   updateChannel?: string;
@@ -1214,6 +1216,7 @@ export interface AuthStatus {
   githubAccounts: GitHubAccount[];
   githubUser?: string;
   githubError?: string;
+  gitlabHosts: GitLabHost[];
 }
 
 export interface Event {
@@ -1968,6 +1971,17 @@ export interface RenamedGitHubAccount {
   agents: string[];
 }
 
+export interface GitLabHost {
+  host: string;
+  login?: string;
+  savedAt: string;
+}
+
+export interface GitLabTokenRequest {
+  host: string;
+  token: string;
+}
+
 export interface Secret {
   name: string;
   scope: string;
@@ -2602,6 +2616,61 @@ export interface PullFile {
 export interface PullFileDiff {
   path: string;
   patch: string;
+}
+
+export interface SelfForge {
+  forge: string;
+  host: string;
+  repo: string;
+  noun: string;
+  branch: string;
+}
+
+export interface SelfPullRequest {
+  forge: string;
+  host: string;
+  repo: string;
+  noun: string;
+  branch: string;
+  pullRequest?: PullRequestDetail;
+}
+
+export interface CreatePullRequestRequest {
+  title: string;
+  body?: string;
+  head?: string;
+  base?: string;
+  draft?: boolean;
+  attachments?: PullRequestAttachment[];
+}
+
+export interface PullRequestAttachment {
+  path: string;
+  alt?: string;
+  data: string;
+}
+
+export interface PullRequestComment {
+  id: number;
+  author: string;
+  body: string;
+  createdAt: string;
+  url?: string;
+}
+
+export interface PullRequestComments {
+  forge: string;
+  host: string;
+  repo: string;
+  noun: string;
+  branch: string;
+  number: number;
+  comments: PullRequestComment[];
+}
+
+export interface AddPullRequestCommentRequest {
+  number?: number;
+  body: string;
 }
 
 export interface AgentChanges {

@@ -165,6 +165,11 @@ func (s *Server) inAgentRoutes(instance string) http.Handler {
 	for _, method := range []string{"POST", "GET", "DELETE"} {
 		mux.HandleFunc(method+" /v1/self/connectors/{name}/mcp", s.selfConnectorMCP(instance))
 	}
+	// Its pull requests, on whichever forge its project is (selfpr.go).
+	handle("GET /v1/self/pr", s.selfPullRequest(instance))
+	handle("POST /v1/self/pr", s.createSelfPullRequest(instance))
+	handle("GET /v1/self/pr/comments", s.selfPullRequestComments(instance))
+	handle("POST /v1/self/pr/comments", s.addSelfPullRequestComment(instance))
 	// Nothing else: an agent must not reach projects, other agents or the daemon itself.
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		_ = writeJSON(w, http.StatusForbidden, api.Error{Error: "not available inside an agent"})

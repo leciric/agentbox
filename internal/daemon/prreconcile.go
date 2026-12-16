@@ -88,7 +88,7 @@ func (s *Server) reconcileProject(ctx context.Context, p state.Project) {
 	if len(workers) == 0 {
 		return
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return // no GitHub to ask
 	}

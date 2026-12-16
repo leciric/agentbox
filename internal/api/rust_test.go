@@ -154,6 +154,9 @@ func rustType(t reflect.Type) string {
 	case reflect.Float64:
 		return "f64"
 	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return "String" // []byte, as base64
+		}
 		return "Vec<" + rustType(t.Elem()) + ">"
 	case reflect.Map:
 		return "BTreeMap<" + rustType(t.Key()) + ", " + rustType(t.Elem()) + ">"

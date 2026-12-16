@@ -32,7 +32,7 @@ var tsTypes = []any{
 	MediaItem{}, MediaMeta{}, MediaCut{}, Notification{}, SeeNotificationsRequest{}, SeeNotificationsResult{}, TestCounts{}, ScreenshotRequest{}, RecordRequest{}, RecordingStatus{}, Timeline{}, TimelineStep{}, TimelinePage{},
 	AddMediaRequest{}, NoteRequest{}, LogsRequest{}, ExportRequest{}, ExportResult{}, DeleteMediaRequest{}, DeleteMediaResult{}, UpdateMediaRequest{}, MediaPage{}, NotificationPage{}, ReviewPage{}, WorkPage{}, WorkItem{}, MediaCounts{}, MediaAgentCount{}, MediaProjectCount{},
 	VersionInfo{}, ServerInfo{}, SetupCheck{}, SetupStatus{}, ImageComponents{}, ImageBuild{}, ImageDownload{}, BuildImageRequest{}, ImageStatus{},
-	ClaudeTokenRequest{}, ClaudeLoginRequest{}, ClaudeLogin{}, ClaudeLoginCodeRequest{}, CodexLoginRequest{}, CodexLogin{}, RenameClaudeAccountRequest{}, RenamedClaudeAccount{}, GitHubTokenRequest{}, GitHubLoginRequest{}, GitHubLogin{}, GitHubRepo{}, CursorKeyRequest{}, CursorKeyResponse{}, CursorLogin{}, CursorLoginRequest{}, ToolAccount{}, ToolAccountRequest{}, RenameToolAccountRequest{}, RenamedToolAccount{}, AccountProfile{}, CreateAccountProfileRequest{}, UpdateAccountProfileRequest{}, AssignAccountProfileRequest{}, RenameGitHubAccountRequest{}, RenamedGitHubAccount{},
+	ClaudeTokenRequest{}, ClaudeLoginRequest{}, ClaudeLogin{}, ClaudeLoginCodeRequest{}, CodexLoginRequest{}, CodexLogin{}, RenameClaudeAccountRequest{}, RenamedClaudeAccount{}, GitHubTokenRequest{}, GitHubLoginRequest{}, GitHubLogin{}, GitHubRepo{}, CursorKeyRequest{}, CursorKeyResponse{}, CursorLogin{}, CursorLoginRequest{}, ToolAccount{}, ToolAccountRequest{}, RenameToolAccountRequest{}, RenamedToolAccount{}, AccountProfile{}, CreateAccountProfileRequest{}, UpdateAccountProfileRequest{}, AssignAccountProfileRequest{}, RenameGitHubAccountRequest{}, RenamedGitHubAccount{}, GitLabHost{}, GitLabTokenRequest{},
 	Secret{}, SetSecretRequest{}, SecretSettingsRequest{},
 	Skill{}, SkillFile{}, SkillDetail{}, SaveSkillRequest{}, UpdateSkillRequest{}, SkillOverrideRequest{}, ScanSkillsRequest{}, SkillCandidate{}, ImportSkillsRequest{}, OrgSkill{},
 	BrowserCookies{}, BrowserCookiesPreviewRequest{}, BrowserCookiesPreview{}, CookieDomain{}, ImportBrowserCookiesRequest{},
@@ -42,7 +42,7 @@ var tsTypes = []any{
 	InstanceImportInspectRequest{}, InstanceImportContents{}, InstanceImportProjectContents{}, InstanceImportRequest{}, InstanceImportProjectChoice{}, InstanceImportReport{}, InstanceImportEntryReport{}, TransferConflict{}, TransferConflictField{},
 	Connector{}, SetConnectorRequest{}, ConnectorOverrideRequest{}, ConnectResult{}, SelfConnector{}, ConnectorTool{}, ConnectorRequest{},
 	ScanConnectorsRequest{}, ConnectorScan{}, ConnectorUnreadable{}, ConnectorCandidate{}, ConnectorSource{}, ImportConnectorsRequest{}, ImportConnector{}, ImportConnectorsResult{}, ImportConnectorFailure{},
-	PullRequest{}, Label{}, ProjectLabels{}, EditLabelsRequest{}, GitHubError{}, ProjectPullRequests{}, Issue{}, IssueHandoff{}, IssuePullRequest{}, ProjectIssues{}, MergePullRequestRequest{}, MergeWhenGreenRequest{}, MergeWhenGreen{}, PullRequestDetail{}, PullCheck{}, PullRequestFiles{}, PullFile{}, PullFileDiff{}, AgentChanges{}, RetireAdvice{}, FleetAgent{}, Fleet{}, RemoteAgent{}, Machine{}, RemoteAgentsChange{},
+	PullRequest{}, Label{}, ProjectLabels{}, EditLabelsRequest{}, GitHubError{}, ProjectPullRequests{}, Issue{}, IssueHandoff{}, IssuePullRequest{}, ProjectIssues{}, MergePullRequestRequest{}, MergeWhenGreenRequest{}, MergeWhenGreen{}, PullRequestDetail{}, PullCheck{}, PullRequestFiles{}, PullFile{}, PullFileDiff{}, SelfForge{}, SelfPullRequest{}, CreatePullRequestRequest{}, PullRequestAttachment{}, PullRequestComment{}, PullRequestComments{}, AddPullRequestCommentRequest{}, AgentChanges{}, RetireAdvice{}, FleetAgent{}, Fleet{}, RemoteAgent{}, Machine{}, RemoteAgentsChange{},
 	RetireRequest{}, RetiredAgent{}, RetireResult{},
 	Question{}, AskRequest{}, AnswerQuestionRequest{}, EscalateQuestionRequest{}, CredentialRequest{}, AnswerCredentialRequest{}, AgentEvent{}, FlaggedFile{}, AgentReview{}, AdversarialReview{}, AdversarialFinding{}, ReviewItem{}, ReviewHeadline{}, SetReviewHeadlineRequest{}, ReviewRequest{}, ReviewResult{}, RequestChangesRequest{}, DeclineRequest{}, DeclineResult{}, ReviewNote{}, AddReviewNoteRequest{}, EditReviewNoteRequest{}, ReviewCase{}, CaseClaim{}, CaseEvidence{}, CaseRect{}, MediaSteps{}, MediaStep{}, MediaSpan{}, CaseMarkRequest{}, ReviewRound{}, RoundCommit{}, RoundEvidence{}, AnswerNoteRequest{}, CaseGlance{}, CaseDot{},
 	AndroidStatus{}, AndroidStartRequest{}, AndroidInstallRequest{}, AndroidInstallResult{},
@@ -211,6 +211,9 @@ func tsType(t reflect.Type) string {
 	case reflect.Int, reflect.Int64, reflect.Uint16, reflect.Float64:
 		return "number"
 	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return "string" // []byte, as base64
+		}
 		return tsType(t.Elem()) + "[]"
 	case reflect.Map:
 		return "Record<" + tsType(t.Key()) + ", " + tsType(t.Elem()) + ">"

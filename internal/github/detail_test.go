@@ -34,7 +34,7 @@ func TestPullRequestDetailReadsBodyLabelsAndCheckRuns(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pr, err := Client{BaseURL: srv.URL}.PullRequestDetail(context.Background(), Repo{"acme", "app"}, 7)
+	pr, err := Client{BaseURL: srv.URL}.PullRequestDetail(context.Background(), Repo{Owner: "acme", Name: "app"}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestPullRequestDetailAtReadsChecksAlongside(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pr, err := Client{BaseURL: srv.URL}.PullRequestDetailAt(context.Background(), Repo{"acme", "app"}, 7, "old")
+	pr, err := Client{BaseURL: srv.URL}.PullRequestDetailAt(context.Background(), Repo{Owner: "acme", Name: "app"}, 7, "old")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestPullRequestFilesReadsEveryPage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	files, truncated, err := Client{BaseURL: srv.URL}.PullRequestFiles(context.Background(), Repo{"acme", "app"}, 7)
+	files, truncated, err := Client{BaseURL: srv.URL}.PullRequestFiles(context.Background(), Repo{Owner: "acme", Name: "app"}, 7)
 	if err != nil || truncated {
 		t.Fatal(err, truncated)
 	}
@@ -118,7 +118,7 @@ func TestPullRequestFilesReadsEveryPage(t *testing.T) {
 
 func TestImageURLOnlyReadsGitHub(t *testing.T) {
 	t.Parallel()
-	repo := Repo{"Acme", "App"}
+	repo := Repo{Owner: "Acme", Name: "App"}
 	for src, want := range map[string]string{
 		"https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963":                                       "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963",
 		"https://github.com/acme/app/assets/1/shot.png":                                                                         "https://github.com/acme/app/assets/1/shot.png",
@@ -168,7 +168,7 @@ func TestImageSendsTheTokenOnlyToGitHub(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Client{Token: "secret", HTTP: everyHostTo(srv)}.Image(context.Background(), Repo{"acme", "app"}, "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963")
+	res, err := Client{Token: "secret", HTTP: everyHostTo(srv)}.Image(context.Background(), Repo{Owner: "acme", Name: "app"}, "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestImageRefusesWhatIsNotAnImage(t *testing.T) {
 		_, _ = w.Write([]byte("<html>"))
 	}))
 	defer srv.Close()
-	if _, err := (Client{HTTP: everyHostTo(srv)}).Image(context.Background(), Repo{"acme", "app"}, "https://camo.githubusercontent.com/x"); err == nil || !strings.Contains(err.Error(), "not an image") {
+	if _, err := (Client{HTTP: everyHostTo(srv)}).Image(context.Background(), Repo{Owner: "acme", Name: "app"}, "https://camo.githubusercontent.com/x"); err == nil || !strings.Contains(err.Error(), "not an image") {
 		t.Errorf("err = %v, want not an image", err)
 	}
 }

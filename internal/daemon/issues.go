@@ -153,7 +153,7 @@ func (s *Server) leadIssues(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) listIssues(ctx context.Context, p state.Project, fresh bool) api.ProjectIssues {
 	account, _ := s.githubAccountFor(p)
 	out := api.ProjectIssues{Project: p.Name, GitHubAccount: account, Issues: []api.Issue{}, PickUpIssues: p.PickUpIssues, Label: api.IssueLabel}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.githubOnlyFor(p)
 	if err != nil {
 		out.GitHubError = s.githubErrorFor(p, repo, err)
 		out.NoOrigin, out.NonGitHubRemote = remoteProblemOf(err)
@@ -262,7 +262,7 @@ func (s *Server) issueAgentJob(ctx context.Context, req api.CreateAgentRequest, 
 	if err != nil {
 		return api.Job{}, err
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.githubOnlyFor(p)
 	if err != nil {
 		if pullsAbsent(err) && !errors.Is(err, github.ErrNoRepo) {
 			return api.Job{}, fmt.Errorf("reading issue #%d: %w", req.Issue, noGitHubToken(err))
@@ -480,7 +480,7 @@ func (s *Server) pickUpIssues(ctx context.Context) {
 // api.IssueLabel that was never handed to anyone to a new agent, a few at a
 // time, and tells the lead which went where.
 func (s *Server) pickUpProjectIssues(ctx context.Context, p state.Project) {
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.githubOnlyFor(p)
 	if err != nil {
 		return
 	}

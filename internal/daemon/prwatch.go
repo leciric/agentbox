@@ -281,7 +281,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 			r.live = live
 		}
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		schedule(now.Add(prWatchIdle), 0, map[int]github.WatchedPR{})
 		return
@@ -320,7 +320,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 			numbers = append(numbers, m.Number)
 		}
 	}
-	watch, err := client.WatchRepository(github.InBackground(ctx, "watch"), repo, numbers, opts)
+	watch, err := watchRepository(github.InBackground(ctx, "watch"), client, repo, numbers, opts)
 	if err != nil {
 		var limited *github.RateLimitError
 		if errors.As(err, &limited) {
@@ -447,7 +447,7 @@ func (s *Server) watchProject(ctx context.Context, p state.Project, r *prRepo, w
 	}
 	// Under a fifth of the account's budget left, the looks spread out, up
 	// to eight times as far apart near the floor.
-	next := now.Add(time.Duration(float64(interval) * client.Slowdown()))
+	next := now.Add(time.Duration(float64(interval) * slowdown(client)))
 	if s.presence.idle(p.Name) {
 		next = later(next, now.Add(prWatchAwayFloor(waiting, len(triggers) > 0)))
 	}

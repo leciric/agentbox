@@ -637,7 +637,7 @@ func (s *Server) reviewPRBody(ctx context.Context, a state.Agent, number int) st
 	if err != nil {
 		return ""
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return ""
 	}

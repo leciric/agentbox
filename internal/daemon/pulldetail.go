@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
 
@@ -163,18 +164,18 @@ func (c *pullDetails) drop(key string) {
 
 // pullRequestOf resolves the project, its GitHub client and repository, and
 // the pull request number from a request's path.
-func (s *Server) pullRequestOf(r *http.Request) (state.Project, github.Client, github.Repo, int, error) {
+func (s *Server) pullRequestOf(r *http.Request) (state.Project, forge.Forge, github.Repo, int, error) {
 	p, err := s.store.Project(r.Context(), r.PathValue("project"))
 	if err != nil {
-		return p, github.Client{}, github.Repo{}, 0, err
+		return p, nil, github.Repo{}, 0, err
 	}
 	number := 0
 	if n := r.PathValue("number"); n != "" {
 		if number, err = strconv.Atoi(n); err != nil || number <= 0 {
-			return p, github.Client{}, github.Repo{}, 0, fmt.Errorf("invalid pull request number %q", n)
+			return p, nil, github.Repo{}, 0, fmt.Errorf("invalid pull request number %q", n)
 		}
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		if errors.Is(err, errNoGitHubToken) {
 			return p, client, repo, 0, errors.New("this project has no GitHub token: add one with agentbox auth github")
@@ -214,7 +215,7 @@ func (s *Server) pullRequestDetail(w http.ResponseWriter, r *http.Request) error
 // readPullDetail is the pull request the view shows, from pullDetails or from
 // GitHub. The list's row for it, when the list cache has one, says where its
 // head was, so its check runs are read alongside it.
-func (s *Server) readPullDetail(ctx context.Context, client github.Client, repo github.Repo, number int) (github.PullRequestDetail, error) {
+func (s *Server) readPullDetail(ctx context.Context, client forge.Forge, repo github.Repo, number int) (github.PullRequestDetail, error) {
 	key := pullFilesKey(repo, number)
 	listed := s.listedPull(repo, number)
 	if pr, ok := s.pullDetails.get(key, time.Now(), listed); ok {
@@ -228,7 +229,7 @@ func (s *Server) readPullDetail(ctx context.Context, client github.Client, repo 
 	// Shared, so not cut short when the request that started it goes.
 	shared := context.WithoutCancel(ctx)
 	v, err, _ := s.pullDetails.flights.Do(key+"@"+strconv.Itoa(gen), func() (any, error) {
-		pr, err := client.PullRequestDetailAt(github.WithCaller(shared, "pull request view"), repo, number, head)
+		pr, err := pullRequestDetailAt(github.WithCaller(shared, "pull request view"), client, repo, number, head)
 		if err == nil {
 			s.pullDetails.put(key, gen, pullDetailEntry{pr: pr, at: time.Now()})
 		}
@@ -288,7 +289,7 @@ func (s *Server) pullRequestFiles(w http.ResponseWriter, r *http.Request) error 
 	return writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) readPullFiles(ctx context.Context, client github.Client, repo github.Repo, number int) (pullFilesEntry, error) {
+func (s *Server) readPullFiles(ctx context.Context, client forge.Forge, repo github.Repo, number int) (pullFilesEntry, error) {
 	head := ""
 	if listed := s.listedPull(repo, number); listed != nil {
 		head = listed.HeadSHA
