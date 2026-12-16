@@ -336,6 +336,7 @@ func NewRootCmd() *cobra.Command {
 		newDesktopCmd(a),
 		newMemoryCmd(a),
 		newAskCmd(a),
+		newPRCmd(a),
 		newHeavyCmd(a),
 		newRunCmd(a),
 		newTraceCmd(a),

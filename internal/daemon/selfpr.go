@@ -166,7 +166,10 @@ func (s *Server) createSelfPullRequest(instance string) func(http.ResponseWriter
 		if len(req.Attachments) > 0 {
 			up, ok := f.client.(uploader)
 			if !ok {
-				return fmt.Errorf("attachments on %s: %w (gh pr create --attach uploads them there)", f.remote.Kind.Name(), forge.ErrUnsupported)
+				return writeJSON(w, http.StatusNotImplemented, api.Error{
+					Error: fmt.Sprintf("AgentBox can't upload attachments to %s: gh pr create --attach does", f.remote.Kind.Name()),
+					Code:  api.ErrorAttachmentsUnsupported,
+				})
 			}
 			for _, a := range req.Attachments {
 				ref, err := up.Upload(ctx, f.remote.Repo, path.Base(a.Path), a.Data)

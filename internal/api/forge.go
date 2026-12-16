@@ -84,3 +84,9 @@ type AddPullRequestCommentRequest struct {
 	Number int    `json:"number,omitempty"`
 	Body   string `json:"body"`
 }
+
+// ErrorAttachmentsUnsupported is the Code of CreatePullRequestRequest
+// refusing attachments on a forge AgentBox can't upload to (GitHub, whose
+// attachments only gh uploads): `agentbox pr create` hands the same request
+// to gh there.
+const ErrorAttachmentsUnsupported = "attachments-unsupported"
