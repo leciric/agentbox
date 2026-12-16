@@ -433,6 +433,9 @@ func daemonJSON(ctx context.Context, client *http.Client, method, path string, o
 func (s *supervisor) shutdown(graceful bool) {
 	started := time.Now()
 	if graceful && s.m.running() {
+		// Written to disk first: a guest that doesn't power off in time is
+		// ended, and what it held in memory with it.
+		s.syncGuest()
 		if off, err := s.m.powerOff(guestShutdownTimeout); err != nil {
 			s.logf("pressing the VM's power button: %v", err)
 		} else if off {
@@ -442,6 +445,19 @@ func (s *supervisor) shutdown(graceful bool) {
 		}
 	}
 	s.stopChildren()
+}
+
+// guestSyncTimeout bounds syncGuest: a guest that doesn't answer in it is
+// shut down without.
+const guestSyncTimeout = 30 * time.Second
+
+// syncGuest writes everything the guest holds in memory to its disk.
+func (s *supervisor) syncGuest() {
+	ctx, cancel := context.WithTimeout(context.Background(), guestSyncTimeout)
+	defer cancel()
+	if _, err := s.sshFor(ctx, "sync", guestSyncTimeout); err != nil {
+		s.logf("writing the VM's disk before it powers off: %v", err)
+	}
 }
 
 // runFiles are the sockets the VM runs with, and what its programs leave

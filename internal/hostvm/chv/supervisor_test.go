@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -506,5 +507,37 @@ func TestIdleAgents(t *testing.T) {
 	failPressure = true
 	if got := idleAgents(t.Context(), client); got != 0 {
 		t.Errorf("idleAgents with the daemon failing = %d, want 0", got)
+	}
+}
+
+// powerMachine is a running VM that records being powered off, after what
+// the guest was told to run.
+type powerMachine struct {
+	machine
+	steps *[]string
+}
+
+func (m powerMachine) running() bool { return true }
+func (m powerMachine) powerOff(time.Duration) (bool, error) {
+	*m.steps = append(*m.steps, "power button")
+	return true, nil
+}
+func (m powerMachine) halt()              { *m.steps = append(*m.steps, "halt") }
+func (m powerMachine) runFiles() []string { return nil }
+
+// The guest writes its disk before its power button is pressed: one that
+// doesn't power off in time is ended, and what it held in memory with it.
+func TestShutdownSyncsTheGuestFirst(t *testing.T) {
+	s := testSupervisor(t, &fakeCH{})
+	s.log = log.New(io.Discard, "", 0)
+	var steps []string
+	s.m = powerMachine{steps: &steps}
+	s.runScript = func(_ context.Context, script string) (string, error) {
+		steps = append(steps, script)
+		return "", nil
+	}
+	s.shutdown(true)
+	if want := []string{"sync", "power button", "halt"}; !slices.Equal(steps, want) {
+		t.Errorf("shutdown ran %q, want %q", steps, want)
 	}
 }

@@ -184,10 +184,16 @@ func (d *Distro) Stop(ctx context.Context) error {
 }
 
 // stopDaemon has the daemon stop as it should, so terminating the distro
-// isn't taken for a crash: best effort, a daemon that won't stop is reported
-// and the caller carries on.
+// isn't taken for a crash, and then syncs the distro's disk: --terminate ends
+// its processes rather than shutting it down, and what it held in memory
+// could be lost, leaving an install made just before as files that exist but
+// are empty. Best effort: a daemon that won't stop, or a sync that fails, is
+// reported and the caller carries on.
 func (d *Distro) stopDaemon(ctx context.Context) {
 	if _, err := d.exec(ctx, false, nil, "agentbox", "daemon", "stop"); err != nil && !strings.Contains(err.Error(), "no daemon is answering") {
 		_, _ = fmt.Fprintf(d.Log, "The daemon didn't stop cleanly (%v): stopping %s anyway\n", err, d.Name)
+	}
+	if _, err := d.exec(ctx, false, nil, "sync"); err != nil {
+		_, _ = fmt.Fprintf(d.Log, "Couldn't write %s's disk before stopping it (%v): stopping it anyway\n", d.Name, err)
 	}
 }

@@ -289,6 +289,14 @@ func execute(command []string) int {
 		}
 		fmt.Println("installed")
 		return 0
+	case command[0] == "sync" && len(command) == 1:
+		// Distro.Stop: the distro's disk written before it's terminated.
+		f, err := os.OpenFile(filepath.Join(root(), "calls"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err == nil {
+			_, _ = fmt.Fprintln(f, "sync")
+			_ = f.Close()
+		}
+		return 0
 	case command[0] == "sha256sum":
 		b, err := os.ReadFile(command[1])
 		if err != nil {

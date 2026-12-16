@@ -329,3 +329,40 @@ exit 0
 		}
 	}
 }
+
+// TestDoctorFindsAClaudeInstallThatNeverReachedTheDisk. A Mac's VM that went
+// down before npm's files reached its disk left them empty, the tools
+// directory's package.json among them, while the adapter's command and
+// version looked installed: the doctor says it's broken, and that its fix
+// installs it again.
+func TestDoctorFindsAClaudeInstallThatNeverReachedTheDisk(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus, testConfig{setup: func(s *Server) {
+		s.probe = func(context.Context, string) error { return nil }
+	}})
+	tools := d.paths.Tools()
+	adapter := agent.ChatAdapters["claude"]
+	pkg := strings.TrimPrefix(adapter.Package, "npm:")
+	name := pkg[:strings.LastIndex(pkg, "@")]
+	for path, body := range map[string]string{
+		filepath.Join(tools, ".local", "bin", "claude"):               "#!/bin/sh\n",
+		filepath.Join(tools, "node_modules", ".bin", adapter.Command): "#!/bin/sh\n",
+		filepath.Join(tools, "node_modules", name, "package.json"):    fmt.Sprintf(`{"version":%q}`, pkg[strings.LastIndex(pkg, "@")+1:]),
+		filepath.Join(tools, "package.json"):                          "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := d.client.Doctor(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := doctorCheck(t, report, "ai-tool")
+	if c.Status != api.DoctorFail || !c.AutoFix || !strings.Contains(c.Message, "package.json is empty") || !strings.Contains(c.Fix, "agentbox doctor --fix") {
+		t.Errorf("ai-tool = %+v; want it broken, naming the empty file, fixed by agentbox doctor --fix", c)
+	}
+}

@@ -1,13 +1,11 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -183,11 +181,14 @@ func (m *Manager) LeadAccountFor(ctx context.Context, a state.Agent) (string, er
 // npmBin is a command an npm package installed in AgentBox's tools directory:
 // a name under node_modules/.bin, or a path under node_modules when the
 // package declares no bin entry (OpenCode 2's platform package).
-func (m *Manager) npmBin(bin string) string {
+func (m *Manager) npmBin(bin string) string { return npmBinIn(m.toolsPrefix().nodeModules(), bin) }
+
+// npmBinIn is npmBin in the node_modules given.
+func npmBinIn(nodeModules, bin string) string {
 	if strings.Contains(bin, "/") {
-		return filepath.Join(m.toolsHome(), "node_modules", filepath.FromSlash(bin))
+		return filepath.Join(nodeModules, filepath.FromSlash(bin))
 	}
-	return filepath.Join(m.toolsHome(), "node_modules", ".bin", bin)
+	return filepath.Join(nodeModules, ".bin", bin)
 }
 
 // npmVersion is the version of an npm package (name@version) installed in
@@ -218,8 +219,15 @@ func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, sta
 	}
 	own := m.npmBin(bin)
 	installed := m.npmVersion(pkg)
+	fresh := false
 	if usable(own) && installed == pinnedVersion(pkg) {
-		return own, nodeBin, nil
+		broken := m.toolsPrefix().problem()
+		if broken == nil {
+			return own, nodeBin, nil
+		}
+		// An install from before npmPrefix that never fully reached the disk.
+		m.logf("%s's install is broken, installing it again: %v", ChatAdapters[tool].Tool, broken)
+		fresh = true
 	}
 	// The machine's own, at the pinned version: the AgentBox server's image
 	// bakes Codex's adapter in.
@@ -227,23 +235,25 @@ func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, sta
 		return path, nodeBin, nil
 	}
 	name := ChatAdapters[tool].Tool
-	if installed == "" {
+	switch {
+	case fresh:
+		status("Installing " + name + " again: the last install didn't reach the disk")
+	case installed == "":
 		status("Installing " + name + ", once for this machine")
-	} else {
+	default:
 		status(fmt.Sprintf("Updating %s from %s to %s", name, installed, pinnedVersion(pkg)))
 	}
-	if err := os.MkdirAll(m.toolsHome(), 0o700); err != nil {
+	err = m.toolsPrefix().install(ctx, npmInstall{
+		NPM: filepath.Join(nodeBin, "npm"), Env: m.npmEnv(nodeBin), Pkg: pkg, What: pkg, Fresh: fresh,
+		Check: func(nodeModules string) error {
+			if !usable(npmBinIn(nodeModules, bin)) {
+				return fmt.Errorf("%s isn't there", own)
+			}
+			return nil
+		},
+	})
+	if err != nil {
 		return "", "", err
-	}
-	cmd := exec.CommandContext(ctx, filepath.Join(nodeBin, "npm"), "install", "--silent", "--no-fund", "--no-audit", "--prefix", m.toolsHome(), pkg)
-	cmd.Env = append(m.installEnv(), "PATH="+nodeBin+string(os.PathListSeparator)+os.Getenv("PATH")+string(os.PathListSeparator)+systemPath)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return "", "", installError(pkg, err, out.String(), ctx)
-	}
-	if !usable(own) {
-		return "", "", fmt.Errorf("installing %s: it reported success but %s isn't there: %s", pkg, own, tail(out.String()))
 	}
 	return own, nodeBin, nil
 }

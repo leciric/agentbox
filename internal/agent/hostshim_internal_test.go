@@ -97,7 +97,11 @@ mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/%[1]s"
 printf '#!/usr/bin/env node\n' > "$prefix/node_modules/.bin/%[2]s"
 chmod +x "$prefix/node_modules/.bin/%[2]s"
 printf '{"version":"%[3]s"}' > "$prefix/node_modules/%[1]s/package.json"
-`, name, ChatAdapters["claude"].Command, pinnedVersion(pkg)))
+mkdir -p "$prefix/node_modules/%[4]s" "$prefix/node_modules/%[5]s"
+printf '{"name":"sdk"}' > "$prefix/node_modules/%[4]s/package.json"
+printf '{"name":"platform"}' > "$prefix/node_modules/%[5]s/package.json"
+printf 'binary' > "$prefix/node_modules/%[5]s/claude"
+`, name, ChatAdapters["claude"].Command, pinnedVersion(pkg), claudeSDK, claudeSDKPlatforms()[0]))
 }
 
 // nodeDist serves a Node release tarball holding fakeNode, as nodejs.org/dist

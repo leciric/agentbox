@@ -488,7 +488,32 @@ func (v *VM) Stop(ctx context.Context, agents bool) error {
 	if v.CHV != nil {
 		return chvStop(ctx, v.CHV.Config, v.CHV.Layout, v.Paths, agents, v.Log)
 	}
+	v.flush(ctx)
 	return v.limaLog(ctx, "stop", v.Name)
+}
+
+// flushTimeout bounds flush: a guest that doesn't answer in it is stopped
+// anyway, as before.
+const flushTimeout = 60 * time.Second
+
+// flush stops a running Lima VM's daemon, so it closes its database and ends
+// what it was doing, and then writes everything the guest holds in memory to
+// its disk, before Lima stops it. Lima's stop isn't always the guest's own
+// shutdown (krunkit's ends the VM's process), and what was in the guest's
+// page cache was then lost: an install of the AI tools, made minutes before
+// a Mac's VM was stopped, was left as files that exist but are empty.
+func (v *VM) flush(ctx context.Context) {
+	if st, err := v.State(ctx); err != nil || st.Status != "Running" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, flushTimeout)
+	defer cancel()
+	_, _ = fmt.Fprintln(v.Log, "==> Stopping the daemon, and writing the VM's memory to its disk")
+	// A daemon that isn't running has nothing to stop.
+	_, _ = v.exec(ctx, nil, vmBinary, "daemon", "stop")
+	if _, err := v.exec(ctx, nil, "sync"); err != nil {
+		_, _ = fmt.Fprintf(v.Log, "Couldn't write the VM's disk before stopping it (%v): stopping it anyway\n", err)
+	}
 }
 
 func (v *VM) Delete(ctx context.Context) error {

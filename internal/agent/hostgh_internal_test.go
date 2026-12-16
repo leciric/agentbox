@@ -214,6 +214,9 @@ func stubLeadTools(t *testing.T, m *Manager) {
 		filepath.Join(m.nodeDir(), "bin", "node"): "#!/bin/sh\nexit 0\n",
 		filepath.Join(m.nodeDir(), "bin", "npm"):  "#!/bin/sh\nexit 0\n",
 		manifest:                                  fmt.Sprintf(`{"name":%q,"version":%q}`, name, pinnedVersion(pkg)),
+		filepath.Join(m.toolsHome(), "node_modules", claudeSDK, "package.json"):               `{"name":"sdk"}`,
+		filepath.Join(m.toolsHome(), "node_modules", claudeSDKPlatforms()[0], "package.json"): `{"name":"platform"}`,
+		filepath.Join(m.toolsHome(), "node_modules", claudeSDKPlatforms()[0], "claude"):       "#!/bin/sh\nexit 0\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
