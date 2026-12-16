@@ -1818,6 +1818,7 @@ export function seedQueryClient(queryClient: QueryClient, data: FixtureData): vo
     geminiAccounts: [],
     copilotAccounts: [],
     github: true,
+    gitlabHosts: [{ host: "gitlab.com", login: "leciric", savedAt: "2026-12-16T10:00:00Z" }],
     githubAccounts: [
       { name: 'default', default: true, savedAt: new Date().toISOString(), login: 'leciric-work' },
       { name: 'personal-account-with-a-long-name', default: false, savedAt: new Date().toISOString(), login: 'a-github-login-that-is-long-too' },
@@ -2186,6 +2187,7 @@ let defaultsSettings = {
   compactIdleChats: true,
   fewerWorkersForMemory: true,
   creditAITool: false,
+  forgeGitLab: false,
   builtWithBadge: false,
   builtWithBadgeOffer: typeof location !== 'undefined' && new URLSearchParams(location.search).get('badge') === 'offer',
   seenFeatures: [],

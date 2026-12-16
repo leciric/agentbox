@@ -1027,7 +1027,7 @@ if (chat === 'limited') {
   });
   // Signed in, on both accounts, so the composer isn't the signed-out one.
   queryClient.setQueryData<T.AuthStatus>(['auth'], (auth) => ({
-    ...(auth ?? { claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: false, githubAccounts: [] }),
+    ...(auth ?? { claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: false, githubAccounts: [], gitlabHosts: [] }),
     claude: true,
     claudeAccounts: [{ name: 'personal', default: true, savedAt: personal.at }, { name: 'work', default: false, savedAt: work.at }],
   }));

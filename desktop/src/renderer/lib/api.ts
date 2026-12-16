@@ -737,6 +737,8 @@ export const api = {
   // first: the first run's first project is cloned from it.
   githubRepos: () => call<T.GitHubRepo[]>('GET', '/v1/github/repos'),
   removeGitHubAccount: (account: string) => call<void>('DELETE', `/v1/auth/github/${encodeURIComponent(account)}`),
+  saveGitLabToken: (host: string, token: string) => call<{ user: string }>('POST', '/v1/auth/gitlab', { host, token } satisfies T.GitLabTokenRequest),
+  removeGitLabToken: (host: string) => call<void>('DELETE', `/v1/auth/gitlab/${encodeURIComponent(host)}`),
   setDefaultGitHubAccount: (account: string) => call<void>('POST', `/v1/auth/github/${encodeURIComponent(account)}/default`),
   renameGitHubAccount: (account: string, name: string) =>
     call<T.RenamedGitHubAccount>('POST', `/v1/auth/github/${encodeURIComponent(account)}/rename`, { name } satisfies T.RenameGitHubAccountRequest),
