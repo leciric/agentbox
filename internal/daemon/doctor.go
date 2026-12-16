@@ -297,6 +297,14 @@ func (s *Server) homeToolChecks(ctx context.Context) []api.DoctorCheck {
 		// Nothing is wrong: the first message installs it by itself. It stays ok
 		// so it isn't counted among the things to look at, and offers no fix.
 		installed.Message = "installs itself with a chat's first message, which waits for that"
+	} else if tool == "claude" {
+		// Installed, but whole? A machine that went down before an install
+		// reached its disk leaves the files there and empty.
+		if err := m.ClaudeInstallProblem(ctx); err != nil {
+			installed.Status, installed.AutoFix = api.DoctorFail, true
+			installed.Message = "broken: " + firstLine(err)
+			installed.Fix = "agentbox doctor --fix, which installs it again"
+		}
 	}
 	if j := s.runningDoctorFix("ai-tool"); j != "" {
 		installed.Job, installed.AutoFix = j, false
@@ -393,7 +401,14 @@ func (s *Server) startDoctorFix(ctx context.Context, id string) (string, error) 
 		return j.ID, err
 	case "ai-tool":
 		tool := s.homeTool(ctx).AI
-		run = func(ctx context.Context, status func(string)) error { return m.InstallLeadTool(ctx, tool, status) }
+		run = func(ctx context.Context, status func(string)) error {
+			if tool == "claude" && m.ClaudeInstallProblem(ctx) != nil {
+				if err := m.RepairClaude(ctx, status); err != nil {
+					return err
+				}
+			}
+			return m.InstallLeadTool(ctx, tool, status)
+		}
 	case "gh":
 		run = m.EnsureGH
 	default:

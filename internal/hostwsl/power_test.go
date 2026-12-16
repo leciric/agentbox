@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,6 +120,9 @@ func TestPower(t *testing.T) {
 	}
 	if d.daemonAnswers(ctx, 0) {
 		t.Fatal("the daemon still answers after Stop")
+	}
+	if calls, _ := os.ReadFile(filepath.Join(d.fakeEnv("FAKEWSL_ROOT"), "calls")); !strings.Contains(string(calls), "sync\n") {
+		t.Errorf("Stop didn't sync the distro's disk first: %q", calls)
 	}
 	if err := d.Shutdown(ctx); err != nil {
 		t.Fatal(err)

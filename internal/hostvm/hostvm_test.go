@@ -349,3 +349,36 @@ func TestBelowDesktop(t *testing.T) {
 		t.Errorf("with nice: %q", got)
 	}
 }
+
+// Stopping a Lima VM stops its daemon and syncs its disk first: krunkit's stop
+// ends the VM's process, and what the guest hadn't written was lost with it.
+// A VM that isn't running is stopped as it was, with nothing run in it.
+func TestLimaStopSyncsTheGuestFirst(t *testing.T) {
+	vm, dir := newFake(t)
+	writeList(t, dir, "Running")
+	if err := vm.Stop(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	got := calls(t, dir)
+	want := []string{"shell agentbox -- " + vmBinary + " daemon stop", "shell agentbox -- sync", "stop agentbox"}
+	at := 0
+	for _, call := range got {
+		if at < len(want) && call == want[at] {
+			at++
+		}
+	}
+	if at != len(want) {
+		t.Errorf("wanted, in order, %q; it ran:\n%s", want, strings.Join(got, "\n"))
+	}
+
+	vm, dir = newFake(t)
+	writeList(t, dir, "Stopped")
+	if err := vm.Stop(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls(t, dir) {
+		if strings.HasPrefix(call, "shell") {
+			t.Errorf("a stopped VM was asked to run %q", call)
+		}
+	}
+}
