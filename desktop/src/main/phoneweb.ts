@@ -54,9 +54,12 @@ function send(target: Target, method: string, path: string, body?: Buffer): Prom
 // second one beside it, whose activation could undo the first's.
 const installing = new Map<string, Promise<void>>();
 
-// daemonKey names the daemon a target reaches.
+// daemonKey names the daemon a target reaches: a hub's environment, or
+// another computer of the AgentBox Connect account.
 export function daemonKey(t: Target): string {
-  return t.kind === 'local' ? 'local' : `${t.hub.url}\n${t.environmentId}`;
+  if (t.kind === 'local') return 'local';
+  if (t.kind === 'connect') return `connect\n${t.machineId}`;
+  return `${t.hub.url}\n${t.environmentId}`;
 }
 
 // installPhoneWeb puts this build in the current target's daemon, unless it
