@@ -2680,6 +2680,13 @@
     "height": 800
   },
   {
+    "id": "window-work-1280-mounted-review-dark",
+    "description": "1280×800, Work with an agent that finished on another Connect computer, its row badged with the computer — dark",
+    "query": "app=work&mounted=1&connect=linked&theme=dark",
+    "width": 1280,
+    "height": 800
+  },
+  {
     "id": "window-work-1366-review-dark",
     "description": "1366×768, the review opened from Work on agent-38, waiting for review: its report on top, Media | Diff | Details, the verdicts in the footer — dark",
     "query": "app=work&theme=dark",

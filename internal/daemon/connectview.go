@@ -132,11 +132,12 @@ type mountList struct {
 	sessions []api.LeadSession
 	// What the app counts and lists of them besides: their questions,
 	// review items and fleet entries (pull requests, changes), renamed.
-	questions, review, fleet []json.RawMessage
-	fleetAt                  time.Time
-	at                       time.Time // when it last answered
-	tried                    time.Time // when it was last asked
-	busy                     bool
+	// reviewed is the review list's other half (?reviewed=1), which the Work page shows.
+	questions, review, reviewed, fleet []json.RawMessage
+	fleetAt                            time.Time
+	at                                 time.Time // when it last answered
+	tried                              time.Time // when it was last asked
+	busy                               bool
 }
 
 type mountProject struct {
@@ -359,7 +360,7 @@ func (s *Server) refreshMount(m mountMachine, project string) {
 	var changed bool
 	if err == nil {
 		changed = l.at.IsZero() || !sameJSON(l.agents, got.agents) || !sameJSON(l.sessions, got.sessions) ||
-			!sameJSON(l.questions, got.questions) || !sameJSON(l.review, got.review) || !sameJSON(l.fleet, got.fleet)
+			!sameJSON(l.questions, got.questions) || !sameJSON(l.review, got.review) || !sameJSON(l.reviewed, got.reviewed) || !sameJSON(l.fleet, got.fleet)
 		got.at, got.tried = time.Now(), l.tried
 		*l = got
 	}
@@ -445,17 +446,37 @@ type mountsOnKey struct{}
 
 func mountsOn(ctx context.Context) bool { return ctx.Value(mountsOnKey{}) != nil }
 
-// mountedReview are the other computers' agents of project ready to review,
-// for a review list asked for on the socket.
+// mountedReview are the other computers' agents of project that wait for
+// review and, for the Work page, the ones reviewed (reviewList sorts them
+// out), for a list asked for on the socket. Each is served from what its
+// computer last answered; before that, and while it is off, from the agents
+// this computer knows of it, finished ones only.
 func (s *Server) mountedReview(ctx context.Context, project string) []api.ReviewItem {
 	if !mountsOn(ctx) {
 		return nil
 	}
 	var out []api.ReviewItem
-	for _, raw := range s.mountedExtra(ctx, project, func(l mountList) []json.RawMessage { return l.review }) {
-		var it api.ReviewItem
-		if json.Unmarshal(raw, &it) == nil {
-			out = append(out, it)
+	for _, m := range s.mountMachines(ctx, project) {
+		l, ok := s.mountListOf(m, project)
+		on := m.on(!s.mountWasDown(m.ID))
+		if !ok {
+			for _, a := range m.Agents {
+				if a.Status != state.RemoteDone {
+					continue
+				}
+				name := a.Agent + mountSep + m.ID
+				out = append(out, api.ReviewItem{Project: project, Agent: name, Ref: project + "/" + name, Title: a.Title, Branch: a.Branch, Summary: a.Summary, FinishedAt: a.UpdatedAt, Computer: on})
+			}
+			continue
+		}
+		for _, raws := range [][]json.RawMessage{l.review, l.reviewed} {
+			for _, raw := range raws {
+				var it api.ReviewItem
+				if json.Unmarshal(raw, &it) == nil {
+					it.Computer = on
+					out = append(out, it)
+				}
+			}
 		}
 	}
 	return out
@@ -523,6 +544,11 @@ func (s *Server) fetchMount(ctx context.Context, m mountMachine, project string,
 		return out, err
 	}
 	out.review = keep(items)
+	items = nil
+	if err := get(base+"/review?reviewed=1", &items); err != nil {
+		return out, err
+	}
+	out.reviewed = keep(items)
 	// The fleet measures each agent's changes there: read less often.
 	out.fleet, out.fleetAt = was.fleet, was.fleetAt
 	if time.Since(was.fleetAt) > 30*time.Second {

@@ -91,6 +91,7 @@ func (s *Server) writeWork(w http.ResponseWriter, r *http.Request, projects []st
 		if err != nil {
 			return err
 		}
+		live = append(live, s.mountedWorkEntries(ctx, p.Name)...)
 		for _, e := range live {
 			if !e.matches(q) {
 				continue
@@ -264,6 +265,21 @@ func (s *Server) liveWorkEntries(ctx context.Context, p state.Project) ([]workEn
 		out = append(out, workEntry{item: item, root: p.Root})
 	}
 	return out, nil
+}
+
+// mountedWorkEntries is the work of the other Connect computers' agents in
+// project that finished, as the review list has them (mountedReview): the
+// ones served by this computer on the socket only.
+func (s *Server) mountedWorkEntries(ctx context.Context, project string) []workEntry {
+	var out []workEntry
+	for _, it := range s.mountedReview(ctx, project) {
+		item := api.WorkItem{Item: it, Status: api.WorkReview, At: it.FinishedAt}
+		if it.Verdict != "" {
+			item.Status = api.WorkReviewed
+		}
+		out = append(out, workEntry{item: item})
+	}
+	return out
 }
 
 // pastWorkEntry is a past agent's work, not filled in (filledWork).

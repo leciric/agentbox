@@ -5,7 +5,7 @@
 import { glances } from './caseGlances';
 import type { QueryClient } from '@tanstack/react-query';
 import type * as T from '../../shared/api';
-import { asleepChat, PROJECT } from './fixtures';
+import { asleepChat, PROJECT, buildBox } from './fixtures';
 
 const hour = 3_600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -61,6 +61,11 @@ function liveWork(): T.WorkItem[] {
   });
   const report = (agent: string, status: string, summary: string, remainingIssues?: string[]): T.AgentReport => ({ id: `rep-${agent}`, project: PROJECT, agent, createdAt: ago(hour / 2), status, summary, remainingIssues });
   return [
+    // ?mounted=1: an agent that finished on another Connect computer, which
+    // the daemon lists with the ones here (item.computer).
+    ...(new URLSearchParams(location.search).get('mounted') === '1'
+      ? [live(`agent-08@${buildBox.id}`, 'Nightly build cache', 'review', 4 * 60_000, { report: report(`agent-08@${buildBox.id}`, 'done', 'The nightly build now restores its cache before compiling.') }, { branch: 'agentbox/agent-08', changes: { files: 2, insertions: 18, deletions: 3, dirty: false }, computer: buildBox })]
+      : []),
     live('agent-40', 'Work page: everything agents did, in place of Today', 'working', 10 * 60_000),
     // Two of the agents the rest of the preview has ready to review
     // (fixtures.ts): agent-41, which waits, and agent-98, which also asks a

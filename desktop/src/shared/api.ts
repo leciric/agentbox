@@ -2858,6 +2858,7 @@ export interface ReviewItem {
   case?: CaseGlance;
   headline?: ReviewHeadline;
   updated?: boolean;
+  computer?: OnComputer;
 }
 
 export interface ReviewHeadline {
