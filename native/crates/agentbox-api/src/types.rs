@@ -5876,6 +5876,10 @@ pub struct PhonePush {
     pub quiet_to: i64,
     #[serde(rename = "timeZone", skip_serializing_if = "is_empty")]
     pub time_zone: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub platform: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub labels: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5888,6 +5892,27 @@ pub struct PhonePushTest {
     pub body: String,
     #[serde(deserialize_with = "nullable")]
     pub data: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PushStatus {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub working: i64,
+    #[serde(rename = "needYou", skip_serializing_if = "is_empty")]
+    pub need_you: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub failed: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub finished: i64,
+    #[serde(rename = "toReview", skip_serializing_if = "is_empty")]
+    pub to_review: i64,
+    #[serde(rename = "checksRed", skip_serializing_if = "is_empty")]
+    pub checks_red: i64,
+    #[serde(rename = "todosDone", skip_serializing_if = "is_empty")]
+    pub todos_done: i64,
+    #[serde(rename = "todosTotal", skip_serializing_if = "is_empty")]
+    pub todos_total: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
