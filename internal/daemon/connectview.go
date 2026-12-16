@@ -19,8 +19,10 @@ import (
 	"sync"
 	"time"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/connect"
+	"agentbox/internal/naming"
 	"agentbox/internal/state"
 
 	"github.com/coder/websocket"
@@ -190,7 +192,7 @@ func (s *Server) mountMachines(ctx context.Context, project string) []mountMachi
 				continue
 			}
 			m := get(id, a.MachineName)
-			if a.Status != "retired" {
+			if a.Status != state.RemoteRetired && remoteIsAgent(a) {
 				m.Agents = append(m.Agents, a)
 			}
 		}
@@ -207,6 +209,18 @@ func (s *Server) mountMachines(ctx context.Context, project string) []mountMachi
 		}
 	}
 	return out
+}
+
+// remoteIsAgent says a remote agent row is an agent there, which can be
+// listed and opened here. A create that failed there is told back
+// (handlers.go) under the name it was asked for, or its title when it had
+// none, like "Lampwright third Oath", with no branch: its row says what
+// failed among the remote ones, but there is no agent to mount.
+func remoteIsAgent(a state.RemoteAgent) bool {
+	if naming.Validate("agent", a.Agent, agent.MaxNameLen) != nil {
+		return false
+	}
+	return a.Status != state.RemoteFailed || a.Branch != ""
 }
 
 func (s *Server) mountMachine(ctx context.Context, project, id string) (mountMachine, bool) {
@@ -696,6 +710,12 @@ func (s *Server) syncedChat(ctx context.Context, project, machine, name string, 
 	return out, nil
 }
 
+// offlineSession is the session of a chat shown from what its computer last
+// synced: off, with nothing to set.
+func offlineSession() api.ChatSession {
+	return api.ChatSession{State: api.ChatOff, Options: []api.ChatOption{}, Commands: []api.ChatCommand{}}
+}
+
 // mountRenamer names another computer's agents and sessions of a project as
 // they are known here, and back.
 type mountRenamer struct {
@@ -1038,7 +1058,9 @@ func (s *Server) toMount(w http.ResponseWriter, r *http.Request, project, machin
 				if session {
 					ref = project + "/" + api.LeadName + "." + base + mountSep + m.ID
 				}
-				thread := api.ChatThread{Agent: ref, Session: api.ChatSession{State: "off"}, Items: items}
+				// Options and commands as [], never null, as every chat's session
+				// is sent (chat.go): the app reads them without a check.
+				thread := api.ChatThread{Agent: ref, Session: offlineSession(), Items: items}
 				if limit, _ := strconv.Atoi(r.URL.Query().Get("limit")); limit > 0 && len(thread.Items) > limit && r.URL.Query().Get("before") == "" {
 					thread.Items, thread.Older = thread.Items[len(thread.Items)-limit:], true
 				}

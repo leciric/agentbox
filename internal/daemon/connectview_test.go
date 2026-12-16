@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -416,6 +417,11 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 	if err != nil || !chatSays(thread, "Cut 1.4 on Friday.") {
 		t.Fatalf("Desk's session from the synced copy = %+v, %v", thread, err)
 	}
+	// Its options and commands come as [], as every chat's do: null took
+	// the app's agent list down (AgentLine read session.options.find).
+	if thread.Session.State != api.ChatOff || thread.Session.Options == nil || thread.Session.Commands == nil {
+		t.Errorf("Desk's session from the synced copy has session %+v: options and commands must be [], not null", thread.Session)
+	}
 	if _, err := b.client.SendChat(ctx, off[0].Ref, "still there?"); err == nil || !strings.Contains(err.Error(), "Desk is offline") {
 		t.Errorf("writing to Desk's session with it off: %v", err)
 	}
@@ -484,5 +490,43 @@ func TestConnectRefusal(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestFailedCreateIsNoMountedAgent is an offline Connect computer's agents as
+// the remote agent rows here know them: those its lead's notices named, but
+// not a create that failed there, which a notice names by the agent's title
+// ("Lampwright third Oath") and which once showed as an agent of that name.
+func TestFailedCreateIsNoMountedAgent(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), recordingIncus, testConfig{})
+	st := d.srv.store
+	now := time.Now()
+	if err := st.AddProject(ctx, state.Project{Name: "riftbound", Root: t.TempDir(), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	machine := connectOriginPrefix + "phxdcq3ufs"
+	for _, a := range []state.RemoteAgent{
+		{Agent: "agent-116", Title: "Map the Oath cards", Branch: "agentbox/agent-116", Status: state.RemoteWorking},
+		{Agent: "agent-117", Title: "Deck import", Branch: "agentbox/agent-117", Status: state.RemoteFailed},
+		{Agent: "Lampwright third Oath", Title: "Lampwright third Oath", Status: state.RemoteFailed, Summary: "create_agent failed: no disk"},
+		{Agent: "named-by-lead", Title: "Named, failed to create", Status: state.RemoteFailed},
+	} {
+		a.Project, a.MachineID, a.MachineName, a.UpdatedAt = "riftbound", machine, "ab-desktop-3lkg3ki", now
+		if err := st.SaveRemoteAgent(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var names []string
+	for _, a := range d.srv.mountedAgents(ctx, "riftbound") {
+		names = append(names, a.Name)
+		if a.Computer == nil || a.Computer.ID != "phxdcq3ufs" {
+			t.Errorf("%s is on %+v", a.Name, a.Computer)
+		}
+	}
+	slices.Sort(names)
+	if want := []string{"agent-116@phxdcq3ufs", "agent-117@phxdcq3ufs"}; !slices.Equal(names, want) {
+		t.Errorf("mounted agents = %q, want %q: a failed create is no agent", names, want)
 	}
 }

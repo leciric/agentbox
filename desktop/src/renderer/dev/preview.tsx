@@ -192,6 +192,9 @@
 //                           agent-08@h5c1v7l9ds (its computer off), and their sessions
 //                           (&session=builds@h5c1v7l9ds opens the offline one's);
 //                           with &connect=linked the computers show, else they're hidden
+//   ?mounted=offline        an offline Connect computer's agents (agent-116…120@phxdcq3ufs
+//                           and a failed create's title-named row) and lead session, as
+//                           the daemon sends them, chats with null options; with &connect=linked
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)

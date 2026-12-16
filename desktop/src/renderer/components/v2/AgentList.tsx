@@ -31,6 +31,7 @@ import { awaitsApproval, type AgentSt } from '../../lib/leadFirst';
 import { pastAgentsKey } from '../../lib/pastAgents';
 import { projectLabel } from '../../lib/projectName';
 import { displayName, withoutMounted } from '../../lib/agentName';
+import { ErrorBoundary } from '../ErrorBoundary';
 import { OnComputerBadge } from '../OnComputerBadge';
 import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useAgentSession } from '../chat/sessionColor';
@@ -126,26 +127,29 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
   const name = projectLabel(project, projects.data);
 
+  // Each row is kept apart (RowGuard): one agent whose data a row can't
+  // take shows as its title alone, never as the whole list failing.
   const row = ({ agent, st }: { agent: T.Agent; st: AgentSt }) => (
-    <AgentLine
-      key={agent.ref}
-      agent={agent}
-      st={st}
-      active={chat === agent.ref}
-      live={live.has(agent.ref)}
-      pr={rail.prs.get(agent.ref)}
-      fleet={rail.fleetOf.get(agent.ref)}
-      at={rail.lastReport.get(agent.ref)}
-      report={rail.lastSummary.get(agent.ref)}
-      adversarial={latestAdversarial(rail.events, agent.ref)}
-      question={rail.question(agent.ref)}
-      usage={agent.state === 'running' ? usage.get(agent.ref) : undefined}
-      hostMemory={hostMemory}
-      disk={rail.disk.get(agent.ref)}
-      seen={seen.has(agent.ref)}
-      watch={watch}
-      onOpen={onSelect}
-    />
+    <RowGuard key={agent.ref} title={agent.title || displayName(agent)} onOpen={() => onSelect({ kind: 'agent', ref: agent.ref })}>
+      <AgentLine
+        agent={agent}
+        st={st}
+        active={chat === agent.ref}
+        live={live.has(agent.ref)}
+        pr={rail.prs.get(agent.ref)}
+        fleet={rail.fleetOf.get(agent.ref)}
+        at={rail.lastReport.get(agent.ref)}
+        report={rail.lastSummary.get(agent.ref)}
+        adversarial={latestAdversarial(rail.events, agent.ref)}
+        question={rail.question(agent.ref)}
+        usage={agent.state === 'running' ? usage.get(agent.ref) : undefined}
+        hostMemory={hostMemory}
+        disk={rail.disk.get(agent.ref)}
+        seen={seen.has(agent.ref)}
+        watch={watch}
+        onOpen={onSelect}
+      />
+    </RowGuard>
   );
 
   // With several sessions the list is a block per session, the shown one's
@@ -244,7 +248,9 @@ export function AgentList({ project, chat, onSelect, onNewAgent }: { project: st
           </h3>
           <div className="flex flex-col gap-px">
             {[...rail.remoteMoving, ...rail.remoteDone].map((a) => (
-              <RemoteLine key={`${a.machineId}/${a.name}`} project={project} agent={a} />
+              <RowGuard key={`${a.machineId}/${a.name}`} title={a.title || a.name}>
+                <RemoteLine project={project} agent={a} />
+              </RowGuard>
             ))}
           </div>
         </section>
@@ -335,12 +341,12 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const session = thread.data?.session;
   const title = agent.title || displayName(agent);
   const number = /^agent-(\d+)$/.exec(displayName(agent))?.[1];
-  const now = doingNow(t, agent, st, thread.data?.items.at(-1), question, report);
+  const now = doingNow(t, agent, st, thread.data?.items?.at(-1), question, report);
   // With nothing more to say, the row says its state.
   const reason = now.text || (st === 'review' ? t('panel.group.review') : chatLabel(agent).text);
   const load = usage && (usage.cpu !== undefined || usage.memory !== undefined) ? usage : undefined;
   const loadTip = load && t('panel.list.usage', { cpu: (load.cpu ?? 0).toFixed(1), memory: load.memory ? memShort(load.memory) : '–' });
-  const modelOption = session?.options.find((o) => o.category === 'model' && o.type === 'select');
+  const modelOption = session?.options?.find((o) => o.category === 'model' && o.type === 'select');
   const modelChoice = modelOption?.choices.find((c) => c.value === modelOption.value);
   const model = modelOption && (modelChoice ? choiceName(modelChoice) : modelOption.value);
   const context = session?.contextSize ? t('panel.list.contextTip', { percent: Math.round(((session.contextUsed ?? 0) / session.contextSize) * 100), size: humanTokens(session.contextSize).replace(/\.0(?=[KMB])/, '') }) : undefined;
@@ -627,6 +633,27 @@ function useRailAgents(project: string | null) {
   const remoteMoving = remote.filter((a) => ['creating', 'working', 'asking'].includes(a.status));
   const remoteDone = remote.filter((a) => !remoteMoving.includes(a));
   return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, events: events.data, asking, question, mood, showFinished, setShowFinished, remote, remoteMoving, remoteDone };
+}
+
+// RowGuard is one row of the list, which, should it fail to render, is its
+// title alone (and still opens its chat, when it has one) rather than taking
+// the list down with it: another computer's agents come as it last synced
+// them, in whatever shape that daemon had.
+function RowGuard({ title, onOpen, children }: { title: string; onOpen?: () => void; children: React.ReactNode }) {
+  const t = useT();
+  const fallback = (
+    <button
+      type="button"
+      disabled={!onOpen}
+      onClick={onOpen}
+      className="flex w-full min-w-0 flex-col rounded-lg px-2 py-1.5 text-left transition-colors enabled:hover:bg-surface"
+      data-list-row-failed
+    >
+      <span className="w-full truncate text-ui font-medium text-primary">{title}</span>
+      <span className="w-full truncate text-caption text-subtle">{t('panel.list.rowFailed')}</span>
+    </button>
+  );
+  return <ErrorBoundary fallback={fallback}>{children}</ErrorBoundary>;
 }
 
 // RailSkeleton is rows where the agents will be until the first list

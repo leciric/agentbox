@@ -518,6 +518,10 @@ export function buildFixtures(): FixtureData {
     // in this project by the daemon (T.Agent.computer), one on a computer
     // online and one on a computer that is off: its last synced state.
     ...(new URLSearchParams(location.search).get('mounted') === '1' ? mountedAgents() : []),
+    // ?mounted=offline: an offline computer's agents exactly as GET
+    // /v1/agents sends them, from its last synced state: nothing the daemon
+    // leaves out (chat, tags, …) is filled in here.
+    ...(new URLSearchParams(location.search).get('mounted') === 'offline' ? offlineMountedAgents() : []),
   ];
 
   const events: T.AgentEvent[] = [
@@ -2817,6 +2821,27 @@ export function seedVMDisk(queryClient: QueryClient, unmeasured = false): void {
 // own file (dev/review.tsx), which can't be imported here without a cycle.
 export const devRequests: ((method: string, path: string, body?: unknown) => { status: number; body: string; contentType: string } | undefined)[] = [];
 
+// ?mounted=offline: the offline computer's chats as a daemon before this fix
+// answered them (connectview.go's toMount): an agent with a synced record gets
+// its last synced items and a session that is off, whose options and commands
+// came as null; one with none (the title-named row) is refused.
+if (new URLSearchParams(location.search).get('mounted') === 'offline') {
+  devRequests.push((method, path) => {
+    const m = /^\/v1\/agents\/([^/]+)\/([^/?]+)\/chat(?:\?|$)/.exec(path);
+    const name = m ? decodeURIComponent(m[2]) : '';
+    if (method !== 'GET' || !m || !name.endsWith(`@${offlineComputer.id}`)) return undefined;
+    const json = (status: number, body: unknown) => ({ status, body: JSON.stringify(body), contentType: 'application/json' });
+    if (!/^agent-\d+@/.test(name)) return json(503, { error: `${offlineComputer.name} is offline: what it last synced shows, read-only, until it is back` });
+    return json(200, {
+      agent: `${decodeURIComponent(m[1])}/${name}`,
+      seq: 0,
+      session: { state: 'off', tool: '', options: null, commands: null },
+      items: [{ id: 'i1', kind: 'assistant', text: 'Pushed the work in progress and stopped for the night.', createdAt: '2026-12-15T23:40:00-03:00' }],
+      older: true,
+    });
+  });
+}
+
 // filesRequest answers the file panel beside a chat (components/files) with a
 // small worktree, the same for every chat, so Files opens in the preview.
 const devTree: Record<string, [string, boolean][]> = {
@@ -3665,6 +3690,32 @@ export function mountedAgents(): T.Agent[] {
   ];
 }
 
+// offlineComputer is the Connect computer that is off in ?mounted=offline.
+const offlineComputer: T.OnComputer = { id: 'phxdcq3ufs', name: 'ab-desktop-3lkg3ki', online: false };
+
+// offlineMountedAgents are the rows GET /v1/agents gave for a Connect
+// computer that is off (connectview.go's syncedAgents), as JSON has them: the
+// empty strings, the -03:00 times, and the row a failed create's notice once
+// made of an agent's title.
+export function offlineMountedAgents(): T.Agent[] {
+  const computer = offlineComputer;
+  const row = (name: string, title: string, more: Partial<T.Agent>): T.Agent =>
+    ({
+      ref: `${PROJECT}/${name}@${computer.id}`, project: PROJECT, name: `${name}@${computer.id}`, title,
+      instance: '', ai: 'claude', autonomous: false, branch: `agentbox/${name}`, baseRef: 'main', baseCommit: '', worktree: '',
+      source: '', claudeAccount: '', githubAccount: '', interface: 'chat', state: 'stopped', ip: '',
+      createdAt: '2026-12-15T21:04:11-03:00', computer, ...more,
+    }) as T.Agent;
+  return [
+    row('agent-116', 'Map the Oath cards', {}),
+    row('agent-117', 'Deck import from text', { state: 'running', createdAt: '2026-12-16T09:12:40.118-03:00' }),
+    row('agent-118', 'Rune cost curve', { createdAt: '2026-12-16T10:01:02Z' }),
+    row('agent-119', 'Battlefield layout', {}),
+    row('agent-120', 'Card search by keyword', { createdAt: '2026-12-16T11:30:00-03:00' }),
+    row('Lampwright third Oath', 'Lampwright third Oath', { ai: '', interface: '', branch: '', baseRef: '' }),
+  ];
+}
+
 // remoteAgents are agents the lead runs on the user's other machines, one of
 // each status the rail tells apart, one with a long title on a machine with a
 // long name, for the rail's width, and one on a paired AgentBox's computer.
@@ -3739,6 +3790,15 @@ function devSessions(project: string): T.LeadSession[] {
         ...list,
         { project, id: `perf@${studioMac.id}`, ref: `${project}/lead.perf@${studioMac.id}`, topic: 'Dashboard performance', color: 'sky', chat: 'ready', status: 'idle', agents: 1, createdAt: at(7_200_000), activeAt: at(300_000), computer: studioMac },
         { project, id: `builds@${buildBox.id}`, ref: `${project}/lead.builds@${buildBox.id}`, topic: 'Build cache', color: 'rose', chat: 'ready', status: 'idle', agents: 1, createdAt: at(9_200_000), activeAt: at(3_600_000), computer: buildBox },
+      ];
+    }
+    // ?mounted=offline: the offline computer's synced lead session, as
+    // connectview.go's syncedSessions sends it: no colour, no status.
+    if (project === PROJECT && new URLSearchParams(location.search).get('mounted') === 'offline') {
+      const computer = offlineComputer;
+      list = [
+        ...list,
+        { project, id: `main@${computer.id}`, ref: `${project}/lead.main@${computer.id}`, topic: 'main', color: '', chat: 'off', agents: 0, createdAt: '2026-12-16T10:02:11-03:00', activeAt: '2026-12-16T10:02:11-03:00', computer },
       ];
     }
     // ?sessions=1: the project has only the one open, which shows no colour.
