@@ -138,8 +138,8 @@ func placementParam(ctx context.Context, c *api.Client) map[string]any {
 
 func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]any, leadPicksModel bool, ready readyTools) {
 	var models, efforts, openCodeModels []string
-	var openCode, cursorReady, geminiReady, copilotReady bool
-	var cursorModels, geminiModels, copilotModels []api.ChatOptionChoice
+	var openCode, cursorReady, geminiReady, copilotReady, codexReady bool
+	var cursorModels, geminiModels, copilotModels, codexModels []api.ChatOptionChoice
 	// The defaults an agent created with none of these gets, named in the
 	// descriptions below: Settings → Models, with AgentBox's own defaults
 	// under them. The lead's own defaults are another section of Settings and
@@ -174,6 +174,7 @@ func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]an
 		cursorReady, cursorModels = settings.CursorReady, settings.CursorModelChoices
 		geminiReady, geminiModels = settings.GeminiReady, settings.GeminiModelChoices
 		copilotReady, copilotModels = settings.CopilotReady, settings.CopilotModelChoices
+		codexReady, codexModels = settings.CodexReady, settings.CodexModelChoices
 	}
 	// What the project asks of this parameter. The lead's brief says the same
 	// thing at greater length; this is what a model reads at the moment it
@@ -230,6 +231,15 @@ func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]an
 	params = map[string]any{}
 	tools := []string{"claude"}
 	aiDescription := "its AI tool: claude (Claude Code), the default"
+	if codexReady {
+		named := "Codex's own model ids"
+		if len(codexModels) > 0 {
+			named = "one of " + cursorMenu(codexModels)
+		}
+		model += " For ai=\"codex\" it is " + named + "; left out, the model Codex's own configuration names."
+		tools = append(tools, "codex")
+		aiDescription += "; codex (OpenAI's Codex, on the user's ChatGPT or OpenAI login)"
+	}
 	if openCode {
 		named := "OpenCode's provider/model ids"
 		if len(openCodeModels) > 0 {
@@ -289,8 +299,19 @@ func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]an
 	params["permissions"] = choiceOf("autonomous (the default) never asks: its machine is the sandbox. ask stops before every change, "+
 		"only for an agent someone is watching", "autonomous", "ask")
 	effort := str("how hard it thinks, as Claude Code names it; an unknown level is refused, and a model with none ignores it. " +
-		"None for OpenCode or Gemini CLI; a Cursor model's own levels, listed with it; Copilot's low, medium or high on a model that reasons. Leave this out for the effort new agents start on in Settings, else medium.")
+		"None for OpenCode or Gemini CLI; a Cursor or Codex model's own levels, listed with it; Copilot's low, medium or high on a model that reasons. Leave this out for the effort new agents start on in Settings, else medium.")
 	if len(efforts) > 0 {
+		// Codex's levels are its own and include some Claude Code lacks
+		// (minimal, ultra): the enum must take them too.
+		if codexReady {
+			for _, m := range codexModels {
+				for _, level := range m.Efforts {
+					if !slices.Contains(efforts, level) {
+						efforts = append(efforts, level)
+					}
+				}
+			}
+		}
 		effort["enum"] = efforts
 	}
 	params["effort"] = effort
@@ -308,12 +329,12 @@ func chatSettingParams(ctx context.Context, c *api.Client) (params map[string]an
 			", Settings → Models' default, which is also the most you may use: pass any window from " +
 			state.FormatContextWindow(state.MinContextWindow) + " up to " + defaultWindow + ", and a longer one is refused.")
 	}
-	return params, auto, readyTools{openCode: openCode, cursor: cursorReady, gemini: geminiReady, copilot: copilotReady}
+	return params, auto, readyTools{openCode: openCode, cursor: cursorReady, gemini: geminiReady, copilot: copilotReady, codex: codexReady}
 }
 
 // readyTools says which AI tools besides Claude Code an agent could run right
 // now, so create_agent offers only those.
-type readyTools struct{ openCode, cursor, gemini, copilot bool }
+type readyTools struct{ openCode, cursor, gemini, copilot, codex bool }
 
 // goalParams are a goal's parameters: create_agent's and tell_agent's.
 func goalParams() map[string]any {
@@ -441,6 +462,12 @@ func leadAI(ai string, ready readyTools) (string, error) {
 		return "", nil
 	case "claude":
 		return "claude", nil
+	case "codex":
+		if !ready.codex {
+			return "", errors.New("this machine can't run Codex agents: agents have no Codex login (agentbox auth codex, or " +
+				"Settings → Accounts in the app). Create the agent with ai=\"claude\", or ask the user to sign in to Codex first")
+		}
+		return "codex", nil
 	case "opencode":
 		if !ready.openCode {
 			return "", errors.New("this machine can't run OpenCode agents: OpenCode has to be built into the base image " +
@@ -468,7 +495,7 @@ func leadAI(ai string, ready readyTools) (string, error) {
 		}
 		return "copilot", nil
 	default:
-		return "", fmt.Errorf("ai is %q: it is \"claude\" (Claude Code), \"opencode\" (OpenCode), \"cursor\" (Cursor), \"gemini\" (Gemini CLI) or \"copilot\" (GitHub Copilot CLI)", ai)
+		return "", fmt.Errorf("ai is %q: it is \"claude\" (Claude Code), \"codex\" (Codex), \"opencode\" (OpenCode), \"cursor\" (Cursor), \"gemini\" (Gemini CLI) or \"copilot\" (GitHub Copilot CLI)", ai)
 	}
 }
 

@@ -35,10 +35,14 @@ func TestLeadAI(t *testing.T) {
 		{ai: "cursor", ready: true, want: "cursor"},
 		{ai: "Cursor", ready: true, want: "cursor"},
 		{ai: "cursor", ready: false, wantErrIs: "agentbox auth cursor"},
-		{ai: "codex", ready: true, wantErrIs: `ai is "codex"`},
+		// Codex, as `agentbox create --ai codex` takes it: offered once agents
+		// have a Codex login, and refused with the fix when they haven't.
+		{ai: "codex", ready: true, want: "codex"},
+		{ai: "Codex", ready: true, want: "codex"},
+		{ai: "codex", ready: false, wantErrIs: "agentbox auth codex"},
 		{ai: "gpt", wantErrIs: `ai is "gpt"`},
 	} {
-		got, err := leadAI(c.ai, readyTools{openCode: c.ready, cursor: c.ready})
+		got, err := leadAI(c.ai, readyTools{openCode: c.ready, cursor: c.ready, codex: c.ready})
 		switch {
 		case c.wantErrIs != "":
 			if err == nil || !strings.Contains(err.Error(), c.wantErrIs) {

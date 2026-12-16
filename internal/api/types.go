@@ -718,6 +718,13 @@ type Settings struct {
 	CopilotModelChoices []ChatOptionChoice `json:"copilotModelChoices"`
 	CopilotReady        bool               `json:"copilotReady"`
 	DefaultCopilotModel string             `json:"defaultCopilotModel"`
+	// CodexModelChoices is Codex's model catalog, each model with the
+	// reasoning efforts it takes, asked of the Codex agents run in the
+	// background; empty until that has answered once. CodexReady is true
+	// when agents have a Codex login, which is all a Codex agent needs:
+	// every base image has Codex.
+	CodexModelChoices []ChatOptionChoice `json:"codexModelChoices"`
+	CodexReady        bool               `json:"codexReady"`
 	// LastAgentPick is the tool, model and effort last picked in the app's
 	// New agent dialog, which it opens on next time in a project that names
 	// no tool of its own; empty before the first pick.

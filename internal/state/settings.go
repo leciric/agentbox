@@ -119,6 +119,12 @@ const (
 	// default model.
 	SettingCopilotModelChoices = "copilot_model_choices"
 	SettingDefaultCopilotModel = "default_copilot_model"
+	// SettingCodexModelChoices is Codex's model menu, as JSON, each model
+	// with the reasoning efforts it takes: the catalog of the Codex agents
+	// run, asked of it on the host (agent.CodexModels, daemon/codex.go), the
+	// way Cursor's is, since a session's menu has only its running model's
+	// levels.
+	SettingCodexModelChoices = "codex_model_choices"
 	// SettingLastAgentPick is the tool, model and effort the app's New agent
 	// dialog last created an agent with, as JSON ({"ai", "model", "effort"}),
 	// which the dialog opens on in a project that names no tool. It is the

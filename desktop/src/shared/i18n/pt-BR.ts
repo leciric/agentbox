@@ -4004,6 +4004,8 @@ export const ptBR: Messages = {
   'project.newAgent.geminiModelHint': 'Um dos modelos do Gemini CLI.',
   'project.newAgent.geminiDefault': 'Padrão (Configurações → Modelos)',
   'project.newAgent.copilotModelHint': 'Um dos modelos do seu plano do Copilot.',
+  'project.newAgent.codexModelHint': 'Um dos modelos do Codex.',
+  'project.newAgent.codexDefault': 'Padrão do Codex',
   'project.newAgent.copilotDefault': 'Padrão (Configurações → Modelos)',
   'settings.entry.cursor-model.label': 'Modelo dos novos agentes do Cursor',
   'settings.entry.cursor-model.keywords': 'cursor modelo auto composer padrão',

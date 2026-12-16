@@ -472,6 +472,10 @@ pub struct Settings {
     pub copilot_ready: bool,
     #[serde(rename = "defaultCopilotModel")]
     pub default_copilot_model: String,
+    #[serde(rename = "codexModelChoices", deserialize_with = "nullable")]
+    pub codex_model_choices: Vec<ChatOptionChoice>,
+    #[serde(rename = "codexReady")]
+    pub codex_ready: bool,
     #[serde(rename = "lastAgentPick")]
     pub last_agent_pick: AgentPick,
     #[serde(rename = "firstRun")]

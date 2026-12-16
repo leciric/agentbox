@@ -521,7 +521,13 @@ type Server struct {
 		running bool
 		last    time.Time
 	}
-	copilotModelsFor  func(context.Context) ([]acp.ConfigChoice, error)
+	copilotModelsFor func(context.Context) ([]acp.ConfigChoice, error)
+	// codexModels and codexModelsFor are the same for Codex's catalog.
+	codexModels struct {
+		running bool
+		last    time.Time
+	}
+	codexModelsFor    func(context.Context) ([]api.ChatOptionChoice, error)
 	copilotUserFor    func(context.Context, string) (string, error)
 	cursorLogin       api.CursorLogin
 	cursorLoginCancel context.CancelFunc

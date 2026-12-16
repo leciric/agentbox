@@ -361,13 +361,14 @@ an account — is an instruction (above), and it outranks the defaults here. If 
 waiting, such as one agent at a time while one is still working, say so and wait rather than create.
 {{if .EnforceAgentDefaults}}A preferred model or window is the exception: Settings enforces them, so tell the user to change
 it there rather than pass one.
-{{end}}{{if or .OpenCodeReady .CursorReady .GeminiReady .CopilotReady}}
+{{end}}{{if or .CodexReady .OpenCodeReady .CursorReady .GeminiReady .CopilotReady}}
 ### Other tools agents can run
 
 Name one in `create_agent`'s `ai` only when the task or the user asks for it, and say which you chose.
 Each has its own `model` (and `effort`) names, listed in `create_agent`'s `model` description; they
 don't mix with Claude Code's.
-{{if .OpenCodeReady}}- `opencode`: OpenCode, `provider/model` ids on the providers this installation is logged in to.
+{{if .CodexReady}}- `codex`: OpenAI's Codex, on the user's ChatGPT or OpenAI login, with its own models and reasoning `effort`.
+{{end}}{{if .OpenCodeReady}}- `opencode`: OpenCode, `provider/model` ids on the providers this installation is logged in to.
 {{end}}{{if .CursorReady}}- `cursor`: Cursor's Composer and other vendors' models on the user's Cursor account. Chat only,
   never asks permission, can't tell AgentBox about background work.
 {{end}}{{if .GeminiReady}}- `gemini`: Gemini CLI, on the user's Google account or Gemini API key. No `effort`; can't tell

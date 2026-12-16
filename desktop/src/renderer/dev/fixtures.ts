@@ -1806,7 +1806,7 @@ export function seedQueryClient(queryClient: QueryClient, data: FixtureData): vo
   }
   devState.auth = {
     claude: true,
-    codex: false,
+    codex: true,
     opencode: false,
     cursor: false,
     gemini: false,
@@ -2169,6 +2169,14 @@ let defaultsSettings = {
   geminiReady: false,
   defaultGeminiModel: '',
   copilotModelChoices: [],
+  // Codex's catalog as `codex debug models` names it (agent.CodexModels).
+  codexModelChoices: [
+    { value: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] },
+    { value: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+    { value: 'gpt-6-luna', name: 'GPT-6-Luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { value: 'gpt-5.5', name: 'GPT-5.5', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  ],
+  codexReady: true,
   copilotReady: false,
   defaultCopilotModel: '',
   lastAgentPick: { ai: '', model: '', effort: '' },

@@ -1145,3 +1145,27 @@ func TestRenderDesktopSubagent(t *testing.T) {
 		}
 	}
 }
+
+// A lead whose agents have a Codex login is told it may create Codex agents,
+// and one whose agents have none isn't.
+func TestRenderLeadCodexReady(t *testing.T) {
+	lead := func(ready bool) string {
+		t.Helper()
+		got, err := brief.RenderLead(brief.LeadData{
+			Project: "pawly", Root: "/src/pawly",
+			Worktree: "/home/dev/.local/share/agentbox/worktrees/pawly/lead",
+			BaseRef:  "main", Autonomy: "ask", CanSpawn: true, CodexReady: ready,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	const says = "- `codex`: OpenAI's Codex"
+	if on := lead(true); !strings.Contains(on, says) || !strings.Contains(on, "### Other tools agents can run") {
+		t.Error("with a Codex login, the lead's brief doesn't offer Codex agents")
+	}
+	if off := lead(false); strings.Contains(off, says) || strings.Contains(off, "### Other tools agents can run") {
+		t.Error("with no Codex login, the lead's brief offers Codex agents")
+	}
+}

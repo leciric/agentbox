@@ -1345,8 +1345,8 @@ func (c *conversation) modelNamedOutsideMenu(id, value string) bool {
 }
 
 // modelMenuSetting is where a tool's remembered model menu is stored, and
-// whether it has one at all. Codex keeps its own menu and AgentBox remembers
-// none for it.
+// whether it has one at all. Codex's, like Cursor's, is the daemon's to
+// remember (SettingCodexModelChoices), with each model's efforts.
 func modelMenuSetting(ai string) (string, bool) {
 	switch ai {
 	case "claude":
@@ -1359,6 +1359,8 @@ func modelMenuSetting(ai string) (string, bool) {
 		return state.SettingGeminiModelChoices, true
 	case "copilot":
 		return state.SettingCopilotModelChoices, true
+	case "codex":
+		return state.SettingCodexModelChoices, true
 	}
 	return "", false
 }

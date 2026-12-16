@@ -590,6 +590,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		AgentDefaultWindow:       strings.ToLower(state.FormatContextWindow(defWindow)),
 		EnforceAgentDefaults:     enforced,
 		ModelMenu:                models,
+		CodexReady:               m.CodexReady(),
 		OpenCodeReady:            openCodeReady,
 		CursorReady:              m.CursorReady(),
 		GeminiReady:              m.GeminiReady(),

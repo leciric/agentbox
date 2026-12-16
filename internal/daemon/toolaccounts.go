@@ -237,6 +237,9 @@ func (s *Server) saveToolAccount(w http.ResponseWriter, r *http.Request) error {
 	if tool == credentials.ToolCopilot {
 		s.refreshCopilotModels(true)
 	}
+	if tool == credentials.ToolCodex {
+		s.refreshCodexModels(false)
+	}
 	s.followAllToolAccounts(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -287,6 +290,9 @@ func (s *Server) setDefaultToolAccount(w http.ResponseWriter, r *http.Request) e
 	}
 	if tool == credentials.ToolCopilot {
 		s.refreshCopilotModels(true)
+	}
+	if tool == credentials.ToolCodex {
+		s.refreshCodexModels(false)
 	}
 	s.followAllToolAccounts(r.Context())
 	w.WriteHeader(http.StatusNoContent)

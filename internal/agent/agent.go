@@ -175,9 +175,9 @@ func (m *Manager) chosenSetting(ctx context.Context, explicit *string, project, 
 // anything is built. It validates as much as can honestly be known here and no
 // more:
 //
-//   - They are Claude Code settings. A Codex agent or a shell-only agent has
-//     no chat options to seed, so asking for a model there is refused instead
-//     of stored somewhere nothing will read it.
+//   - Each tool takes its own names, checked below as far as each allows. A
+//     shell-only agent has no chat options to seed, so asking for a model
+//     there is refused instead of stored somewhere nothing will read it.
 //   - An empty choice is refused. Leaving the field out is how you ask for the
 //     installation's setting; sending "" is a mistake worth seeing.
 //   - The model is not checked against the account's menu. The adapter
@@ -230,6 +230,27 @@ func (m *Manager) ChatChoices(ctx context.Context, ai string, model, effort *str
 		}
 		return nil
 	}
+	if ai == "codex" {
+		// Codex has models and reasoning efforts, both its own names
+		// (codex-acp's "model" and "reasoning_effort" options). The model
+		// isn't checked against a menu, as for the other tools: which models
+		// a login can run is Codex's answer. A level is checked against the
+		// model's own when Codex's catalog names them both, since codex-acp
+		// drops a level its model lacks without a word.
+		for name, chosen := range map[string]*string{"model": model, "effort": effort} {
+			if chosen != nil && strings.TrimSpace(*chosen) == "" {
+				return fmt.Errorf("an empty %s isn't a choice: leave it out to use the %s Codex agents start on", name, name)
+			}
+		}
+		if model == nil || effort == nil {
+			return nil
+		}
+		menu, err := m.Store.Setting(ctx, state.SettingCodexModelChoices)
+		if err != nil {
+			return err
+		}
+		return codexEffortOffered(menu, strings.TrimSpace(*model), strings.TrimSpace(*effort))
+	}
 	if ai == "gemini" {
 		// Gemini CLI has a model and no effort: its ACP mode offers no
 		// thinking setting. Its models aren't checked here either: the
@@ -243,7 +264,7 @@ func (m *Manager) ChatChoices(ctx context.Context, ai string, model, effort *str
 		return nil
 	}
 	if ai != "claude" {
-		return fmt.Errorf("the model and the effort are Claude Code settings, and %s agents have none: leave them out", ai)
+		return fmt.Errorf("unknown AI tool %q: it has no model or effort to choose", ai)
 	}
 	for name, chosen := range map[string]*string{"model": model, "effort": effort} {
 		if chosen != nil && strings.TrimSpace(*chosen) == "" {
@@ -854,20 +875,13 @@ func (m *Manager) build(ctx context.Context, pl plan) (state.Agent, error) {
 			return fail("chat defaults", err)
 		}
 	}
-	// OpenCode has no installation-wide default model of its own — its models
-	// are a provider's, not a plan's — so only a model chosen for this one
-	// agent, or by its project, is stored. The chat applies it over ACP when
-	// the session starts. Codex has neither: only the project's permission
-	// mode, when it names one.
+	// OpenCode and Codex have no installation-wide default model of their
+	// own — OpenCode's models are a provider's, and Codex's config names its
+	// own — so only a model chosen for this one agent, or by its project, is
+	// stored, and for Codex its reasoning effort the same way. The chat
+	// applies them over ACP when the session starts.
 	if a.AI == "opencode" || a.AI == "codex" {
-		projectModel, _, _, projectMode := pl.project.AgentDefaults(a.AI)
-		options := map[string]string{}
-		if pl.model != nil {
-			options["model"] = strings.TrimSpace(*pl.model)
-		} else if projectModel != "" && a.AI == "opencode" {
-			options["model"] = projectModel
-		}
-		setModeKind(options, projectMode)
+		options := codexOrOpenCodeChatDefaults(a.AI, pl.project, pl.model, pl.effort)
 		if len(options) > 0 {
 			if err := m.Store.SaveChat(ctx, a.Project, a.Name, state.Chat{Options: options}); err != nil {
 				return fail("chat defaults", err)
@@ -1204,6 +1218,12 @@ func (m *Manager) OpenCodeReady(ctx context.Context) (bool, error) {
 // in a machine that still lacks it), so only the sign-in decides.
 func (m *Manager) CursorReady() bool { return m.Creds.HasCursorLogin("") }
 
+// CodexReady reports whether an agent could run Codex right now. Every base
+// image has it (or gets it from image.UpdateTools; Create says so until
+// then), so only a stored login decides: the default is the first account
+// there is, so this is true whenever any Codex account is.
+func (m *Manager) CodexReady() bool { return m.Creds.HasCodexLogin("") }
+
 // GeminiReady reports whether an agent could run Gemini CLI right now. Every
 // base image has it (or gets it from image.UpdateTools, and a chat installs
 // it in a machine that still lacks it), so only the login decides.
@@ -1258,6 +1278,34 @@ func (m *Manager) cursorChatDefaults(ctx context.Context, p state.Project, model
 	}
 	return options, nil
 }
+
+// codexOrOpenCodeChatDefaults is the chat options a new OpenCode or Codex
+// agent of p starts with: the model chosen for it, else the project's, and for
+// Codex the reasoning effort the same way (codex-acp's own option id), which,
+// belonging to a model, isn't carried over to a model chosen for this one
+// agent; and the project's permission mode.
+func codexOrOpenCodeChatDefaults(ai string, p state.Project, model, effort *string) map[string]string {
+	projectModel, projectEffort, _, projectMode := p.AgentDefaults(ai)
+	options := map[string]string{}
+	if model != nil {
+		options["model"] = strings.TrimSpace(*model)
+	} else if projectModel != "" {
+		options["model"] = projectModel
+	}
+	if ai == "codex" {
+		if effort != nil {
+			options[CodexEffortOption] = strings.TrimSpace(*effort)
+		} else if v := strings.TrimSpace(projectEffort); v != "" && model == nil {
+			options[CodexEffortOption] = v
+		}
+	}
+	setModeKind(options, projectMode)
+	return options
+}
+
+// CodexEffortOption is the id codex-acp gives its reasoning effort option,
+// which a chat's stored options are keyed by.
+const CodexEffortOption = "reasoning_effort"
 
 // toolChatDefaults is the chat options a new Gemini CLI or Copilot agent of p
 // starts with: the model chosen for it, else the project's, else Settings →

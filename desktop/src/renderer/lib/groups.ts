@@ -114,8 +114,12 @@ export function variants(settings: T.Settings | undefined, auth: T.AuthStatus | 
     for (const c of choices) out.push({ value: `${ai}|${c.value}`, ai, model: c.value, label: `${toolName(ai)} · ${strip(c.name || c.value)}` });
   };
   if (auth?.claude !== false) add('claude', settings?.claudeModelChoices);
-  // Codex takes no model from AgentBox: it runs the one its login has.
-  if (auth?.codex) out.push({ value: 'codex|', ai: 'codex', model: '', label: toolName('codex') });
+  // Codex on each model of its catalog once the daemon has it, else on the
+  // model its own configuration names.
+  if (auth?.codex) {
+    if (settings?.codexModelChoices?.length) add('codex', settings.codexModelChoices);
+    else out.push({ value: 'codex|', ai: 'codex', model: '', label: toolName('codex') });
+  }
   if (auth?.opencode) add('opencode', settings?.openCodeModelChoices);
   if (auth?.cursor) add('cursor', settings?.cursorModelChoices);
   if (auth?.gemini) add('gemini', settings?.geminiModelChoices);

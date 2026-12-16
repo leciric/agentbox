@@ -4003,6 +4003,8 @@ export const enUS = {
   'project.newAgent.geminiModelHint': 'One of Gemini CLI’s models.',
   'project.newAgent.geminiDefault': 'Default (Settings → Models)',
   'project.newAgent.copilotModelHint': 'One of the models of your Copilot plan.',
+  'project.newAgent.codexModelHint': 'One of Codex’s models.',
+  'project.newAgent.codexDefault': 'Codex’s default',
   'project.newAgent.copilotDefault': 'Default (Settings → Models)',
   'settings.entry.cursor-model.label': 'Model for new Cursor agents',
   'settings.entry.cursor-model.keywords': 'cursor model auto composer default',

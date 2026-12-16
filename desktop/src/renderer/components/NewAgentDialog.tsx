@@ -147,12 +147,22 @@ export function NewAgentDialog({
   const geminiModels = settings.data?.geminiModelChoices ?? [];
   // GitHub Copilot CLI's, the same way: "" is its own default.
   const copilotModels = settings.data?.copilotModelChoices ?? [];
+  // Codex's catalog, each model with the reasoning efforts it takes, as
+  // Cursor's: "" is the model Codex's own configuration names.
+  const codexModels = settings.data?.codexModelChoices ?? [];
   // What the project names for agents on the tool picked, which the daemon
   // applies to whatever is left on its default (Project.agentTool).
   const projectDefaults = selected ? projectAgentDefaults(selected, form.ai) : { model: '', effort: '', window: '' };
   const cursorModel = form.model || projectDefaults.model || settings.data?.defaultCursorModel || '';
   const cursorEfforts = cursorModels.find((c) => c.value === cursorModel)?.efforts ?? [];
   const cursorEffort = cursorEfforts.includes(form.effort) ? form.effort : '';
+  // Codex's levels are its model's: with none picked (its own default), every
+  // level any of its models takes, since which one it runs isn't known here.
+  const codexModel = form.model || projectDefaults.model;
+  const codexEfforts = codexModel
+    ? (codexModels.find((c) => c.value === codexModel)?.efforts ?? [])
+    : [...new Set(codexModels.flatMap((c) => c.efforts ?? []))];
+  const codexEffort = codexEfforts.includes(form.effort) ? form.effort : '';
   // Cursor has no command-line interface to work with: only its chat.
   const iface = form.ai === 'cursor' ? 'chat' : form.iface;
   const fallbackModel = settingLabel(modelChoices, projectDefaults.model || settings.data?.defaultClaudeModel || '', 'opus');
@@ -182,8 +192,15 @@ export function NewAgentDialog({
         autonomous: form.autonomous,
         // Left out when nothing was picked, so the model and effort new agents
         // start on apply. "" would be a choice of no model at all, and is refused.
-        model: form.ai === 'claude' || form.ai === 'opencode' || form.ai === 'cursor' || form.ai === 'gemini' || form.ai === 'copilot' ? form.model || undefined : undefined,
-        effort: form.ai === 'claude' ? form.effort || undefined : form.ai === 'cursor' ? cursorEffort || undefined : undefined,
+        model: form.ai !== 'none' ? form.model || undefined : undefined,
+        effort:
+          form.ai === 'claude'
+            ? form.effort || undefined
+            : form.ai === 'cursor'
+              ? cursorEffort || undefined
+              : form.ai === 'codex'
+                ? codexEffort || undefined
+                : undefined,
         contextWindow: form.ai === 'claude' ? contextWindow || undefined : undefined,
         from: form.from.trim() || undefined,
         clean: form.clean || undefined,
@@ -362,7 +379,8 @@ export function NewAgentDialog({
                     role="radio"
                     aria-checked={form.ai === tool.ai}
                     data-ai={tool.ai}
-                    onClick={() => set('ai', tool.ai)}
+                    // A model and effort are one tool's names: another tool's would be refused, or run on something else.
+                    onClick={() => setForm((f) => (f.ai === tool.ai ? f : { ...f, ai: tool.ai, model: '', effort: '', contextWindow: '' }))}
                     className={cn(
                       'flex items-center gap-2.5 rounded-xl border border-line bg-surface-faint px-3 py-2.5 text-left transition hover:border-line-vivid hover:bg-surface',
                       form.ai === tool.ai && 'border-brand-400/50 bg-brand-500/10',
@@ -491,6 +509,34 @@ export function NewAgentDialog({
                         <Select id="agent-cursor-effort" value={cursorEffort} onChange={(value) => set('effort', value)}>
                           <SelectOption value="">{t('project.newAgent.cursorEffortDefault')}</SelectOption>
                           {cursorEfforts.map((level) => (
+                            <SelectOption key={level} value={level}>
+                              {level}
+                            </SelectOption>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
+                  </div>
+                )}
+                {form.ai === 'codex' && (
+                  <div className="grid grid-cols-2 gap-4">
+                    <Field label={t('project.newAgent.modelLabel')} htmlFor="agent-codex-model" hint={t('project.newAgent.codexModelHint')}>
+                      <Select id="agent-codex-model" value={form.model} onChange={(value) => setForm((f) => ({ ...f, model: value, effort: '' }))}>
+                        <SelectOption value="">
+                          {projectDefaults.model ? t('project.newAgent.defaultOption', { value: settingLabel(codexModels, projectDefaults.model, '') }) : t('project.newAgent.codexDefault')}
+                        </SelectOption>
+                        {codexModels.map((choice) => (
+                          <SelectOption key={choice.value} value={choice.value}>
+                            {choiceName(choice) || choice.value}
+                          </SelectOption>
+                        ))}
+                      </Select>
+                    </Field>
+                    {codexEfforts.length > 0 && (
+                      <Field label={t('project.newAgent.effortLabel')} htmlFor="agent-codex-effort" hint={t('project.newAgent.effortHint')}>
+                        <Select id="agent-codex-effort" value={codexEffort} onChange={(value) => set('effort', value)}>
+                          <SelectOption value="">{t('project.newAgent.cursorEffortDefault')}</SelectOption>
+                          {codexEfforts.map((level) => (
                             <SelectOption key={level} value={level}>
                               {level}
                             </SelectOption>
