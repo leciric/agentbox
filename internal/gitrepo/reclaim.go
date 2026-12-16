@@ -151,7 +151,7 @@ func IgnoredDirs(worktree string) ([]string, error) {
 	cmd.Stdin = strings.NewReader(strings.Join(listed, "\x00") + "\x00")
 	b, err := cmd.Output()
 	var exit *exec.ExitError
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) { // 1: none ignored
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1: none ignored
 		return nil, err
 	}
 	var dirs []string
