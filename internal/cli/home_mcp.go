@@ -149,7 +149,7 @@ func homeTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"description": "one entry per agent, in order (A, B, C…)",
 					"items": object([]string{"ai"}, map[string]any{
 						"ai":    choiceOf("the AI tool: claude (Claude Code), codex, opencode, cursor, gemini (Gemini CLI) or copilot (GitHub Copilot CLI)", "claude", "codex", "opencode", "cursor", "gemini", "copilot"),
-						"model": str("its model, like \"opus\" or \"sonnet\" for Claude Code; leave it out for the default, and always for Codex"),
+						"model": str("its model, like \"opus\" or \"sonnet\" for Claude Code; or one of Codex's for codex; leave it out for the default"),
 					})},
 			}),
 			Run: func(args json.RawMessage) (string, error) {

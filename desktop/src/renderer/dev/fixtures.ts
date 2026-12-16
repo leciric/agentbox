@@ -2169,6 +2169,8 @@ let defaultsSettings = {
   geminiReady: false,
   defaultGeminiModel: '',
   copilotModelChoices: [],
+  codexModelChoices: [],
+  codexReady: false,
   copilotReady: false,
   defaultCopilotModel: '',
   lastAgentPick: { ai: '', model: '', effort: '' },

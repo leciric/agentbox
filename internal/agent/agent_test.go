@@ -471,7 +471,12 @@ func TestChatChoicesRefusesWhatCouldNotApply(t *testing.T) {
 		wantErr       string
 	}{
 		{name: "nothing chosen", ai: "claude"},
-		{name: "a model for a Codex agent", ai: "codex", model: choice("haiku"), wantErr: "Claude Code settings"},
+		// Codex takes its own model and reasoning effort (codex-acp's
+		// "model" and "reasoning_effort"), as `agentbox create --ai codex
+		// --model` asks for.
+		{name: "a model for a Codex agent", ai: "codex", model: choice("gpt-6.3-astra")},
+		{name: "a model and effort for a Codex agent", ai: "codex", model: choice("gpt-6.3-astra"), effort: choice("xhigh")},
+		{name: "an empty Codex model", ai: "codex", model: choice(" "), wantErr: "an empty model isn't a choice"},
 		{name: "an effort for a shell-only agent", ai: "none", effort: choice("low"), wantErr: "no AI tool"},
 		{name: "an empty model", ai: "claude", model: choice(""), wantErr: "an empty model isn't a choice"},
 		{name: "an empty effort", ai: "claude", effort: choice("  "), wantErr: "an empty effort isn't a choice"},
@@ -975,6 +980,72 @@ func TestOpenCodeReady(t *testing.T) {
 // session starts, and never mixed up with Claude Code's settings. OpenCode has
 // no effort at all, and no installation-wide model either — only what was
 // chosen for this one agent is stored.
+func TestCodexAgentModelAndEffortAreStored(t *testing.T) {
+	f := setup(t, fakeIncus(t, `case "$1" in
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.7"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.8"}]}}}},{"name":"ab-hello-stack-agent-05","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.9"}]}}}}]' ;;
+  query)
+    case "$2" in
+      */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
+      */snapshots) echo '[]' ;;
+      *) echo '{"config": {"user.agentbox.tools": "`+image.Pin("codex")+`"}, "devices": {}, "status": "Running", "state": {"network": {"eth0": {"addresses": [{"family": "inet", "address": "10.0.0.5"}]}}}}' ;;
+    esac ;;
+esac
+exit 0`))
+	ctx := context.Background()
+	choice := func(v string) *string { return &v }
+	if err := f.m.Creds.SaveToolAccount("codex", "", "work", []byte(`{"OPENAI_API_KEY":"sk-test"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.m.CodexReady() {
+		t.Error("CodexReady with a Codex account named work")
+	}
+	options := func(a state.Agent) map[string]string {
+		t.Helper()
+		chat, err := f.st.Chat(ctx, a.Project, a.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chat.Options
+	}
+
+	// The model and effort chosen are stored under codex-acp's own option
+	// ids, for the chat to set when the session starts.
+	chosen, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex", CodexAccount: "work", Model: choice("gpt-6.3-astra"), Effort: choice("xhigh")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(chosen); got["model"] != "gpt-6.3-astra" || got[agent.CodexEffortOption] != "xhigh" || got["effort"] != "" {
+		t.Errorf("with a Codex model and effort chosen: %+v", got)
+	}
+	// Nothing chosen: Codex's own configuration decides, and nothing of
+	// Claude Code's is seeded.
+	if err := f.st.SetSetting(ctx, state.SettingDefaultClaudeModel, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(plain); len(got) != 0 {
+		t.Errorf("with nothing chosen: %+v, want nothing stored", got)
+	}
+
+	// With Codex's catalog known, an effort the model doesn't take is
+	// refused here: codex-acp would drop it without a word.
+	if err := f.st.SetSetting(ctx, state.SettingCodexModelChoices, `[{"value":"gpt-5.5","efforts":["low","medium","high","xhigh"]}]`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-5.5"), choice("ultra")); err == nil || !strings.Contains(err.Error(), "takes low, medium, high, xhigh") {
+		t.Errorf("an effort gpt-5.5 lacks: %v", err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-5.5"), choice("high")); err != nil {
+		t.Errorf("an effort gpt-5.5 takes: %v", err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-7-unlisted"), choice("ultra")); err != nil {
+		t.Errorf("a model the catalog doesn't know is Codex's to judge: %v", err)
+	}
+}
+
 func TestOpenCodeAgentModelIsStored(t *testing.T) {
 	f := setup(t, fakeIncus(t, `case "$1" in
   list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.7"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.8"}]}}}},{"name":"ab-hello-stack-agent-05","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.9"}]}}}}]' ;;

@@ -212,6 +212,9 @@ type LeadData struct {
 	// names a model worth naming. Never empty for a Claude lead: the pinned
 	// list alone is enough before any chat has started.
 	ModelMenu []string
+	// CodexReady is whether agents have a Codex login, so the lead may
+	// create Codex agents. Its models are create_agent's to list.
+	CodexReady bool
 	// OpenCodeReady is whether agents can actually run OpenCode: the base
 	// image has it and there is a login. Its models aren't listed here (about
 	// 190 of them, resent on every call): create_agent's description names them.

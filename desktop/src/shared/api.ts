@@ -256,6 +256,8 @@ export interface Settings {
   copilotModelChoices: ChatOptionChoice[];
   copilotReady: boolean;
   defaultCopilotModel: string;
+  codexModelChoices: ChatOptionChoice[];
+  codexReady: boolean;
   lastAgentPick: AgentPick;
   firstRun: boolean;
   resumeAfterLimit: boolean;

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -270,5 +271,38 @@ func TestLeadFeatures(t *testing.T) {
 	}
 	if _, err := byName["list_resources"].Run(json.RawMessage(`{"kind":"features","offer":"teleportation"}`)); err == nil {
 		t.Error("offered a feature the catalogue doesn't have")
+	}
+}
+
+// TestCreateAgentOffersCodex: create_agent's ai lists codex once agents have
+// a Codex login, its model description names Codex's catalog with each
+// model's levels, and the effort enum takes Codex's levels Claude Code lacks.
+// Without a login, codex is left out, as every other tool is.
+func TestCreateAgentOffersCodex(t *testing.T) {
+	settings := api.Settings{
+		ClaudeEffortChoices: []api.ChatOptionChoice{{Value: "low"}, {Value: "high"}},
+		CodexReady:          true,
+		CodexModelChoices:   []api.ChatOptionChoice{{Value: "gpt-6.3-astra", Efforts: []string{"low", "xhigh", "ultra"}}},
+	}
+	tools, _ := leadToolsAgainst(t, settings)
+	props := tools["create_agent"].Schema["properties"].(map[string]any)
+	ai, _ := props["ai"].(map[string]any)
+	if ai == nil || !slices.Contains(ai["enum"].([]string), "codex") {
+		t.Fatalf("create_agent's ai with a Codex login = %v, want codex among its values", ai)
+	}
+	model := props["model"].(map[string]any)["description"].(string)
+	if !strings.Contains(model, `ai="codex"`) || !strings.Contains(model, "gpt-6.3-astra (effort: low, xhigh, ultra)") {
+		t.Errorf("create_agent's model description doesn't name Codex's models: %q", model)
+	}
+	efforts := props["effort"].(map[string]any)["enum"].([]string)
+	if !slices.Contains(efforts, "ultra") || !slices.Contains(efforts, "xhigh") || !slices.Contains(efforts, "high") {
+		t.Errorf("create_agent's effort enum = %v, want Claude Code's and Codex's levels", efforts)
+	}
+
+	settings.CodexReady = false
+	tools, _ = leadToolsAgainst(t, settings)
+	props = tools["create_agent"].Schema["properties"].(map[string]any)
+	if ai, ok := props["ai"].(map[string]any); ok && slices.Contains(ai["enum"].([]string), "codex") {
+		t.Errorf("create_agent offers codex with no Codex login: %v", ai["enum"])
 	}
 }

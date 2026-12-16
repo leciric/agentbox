@@ -31,8 +31,7 @@ func variantSettings(settings map[string]any, ready readyTools) map[string]any {
 		effort["enum"] = e["enum"]
 	}
 	out := map[string]any{
-		"ai": choiceOf("your own tool by default, as create_agent; codex runs on the model its login has, so give it no model or effort, when this "+
-			"machine is signed in to Codex", tools...),
+		"ai":             choiceOf("your own tool by default, as create_agent; codex when this machine is signed in to Codex", tools...),
 		"model":          str("as create_agent's model, for this agent's tool"),
 		"effort":         effort,
 		"context_window": str("as create_agent's context_window"),

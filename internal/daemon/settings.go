@@ -708,6 +708,15 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	// Codex's catalog, asked of the Codex agents run (refreshCodexModels).
+	codexModels, err := s.rememberedMenu(r, state.SettingCodexModelChoices)
+	if err != nil {
+		return api.Settings{}, err
+	}
+	codexReady := s.manager(nil).CodexReady()
+	if codexReady {
+		s.refreshCodexModels(false)
+	}
 	var lastPick api.AgentPick
 	if raw, err := s.store.Setting(r.Context(), state.SettingLastAgentPick); err != nil {
 		return api.Settings{}, err
@@ -904,6 +913,8 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		DefaultGeminiModel:  geminiModel,
 		CopilotModelChoices: copilotModels,
 		CopilotReady:        copilotReady,
+		CodexModelChoices:   codexModels,
+		CodexReady:          codexReady,
 		DefaultCopilotModel: copilotModel,
 		LastAgentPick:       lastPick,
 		FirstRun:            firstRun,
