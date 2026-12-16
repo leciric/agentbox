@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"agentbox/internal/acp"
@@ -411,43 +410,26 @@ func (quietClient) Request(_ string, _ json.RawMessage, reply func(any, error)) 
 	reply(nil, errors.New("not offered"))
 }
 
-// LeadSessionMCP is the MCP servers a Gemini CLI lead's ACP session starts
-// with: AgentBox's own tools and the project's connectors, the same ones
-// leadGeminiSettings writes into its settings.json. A lead has no machine to
-// keep that file in, and Gemini CLI leaves a server out of its tools without
-// a word when it can't start one it read from there, so the lead is given
-// them in the session request itself, as the Home chat is. Each carries what
-// `agentbox mcp` needs to find the daemon, rather than counting on Gemini CLI
-// handing on the environment it was started with. nil for any other tool,
-// whose configuration the session reads.
-func (m *Manager) LeadSessionMCP(ctx context.Context, a state.Agent) ([]acp.McpServer, error) {
-	socket := m.LeadSocket(a)
-	if a.AI != "gemini" || !a.IsLead() || socket == "" || m.Binary == "" {
-		return nil, nil
+// leadGeminiEnv is env, for one of a Gemini CLI lead's MCP servers in its
+// settings.json, with what `agentbox mcp` needs to find the daemon rather than
+// counting on Gemini CLI handing on the environment it was started with: it
+// leaves a server out of its tools without a word when it can't start one.
+// The servers are given only there, never again in the ACP session request:
+// Gemini CLI takes an entry there over the same name in settings.json, without
+// its timeout (geminiMCPTimeout), which ACP has no field for, so a tool waiting
+// on a person (request_credential, agentbox ask) would fail after ten minutes.
+func leadGeminiEnv(env map[string]string) map[string]string {
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
 	}
-	names, err := m.connectorNames(ctx, a)
-	if err != nil {
-		return nil, err
+	// Where `agentbox mcp` finds out it runs inside AgentBox, not on a front
+	// end that would forward it to a VM (hostvm.Front).
+	env["AGENTBOX_FRONT_END"] = "host"
+	for _, name := range []string{hostos.Env, hostos.HomeEnv} {
+		if v := os.Getenv(name); v != "" {
+			env[name] = v
+		}
 	}
-	var out []acp.McpServer
-	for _, s := range stdioServers(m.leadMCPServers(socket, names)) {
-		env := maps.Clone(s.env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		// Where `agentbox mcp` finds out it runs inside AgentBox, not on a
-		// front end that would forward it to a VM (hostvm.Front).
-		env["AGENTBOX_FRONT_END"] = "host"
-		for _, name := range []string{hostos.Env, hostos.HomeEnv} {
-			if v := os.Getenv(name); v != "" {
-				env[name] = v
-			}
-		}
-		server := acp.McpServer{Name: s.name, Command: s.command, Args: s.args, Env: []acp.EnvVariable{}}
-		for _, k := range slices.Sorted(maps.Keys(env)) {
-			server.Env = append(server.Env, acp.EnvVariable{Name: k, Value: env[k]})
-		}
-		out = append(out, server)
-	}
-	return out, nil
+	return env
 }

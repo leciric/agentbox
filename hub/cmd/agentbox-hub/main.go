@@ -234,6 +234,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				defer close(drained)
 				<-ctx.Done()
 				start := time.Now()
+				// Unready at once, while the hub's AgentBox stops
+				// through it: the Service stops sending it new requests.
+				s.StopReady()
 				select {
 				case <-agentboxStopped:
 				case <-time.After(agentboxStopWait):

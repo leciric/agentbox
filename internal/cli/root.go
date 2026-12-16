@@ -118,6 +118,12 @@ var neededGroups = []string{"incus-admin", "incus", "kvm"}
 // keeps the groups it had, and may have started with no Incus to reach at all.
 // A daemon running jobs is left alone.
 func (a *app) restartIfStale(cmd *cobra.Command, c *api.Client, info api.VersionInfo) {
+	// A server's daemon, whichever socket reached it (AGENTBOX_SOCKET may
+	// name it from unmarked data): it lives in agentbox-hub, which a
+	// shutdown would only stop.
+	if info.Server != nil {
+		return
+	}
 	mine, err := os.Getgroups()
 	if err != nil || info.Groups == nil {
 		return

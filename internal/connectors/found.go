@@ -170,7 +170,7 @@ func parseClaudeCode(data []byte) ([]Found, error) {
 			MCPServers map[string]json.RawMessage `json:"mcpServers"`
 		} `json:"projects"`
 	}
-	if err := json.Unmarshal(stripJSONC(data), &cfg); err != nil {
+	if err := json.Unmarshal(StripJSONC(data), &cfg); err != nil {
 		return nil, err
 	}
 	out := jsonServers(cfg.MCPServers, "")
@@ -194,7 +194,7 @@ func parseMCPServers(data []byte) ([]Found, error) {
 	var cfg struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(stripJSONC(data), &cfg); err != nil {
+	if err := json.Unmarshal(StripJSONC(data), &cfg); err != nil {
 		return nil, err
 	}
 	return jsonServers(cfg.MCPServers, ""), nil
@@ -206,7 +206,7 @@ func parseGemini(data []byte) ([]Found, error) {
 	var cfg struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(stripJSONC(data), &cfg); err != nil {
+	if err := json.Unmarshal(StripJSONC(data), &cfg); err != nil {
 		return nil, err
 	}
 	return jsonServers(cfg.MCPServers, ToolGemini), nil
@@ -219,7 +219,7 @@ func parseOpenCode(data []byte) ([]Found, error) {
 	var cfg struct {
 		MCP map[string]json.RawMessage `json:"mcp"`
 	}
-	if err := json.Unmarshal(stripJSONC(data), &cfg); err != nil {
+	if err := json.Unmarshal(StripJSONC(data), &cfg); err != nil {
 		return nil, err
 	}
 	if raw, ok := cfg.MCP["servers"]; ok {
@@ -413,9 +413,9 @@ func pickHeader(headers map[string]string) (header, scheme, value, variable stri
 	return
 }
 
-// stripJSONC makes JSON with comments and trailing commas, as OpenCode and
+// StripJSONC makes JSON with comments and trailing commas, as OpenCode and
 // some hand-edited files have it, plain JSON. Strings are left as they are.
-func stripJSONC(data []byte) []byte {
+func StripJSONC(data []byte) []byte {
 	out := make([]byte, 0, len(data))
 	for i := 0; i < len(data); i++ {
 		c := data[i]

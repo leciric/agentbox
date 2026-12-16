@@ -129,3 +129,40 @@ func TestPlaywrightRunsBehindTheGuard(t *testing.T) {
 	}
 	t.Fatal("no Playwright server")
 }
+
+// A Codex table header may have space around its keys, or quotes: it is
+// still one of the mcp_servers tables to replace, never kept beside the new.
+func TestCodexMCPTablesKnowEveryHeaderSpelling(t *testing.T) {
+	for _, h := range []string{"[mcp_servers.agentbox]", "[ mcp_servers.agentbox ]", "[mcp_servers . agentbox]", `["mcp_servers".agentbox]`, "['mcp_servers'.agentbox]", "[mcp_servers]"} {
+		if !isMCPServersHeader(h) {
+			t.Errorf("%s isn't taken for an mcp_servers table", h)
+		}
+	}
+	for _, h := range []string{"[projects.\"/w\"]", "[mcp_servers_old.x]", "[notice]", `["mcp_servers.x"]`} {
+		if isMCPServersHeader(h) {
+			t.Errorf("%s is taken for an mcp_servers table", h)
+		}
+	}
+	got := string(withCodexMCPTables([]byte("model = \"m\"\n\n[ mcp_servers.agentbox ]\ncommand = \"old\"\n\n[notice]\nhide = true\n"),
+		[]byte("[mcp_servers.agentbox]\ncommand = \"new\"\n")))
+	if strings.Contains(got, "old") || strings.Count(got, "mcp_servers.agentbox") != 1 || !strings.Contains(got, "hide = true") || !strings.Contains(got, `model = "m"`) {
+		t.Errorf("merged:\n%s", got)
+	}
+}
+
+// Gemini CLI and OpenCode read JSON with comments: such a file keeps its
+// settings when its MCP servers change, and one that isn't JSON at all is
+// refused rather than replaced.
+func TestWithJSONKeyKeepsSettingsWithComments(t *testing.T) {
+	fresh := []byte(`{"mcpServers":{"agentbox":{}},"security":{}}`)
+	got, err := withJSONKey([]byte("{\n  // mine\n  \"model\": \"x\", /* too */\n  \"mcpServers\": {\"old\": {}},\n}"), fresh, "mcpServers")
+	if err != nil || string(got) != `{"mcpServers":{"agentbox":{}},"model":"x"}` {
+		t.Errorf("withJSONKey(JSONC) = %s, %v", got, err)
+	}
+	if got, err := withJSONKey(nil, fresh, "mcpServers"); err != nil || string(got) != string(fresh) {
+		t.Errorf("withJSONKey(nothing) = %s, %v", got, err)
+	}
+	if _, err := withJSONKey([]byte("{ not json"), fresh, "mcpServers"); err == nil {
+		t.Error("a file that isn't JSON was replaced")
+	}
+}

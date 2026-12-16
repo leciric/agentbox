@@ -940,10 +940,54 @@ func TestLeadChatCommandRunsInTheLeadSandbox(t *testing.T) {
 	}
 }
 
-// A Gemini CLI lead is given AgentBox's tools in its ACP session, where a
-// session reads no settings.json it can rely on, as an agent's tools come from
-// its machine; a lead on another tool has them from its own configuration.
-func TestGeminiLeadSessionGetsAgentboxTools(t *testing.T) {
+// A shell command a lead wrote (a schedule's precheck) runs, in the leads'
+// sandbox, with the lead's own environment: its HOME and the project's GitHub
+// account, not the hub's, nor only PATH and LANG. Without a sandbox it is
+// left as it was.
+func TestLeadShellCommandGetsTheLeadsEnvironment(t *testing.T) {
+	ctx := context.Background()
+	f := leadFixture(t)
+	if err := f.m.Creds.SaveGitHubToken("work", "gho_work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Store.SetProjectGitHubAccount(ctx, "hello-stack", "work"); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.m.EnsureLead(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTBOX_HUB_SECRET_TEST", "hub")
+	cmd, err := f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", "true"))
+	if err != nil || cmd.Path == f.m.Binary || cmd.Env != nil {
+		t.Fatalf("without a sandbox: %v, %v, %v", cmd.Args, cmd.Env, err)
+	}
+	f.m.Binary, f.m.LeadSandbox = "/usr/local/bin/agentbox", "/run/agentbox-leads/sandbox.sock"
+	cmd, err = f.m.LeadShellCommand(ctx, a, exec.Command("sh", "-c", `test -n "$HOME"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args[:5], " "); got != f.m.Binary+" lead-sandbox exec "+f.m.LeadSandbox+" --" {
+		t.Errorf("args start %q", got)
+	}
+	env := map[string]string{}
+	for _, kv := range cmd.Env {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
+	}
+	if env["HOME"] != f.m.Paths.LeadHome("hello-stack") || env["GH_TOKEN"] != "gho_work" || env["PATH"] == "" || env["AGENTBOX_SOCKET"] == "" {
+		t.Errorf("env = %v", cmd.Env)
+	}
+	if _, ok := env["AGENTBOX_HUB_SECRET_TEST"]; ok {
+		t.Error("the hub's environment was passed on")
+	}
+}
+
+// A Gemini CLI lead finds AgentBox's tools in its settings.json, each server
+// with what `agentbox mcp` needs to find the daemon and the day-long timeout
+// a tool waiting on a person needs: an ACP session entry would replace it
+// with Gemini CLI's ten minutes.
+func TestGeminiLeadSettingsGetAgentboxTools(t *testing.T) {
 	ctx := context.Background()
 	f := leadFixture(t)
 	f.m.Binary = "/usr/bin/agentbox"
@@ -953,28 +997,28 @@ func TestGeminiLeadSessionGetsAgentboxTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.m.LeadSessionMCP(ctx, a); err != nil || got != nil {
-		t.Errorf("a Claude Code lead's session MCP is %v, %v", got, err)
-	}
-	a.AI = "gemini"
-	got, err := f.m.LeadSessionMCP(ctx, a)
+	b, err := os.ReadFile(filepath.Join(f.m.Paths.LeadHome("hello-stack"), ".gemini/settings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Name != "agentbox" || got[0].Command != "/usr/bin/agentbox" || !slices.Equal(got[0].Args, []string{"mcp"}) {
-		t.Fatalf("a Gemini CLI lead's session MCP is %+v", got)
+	var settings struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Timeout int64             `json:"timeout"`
+			Env     map[string]string `json:"env"`
+		} `json:"mcpServers"`
 	}
-	env := map[string]string{}
-	for _, kv := range got[0].Env {
-		env[kv.Name] = kv.Value
+	if err := json.Unmarshal(b, &settings); err != nil {
+		t.Fatal(err)
 	}
-	if env["AGENTBOX_SOCKET"] != "/run/lead-"+a.Session()+".sock" || env["AGENTBOX_NO_AUTOSTART"] != "1" ||
-		env["AGENTBOX_FRONT_END"] != "host" || env["AGENTBOX_HOST_OS"] != "linux" {
-		t.Errorf("its environment is %v", env)
+	s, ok := settings.MCPServers["agentbox"]
+	if !ok || s.Command != "/usr/bin/agentbox" || !slices.Equal(s.Args, []string{"mcp"}) || s.Timeout != 24*60*60*1000 {
+		t.Fatalf("a Gemini CLI lead's agentbox server is %+v", s)
 	}
-	f.m.LeadSocketPath = nil
-	if got, _ := f.m.LeadSessionMCP(ctx, a); got != nil {
-		t.Errorf("a lead with no socket was given %+v", got)
+	if s.Env["AGENTBOX_SOCKET"] != "/run/lead-"+a.Session()+".sock" || s.Env["AGENTBOX_NO_AUTOSTART"] != "1" ||
+		s.Env["AGENTBOX_FRONT_END"] != "host" || s.Env["AGENTBOX_HOST_OS"] != "linux" {
+		t.Errorf("its environment is %v", s.Env)
 	}
 }
 
@@ -1035,6 +1079,26 @@ func TestSyncConnectorsRewritesEveryLeadToolsServers(t *testing.T) {
 	if changed, err := f.m.SyncConnectors(ctx, "hello-stack", ""); err != nil || len(changed) != 0 {
 		t.Errorf("SyncConnectors with nothing changed = %v, %v", changed, err)
 	}
+
+	// One file AgentBox can't read as JSON, comments aside, is left as it
+	// is, while the others still change: the lead's chat is still told to
+	// reload, and the failure said.
+	write(".cursor/mcp.json", "{ not json")
+	jsonc := strings.Replace(read(".gemini/settings.json"), "{", "{\n  // the user's own note\n", 1)
+	write(".gemini/settings.json", jsonc)
+	if err := f.st.SetConnector(ctx, state.Connector{Project: "hello-stack", Name: "notion", URL: "https://mcp.notion.com/mcp", Auth: "oauth", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	changed, err = f.m.SyncConnectors(ctx, "hello-stack", "")
+	if err == nil || !strings.Contains(err.Error(), ".cursor/mcp.json") || len(changed) != 1 || changed[0] != a.Name {
+		t.Fatalf("SyncConnectors with one broken file = %v, %v; want the lead's chat and the error", changed, err)
+	}
+	if got := read(".cursor/mcp.json"); got != "{ not json" {
+		t.Errorf("the broken file was overwritten:\n%s", got)
+	}
+	if got := read(".gemini/settings.json"); !strings.Contains(got, "notion") || !strings.Contains(got, "oauth-personal") || !strings.Contains(got, "folderTrust") {
+		t.Errorf("Gemini CLI's settings with a comment lost what they held:\n%s", got)
+	}
 }
 
 // On an AgentBox server, which has no VM, a lead's tool and every MCP server
@@ -1071,8 +1135,12 @@ func TestServerLeadsAreNotTakenForAFrontEnd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Count(string(b), "AGENTBOX_FRONT_END"); got != 2*want {
-				t.Errorf("server=%v: %s names AGENTBOX_FRONT_END %d times, want %d", server, rel, got, 2*want)
+			n := 2 * want
+			if rel == ".gemini/settings.json" {
+				n = 2 // always: Gemini CLI's servers are given only there (leadGeminiEnv)
+			}
+			if got := strings.Count(string(b), "AGENTBOX_FRONT_END"); got != n {
+				t.Errorf("server=%v: %s names AGENTBOX_FRONT_END %d times, want %d", server, rel, got, n)
 			}
 		}
 		if b, _ := os.ReadFile(filepath.Join(home, ".codex/config.toml")); strings.Count(string(b), "AGENTBOX_FRONT_END") != 2*want {

@@ -534,3 +534,19 @@ func TestReplicaRecordsItsTunnelsAgain(t *testing.T) {
 		}
 	})
 }
+
+// TestStopReadyFailsReadyzOnly: told to stop, the hub is unready at once while
+// it still serves (its own AgentBox stops through it), without draining yet.
+func TestStopReadyFailsReadyzOnly(t *testing.T) {
+	h := newTestHub(t)
+	if got := status(h.do("GET", hubapi.PathReady, "", nil)); got != http.StatusOK {
+		t.Fatalf("readyz before = %d", got)
+	}
+	h.server.StopReady()
+	if got := status(h.do("GET", hubapi.PathReady, "", nil)); got != http.StatusServiceUnavailable {
+		t.Fatalf("readyz after StopReady = %d", got)
+	}
+	if h.server.Draining() {
+		t.Fatal("StopReady began draining")
+	}
+}
