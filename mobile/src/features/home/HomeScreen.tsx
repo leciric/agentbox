@@ -10,7 +10,7 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, ListTodo, MessageCircleQuestion, Smartphone } from '../../ui/lucide.tsx';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as T from '../../shared/api.ts';
@@ -25,6 +25,7 @@ import { colors } from '../../ui/theme.ts';
 import { monitorScreen, moodSt } from '../../shared/monitor.ts';
 import { Avatars, usePeopleIn } from '../people/People.tsx';
 import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, rank, type ChatStatus } from '../threads/activity.ts';
+import { settleProgress } from '../notifications/projectProgress.ts';
 import { chatKey } from '../threads/thread.ts';
 import { peekThread } from '../threads/useThread.ts';
 import { lastReply, matchesQuery, orderProjects } from './projectList.ts';
@@ -70,11 +71,22 @@ export function HomeScreen() {
     const own = (agents.data ?? []).filter((a) => a.project === p.name);
     const waiting = (questions[i]?.data ?? []).filter(isWaiting).length;
     const needYou = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'urgent').length + waiting;
+    const working = own.filter((a) => safeStatus(a, threadOf(a.ref))?.tone === 'live').length;
     // The lead's last line counts too: its peeked thread may end on your message.
     const leadLine = lead?.last?.kind === 'assistant' ? Date.parse(lead.last.at) || 0 : 0;
     const lastActivity = Math.max(leadLine, lastReply(threadOf(leadRef)), ...own.map((a) => lastReply(threadOf(a.ref))));
-    return { p, i, needYou, lastActivity };
+    return { p, i, needYou, working, lastActivity };
   });
+  // Android's progress notifications follow what this shows, once it is
+  // read: a project with nothing going on has none.
+  const settled = agents.isSuccess && questions.every((q) => q.isSuccess);
+  const busy = entries
+    .filter((e) => e.needYou > 0 || e.working > 0)
+    .map((e) => e.p.name)
+    .join('\n');
+  useEffect(() => {
+    if (settled) settleProgress(busy ? busy.split('\n') : []);
+  }, [settled, busy]);
   const shown = orderProjects(
     entries.filter((e) => matchesQuery(e.p, query)),
     order,

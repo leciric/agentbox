@@ -52,6 +52,13 @@ function message(key: MessageKey): string {
   return current.messages[key] ?? enUS[key] ?? key;
 }
 
+// rawMessage is a message in the current language as its catalog writes it,
+// values not put in: for the daemon to fill, as the phone's push
+// notifications' status line (mobile's push.ts).
+export function rawMessage(key: MessageKey): string {
+  return message(key);
+}
+
 // t is a message in the current language, with its values put in.
 export function t(key: MessageKey, values?: Values): string {
   return format(message(key), values, current.tag);

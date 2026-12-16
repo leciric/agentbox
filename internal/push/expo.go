@@ -36,8 +36,14 @@ type Message struct {
 	Priority string `json:"priority,omitempty"`
 	// ChannelID is the Android notification channel, which the app creates.
 	ChannelID string `json:"channelId,omitempty"`
-	// ThreadID groups an iPhone's notifications, here by agent.
+	// ThreadID groups an iPhone's notifications, here by project.
 	ThreadID string `json:"threadId,omitempty"`
+	// Subtitle is an iPhone's line under the title.
+	Subtitle string `json:"subtitle,omitempty"`
+	// CollapseID replaces, on an iPhone, the notification shown with the
+	// same one; Tag does on Android.
+	CollapseID string `json:"collapseId,omitempty"`
+	Tag        string `json:"tag,omitempty"`
 }
 
 // Ticket is Expo's answer for one message, in the order they were sent.

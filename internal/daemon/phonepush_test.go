@@ -140,6 +140,16 @@ func TestPhonePush(t *testing.T) {
 	if n := d.srv.sendPushes(ctx, note); n != 0 {
 		t.Errorf("sendPushes in quiet hours = %d", n)
 	}
+	// The words of the status line and the platform stay too, until sent again.
+	if code, out := app.do("PUT", "/lan/push", `{"kinds":["needs_you"],"platform":"ios","labels":{"working":"{count} working"}}`, auth...); code != http.StatusOK {
+		t.Fatalf("PUT the words = %d %s", code, out)
+	}
+	if code, out := app.do("PUT", "/lan/push", `{"kinds":["needs_you"],"quietFrom":480,"quietTo":600,"timeZone":"America/Sao_Paulo"}`, auth...); code != http.StatusOK {
+		t.Fatalf("PUT settings only = %d %s", code, out)
+	}
+	if row, err := d.srv.store.PhonePushOf(ctx, session.Phone.ID); err != nil || row.Platform != "ios" || row.Labels["working"] == "" || row.Token == "" {
+		t.Errorf("after a PUT without them = %+v, %v", row, err)
+	}
 	d.srv.phonePush.now = func() time.Time { return time.Date(2026, 10, 24, 14, 0, 0, 0, time.UTC) }
 	if n := d.srv.sendPushes(ctx, note); n != 1 {
 		t.Errorf("sendPushes after quiet hours = %d", n)
