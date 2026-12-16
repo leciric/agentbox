@@ -109,4 +109,11 @@ if (Platform.OS !== 'web') {
   void Notifications.registerTaskAsync(task).catch(() => {});
   // In the foreground on either, and on an iPhone in the background.
   Notifications.addNotificationResponseReceivedListener((r) => void handle(r));
+  // An iPhone that started the app for the button sent it before this
+  // listener was there: it is the last response.
+  const last = Notifications.getLastNotificationResponse();
+  if (last && last.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+    Notifications.clearLastNotificationResponse();
+    void handle(last);
+  }
 }
