@@ -958,7 +958,11 @@ if (!pool) {
   queryClient.setQueryData(['pools'], []);
   const bridge = (window as unknown as { agentbox: { request: (method: string, path: string, body?: unknown) => Promise<unknown> } }).agentbox;
   const inner = bridge.request;
-  bridge.request = async (method, path, body) => (method === 'GET' && path === '/v1/pools' ? { status: 200, body: '[]', contentType: 'application/json' } : inner(method, path, body));
+  // Nor any other computer: an object here would break the "Runs on" list.
+  bridge.request = async (method, path, body) =>
+    method === 'GET' && (path === '/v1/pools' || /^\/v1\/projects\/[^/]+\/machines$/.test(path))
+      ? { status: 200, body: '[]', contentType: 'application/json' }
+      : inner(method, path, body);
 }
 if (pool) {
   queryClient.setQueryData(['pools'], poolFixtures);
