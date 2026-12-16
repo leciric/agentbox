@@ -2058,7 +2058,7 @@ func toAPIDiskUsage(u agent.DiskUsage) api.DiskUsage {
 	for _, c := range u.Categories {
 		cat := api.DiskUsageCategory{Kind: c.Kind, Label: c.Label, Bytes: c.Bytes, Items: make([]api.DiskUsageItem, 0, len(c.Items))}
 		for _, it := range c.Items {
-			cat.Items = append(cat.Items, api.DiskUsageItem{Label: it.Label, Bytes: it.Bytes, Kind: it.Kind, Name: it.Name})
+			cat.Items = append(cat.Items, api.DiskUsageItem{Label: it.Label, Bytes: it.Bytes, Kind: it.Kind, Name: it.Name, BuildOutput: it.BuildOutput})
 		}
 		out.Categories = append(out.Categories, cat)
 	}

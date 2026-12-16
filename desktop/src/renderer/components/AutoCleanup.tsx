@@ -70,3 +70,49 @@ export function AutoCleanup() {
     </SettingRow>
   );
 }
+
+const snapshotDays = [7, 14, 30, 90, 365, 0];
+// state.DefaultRestoreSnapshotDays.
+const defaultSnapshotDays = 30;
+
+// RestoreSnapshots is how long a removed agent's restore snapshot (its
+// worktree's files as a commit, internal/agent/restore.go's keptRef) is kept
+// before the daemon deletes it (internal/daemon/worktreereclaim.go); 0 keeps
+// them for good.
+export function RestoreSnapshots() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (req: T.UpdateSettingsRequest) => api.updateSettings(req),
+    onSuccess: (next) => queryClient.setQueryData(['settings'], next),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const value = settings.data?.restoreSnapshotDays ?? defaultSnapshotDays;
+  const label = t('settings.entry.restore-snapshots.label');
+  const words = (n: number) => (n === 0 ? t('settings.restoreSnapshots.forever') : t('settings.restoreSnapshots.days', { count: n }));
+  return (
+    <SettingRow
+      label={label}
+      description={t('settings.restoreSnapshots.description')}
+      control={
+        <div className="max-w-40">
+          <Select
+            aria-label={label}
+            disabled={save.isPending || settings.data === undefined}
+            value={String(value)}
+            onChange={(next) => save.mutate({ restoreSnapshotDays: Number(next) })}
+            data-restore-snapshot-days
+          >
+            {snapshotDays.map((n) => (
+              <SelectOption key={n} value={String(n)}>
+                {n === defaultSnapshotDays ? t('defaults.newAgent.withDefault', { label: words(n) }) : words(n)}
+              </SelectOption>
+            ))}
+            {!snapshotDays.includes(value) && <SelectOption value={String(value)}>{words(value)}</SelectOption>}
+          </Select>
+        </div>
+      }
+    />
+  );
+}

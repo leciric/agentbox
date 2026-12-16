@@ -426,6 +426,29 @@ func (s *Store) AutoCleanup(ctx context.Context) (on bool, idle time.Duration, e
 	return on, idle, nil
 }
 
+// SettingRestoreSnapshotDays is how many days a past agent's restore
+// snapshot (package agent's keptRef: its worktree's files, uncommitted ones
+// included, as a commit) is kept after it was removed, as a count of days.
+// Empty means DefaultRestoreSnapshotDays; 0 keeps them for good.
+const SettingRestoreSnapshotDays = "restore_snapshot_days"
+
+// DefaultRestoreSnapshotDays is SettingRestoreSnapshotDays' default.
+const DefaultRestoreSnapshotDays = 30
+
+// RestoreSnapshotRetention reads SettingRestoreSnapshotDays: how long a past
+// agent's restore snapshot is kept, 0 for for good.
+func (s *Store) RestoreSnapshotRetention(ctx context.Context) (time.Duration, error) {
+	raw, err := s.Setting(ctx, SettingRestoreSnapshotDays)
+	if err != nil {
+		return 0, err
+	}
+	days := DefaultRestoreSnapshotDays
+	if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+		days = n
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
 // The stages of SettingBuiltWithBadgeOffer.
 const (
 	BadgeOfferReady = "ready"

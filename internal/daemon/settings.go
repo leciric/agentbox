@@ -350,6 +350,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if days := req.RestoreSnapshotDays; days != nil {
+		if *days < 0 || *days > 3650 {
+			return fmt.Errorf("restore snapshots are kept 0 to 3650 days; %d isn't", *days)
+		}
+		if err := s.store.SetSetting(r.Context(), state.SettingRestoreSnapshotDays, strconv.Itoa(*days)); err != nil {
+			return err
+		}
+	}
 	if req.AutoCleanup != nil {
 		if err := s.store.SetFlag(r.Context(), state.SettingAutoCleanup, *req.AutoCleanup); err != nil {
 			return err
@@ -850,6 +858,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	snapshotRetention, err := s.store.RestoreSnapshotRetention(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
 	removeStopped, removeStoppedDays, err := s.store.RemoveStopped(r.Context())
 	if err != nil {
 		return api.Settings{}, err
@@ -977,6 +989,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		IdleReclaim:            idleReclaim,
 		AutoCleanup:            autoCleanup,
 		AutoCleanupIdleSeconds: int(autoCleanupIdle / time.Second),
+		RestoreSnapshotDays:    int(snapshotRetention / (24 * time.Hour)),
 		IdleFreezeSeconds:      int(idleFreeze / time.Second),
 		IdleStopSeconds:        int(idleStop / time.Second),
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,6 +24,9 @@ type DiskUsageItem struct {
 	Bytes int64
 	Kind  string // api.DiskItemBaseImage and so on; "" for an agent or a project
 	Name  string
+	// BuildOutput is how much of an agent's worktree is build output
+	// (BuildOutputDirs).
+	BuildOutput int64
 }
 
 // DiskUsageCategory groups items of one kind, largest first, with its own
@@ -84,8 +88,14 @@ func (m *Manager) DiskUsage(ctx context.Context, extra ...DiskUsageCategory) (Di
 		if a.Worktree == "" || m.shareBusy() && m.onShare(a.Worktree) {
 			continue
 		}
-		if size, err := dirSize(a.Worktree); err == nil {
-			worktrees.Items = append(worktrees.Items, DiskUsageItem{Label: a.Ref(), Bytes: size})
+		// Its build output is measured in the same walk: git lists which
+		// directories it is, without looking inside them.
+		var build []string
+		if _, onPool := PoolOf(a); !onPool && !a.IsLead() {
+			build, _ = BuildOutputDirs(a.Worktree)
+		}
+		if size, built, err := dirSizeWith(a.Worktree, build); err == nil {
+			worktrees.Items = append(worktrees.Items, DiskUsageItem{Label: a.Ref(), Bytes: size, BuildOutput: built})
 		}
 	}
 
@@ -158,4 +168,35 @@ func (m *Manager) AgentDisk(ctx context.Context, a state.Agent) AgentDisk {
 		d.Worktree, d.WorktreeErr = dirSize(a.Worktree)
 	}
 	return d
+}
+
+// dirSizeWith is dirSize, and how much of it is under sub (directories of
+// dir, slash-separated and relative to it).
+func dirSizeWith(dir string, sub []string) (total, under int64, err error) {
+	if len(sub) == 0 {
+		total, err = dirSize(dir)
+		return total, 0, err
+	}
+	inside := make(map[string]bool, len(sub))
+	for _, s := range sub {
+		inside[filepath.Join(dir, filepath.FromSlash(s))] = true
+	}
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && inside[p] {
+			n, serr := dirSize(p)
+			if serr == nil {
+				total += n
+				under += n
+			}
+			return filepath.SkipDir
+		}
+		if info, err := d.Info(); err == nil && !d.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total, under, err
 }

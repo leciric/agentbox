@@ -2227,6 +2227,7 @@ let defaultsSettings = {
   idleReclaim: true,
   autoCleanup: true,
   autoCleanupIdleSeconds: 3600,
+  restoreSnapshotDays: 30,
   idleFreezeSeconds: 30 * 60,
   idleStopSeconds: 60 * 60,
   leadRecheck: false,
@@ -2304,6 +2305,7 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.idleReclaim !== undefined) next.idleReclaim = req.idleReclaim;
   if (req.autoCleanup !== undefined) next.autoCleanup = req.autoCleanup;
   if (req.autoCleanupIdleSeconds !== undefined) next.autoCleanupIdleSeconds = req.autoCleanupIdleSeconds;
+  if (req.restoreSnapshotDays !== undefined) next.restoreSnapshotDays = req.restoreSnapshotDays;
   if (req.idleFreezeSeconds !== undefined) next.idleFreezeSeconds = req.idleFreezeSeconds;
   if (req.idleStopSeconds !== undefined) next.idleStopSeconds = req.idleStopSeconds;
   if (req.imageCache !== undefined) next.imageCache = req.imageCache;
@@ -2789,7 +2791,7 @@ export function seedMeterUsage(queryClient: QueryClient): void {
         ],
       },
       { kind: 'bases', label: 'Base images and saved bases', bytes: 5.7 * GiB, items: [{ label: 'Base image', bytes: 3.9 * GiB, kind: 'base-image' }, { label: `${PROJECT} base`, bytes: 1.8 * GiB, kind: 'project-base', name: PROJECT }] },
-      { kind: 'worktrees', label: 'Worktrees', bytes: 5.1 * GiB, items: [{ label: `${PROJECT}/agent-99`, bytes: 2.6 * GiB }, { label: `${PROJECT}/agent-12`, bytes: 2.5 * GiB }] },
+      { kind: 'worktrees', label: 'Worktrees', bytes: 5.1 * GiB, items: [{ label: `${PROJECT}/agent-99`, bytes: 2.6 * GiB, buildOutput: 1.9 * GiB }, { label: `${PROJECT}/agent-12`, bytes: 2.5 * GiB, buildOutput: 0.4 * GiB }] },
       {
         kind: 'caches',
         label: 'Shared caches',
@@ -3190,6 +3192,20 @@ export function installDevBridge(): void {
         const trim = { at: new Date().toISOString(), bytes: 2.4 * 1024 ** 3 };
         if (devState.diskUsage) devState.diskUsage = { ...devState.diskUsage, trim };
         return { status: 200, body: JSON.stringify(trim), contentType: 'application/json' };
+      }
+      if (method === 'GET' && path === '/v1/usage/disk/reclaim') {
+        const day = 86400_000;
+        const items: T.ReclaimItem[] = [
+          { id: 'agentless:/w/agent-41', kind: 'agentless', project: PROJECT, path: `/home/dev/.local/share/agentbox/worktrees/${PROJECT}/agent-41`, bytes: 1.4 * 1024 ** 3 },
+          { id: 'build:agent-99/node_modules', kind: 'build-output', project: PROJECT, agent: 'agent-99', path: 'node_modules', bytes: 1.2 * 1024 ** 3 },
+          { id: 'build:agent-99/target', kind: 'build-output', project: PROJECT, agent: 'agent-99', path: 'native/target', bytes: 0.7 * 1024 ** 3 },
+          { id: 'snapshot:agent-07', kind: 'snapshot', project: PROJECT, agent: 'agent-07', bytes: 0, at: new Date(Date.now() - 45 * day).toISOString() },
+        ];
+        const plan: T.ReclaimPlan = { items, bytes: items.reduce((n, it) => n + it.bytes, 0), kept: [{ project: PROJECT, path: `/home/dev/.local/share/agentbox/worktrees/${PROJECT}/agent-38`, reason: 'it has changes that are in no commit' }] };
+        return { status: 200, body: JSON.stringify(plan), contentType: 'application/json' };
+      }
+      if (method === 'POST' && path === '/v1/usage/disk/reclaim') {
+        return { status: 200, body: JSON.stringify({ removed: 4, bytes: 3.3 * 1024 ** 3 } satisfies T.ReclaimResult), contentType: 'application/json' };
       }
       if (method === 'GET' && devState.diskUsage && path === '/v1/usage/disk') return { status: 200, body: JSON.stringify(devState.diskUsage), contentType: 'application/json' };
       if (method === 'GET' && devState.cpuUsage && path.startsWith('/v1/usage/cpu')) return { status: 200, body: JSON.stringify(devState.cpuUsage), contentType: 'application/json' };

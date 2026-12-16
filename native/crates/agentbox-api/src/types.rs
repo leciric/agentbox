@@ -566,6 +566,8 @@ pub struct Settings {
     pub auto_cleanup: bool,
     #[serde(rename = "autoCleanupIdleSeconds")]
     pub auto_cleanup_idle_seconds: i64,
+    #[serde(rename = "restoreSnapshotDays")]
+    pub restore_snapshot_days: i64,
     #[serde(rename = "leadRecheck")]
     pub lead_recheck: bool,
     #[serde(rename = "leadRecheckMinutes")]
@@ -766,6 +768,11 @@ pub struct UpdateSettingsRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub auto_cleanup_idle_seconds: Option<i64>,
+    #[serde(
+        rename = "restoreSnapshotDays",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub restore_snapshot_days: Option<i64>,
     #[serde(rename = "leadRecheck", skip_serializing_if = "Option::is_none")]
     pub lead_recheck: Option<bool>,
     #[serde(rename = "leadRecheckMinutes", skip_serializing_if = "Option::is_none")]
@@ -1742,6 +1749,8 @@ pub struct DiskUsageItem {
     pub kind: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub name: String,
+    #[serde(rename = "buildOutput", skip_serializing_if = "is_empty")]
+    pub build_output: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1771,6 +1780,55 @@ pub struct DiskUsage {
     pub categories: Vec<DiskUsageCategory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trim: Option<DiskTrim>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReclaimItem {
+    pub id: String,
+    pub kind: String,
+    pub project: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub agent: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub path: String,
+    pub bytes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReclaimKept {
+    pub project: String,
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReclaimPlan {
+    #[serde(deserialize_with = "nullable")]
+    pub items: Vec<ReclaimItem>,
+    pub bytes: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub kept: Vec<ReclaimKept>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReclaimRequest {
+    #[serde(deserialize_with = "nullable")]
+    pub ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReclaimResult {
+    pub removed: i64,
+    pub bytes: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub failed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -9278,6 +9336,9 @@ pub const SERVER_FEATURE_STOPPED_MACHINES: &str = "stopped-machines";
 pub const SERVER_FEATURE_TRANSFER: &str = "transfer";
 pub const SERVER_FEATURE_PAST_AGENT_RESTORE: &str = "past-agent-restore";
 pub const SERVER_FEATURE_DISK_TRIM: &str = "disk-trim";
+pub const RECLAIM_AGENTLESS: &str = "agentless";
+pub const RECLAIM_SNAPSHOT: &str = "snapshot";
+pub const RECLAIM_BUILD_OUTPUT: &str = "build-output";
 pub const SERVER_FEATURE_PACKAGE_CACHE: &str = "package-cache";
 pub const SERVER_FEATURE_VM_SHARE: &str = "vm-share";
 pub const SERVER_FEATURE_ADD_FOLDER: &str = "add-folder";

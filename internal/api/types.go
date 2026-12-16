@@ -910,6 +910,11 @@ type Settings struct {
 	// unless it was turned off.
 	AutoCleanup            bool `json:"autoCleanup"`
 	AutoCleanupIdleSeconds int  `json:"autoCleanupIdleSeconds"`
+	// RestoreSnapshotDays is how many days a removed agent's restore
+	// snapshot (its worktree's files, uncommitted ones included) is kept,
+	// after which the daemon deletes it; 0 keeps them for good. 30 unless
+	// changed.
+	RestoreSnapshotDays int `json:"restoreSnapshotDays"`
 	// LeadRecheck is "lead rechecks agents": while on, every
 	// LeadRecheckMinutes the daemon wakes each project's chat with a short
 	// status of its running agents — only when an agent has been idle a
@@ -1113,6 +1118,9 @@ type UpdateSettingsRequest struct {
 	// seconds to 30 days.
 	AutoCleanup            *bool `json:"autoCleanup,omitempty"`
 	AutoCleanupIdleSeconds *int  `json:"autoCleanupIdleSeconds,omitempty"`
+	// RestoreSnapshotDays sets how many days removed agents' restore
+	// snapshots are kept, 0 (for good) to 3650.
+	RestoreSnapshotDays *int `json:"restoreSnapshotDays,omitempty"`
 	// LeadRecheck turns "lead rechecks agents" on or off, and
 	// LeadRecheckMinutes is how often, from 5 to 1440.
 	LeadRecheck        *bool `json:"leadRecheck,omitempty"`
@@ -2010,6 +2018,71 @@ type DiskUsageItem struct {
 	// whose Label is its name. Name is the project or tool it belongs to.
 	Kind string `json:"kind,omitempty"`
 	Name string `json:"name,omitempty"`
+	// BuildOutput is, for an agent's worktree, how much of it is build
+	// output (node_modules, Cargo's target/ and the like, where git ignores
+	// them) that Free space can clear once its machine is stopped.
+	BuildOutput int64 `json:"buildOutput,omitempty"`
+}
+
+// Kinds of ReclaimItem: what Free space (GET and POST
+// /v1/usage/disk/reclaim) can delete.
+const (
+	// ReclaimAgentless is a worktree directory no agent has, left by a
+	// failed create or an interrupted destroy; Path is it.
+	ReclaimAgentless = "agentless"
+	// ReclaimSnapshot is a removed agent's restore snapshot older than
+	// Settings.RestoreSnapshotDays; At is when its agent was removed. Its
+	// size isn't known: git shares its objects with everything else.
+	ReclaimSnapshot = "snapshot"
+	// ReclaimBuildOutput is a build output directory (node_modules,
+	// target/...) git ignores, in a stopped agent's worktree; Path is it,
+	// relative to the worktree.
+	ReclaimBuildOutput = "build-output"
+)
+
+// ReclaimItem is one thing Free space can delete.
+type ReclaimItem struct {
+	// ID is what POST /v1/usage/disk/reclaim takes to delete it.
+	ID      string     `json:"id"`
+	Kind    string     `json:"kind"`
+	Project string     `json:"project"`
+	Agent   string     `json:"agent,omitempty"`
+	Path    string     `json:"path,omitempty"`
+	Bytes   int64      `json:"bytes"`
+	At      *time.Time `json:"at,omitempty"`
+}
+
+// ReclaimKept is an agentless worktree Free space leaves alone, and why: it
+// holds files that are in no commit.
+type ReclaimKept struct {
+	Project string `json:"project"`
+	Path    string `json:"path"`
+	Reason  string `json:"reason"`
+}
+
+// ReclaimPlan is what Free space would delete now (GET
+// /v1/usage/disk/reclaim), with the bytes it would free. It never lists
+// uncommitted or unpushed work, a running machine's files, or a pool
+// agent's.
+type ReclaimPlan struct {
+	Items []ReclaimItem `json:"items"`
+	Bytes int64         `json:"bytes"`
+	Kept  []ReclaimKept `json:"kept,omitempty"`
+}
+
+// ReclaimRequest is POST /v1/usage/disk/reclaim: the IDs of the plan's items
+// to delete. Each is looked at again first; one that isn't in a fresh plan
+// any more is skipped.
+type ReclaimRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// ReclaimResult is what POST /v1/usage/disk/reclaim deleted. Bytes counts
+// what was moved to the trash, which is emptied in the background.
+type ReclaimResult struct {
+	Removed int      `json:"removed"`
+	Bytes   int64    `json:"bytes"`
+	Failed  []string `json:"failed,omitempty"`
 }
 
 // DiskUsageCategory groups items of one kind, largest first, with its own
