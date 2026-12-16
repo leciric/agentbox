@@ -115,5 +115,5 @@ func codexEffortOffered(menu, model, effort string) error {
 	if i < 0 || len(choices[i].Efforts) == 0 || slices.Contains(choices[i].Efforts, effort) {
 		return nil
 	}
-	return fmt.Errorf("Codex's %s doesn't take the effort %q: it takes %s", model, effort, strings.Join(choices[i].Efforts, ", "))
+	return fmt.Errorf("the effort %q isn't one Codex's %s takes: it takes %s", effort, model, strings.Join(choices[i].Efforts, ", "))
 }
