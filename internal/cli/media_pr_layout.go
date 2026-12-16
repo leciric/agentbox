@@ -115,8 +115,10 @@ func guessMade(it api.MediaItem) string {
 		return ""
 	case strings.Contains(it.Meta.URL, "/dev/preview.html"):
 		return "preview"
+	case it.Meta.Target != "":
+		return "app"
 	}
-	return "app"
+	return "" // a file added from disk: nothing says how it was made
 }
 
 // madeText says how an item was made, for a reader.
@@ -200,7 +202,7 @@ func groupItems(items []*prItem) []*prGroup {
 	var groups []*prGroup
 	by := map[string]*prGroup{}
 	var def *prGroup
-	taken := map[string]bool{}
+	taken := map[string]bool{"gallery": true} // <artifact>-gallery is the HTML page's
 	for _, it := range items {
 		key := strings.ToLower(it.Group)
 		g := by[key]
@@ -566,7 +568,7 @@ func captured(groups []*prGroup) string {
 func summaryLine(body string) string {
 	for _, l := range strings.Split(body, "\n") {
 		l = strings.TrimSpace(l)
-		if l == "" || strings.ContainsAny(l[:1], "#<!|>`-*[") || strings.HasPrefix(l, "Built with") {
+		if l == "" || strings.ContainsAny(l[:1], "#<!|>-*[") || strings.HasPrefix(l, "```") || strings.HasPrefix(l, "Built with") {
 			continue
 		}
 		if r := []rune(l); len(r) > 240 {

@@ -80,10 +80,15 @@ func describeSection(groups []*prGroup) (string, []*prItem) {
 // one an earlier run wrote, or at its end.
 func withSection(body, section string) string {
 	body = strings.TrimRight(describeRE.ReplaceAllString(body, "\n\n"), "\n")
-	if body == "" {
-		return section + "\n"
+	// The AgentBox credit stays the description's last line.
+	tail := ""
+	if i := strings.LastIndex(body, "\n"); strings.HasPrefix(body[i+1:], "Built with [AgentBox]") {
+		body, tail = strings.TrimRight(body[:i+1], "\n"), "\n\n"+body[i+1:]
 	}
-	return body + "\n\n" + section + "\n"
+	if body == "" {
+		return strings.TrimLeft(section+tail, "\n") + "\n"
+	}
+	return body + "\n\n" + section + tail + "\n"
 }
 
 // describe puts the proof in the pull request's description with gh pr edit

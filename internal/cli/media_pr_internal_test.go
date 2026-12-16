@@ -56,7 +56,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.Header.Get("Authorization") != "Bearer tok" {
-		http.Error(w, `{"message":"Bad credentials"}`, 401)
+		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 		return
 	}
 	if r.URL.Path == "/user-attachments/assets" && r.Method == "POST" {
@@ -324,6 +324,10 @@ func TestMediaPRTypeChangeAndNoNumbers(t *testing.T) {
 func TestWithSectionReplaces(t *testing.T) {
 	body := withSection("Intro\n\n![shot](https://x)", describeStart+"\none\n"+describeEnd)
 	body = withSection(body, describeStart+"\ntwo\n"+describeEnd)
+	credit := withSection(withSection("Intro\n\nBuilt with [AgentBox](x)\n", describeStart+"\none\n"+describeEnd), describeStart+"\ntwo\n"+describeEnd)
+	if credit != "Intro\n\n"+describeStart+"\ntwo\n"+describeEnd+"\n\nBuilt with [AgentBox](x)\n" {
+		t.Errorf("the credit isn't last:\n%q", credit)
+	}
 	if strings.Count(body, describeStart) != 1 || !strings.Contains(body, "two") || strings.Contains(body, "one") || !strings.HasPrefix(body, "Intro\n\n![shot]") {
 		t.Errorf("body:\n%s", body)
 	}
@@ -351,6 +355,9 @@ func TestPairingAndGroupFlags(t *testing.T) {
 		if pairs, rest := g.layout(); len(pairs) != 1 || len(rest) != 0 {
 			t.Errorf("%s: %d pairs, %d alone", g.Title, len(pairs), len(rest))
 		}
+	}
+	if g := groupItems([]*prItem{{Name: "x", Group: "Gallery"}}); g[0].Slug != "gallery-2" {
+		t.Errorf("a group called Gallery is %q, which the gallery's artifact name takes", g[0].Slug)
 	}
 	if err := applyFlags(items, []string{"nope"}, nil); err == nil {
 		t.Error("a malformed --group passed")
