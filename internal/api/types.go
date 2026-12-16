@@ -4485,6 +4485,13 @@ type MediaMeta struct {
 	// shows a pair together, to compare.
 	Pair string `json:"pair,omitempty"`
 	Side string `json:"side,omitempty"`
+	// Group is the screen or flow the item belongs to, Caption what it shows
+	// in a sentence, and Made how it was made: app (the real app), preview
+	// (the desktop's preview against fixtures) or daemon (the app on a real
+	// daemon). agentbox media pr lays the proof out by them.
+	Group   string `json:"group,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Made    string `json:"made,omitempty"`
 	// Raw is an edited recording's original, unedited: the name of its file,
 	// served with ?raw=1. Both have the same timeline.
 	Raw string `json:"raw,omitempty"`
@@ -4522,6 +4529,11 @@ type ScreenshotRequest struct {
 	// pixels for any target.
 	Claims []string `json:"claims,omitempty"`
 	Focus  string   `json:"focus,omitempty"`
+	// Group, Caption and Made present it with the rest of the proof
+	// (MediaMeta).
+	Group   string `json:"group,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Made    string `json:"made,omitempty"`
 }
 
 type RecordRequest struct {
@@ -4545,6 +4557,11 @@ type RecordRequest struct {
 	Edit bool `json:"edit,omitempty"`
 	// Claims are the agent's claims it is proof of (MediaMeta.Claims).
 	Claims []string `json:"claims,omitempty"`
+	// Group, Caption and Made present it with the rest of the proof
+	// (MediaMeta).
+	Group   string `json:"group,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Made    string `json:"made,omitempty"`
 }
 
 type RecordingStatus struct {
@@ -4566,6 +4583,11 @@ type AddMediaRequest struct {
 	Pair   string   `json:"pair,omitempty"`
 	Side   string   `json:"side,omitempty"`
 	Claims []string `json:"claims,omitempty"`
+	// Group, Caption and Made present it with the rest of the proof
+	// (MediaMeta).
+	Group   string `json:"group,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Made    string `json:"made,omitempty"`
 }
 
 type NoteRequest struct {
