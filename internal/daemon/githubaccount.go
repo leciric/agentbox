@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
@@ -52,9 +53,9 @@ func githubErrKind(err error) string {
 		return ""
 	case errors.Is(err, errNoGitHubToken):
 		return api.GitHubNoAccount
-	case errors.Is(err, github.ErrNoAccess):
+	case errors.Is(err, forge.ErrNoAccess):
 		return api.GitHubNoAccess
-	case errors.Is(err, github.ErrBadToken):
+	case errors.Is(err, forge.ErrBadToken):
 		return api.GitHubBadToken
 	case errors.Is(err, github.ErrRateLimited):
 		return api.GitHubRateLimited

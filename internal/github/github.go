@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/forge"
+
 	"golang.org/x/sync/errgroup"
 )
 
@@ -31,64 +33,49 @@ import (
 var (
 	// ErrBadToken is the token itself being refused (401): revoked, expired,
 	// or pasted wrong. Any other account would fail the same way.
-	ErrBadToken = errors.New("GitHub refused the token")
+	ErrBadToken = forge.Sentinel("GitHub refused the token", forge.ErrBadToken)
 	// ErrNoAccess is the token working, but not for this: GitHub answers 404
 	// for a private repository the account isn't in — it hides it rather than
 	// admitting it exists — and 403 when the account is blocked from it. Both
 	// mean the same thing to a user: another account might see it.
-	ErrNoAccess = errors.New("this GitHub account can't see it")
+	ErrNoAccess = forge.Sentinel("this GitHub account can't see it", forge.ErrNoAccess)
 	// ErrNoCommit is GitHub not having a commit (422): it was never pushed,
 	// which for an agent's newest commit is ordinary rather than a failure.
-	ErrNoCommit = errors.New("GitHub has no such commit")
+	ErrNoCommit = forge.Sentinel("GitHub has no such commit", forge.ErrNoCommit)
 )
 
-// Repo is a GitHub repository, as owner and name. remote.go finds one from a
-// git remote.
-type Repo struct{ Owner, Name string }
+// The types AgentBox shows are the forge layer's (internal/forge), which began
+// as this package's own; the names stay so nothing that uses them changed.
+type (
+	Repo              = forge.Repo
+	PullRequest       = forge.PullRequest
+	Label             = forge.Label
+	RepoInfo          = forge.RepoInfo
+	MergeMethod       = forge.MergeMethod
+	PullRequestDetail = forge.PullRequestDetail
+	CheckRun          = forge.CheckRun
+	PullFile          = forge.PullFile
+	PRState           = forge.PRState
+	WatchedPR         = forge.WatchedPR
+	FailingCheck      = forge.FailingCheck
+	Watch             = forge.Watch
+	RateLimitError    = forge.RateLimitError
+	RepoEvents        = forge.RepoEvents
+	Commit            = forge.Commit
+	WatchedIssue      = forge.WatchedIssue
+)
 
-func (r Repo) String() string { return r.Owner + "/" + r.Name }
+const (
+	MergeCommit = forge.MergeCommit
+	MergeSquash = forge.MergeSquash
+	MergeRebase = forge.MergeRebase
+)
 
-// PullRequest is what AgentBox shows about a pull request.
-type PullRequest struct {
-	Number    int        `json:"number"`
-	Title     string     `json:"title"`
-	State     string     `json:"state"`  // open, closed or merged
-	Checks    string     `json:"checks"` // passing, failing, pending, or "" when there are none
-	URL       string     `json:"url"`
-	Draft     bool       `json:"draft,omitempty"`
-	Additions int        `json:"additions,omitempty"`
-	Deletions int        `json:"deletions,omitempty"`
-	Comments  int        `json:"comments,omitempty"`
-	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
-	// CreatedAt is when it was opened; only PullRequestsFrom reads it.
-	CreatedAt *time.Time `json:"createdAt,omitempty"`
-	// BaseBranch and HeadBranch are what it would merge into, and its own
-	// branch.
-	BaseBranch string `json:"baseBranch,omitempty"`
-	HeadBranch string `json:"headBranch,omitempty"`
-	// Fork is set when its head branch lives in another repository (a fork,
-	// or one since deleted): that branch is not one of this repository's, so
-	// nothing can stand on it.
-	Fork bool `json:"fork,omitempty"`
-	// HeadSHA is the commit its branch is at, which is what ties it to an
-	// agent: the branch it was pushed to can be called anything.
-	HeadSHA string `json:"headSha,omitempty"`
-	// Author is who opened it: their GitHub login, and avatar when GitHub
-	// sent one. Empty when GitHub reports no user for it, which happens for a
-	// pull request whose account was since deleted.
-	Author       string `json:"author,omitempty"`
-	AuthorAvatar string `json:"authorAvatar,omitempty"`
-	// Labels are the labels on it, in GitHub's order.
-	Labels []Label `json:"labels,omitempty"`
-}
+// Client is the GitHub forge.
+var _ forge.Forge = Client{}
 
-// Label is one of a repository's labels: its name, its colour as six hex
-// digits with no #, and what it is for, when someone said.
-type Label struct {
-	Name        string `json:"name"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
-}
+// Kind is GitHub.
+func (Client) Kind() forge.Kind { return forge.GitHub }
 
 // rawPR is a pull request as GitHub's API shapes it, whichever endpoint sent
 // it. The list endpoint leaves Additions, Deletions and Comments at zero;
@@ -465,21 +452,6 @@ func (c Client) checks(ctx context.Context, repo Repo, sha string) string {
 	return foldChecks(runs)
 }
 
-// RepoInfo is what a repository allows: whether the token can push to it,
-// and so merge into it, when GitHub says so, and which merge methods it
-// accepts.
-type RepoInfo struct {
-	DefaultBranch string
-	// CanPush is whether the token can push to this repository. CanPushKnown
-	// is false when GitHub didn't say so — some fine-grained and GitHub App
-	// tokens omit the field — in which case CanPush isn't meaningful.
-	CanPush          bool
-	CanPushKnown     bool
-	AllowMergeCommit bool
-	AllowSquashMerge bool
-	AllowRebaseMerge bool
-}
-
 // Info reads what a repository allows a merge to do.
 func (c Client) Info(ctx context.Context, repo Repo) (RepoInfo, error) {
 	var out struct {
@@ -505,24 +477,6 @@ func (c Client) Info(ctx context.Context, repo Repo) (RepoInfo, error) {
 		info.CanPush, info.CanPushKnown = out.Permissions.Push, true
 	}
 	return info, nil
-}
-
-// MergeMethod is how a pull request's commits join its base branch.
-type MergeMethod string
-
-const (
-	MergeCommit MergeMethod = "merge"
-	MergeSquash MergeMethod = "squash"
-	MergeRebase MergeMethod = "rebase"
-)
-
-// Valid reports whether m is one of the merge methods GitHub accepts.
-func (m MergeMethod) Valid() bool {
-	switch m {
-	case MergeCommit, MergeSquash, MergeRebase:
-		return true
-	}
-	return false
 }
 
 // Merge merges a pull request. GitHub explains why when it refuses: a merge

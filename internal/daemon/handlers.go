@@ -2368,6 +2368,14 @@ func (s *Server) authStatus(w http.ResponseWriter, _ *http.Request) error {
 		ClaudeAccounts: claude,
 		GitHub:         len(gh) > 0,
 		GitHubAccounts: gh,
+		GitLabHosts:    []api.GitLabHost{},
+	}
+	hosts, err := creds.GitLabHosts()
+	if err != nil {
+		return err
+	}
+	for _, h := range hosts {
+		status.GitLabHosts = append(status.GitLabHosts, api.GitLabHost{Host: h.Host, Login: h.Login, SavedAt: h.SavedAt})
 	}
 	for tool, list := range map[string]*[]api.ToolAccount{credentials.ToolCodex: &status.CodexAccounts, credentials.ToolOpenCode: &status.OpenCodeAccounts, credentials.ToolCursor: &status.CursorAccounts, credentials.ToolGemini: &status.GeminiAccounts, credentials.ToolCopilot: &status.CopilotAccounts} {
 		if *list, err = toolAccounts(creds, tool); err != nil {

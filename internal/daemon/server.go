@@ -89,6 +89,10 @@ type Config struct {
 	// GitHubAPI is the GitHub API root; empty is github.Client's own, which
 	// AGENTBOX_GITHUB_API can move.
 	GitHubAPI string
+	// GitLabAPI is the API root of every GitLab host; empty is each host's
+	// own https://<host>/api/v4, which AGENTBOX_GITLAB_API can move. Tests
+	// point it at a fake GitLab.
+	GitLabAPI string
 	// TraceDir is where the span and stall files go (diagnostics.go): next
 	// to state.db for the real daemon, empty for none (tests).
 	TraceDir string
@@ -1729,6 +1733,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/auth/github", s.saveGitHubToken)
 	h("POST /v1/auth/github/login", s.startGitHubLogin)
 	h("GET /v1/auth/github/login/{job}", s.githubLoginStatus)
+	h("POST /v1/auth/gitlab", s.saveGitLabToken)
+	h("DELETE /v1/auth/gitlab/{host}", s.removeGitLabToken)
 	h("DELETE /v1/auth/github/{account}", s.removeGitHubAccount)
 	h("POST /v1/auth/github/{account}/default", s.setDefaultGitHubAccount)
 	h("POST /v1/auth/github/{account}/rename", s.renameGitHubAccount)

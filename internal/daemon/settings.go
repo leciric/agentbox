@@ -246,6 +246,14 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.ForgeGitLab != nil {
+		// Off until turned on. Which forge a project is on is read on every
+		// look, so the pull requests cached under the old answer go.
+		if err := s.store.SetFlag(r.Context(), state.SettingForgeGitLab, *req.ForgeGitLab); err != nil {
+			return err
+		}
+		s.pulls.reset()
+	}
 	if req.ClaudeCompactWindow != nil {
 		// Stored as a count, and checked against the bounds Claude Code holds
 		// its own variable to: past them, it would clamp or ignore the value
@@ -760,6 +768,10 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	forgeGitLab, err := s.store.Flag(r.Context(), state.SettingForgeGitLab)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	updateCheck, err := s.store.FlagOn(r.Context(), state.SettingUpdateCheck)
 	if err != nil {
 		return api.Settings{}, err
@@ -924,6 +936,7 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		CompactIdleChats:       compactIdleChats,
 		FewerWorkersForMemory:  fewerWorkers,
 		CreditAITool:           creditAITool,
+		ForgeGitLab:            forgeGitLab,
 		BuiltWithBadge:         builtWithBadge,
 		BuiltWithBadgeOffer:    badgeOffer == state.BadgeOfferReady,
 		SeenFeatures:           seenFeatures,

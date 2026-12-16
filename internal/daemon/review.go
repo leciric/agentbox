@@ -741,11 +741,11 @@ func (s *Server) declineAgent(w http.ResponseWriter, r *http.Request) error {
 	}
 	var closed *api.PullRequest
 	if pr := s.prFor(ctx, a); pr != nil && pr.State == "open" {
-		client, repo, err := s.githubFor(p)
+		client, repo, err := s.forgeFor(p)
 		if err != nil {
 			return noGitHubToken(err)
 		}
-		if err := client.ClosePullRequest(ctx, repo, pr.Number); err != nil {
+		if err := closePullRequest(ctx, client, repo, pr.Number); err != nil {
 			return fmt.Errorf("closing pull request #%d: %w", pr.Number, err)
 		}
 		pr.State = "closed"

@@ -11,6 +11,7 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/chat"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
@@ -763,16 +764,7 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 	if err != nil {
 		return nil
 	}
-	m := s.manager(nil)
-	account, err := m.GitHubAccountFor(p, a.GitHubAccount)
-	if err != nil {
-		return nil
-	}
-	token, err := m.Creds.GitHubToken(account)
-	if err != nil || token == "" {
-		return nil
-	}
-	repo, err := github.RepoOf(p.Root)
+	client, repo, err := s.forgeForAgent(ctx, p, a.GitHubAccount)
 	if err != nil {
 		return nil
 	}
@@ -788,7 +780,7 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 		if h.tip == "" {
 			continue
 		}
-		l := lookUp(ctx, s.gitHub(token), repo, h)
+		l := lookUp(ctx, client, repo, h)
 		for i := range l.prs {
 			if h.claims(l.prs[i]) {
 				if laterPR(&l.prs[i], best) {
@@ -799,7 +791,7 @@ func (s *Server) prFor(ctx context.Context, a state.Agent) *api.PullRequest {
 		}
 	}
 	if best == nil {
-		best = prFromBranches(ctx, s.gitHub(token), repo, a, branches)
+		best = prFromBranches(ctx, client, repo, a, branches)
 	}
 	if best == nil {
 		return nil
@@ -848,13 +840,19 @@ const prOpenedBefore = 5 * time.Minute
 // branch is its own (agentbox/<slug>), so a pull request from it opened
 // since the agent was made is its; an older one is from a branch of that
 // name before it, reused.
-func prFromBranches(ctx context.Context, client github.Client, repo github.Repo, a state.Agent, branches []string) *api.PullRequest {
+func prFromBranches(ctx context.Context, client forge.Forge, repo github.Repo, a state.Agent, branches []string) *api.PullRequest {
+	finder, ok := client.(interface {
+		PullRequestsFrom(ctx context.Context, repo github.Repo, branch string) ([]github.PullRequest, error)
+	})
+	if !ok {
+		return nil
+	}
 	var best *api.PullRequest
 	for _, branch := range branches {
 		if branch == "" || branch == a.BaseRef {
 			continue
 		}
-		found, err := client.PullRequestsFrom(ctx, repo, branch)
+		found, err := finder.PullRequestsFrom(ctx, repo, branch)
 		if err != nil {
 			continue
 		}

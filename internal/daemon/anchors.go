@@ -116,7 +116,7 @@ func (s *Server) questionsClosed(ctx context.Context, project string, ids []stri
 // or no token has nothing looked up, and its items wait for the recap to age
 // them out.
 func (s *Server) pullRequestsClosed(ctx context.Context, p state.Project, numbers []int, branches []string, closed map[memory.Anchor]memory.Closed) {
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return
 	}

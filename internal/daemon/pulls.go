@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"reflect"
 	"slices"
@@ -15,57 +14,15 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"agentbox/internal/api"
+	"agentbox/internal/forge"
+	"agentbox/internal/forges"
 	"agentbox/internal/github"
 	"agentbox/internal/gitrepo"
 	"agentbox/internal/state"
 )
 
-// errNoGitHubToken means the project has no GitHub account with a token, so
-// pull requests are quietly unavailable rather than an error: most projects
-// never share one.
-var errNoGitHubToken = errors.New("no GitHub token for this project")
-
-// githubFor resolves the GitHub client and repository for a project, using
-// its account, or the machine's default when it doesn't pick one. It returns
-// errNoGitHubToken or github.ErrNoRepo when pull requests aren't available:
-// a project with no GitHub remote has nothing to read, while one without an
-// account has something to read and no way to, which githubErrorFor tells
-// apart. github.ErrNoRepo itself comes in the two shapes remoteProblemOf
-// tells apart. The repository is returned alongside errNoGitHubToken, so the
-// error can name what wasn't read. Any other error is a read that failed —
-// git, or the credentials' files — which says nothing either way
-// (pullsAbsent).
-func (s *Server) githubFor(p state.Project) (github.Client, github.Repo, error) {
-	repo, err := github.RepoOf(p.Root)
-	if err != nil {
-		return github.Client{}, github.Repo{}, err
-	}
-	m := s.manager(nil)
-	account, err := m.GitHubAccountFor(p, "")
-	if err != nil {
-		if errors.As(err, new(*fs.PathError)) {
-			return github.Client{}, repo, fmt.Errorf("reading the GitHub accounts: %w", err)
-		}
-		return github.Client{}, repo, errNoGitHubToken
-	}
-	token, err := m.Creds.GitHubToken(account)
-	if err != nil && errors.As(err, new(*fs.PathError)) {
-		return github.Client{}, repo, fmt.Errorf("reading the GitHub token: %w", err)
-	}
-	if err != nil || token == "" {
-		return github.Client{}, repo, errNoGitHubToken
-	}
-	return s.gitHub(token), repo, nil
-}
-
-// pullsAbsent reports whether err, from githubFor, says a project has no pull
-// requests to read — no GitHub remote, or no account to read it with — as
-// opposed to a read failing, after which they are unknown.
-func pullsAbsent(err error) bool {
-	return errors.Is(err, errNoGitHubToken) || errors.Is(err, github.ErrNoRepo)
-}
-
-// gitHub is a GitHub client with token, on the API root the daemon was given.
+// gitHub is a GitHub client with token, on the API root the daemon was given,
+// for what only GitHub accounts do: checking whose a token is.
 func (s *Server) gitHub(token string) github.Client {
 	return github.Client{Token: token, BaseURL: s.cfg.GitHubAPI}
 }
@@ -636,7 +593,7 @@ func (s *Server) projectPulls(p state.Project, agents []state.Agent) (github.Rep
 // projectPullsFresh is projectPulls, re-reading GitHub behind its answer
 // whatever the age of what it has when fresh is set.
 func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh bool) (github.Repo, pullsEntry, []agentHead, bool, error) {
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return repo, pullsEntry{}, nil, false, err
 	}
@@ -646,7 +603,7 @@ func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh 
 	if fresh {
 		s.pulls.invalidate(key)
 	}
-	if gen, ok := s.pulls.claimSlowed(key, heads, client.Slowdown()); ok {
+	if gen, ok := s.pulls.claimSlowed(key, heads, slowdown(client)); ok {
 		go s.refreshPulls(p.Name, client, repo, gen, heads)
 	}
 	entry, refreshing := s.pulls.state(key)
@@ -656,7 +613,7 @@ func (s *Server) projectPullsFresh(p state.Project, agents []state.Agent, fresh 
 // refreshPulls re-reads a repository and stores what it finds, announcing it
 // on the event stream when something moved, so the app doesn't have to wait
 // for its next poll (D15).
-func (s *Server) refreshPulls(project string, client github.Client, repo github.Repo, gen int, heads []agentHead) {
+func (s *Server) refreshPulls(project string, client forge.Forge, repo github.Repo, gen int, heads []agentHead) {
 	key := repo.String()
 	before, _ := s.pulls.state(key)
 	ctx, cancel := context.WithTimeout(github.InBackground(s.background(), "pulls"), pullsFetchTimeout)
@@ -710,7 +667,7 @@ func (s *Server) background() context.Context {
 
 // fetchPulls reads a repository's pull requests and merge permissions fresh,
 // plus the agents the list page has no pull request for.
-func (s *Server) fetchPulls(ctx context.Context, client github.Client, repo github.Repo, heads []agentHead, before pullsEntry) pullsEntry {
+func (s *Server) fetchPulls(ctx context.Context, client forge.Forge, repo github.Repo, heads []agentHead, before pullsEntry) pullsEntry {
 	// The list and the repository's settings are two independent calls, so
 	// they go out together rather than one after the other.
 	var prs []github.PullRequest
@@ -771,7 +728,7 @@ func (s *Server) fetchPulls(ctx context.Context, client github.Client, repo gith
 // would forget the pull requests, merged long ago, that only a lookup knows,
 // bringing every stopped agent behind one back to Ready to review. A lookup
 // that fails keeps the answer it had, and is asked again on the next refresh.
-func (s *Server) lookupPulls(ctx context.Context, client github.Client, repo github.Repo, heads []agentHead, entry pullsEntry, before map[string]lookedUp) map[string]lookedUp {
+func (s *Server) lookupPulls(ctx context.Context, client forge.Forge, repo github.Repo, heads []agentHead, entry pullsEntry, before map[string]lookedUp) map[string]lookedUp {
 	now := s.pulls.now()
 	out := map[string]lookedUp{}
 	for tip, l := range before {
@@ -818,7 +775,7 @@ func (s *Server) lookupPulls(ctx context.Context, client github.Client, repo git
 // newest first, and stops at the first commit GitHub has one for: the agent
 // may have committed again since its work was pushed, and GitHub knows
 // nothing of those.
-func lookUp(ctx context.Context, client github.Client, repo github.Repo, h agentHead) lookedUp {
+func lookUp(ctx context.Context, client forge.Forge, repo github.Repo, h agentHead) lookedUp {
 	commits := h.own[:min(len(h.own), pullsLookupCommits)]
 	if len(commits) == 0 {
 		commits = []string{h.tip}
@@ -983,7 +940,7 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) error 
 		return fmt.Errorf("invalid merge method %q: use merge, squash or rebase", req.Method)
 	}
 
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return noGitHubToken(err)
 	}
@@ -1004,7 +961,7 @@ func (s *Server) mergePullRequest(w http.ResponseWriter, r *http.Request) error 
 // since the user looked. Only a refusal is read further (mergeRefusal), so
 // it says what it always said. What the answer and afterMerge need of the
 // pull request comes from the list cache, or a read after the answer.
-func (s *Server) mergePR(ctx context.Context, p state.Project, client github.Client, repo github.Repo, number int, method github.MergeMethod, headSHA string) (api.PullRequest, error) {
+func (s *Server) mergePR(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, number int, method github.MergeMethod, headSHA string) (api.PullRequest, error) {
 	if err := client.Merge(ctx, repo, number, method, headSHA); err != nil {
 		if why := mergeRefusal(ctx, client, repo, number, err); why != nil {
 			return api.PullRequest{}, why
@@ -1076,7 +1033,7 @@ func mergedPR(out api.PullRequest) (github.PullRequest, bool) {
 // only for a refusal that could mean that (405, 409, 422), and answers nil
 // for any other, whose own message says it best. The error still unwraps to
 // GitHub's, which merge when green reads.
-func mergeRefusal(ctx context.Context, client github.Client, repo github.Repo, number int, err error) error {
+func mergeRefusal(ctx context.Context, client forge.Forge, repo github.Repo, number int, err error) error {
 	var refused *github.StatusError
 	if !errors.As(err, &refused) {
 		return nil
@@ -1115,7 +1072,7 @@ func (e *mergeRefused) Unwrap() error { return e.err }
 func (s *Server) afterMerge(ctx context.Context, p state.Project, repo github.Repo, pr github.PullRequest, method string, out api.PullRequest) {
 	// What stood on it moves first: freeing the agent below may take its
 	// branch, the one its children stand on, with it.
-	if client, _, err := s.githubFor(p); err == nil {
+	if client, _, err := s.forgeFor(p); err == nil {
 		s.restack(ctx, p, client, repo, stackBase{
 			Number: pr.Number, URL: pr.URL, State: "merged", Head: pr.HeadBranch, HeadSHA: pr.HeadSHA, Base: pr.BaseBranch, Fork: pr.Fork,
 		})
@@ -1153,7 +1110,7 @@ func (s *Server) projectLabels(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return noGitHubToken(err)
 	}
@@ -1189,7 +1146,7 @@ func (s *Server) editPullRequestLabels(w http.ResponseWriter, r *http.Request) e
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return noGitHubToken(err)
 	}
@@ -1212,7 +1169,7 @@ func (s *Server) editPullRequestLabels(w http.ResponseWriter, r *http.Request) e
 		}
 	}
 	labels, err := client.SetPullRequestLabels(ctx, repo, number, names)
-	if reason := github.Refused(err); reason != "" {
+	if reason := forges.Refused(err); reason != "" {
 		// The labels were just read with this account, so it sees the
 		// repository: GitHub is refusing the change itself.
 		return fmt.Errorf("GitHub refused: %s", reason)

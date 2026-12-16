@@ -210,6 +210,12 @@ const (
 	// SettingSeenFeatures is the ids of the new features whose dot the app
 	// has cleared, one per line (SeeFeature).
 	SettingSeenFeatures = "seen_features"
+	// SettingForgeGitLab turns GitLab on as a forge (internal/forges): a
+	// project whose origin is on gitlab.com, or on a GitLab host AgentBox has
+	// a token for, gets its merge requests read, watched and merged, and its
+	// agents get GITLAB_TOKEN. Off until somebody turns it on (Flag), until it
+	// has run against a real gitlab.com repository.
+	SettingForgeGitLab = "forge_gitlab"
 	// SettingClaudeCompactWindow is how full a chat's context may get before
 	// its AI tool compacts it (D83), as a count of tokens. Empty means
 	// DefaultClaudeCompactWindow and "0" means the model's whole window. Named

@@ -294,7 +294,7 @@ export function startPhonePreview(mode: string, params: URLSearchParams): void {
     // Claude Code signed in, as on a computer the phone was paired from: or
     // every composer says to log in first, over a permission to give.
     if (method === 'GET' && route === '/v1/auth') {
-      return answer({ claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, claudeAccounts: [{ name: 'default', default: true, savedAt: at(86_400_000) }], codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: true, githubAccounts: [] } satisfies T.AuthStatus);
+      return answer({ claude: true, codex: false, opencode: false, cursor: false, gemini: false, copilot: false, claudeAccounts: [{ name: 'default', default: true, savedAt: at(86_400_000) }], codexAccounts: [], openCodeAccounts: [], cursorAccounts: [], geminiAccounts: [], copilotAccounts: [], github: true, githubAccounts: [], gitlabHosts: [] } satisfies T.AuthStatus);
     }
     // The Usage screen: the project's ledger, two accounts' limits (the VM's
     // memory and CPU are seedMeterUsage's, answered by the dev bridge).

@@ -27,7 +27,7 @@ func TestPullRequestStates(t *testing.T) {
 	}))
 	defer stub.Close()
 	c := Client{Token: "tok", BaseURL: stub.URL}
-	prs, branches, err := c.PullRequestStates(context.Background(), Repo{"acme", "hello"},
+	prs, branches, err := c.PullRequestStates(context.Background(), Repo{Owner: "acme", Name: "hello"},
 		[]int{234, 235, 9}, []string{"agentbox/feat-x", "agentbox/none"})
 	if err != nil {
 		t.Fatal(err)

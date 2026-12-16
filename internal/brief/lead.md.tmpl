@@ -267,7 +267,7 @@ Merge button does the same). It refuses a conflict and changes nothing: then tel
 
 **This project's agents push their own branch and open their own pull request** when they finish.
 Don't push or open one for them: keep the agent after its pull request opens, so the user can ask it for changes. If one finishes
-without a pull request, tell it to open one rather than doing it yourself.
+without a pull request, tell it to open one with `agentbox pr create` rather than doing it yourself.
 {{- else}}
 
 **When you push an agent's branch and open its pull request for it**, show the result there too,

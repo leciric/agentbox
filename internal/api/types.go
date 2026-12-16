@@ -773,6 +773,11 @@ type Settings struct {
 	// their id in its registry (desktop/src/renderer/lib/featureDots.ts):
 	// each was used once, wherever the app runs.
 	SeenFeatures []string `json:"seenFeatures"`
+	// ForgeGitLab turns GitLab on (state.SettingForgeGitLab): a project whose
+	// origin is on gitlab.com, or on a GitLab host with a token in
+	// AuthStatus.GitLabHosts, has its merge requests read, watched and
+	// merged like GitHub's pull requests. Off by default while it is new.
+	ForgeGitLab bool `json:"forgeGitLab"`
 	// ClaudeCompactWindow is how many tokens of context a Claude Code or Codex
 	// chat holds before its tool compacts it (D83); 0 is the model's whole
 	// window. OpenCode has no equivalent to set: its own compaction settings
@@ -1044,6 +1049,8 @@ type UpdateSettingsRequest struct {
 	DismissBuiltWithBadgeOffer *bool `json:"dismissBuiltWithBadgeOffer,omitempty"`
 	// SeeFeature adds a feature's id to SeenFeatures, clearing its dot.
 	SeeFeature *string `json:"seeFeature,omitempty"`
+	// ForgeGitLab turns GitLab on or off (Settings.ForgeGitLab).
+	ForgeGitLab *bool `json:"forgeGitLab,omitempty"`
 	// ClaudeCompactWindow is 0 for the model's whole window, or between
 	// 100000 and 1000000 tokens.
 	ClaudeCompactWindow *int64 `json:"claudeCompactWindow,omitempty"`
@@ -2226,6 +2233,8 @@ type AuthStatus struct {
 	// belongs to, or why it couldn't be checked.
 	GitHubUser  string `json:"githubUser,omitempty"`
 	GitHubError string `json:"githubError,omitempty"`
+	// GitLabHosts are the GitLab hosts with a token, in name order.
+	GitLabHosts []GitLabHost `json:"gitlabHosts"`
 }
 
 // ToolCredential is what an agent's AI tool really runs on, read by the daemon

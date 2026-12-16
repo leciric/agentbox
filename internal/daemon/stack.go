@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentbox/internal/api"
+	"agentbox/internal/forge"
 	"agentbox/internal/github"
 	"agentbox/internal/state"
 )
@@ -59,7 +60,11 @@ type stackChild struct {
 // branch it merged into, and tells the project's chat about one that was
 // closed. Once per pull request, whichever of the merge and the watch gets
 // there first.
-func (s *Server) restack(ctx context.Context, p state.Project, client github.Client, repo github.Repo, parent stackBase) {
+func (s *Server) restack(ctx context.Context, p state.Project, client forge.Forge, repo github.Repo, parent stackBase) {
+	stacker, ok := client.(stackForge)
+	if !ok {
+		return // retargeting is GitHub-only
+	}
 	ctx = github.WithCaller(ctx, "restack")
 	if parent.Fork || parent.Head == "" || parent.Base == "" || parent.Head == parent.Base {
 		return
@@ -97,14 +102,14 @@ func (s *Server) restack(ctx context.Context, p state.Project, client github.Cli
 	}
 
 	// The pull requests onto the merged branch, each moved to where it merged.
-	onto, err := client.PullRequestsOnto(ctx, repo, parent.Head)
+	onto, err := stacker.PullRequestsOnto(ctx, repo, parent.Head)
 	if err != nil {
 		s.logf("restacking on %s's #%d: listing the pull requests onto %s: %v", p.Name, parent.Number, parent.Head, err)
 	}
 	var unmoved []string
 	for i := range onto {
 		pr := &onto[i]
-		if err := client.Retarget(ctx, repo, pr.Number, parent.Base); err != nil {
+		if err := stacker.Retarget(ctx, repo, pr.Number, parent.Base); err != nil {
 			s.logf("restacking on %s's #%d: retargeting #%d to %s: %v", p.Name, parent.Number, pr.Number, parent.Base, err)
 			unmoved = append(unmoved, fmt.Sprintf("#%d (%v)", pr.Number, err))
 			continue

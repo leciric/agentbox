@@ -122,7 +122,7 @@ func TestASpentBudgetSendsNothingUntilReset(t *testing.T) {
 	}))
 	defer stub.Close()
 	c := Client{Token: "spent-token", BaseURL: stub.URL}
-	repo := Repo{"acme", "app"}
+	repo := Repo{Owner: "acme", Name: "app"}
 	for range 3 {
 		_, err := c.PullRequestByNumber(WithCaller(context.Background(), "merge"), repo, 224)
 		var limited *RateLimitError
@@ -158,16 +158,16 @@ func TestForgetUsageClearsASpentBudget(t *testing.T) {
 	defer stub.Close()
 	c := Client{Token: "forget-token", BaseURL: stub.URL}
 	ctx := WithCaller(context.Background(), "merge")
-	if _, err := c.PullRequestByNumber(ctx, Repo{"acme", "app"}, 224); err == nil {
+	if _, err := c.PullRequestByNumber(ctx, Repo{Owner: "acme", Name: "app"}, 224); err == nil {
 		t.Fatal("the spent budget wasn't refused")
 	}
 	spent.Store(false)
 	var limited *RateLimitError
-	if _, err := c.PullRequestByNumber(ctx, Repo{"acme", "app"}, 224); !errors.As(err, &limited) {
+	if _, err := c.PullRequestByNumber(ctx, Repo{Owner: "acme", Name: "app"}, 224); !errors.As(err, &limited) {
 		t.Fatalf("before forgetting, err = %v, want the pause held", err)
 	}
 	ForgetUsage(stub.URL + "/")
-	if _, err := c.PullRequestByNumber(ctx, Repo{"acme", "app"}, 224); err != nil {
+	if _, err := c.PullRequestByNumber(ctx, Repo{Owner: "acme", Name: "app"}, 224); err != nil {
 		t.Errorf("after forgetting, err = %v, want the request sent", err)
 	}
 }

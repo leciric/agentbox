@@ -1512,7 +1512,8 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 		return err
 	}
 	name, email := m.GitIdentity(a.GitHubAccount)
-	files = append(files, file{home + "/.gitconfig", gitConfig(name, email, gh != "", hooks), 0o644})
+	glHost, _ := m.gitLabFor(ctx, a.Project)
+	files = append(files, file{home + "/.gitconfig", withGitLab(gitConfig(name, email, gh != "", hooks), glHost), 0o644})
 
 	env, err := m.agentEnv(a)
 	if err != nil {
@@ -1961,6 +1962,7 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		IOS:             hostos.OS() == "darwin" && iossim.IsProject(a.Worktree),
 		IOSPorts:        p.IOSForwardPorts,
 		GitHub:          m.Creds.HasGitHubLogin(),
+		Forge:           m.forgeName(ctx, a.Project),
 		VM:              hostos.InVM(),
 		Host:            hostos.Name(),
 		Instructions:    instructions,
@@ -2034,6 +2036,8 @@ func (m *Manager) agentEnv(a state.Agent) (string, error) {
 	if gh != "" {
 		env += "export GH_TOKEN=" + shellQuote(gh) + "\nexport GITHUB_TOKEN=" + shellQuote(gh) + "\n"
 	}
+	// The GitLab host's token, when the project is on GitLab (forge.go).
+	env += gitLabEnv(m.gitLabFor(context.Background(), a.Project))
 	if a.AI == "claude" {
 		token, err := m.Creds.ClaudeToken(a.ClaudeAccount)
 		if err != nil {
@@ -2091,7 +2095,8 @@ func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
 	}
 	home := "/home/" + m.User.Name
 	name, email := m.GitIdentity(a.GitHubAccount)
-	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(gitConfig(name, email, gh != "", hooks)), m.User.UID, m.User.GID, 0o644)
+	glHost, _ := m.gitLabFor(ctx, a.Project)
+	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(withGitLab(gitConfig(name, email, gh != "", hooks), glHost)), m.User.UID, m.User.GID, 0o644)
 }
 
 // writeGitConfigIfRunning writes an agent's .gitconfig when its machine is

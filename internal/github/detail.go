@@ -10,33 +10,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"agentbox/internal/forge"
 )
-
-// PullRequestDetail is one pull request as the app's pull request view shows
-// it: what the list carries (labels included), and its description and every check run
-// on its head, which the list leaves out.
-type PullRequestDetail struct {
-	PullRequest
-	Body         string
-	CheckRuns    []CheckRun
-	ChangedFiles int
-}
-
-// CheckRun is one check on a commit. Status is queued, in_progress or
-// completed; Conclusion, once it has completed, is success, failure, neutral,
-// cancelled, skipped, timed_out or action_required.
-type CheckRun struct {
-	Name, Status, Conclusion, URL string
-}
-
-// PullFile is one file a pull request changes. Patch is its unified diff,
-// without the file header; GitHub leaves it out for a binary file and for a
-// diff too big to send.
-type PullFile struct {
-	Path, PreviousPath, Status string // Status: added, removed, modified, renamed, copied, changed, unchanged
-	Additions, Deletions       int
-	Patch                      string
-}
 
 // PullRequestDetail reads one pull request with its description and
 // check runs.
@@ -150,22 +126,8 @@ func (c Client) checkRuns(ctx context.Context, repo Repo, sha string) ([]CheckRu
 	return out, nil
 }
 
-// foldChecks is checks' one word for a set of check runs.
-func foldChecks(runs []CheckRun) string {
-	if len(runs) == 0 {
-		return ""
-	}
-	state := "passing"
-	for _, run := range runs {
-		switch {
-		case run.Status != "completed":
-			return "pending"
-		case run.Conclusion == "failure", run.Conclusion == "timed_out", run.Conclusion == "cancelled":
-			state = "failing"
-		}
-	}
-	return state
-}
+// foldChecks folds a commit's check runs into one word (forge.FoldChecks).
+func foldChecks(runs []CheckRun) string { return forge.FoldChecks(runs) }
 
 // ErrNotAGitHubImage is an image Image won't fetch: anything not on one of
 // GitHub's own hosts.

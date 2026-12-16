@@ -496,6 +496,8 @@ pub struct Settings {
     pub built_with_badge_offer: bool,
     #[serde(rename = "seenFeatures", deserialize_with = "nullable")]
     pub seen_features: Vec<String>,
+    #[serde(rename = "forgeGitLab")]
+    pub forge_git_lab: bool,
     #[serde(rename = "claudeCompactWindow")]
     pub claude_compact_window: i64,
     #[serde(rename = "updateCheck")]
@@ -698,6 +700,8 @@ pub struct UpdateSettingsRequest {
     pub dismiss_built_with_badge_offer: Option<bool>,
     #[serde(rename = "seeFeature", skip_serializing_if = "Option::is_none")]
     pub see_feature: Option<String>,
+    #[serde(rename = "forgeGitLab", skip_serializing_if = "Option::is_none")]
+    pub forge_git_lab: Option<bool>,
     #[serde(
         rename = "claudeCompactWindow",
         skip_serializing_if = "Option::is_none"
@@ -2118,6 +2122,8 @@ pub struct AuthStatus {
     pub github_user: String,
     #[serde(rename = "githubError", skip_serializing_if = "is_empty")]
     pub github_error: String,
+    #[serde(rename = "gitlabHosts", deserialize_with = "nullable")]
+    pub gitlab_hosts: Vec<GitLabHost>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3343,6 +3349,23 @@ pub struct RenamedGitHubAccount {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct GitLabHost {
+    pub host: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub login: String,
+    #[serde(rename = "savedAt")]
+    pub saved_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GitLabTokenRequest {
+    pub host: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Secret {
     pub name: String,
     pub scope: String,
@@ -4379,6 +4402,87 @@ pub struct PullFile {
 pub struct PullFileDiff {
     pub path: String,
     pub patch: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelfForge {
+    pub forge: String,
+    pub host: String,
+    pub repo: String,
+    pub noun: String,
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelfPullRequest {
+    pub forge: String,
+    pub host: String,
+    pub repo: String,
+    pub noun: String,
+    pub branch: String,
+    #[serde(rename = "pullRequest", skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequestDetail>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreatePullRequestRequest {
+    pub title: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub body: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub head: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub base: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub draft: bool,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub attachments: Vec<PullRequestAttachment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullRequestAttachment {
+    pub path: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub alt: String,
+    #[serde(deserialize_with = "nullable")]
+    pub data: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullRequestComment {
+    pub id: i64,
+    pub author: String,
+    pub body: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullRequestComments {
+    pub forge: String,
+    pub host: String,
+    pub repo: String,
+    pub noun: String,
+    pub branch: String,
+    pub number: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub comments: Vec<PullRequestComment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddPullRequestCommentRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub number: i64,
+    pub body: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

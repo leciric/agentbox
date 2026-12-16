@@ -3,13 +3,14 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"agentbox/internal/forge"
 )
 
 // The pull request watch reads a repository's open pull requests, with their
@@ -29,37 +30,6 @@ const watchPageSize = 50
 // roll-up is believed where the ones read can't say (see gqlPR.watched).
 const watchChecksLimit = 50
 
-// WatchedPR is a pull request as the watch sees it.
-type WatchedPR struct {
-	Number     int
-	Title      string
-	URL        string
-	State      string // open, closed or merged
-	Draft      bool
-	HeadSHA    string
-	HeadBranch string
-	BaseBranch string
-	Fork       bool // its head branch is in another repository
-	UpdatedAt  time.Time
-	// Mergeable is GitHub's word on whether it merges into its base cleanly:
-	// mergeable, conflicting, or unknown while GitHub is still working it out,
-	// which it does lazily after the base or the head moves.
-	Mergeable string
-	// Checks folds every check and commit status on its head into one word:
-	// passing, failing, pending, or "" when there are none.
-	Checks string
-	// Failing names the checks that failed, with where to read them.
-	Failing []FailingCheck
-	// Review is the review decision: approved, changes_requested,
-	// review_required, or "" when the repository asks for no review.
-	Review string
-	// Author is who opened it, CreatedAt when; ReviewRequested is every
-	// user a review is asked of now, by login (teams aren't listed).
-	Author          string
-	CreatedAt       time.Time
-	ReviewRequested []string
-}
-
 // WatchOptions is what a look reads besides pull requests: for event
 // triggers (internal/daemon/eventtriggers.go), in the same request.
 type WatchOptions struct {
@@ -70,83 +40,11 @@ type WatchOptions struct {
 	Labels []string
 }
 
-// RepoEvents is what a look with WatchOptions.Events read.
-type RepoEvents struct {
-	// Viewer is the login of the account the repository is read with.
-	Viewer string
-	// DefaultBranch is the repository's default branch, and Head its newest
-	// commit: "" when the repository is empty.
-	DefaultBranch string
-	Head          Commit
-	// Issues are the open issues with one of WatchOptions.Labels, most
-	// recently updated first.
-	Issues []WatchedIssue
-}
-
-// Commit is a commit with its checks, folded as WatchedPR.Checks is.
-type Commit struct {
-	SHA      string
-	URL      string
-	Headline string
-	Checks   string
-	Failing  []FailingCheck
-}
-
-// WatchedIssue is an open issue as a look sees it.
-type WatchedIssue struct {
-	Number    int
-	Title     string
-	URL       string
-	Author    string
-	Body      string
-	Labels    []string
-	CreatedAt time.Time
-}
-
 // watchIssuesLimit is how many labelled issues one look reads.
 const watchIssuesLimit = 30
 
-// FailingCheck is one failing check on a pull request's head.
-type FailingCheck struct {
-	Name string
-	URL  string
-}
-
-// Watch is what one look at a repository found.
-type Watch struct {
-	// Open is every open pull request on the first page, most recently
-	// updated first.
-	Open []WatchedPR
-	// Asked is each pull request asked for by number, whatever state it is
-	// in: how the watch learns one it follows was merged or closed. A number
-	// GitHub doesn't know is left out.
-	Asked map[int]WatchedPR
-	// Events is what WatchOptions asked for besides; nil when it didn't.
-	Events *RepoEvents
-	// Remaining and Reset are what is left of the account's GraphQL budget,
-	// and when it fills up again; Remaining is -1 when GitHub didn't say.
-	Remaining int
-	Reset     time.Time
-}
-
-// RateLimitError is GitHub saying to slow down: the hourly budget is spent,
-// or a secondary limit tripped. Until is when it's worth asking again.
-// Low is AgentBox holding a background read back itself, with the budget
-// not spent but nearly.
-type RateLimitError struct {
-	Until   time.Time
-	Message string
-	Low     bool
-}
-
-func (e *RateLimitError) Error() string {
-	return fmt.Sprintf("GitHub's rate limit for this account: %s; AgentBox reads GitHub again at %s", e.Message, e.Until.Local().Format("15:04"))
-}
-
 // ErrRateLimited is what a RateLimitError matches with errors.Is.
-var ErrRateLimited = errors.New("GitHub's rate limit")
-
-func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+var ErrRateLimited = forge.ErrRateLimited
 
 const watchFragment = `fragment pr on PullRequest {
   number title url state isDraft createdAt updatedAt headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision

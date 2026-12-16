@@ -1425,6 +1425,20 @@ function InstalledSettings({
           cards: true,
           entries: githubSteps.map((step) => stepEntry({ ...step, body: step.settingsBody ?? step.body }, true, true)),
         },
+        {
+          id: "gitlab",
+          title: t("settings.group.gitlab.title"),
+          entries: [
+            {
+              id: "gitlab",
+              description: t("settings.gitlab.description"),
+              label: t("settings.entry.gitlab.label"),
+              keywords: t("settings.entry.gitlab.keywords"),
+              modified: changed((s) => s.forgeGitLab),
+              render: () => <GitLabSettings />,
+            },
+          ],
+        },
       ],
     },
     {
@@ -4765,6 +4779,133 @@ export function GitHubAccounts({ accounts }: { accounts: T.GitHubAccount[] }) {
       </p>
       {error && <Notice>{errorMessage(error)}</Notice>}
     </div>
+  );
+}
+
+// GitLabSettings turns GitLab on as a forge (off until it has run against a
+// real gitlab.com repository) and keeps a token per GitLab host: gitlab.com
+// or a self-hosted GitLab. A project's remote picks the host, so there is no
+// account for a project to choose (internal/forges).
+function GitLabSettings() {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const auth = useQuery({ queryKey: ["auth"], queryFn: api.auth });
+  const hosts = auth.data?.gitlabHosts ?? [];
+  const [host, setHost] = useState("");
+  const [token, setToken] = useState("");
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["auth"] });
+    await queryClient.invalidateQueries({ queryKey: ["pulls"] });
+  };
+  const toggle = useMutation({
+    mutationFn: (forgeGitLab: boolean) => api.updateSettings({ forgeGitLab }),
+    onSuccess: async (next) => {
+      queryClient.setQueryData(["settings"], next);
+      await refresh();
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const save = useMutation({
+    mutationFn: () => api.saveGitLabToken(host.trim() || "gitlab.com", token),
+    onSuccess: async (result) => {
+      toast(t("settings.gitlab.saved", { host: host.trim() || "gitlab.com", user: result.user }));
+      setHost("");
+      setToken("");
+      await refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (name: string) => api.removeGitLabToken(name),
+    onSuccess: async (_, name) => {
+      toast(t("settings.gitlab.removed", { host: name }));
+      await refresh();
+    },
+  });
+  const on = toggle.isPending ? toggle.variables : (settings.data?.forgeGitLab ?? false);
+  const error = save.error ?? remove.error;
+  return (
+    <SettingRow
+        label={t("settings.entry.gitlab.label")}
+        description={t("settings.gitlab.description")}
+        details={t("settings.gitlab.details")}
+        control={
+          <Switch
+            data-forge-gitlab
+            aria-label={t("settings.entry.gitlab.label")}
+            disabled={settings.data === undefined}
+            checked={on}
+            onCheckedChange={(next) => toggle.mutate(next)}
+          />
+        }
+      >
+      {hosts.length > 0 && (
+        <ul className="grid gap-1.5" aria-label={t("settings.gitlab.list")}>
+          {hosts.map((h) => (
+            <li
+              key={h.host}
+              data-gitlab-host={h.host}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-faint py-1.5 pl-3 pr-1.5"
+            >
+              <KeyRound className="size-3.5 shrink-0 text-subtle" />
+              <span className="min-w-0 truncate font-mono text-ui text-secondary">{h.host}</span>
+              {h.login && <span className="truncate text-caption text-subtle">{h.login}</span>}
+              <div className="ml-auto flex items-center gap-1">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label={t("settings.gitlab.removeHost", { host: h.host })}
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(h.host)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="grid gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save.mutate();
+        }}
+      >
+        <p className="text-ui text-muted">
+          {t.rich("settings.gitlab.tokenIntro", { code: (c) => <Code>{c}</Code> })}
+        </p>
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="grid gap-1.5">
+            <Label htmlFor="gitlab-host">{t("settings.gitlab.host")}</Label>
+            <Input
+              id="gitlab-host"
+              placeholder="gitlab.com"
+              value={host}
+              onChange={(event) => setHost(event.target.value)}
+              className="w-48 font-mono"
+            />
+          </div>
+          <div className="grid min-w-48 flex-1 gap-1.5">
+            <Label htmlFor="gitlab-token">{t("settings.accounts.token")}</Label>
+            <Input
+              id="gitlab-token"
+              type="password"
+              placeholder="glpat-…"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              className="font-mono"
+            />
+          </div>
+          <Button type="submit" variant="primary" disabled={!token.trim() || save.isPending}>
+            {save.isPending ? <LoaderCircle className="animate-spin" /> : <KeyRound />}
+            {t("common.save")}
+          </Button>
+        </div>
+      </form>
+      <p className="text-xs text-subtle">{t("settings.gitlab.note")}</p>
+      {error && <Notice>{errorMessage(error)}</Notice>}
+    </SettingRow>
   );
 }
 

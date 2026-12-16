@@ -58,6 +58,9 @@ type Data struct {
 	// Mac's localhost (agentbox ios forward).
 	IOSPorts []int
 	GitHub   bool // AgentBox shares a GitHub token with agents
+	// Forge is "GitLab" when the project's origin is on a GitLab host whose
+	// token the agent has (GITLAB_TOKEN), and "" for GitHub or no forge.
+	Forge string
 	// Nesting is whether the project turned nesting on: the agent runs a real
 	// Incus daemon of its own, inside its own container.
 	Nesting bool
