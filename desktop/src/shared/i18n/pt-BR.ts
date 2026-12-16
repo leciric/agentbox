@@ -1019,6 +1019,8 @@ export const ptBR: Messages = {
   'computers.connectHint': 'Entre no AgentBox Connect abaixo para listar seus outros computadores aqui.',
   'computers.route.local': 'Neste computador',
   'computers.route.connectVia': 'Pelo Connect · {host}',
+  'computers.route.throughConnect': 'Pelo Connect',
+  'computers.route.offline': 'Offline',
   'computers.route.hubVia': 'Pelo hub · {host}',
   'computers.route.serverVia': 'Roda no hub · {host}',
   'computers.addTitle': 'Adicionar um computador',

@@ -3850,5 +3850,13 @@
     "query": "app=project&mounted=1&connect=linked&theme=dark",
     "width": 1440,
     "height": 900
+  },
+  {
+    "id": "computer-switcher-long-dark",
+    "description": "The computer switcher open with long Connect computer names and hosts, online and offline, beside hub and local rows — dark",
+    "query": "app=project&connect=linked&computers=long&theme=dark",
+    "width": 1280,
+    "height": 800,
+    "click": "[data-computer-switcher]"
   }
 ]

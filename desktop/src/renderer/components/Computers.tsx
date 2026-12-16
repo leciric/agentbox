@@ -19,6 +19,7 @@ import { ConnectPool, PoolUsers } from './PoolSettings';
 import { openSettingsSection } from './SettingsPage';
 import { SharePair, ShareSelf } from './ShareSettings';
 import { Button } from './ui/button';
+import { Tip } from './ui/tooltip';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { SettingNote, SettingRow } from './ui/settings';
 
@@ -183,6 +184,19 @@ export function routeLine(c: Computer, tr: typeof t = t): string {
   }
 }
 
+// switcherLine is routeLine for the switcher's narrow rows: a Connect computer's
+// address is long and says nothing the row doesn't (it is in the tooltip), so
+// it is "Through Connect", or "Offline" when it isn't there.
+export function switcherLine(c: Computer, tr: typeof t = t): string {
+  if (c.route !== 'connect') return routeLine(c, tr);
+  return c.online === false ? tr('computers.route.offline') : tr('computers.route.throughConnect');
+}
+
+// routeTitle is the tooltip on that line: the full address.
+export function routeTitle(c: Computer, tr: typeof t = t): string {
+  return routeLine(c, tr);
+}
+
 function statusLine(c: Computer, tr: typeof t): string {
   if (c.online) return tr('shell.env.online');
   if (c.online === undefined) return tr('computers.unknown');
@@ -214,7 +228,7 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-ui font-medium text-primary">{current ? computerName(current, t) : t('computers.thisComputer')}</span>
-              <span className="block truncate text-caption text-subtle">{current ? routeLine(current, t) : t('common.loading')}</span>
+              <span className="block truncate text-caption text-subtle">{current ? switcherLine(current, t) : t('common.loading')}</span>
             </span>
             {current && current.kind !== 'this' && <OnlineDot online={current.online} />}
             <ChevronsUpDown className="size-3.5 shrink-0 text-subtle" />
@@ -234,7 +248,9 @@ export function ComputerSwitcher({ compact = false }: { compact?: boolean }) {
             >
               <span className="flex min-w-0 flex-col">
                 <span className="truncate">{computerName(c, t)}</span>
-                <span className="truncate text-caption text-subtle">{routeLine(c, t)}</span>
+                <Tip label={routeTitle(c, t)} side="right">
+                  <span className="truncate text-caption text-subtle">{switcherLine(c, t)}</span>
+                </Tip>
               </span>
             </MenuItem>
           ))}

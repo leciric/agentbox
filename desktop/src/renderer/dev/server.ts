@@ -53,7 +53,8 @@ export const devTarget = {
 };
 // ?computers=many: signed in to a hub with computers on it too, for Settings →
 // Computers and the switcher (with ?connect=linked, Connect's computers).
-const manyComputers = params.get('computers') === 'many';
+const manyComputers = params.get('computers') === 'many' || params.get('computers') === 'long';
+const longComputers = params.get('computers') === 'long';
 export const devHubs = devServerInfo || manyComputers ? [{ url: hub, email: 'dev@acme.dev' }] : [];
 // The server the hub runs itself has no hostname or address of its own
 // (lib/computers.ts isServerEnvironment).
@@ -62,6 +63,9 @@ export const devEnvironments = async () => [
   ...(manyComputers
     ? [
         { id: 'vps', name: 'build-vps', online: true, hostname: 'build-vps', transport: 'cloudflare', address: 'https://e-vps.hub.acme.dev', createdAt: '2026-11-01T00:00:00Z' },
+        ...(longComputers
+          ? [{ id: 'lng', name: 'build-vps-with-a-very-long-environment-name', online: true, hostname: 'build-vps-with-a-very-long-hostname.internal.example.com', transport: 'cloudflare', address: 'https://e-lng.hub.acme.dev', createdAt: '2026-11-02T00:00:00Z' }]
+          : []),
         { id: 'old', name: 'old-laptop', online: false, hostname: 'old-laptop', lastSeenAt: '2026-12-12T09:00:00Z', createdAt: '2026-10-01T00:00:00Z' },
       ]
     : []),
