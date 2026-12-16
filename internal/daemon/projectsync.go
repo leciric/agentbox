@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -205,8 +206,11 @@ func (a syncAgent) Generation() time.Time {
 
 // syncLead is a "lead" record's body: one session of the project's chat.
 type syncLead struct {
-	Name string     `json:"name"`
-	Chat []syncItem `json:"chat"`
+	Name string `json:"name"`
+	// Topic is the session's, which another computer's tab shows while
+	// this one is offline (connectview.go).
+	Topic string     `json:"topic,omitempty"`
+	Chat  []syncItem `json:"chat"`
 }
 
 // syncItem is one chat row, as state.ChatItem.
@@ -1245,7 +1249,11 @@ func (s *Server) ownRecords(ctx context.Context, sp state.SyncProject, self stri
 				if err != nil {
 					return nil, err
 				}
-				return json.Marshal(syncLead{Name: a.Name, Chat: items})
+				l := syncLead{Name: a.Name, Chat: items}
+				if ls, err := s.store.LeadSession(ctx, project, cmp.Or(api.SessionOfRef(project+"/"+a.Name), "main")); err == nil {
+					l.Topic = ls.Topic
+				}
+				return json.Marshal(l)
 			})
 			throttle(syncKindLead, a.Name, syncChatEvery)
 			continue

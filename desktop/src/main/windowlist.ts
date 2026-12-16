@@ -1,12 +1,16 @@
 // The app's windows as they are kept from one launch to the next: each one's
 // place, size and zoom, the page it shows (its route, the renderer's View) and
-// the computer it manages (this machine, or an environment on a hub). Pure, so
+// the computer it manages (this machine, an environment on a hub, or a
+// computer of the AgentBox Connect account). Pure, so
 // it's tested without Electron; windowstate.ts reads and writes the file.
 import type { Rect } from './windowbounds';
 
 // SavedTarget is a window's computer as kept on disk: a hub by its address
 // only, since its session's token lives in hubs.json, encrypted.
-export type SavedTarget = { kind: 'local' } | { kind: 'hub'; hub: string; environmentId: string; environmentName: string };
+export type SavedTarget =
+  | { kind: 'local' }
+  | { kind: 'hub'; hub: string; environmentId: string; environmentName: string }
+  | { kind: 'connect'; machineId: string; name: string };
 
 export interface SavedWindow {
   bounds?: Rect;
@@ -47,6 +51,8 @@ export function validTarget(t: unknown): SavedTarget | undefined {
   if (v.kind === 'local') return { kind: 'local' };
   if (v.kind === 'hub' && typeof v.hub === 'string' && typeof v.environmentId === 'string')
     return { kind: 'hub', hub: v.hub, environmentId: v.environmentId, environmentName: typeof v.environmentName === 'string' ? v.environmentName : '' };
+  if (v.kind === 'connect' && typeof v.machineId === 'string' && v.machineId)
+    return { kind: 'connect', machineId: v.machineId, name: typeof v.name === 'string' ? v.name : '' };
   return undefined;
 }
 

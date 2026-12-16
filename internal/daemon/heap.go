@@ -26,7 +26,10 @@ func (s *Server) socketHandler() http.Handler {
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	mux.HandleFunc("GET /debug/stats", s.debugStats)
-	mux.Handle("/", s.shareProxy(api))
+	// Another Connect computer, whole (connectview.go): only the socket's,
+	// so nothing reaching routes() from elsewhere goes on from here.
+	mux.HandleFunc("/v1/connect/machines/{id}/api/{route...}", s.connectEnvironment)
+	mux.Handle("/", s.mountProxy(s.shareProxy(api)))
 	return mux
 }
 

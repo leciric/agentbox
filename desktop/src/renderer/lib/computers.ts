@@ -5,7 +5,8 @@
 //
 //   - this: the AgentBox on this computer, reached on it.
 //   - connect: another computer of the AgentBox Connect account this one is
-//     signed in to, reached at its Connect address.
+//     signed in to, reached through this computer's daemon, which serves its
+//     API (main/connection.ts).
 //   - hub: an environment on a hub this app signed in to, reached through it.
 //   - server: an AgentBox server, the AgentBox a hub runs itself
 //     (agentbox-hub --agentbox), reached through that hub too.
@@ -61,26 +62,19 @@ export interface ComputerSources {
   // web: the page is served by a hub or a daemon to a browser, which has no
   // computer of its own to manage.
   web: boolean;
-  target?: { kind: 'local' | 'hub'; hub?: string; environmentId?: string; environmentName?: string };
+  target?: { kind: 'local' | 'hub' | 'connect'; hub?: string; environmentId?: string; environmentName?: string; machineId?: string };
   // thisName is what this computer is called (Settings → Computers → This
   // computer), when known.
   thisName?: string;
+  // connect is the Connect status of the daemon the window talks to: this
+  // computer's, or on a Connect computer that one's (the same account).
   connect?: Pick<ConnectStatus, 'linked' | 'machineId'>;
   connectMachines?: ConnectMachine[];
+  // thisMachineId is this computer's own Connect machine, which the account
+  // lists too: the "this" row stands for it. Known from this computer's
+  // daemon; on a Connect computer, as it was last read here.
+  thisMachineId?: string;
   hubs: { url: string; environments?: HubEnvironmentLike[] }[];
-  // saved are the computers this app saved itself (main/computers.ts), with
-  // the route each one's supervisor reaches it over while it follows one:
-  // a Connect computer opened in its window moves to the local network once
-  // that answers, and the list says so.
-  saved?: SavedComputerLike[];
-}
-
-export interface SavedComputerLike {
-  key: string;
-  name: string;
-  machine?: string;
-  phase: string;
-  route?: { kind: RouteKind; url: string };
 }
 
 export function hostOf(url: string): string {
@@ -102,42 +96,35 @@ export function isServerEnvironment(env: HubEnvironmentLike): boolean {
 export function listComputers(src: ComputerSources): Computer[] {
   const target = src.target;
   const remote = target?.kind === 'hub';
+  const onConnect = target?.kind === 'connect' ? target.machineId : undefined;
+  const self = src.thisMachineId ?? (onConnect ? undefined : src.connect?.machineId);
   const out: Computer[] = [];
   if (!src.web) {
-    out.push({ key: 'this', kind: 'this', name: src.thisName || '', online: true, route: 'local', current: !remote });
+    out.push({ key: 'this', kind: 'this', name: src.thisName || '', online: true, route: 'local', current: !remote && !onConnect });
   }
-  const savedBy = new Map((src.saved ?? []).filter((s) => s.machine).map((s) => [s.machine!, s]));
-  const withSaved = (c: Computer, s: SavedComputerLike | undefined): Computer => {
-    if (!s?.route) return c;
-    return { ...c, online: true, route: s.route.kind, via: hostOf(s.route.url) };
-  };
   if (src.connect?.linked) {
     for (const m of src.connectMachines ?? []) {
       // The account lists this computer too: it is the row above.
-      if (m.id === src.connect.machineId) continue;
-      const s = savedBy.get(m.id);
-      savedBy.delete(m.id);
-      out.push(withSaved({
+      if (m.id === self) continue;
+      out.push({
         key: `connect:${m.id}`,
         kind: 'connect',
         name: m.name || m.hostname,
         online: m.connected,
         route: 'connect',
         via: m.url ? hostOf(m.url) : undefined,
-        current: false,
+        current: m.id === onConnect,
         connectId: m.id,
         approvalCode: m.approvalCode,
         lastSeen: m.lastSeen || undefined,
         hostname: m.hostname,
-      }, s));
+      });
     }
   }
-  // A saved Connect computer the daemon's list doesn't have (it hasn't
-  // answered, or this window is on another computer) is still listed while
-  // its supervisor reaches it.
-  for (const s of savedBy.values()) {
-    if (!s.route || s.machine === src.connect?.machineId) continue;
-    out.push(withSaved({ key: `connect:${s.machine}`, kind: 'connect', name: s.name, route: 'connect', current: false, connectId: s.machine }, s));
+  // A window on a Connect computer its list doesn't have (yet) still says
+  // where it is.
+  if (onConnect && !out.some((c) => c.current)) {
+    out.push({ key: `connect:${onConnect}`, kind: 'connect', name: target?.environmentName || onConnect, route: 'connect', current: true, connectId: onConnect });
   }
   for (const hub of src.hubs) {
     for (const env of hub.environments ?? []) {
@@ -184,4 +171,12 @@ export function listComputers(src: ComputerSources): Computer[] {
 
 export function currentComputer(list: Computer[]): Computer | undefined {
   return list.find((c) => c.current);
+}
+
+// showComputers: whether the app shows computers at all (the switcher, the
+// computer headings, the "on <computer>" badges). With this computer alone
+// there's nothing to tell apart, so none of it shows; a second computer (one
+// of the Connect account, a hub environment, a server) brings it all back.
+export function showComputers(list: Computer[]): boolean {
+  return list.length > 1;
 }

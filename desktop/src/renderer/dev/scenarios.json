@@ -3815,5 +3815,40 @@
       "header [data-inbox]",
       "[data-review-row$=\"agent-17\"]"
     ]
+  },
+  {
+    "id": "window-mounted-agent-dark",
+    "description": "An agent of another Connect computer (Studio Mac), mounted in the project: the normal agent view, \"on Studio Mac\" in its header and on its row — dark",
+    "query": "app=agent-07@k3d9x2m1pq&mounted=1&connect=linked&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "window-mounted-agent-offline-dark",
+    "description": "A mounted agent whose computer (build-box) is off: the offline banner, its last synced chat with no composer, no lifecycle actions — dark",
+    "query": "app=agent-08@h5c1v7l9ds&mounted=1&connect=linked&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "window-mounted-session-offline-dark",
+    "description": "The project's chat on another computer's lead session while that computer is off: its tab says \"on build-box\", read-only — dark",
+    "query": "app=project&mounted=1&connect=linked&session=builds@h5c1v7l9ds&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "window-computers-one-dark",
+    "description": "Only this computer: no computer switcher in the sidebar and no \"on <computer>\" badges, mounted agents shown plainly — dark",
+    "query": "app=project&mounted=1&theme=dark",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "window-computers-two-dark",
+    "description": "A second computer on the Connect account: the sidebar's computer switcher and the \"on <computer>\" badges show — dark",
+    "query": "app=project&mounted=1&connect=linked&theme=dark",
+    "width": 1440,
+    "height": 900
   }
 ]

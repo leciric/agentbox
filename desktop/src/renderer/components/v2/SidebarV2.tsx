@@ -82,7 +82,7 @@ import { useRunningCount } from '../RunningProcesses';
 import { chooseSession, chosenSession, isUnread, isWorking, openSession, sessionStatus, snoozedOf, useSeenAt } from '../../lib/sessions';
 import { wakeTime } from '../chat/SessionHeader';
 import { useServer } from '../ServerOff';
-import { ComputerSwitcher } from '../Computers';
+import { ComputerSwitcher, useShowComputers } from '../Computers';
 
 const stLabel: Record<AgentSt, MessageKey> = {
   needs: 'v2.st.needs',
@@ -128,6 +128,7 @@ function HeaderLandscape({ nightly }: { nightly: boolean }) {
 
 export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: View; onSelect: (view: View) => void; onAddProject: () => void; onNewAgent: (project: string) => void }) {
   const t = useT();
+  const showComputers = useShowComputers();
   const hiddenNav = useHiddenNav();
   const office = useUiOffice();
   const queryClient = useQueryClient();
@@ -798,10 +799,13 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
           check.
           Home, the chat and its Status tab, heads the list above. Above the
           icons, the computer this window manages, and every other one to
-          switch to (Settings → Computers lists the same). */}
-      <div className="border-t border-line-faint px-2 pt-2" data-v2-computer>
-        <ComputerSwitcher compact />
-      </div>
+          switch to (Settings → Computers lists the same), while there is
+          another computer to tell this one from (showComputers). */}
+      {showComputers && (
+        <div className="border-t border-line-faint px-2 pt-2" data-v2-computer>
+          <ComputerSwitcher compact />
+        </div>
+      )}
       <div className="flex items-center gap-1 p-2" data-v2-foot>
         {arrangeItems(sidebarFoot, custom.data?.customization.sidebar.foot, custom.data?.customization.sidebar.hidden).map((id) => {
           if (id === 'update') return <UpdateCheck key={id} />;

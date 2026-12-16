@@ -187,6 +187,11 @@
 //                           warning; =unreached as it was before the relay
 //                           opened it (the daemon's error)
 //   ?computers=many         Settings → Computers and the switcher with a hub, its computers and its server
+//   ?mounted=1              another Connect computer's agents and lead sessions,
+//                           mounted in the project: agent-07@k3d9x2m1pq (online),
+//                           agent-08@h5c1v7l9ds (its computer off), and their sessions
+//                           (&session=builds@h5c1v7l9ds opens the offline one's);
+//                           with &connect=linked the computers show, else they're hidden
 //   ?connect=linked         with ?settings=computers: signed in to AgentBox Connect,
 //                           a device waiting for approval and one approved
 //                           (?connect=link: a sign-in waiting for its code)
@@ -1308,6 +1313,9 @@ if (params.get('cache') === 'due') {
   chooseSession(PROJECT, 'prod-login-500s');
 }
 if (params.get('tabgroups')) chooseSession(PROJECT, 'main');
+// ?mounted=1&session=<id>: the chat opens on that session, such as
+// builds@h5c1v7l9ds, the offline computer's.
+if (params.get('mounted') === '1' && params.get('session')) chooseSession(PROJECT, params.get('session')!);
 if (params.get('olddaemon') === '1') seedStaleDaemon();
 if (params.get('restarthold') === '1') seedRestartHold(queryClient);
 // ?settle=demo: the Onboarding copy session, its work all in, settles into

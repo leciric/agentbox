@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import * as T from '../../shared/api';
 import type { View } from '../App';
 import { canOpenDesktop, lifecycleActions, type LifecycleAction } from '../lib/agentActions';
+import { displayName, offline } from '../lib/agentName';
 import { onPool } from '../lib/placement';
 import { useServer } from './ServerOff';
 import { api, type AgentAction } from '../lib/api';
@@ -77,7 +78,7 @@ export function AgentContextMenu({
     onSuccess: async (result) => {
       const freed = result.retired.length;
       toast(
-        freed > 0 ? t('agent.menu.stopped', { name: agent.title || agent.name }) : t('agent.menu.notFree', { name: agent.title || agent.name }),
+        freed > 0 ? t('agent.menu.stopped', { name: agent.title || displayName(agent) }) : t('agent.menu.notFree', { name: agent.title || displayName(agent) }),
         { description: freed > 0 ? t('agent.menu.stoppedNote') : result.skipped[0]?.reason },
       );
       await invalidate();
@@ -93,13 +94,17 @@ export function AgentContextMenu({
 
   // The code editor its worktree opens in (lib/editor.ts), when one is found.
   const editor = useEditor();
-  const actions = lifecycleActions(agent.state, onPool(agent));
+  // Mounted from another Connect computer (lib/agentName.ts): its paths are
+  // that one's, and while it's offline nothing can change it.
+  const mounted = !!agent.computer;
+  const away = offline(agent);
+  const actions = away ? [] : lifecycleActions(agent.state, onPool(agent));
   // Somewhere else to continue: a pool for an agent here, this machine for
   // one on a pool. Only an agent that has its machine moves.
   const pools = usePools();
   // An AgentBox server has nowhere else: one pool, and no machine of its own.
   const server = useServer();
-  const canMove = !server && agent.state !== 'initializing' && agent.state !== 'incomplete' && agent.state !== 'missing' && (onPool(agent) || (pools.data?.length ?? 0) > 0);
+  const canMove = !server && !mounted && agent.state !== 'initializing' && agent.state !== 'incomplete' && agent.state !== 'missing' && (onPool(agent) || (pools.data?.length ?? 0) > 0);
   // Pause, Resume and Start are in the menu, and Stop under More: Retire,
   // beside it, stops the agent and frees its machine too.
   const shown = actions.filter((a) => a !== 'stop');
@@ -172,7 +177,7 @@ export function AgentContextMenu({
           >
             {t('agent.menu.openDesktop')}
           </ContextMenuItem>
-          {editor && (
+          {editor && !mounted && (
             <ContextMenuItem icon={CodeXml} onSelect={() => void openInEditor(editor, agent)}>
               {t('agent.view.openInEditor', { editor: editor.name })}
             </ContextMenuItem>
@@ -184,10 +189,12 @@ export function AgentContextMenu({
               {t(lifecycleLabel[name])}
             </ContextMenuItem>
           ))}
-          <ContextMenuItem icon={Moon} onSelect={counted(T.FeatureMenuRetire, () => retire.mutate())}>
-            {t('agent.menu.retire')}
-          </ContextMenuItem>
-          <HandOver agent={agent} />
+          {!away && (
+            <ContextMenuItem icon={Moon} onSelect={counted(T.FeatureMenuRetire, () => retire.mutate())}>
+              {t('agent.menu.retire')}
+            </ContextMenuItem>
+          )}
+          {!mounted && <HandOver agent={agent} />}
           <ContextMenuMore label={t('common.more')}>
             {actions.includes('stop') && stop}
             {canMove && (
@@ -198,14 +205,14 @@ export function AgentContextMenu({
             {info}
             {copyBranch}
           </ContextMenuMore>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            icon={CircleX}
-            destructive
-            onSelect={counted(T.FeatureMenuDestroy, () => setDestroying(true))}
-          >
-            {t('agent.view.destroy')}
-          </ContextMenuItem>
+          {!away && (
+            <>
+              <ContextMenuSeparator />
+              <ContextMenuItem icon={CircleX} destructive onSelect={counted(T.FeatureMenuDestroy, () => setDestroying(true))}>
+                {t('agent.view.destroy')}
+              </ContextMenuItem>
+            </>
+          )}
         </ContextMenuContent>
       </ContextMenu>
 
@@ -220,7 +227,7 @@ export function AgentContextMenu({
 
       <Dialog open={showingInfo} onOpenChange={setShowingInfo}>
         <DialogContent className="max-w-sm">
-          <DialogTitle className="sr-only">{t('agent.menu.infoTitle', { name: agent.title || agent.name })}</DialogTitle>
+          <DialogTitle className="sr-only">{t('agent.menu.infoTitle', { name: agent.title || displayName(agent) })}</DialogTitle>
           <ErrorBoundary>
                 <AgentInfoCard agent={agent} pr={pr} />
               </ErrorBoundary>

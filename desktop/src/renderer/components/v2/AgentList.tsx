@@ -17,7 +17,6 @@ import { PlaceBadge } from '../PlaceBadge';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert } from 'lucide-react';
-import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
@@ -31,11 +30,13 @@ import { useT, type MessageKey } from '../../lib/i18n';
 import { awaitsApproval, type AgentSt } from '../../lib/leadFirst';
 import { pastAgentsKey } from '../../lib/pastAgents';
 import { projectLabel } from '../../lib/projectName';
+import { displayName, withoutMounted } from '../../lib/agentName';
+import { OnComputerBadge } from '../OnComputerBadge';
 import { useAgentCounts } from '../../lib/useAgentCounts';
 import { useAgentSession } from '../chat/sessionColor';
 import { isUnread, pickSession, sessionColor, useChosenSession, useSeenAt } from '../../lib/sessions';
 import { SessionStatusMark } from '../chat/SessionStatusMark';
-import { cn, errorMessage, humanBytes, timeAgo } from '../../lib/utils';
+import { cn, humanBytes, timeAgo } from '../../lib/utils';
 import { AgentContextMenu } from '../AgentContextMenu';
 import { ContinueHereDialog } from '../ContinueHereDialog';
 import { Skeleton, skeletonWidths } from '../ui/skeleton';
@@ -332,8 +333,8 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: chatKey(agent.ref), queryFn: () => peekThread(queryClient, agent.ref), staleTime: 30_000 });
   const session = thread.data?.session;
-  const title = agent.title || agent.name;
-  const number = /^agent-(\d+)$/.exec(agent.name)?.[1];
+  const title = agent.title || displayName(agent);
+  const number = /^agent-(\d+)$/.exec(displayName(agent))?.[1];
   const now = doingNow(t, agent, st, thread.data?.items.at(-1), question, report);
   // With nothing more to say, the row says its state.
   const reason = now.text || (st === 'review' ? t('panel.group.review') : chatLabel(agent).text);
@@ -405,6 +406,7 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
             <span className="min-w-0 truncate">{reason}</span>
           </span>
           <span className="mt-1 flex min-w-0 items-center gap-1.5 overflow-x-clip whitespace-nowrap text-micro leading-4 text-faint empty:hidden" data-list-meta>
+            {agent.computer && <OnComputerBadge computer={agent.computer} />}
             {pr && (
               <span className="relative z-10 flex">
                 <PrChip pr={pr} dataAttr="data-list-pr" />
@@ -458,28 +460,13 @@ function RemoteLine({ project, agent: a }: { project: string; agent: T.RemoteAge
   };
   const where = a.here ? t('panel.remote.mine') : t('panel.remote.on', { machine: a.machine });
   const tone: AgentSt = a.status === 'asking' ? 'needs' : a.status === 'failed' ? 'error' : a.status === 'creating' || a.status === 'working' ? 'working' : 'done';
-  // An agent of a computer kept in sync (T.RemoteAgent.synced) opens that
-  // computer in a window of its own, as Settings → Connect does.
-  const open = async () => {
-    try {
-      const out = await api.openConnectMachine(a.machineId.replace(/^connect:/, ''));
-      if (out.approvalCode) {
-        toast(t('panel.remote.syncedApprove', { code: out.approvalCode, machine: a.machine }));
-        return;
-      }
-      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, a.machine);
-    } catch (err) {
-      toast.error(t('connect.openFailed', { name: a.machine }), { description: errorMessage(err) });
-    }
-  };
   const row = (
     <Tip side="left" className="max-w-72" label={[a.title || a.name, a.summary, a.prUrl].filter(Boolean).join('\n')}>
       <div
-        className={cn('flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5', a.synced && 'cursor-pointer hover:bg-surface-raised')}
+        className="flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2 py-1.5"
         data-remote-agent={`${a.name}@${a.machine}`}
         data-remote-here={a.here || undefined}
         data-remote-synced={a.synced || undefined}
-        {...(a.synced ? { role: 'button', tabIndex: 0, onClick: () => void open(), onKeyDown: (e: React.KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), void open()) } : {})}
       >
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line-faint bg-surface text-subtle">
           {a.here ? <Laptop className="size-4" /> : <Server className="size-4" />}
@@ -634,7 +621,9 @@ function useRailAgents(project: string | null) {
   // notices last described them: the daemon keeps those, not the agents.
   // They sit among the rest: still at something with the moving ones,
   // finished, failed or retired with the finished.
-  const remote = fleet.data?.remote ?? [];
+  // Those of a Connect computer that come as mounted agents too (their
+  // computer's agents, in this project) are rows of their own.
+  const remote = withoutMounted(fleet.data?.remote ?? [], agents.data ?? [], project ?? '');
   const remoteMoving = remote.filter((a) => ['creating', 'working', 'asking'].includes(a.status));
   const remoteDone = remote.filter((a) => !remoteMoving.includes(a));
   return { agents, loaded: !!agents.data, lead, mine, moving, finished, stopped, done, disk, prs, fleetOf, lastReport, lastSummary, events: events.data, asking, question, mood, showFinished, setShowFinished, remote, remoteMoving, remoteDone };

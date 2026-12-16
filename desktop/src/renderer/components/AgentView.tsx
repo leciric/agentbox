@@ -35,6 +35,8 @@ import { awaiting, chatLabel, prState, statusTip, type StatusTone } from '../lib
 import { api, isLeadName, type AgentAction } from '../lib/api';
 import { composeIn } from '../lib/drafts';
 import { openInEditor, useEditor } from '../lib/editor';
+import { displayName, offline } from '../lib/agentName';
+import { OnComputerBadge } from './OnComputerBadge';
 import { useChatOpenAt } from '../lib/reveal';
 import { useAgentPr, useAgentReview, type Wake } from './v2/ReviewV2';
 import { useT, type MessageKey } from '../lib/i18n';
@@ -155,11 +157,18 @@ export function AgentView({
   const chatty = !!agent && usesChat(agent);
   const place = agentPlace(tab);
   const active: AgentTab = !place.tab || (place.tab === 'chat' && !chatty) ? (chatty ? 'chat' : 'terminal') : place.tab;
-  const actions = lifecycleActions(agent?.state ?? '', !!pool);
+  // An agent mounted from another Connect computer (lib/agentName.ts) works as
+  // one of this computer's through its daemon, but its paths are that
+  // computer's: no copying them, no editor here. While that computer is
+  // offline it's its last synced state, read-only.
+  const mounted = !!agent?.computer;
+  const away = offline(agent);
+  const actions = away ? [] : lifecycleActions(agent?.state ?? '', !!pool);
+  const editorHere = mounted ? undefined : editor;
   const primary = actions.find((name) => lifecycleButton[name].primary);
   // The chat's New chat is the header's icon, and its ⋯ has the agent's own
   // items, five or so, with the copies and Reload tools under More.
-  const copies = agent && (
+  const copies = agent && !mounted && (
     <>
       {agent.ip && (
         <MenuItem
@@ -202,17 +211,19 @@ export function AgentView({
             {t(lifecycleButton[name].label)}
           </MenuItem>
         ))}
-      <MenuItem icon={Pencil} onSelect={() => setEditingTitle(true)}>
-        {t('agent.view.editTitle')}
-      </MenuItem>
-      {usesChat(agent) && (
+      {!away && (
+        <MenuItem icon={Pencil} onSelect={() => setEditingTitle(true)}>
+          {t('agent.view.editTitle')}
+        </MenuItem>
+      )}
+      {!away && usesChat(agent) && (
         <MenuItem icon={GoalIcon} onSelect={() => setEditingGoal(true)} data-agent-menu-goal>
           {t(agent.goal && agent.goal.status === 'active' ? 'goal.menu.edit' : 'goal.menu.set')}
         </MenuItem>
       )}
-      {editor && (
-        <MenuItem icon={CodeXml} onSelect={() => void openInEditor(editor, agent)} data-agent-menu-editor>
-          {t('agent.view.openInEditor', { editor: editor.name })}
+      {editorHere && (
+        <MenuItem icon={CodeXml} onSelect={() => void openInEditor(editorHere, agent)} data-agent-menu-editor>
+          {t('agent.view.openInEditor', { editor: editorHere.name })}
         </MenuItem>
       )}
       <MenuItem icon={Settings} onSelect={() => onTab('machine')}>
@@ -228,18 +239,20 @@ export function AgentView({
           {t(android.data?.running ? 'agent.tab.android' : 'agent.view.openAndroid')}
         </MenuItem>
       )}
-      <MenuMore label={t('common.more')}>
-        {copies}
-        {chatMenu && active === 'chat' && chatMenu.reload}
-      </MenuMore>
-      <MenuSeparator />
-      <MenuItem
-        icon={CircleX}
-        destructive
-        onSelect={() => setDestroying(true)}
-      >
-        {t('agent.view.destroy')}
-      </MenuItem>
+      {(copies || (chatMenu && active === 'chat')) && (
+        <MenuMore label={t('common.more')}>
+          {copies}
+          {chatMenu && active === 'chat' && chatMenu.reload}
+        </MenuMore>
+      )}
+      {!away && (
+        <>
+          <MenuSeparator />
+          <MenuItem icon={CircleX} destructive onSelect={() => setDestroying(true)}>
+            {t('agent.view.destroy')}
+          </MenuItem>
+        </>
+      )}
     </>
   );
 
@@ -254,7 +267,7 @@ export function AgentView({
 
   // Media's empty state asks the lead, in its chat, to have this agent record its work.
   const askLead = () => {
-    composeIn(`${agent.project}/${LeadName}`, t('agent.mediaTab.askText', { agent: agent.name }));
+    composeIn(`${agent.project}/${LeadName}`, t('agent.mediaTab.askText', { agent: displayName(agent) }));
     onSelect({ kind: 'project', project: agent.project });
   };
   const error = action.error ?? rename.error;
@@ -277,6 +290,7 @@ export function AgentView({
           {editingTitle && <AgentTitle agent={agent} editing={editingTitle} onEditing={setEditingTitle} onSave={(title) => rename.mutate(title)} />}
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <StatusDetails agent={agent} pr={pr} />
+            {agent.computer && <OnComputerBadge computer={agent.computer} className="py-0.5 text-caption" />}
             {pool && (
               <Chip icon={Cloud} label={t('agent.pool.chipTip', { pool })} data-agent-pool={pool}>
                 {t('agent.pool.chip', { pool })}
@@ -301,14 +315,14 @@ export function AgentView({
               {t(lifecycleButton[primary].label)}
             </Button>
           )}
-          {active === 'chat' && chatMenu?.buttons}
-          {editor && (
-            <Tip label={t('agent.view.openInEditor', { editor: editor.name })}>
+          {active === 'chat' && !away && chatMenu?.buttons}
+          {editorHere && (
+            <Tip label={t('agent.view.openInEditor', { editor: editorHere.name })}>
               <Button
                 size="icon-sm"
                 variant="ghost"
-                aria-label={t('agent.view.openInEditor', { editor: editor.name })}
-                onClick={() => void openInEditor(editor, agent)}
+                aria-label={t('agent.view.openInEditor', { editor: editorHere.name })}
+                onClick={() => void openInEditor(editorHere, agent)}
                 data-agent-open-editor
               >
                 <CodeXml />
@@ -331,6 +345,11 @@ export function AgentView({
           <Notice>{errorMessage(error)}</Notice>
         </div>
       )}
+      {away && agent.computer && (
+        <div className="px-4 pb-3 md:px-6" data-agent-computer-offline>
+          <Notice tone="warning">{t('agent.computerOffline', { computer: agent.computer.name || agent.computer.id })}</Notice>
+        </div>
+      )}
       <GoalBar agent={agent} onEdit={() => setEditingGoal(true)} />
       <GoalDialog agent={agent} open={editingGoal} onClose={() => setEditingGoal(false)} />
       <AgentMachineBar agent={agent} />
@@ -349,7 +368,7 @@ export function AgentView({
         <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden', active !== 'chat' && 'mx-2 mb-2 rounded-2xl border border-line bg-sunken shadow-[0_30px_80px_-40px_var(--ab-shadow-deep)] md:mx-6 md:mb-6')}>
           {chatty && (
             <TabsContent value="chat" className="flex flex-col">
-              <ChatTab agent={agent} starting={busy} onStart={() => run(agent.state === 'paused' ? 'resume' : 'start')} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} openAt={openAt} aboveComposer={chatCard && ((wake) => chatCard(agent, wake))} />
+              <ChatTab agent={agent} starting={busy} onStart={() => run(agent.state === 'paused' ? 'resume' : 'start')} onOpenAgent={(ref) => onSelect({ kind: 'agent', ref })} openAt={openAt} aboveComposer={chatCard && ((wake) => chatCard(agent, wake))} offlineNote={away ? t('agent.computerOfflineNote') : undefined} />
             </TabsContent>
           )}
           <TabsContent value="terminal" className="flex flex-col">
@@ -365,7 +384,7 @@ export function AgentView({
             <MediaView key={agent.ref} agent={agent} onSelect={onSelect} onAskLead={askLead} />
           </TabsContent>
           <TabsContent value="settings" className="flex flex-col">
-            <SettingsSections label={t('agent.view.settingsOf', { name: agent.title || agent.name })} sections={agentSettingsSections(t)} value={place.section} onValueChange={onTab}>
+            <SettingsSections label={t('agent.view.settingsOf', { name: agent.title || displayName(agent) })} sections={agentSettingsSections(t)} value={place.section} onValueChange={onTab}>
               {(place.section === 'machine' || place.section === 'code' || place.section === 'ai') && <OverviewTab agent={agent} section={place.section} />}
               {place.section === 'secrets' && <SecretsTab target={agent.ref} />}
               {place.section === 'connectors' && <ConnectorsTab target={agent.ref} />}
@@ -427,7 +446,7 @@ function AgentTitle({ agent, editing, onEditing, onSave }: { agent: T.Agent; edi
         aria-label={t('agent.view.agentTitle')}
         value={value}
         maxLength={80}
-        placeholder={t('agent.view.titlePlaceholder', { name: agent.name })}
+        placeholder={t('agent.view.titlePlaceholder', { name: displayName(agent) })}
         onChange={(event) => setValue(event.target.value)}
         onBlur={() => finish(true)}
         onKeyDown={(event) => {
@@ -440,7 +459,7 @@ function AgentTitle({ agent, editing, onEditing, onSave }: { agent: T.Agent; edi
   }
   return (
     <button className="group flex min-w-24 max-w-64 shrink items-center gap-1.5 text-left" onClick={() => onEditing(true)} aria-label={t('agent.view.editTitleLabel')}>
-      <span className="truncate text-heading font-semibold tracking-tight text-title">{agent.title || agent.name}</span>
+      <span className="truncate text-heading font-semibold tracking-tight text-title">{agent.title || displayName(agent)}</span>
       {!agent.title && <span className="hidden shrink-0 text-xs text-faint opacity-0 transition group-hover:opacity-100 sm:inline">{t('agent.view.addTitle')}</span>}
       <Pencil className="size-3.5 shrink-0 text-faint opacity-0 transition group-hover:opacity-100" />
     </button>

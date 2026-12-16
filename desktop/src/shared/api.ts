@@ -447,6 +447,7 @@ export interface Agent {
   goal?: AgentGoal;
   ip: string;
   createdAt: string;
+  computer?: OnComputer;
 }
 
 export interface WorktreeFiles {
@@ -2644,6 +2645,7 @@ export interface FleetAgent {
   goal?: AgentGoal;
   ip: string;
   createdAt: string;
+  computer?: OnComputer;
   sessionTopic?: string;
   changes: AgentChanges;
   media: number;
@@ -4362,6 +4364,13 @@ export interface LeadSession {
   parent?: LeadSessionParent;
   pinned?: boolean;
   group?: string;
+  computer?: OnComputer;
+}
+
+export interface OnComputer {
+  id: string;
+  name: string;
+  online: boolean;
 }
 
 export interface LeadSessionParent {

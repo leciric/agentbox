@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { noteTyping } from '../../lib/here';
+import { displayName } from '../../lib/agentName';
 import {
   ArrowUp,
   Brain,
@@ -1036,7 +1037,7 @@ function PermissionBanner({ agent, thread, request, count }: { agent: T.Agent; t
         ) : null}
         <PermissionActions
           options={permission.options}
-          agent={agent.title || agent.name}
+          agent={agent.title || displayName(agent)}
           action={tool?.kind}
           pending={answer.isPending}
           sending={answer.variables}

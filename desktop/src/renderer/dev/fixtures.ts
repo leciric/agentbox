@@ -514,6 +514,10 @@ export function buildFixtures(): FixtureData {
     agent({ ref: `${PROJECT}/agent-93`, title: 'Stopped for the night', ai: 'opencode', state: 'stopped' }),
     agent({ ref: `${PROJECT}/agent-91`, title: 'Rename the settings keys', state: 'stopped' }),
     agent({ ref: `${PROJECT}/agent-90`, title: 'Bump Electron to the next major, and every native module that breaks with it', state: 'paused' }),
+    // ?mounted=1: agents of another computer of the Connect account, mounted
+    // in this project by the daemon (T.Agent.computer), one on a computer
+    // online and one on a computer that is off: its last synced state.
+    ...(new URLSearchParams(location.search).get('mounted') === '1' ? mountedAgents() : []),
   ];
 
   const events: T.AgentEvent[] = [
@@ -3425,8 +3429,6 @@ export function installDevBridge(): void {
       open: async () => ({ name: 'VS Code' }),
     },
     openExternal: async () => {},
-    openConnectMachine: async () => {},
-    computers: { list: async () => [] },
     notify: async () => false,
     hostPower: async () => ({ onBattery: false }),
     onHostPower: () => () => {},
@@ -3649,6 +3651,20 @@ export function hookFixtures(): T.Hook[] {
     },
   ];
 }
+// The Connect account's computers that ?mounted=1 mounts agents and a lead
+// session of: the ones /v1/connect/machines lists with ?connect=linked.
+export const studioMac: T.OnComputer = { id: 'k3d9x2m1pq', name: 'Studio Mac', online: true };
+export const buildBox: T.OnComputer = { id: 'h5c1v7l9ds', name: 'build-box', online: false };
+
+// mountedAgents are the agents ?mounted=1 adds: named `<name>@<computer>`, as
+// the daemon names them, so their refs never clash with this computer's.
+export function mountedAgents(): T.Agent[] {
+  return [
+    agent({ ref: `${PROJECT}/agent-07@${studioMac.id}`, title: 'Profile the slow dashboard query', chat: 'running', interface: 'chat', branch: 'agentbox/agent-07', computer: studioMac }),
+    agent({ ref: `${PROJECT}/agent-08@${buildBox.id}`, title: 'Nightly build cache', chat: 'ready', interface: 'chat', branch: 'agentbox/agent-08', computer: buildBox }),
+  ];
+}
+
 // remoteAgents are agents the lead runs on the user's other machines, one of
 // each status the rail tells apart, one with a long title on a machine with a
 // long name, for the rail's width, and one on a paired AgentBox's computer.
@@ -3715,6 +3731,15 @@ function devSessions(project: string): T.LeadSession[] {
         s('oauth', 'OAuth expiry asks to log in', 'lilac', { agents: 1 }),
       ];
       if (tabgroups === 'flat') list = list.map((x) => ({ ...x, group: undefined }));
+    }
+    // ?mounted=1: a lead session of another Connect computer, mounted here
+    // (T.LeadSession.computer), and one of a computer that is off.
+    if (project === PROJECT && new URLSearchParams(location.search).get('mounted') === '1') {
+      list = [
+        ...list,
+        { project, id: `perf@${studioMac.id}`, ref: `${project}/lead.perf@${studioMac.id}`, topic: 'Dashboard performance', color: 'sky', chat: 'ready', status: 'idle', agents: 1, createdAt: at(7_200_000), activeAt: at(300_000), computer: studioMac },
+        { project, id: `builds@${buildBox.id}`, ref: `${project}/lead.builds@${buildBox.id}`, topic: 'Build cache', color: 'rose', chat: 'ready', status: 'idle', agents: 1, createdAt: at(9_200_000), activeAt: at(3_600_000), computer: buildBox },
+      ];
     }
     // ?sessions=1: the project has only the one open, which shows no colour.
     if (new URLSearchParams(location.search).get('sessions') === '1') list = list.slice(0, 1);

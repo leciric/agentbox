@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type * as T from '../../../shared/api';
 import { language } from '../../../shared/i18n/index.ts';
 import { api } from '../../lib/api';
+import { displayName } from '../../lib/agentName';
 import { useT } from '../../lib/i18n';
 import { snoozeChoices } from '../../lib/sessions';
 import { keepWheelVertical } from '../../lib/wheel';
@@ -73,7 +74,7 @@ export function SessionHeader({ project, session, onSnooze }: { project: string;
 
 function AgentPill({ agent }: { agent: T.SessionAgent }) {
   const t = useT();
-  const name = agent.title || agent.name;
+  const name = agent.title || displayName(agent);
   const body = (
     <>
       {agent.working ? (
@@ -162,7 +163,7 @@ function SessionChanges({ topic, agents, onClose }: { topic: string; agents: T.S
           {agents.map((a) => (
             <section key={a.ref} className="border-b border-line-faint" data-session-changes-agent={a.ref}>
               <div className="sticky top-0 z-10 flex min-w-0 items-center gap-2 border-b border-line-faint bg-modal px-5 py-2.5">
-                <span className="min-w-0 truncate text-ui font-medium text-primary">{a.title || a.name}</span>
+                <span className="min-w-0 truncate text-ui font-medium text-primary">{a.title || displayName(a)}</span>
                 {a.branch && (
                   <span className="flex min-w-0 items-center gap-1 font-mono text-caption text-subtle">
                     <GitBranch className="size-3 shrink-0 text-faint" />

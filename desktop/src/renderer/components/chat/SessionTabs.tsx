@@ -13,6 +13,7 @@ import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../ui/po
 import { wakeTime } from './SessionHeader';
 import { AlarmClock, ChevronDown, ChevronRight, FolderPlus, History, Layers, LoaderCircle, LogOut, Pencil, Pin, PinOff, Plus, TriangleAlert, Ungroup, X } from 'lucide-react';
 import { Tip } from '../ui/tooltip';
+import { OnComputerBadge } from '../OnComputerBadge';
 
 // SessionTabs is the row above a project's chat: one tab per session, with
 // where it stands before its name (SessionStatusMark: what waits on you, a
@@ -182,7 +183,11 @@ export function SessionTabs({
     const unread = !on && isUnread(s, seen[s.ref]);
     const color = sessionColor(sessions, s);
     const iconOnly = tight >= 1 && !!s.pinned;
-    if (renaming === s.id) {
+    // A session mounted from another Connect computer (T.LeadSession.computer)
+    // is that computer's to close, rename, pin and group: here it is only
+    // read and written in.
+    const mounted = !!s.computer;
+    if (renaming === s.id && !mounted) {
       return (
         <TopicInput
           key={s.id}
@@ -222,21 +227,23 @@ export function SessionTabs({
               data-drop-id={opts.joined ? opts.group!.id : s.id}
               data-drop-pinned={!!s.pinned}
               data-drop-group={opts.joined ? undefined : opts.group?.id}
-              {...drag(what)}
+              data-session-computer={s.computer?.id}
+              {...(mounted ? {} : drag(what))}
               onClick={clicked(() => onChoose(s.id))}
-              onDoubleClick={() => setRenaming(s.id)}
+              onDoubleClick={() => !mounted && setRenaming(s.id)}
               // Middle click closes the tab, as in a browser; its mousedown
               // is stopped so it doesn't start the autoscroll.
               onMouseDown={(e) => {
                 if (e.button === 1) e.preventDefault();
               }}
               onAuxClick={(e) => {
-                if (e.button !== 1) return;
+                if (e.button !== 1 || mounted) return;
                 e.preventDefault();
                 onClose(s.id);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') onChoose(s.id);
+                if (mounted) return;
                 if (e.key === 'F2') setRenaming(s.id);
                 if (e.key === 'Delete') onClose(s.id);
               }}
@@ -244,7 +251,7 @@ export function SessionTabs({
                 'flex h-7 max-w-56 shrink-0 cursor-pointer select-none items-center gap-1.5 text-ui transition-colors',
                 !opts.joined && 'mb-1.5',
                 opts.joined ? 'rounded-r-md border-l border-line-faint' : 'rounded-md',
-                iconOnly ? 'w-8 justify-center px-0' : 'pl-2.5 pr-7',
+                iconOnly ? 'w-8 justify-center px-0' : mounted ? 'px-2.5' : 'pl-2.5 pr-7',
                 color && (on ? 'session-line' : 'session-line-quiet'),
                 on ? 'bg-surface-strong text-primary' : 'text-muted hover:bg-surface hover:text-secondary',
                 dragging?.kind === 'tab' && dragging.id === s.id && 'cursor-grabbing opacity-50',
@@ -258,9 +265,10 @@ export function SessionTabs({
               )}
               {!iconOnly && <span className={cn('min-w-0 truncate', tight >= 1 && 'max-w-24')}>{s.topic}</span>}
               {!iconOnly && s.agents > 0 && <span className="shrink-0 text-caption tabular-nums text-faint">{s.agents}</span>}
+              {!iconOnly && s.computer && <OnComputerBadge computer={s.computer} className="max-w-24" />}
             </div>
           </ContextMenuTrigger>
-          {!iconOnly && (
+          {!iconOnly && !mounted && (
             <Tip label={on ? `${t('sessions.close')} · ${keysHint(sessionKeys.close)}` : t('sessions.close')}>
               <button
                 type="button"
@@ -289,6 +297,7 @@ export function SessionTabs({
             </Tip>
           )}
         </div>
+        {!mounted && (
         <ContextMenuContent>
           <ContextMenuItem icon={s.pinned ? PinOff : Pin} onSelect={() => onPin(s.id, !s.pinned)} data-session-pin={s.id}>
             {s.pinned ? t('sessions.unpin') : t('sessions.pin')}
@@ -327,6 +336,7 @@ export function SessionTabs({
             {t('sessions.close')}
           </ContextMenuItem>
         </ContextMenuContent>
+        )}
       </ContextMenu>
     );
   };

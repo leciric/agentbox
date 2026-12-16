@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import type { EnvironmentTarget, HubAccount } from '../../preload';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
-import { currentComputer, hostOf, listComputers, type Computer } from '../lib/computers';
+import { currentComputer, hostOf, listComputers, showComputers, type Computer } from '../lib/computers';
 import { formatDate, t, useT } from '../lib/i18n';
 import { hubRows } from '../lib/placement';
 import type { SettingGroup } from '../lib/settingsSearch';
@@ -40,13 +40,20 @@ export function useTarget() {
   return target.data;
 }
 
+// The Connect machine this computer is, kept from the last time this window
+// managed it: on a Connect computer, the account's list has this one in it,
+// and the "this" row stands for it.
+const thisMachineKey = 'agentbox.connect.thisMachine';
+
 // useComputers reads every source the list is made of. Connect's computers
 // and this computer's name come from this computer's daemon, so only while
-// this window manages it.
+// this window manages it; on a Connect computer, the account's computers come
+// from that one's daemon (the same account).
 export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loading: boolean } {
   const web = useWeb();
   const target = useTarget();
   const local = !web && target?.kind === 'local';
+  const onConnect = !web && target?.kind === 'connect';
   const hubs = useQuery({ queryKey: ['hubs'], queryFn: () => window.agentbox.hubs.list(), staleTime: Infinity });
   const environments = useQueries({
     queries: (hubs.data ?? []).map((hub) => ({
@@ -55,29 +62,39 @@ export function useComputers(): { computers: Computer[]; hubs: HubAccount[]; loa
       refetchInterval: 10_000,
     })),
   });
-  const connect = useQuery({ queryKey: ['connect'], queryFn: api.connect, enabled: local });
-  const machines = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled: local && !!connect.data?.linked, refetchInterval: 30_000 });
+  const connect = useQuery({ queryKey: ['connect'], queryFn: api.connect, enabled: local || onConnect });
+  const machines = useQuery({ queryKey: ['connect-machines'], queryFn: api.connectMachines, enabled: (local || onConnect) && !!connect.data?.linked, refetchInterval: 30_000 });
   const share = useQuery({ queryKey: ['share'], queryFn: api.share, enabled: local, staleTime: 60_000 });
-  // The desktop app's saved computers and their routes; a browser has none.
-  const saved = useQuery({ queryKey: ['saved-computers'], queryFn: () => window.agentbox.computers.list(), enabled: !web, refetchInterval: 5_000 });
+  const thisMachine = local ? connect.data?.machineId : onConnect ? (localStorage.getItem(thisMachineKey) ?? undefined) : undefined;
+  useEffect(() => {
+    if (local && connect.data?.machineId) localStorage.setItem(thisMachineKey, connect.data.machineId);
+  }, [local, connect.data?.machineId]);
   const computers = listComputers({
     web,
     target,
     thisName: share.data?.name,
-    connect: local ? connect.data : undefined,
+    connect: local || onConnect ? connect.data : undefined,
     connectMachines: machines.data?.machines,
-    saved: saved.data,
+    thisMachineId: thisMachine,
     hubs: (hubs.data ?? []).map((hub, i) => ({ url: hub.url, environments: environments[i]?.data })),
   });
   return { computers, hubs: hubs.data ?? [], loading: !target || hubs.isPending };
 }
 
-// useOpenComputer moves this window to a computer reached through a hub, or
-// opens a Connect computer in a window of its own (main/connectwindow.ts).
-// A Connect computer that requires approval answers with a code; it is asked
-// again every few seconds until someone approves it there.
+// useShowComputers: whether there is another computer than this one to show
+// (showComputers), for the switcher and the "on <computer>" badges.
+export function useShowComputers(): boolean {
+  return showComputers(useComputers().computers);
+}
+
+// useOpenComputer moves this window to another computer: one reached through
+// a hub, or one of the Connect account's, reached through this computer's
+// daemon (main/connection.ts), once that daemon has opened it. A Connect
+// computer that requires approval answers with a code; it is asked again
+// every few seconds until someone approves it there.
 export function useOpenComputer() {
   const t = useT();
+  const target = useTarget();
   const [waiting, setWaiting] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState<string>();
   const select = useMutation({
@@ -102,7 +119,7 @@ export function useOpenComputer() {
         delete rest[c.key];
         return rest;
       });
-      if (out.url && out.token) await window.agentbox.openConnectMachine(out.url, out.token, c.name, c.connectId);
+      await window.agentbox.target.set({ kind: 'connect', machineId: c.connectId, environmentName: c.name });
     } catch (err) {
       if (!quiet) toast.error(t('connect.openFailed', { name: c.name }), { description: errorMessage(err) });
     } finally {
@@ -121,7 +138,9 @@ export function useOpenComputer() {
   const open = (c: Computer) => {
     if (c.current) return;
     if (c.kind === 'this') return select.mutate({ kind: 'local' });
-    if (c.kind === 'connect') return void openConnect(c);
+    // Only this computer's daemon opens a Connect computer: from another one,
+    // the window comes back here first.
+    if (c.kind === 'connect') return void (target?.kind === 'local' ? openConnect(c) : window.agentbox.target.set({ kind: 'local' }).then(() => openConnect(c)));
     if (c.hub && c.environmentId) select.mutate({ kind: 'hub', hub: c.hub, environmentId: c.environmentId, environmentName: c.name });
   };
   return { open, opening, waiting };
@@ -283,7 +302,7 @@ function ComputerList() {
               {!c.current && (
                 <Button size="sm" variant="secondary" disabled={opening === c.key} onClick={() => open(c)} data-computer-open={c.key}>
                   {opening === c.key && <LoaderCircle className="size-3.5 animate-spin" />}
-                  {c.kind === 'connect' ? t('connect.machineOpen') : t('computers.switch')}
+                  {t('computers.switch')}
                 </Button>
               )}
             </li>

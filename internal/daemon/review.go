@@ -437,6 +437,8 @@ func (s *Server) projectReview(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// And the other Connect computers' agents in it (connectview.go).
+	items = append(items, s.mountedReview(ctx, p.Name)...)
 	return reviewList(w, r, items)
 }
 
@@ -471,6 +473,7 @@ func (s *Server) allReview(w http.ResponseWriter, r *http.Request) error {
 			return errs[i]
 		}
 		items = append(items, per[i]...)
+		items = append(items, s.mountedReview(ctx, projects[i].Name)...)
 	}
 	return reviewList(w, r, items)
 }

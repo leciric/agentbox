@@ -3,7 +3,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { agentboxBin, daemonVersion } from './cli';
-import { currentTarget, isLocal, requestOptions, type Target } from './connection';
+import { currentTarget, isLocal, requestOptions, throughLocalDaemon, type Target } from './connection';
 import { canUseIncus, vmInitDone } from './hostsetup';
 import { socketPath } from './paths';
 import { staleSocketRetry } from './staleSocket';
@@ -46,7 +46,7 @@ export function request(method: string, path: string, body?: unknown, target: Ta
       res.on('error', reject);
       res.on('end', () => {
         // On Windows the relay answers for a daemon it couldn't reach.
-        if (onWindows && isLocal(target) && relayRefused(res.statusCode ?? 0, res.headers)) {
+        if (onWindows && throughLocalDaemon(target) && relayRefused(res.statusCode ?? 0, res.headers)) {
           let reason = "the AgentBox daemon isn't running";
           try {
             reason = JSON.parse(Buffer.concat(chunks).toString('utf8')).error ?? reason;
@@ -145,8 +145,9 @@ function setProgress(p: StartProgress | null): void {
 // ensureDaemon starts the daemon unless one already answers. AGENTBOX_BIN picks
 // the agentbox binary; AGENTBOX_NO_AUTOSTART turns this off.
 export function ensureDaemon(): Promise<void> {
-  // An environment on a hub runs its own daemon; there's nothing to start here.
-  if (!isLocal()) return Promise.resolve();
+  // An environment on a hub runs its own daemon; there's nothing to start
+  // here. A Connect computer is reached through this machine's daemon.
+  if (!throughLocalDaemon()) return Promise.resolve();
   // Starting it now would boot a VM the app is about to stop.
   if (quitting) return Promise.reject(new Error(t('web.main.quitting')));
   starting ??= start().finally(() => {

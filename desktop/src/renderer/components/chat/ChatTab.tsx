@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { api, isHomeChat, isProjectChat } from '../../lib/api';
+import { displayName } from '../../lib/agentName';
 import { canOpenWindows, openWindow } from '../../lib/windows';
 import type { Wake } from '../v2/ReviewV2';
 import { asleep, chatKey, chatLoadRetry, loadErrorMessage, dropWindow, fetchThread, isSilent, loadOlder, loadWindowNewer, loadWindowOlder, sessionShown, takesMessages, toolsReload } from '../../lib/chat';
@@ -84,6 +85,9 @@ function OwnerAway({ project }: { project: string }) {
 // session's (chat/SessionHistory.tsx): it never starts, and a bar to continue
 // or delete it, and for a session to reopen it, takes the composer's place;
 // note and continueLabel say what it is in place of a past agent's words.
+// offlineNote is a chat mounted from another computer that is offline now
+// (lib/agentName.ts): its last synced copy, read-only, with the note in the
+// composer's place.
 export function ChatTab({
   agent: given,
   starting,
@@ -93,6 +97,7 @@ export function ChatTab({
   openAt,
   readOnly,
   aboveComposer,
+  offlineNote,
 }: {
   agent: T.Agent;
   starting: boolean;
@@ -105,6 +110,7 @@ export function ChatTab({
   // A function gets the wake button's state while the agent sleeps, to merge
   // it into its own bar.
   aboveComposer?: ReactNode | ((wake?: Wake) => ReactNode);
+  offlineNote?: string;
 }) {
   const t = useT();
   const queryClient = useQueryClient();
@@ -159,7 +165,7 @@ export function ChatTab({
   // a running session has them. A project's chat starts here too, on its
   // first opening: a project that's never opened still costs nothing.
   const sessionState = session?.state;
-  const past = readOnly !== undefined;
+  const past = readOnly !== undefined || offlineNote !== undefined;
   useEffect(() => {
     if (!past && autoStart && running && sessionState === 'off' && !start.isPending) start.mutate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -426,7 +432,12 @@ export function ChatTab({
           panel floating over the chat (components/files), so the popup can be used. */}
       <div ref={composer} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3 has-[[role=listbox]]:z-40 md:px-6 md:pb-5">
         <div className="pointer-events-auto relative mx-auto w-full max-w-4xl">
-          {readOnly ? (
+          {offlineNote !== undefined ? (
+            <div className="flex items-center gap-3 rounded-2xl border border-line-strong bg-overlay px-4 py-2.5 shadow-pop backdrop-blur-xl" data-chat-computer-offline>
+              <CloudOff className="size-4 shrink-0 text-subtle" />
+              <span className="min-w-0 flex-1 text-ui text-muted">{offlineNote}</span>
+            </div>
+          ) : readOnly ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-line-strong bg-overlay px-4 py-2.5 shadow-pop backdrop-blur-xl" data-chat-read-only>
               {/* Delete is quiet and at the other end from Continue, so a
                   slip of the mouse doesn't lose an agent's history. */}
@@ -587,7 +598,7 @@ export function useChatMenu(agent: T.Agent | undefined): { items: ReactNode; but
           scope: isHomeChat(agent.ref) ? 'home' : isProjectChat(agent.ref) ? 'project' : 'agent',
           tool,
           project: projectName,
-          name: agent.title || agent.name,
+          name: agent.title || displayName(agent),
         })}
         confirmLabel={t('chat.tab.newChat')}
         onConfirm={() => api.clearChat(agent.ref)}

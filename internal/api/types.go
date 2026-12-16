@@ -1260,6 +1260,20 @@ type Agent struct {
 	Goal      *AgentGoal `json:"goal,omitempty"`
 	IP        string     `json:"ip"`
 	CreatedAt time.Time  `json:"createdAt"`
+	// Computer is the other AgentBox Connect computer the agent runs on,
+	// absent for this computer's own: the daemon reaches it there over its
+	// Connect session (connectview.go), and its name here is "<name>@<id>".
+	Computer *OnComputer `json:"computer,omitempty"`
+}
+
+// OnComputer is the other AgentBox Connect computer an agent or a session of
+// a project's chat is on, shown in this computer's project as its own are.
+type OnComputer struct {
+	ID   string `json:"id"` // its Connect machine id
+	Name string `json:"name"`
+	// Online is false while it can't be reached: what is shown is its last
+	// synced state, read-only.
+	Online bool `json:"online"`
 }
 
 // ArchivedAgent is a past agent: one whose machine was removed, by the user or
@@ -2740,8 +2754,9 @@ type RemoteAgent struct {
 	Here   bool `json:"here,omitempty"`
 	// Synced says the machine is another of this user's AgentBox Connect
 	// computers, which the project is synced with (computer sync): its
-	// MachineID is "connect:<Connect machine id>", and the app opens it
-	// through Connect (POST /v1/connect/machines/{id}/open).
+	// MachineID is "connect:<Connect machine id>". The app shows such an
+	// agent as one of the project's own, from GET /v1/agents
+	// (Agent.Computer), and not from here.
 	Synced bool `json:"synced,omitempty"`
 }
 
