@@ -4825,8 +4825,7 @@ function GitLabSettings() {
   const on = toggle.isPending ? toggle.variables : (settings.data?.forgeGitLab ?? false);
   const error = save.error ?? remove.error;
   return (
-    <div className="grid gap-3">
-      <SettingRow
+    <SettingRow
         label={t("settings.entry.gitlab.label")}
         description={t("settings.gitlab.description")}
         details={t("settings.gitlab.details")}
@@ -4839,7 +4838,7 @@ function GitLabSettings() {
             onCheckedChange={(next) => toggle.mutate(next)}
           />
         }
-      />
+      >
       {hosts.length > 0 && (
         <ul className="grid gap-1.5" aria-label={t("settings.gitlab.list")}>
           {hosts.map((h) => (
@@ -4906,7 +4905,7 @@ function GitLabSettings() {
       </form>
       <p className="text-xs text-subtle">{t("settings.gitlab.note")}</p>
       {error && <Notice>{errorMessage(error)}</Notice>}
-    </div>
+    </SettingRow>
   );
 }
 
