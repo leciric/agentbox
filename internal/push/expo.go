@@ -38,6 +38,9 @@ type Message struct {
 	ChannelID string `json:"channelId,omitempty"`
 	// ThreadID groups an iPhone's notifications, here by agent.
 	ThreadID string `json:"threadId,omitempty"`
+	// CategoryID is the notification category the app registered, whose
+	// buttons the notification shows (expo-notifications categories).
+	CategoryID string `json:"categoryId,omitempty"`
 }
 
 // Ticket is Expo's answer for one message, in the order they were sent.

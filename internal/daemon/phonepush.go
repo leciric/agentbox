@@ -50,6 +50,9 @@ type pushNote struct {
 	kind, title, body string
 	project, agent    string
 	pr                int
+	// answer, when set, lets a phone answer from the notification
+	// (phonepushanswer.go).
+	answer *pushAnswer
 }
 
 // data is what the notification carries for the app: what to open.
@@ -123,7 +126,7 @@ func (s *Server) sendPushes(ctx context.Context, n pushNote) int {
 	var msgs []push.Message
 	for _, p := range phones {
 		if p.Token != "" && p.Phone.Can(state.PhoneScopeRead) && slices.Contains(p.Kinds, n.kind) && !quietAt(p, now) {
-			msgs = append(msgs, n.message(p.Token))
+			msgs = append(msgs, n.messageTo(p))
 		}
 	}
 	if len(msgs) == 0 {
@@ -199,7 +202,7 @@ func (s *Server) pushFailed(a state.Agent, note string) {
 
 // pushQuestion is a question that reached the user (notifyQuestion).
 func (s *Server) pushQuestion(q state.Question, title string) {
-	s.pushOnce("question/"+q.ID, pushNote{kind: api.PushNeedsYou, project: q.Project, agent: q.Agent, title: who(q.Agent, title) + " needs you", body: headWords(q.Text, 160)})
+	s.pushOnce("question/"+q.ID, pushNote{kind: api.PushNeedsYou, project: q.Project, agent: q.Agent, title: who(q.Agent, title) + " needs you", body: headWords(q.Text, 160), answer: questionAnswer(q)})
 }
 
 // pushPermission is an agent's permission request, while it waits: the chat
@@ -212,7 +215,7 @@ func (s *Server) pushPermission(a state.Agent, p api.ChatAgentPermission) {
 	if p.Permission.Detail != "" {
 		body = p.Permission.Detail
 	}
-	s.pushOnce("permission/"+p.Ref+"/"+p.Item, pushNote{kind: api.PushNeedsYou, project: a.Project, agent: a.Name, title: who(a.Name, a.Title) + " asks for permission", body: headWords(body, 160)})
+	s.pushOnce("permission/"+p.Ref+"/"+p.Item, pushNote{kind: api.PushNeedsYou, project: a.Project, agent: a.Name, title: who(a.Name, a.Title) + " asks for permission", body: headWords(body, 160), answer: permissionAnswer(p)})
 }
 
 // pushChecksFailed is a pull request whose checks just turned red, or are

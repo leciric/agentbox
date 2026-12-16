@@ -127,7 +127,7 @@ func (s *Store) AnswerQuestionAs(ctx context.Context, id, answer, by, authorID, 
 		if err != nil {
 			return Question{}, err
 		}
-		return q, fmt.Errorf("question %s was already %s", id, q.Status)
+		return q, Settled("question %s was already %s", id, q.Status)
 	}
 	if err := s.seeQuestionNotice(ctx, id); err != nil {
 		return Question{}, err
@@ -215,7 +215,7 @@ func (s *Store) CancelQuestion(ctx context.Context, id, why string) (Question, e
 		if err != nil {
 			return Question{}, err
 		}
-		return q, fmt.Errorf("question %s was already %s", id, q.Status)
+		return q, Settled("question %s was already %s", id, q.Status)
 	}
 	if err := s.seeQuestionNotice(ctx, id); err != nil {
 		return Question{}, err

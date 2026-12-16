@@ -27,7 +27,20 @@ import (
 var (
 	ErrNotFound = errors.New("not found")
 	ErrExists   = errors.New("already exists")
+	// ErrSettled is an answer to a question or a permission request that
+	// was already answered or closed, here or anywhere else: the API says so
+	// with a 409 and api.ErrorSettled, which a phone answering from a
+	// notification reads as nothing left to do.
+	ErrSettled = errors.New("already settled")
 )
+
+// Settled is ErrSettled with its own sentence.
+func Settled(format string, a ...any) error { return settledError(fmt.Sprintf(format, a...)) }
+
+type settledError string
+
+func (e settledError) Error() string        { return string(e) }
+func (e settledError) Is(target error) bool { return target == ErrSettled }
 
 // migrations run in order and are tracked with PRAGMA user_version. Append only.
 var migrations = []string{

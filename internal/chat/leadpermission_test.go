@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,11 @@ func TestAnAgentsPermissionRequestShowsInItsLeadAndStaysInStep(t *testing.T) {
 	// Answered from the lead: the agent's request and the card both say so.
 	if _, err := m.Answer(testAgent, p.Item, "allow-once"); err != nil {
 		t.Fatal(err)
+	}
+	// Again, as a phone answering from a notification might: settled, and
+	// nothing changes.
+	if _, err := m.Answer(testAgent, p.Item, "reject-once"); !errors.Is(err, state.ErrSettled) {
+		t.Errorf("answering twice = %v, want state.ErrSettled", err)
 	}
 	waitThread(t, m, testAgent, "the turn to end", turnsEnded(1))
 	lead = waitThread(t, m, testLead, "the card to be answered", func(th api.ChatThread) bool {

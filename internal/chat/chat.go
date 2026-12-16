@@ -1164,7 +1164,7 @@ func (m *Manager) Answer(a state.Agent, itemID, optionID string) (api.ChatItem, 
 	}
 	reply := c.pending[itemID]
 	if reply == nil {
-		return api.ChatItem{}, errors.New("that request isn't waiting for an answer anymore")
+		return api.ChatItem{}, state.Settled("that request isn't waiting for an answer anymore")
 	}
 	if optionID != "" && !slices.ContainsFunc(it.Permission.Options, func(o api.ChatPermissionOption) bool { return o.ID == optionID }) {
 		return api.ChatItem{}, fmt.Errorf("the request has no option %q", optionID)
