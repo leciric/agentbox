@@ -22,17 +22,26 @@ import (
 // moved there, on the share. It reports false when it couldn't, on another
 // disk say, and the worktree is deleted where it is.
 func (m *Manager) trashWorktree(repo gitrepo.Repo, a state.Agent) bool {
-	trash := trashFor(m.Paths, a.Worktree)
+	// git's prune drops a moved worktree's entry, but never a locked one's.
+	_ = repo.UnlockWorktree(a.Worktree)
+	return m.trashPath(a.Worktree, a.Project+"-"+a.Name)
+}
+
+// trashPath moves dir into the trash beside the worktrees directory it is in,
+// named prefix and a timestamp, for EmptyWorktreeTrash to delete. A
+// worktree's prefix is "<project>-<agent>", which restore looks for
+// (trashedWorktree); anything else's starts with a dot, so it never looks
+// like one. It reports false when it couldn't, and dir is where it was.
+func (m *Manager) trashPath(dir, prefix string) bool {
+	trash := trashFor(m.Paths, dir)
 	if trash == "" {
 		return false
 	}
 	if err := os.MkdirAll(trash, 0o755); err != nil {
 		return false
 	}
-	// git's prune drops a moved worktree's entry, but never a locked one's.
-	_ = repo.UnlockWorktree(a.Worktree)
-	dst := filepath.Join(trash, a.Project+"-"+a.Name+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
-	return os.Rename(a.Worktree, dst) == nil
+	dst := filepath.Join(trash, prefix+"-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	return os.Rename(dir, dst) == nil
 }
 
 // EmptyWorktreeTrash deletes what trashWorktree moved aside, and what a

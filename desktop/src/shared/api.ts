@@ -303,6 +303,7 @@ export interface Settings {
   idleStopSeconds: number;
   autoCleanup: boolean;
   autoCleanupIdleSeconds: number;
+  restoreSnapshotDays: number;
   leadRecheck: boolean;
   leadRecheckMinutes: number;
   leadSleep: boolean;
@@ -388,6 +389,7 @@ export interface UpdateSettingsRequest {
   idleStopSeconds?: number;
   autoCleanup?: boolean;
   autoCleanupIdleSeconds?: number;
+  restoreSnapshotDays?: number;
   leadRecheck?: boolean;
   leadRecheckMinutes?: number;
   leadSleep?: boolean;
@@ -966,6 +968,7 @@ export interface DiskUsageItem {
   bytes: number;
   kind?: string;
   name?: string;
+  buildOutput?: number;
 }
 
 export interface DiskUsageCategory {
@@ -985,6 +988,38 @@ export interface DiskUsage {
   total: number;
   categories: DiskUsageCategory[];
   trim?: DiskTrim;
+}
+
+export interface ReclaimItem {
+  id: string;
+  kind: string;
+  project: string;
+  agent?: string;
+  path?: string;
+  bytes: number;
+  at?: string;
+}
+
+export interface ReclaimKept {
+  project: string;
+  path: string;
+  reason: string;
+}
+
+export interface ReclaimPlan {
+  items: ReclaimItem[];
+  bytes: number;
+  kept?: ReclaimKept[];
+}
+
+export interface ReclaimRequest {
+  ids: string[];
+}
+
+export interface ReclaimResult {
+  removed: number;
+  bytes: number;
+  failed?: string[];
 }
 
 export interface AgentDisk {
@@ -5574,6 +5609,9 @@ export const ServerFeatureStoppedMachines = "stopped-machines";
 export const ServerFeatureTransfer = "transfer";
 export const ServerFeaturePastAgentRestore = "past-agent-restore";
 export const ServerFeatureDiskTrim = "disk-trim";
+export const ReclaimAgentless = "agentless";
+export const ReclaimSnapshot = "snapshot";
+export const ReclaimBuildOutput = "build-output";
 export const ServerFeaturePackageCache = "package-cache";
 export const ServerFeatureVMShare = "vm-share";
 export const ServerFeatureAddFolder = "add-folder";

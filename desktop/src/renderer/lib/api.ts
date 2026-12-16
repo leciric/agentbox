@@ -933,6 +933,8 @@ export const api = {
   sendClientSpans: (spans: T.TraceSpan[]) => call<void>('POST', clientSpansPath, { spans } satisfies T.ClientSpansRequest),
   diskUsage: () => call<T.DiskUsage>('GET', '/v1/usage/disk'),
   trimDisk: () => call<T.DiskTrim>('POST', '/v1/usage/disk/trim'),
+  reclaimPlan: () => call<T.ReclaimPlan>('GET', '/v1/usage/disk/reclaim'),
+  reclaim: (req: T.ReclaimRequest) => call<T.ReclaimResult>('POST', '/v1/usage/disk/reclaim', req),
   diskGuard: () => call<T.DiskGuard>('GET', '/v1/disk'),
   // What AgentBox didn't carry on by itself after it stopped unexpectedly,
   // and the user's Resume all (daemon/restart.go).

@@ -1002,6 +1002,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.sweepMedia(ctx) })
 	loops.Go(func() { s.emptyWorktreeTrash(ctx) })
 	loops.Go(func() { s.sweepFinishedAgents(ctx) })
+	loops.Go(func() { s.sweepStaleWorktrees(ctx) })
 	if !s.onServer() {
 		loops.Go(func() { s.sweepStoppedMachines(ctx) })
 	}
@@ -1678,6 +1679,8 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/usage", s.usage)
 	h("GET /v1/usage/disk", s.diskUsage)
 	h("POST /v1/usage/disk/trim", s.trimDisk)
+	h("GET /v1/usage/disk/reclaim", s.reclaimPlanRoute)
+	h("POST /v1/usage/disk/reclaim", s.reclaimRoute)
 	h("GET /v1/disk", s.getDiskGuard)
 	// What AgentBox didn't carry on by itself after it stopped
 	// unexpectedly, and the user's Resume all (restart.go).

@@ -109,7 +109,7 @@ import { SecretsTab } from "./SecretsTab";
 import { PoolSettings } from "./PoolSettings";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { IdleReclaim } from "./IdleReclaim";
-import { AutoCleanup } from "./AutoCleanup";
+import { AutoCleanup, RestoreSnapshots } from "./AutoCleanup";
 import { AdversarialReviewSetting } from "./AdversarialReview";
 import { GlobalMemoryPanel } from "./GlobalMemoryPanel";
 import { GlobalInstructions } from "./GlobalInstructions";
@@ -1709,6 +1709,14 @@ function InstalledSettings({
               keywords: t("settings.entry.auto-cleanup.keywords"),
               modified: changed((s) => !s.autoCleanup || s.autoCleanupIdleSeconds !== 3600), // on, an hour, by default
               render: () => <AutoCleanup />,
+            },
+            {
+              id: "restore-snapshots",
+              description: t("settings.restoreSnapshots.description"),
+              label: t("settings.entry.restore-snapshots.label"),
+              keywords: t("settings.entry.restore-snapshots.keywords"),
+              modified: changed((s) => s.restoreSnapshotDays !== 30),
+              render: () => <RestoreSnapshots />,
             },
           ],
         },
