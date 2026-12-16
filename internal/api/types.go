@@ -3299,6 +3299,10 @@ type ReviewItem struct {
 	// Updated is set on work that came back from a Send back (ReviewRound)
 	// and hasn't been opened in the review since it did (POST .../round/seen).
 	Updated bool `json:"updated,omitempty"`
+	// Computer is the other Connect computer the agent runs on, absent for
+	// this computer's own (Agent.Computer). Opening it, a verdict and a
+	// merge go to that computer.
+	Computer *OnComputer `json:"computer,omitempty"`
 }
 
 // ReviewHeadline is what the review says an agent's work is: a short title,

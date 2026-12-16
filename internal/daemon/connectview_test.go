@@ -530,3 +530,84 @@ func TestFailedCreateIsNoMountedAgent(t *testing.T) {
 		t.Errorf("mounted agents = %q, want %q: a failed create is no agent", names, want)
 	}
 }
+
+// TestConnectComputersAgentsAreInTheReviewLists is desk listing the work an
+// agent finished on laptop where its own is: the review list and the Work
+// page (/v1/work, which listed only desk's own), with the computer on each
+// item. A verdict given on desk goes to laptop, and, laptop never answered
+// or off, the finished agent still shows from what desk knows of it.
+func TestConnectComputersAgentsAreInTheReviewLists(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m := startConnectPair(t)
+	repo := m.laptop.fixtureRepo(t, "hello-stack")
+	gitIn(t, repo, "remote", "add", "origin", "git@github.com:acme/hello-stack.git")
+	if _, err := m.laptop.client.AddProject(ctx, api.AddProjectRequest{Path: repo}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := m.lead.OnMachine("Laptop").CreateProjectAgent(ctx, api.CreateAgentRequest{Title: "Reminders", Task: "add it", Branch: "reminders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.laptop.client.FollowJobLog(ctx, job.ID, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	a, err := m.laptop.srv.store.Agent(ctx, "hello-stack", "agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The hanging tool keeps its first turn open; the turn ends as it would.
+	m.laptop.srv.chat.Forget(a.Ref())
+	m.laptop.srv.record(ctx, finishedEvent(a, api.AgentChanges{}, nil, "Added reminders.", time.Now()))
+
+	if own, err := m.laptop.client.ReadyToReview(ctx, "hello-stack"); err != nil || len(own) != 1 {
+		t.Fatalf("laptop's own review list = %+v, %v", own, err)
+	}
+	const ref = "hello-stack/agent-01@mB"
+	onDesk := func() (api.ReviewItem, bool) {
+		items, err := m.desk.client.ReadyToReview(ctx, "")
+		if err != nil {
+			return api.ReviewItem{}, false
+		}
+		for _, it := range items {
+			if it.Ref == ref {
+				return it, true
+			}
+		}
+		return api.ReviewItem{}, false
+	}
+	var item api.ReviewItem
+	waitFor(t, "desk to list laptop's finished agent for review", func() bool {
+		var ok bool
+		item, ok = onDesk()
+		return ok
+	})
+	if item.Computer == nil || item.Computer.Name != "Laptop" || !item.Computer.Online || item.Project != "hello-stack" || item.Fingerprint == "" {
+		t.Errorf("the review item = %+v, computer %+v", item, item.Computer)
+	}
+
+	for _, path := range []string{"/v1/work?filter=review", "/v1/projects/hello-stack/work?filter=review"} {
+		code, body := socketGet(t, m.desk, path)
+		var page api.WorkPage
+		if err := json.Unmarshal([]byte(body), &page); code != 200 || err != nil {
+			t.Fatalf("GET %s = %d %s", path, code, body)
+		}
+		if len(page.Items) != 1 || page.Items[0].Item.Ref != ref || page.Items[0].Status != api.WorkReview || page.Items[0].Item.Computer == nil || page.Counts[api.WorkFilterReview] != 1 {
+			t.Errorf("GET %s = %+v", path, page)
+		}
+	}
+
+	// Reviewing it on desk is reviewing it on laptop.
+	if err := m.desk.client.Review(ctx, ref, api.ReviewRequest{Verdict: api.ReviewReviewed, Fingerprint: item.Fingerprint}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := m.laptop.client.ReadyToReview(ctx, "hello-stack")
+	if err != nil || len(left) != 0 {
+		t.Errorf("laptop's review list after desk's verdict = %+v, %v", left, err)
+	}
+	waitFor(t, "desk's lists to drop it once laptop answers again", func() bool {
+		_, ok := onDesk()
+		_, body := socketGet(t, m.desk, "/v1/work?filter=review")
+		return !ok && !strings.Contains(body, ref)
+	})
+}

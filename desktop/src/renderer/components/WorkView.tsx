@@ -23,6 +23,7 @@ import { workStatus } from '../lib/agentCounts';
 import { useAgentCounts } from '../lib/useAgentCounts';
 import { cn, errorMessage } from '../lib/utils';
 import { MergeWhenGreenBadge } from './MergeWhenGreen';
+import { OnComputerBadge } from './OnComputerBadge';
 import { PrChip } from './PrChip';
 import { OutcomeBadge, ReviewDialog } from './ReadyToReview';
 import { AIIcon } from './state';
@@ -374,6 +375,7 @@ function WorkRow({
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-caption text-subtle">
             {projectName && <span className="max-w-[40%] shrink-0 truncate">{projectName}</span>}
+            {i.computer && <OnComputerBadge computer={i.computer} />}
             {stackedOn && (
               <span className="flex min-w-0 max-w-full items-center gap-1 text-sky-300" title={i.baseRef}>
                 <Layers className="size-3 shrink-0" />
