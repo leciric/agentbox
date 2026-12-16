@@ -149,6 +149,14 @@ export const sessionRef = (project: string, session: string) => `${project}/${se
 
 // A chat's routes for one of its sessions: the project's own, or the Home
 // chat's (T.HomeProject), under /sessions/<id>.
+// wholeThread fills in a chat's lists that a daemon sent as null, as earlier
+// ones did for an offline Connect computer's chat (its options and commands):
+// every reader takes them as arrays, and one null took the agent list down.
+export function wholeThread(thread: T.ChatThread): T.ChatThread {
+  const session = thread.session ?? ({ state: 'off', tool: '' } as T.ChatSession);
+  return { ...thread, items: thread.items ?? [], session: { ...session, options: session.options ?? [], commands: session.commands ?? [] } };
+}
+
 const projectChatBase = (ref: string) => {
   const [p] = ref.split('/');
   const session = sessionOfRef(ref);
@@ -459,7 +467,7 @@ export const api = {
   // conversation.
   chat: (ref: string, page?: ChatPage) => {
     const q = page && Object.entries({ ...page, limit: String(page.limit) }).filter((kv): kv is [string, string] => !!kv[1]);
-    return call<T.ChatThread>('GET', q ? `${chatBase(ref)}?${new URLSearchParams(q)}` : chatBase(ref));
+    return call<T.ChatThread>('GET', q ? `${chatBase(ref)}?${new URLSearchParams(q)}` : chatBase(ref)).then(wholeThread);
   },
   // What in a chat holds query, loaded or not: its items, oldest first.
   // kinds narrows it to items of those kinds (user, aside, assistant…).

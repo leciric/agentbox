@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as T from '../../shared/api.ts';
 import { addFetchedLog } from './events.ts';
-import { agentPath, api, isProjectChat, sessionOfRef } from './api.ts';
+import { agentPath, api, isProjectChat, sessionOfRef, wholeThread } from './api.ts';
 
 test('isProjectChat is true for a bare project ref and for the lead', () => {
   assert.equal(isProjectChat('myproject'), true);
@@ -121,4 +121,17 @@ test('a 404 from a daemon of the app’s own version is left as it is', async ()
     },
   };
   await assert.rejects(api.workPage(new URLSearchParams()), (err: Error & { code?: string }) => err.code === undefined && /404 page not found/.test(err.message));
+});
+
+test('wholeThread makes the lists an offline computer chat sent as null arrays', () => {
+  const sent = JSON.parse('{"agent":"riftbound/agent-116@phxdcq3ufs","seq":0,"session":{"state":"off","tool":"","options":null,"commands":null},"items":null}') as T.ChatThread;
+  const thread = wholeThread(sent);
+  assert.deepEqual(thread.items, []);
+  assert.deepEqual(thread.session.options, []);
+  assert.deepEqual(thread.session.commands, []);
+  assert.equal(thread.session.state, 'off');
+  // A whole one is left as it was.
+  const option = { id: 'model', name: 'Model', type: 'select', value: 'opus' } as T.ChatOption;
+  const full = { ...sent, items: [], session: { ...sent.session, options: [option], commands: [] } };
+  assert.deepEqual(wholeThread(full), full);
 });
