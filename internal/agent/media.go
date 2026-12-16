@@ -66,6 +66,11 @@ type MediaMeta struct {
 	// review shows together, to compare (MediaPair).
 	Pair string `json:"pair,omitempty"`
 	Side string `json:"side,omitempty"`
+	// Group, Caption and Made present it with the rest of the proof
+	// (MediaPair).
+	Group   string `json:"group,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Made    string `json:"made,omitempty"`
 	// Raw is an edited recording's original, unedited, as a file beside it.
 	Raw string `json:"raw,omitempty"`
 	// Claims are the IDs of the agent's claims the item is proof of, and
@@ -123,10 +128,21 @@ func checkClaims(ids []string) ([]string, error) {
 // MediaPair marks a screenshot, recording or file as the before or the after
 // of a change, so the review shows the two side by side: Pair names what both
 // show, like "settings-dark", and Side is "before" or "after".
+//
+// Group, Caption and Made say how the item is shown with the rest of the
+// agent's proof, in its pull request's Artifacts tab (agentbox media pr):
+// Group is the screen or flow it belongs to, like "switcher"; Caption says
+// what it shows, in a sentence; Made is how it was made, one of MadeWith.
 type MediaPair struct {
 	Pair string
 	Side string
+
+	Group, Caption, Made string
 }
+
+// MadeWith are the ways an item of proof can be made: in the real app, in
+// the desktop's preview against fixtures, or with the app on a real daemon.
+var MadeWith = []string{"app", "preview", "daemon"}
 
 // pairSide is the before or after at either end of a paired item's name.
 var pairSide = regexp.MustCompile(`(?i)^(before|after)[-_ ]+|[-_ ]+(before|after)$`)
@@ -136,7 +152,16 @@ var pairSide = regexp.MustCompile(`(?i)^(before|after)[-_ ]+|[-_ ]+(before|after
 // needs a side. With no name, a paired item is called <pair>-<side>.
 func checkPair(p MediaPair, name string) (MediaPair, string, error) {
 	p.Pair, p.Side = strings.TrimSpace(p.Pair), strings.ToLower(strings.TrimSpace(p.Side))
+	p.Group, p.Caption, p.Made = strings.TrimSpace(p.Group), strings.TrimSpace(p.Caption), strings.ToLower(strings.TrimSpace(p.Made))
 	name = strings.TrimSpace(name)
+	switch {
+	case len(p.Group) > 200:
+		return p, name, errors.New("the group's name is longer than 200 characters")
+	case len(p.Caption) > 1000:
+		return p, name, errors.New("the caption is longer than 1000 characters")
+	case p.Made != "" && !slices.Contains(MadeWith, p.Made):
+		return p, name, fmt.Errorf("unknown --made %q: use %s", p.Made, strings.Join(MadeWith, ", "))
+	}
 	if p.Pair == "" && p.Side == "" {
 		return p, name, nil
 	}
@@ -333,7 +358,7 @@ func (m *Manager) Screenshot(ctx context.Context, a state.Agent, opts Screenshot
 		return state.Media{}, err
 	}
 	file := filepath.Join(p.dir, fileName(name, "screenshot", ".png"))
-	meta := MediaMeta{Target: target, Pair: pair.Pair, Side: pair.Side, Claims: claims}
+	meta := MediaMeta{Target: target, Pair: pair.Pair, Side: pair.Side, Group: pair.Group, Caption: pair.Caption, Made: pair.Made, Claims: claims}
 	switch target {
 	case "browser":
 		meta.URL, meta.Focus, err = m.browserScreenshot(ctx, a, file, opts.FullPage, selector)
@@ -596,10 +621,13 @@ type recordingState struct {
 	Edit bool `json:"edit,omitempty"`
 	// Staged is a recording written straight into the agent's media, through
 	// the recordings device, rather than inside the agent and copied out.
-	Staged bool     `json:"staged,omitempty"`
-	Pair   string   `json:"pair,omitempty"`
-	Side   string   `json:"side,omitempty"`
-	Claims []string `json:"claims,omitempty"`
+	Staged  bool     `json:"staged,omitempty"`
+	Pair    string   `json:"pair,omitempty"`
+	Side    string   `json:"side,omitempty"`
+	Group   string   `json:"group,omitempty"`
+	Caption string   `json:"caption,omitempty"`
+	Made    string   `json:"made,omitempty"`
+	Claims  []string `json:"claims,omitempty"`
 }
 
 // StartRecording records until StopRecording, or until limit: the agent's
@@ -623,7 +651,7 @@ func (m *Manager) StartRecording(ctx context.Context, a state.Agent, target, inp
 		limit = DefaultRecordLimit
 	}
 	limit = min(limit, maxRecordLimit)
-	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.Pair, Side: pair.Side, Claims: claims}
+	st := recordingState{Target: cmpOr(target, desktop.RecordAuto), Input: cmpOr(input, RecordInputPlaywright), Name: cmpOr(strings.TrimSpace(name), "recording"), Source: cmpOr(source, "user"), StartedAt: time.Now().UTC(), Limit: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.Pair, Side: pair.Side, Group: pair.Group, Caption: pair.Caption, Made: pair.Made, Claims: claims}
 	if st.Input != RecordInputPlaywright && st.Input != RecordInputDesktop {
 		return RecordingStatus{}, fmt.Errorf("unknown recording input %q: use playwright or desktop", st.Input)
 	}
@@ -850,7 +878,7 @@ func (m *Manager) StopRecording(ctx context.Context, a state.Agent) (state.Media
 	if err := json.Unmarshal([]byte(lines[0]), &st); err != nil {
 		return state.Media{}, fmt.Errorf("reading the recording's details: %w", err)
 	}
-	meta := MediaMeta{Target: cmpOr(st.Target, "display"), Pair: st.Pair, Side: st.Side, Claims: st.Claims}
+	meta := MediaMeta{Target: cmpOr(st.Target, "display"), Pair: st.Pair, Side: st.Side, Group: st.Group, Caption: st.Caption, Made: st.Made, Claims: st.Claims}
 	var actions strings.Builder
 	for _, line := range lines[1:] {
 		if a, ok := strings.CutPrefix(line, "action "); ok {
@@ -1036,7 +1064,7 @@ else echo file; stat -c %%s "$p"; fi`, shellQuote(path)))
 		p.discard()
 		return state.Media{}, err
 	}
-	meta := MediaMeta{Pair: pair.Pair, Side: pair.Side, Claims: claims}
+	meta := MediaMeta{Pair: pair.Pair, Side: pair.Side, Group: pair.Group, Caption: pair.Caption, Made: pair.Made, Claims: claims}
 	switch {
 	case isDir && hasIndex:
 		meta.Entry = "index.html"

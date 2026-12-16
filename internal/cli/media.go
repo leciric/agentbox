@@ -221,10 +221,13 @@ func mediaAgent(item api.MediaItem) string {
 // pairFlags are --pair, --before and --after, which make what a command keeps
 // one half of a before/after pair, for the review to show the two together,
 // and --claim, which makes it the proof of the agent's claims (agentbox claim).
+// --group, --caption and --made say how it is laid out with the rest of the
+// proof by agentbox media pr.
 type pairFlags struct {
-	pair          string
-	before, after bool
-	claims        []string
+	pair                 string
+	before, after        bool
+	claims               []string
+	group, caption, made string
 }
 
 func (p *pairFlags) add(cmd *cobra.Command) {
@@ -233,6 +236,9 @@ func (p *pairFlags) add(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&p.after, "after", false, "the pair's after")
 	cmd.MarkFlagsMutuallyExclusive("before", "after")
 	cmd.Flags().StringSliceVar(&p.claims, "claim", nil, `make it the proof of your claim of this id (agentbox claim add <id> "<text>"); repeat for more`)
+	cmd.Flags().StringVar(&p.group, "group", "", `the screen or flow it shows, like "switcher": media pr gives each group its own artifact`)
+	cmd.Flags().StringVar(&p.caption, "caption", "", "what it shows, in a sentence: its caption in media pr (default: its claims, else its name)")
+	cmd.Flags().StringVar(&p.made, "made", "", "how it was made: app (the real app), preview (preview fixtures) or daemon (the app on a real daemon); guessed when left out")
 }
 
 // side is before, after, or "" for neither.
@@ -260,6 +266,7 @@ func newMediaScreenshotCmd(a *app) *cobra.Command {
 				req.Target = "display"
 			}
 			req.Pair, req.Side, req.Claims = pair.pair, pair.side(), pair.claims
+			req.Group, req.Caption, req.Made = pair.group, pair.caption, pair.made
 			c, err := a.scopedClient(cmd, ref)
 			if err != nil {
 				return err
@@ -330,7 +337,7 @@ app's Android tab.`,
 			if err != nil {
 				return err
 			}
-			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
+			status, err := c.StartRecording(cmd.Context(), ref, api.RecordRequest{Target: target, Input: input, Name: name, LimitSeconds: int(limit.Seconds()), NoTrim: noTrim, WholeDisplay: wholeDisplay, Edit: edit, Pair: pair.pair, Side: pair.side(), Group: pair.group, Caption: pair.caption, Made: pair.made, Claims: pair.claims})
 			if err != nil {
 				return err
 			}
@@ -448,6 +455,7 @@ relative paths are relative to the agent's worktree.`,
 			}
 			req.Path = rest[0]
 			req.Pair, req.Side, req.Claims = pair.pair, pair.side(), pair.claims
+			req.Group, req.Caption, req.Made = pair.group, pair.caption, pair.made
 			if ref == "" && !filepath.IsAbs(req.Path) {
 				abs, err := filepath.Abs(req.Path)
 				if err != nil {

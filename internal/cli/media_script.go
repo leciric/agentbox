@@ -69,7 +69,7 @@ Without --script, use start and stop around a walkthrough driven by hand.`
 		if err != nil {
 			return err
 		}
-		return replay(cmd, c, s, script, api.RecordRequest{Target: target, Input: "desktop", Name: name, LimitSeconds: int(limit.Seconds()), WholeDisplay: whole, Edit: edit, Pair: pair.pair, Side: pair.side(), Claims: pair.claims})
+		return replay(cmd, c, s, script, api.RecordRequest{Target: target, Input: "desktop", Name: name, LimitSeconds: int(limit.Seconds()), WholeDisplay: whole, Edit: edit, Pair: pair.pair, Side: pair.side(), Group: pair.group, Caption: pair.caption, Made: pair.made, Claims: pair.claims})
 	}
 	record.Flags().StringVar(&script, "script", "", "a walkthrough to replay, as the steps tool takes it")
 	record.Flags().StringVar(&name, "name", "", `with --script: a name, like "settings-after"`)

@@ -352,11 +352,11 @@ func TestScreenshotFallsBackToTheDisplayWhenTheBrowserHasOnlyABlankPage(t *testi
 
 func TestScreenshotKeepsItsSideOfAPair(t *testing.T) {
 	f, a := screenshotFixture(t, "about:blank")
-	item, err := f.m.Screenshot(context.Background(), a, agent.ScreenshotOptions{MediaPair: agent.MediaPair{Pair: "settings-dark", Side: "before"}})
+	item, err := f.m.Screenshot(context.Background(), a, agent.ScreenshotOptions{MediaPair: agent.MediaPair{Pair: "settings-dark", Side: "before", Group: "Settings", Caption: "Dark, before", Made: "app"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if item.Name != "settings-dark-before" || !strings.Contains(item.Meta, `"pair":"settings-dark","side":"before"`) {
+	if item.Name != "settings-dark-before" || !strings.Contains(item.Meta, `"pair":"settings-dark","side":"before","group":"Settings","caption":"Dark, before","made":"app"`) {
 		t.Errorf("item = %q %s, want settings-dark-before paired as its before", item.Name, item.Meta)
 	}
 }
@@ -386,6 +386,16 @@ func TestCheckPair(t *testing.T) {
 		if err != nil || p.Pair != c.wantPair || name != c.wantName {
 			t.Errorf("checkPair(%q, %q, %q) = %+v %q %v, want pair %q named %q", c.pair, c.side, c.name, p, name, err, c.wantPair, c.wantName)
 		}
+	}
+}
+
+func TestCheckPairKeepsHowToPresentIt(t *testing.T) {
+	p, _, err := agent.CheckPair(agent.MediaPair{Group: " Switcher ", Caption: " Lists them all. ", Made: "Preview"}, "x")
+	if err != nil || p.Group != "Switcher" || p.Caption != "Lists them all." || p.Made != "preview" {
+		t.Errorf("got %+v %v", p, err)
+	}
+	if _, _, err := agent.CheckPair(agent.MediaPair{Made: "mockup"}, "x"); err == nil || !strings.Contains(err.Error(), "--made") {
+		t.Errorf("an unknown --made passed: %v", err)
 	}
 }
 
