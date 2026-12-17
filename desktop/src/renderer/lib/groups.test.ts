@@ -66,6 +66,12 @@ test('variants: each signed-in tool, on each of its models', () => {
   );
   assert.deepEqual(defaultPicks(got), ['claude|opus', 'claude|sonnet']);
   assert.deepEqual(toVariant('codex|'), { ai: 'codex', model: undefined });
+  // Once Codex's catalog is known, Codex is offered on each of its models.
+  const withCodex = variants({ ...settings, codexModelChoices: [{ value: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' }] } as T.Settings, auth, 'default');
+  assert.deepEqual(
+    withCodex.filter((v) => v.ai === 'codex').map((v) => [v.value, v.label]),
+    [['codex|gpt-6.3-astra', 'Codex · GPT-6.3-Astra']],
+  );
   assert.deepEqual(toVariant('claude|sonnet'), { ai: 'claude', model: 'sonnet' });
   // Before any model is known, Claude Code still offers its default, twice.
   const bare = variants(undefined, undefined, 'default');

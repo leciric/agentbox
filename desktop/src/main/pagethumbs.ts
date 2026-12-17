@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, session, type Session } from 'electron';
-import { requestOptions } from './connection';
+import { requestOptions, type Target } from './connection';
 
 export const thumbScheme = 'agentbox-pagethumb';
 
@@ -52,8 +52,8 @@ function ownSession(): Session {
 // fetchPage reads a page's HTML and the policy it's framed with from the
 // daemon, or null when the daemon can't hand it over (Hatch doesn't give
 // AgentBox its pages' HTML yet, the page expired, the daemon is away).
-function fetchPage(path: string): Promise<{ html: string; csp: string } | null> {
-  const { module, options } = requestOptions(path);
+function fetchPage(path: string, target: Target): Promise<{ html: string; csp: string } | null> {
+  const { module, options } = requestOptions(path, target);
   return new Promise((resolve) => {
     const req = module.request({ ...options, method: 'GET' }, (res) => {
       if (res.statusCode !== 200) {
@@ -153,7 +153,7 @@ const dataUrl = (jpeg: Buffer) => `data:image/jpeg;base64,${jpeg.toString('base6
 
 // pageThumb is a page's thumbnail as a data: URL, from the disk when it was
 // drawn before, or null when the page's HTML can't be had.
-export function pageThumb(path: string, key: string): Promise<string | null> {
+export function pageThumb(path: string, key: string, target: Target): Promise<string | null> {
   if (!pagePath.test(path) || !keyPattern.test(key)) return Promise.resolve(null);
   const known = inFlight.get(key);
   if (known) return known;
@@ -162,7 +162,7 @@ export function pageThumb(path: string, key: string): Promise<string | null> {
     const cached = await readFile(file).catch(() => null);
     if (cached) return dataUrl(cached);
     const jpeg = await limited(async () => {
-      const page = await fetchPage(path);
+      const page = await fetchPage(path, target);
       return page && snapshot(page.html, page.csp);
     });
     if (!jpeg) return null;

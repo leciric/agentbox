@@ -23,12 +23,7 @@ func (s *Service) CallTool(ctx context.Context, c state.Connector, forAgent, too
 	if err != nil {
 		return ToolResult{}, err
 	}
-	relay := &Relay{
-		HTTP: &http.Client{Transport: proxyTransport{s: s, c: c, agent: forAgent}},
-		URL:  "http://agentbox/connectors/" + c.Name + "/mcp",
-		Log:  io.Discard,
-	}
-	return relay.CallTool(ctx, tool, raw)
+	return s.relayFor(c, forAgent).CallTool(ctx, tool, raw)
 }
 
 // proxyTransport answers a relay's requests with Proxy, streaming its answer
@@ -121,4 +116,18 @@ func (s *Service) Fetch(ctx context.Context, raw string, limit int64) (body []by
 		return nil, nil, ErrTooLarge
 	}
 	return body, resp.Header, nil
+}
+
+// Tools lists c's tools, with the credentials forAgent's relay gets: "" for
+// the project's. The app's hook editor picks a hook's tool from them.
+func (s *Service) Tools(ctx context.Context, c state.Connector, forAgent string) ([]Tool, error) {
+	return s.relayFor(c, forAgent).Tools(ctx)
+}
+
+func (s *Service) relayFor(c state.Connector, forAgent string) *Relay {
+	return &Relay{
+		HTTP: &http.Client{Transport: proxyTransport{s: s, c: c, agent: forAgent}},
+		URL:  "http://agentbox/connectors/" + c.Name + "/mcp",
+		Log:  io.Discard,
+	}
 }

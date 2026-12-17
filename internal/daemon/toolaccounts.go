@@ -85,11 +85,18 @@ func (s *Server) checkOpenCodeAccounts(accounts map[string]string) (state.Accoun
 // newProjectToolAccounts are the other tools' accounts a project is added
 // with, checked.
 func (s *Server) newProjectToolAccounts(req api.AddProjectRequest) (state.Project, error) {
-	p := state.Project{CodexAccount: strings.TrimSpace(req.CodexAccount), CursorAccount: strings.TrimSpace(req.CursorAccount)}
+	p := state.Project{CodexAccount: strings.TrimSpace(req.CodexAccount), CursorAccount: strings.TrimSpace(req.CursorAccount), GeminiAccount: strings.TrimSpace(req.GeminiAccount),
+		CopilotAccount: strings.TrimSpace(req.CopilotAccount)}
 	if err := s.checkToolAccount(credentials.ToolCodex, "", p.CodexAccount); err != nil {
 		return p, err
 	}
 	if err := s.checkToolAccount(credentials.ToolCursor, "", p.CursorAccount); err != nil {
+		return p, err
+	}
+	if err := s.checkToolAccount(credentials.ToolGemini, "", p.GeminiAccount); err != nil {
+		return p, err
+	}
+	if err := s.checkToolAccount(credentials.ToolCopilot, "", p.CopilotAccount); err != nil {
 		return p, err
 	}
 	var err error
@@ -97,12 +104,13 @@ func (s *Server) newProjectToolAccounts(req api.AddProjectRequest) (state.Projec
 	return p, err
 }
 
-// updateProjectToolAccounts applies UpdateProjectRequest's Codex, OpenCode
-// and Cursor accounts. New agents get them; the project's chat moves to them
-// at once when it runs that tool (followToolAccounts).
+// updateProjectToolAccounts applies UpdateProjectRequest's Codex, OpenCode,
+// Cursor, Gemini CLI and Copilot accounts, and their allow-lists, together.
+// New agents get them; the project's chat moves to them at once when it runs
+// that tool (followToolAccounts).
 func (s *Server) updateProjectToolAccounts(ctx context.Context, p *state.Project, req api.UpdateProjectRequest) error {
-	changed := false
-	for tool, account := range map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount} {
+	change := state.ProjectAccountsChange{Defaults: map[string]string{}, Allowed: map[string][]string{}}
+	for tool, account := range map[string]*string{credentials.ToolCodex: req.CodexAccount, credentials.ToolCursor: req.CursorAccount, credentials.ToolGemini: req.GeminiAccount, credentials.ToolCopilot: req.CopilotAccount} {
 		if account == nil {
 			continue
 		}
@@ -110,33 +118,45 @@ func (s *Server) updateProjectToolAccounts(ctx context.Context, p *state.Project
 		if err := s.checkToolAccount(tool, "", name); err != nil {
 			return err
 		}
-		if err := s.store.SetProjectToolAccount(ctx, p.Name, tool, name); err != nil {
-			return err
-		}
-		if tool == credentials.ToolCodex {
-			p.CodexAccount = name
-		} else {
-			p.CursorAccount = name
-		}
-		changed = true
+		change.Defaults[tool] = name
 	}
 	if req.OpenCodeAccounts != nil {
 		accounts, err := s.checkOpenCodeAccounts(*req.OpenCodeAccounts)
 		if err != nil {
 			return err
 		}
-		if err := s.store.SetProjectOpenCodeAccounts(ctx, p.Name, accounts); err != nil {
-			return err
-		}
-		p.OpenCodeAccounts = accounts
-		changed = true
+		change.OpenCode = accounts
 	}
-	if !changed {
+	for key, list := range req.AllowedAccounts {
+		tool, provider, _ := strings.Cut(key, "/")
+		for _, name := range list {
+			if err := s.checkToolAccount(tool, provider, strings.TrimSpace(name)); err != nil {
+				return err
+			}
+		}
+		change.Allowed[key] = list
+	}
+	if len(change.Defaults) == 0 && change.OpenCode == nil && len(change.Allowed) == 0 {
 		return nil
+	}
+	if err := s.store.SetProjectToolAccounts(ctx, p.Name, change); err != nil {
+		return err
+	}
+	if stored, err := s.store.Project(ctx, p.Name); err == nil {
+		*p = stored
 	}
 	s.followToolAccounts(ctx, p.Name)
 	s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
 	return nil
+}
+
+// allowedAccounts is a project's Allowed as the API has it, never nil.
+func allowedAccounts(l state.AccountLists) map[string][]string {
+	out := map[string][]string{}
+	for k, v := range l {
+		out[k] = v
+	}
+	return out
 }
 
 // followToolAccounts moves a project's chat, when it runs Codex, OpenCode or
@@ -145,16 +165,21 @@ func (s *Server) updateProjectToolAccounts(ctx context.Context, p *state.Project
 // adapter restarts on it (chat.Manager.AccountChanged), which writes the new
 // login into its HOME as it starts.
 func (s *Server) followToolAccounts(ctx context.Context, project string) {
-	lead, err := s.store.Agent(ctx, project, state.LeadName)
-	if err != nil || lead.Status == "" || !slices.Contains(credentials.AccountTools, lead.AI) {
-		return
-	}
-	moved, err := s.leadOnAccount(ctx, lead, state.Project{})
+	leads, err := s.manager(nil).SessionLeads(ctx, project)
 	if err != nil {
-		s.logf("moving the %s chat to its %s account: %v", project, credentials.ToolName(lead.AI), err)
 		return
 	}
-	s.chat.AccountChanged(moved)
+	for _, lead := range leads {
+		if lead.Status == "" || !slices.Contains(credentials.AccountTools, lead.AI) {
+			continue
+		}
+		moved, err := s.leadOnAccount(ctx, lead, state.Project{})
+		if err != nil {
+			s.logf("moving the %s chat to its %s account: %v", lead.Ref(), credentials.ToolName(lead.AI), err)
+			continue
+		}
+		s.chat.AccountChanged(moved)
+	}
 }
 
 // followAllToolAccounts is followToolAccounts for every project.
@@ -168,8 +193,8 @@ func (s *Server) followAllToolAccounts(ctx context.Context) {
 	}
 }
 
-// saveToolAccount answers POST /v1/auth/accounts/{tool}: a Codex or OpenCode
-// login from an API key. Cursor's key is checked with Cursor first
+// saveToolAccount answers POST /v1/auth/accounts/{tool}: a Codex, OpenCode
+// Gemini CLI login from an API key, or a Copilot one from a GitHub token. Cursor's key is checked with Cursor first
 // (saveCursorKey).
 func (s *Server) saveToolAccount(w http.ResponseWriter, r *http.Request) error {
 	tool := r.PathValue("tool")
@@ -189,8 +214,15 @@ func (s *Server) saveToolAccount(w http.ResponseWriter, r *http.Request) error {
 		auth, err = credentials.CodexAPIKeyAuth(req.APIKey)
 	case credentials.ToolOpenCode:
 		auth, err = credentials.OpenCodeAPIKeyAuth(req.APIKey)
+	case credentials.ToolGemini:
+		auth, err = credentials.GeminiAPIKeyAuth(req.APIKey)
+	case credentials.ToolCopilot:
+		// Checked for its shape first, so a malformed one costs no request.
+		if _, err = credentials.CopilotTokenAuth(req.APIKey, ""); err == nil {
+			auth, err = credentials.CopilotTokenAuth(req.APIKey, s.copilotTokenUser(r.Context(), strings.TrimSpace(req.APIKey)))
+		}
 	default:
-		return fmt.Errorf("%q has no accounts: use codex, opencode or cursor", tool)
+		return fmt.Errorf("%q has no accounts: use codex, opencode, cursor, gemini or copilot", tool)
 	}
 	if err != nil {
 		return err
@@ -199,6 +231,15 @@ func (s *Server) saveToolAccount(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.logf("Stored the %s account %q", credentials.ToolName(tool), account)
+	if tool == credentials.ToolGemini {
+		s.refreshGeminiModels(true)
+	}
+	if tool == credentials.ToolCopilot {
+		s.refreshCopilotModels(true)
+	}
+	if tool == credentials.ToolCodex {
+		s.refreshCodexModels(false)
+	}
 	s.followAllToolAccounts(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
@@ -243,6 +284,15 @@ func (s *Server) setDefaultToolAccount(w http.ResponseWriter, r *http.Request) e
 	}
 	if tool == credentials.ToolCursor {
 		s.refreshCursorModels(true)
+	}
+	if tool == credentials.ToolGemini {
+		s.refreshGeminiModels(true)
+	}
+	if tool == credentials.ToolCopilot {
+		s.refreshCopilotModels(true)
+	}
+	if tool == credentials.ToolCodex {
+		s.refreshCodexModels(false)
 	}
 	s.followAllToolAccounts(r.Context())
 	w.WriteHeader(http.StatusNoContent)
@@ -309,7 +359,7 @@ func (s *Server) leadToolLogins(a state.Agent) (state.Agent, error) {
 	if err != nil {
 		return a, err
 	}
-	a.CodexAccount, a.OpenCodeAccounts, a.CursorAccount = logins.Codex, logins.OpenCode, logins.Cursor
+	a.CodexAccount, a.OpenCodeAccounts, a.CursorAccount, a.GeminiAccount, a.CopilotAccount = logins.Codex, logins.OpenCode, logins.Cursor, logins.Gemini, logins.Copilot
 	return a, nil
 }
 
@@ -320,13 +370,16 @@ func (s *Server) leadToolRows(p state.Project, tool string) ([]api.LeadAccount, 
 	if err != nil {
 		return nil, err
 	}
-	own := map[string]string{credentials.ToolCodex: p.CodexAccount, credentials.ToolCursor: p.CursorAccount}[tool]
+	own := map[string]string{credentials.ToolCodex: p.CodexAccount, credentials.ToolCursor: p.CursorAccount, credentials.ToolGemini: p.GeminiAccount, credentials.ToolCopilot: p.CopilotAccount}[tool]
 	if own == "" {
 		for _, a := range accounts {
 			if a.Default {
 				own = a.Name
 			}
 		}
+	}
+	if list := p.Allowed[tool]; len(list) > 0 && !slices.Contains(list, own) {
+		own = list[0] // what CheckLogin gives a project whose list leaves out the default
 	}
 	// Only Codex has usage readings (codexStatus); Cursor's rows have none.
 	readings := map[string]state.ToolLimitReading{}
@@ -341,7 +394,9 @@ func (s *Server) leadToolRows(p state.Project, tool string) ([]api.LeadAccount, 
 	}
 	var rows []api.LeadAccount
 	for _, a := range accounts {
-		if a.Expired {
+		// Only the accounts the project allows: the composer chooses among
+		// those for its own chat (Settings → AI accounts sets them).
+		if a.Expired || !p.Allowed.Allows(tool, a.Name) {
 			continue
 		}
 		row := api.LeadAccount{Name: a.Name, Default: a.Default, Project: a.Name == own}

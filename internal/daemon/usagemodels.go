@@ -13,8 +13,8 @@ import (
 // Which models, effort levels and context windows are used, counted per AI
 // tool as an agent is created and as a turn completes. A chat's model is
 // whatever its tool reports, or whatever somebody typed, so it is never sent
-// as it is: it is matched against usageModels, a fixed list, and anything not
-// on it is "other". Effort and windows are matched the same way. Every key is
+// as it is: it is matched against usageModels, a fixed list, and usageFamilies,
+// strict id shapes, and anything else is "other". Effort and windows are matched the same way. Every key is
 // a prefix from api, the tool, and one of these fixed values.
 
 // usageOther is the value of anything not on a list.
@@ -22,6 +22,53 @@ const usageOther = "other"
 
 // usageDefault is the value when nobody chose: the tool's own default.
 const usageDefault = "default"
+
+// usageFamilies are the ids of models counted by name without being listed,
+// so a model the tools offer tomorrow isn't "other" today. Each is a strict
+// per-vendor shape on a normalized id (usageModelKey): a family and its
+// numbers, then only words from usageSuffixes. Anything else, such as a
+// fine-tune, a path or a typed string, is "other". A matching id counts under
+// itself, without Claude's "claude_" prefix.
+var usageFamilies = func() []*regexp.Regexp {
+	const sfx = `(_(?:pro|flash|lite|mini|nano|max|fast|codex|thinking|turbo|chat|sol|terra|luna|astra|ultra|plus|air|coder|instruct|reasoner|code|reasoning|non_reasoning|image|spark|turbo))`
+	num := `\d(?:_\d{1,2})?`
+	var res []*regexp.Regexp
+	for _, p := range []string{
+		`claude_(?:opus|sonnet|haiku|fable)_` + num,
+		`gpt_` + num + sfx + `{0,3}`,
+		`gemini_` + num + sfx + `{1,2}`,
+		`grok_` + num + sfx + `{0,3}`,
+		`o\d(?:_mini|_pro)?`,
+		`composer_` + num,
+		`kimi_k` + num + sfx + `{0,2}`,
+		`glm_` + num + sfx + `{0,2}`,
+		`deepseek_[vr]` + num + sfx + `{0,2}`,
+		`qwen` + num + sfx + `{0,2}`,
+		`minimax_m` + num + sfx + `{0,2}`,
+		`mistral_(?:large|medium|small)_` + num,
+	} {
+		res = append(res, regexp.MustCompile(`^`+p+`$`))
+	}
+	return res
+}()
+
+// usageKeyOK is what the landing accepts in a feature key's last part.
+var usageKeyOK = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+// usageFamily is the key a model's normalized id counts under when it fits
+// one of usageFamilies, or "".
+func usageFamily(p string) string {
+	key := strings.TrimPrefix(p, "claude_")
+	if !usageKeyOK.MatchString(key) {
+		return ""
+	}
+	for _, re := range usageFamilies {
+		if re.MatchString(p) {
+			return key
+		}
+	}
+	return ""
+}
 
 // usageModels are the models counted by name, keyed by their normalized id
 // (usageModelKey). Add a model here as it comes out; until then it is "other".
@@ -31,6 +78,7 @@ var usageModels = map[string]string{
 	"opus": "opus", "sonnet": "sonnet", "haiku": "haiku", "fable": "fable",
 	// Claude.
 	"claude_fable_5_1":  "fable_5_1",
+	"claude_fable_5_2":  "fable_5_2",
 	"claude_opus_5_5":   "opus_5_5",
 	"claude_sonnet_5_5": "sonnet_5_5",
 	"claude_opus_5":     "opus_5",
@@ -87,6 +135,7 @@ var usageModels = map[string]string{
 // usageEfforts are the effort levels counted by name.
 var usageEfforts = map[string]bool{
 	"none": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
+	"ultra": true, "persistent": true,
 }
 
 // usageWindows are the context windows counted by name, in tokens.
@@ -118,7 +167,12 @@ func usageModel(model string) (key, effort string) {
 	key = usageOther
 	for part := range strings.SplitSeq(model, "/") {
 		p := usageModelKey(part)
-		if known, ok := usageModels[p]; ok && key == usageOther {
+		known, ok := usageModels[p]
+		if !ok {
+			known = usageFamily(p)
+			ok = known != ""
+		}
+		if ok && key == usageOther {
 			key = known
 		} else if usageEfforts[p] {
 			effort = p
@@ -157,7 +211,7 @@ func usageWindow(tokens int64) string {
 
 // usageTool is the AI tool's part of a key, the same as agentFeature's.
 func usageTool(ai string) string {
-	return agentFeature(ai, "claude", "codex", "opencode", "cursor")
+	return agentFeature(ai, "claude", "codex", "opencode", "cursor", "gemini", "copilot")
 }
 
 // countModelUse counts the model, effort and window something ran with, under

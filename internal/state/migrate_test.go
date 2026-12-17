@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -180,4 +181,45 @@ func migrationIndex(t *testing.T, text string) int {
 		t.Fatalf("no migration contains %q", text)
 	}
 	return found
+}
+
+// Remote agents kept as "retired" before destroyed ones were forgotten are
+// dropped by the upgrade; the others stay.
+func TestUpgradeDropsRetiredRemoteAgents(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	start := slices.Index(migrations, `DELETE FROM remote_agents WHERE status = 'retired'`)
+	if start < 0 {
+		t.Fatal("no migration drops the retired remote agents")
+	}
+	for i, m := range migrations[:start] {
+		if _, err := db.ExecContext(ctx, m); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", start)); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range [][2]string{{"agent-10", RemoteRetired}, {"agent-11", RemoteDone}} {
+		if _, err := db.ExecContext(ctx, `INSERT INTO remote_agents (project, machine_id, machine_name, agent, status, updated_at) VALUES ('p', 'm', 'vps', ?, ?, 1)`, a[0], a[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	got, err := st.RemoteAgents(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Agent != "agent-11" {
+		t.Errorf("RemoteAgents = %+v, want only agent-11", got)
+	}
 }

@@ -15,12 +15,12 @@ func TestComponentsEnv(t *testing.T) {
 		components Components
 		want       []string
 	}{
-		{Components{}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=0", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
-		{Components{Android: true}, []string{"AGENTBOX_WITH_ANDROID=1", "AGENTBOX_WITH_CODEX=0", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
+		{Components{}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
+		{Components{Android: true}, []string{"AGENTBOX_WITH_ANDROID=1", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
 		{Components{Android: true, Codex: true}, []string{"AGENTBOX_WITH_ANDROID=1", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
-		{Components{OpenCode: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=0", "AGENTBOX_WITH_OPENCODE=1", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
-		{Components{DevCaches: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=0", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=1", "AGENTBOX_WITH_INCUS=0"}},
-		{Components{Incus: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=0", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=1"}},
+		{Components{OpenCode: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=1", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=0"}},
+		{Components{DevCaches: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=1", "AGENTBOX_WITH_INCUS=0"}},
+		{Components{Incus: true}, []string{"AGENTBOX_WITH_ANDROID=0", "AGENTBOX_WITH_CODEX=1", "AGENTBOX_WITH_OPENCODE=0", "AGENTBOX_WITH_DEV_CACHES=0", "AGENTBOX_WITH_INCUS=1"}},
 	} {
 		if got := c.components.Env(); !slices.Equal(got, c.want) {
 			t.Errorf("Components%+v.Env() = %v, want %v", c.components, got, c.want)
@@ -29,11 +29,15 @@ func TestComponentsEnv(t *testing.T) {
 	if got := (Components{}).Summary(); got != "no optional components" {
 		t.Errorf("no components: %q", got)
 	}
-	if got := (Components{Android: true, Codex: true}).Summary(); got != "the Android tools and Codex" {
+	// Codex is in every image, so it is no optional component to name.
+	if got := (Components{Android: true, Codex: true}).Summary(); got != "the Android tools" {
 		t.Errorf("both components: %q", got)
 	}
-	if got := (Components{OpenCode: true}).Summary(); got != "OpenCode" {
-		t.Errorf("OpenCode alone: %q", got)
+	if got := (Components{OpenCode: true, Incus: true}).Summary(); got != "OpenCode and Incus" {
+		t.Errorf("OpenCode and Incus: %q", got)
+	}
+	if (Components{Codex: true}).Any() || !(Components{Codex: true, Incus: true}).Any() {
+		t.Error("the Codex component counted as one")
 	}
 }
 
@@ -153,8 +157,11 @@ func TestDownloadsFor(t *testing.T) {
 	if both != all || small >= both {
 		t.Errorf("totals: default %d MB, both options %d MB, everything %d MB", small, both, all)
 	}
-	if got := TotalMB(DownloadsFor(Components{Codex: true})); got <= small || got >= both {
-		t.Errorf("with Codex only = %d MB, want between %d and %d", got, small, both)
+	if got := TotalMB(DownloadsFor(Components{Codex: true})); got != small {
+		t.Errorf("with the old Codex component = %d MB, want the default %d", got, small)
+	}
+	if !slices.ContainsFunc(plain, func(d Download) bool { return d.Name == "Codex CLI" }) {
+		t.Error("a default build doesn't fetch Codex")
 	}
 	if got := TotalMB(DownloadsFor(Components{OpenCode: true})); got <= small || got >= both {
 		t.Errorf("with OpenCode only = %d MB, want between %d and %d", got, small, both)
@@ -170,11 +177,11 @@ func TestDownloadsFor(t *testing.T) {
 			t.Errorf("two downloads are called %q", d.Name)
 		}
 		seen[d.Name] = true
-		if d.Option != "" && !slices.Contains([]string{OptionAndroid, OptionCodex, OptionOpenCode, OptionDevCaches, OptionIncus}, d.Option) {
+		if d.Option != "" && !slices.Contains([]string{OptionAndroid, OptionOpenCode, OptionDevCaches, OptionIncus}, d.Option) {
 			t.Errorf("%q has the unknown option %q", d.Name, d.Option)
 		}
 	}
-	for _, option := range []string{OptionAndroid, OptionCodex, OptionOpenCode, OptionDevCaches, OptionIncus} {
+	for _, option := range []string{OptionAndroid, OptionOpenCode, OptionDevCaches, OptionIncus} {
 		if !slices.ContainsFunc(Downloads, func(d Download) bool { return d.Option == option }) {
 			t.Errorf("no download belongs to the %q option", option)
 		}
@@ -183,7 +190,7 @@ func TestDownloadsFor(t *testing.T) {
 
 func TestDownloadTable(t *testing.T) {
 	table := DownloadTable(DownloadsFor(Components{}))
-	if strings.Contains(table, "scrcpy") || strings.Contains(table, "Codex") || strings.Contains(table, "OpenCode") {
+	if strings.Contains(table, "scrcpy") || strings.Contains(table, "OpenCode") || !strings.Contains(table, "Codex") {
 		t.Errorf("a default build's table offers optional components:\n%s", table)
 	}
 	if !strings.Contains(table, "Debian 13") || !strings.Contains(table, "Total") {

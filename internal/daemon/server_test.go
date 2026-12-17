@@ -26,7 +26,9 @@ import (
 	"agentbox/internal/api"
 	"agentbox/internal/bridgecheck"
 	"agentbox/internal/credentials"
+	"agentbox/internal/github"
 	"agentbox/internal/image"
+	"agentbox/internal/inagent"
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
 	"agentbox/internal/pressure"
@@ -63,6 +65,12 @@ type testDaemon struct {
 	// gitHub is where the daemon's GitHub API root forwards to; setGitHub
 	// points it at a test's stub.
 	gitHub *atomic.Pointer[url.URL]
+	// listener is the listener a testConfig.listen daemon was given, and
+	// served is closed once its Serve has returned, whatever stopped it.
+	listener net.Listener
+	served   <-chan struct{}
+	// hub is a client of that listener: what its hub reaches.
+	hub *api.Client
 	// stop stops the daemon as its cleanup would, for a test that starts
 	// another on the same root; the cleanup then does nothing more.
 	stop func()
@@ -72,6 +80,8 @@ type testDaemon struct {
 // it goes through the environment, which is the whole process's, so tests
 // that start daemons can run in parallel.
 type testConfig struct {
+	// log gets the daemon's log; discarded when nil.
+	log io.Writer
 	// env is exported to the fake incus script, which reads it as it runs:
 	// COPY_DELAY, COPY_FAILS, INCUS_FILES.
 	env map[string]string
@@ -89,11 +99,27 @@ type testConfig struct {
 	dockerPruneTimeout time.Duration
 	// releasesURL is Config.ReleasesURL; empty is a port nothing listens on.
 	releasesURL string
+	// updateInterval is Config.UpdateInterval; zero is update.Interval.
+	updateInterval time.Duration
 	// npmRegistry is Config.NPMRegistry; empty is a port nothing listens on.
 	npmRegistry string
 	// loginCallbackUnreachable is the daemon's: a browser that can't reach
 	// its localhost, as in the VM a Linux host runs AgentBox in.
 	loginCallbackUnreachable bool
+	// poolOnly, poolHub and poolToken are Config's: an AgentBox server's
+	// daemon (serverpool.go).
+	poolOnly, poolHub, poolToken string
+	// phoneURL is Config.PhoneURL: phones come through a hub.
+	phoneURL string
+	// listen serves the API on a listener the test makes, with Serve, as a
+	// program embedding the daemon does, rather than on Paths.Socket.
+	listen bool
+
+	// loginCallbackForwarded is a daemon in AgentBox's VM, whose computer
+	// passes a Codex login's callback port on; loginCallbackPort is where
+	// the test's stand-in for that callback listens.
+	loginCallbackForwarded bool
+	loginCallbackPort      int
 }
 
 // TestMain sets what every test's daemon needs the same way, once, before any
@@ -114,6 +140,13 @@ func TestMain(m *testing.M) {
 	// Nor do image builds: they build here, rather than download the
 	// published image.
 	_ = os.Setenv("AGENTBOX_IMAGES_URL", "off")
+	// The tests may run on an agent, where a daemon sends nothing, ever
+	// (update.InAgent): they look at no marker, socket or hostname that is
+	// there, and the tests of that rule set what they want to see.
+	noAgent := filepath.Join(os.TempDir(), fmt.Sprintf("agentbox-no-agent-%d", os.Getpid()))
+	_ = os.Setenv(inagent.MarkerEnv, noAgent+".marker")
+	_ = os.Setenv(inagent.SocketEnv, noAgent+".sock")
+	_ = os.Setenv(inagent.HostnameEnv, "front-end-host")
 	// The daemon runs git itself, so git's isolation from the developer's
 	// configuration has to be the whole process's too.
 	// Nor on what an earlier release's shared budget left on this host,
@@ -173,10 +206,16 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		ReleasesURL:      cmp.Or(tc.releasesURL, "http://127.0.0.1:1"),
 		NPMRegistry:      cmp.Or(tc.npmRegistry, "http://127.0.0.1:1"),
 		UpdateStartDelay: -1,
+		UpdateInterval:   tc.updateInterval,
 		PreviewAddr:      cmp.Or(tc.previewAddr, "off"),
 		GitHubAPI:        gh.URL,
 		// Every fake connector server listens on loopback.
 		ConnectorsLoopback: true,
+		PoolOnly:           tc.poolOnly,
+		PoolHub:            tc.poolHub,
+		PoolToken:          tc.poolToken,
+		PhoneURL:           tc.phoneURL,
+		Log:                tc.log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,28 +227,61 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 	srv.prWatch.every = 0 // tests drive the pull request watch themselves
 	srv.incus.every = 0   // and the one on Incus (incuswatch.go)
 	srv.disk.every = 0    // and the disk guard (diskguard.go)
+	// Asking Codex for its catalog would install it: tests that want a
+	// catalog set their own.
+	srv.codexModelsFor = func(context.Context) ([]api.ChatOptionChoice, error) { return nil, nil }
 	srv.askAside = func(context.Context, state.Agent, string, string) (string, string, error) {
 		return "", "", errors.New("this test starts no AI tool")
 	}
+	// And a finish's review would too: off unless the test is about it.
+	srv.askReview = nil
+	srv.askHeadline = nil // and so would a review's title
 	// Memory (pressure.go) reads this machine's pressure and writes cgroups:
 	// a test does neither, and steps the pressure loop itself.
 	srv.pressureEvery = 0
 	srv.readPressure = func() (pressure.Sample, error) { return pressure.Sample{}, nil }
 	srv.readCPUPressure = func() (pressure.PSI, error) { return pressure.PSI{}, nil }
 	srv.runCgroups = &fakeRunCgroups{}
+	srv.machineCgroups = &fakeMachineCgroups{}
 	srv.setMemoryLimit = func(string, int64) error { return nil }
+	srv.setIOWeight = func(string, int) error { return nil }
+	srv.vmSwap = func() int64 { return 0 }
+	srv.setCaps = func(string, agent.Caps) error { return nil }
+	srv.thrash = func(string) (agent.ThrashSample, bool) { return agent.ThrashSample{}, false }
+	srv.killLargest = func(string, int64) (agent.ThrashKill, error) { return agent.ThrashKill{}, nil }
 	srv.memoryEvents = func(string) (agent.MemoryCounts, bool) { return agent.MemoryCounts{}, false }
 	srv.oomVictim = func(string) (agent.OOMVictim, bool) { return agent.OOMVictim{}, false }
+	srv.shared.on = func() bool { return false }
 	if tc.setup != nil {
 		tc.setup(srv)
 	}
 	srv.loginCallbackUnreachable = tc.loginCallbackUnreachable
+	srv.loginCallbackForwarded = tc.loginCallbackForwarded
+	srv.loginCallbackPort = tc.loginCallbackPort
 	if tc.dockerPruneTimeout > 0 {
 		srv.dockerPruneTimeout = tc.dockerPruneTimeout
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- srv.Run(ctx) }()
+	socket := p.Socket()
+	var ln net.Listener
+	var hubClient *api.Client
+	served := make(chan struct{})
+	if tc.listen {
+		embedded := filepath.Join(root, "embedded.sock")
+		hubClient = api.NewClient(embedded)
+		var err error
+		if ln, err = net.Listen("unix", embedded); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			err := srv.Serve(ctx, ln)
+			close(served)
+			done <- err
+		}()
+	} else {
+		go func() { done <- srv.Run(ctx) }()
+	}
 	var once sync.Once
 	stop := func() {
 		once.Do(func() {
@@ -222,12 +294,12 @@ func startTestDaemon(t *testing.T, root, script string, config ...testConfig) te
 		})
 	}
 	t.Cleanup(stop)
-	c := api.NewClient(p.Socket())
+	c := api.NewClient(socket)
 	waitFor(t, "the daemon to answer", func() bool { return c.Ping(context.Background()) == nil })
 	// The sweeps' first passes are over nothing yet, and have to stay that
 	// way: one that ran late would find what the test had just made.
 	srv.firstSweeps.Wait()
-	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, stop: stop}
+	return testDaemon{srv: srv, client: c, paths: p, root: root, instances: instances, gitHub: gitHub, listener: ln, served: served, hub: hubClient, stop: stop}
 }
 
 // fixtureRepo is testutil.FixtureRepo under the daemon's root rather than a
@@ -254,6 +326,11 @@ func (d testDaemon) setGitHub(t *testing.T, stubURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stub's address is a closed one's reused: it starts on a budget of
+	// its own, not on a rate limit an earlier test's stub ran out, and
+	// leaves none behind.
+	github.ForgetUsage(stubURL)
+	t.Cleanup(func() { github.ForgetUsage(stubURL) })
 	d.gitHub.Store(u)
 }
 
@@ -261,6 +338,11 @@ func (d testDaemon) setGitHub(t *testing.T, stubURL string) {
 func (d testDaemon) setInstances(t *testing.T, instances string) {
 	t.Helper()
 	if err := os.WriteFile(d.instances, []byte(instances), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Incus' listing is cached for a second, and the daemon has usually
+	// listed since it started: drop it so the next listing sees these.
+	if _, err := d.srv.cfg.Incus.ProbeInstances(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -296,6 +378,16 @@ func TestProjectsAPI(t *testing.T) {
 	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 {
 		t.Errorf("Projects() = %+v, %v", projects, err)
 	}
+	// An ignored .env is found by the single-project GET, not the list: finding it walks the whole tree.
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("X=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if projects, err := d.client.Projects(ctx); err != nil || len(projects) != 1 || len(projects[0].EnvFiles) != 0 || projects[0].Branch != "main" {
+		t.Errorf("Projects() lists env files or lost the branch: %+v, %v", projects, err)
+	}
+	if one, err := d.client.Project(ctx, "hello-stack"); err != nil || len(one.EnvFiles) != 1 {
+		t.Errorf("Project().EnvFiles = %+v, %v; want the ignored .env", one.EnvFiles, err)
+	}
 	if brief, err := d.client.Brief(ctx, "hello-stack", "agent-07"); err != nil || !strings.Contains(brief, "`agentbox/agent-07`") {
 		t.Errorf("Brief() = %q, %v", brief, err)
 	}
@@ -316,13 +408,19 @@ func TestUpdateProjectAgentPRs(t *testing.T) {
 	t.Parallel()
 	d := startTestDaemon(t, t.TempDir(), fakeIncus)
 	ctx := context.Background()
-	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")})
+	root := d.fixtureRepo(t, "hello-stack")
+	p, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: root})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.AgentPRs {
 		t.Error("a new project's agents push their own pull requests")
 	}
+	// With no remote there's nowhere to push at all, which the brief says.
+	if brief, _ := d.client.Brief(ctx, "hello-stack", "agent-07"); !strings.Contains(brief, "**This project has no remote**") {
+		t.Errorf("no remote: the brief doesn't say so:\n%s", brief)
+	}
+	testutil.Git(t, root, "remote", "add", "origin", "https://github.com/acme/hello-stack.git")
 	if brief, _ := d.client.Brief(ctx, "hello-stack", "agent-07"); !strings.Contains(brief, "Don't push.") {
 		t.Errorf("off: the brief doesn't tell the agent not to push:\n%s", brief)
 	}
@@ -590,7 +688,7 @@ func TestFailedCreateJobRollsBack(t *testing.T) {
 	if j.Status != api.JobFailed || !strings.Contains(j.Error, "simulated copy failure") {
 		t.Errorf("job after following it = %+v", j)
 	}
-	if !strings.Contains(log.String(), "instance failed; rolling back") {
+	if !strings.Contains(log.String(), "copying the base failed; rolling back") {
 		t.Errorf("job log:\n%s", log.String())
 	}
 	if agents, err := d.client.Agents(ctx, ""); err != nil || len(agents) != 0 {

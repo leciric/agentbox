@@ -73,9 +73,10 @@ func TestBehindImage(t *testing.T) {
 			t.Fatalf("behind = %+v", b)
 		}
 		// Only what came after it: Incus was already in 2026.09.26.1.
-		if len(b.Changes) != 4 || b.Changes[0].Version != "2026.09.27.1" || !strings.Contains(b.Changes[0].What, "Mesa") ||
+		if len(b.Changes) != 5 || b.Changes[0].Version != "2026.09.27.1" || !strings.Contains(b.Changes[0].What, "Mesa") ||
 			b.Changes[1].Version != "2026.10.02.1" || !strings.Contains(b.Changes[1].What, "agentbox-image") ||
-			b.Changes[2].Version != "2026.10.19.1" || b.Changes[3].Version != "2026.10.20.1" {
+			b.Changes[2].Version != "2026.10.19.1" || b.Changes[3].Version != "2026.10.20.1" ||
+			b.Changes[4].Version != "2026.11.20.1" || !strings.Contains(b.Changes[4].What, "OpenSSH") {
 			t.Errorf("changes = %+v", b.Changes)
 		}
 		if len(b.Install)+len(b.Remove) > 0 {
@@ -112,29 +113,45 @@ func TestBehindImage(t *testing.T) {
 
 	t.Run("a component the image has now", func(t *testing.T) {
 		withIncus := image
-		withIncus.Components = Components{Incus: true, Codex: true}
+		withIncus.Components = Components{Incus: true, OpenCode: true}
 		b := BehindImage(Installed{Version: Version, Tools: specs}, withIncus)
-		if !slices.Equal(b.Components, []string{"Codex", "Incus"}) {
+		if !slices.Equal(b.Components, []string{"OpenCode", "Incus"}) {
 			t.Errorf("components = %v", b.Components)
 		}
-		if !slices.Contains(specsOf(b.Install), Pin("codex")) {
-			t.Errorf("Codex's tools aren't installed: %v", specsOf(b.Install))
+		if !slices.Contains(specsOf(b.Install), Pin("opencode")) {
+			t.Errorf("OpenCode's tools aren't installed: %v", specsOf(b.Install))
 		}
-		if !b.components.Incus || !b.components.Codex {
+		if !b.components.Incus || !b.components.OpenCode {
 			t.Errorf("system.sh wouldn't be asked for them: %+v", b.components)
 		}
 	})
 
 	t.Run("a component the image dropped", func(t *testing.T) {
-		codex := specsOf(ToolsFor(Components{Codex: true}))
-		b := BehindImage(Installed{Version: Version, Components: Components{Codex: true}, Tools: codex}, image)
-		// The base keeps Codex: the project may use it, and nothing is broken
-		// by having it.
+		withOpenCode := specsOf(ToolsFor(Components{OpenCode: true}))
+		b := BehindImage(Installed{Version: Version, Components: Components{OpenCode: true}, Tools: withOpenCode}, image)
+		// The base keeps OpenCode: the project may use it, and nothing is
+		// broken by having it.
 		if b.Any() {
 			t.Errorf("behind = %+v", b)
 		}
-		if !slices.Contains(specsOf(b.tools), Pin("codex")) {
-			t.Error("a catch-up would stop recording Codex")
+		if !slices.Contains(specsOf(b.tools), Pin("opencode")) {
+			t.Error("a catch-up would stop recording OpenCode")
+		}
+	})
+
+	t.Run("a base saved before Codex was in every image", func(t *testing.T) {
+		var noCodex []string
+		for _, s := range specs {
+			if n := toolName(s); n != "codex" && n != "npm:@agentclientprotocol/codex-acp" {
+				noCodex = append(noCodex, s)
+			}
+		}
+		b := BehindImage(Installed{Version: Version, Tools: noCodex}, image)
+		if len(b.Components) != 0 || !slices.Equal(specsOf(b.Install), []string{Pin("codex"), Pin("npm:@agentclientprotocol/codex-acp")}) {
+			t.Errorf("components %v, install %v", b.Components, specsOf(b.Install))
+		}
+		if !slices.Contains(b.record(), codexKey+"=1") {
+			t.Errorf("a catch-up records %v", b.record())
 		}
 	})
 }

@@ -350,6 +350,55 @@ func TestScreenshotFallsBackToTheDisplayWhenTheBrowserHasOnlyABlankPage(t *testi
 	}
 }
 
+func TestScreenshotKeepsItsSideOfAPair(t *testing.T) {
+	f, a := screenshotFixture(t, "about:blank")
+	item, err := f.m.Screenshot(context.Background(), a, agent.ScreenshotOptions{MediaPair: agent.MediaPair{Pair: "settings-dark", Side: "before", Group: "Settings", Caption: "Dark, before", Made: "app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Name != "settings-dark-before" || !strings.Contains(item.Meta, `"pair":"settings-dark","side":"before","group":"Settings","caption":"Dark, before","made":"app"`) {
+		t.Errorf("item = %q %s, want settings-dark-before paired as its before", item.Name, item.Meta)
+	}
+}
+
+func TestCheckPair(t *testing.T) {
+	for _, c := range []struct {
+		pair, side, name         string
+		wantPair, wantName, fail string
+	}{
+		{name: "plain", wantName: "plain"},
+		{pair: "settings", side: "after", wantPair: "settings", wantName: "settings-after"},
+		{pair: " settings ", side: "Before", name: "first look", wantPair: "settings", wantName: "first look"},
+		{side: "before", name: "counts-dark-before", wantPair: "counts-dark", wantName: "counts-dark-before"},
+		{side: "after", name: "after_counts", wantPair: "counts", wantName: "after_counts"},
+		{side: "after", name: "counts", wantPair: "counts", wantName: "counts"},
+		{side: "after", fail: "--pair"},
+		{pair: "settings", fail: "--before or --after"},
+		{pair: "settings", side: "during", fail: "unknown side"},
+	} {
+		p, name, err := agent.CheckPair(agent.MediaPair{Pair: c.pair, Side: c.side}, c.name)
+		if c.fail != "" {
+			if err == nil || !strings.Contains(err.Error(), c.fail) {
+				t.Errorf("checkPair(%q, %q, %q) = %v, want an error about %s", c.pair, c.side, c.name, err, c.fail)
+			}
+			continue
+		}
+		if err != nil || p.Pair != c.wantPair || name != c.wantName {
+			t.Errorf("checkPair(%q, %q, %q) = %+v %q %v, want pair %q named %q", c.pair, c.side, c.name, p, name, err, c.wantPair, c.wantName)
+		}
+	}
+}
+
+func TestCheckPairKeepsHowToPresentIt(t *testing.T) {
+	p, _, err := agent.CheckPair(agent.MediaPair{Group: " Switcher ", Caption: " Lists them all. ", Made: "Preview"}, "x")
+	if err != nil || p.Group != "Switcher" || p.Caption != "Lists them all." || p.Made != "preview" {
+		t.Errorf("got %+v %v", p, err)
+	}
+	if _, _, err := agent.CheckPair(agent.MediaPair{Made: "mockup"}, "x"); err == nil || !strings.Contains(err.Error(), "--made") {
+		t.Errorf("an unknown --made passed: %v", err)
+	}
+}
+
 func TestScreenshotRefusesAnExplicitBrowserTargetOnABlankPage(t *testing.T) {
 	f, a := screenshotFixture(t, "about:blank")
 	_, err := f.m.Screenshot(context.Background(), a, agent.ScreenshotOptions{Target: "browser", Name: "app"})
@@ -412,5 +461,49 @@ esac`))
 	}
 	if items, _ := f.st.Media(context.Background(), a.Project, a.Name); len(items) != 0 {
 		t.Errorf("an item was saved: %+v", items)
+	}
+}
+
+// A stopped recording is edited in the agent and kept edited, its original
+// beside it; one recorded without --edit is kept as it was, and so is one of
+// the phone, which has its taps drawn on as it records and nothing else.
+func TestStopRecordingKeepsTheEditAndItsOriginal(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("CALLS", calls)
+	for _, c := range []struct {
+		target string
+		edit bool
+	}{{"display", true}, {"display", false}, {"android", true}} {
+		noEdit := !c.edit || c.target == "android"
+		_ = os.Remove(calls)
+		t.Setenv("STATE", fmt.Sprintf(`{"name":"flow","target":%q,"edit":%v}`, c.target, c.edit))
+		f := setup(t, fakeIncus(t, `echo "$*" >>"$CALLS"
+case "$1" in
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running"}]' ;;
+  exec) echo "$STATE" ;;
+  file) case "$3" in *.edited.mp4) echo edited >"$4" ;; *) echo frames >"$4" ;; esac ;;
+esac`))
+		a := logsFixture(t, f, "none")
+		item, err := f.m.StopRecording(context.Background(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var meta agent.MediaMeta
+		_ = json.Unmarshal([]byte(item.Meta), &meta)
+		kept, _ := os.ReadFile(f.m.MediaPath(item))
+		log, _ := os.ReadFile(calls)
+		if noEdit {
+			if string(kept) != "frames\n" || meta.Raw != "" || strings.Contains(string(log), "desktop edit") {
+				t.Errorf("%+v kept %q, raw %q; calls:\n%s", c, kept, meta.Raw, log)
+			}
+			continue
+		}
+		raw, _ := os.ReadFile(filepath.Join(filepath.Dir(f.m.MediaPath(item)), meta.Raw))
+		if string(kept) != "edited\n" || meta.Raw != "flow.unedited.mp4" || string(raw) != "frames\n" {
+			t.Errorf("kept %q, its original %q in %q", kept, raw, meta.Raw)
+		}
+		if !strings.Contains(string(log), "desktop edit") {
+			t.Errorf("the recording wasn't edited in the agent; calls:\n%s", log)
+		}
 	}
 }

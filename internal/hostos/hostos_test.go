@@ -3,6 +3,7 @@ package hostos
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,17 @@ func TestNameOnALinuxHost(t *testing.T) {
 	t.Setenv(Env, Linux)
 	if got := Name(); got != "a Linux host" {
 		t.Errorf("Name() = %q", got)
+	}
+}
+
+func TestComputerName(t *testing.T) {
+	t.Setenv(NameEnv, "  Leandro-PC ")
+	if got := ComputerName(); got != "Leandro-PC" {
+		t.Errorf("ComputerName() with %s set = %q", NameEnv, got)
+	}
+	t.Setenv(NameEnv, "")
+	host, _ := os.Hostname()
+	if got := ComputerName(); got != strings.TrimSpace(host) {
+		t.Errorf("ComputerName() with none set = %q, want the hostname %q", got, host)
 	}
 }

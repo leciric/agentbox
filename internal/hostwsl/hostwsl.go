@@ -43,6 +43,7 @@ import (
 	"golang.org/x/term"
 
 	"agentbox/internal/hostos"
+	"agentbox/internal/image"
 )
 
 const (
@@ -79,6 +80,8 @@ type Distro struct {
 	Binary string
 	// Log is where progress goes: the front end's stderr.
 	Log io.Writer
+	// downloads is init's progress line for what it downloads at once.
+	downloads *meter
 	// Env is added to every wsl.exe the front end runs: tests point the fake
 	// one at their files through it.
 	Env []string
@@ -176,7 +179,7 @@ func FindWSL() (string, error) {
 	return "", errNoWSL
 }
 
-var errNoWSL = errors.New("WSL isn't installed. In PowerShell, as administrator: wsl --install --no-distribution, then restart Windows")
+var errNoWSL = errors.New("WSL isn't installed. Run agentbox wsl fix (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution), then restart Windows if it asks")
 
 // FindLinuxBinary finds the Linux agentbox to put in the distro: next to this
 // binary (the app and the release keep them together), or AGENTBOX_LINUX_BINARY.
@@ -337,7 +340,7 @@ func (d *Distro) Version(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("WSL isn't installed, or it's the one built into older Windows, which has no systemd. In PowerShell, as administrator: wsl --install --no-distribution (or wsl --update), then restart Windows if it asks")
+	return "", errors.New("WSL isn't installed, or it's the one built into older Windows, which has no systemd. Run agentbox wsl fix (one administrator prompt; or, in PowerShell as administrator: wsl --install --no-distribution, or wsl --update), then restart Windows if it asks")
 }
 
 // State is what `wsl --list --verbose` says of the distro.
@@ -353,12 +356,21 @@ func (d *Distro) State(ctx context.Context) (State, error) {
 		// With no distros at all, wsl --list fails and says so, in the
 		// language of Windows, above an error code that's the same in every one.
 		var w *wslError
-		if errors.As(err, &w) && (strings.Contains(strings.ToLower(w.said), "no installed distributions") || strings.Contains(w.said, "WSL_E_DEFAULT_DISTRO_NOT_FOUND")) {
+		if errors.As(err, &w) && noDistros(w.said) {
 			return State{}, nil
 		}
 		return State{}, err
 	}
 	return parseList(out, d.Name), nil
+}
+
+// noDistros reports whether a failed `wsl --list` said there are no distros
+// at all: in English in either of the wordings WSL has had, or by its error
+// code, which isn't translated.
+func noDistros(said string) bool {
+	s := strings.ToLower(said)
+	return strings.Contains(s, "no installed distributions") || strings.Contains(s, "no distributions installed") ||
+		strings.Contains(s, "wsl_e_default_distro_not_found")
 }
 
 // parseList reads `wsl --list --verbose`:
@@ -387,10 +399,25 @@ type Status struct {
 	Name    string `json:"name"`
 	User    string `json:"user"`
 	State
+	// Setup is what stands between this computer and the distro, step by
+	// step, when there's no distro to use (Diagnose).
+	Setup *Setup `json:"setup,omitempty"`
 }
 
-func (d *Distro) Status(ctx context.Context) Status {
-	s := Status{Name: d.Name, User: d.User}
+func (d *Distro) Status(ctx context.Context) (s Status) {
+	s = Status{Name: d.Name, User: d.User}
+	defer func() {
+		// Only while there's no distro to use: it asks Windows, which takes
+		// a PowerShell, and the app asks for the status every few seconds.
+		if s.Exists && s.Problem == "" {
+			return
+		}
+		setup := d.Diagnose(ctx)
+		s.Setup = &setup
+		if blocks(setup.Step) {
+			s.Problem = setup.Message
+		}
+	}()
 	if d.WSL == "" {
 		s.Problem = errNoWSL.Error()
 		return s
@@ -601,7 +628,7 @@ func silentExit(args []string, distro string, code int, said, printed *tail) err
 var hostOnly = map[string]bool{
 	"AGENTBOX_FRONT_END": true, "AGENTBOX_WSL": true, "AGENTBOX_WSL_DISTRO": true,
 	"AGENTBOX_WSL_DIR": true, "AGENTBOX_WSL_ROOTFS": true, "AGENTBOX_LINUX_BINARY": true,
-	"AGENTBOX_BIN": true, "AGENTBOX_SOCKET": true,
+	"AGENTBOX_BIN": true, "AGENTBOX_SOCKET": true, hostos.NameEnv: true,
 }
 
 // forwardEnv is the AGENTBOX_ settings of the front end's environment that
@@ -611,6 +638,9 @@ var hostOnly = map[string]bool{
 // they go as env's arguments.
 func forwardEnv() []string {
 	var env []string
+	if name, err := os.Hostname(); err == nil && name != "" {
+		env = append(env, hostos.NameEnv+"="+name) // Windows' name, not the distro's
+	}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if hostos.Forwarded(name) && !hostOnly[name] {
@@ -763,8 +793,9 @@ var daemonStartWait = 10 * time.Minute
 
 // daemonEnv is what the daemon is told about Windows: where the install ID
 // is kept (hostos.InstallIDFileEnv), beside the distro's directory rather than
-// in it, so a new distro is still the same install; and the Windows user's
-// home (hostos.WindowsHomeEnv), where their own AI tools keep their skills.
+// in it, so a new distro is still the same install; the Windows user's
+// home (hostos.WindowsHomeEnv), where their own AI tools keep their skills;
+// and the base image's prefetch, while there is one (image.PrefetchDirEnv).
 func (d *Distro) daemonEnv() []string {
 	var env []string
 	if d.Dir != "" {
@@ -775,6 +806,13 @@ func (d *Distro) daemonEnv() []string {
 	if home, err := os.UserHomeDir(); err == nil {
 		if p, ok := LinuxPath(home, d.Name); ok {
 			env = append(env, hostos.WindowsHomeEnv+"="+p)
+		}
+	}
+	// The base image init began downloading on Windows (prefetch.go), for the
+	// daemon's build to take.
+	if d.hasPrefetch() {
+		if p, ok := LinuxPath(d.prefetchDir(), d.Name); ok {
+			env = append(env, image.PrefetchDirEnv+"="+p)
 		}
 	}
 	return env

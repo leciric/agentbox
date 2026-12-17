@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/acp"
 	"agentbox/internal/api"
 	"agentbox/internal/state"
 )
@@ -219,11 +220,12 @@ func (c *conversation) steerStatus(it *api.ChatItem) {
 
 // deliverText sends text as SendMessage would. The conversation is locked.
 func (c *conversation) deliverText(text string) *api.ChatItem {
+	command := c.m.commandFor(c.agent, text)
 	switch {
 	case c.compaction != nil:
-		return c.hold(text, attached{})
+		return c.hold(text, attached{}, command)
 	case c.turn != nil:
-		return c.aside(text, attached{})
+		return c.aside(text, attached{}, command)
 	}
 	return c.startTurn(text, attached{})
 }
@@ -234,7 +236,7 @@ func (m *Manager) statusAsk(ctx context.Context, a state.Agent, model, prompt st
 	if m.StatusAsk != nil {
 		return m.StatusAsk(ctx, a, model, prompt)
 	}
-	return m.askAside(ctx, a, model, prompt, state.TokensStatus)
+	return m.AskAsideWith(ctx, a, model, []acp.ContentBlock{{Type: "text", Text: prompt}}, state.TokensStatus)
 }
 
 const statusRules = `You answer a question about an AI coding agent's work on its behalf, while the agent keeps working. You are not the agent, you cannot reach it, and nothing you write is passed to it. Everything you know is in the snapshot below, which AgentBox took from the agent's chat and from its own records.

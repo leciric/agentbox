@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { composerSkills, frontmatter, originOf, searchSkills, skillMentionAt, skillNameOf, skillTitle } from './skills.ts';
+import { composerSkills, frontmatter, originOf, searchSkills, skillMentionAt, skillNameOf, skillTitle, withOrgSkills } from './skills.ts';
 
 const skill = (name: string, description = '', extra: Partial<T.Skill> = {}) =>
   ({ name, description, enabled: true, userInvocable: true, ...extra }) as T.Skill;
@@ -43,4 +43,18 @@ test('names, titles and origins', () => {
   assert.equal(originOf('claude-plugin:toolkit/pdf'), 'claude-plugin');
   assert.equal(originOf('https://github.com/a/b#x'), 'git');
   assert.equal(originOf('/home/me/skills/x'), 'folder');
+});
+
+test('withOrgSkills adds the organization’s invocable skills after the stored ones, which win a name', () => {
+  const stored = [{ name: 'review', description: 'mine' }] as T.Skill[];
+  const org = [
+    { name: 'review', description: 'theirs', userInvocable: true },
+    { name: 'release-notes', description: 'notes', userInvocable: true },
+    { name: 'model-only', description: 'hidden', userInvocable: false },
+  ] as T.OrgSkill[];
+  assert.deepEqual(withOrgSkills(stored, org), [
+    { name: 'review', description: 'mine' },
+    { name: 'release-notes', description: 'notes', org: true },
+  ]);
+  assert.deepEqual(withOrgSkills(stored, undefined), stored);
 });

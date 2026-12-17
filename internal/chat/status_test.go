@@ -382,7 +382,7 @@ func TestStatusQuestionSentOnToTheAgent(t *testing.T) {
 func TestStatusSnapshotIsCapped(t *testing.T) {
 	t.Parallel()
 	m := &Manager{}
-	c := &conversation{m: m, agent: testAgent, byID: map[string]*api.ChatItem{}, dirty: map[string]bool{}, unsaved: map[string]bool{}}
+	c := &conversation{m: m, loaded: true, agent: testAgent, byID: map[string]*api.ChatItem{}, dirty: map[string]bool{}, unsaved: map[string]bool{}}
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	add := func(it *api.ChatItem) {
 		it.ID = newID()
