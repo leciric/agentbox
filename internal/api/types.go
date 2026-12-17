@@ -120,6 +120,14 @@ type Project struct {
 	// git identity when that is the account's.
 	CommitName  string `json:"commitName"`
 	CommitEmail string `json:"commitEmail"`
+	// FinishCheck is the command each new agent of the project must pass
+	// before it may finish ("Check before finishing"): run in its worktree
+	// after each turn that ends its task, the agent is sent back with its
+	// output until it exits 0 or the goal's budget runs out. "" is off.
+	// FinishCheckSet says the project chose it; until it does, it is
+	// DefaultFinishCheck when the repository has that file, else off.
+	FinishCheck    string `json:"finishCheck"`
+	FinishCheckSet bool   `json:"finishCheckSet"`
 	// FinishNotices is what happens when one of this project's agents
 	// finishes: "chat" (tell the project's chat, and let it decide what
 	// happens next), "off" (record it in the chat's history, without
@@ -458,6 +466,11 @@ type UpdateProjectRequest struct {
 	// GitHub account's. Agents get them as they next start.
 	CommitName  *string `json:"commitName,omitempty"`
 	CommitEmail *string `json:"commitEmail,omitempty"`
+	// FinishCheck sets the project's check before finishing: "" turns it
+	// off. FinishCheckDefault true goes back to the repository's
+	// DefaultFinishCheck instead. Only agents made from then on get it.
+	FinishCheck        *string `json:"finishCheck,omitempty"`
+	FinishCheckDefault *bool   `json:"finishCheckDefault,omitempty"`
 	// FinishNotices is what a finishing agent does to the project's chat:
 	// chat, off or lead.
 	FinishNotices *string `json:"finishNotices,omitempty"`

@@ -40,6 +40,10 @@ const (
 	GoalCheckCommand = "command"
 )
 
+// DefaultFinishCheck is a project's check before finishing (Project.FinishCheck)
+// until it chooses one, when its repository has this file.
+const DefaultFinishCheck = "scripts/check.sh"
+
 // DefaultGoalBudget is how many times an agent is sent back to its goal when
 // a goal names no budget; MaxGoalBudget caps what it may name.
 const (

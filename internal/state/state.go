@@ -2382,6 +2382,11 @@ var migrations = []string{
 	// CommitEmail); empty follows the GitHub account its agents push with.
 	`ALTER TABLE projects ADD COLUMN commit_name TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN commit_email TEXT NOT NULL DEFAULT ''`,
+	// The command a project's agents must pass before they finish
+	// (Project.FinishCheck), once the project says; until then it follows the
+	// repository's scripts/check.sh.
+	`ALTER TABLE projects ADD COLUMN finish_check TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN finish_check_set INTEGER NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2706,6 +2711,13 @@ type Project struct {
 	// the GitHub account they push with (agent.Manager.GitIdentity).
 	CommitName  string
 	CommitEmail string
+	// FinishCheck is the command each new agent must pass before it may
+	// finish, run in its worktree after each turn that ends its task (a goal
+	// check, internal/daemon/finishcheck.go): "" is off. It counts only once
+	// FinishCheckSet; until the project says, the repository's
+	// scripts/check.sh is used when it has one.
+	FinishCheck    string
+	FinishCheckSet bool
 }
 
 // A project's PRWatch.
@@ -2958,7 +2970,7 @@ const projectPlacement = `section, position`
 
 // projectCommit is who the project's commits are by (SetProjectCommitIdentity),
 // read beside the columns above for the same reason: AddProject never sets it.
-const projectCommit = `commit_name, commit_email`
+const projectCommit = `commit_name, commit_email, finish_check, finish_check_set`
 
 // projectSelect is projectColumns qualified, for the one query that joins the
 // sections in to order by them. One source of truth for the column list, so
@@ -3163,7 +3175,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3178,7 +3190,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3824,7 +3836,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -4080,6 +4092,23 @@ func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree st
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectFinishCheck sets the command the project's new agents must pass
+// before they finish: "" turns it off. set false goes back to the default,
+// the repository's scripts/check.sh when it has one.
+func (s *Store) SetProjectFinishCheck(ctx context.Context, name, command string, set bool) error {
+	if !set {
+		command = ""
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET finish_check = ?, finish_check_set = ? WHERE name = ?`, command, set, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return nil
 }

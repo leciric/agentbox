@@ -29,6 +29,8 @@ export interface Project {
   branchPrefix: string;
   commitName: string;
   commitEmail: string;
+  finishCheck: string;
+  finishCheckSet: boolean;
   finishNotices: string;
   rolloverThreshold: number;
   contextBudget: number;
@@ -160,6 +162,8 @@ export interface UpdateProjectRequest {
   branchPrefix?: string;
   commitName?: string;
   commitEmail?: string;
+  finishCheck?: string;
+  finishCheckDefault?: boolean;
   finishNotices?: string;
   rolloverThreshold?: number;
   contextBudget?: number;
@@ -5734,6 +5738,7 @@ export const GraphMachinePrefix = "machine:";
 export const LeadName = "lead";
 export const HomeProject = "_home";
 export const AgentModelAuto = "auto";
+export const DefaultFinishCheck = "scripts/check.sh";
 export const ConsolidationModelCheap = "cheap";
 export const ConsolidationModelChat = "";
 export const EventGroup = "group";

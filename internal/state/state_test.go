@@ -286,6 +286,38 @@ func TestSetProjectCommitIdentity(t *testing.T) {
 	}
 }
 
+func TestSetProjectFinishCheck(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "" || p.FinishCheckSet {
+		t.Errorf("a new project: %q set=%v, want the default", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "make check", true); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "make check" || !p.FinishCheckSet {
+		t.Errorf("Project: %q set=%v", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].FinishCheck != "" || !ps[0].FinishCheckSet {
+		t.Errorf("turned off: %+v", ps)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "ignored", false); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "" || p.FinishCheckSet {
+		t.Errorf("back to the default: %q set=%v", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "nope", "x", true); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
+	}
+}
+
 func TestSetProjectBranchPrefix(t *testing.T) {
 	ctx := context.Background()
 	st := open(t, filepath.Join(t.TempDir(), "state.db"))
