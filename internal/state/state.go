@@ -2375,6 +2375,9 @@ var migrations = []string{
 	// line goes, and the words for it from the phone's own language.
 	`ALTER TABLE phone_push ADD COLUMN platform TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE phone_push ADD COLUMN labels TEXT NOT NULL DEFAULT ''`,
+	// Agents destroyed on another computer were kept as "retired" rows that
+	// nothing deleted (internal/daemon/peers.go forgets them now).
+	`DELETE FROM remote_agents WHERE status = 'retired'`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

@@ -380,7 +380,7 @@ func (s *Server) leadOnConnectMachine(w http.ResponseWriter, r *http.Request, pr
 		return err
 	}
 	if resp.StatusCode == http.StatusOK && r.Method == http.MethodPost && route == "/v1/project/retire" {
-		s.noteRemoteRetired(resp, project, hubapi.HubEnvironment{ID: connectOriginPrefix + p.ID, Name: p.Name})
+		s.noteRemoteRetired(resp, project, hubapi.HubEnvironment{ID: connectOriginPrefix + p.ID, Name: p.Name}, askedRetireBody(body))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {

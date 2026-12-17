@@ -249,6 +249,7 @@ func (s *Server) leadOnShareMachine(w http.ResponseWriter, r *http.Request, p st
 		return err
 	}
 	env := hubapi.HubEnvironment{ID: shareOriginPrefix + p.ID, Name: p.Name}
+	asked := askedRetire(r, route)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "http", "agentbox", "agentbox"
@@ -261,7 +262,7 @@ func (s *Server) leadOnShareMachine(w http.ResponseWriter, r *http.Request, p st
 		Transport: m.client.Transport,
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusOK && r.Method == http.MethodPost && route == "/v1/project/retire" {
-				s.noteRemoteRetired(resp, project, env)
+				s.noteRemoteRetired(resp, project, env, asked)
 			}
 			return nil
 		},
