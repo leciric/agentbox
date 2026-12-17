@@ -114,6 +114,12 @@ type Project struct {
 	// on: "agentbox/" (the default) makes agentbox/fix-login. It may be empty,
 	// or nested like "thiago/agentbox/". Existing agents keep their branches.
 	BranchPrefix string `json:"branchPrefix"`
+	// CommitName and CommitEmail are who the project's commits are by, its
+	// agents' and its chat's: "" for either follows the GitHub account they
+	// push with (its name and public or noreply email), or the user's own
+	// git identity when that is the account's.
+	CommitName  string `json:"commitName"`
+	CommitEmail string `json:"commitEmail"`
 	// FinishNotices is what happens when one of this project's agents
 	// finishes: "chat" (tell the project's chat, and let it decide what
 	// happens next), "off" (record it in the chat's history, without
@@ -448,6 +454,10 @@ type UpdateProjectRequest struct {
 	// BranchPrefix is what the project's new agents' branches are named with,
 	// before the agent's name: "" for none. It must make a valid branch name.
 	BranchPrefix *string `json:"branchPrefix,omitempty"`
+	// CommitName and CommitEmail set the Project's; "" goes back to the
+	// GitHub account's. Agents get them as they next start.
+	CommitName  *string `json:"commitName,omitempty"`
+	CommitEmail *string `json:"commitEmail,omitempty"`
 	// FinishNotices is what a finishing agent does to the project's chat:
 	// chat, off or lead.
 	FinishNotices *string `json:"finishNotices,omitempty"`

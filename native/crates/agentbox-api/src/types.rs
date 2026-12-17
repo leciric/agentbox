@@ -53,6 +53,10 @@ pub struct Project {
     pub agent_mode: String,
     #[serde(rename = "branchPrefix")]
     pub branch_prefix: String,
+    #[serde(rename = "commitName")]
+    pub commit_name: String,
+    #[serde(rename = "commitEmail")]
+    pub commit_email: String,
     #[serde(rename = "finishNotices")]
     pub finish_notices: String,
     #[serde(rename = "rolloverThreshold")]
@@ -296,6 +300,10 @@ pub struct UpdateProjectRequest {
     pub agent_mode: Option<String>,
     #[serde(rename = "branchPrefix", skip_serializing_if = "Option::is_none")]
     pub branch_prefix: Option<String>,
+    #[serde(rename = "commitName", skip_serializing_if = "Option::is_none")]
+    pub commit_name: Option<String>,
+    #[serde(rename = "commitEmail", skip_serializing_if = "Option::is_none")]
+    pub commit_email: Option<String>,
     #[serde(rename = "finishNotices", skip_serializing_if = "Option::is_none")]
     pub finish_notices: Option<String>,
     #[serde(rename = "rolloverThreshold", skip_serializing_if = "Option::is_none")]

@@ -27,6 +27,8 @@ export interface Project {
   agentContextWindow: string;
   agentMode: string;
   branchPrefix: string;
+  commitName: string;
+  commitEmail: string;
   finishNotices: string;
   rolloverThreshold: number;
   contextBudget: number;
@@ -156,6 +158,8 @@ export interface UpdateProjectRequest {
   agentContextWindow?: string;
   agentMode?: string;
   branchPrefix?: string;
+  commitName?: string;
+  commitEmail?: string;
   finishNotices?: string;
   rolloverThreshold?: number;
   contextBudget?: number;

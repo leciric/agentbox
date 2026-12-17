@@ -108,7 +108,7 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed),
 		AccountProfile: p.AccountProfile, AccountProfileName: p.AccountProfileName, AccountOverrides: nonNil(p.AccountOverrides), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
 		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
-		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, FinishNotices: p.FinishNotices,
+		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
 		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, Placement: p.Placement, CreatedAt: p.CreatedAt}
@@ -513,6 +513,28 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		p.BranchPrefix = prefix
+		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
+	}
+	if req.CommitName != nil || req.CommitEmail != nil {
+		name, email := p.CommitName, p.CommitEmail
+		if req.CommitName != nil {
+			name = strings.TrimSpace(*req.CommitName)
+		}
+		if req.CommitEmail != nil {
+			email = strings.TrimSpace(*req.CommitEmail)
+		}
+		if err := agent.CheckCommitIdentity(name, email); err != nil {
+			return err
+		}
+		if err := s.store.SetProjectCommitIdentity(r.Context(), p.Name, name, email); err != nil {
+			return err
+		}
+		p.CommitName, p.CommitEmail = name, email
+		// The chat's git config is written as it starts; running agents
+		// get theirs as they next start, like a changed GitHub account.
+		if err := s.manager(nil).ReconfigureLead(r.Context(), p.Name); err != nil {
+			s.logf("reconfiguring the %s chat: %v", p.Name, err)
+		}
 		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
 	}
 	if list, ok := req.AllowedAccounts["claude"]; ok {
@@ -2240,14 +2262,18 @@ func (s *Server) saveGitHubToken(w http.ResponseWriter, r *http.Request) error {
 // account, the first account becoming the default. It is how a pasted token
 // and a sign-in through gh (githublogin.go) both end.
 func (s *Server) storeGitHubToken(ctx context.Context, account, token string) (string, error) {
-	login, err := s.gitHub(token).Login(github.WithCaller(ctx, "accounts"))
+	// The identity, not just the login: who the account's agents commit as
+	// (agent.Manager.GitIdentity) is learnt from the same call.
+	id, err := s.gitHub(token).Identity(github.WithCaller(ctx, "accounts"))
 	if err != nil {
 		return "", err
 	}
+	login := id.Login
 	creds := s.manager(nil).Creds
 	if err := creds.SaveGitHubToken(account, token); err != nil {
 		return "", err
 	}
+	s.saveGitHubIdentity(account, id)
 	// Remember who the token belongs to: the app says which GitHub user a
 	// project reads pull requests as, and asking GitHub on every poll to find
 	// out would cost a call per account.

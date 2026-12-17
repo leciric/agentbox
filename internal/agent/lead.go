@@ -617,7 +617,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 	if err != nil {
 		return err
 	}
-	if err := m.writeLeadHome(home, a.Worktree, text, socket, nil, connectors, m.leadGitHubToken(p) != "", version); err != nil {
+	if err := m.writeLeadHome(home, a.Worktree, text, socket, nil, connectors, m.leadGitConfig(p), version); err != nil {
 		return err
 	}
 	return m.WriteSkills(ctx, a)
@@ -648,7 +648,7 @@ func (m *Manager) sessionTopics(ctx context.Context, a state.Agent) (string, []s
 // in their brief, in mcpEnv (added to the MCP server's environment) and in
 // connectors, the project's enabled connectors (leadMCPServers); the Home chat
 // spans every project rather than one, so it is given none.
-func (m *Manager) writeLeadHome(home, worktree, text, socket string, mcpEnv map[string]string, connectors []string, github bool, version opencode.Release) error {
+func (m *Manager) writeLeadHome(home, worktree, text, socket string, mcpEnv map[string]string, connectors []string, gitconfig string, version opencode.Release) error {
 	policy := leadSettings()
 	// The policy is rewritten whole, so a lead made by an older AgentBox gets
 	// what a newer one denies. The model isn't policy: it's what the user
@@ -714,10 +714,9 @@ func (m *Manager) writeLeadHome(home, worktree, text, socket string, mcpEnv map[
 	// HOME is its own, so this is the only git config it reads, and the user's
 	// ~/.gitconfig and ~/.ssh are never touched. Without an account the file
 	// goes, so a lead on the host falls back to whatever ssh finds there.
-	gitconfig := filepath.Join(home, ".gitconfig")
-	if github {
-		files[".gitconfig"] = []byte(leadGitConfig())
-	} else if err := os.Remove(gitconfig); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if gitconfig != "" {
+		files[".gitconfig"] = []byte(gitconfig)
+	} else if err := os.Remove(filepath.Join(home, ".gitconfig")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	for rel, content := range files {
@@ -761,12 +760,18 @@ func (m *Manager) GitHubToken(p state.Project) (string, error) {
 // VM), which need not have it.
 const leadCredentialHelper = gitrepo.GitHubCredentialHelper
 
-// leadGitConfig is the lead's ~/.gitconfig: an agent's (gitConfig), with a
+// leadGitConfig is the lead's ~/.gitconfig: an agent's (gitConfig), with
+// its commits by who the project's agents' are (GitIdentity) and a
 // credential helper of its own. The lead's git would otherwise reach
 // git@github.com over ssh, which works on a host whose user has keys but not
-// in the VM, whose home has none (and no known_hosts either).
-func leadGitConfig() string {
-	name, email := gitIdentity()
+// in the VM, whose home has none (and no known_hosts either). "" when the
+// project has no GitHub account: the lead then has no .gitconfig of its own.
+func (m *Manager) leadGitConfig(p state.Project) string {
+	if m.leadGitHubToken(p) == "" {
+		return ""
+	}
+	account, _ := m.GitHubAccountFor(p, "")
+	name, email := m.GitIdentity(p, account)
 	return gitConfigWith(name, email, gitQuote(leadCredentialHelper), "")
 }
 

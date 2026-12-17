@@ -35,6 +35,11 @@ func issuesStub(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`[{"body":"Only on Android.","user":{"login":"bo"}}]`))
 		case r.URL.Path == "/repos/acme/hello-stack/issues/8":
 			_, _ = w.Write([]byte(`{"number":8,"title":"Dark mode","body":"Add it.","state":"open","html_url":"https://github.com/acme/hello-stack/issues/8"}`))
+		case r.URL.Path == "/user":
+			// Who the account commits as (gitidentity.go).
+			_, _ = w.Write([]byte(`{"id":1,"login":"dev"}`))
+		case r.URL.Path == "/user/emails":
+			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/repos/acme/hello-stack/pulls":
 			_, _ = w.Write([]byte(`[]`))
 		case r.URL.Path == "/repos/acme/hello-stack":

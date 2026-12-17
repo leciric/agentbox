@@ -140,5 +140,5 @@ func (m *Manager) configureHome(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	return m.writeLeadHome(home, a.Worktree, text, m.LeadSocket(a),
-		map[string]string{"AGENTBOX_CHAT": "home"}, nil, m.leadGitHubToken(homeProject) != "", version)
+		map[string]string{"AGENTBOX_CHAT": "home"}, nil, m.leadGitConfig(homeProject), version)
 }

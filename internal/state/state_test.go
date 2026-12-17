@@ -266,6 +266,26 @@ func TestContextBudgetDefaultMatchesMemory(t *testing.T) {
 	}
 }
 
+func TestSetProjectCommitIdentity(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "pawly", "Dev W", "dev@work.example"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.CommitName != "Dev W" || p.CommitEmail != "dev@work.example" {
+		t.Errorf("Project: %q <%s>", p.CommitName, p.CommitEmail)
+	}
+	if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].CommitEmail != "dev@work.example" {
+		t.Errorf("Projects: %+v", ps)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "nope", "", ""); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
+	}
+}
+
 func TestSetProjectBranchPrefix(t *testing.T) {
 	ctx := context.Background()
 	st := open(t, filepath.Join(t.TempDir(), "state.db"))
