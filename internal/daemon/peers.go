@@ -570,6 +570,7 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	asked := askedRetire(r, route)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = target.Scheme, target.Host, target.Host
@@ -581,7 +582,7 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if resp.StatusCode == http.StatusOK && r.Method == http.MethodPost && route == "/v1/project/retire" {
-				s.noteRemoteRetired(resp, project, m)
+				s.noteRemoteRetired(resp, project, m, asked)
 			}
 			return nil
 		},
@@ -596,7 +597,12 @@ func (s *Server) leadOnMachine(w http.ResponseWriter, r *http.Request) error {
 
 // noteRemoteRetired records the agents a peer's retire answer says it
 // retired, leaving the answer to be read again.
-func (s *Server) noteRemoteRetired(resp *http.Response, project string, m hubapi.HubEnvironment) {
+//
+// A destroyed agent is forgotten, not kept as a "retired" row nothing would
+// ever delete; so is one that was asked for but isn't on the peer any more.
+// asked is who the request named (askedRetire). Stopped and paused ones stay
+// listed, as done.
+func (s *Server) noteRemoteRetired(resp *http.Response, project string, m hubapi.HubEnvironment, asked []string) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(data))
@@ -607,18 +613,60 @@ func (s *Server) noteRemoteRetired(resp *http.Response, project string, m hubapi
 	if json.Unmarshal(data, &result) != nil {
 		return
 	}
+	ctx := context.WithoutCancel(resp.Request.Context())
+	changed := len(result.Retired) > 0
 	for _, a := range result.Retired {
-		status := state.RemoteRetired
 		if result.How == api.RetirePause || result.How == api.RetireStop {
-			status = state.RemoteDone // back in seconds; told again if it works
+			// Back in seconds; told again if it works.
+			_ = s.store.SaveRemoteAgent(ctx, state.RemoteAgent{
+				Project: project, MachineID: m.ID, MachineName: m.Name, Agent: a.Name, Status: state.RemoteDone, Summary: "retired (" + result.How + ")", UpdatedAt: time.Now(),
+			})
+			continue
 		}
-		_ = s.store.SaveRemoteAgent(context.WithoutCancel(resp.Request.Context()), state.RemoteAgent{
-			Project: project, MachineID: m.ID, MachineName: m.Name, Agent: a.Name, Status: status, Summary: "retired (" + result.How + ")", UpdatedAt: time.Now(),
-		})
+		_ = s.store.RemoveRemoteAgent(ctx, project, m.ID, a.Name)
 	}
-	if len(result.Retired) > 0 {
+	// Named, but neither retired nor skipped: the peer doesn't have it.
+	answered := map[string]bool{}
+	for _, a := range append(append([]api.RetiredAgent{}, result.Retired...), result.Skipped...) {
+		answered[a.Name] = true
+	}
+	if known, err := s.store.RemoteAgents(ctx, project); err == nil {
+		for _, name := range asked {
+			if answered[name] {
+				continue
+			}
+			for _, k := range known {
+				if k.MachineID == m.ID && k.Agent == name {
+					_ = s.store.RemoveRemoteAgent(ctx, project, m.ID, name)
+					changed = true
+				}
+			}
+		}
+	}
+	if changed {
 		s.events.publish(api.EventRemoteAgents, api.RemoteAgentsChange{Project: project})
 	}
+}
+
+// askedRetire is who a retire request names, read without using it up.
+func askedRetire(r *http.Request, route string) []string {
+	if r.Method != http.MethodPost || route != "/v1/project/retire" || r.Body == nil {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	return askedRetireBody(data)
+}
+
+func askedRetireBody(data []byte) []string {
+	var req api.RetireRequest
+	if json.Unmarshal(data, &req) != nil {
+		return nil
+	}
+	return req.Agents
 }
 
 // peerLeadRoutes are the lead routes another machine's lead may send here:
@@ -817,7 +865,12 @@ func (s *Server) peerEventIn(w http.ResponseWriter, r *http.Request, peer hubapi
 	if ev.Agent == "" {
 		return errors.New("a notice about no agent")
 	}
-	if err := s.store.SaveRemoteAgent(r.Context(), state.RemoteAgent{
+	if ev.Status == state.RemoteRetired {
+		// Destroyed there: forget it rather than list it for ever.
+		if err := s.store.RemoveRemoteAgent(r.Context(), ev.Project, peer.ID, ev.Agent); err != nil {
+			return err
+		}
+	} else if err := s.store.SaveRemoteAgent(r.Context(), state.RemoteAgent{
 		Project: ev.Project, MachineID: peer.ID, MachineName: peer.Name, Agent: ev.Agent,
 		Title: ev.Title, Branch: ev.Branch, Status: ev.Status, Summary: headWords(ev.Summary, 200), PRURL: ev.PRURL, UpdatedAt: time.Now(),
 	}); err != nil {
