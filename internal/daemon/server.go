@@ -130,6 +130,10 @@ type Config struct {
 
 type Server struct {
 	cfg Config
+	// identityLearning is the GitHub accounts being asked who they commit
+	// as (gitidentity.go).
+	identityMu       sync.Mutex
+	identityLearning map[string]bool
 	// computerIDMu makes the computer's ID once (computer.go).
 	computerIDMu sync.Mutex
 	// lostResumed is when each agent's lost turn was last resumed by itself
@@ -970,6 +974,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	s.startShareRemotes(ctx)
 	go s.sweepHere(ctx)
 	go s.maskStoredSecrets(ctx)
+	s.bgChecks.Go(func() { s.learnGitHubIdentities(ctx) })
 	go s.shareMeter(ctx)
 	defer s.closeLAN()
 	s.applyMCPLocal(ctx)
@@ -1247,32 +1252,33 @@ func (s *Server) runtime() agentrt.Runtime {
 
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
-		Store:            s.store,
-		Runtime:          s.runtime(),
-		Pools:            s.pools,
-		Paths:            s.cfg.Paths,
-		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
-		Secrets:          s.secrets(),
-		User:             s.cfg.User,
-		Log:              log,
-		AgentSocket:      s.agentSocketPath,
-		Binary:           s.cfg.Binary,
-		BrowserSocket:    s.browserSocketPath,
-		AndroidSDK:       findAndroidSDK,
-		IOSScreenshot:    s.iosScreenshot,
-		LeadSocketPath:   s.sessionSocketPath,
-		DesktopTheme:     s.desktopTheme,
-		ImageCacheSocket: s.imageCacheSocket,
-		PackageCacheDir:  s.packageCacheDir,
-		Admit:            s.admitBoot,
-		NodeModules:      s.nodeModules,
-		NodeModulesOn:    s.nodeModulesOn,
-		ShareRoom:        s.shareRoom,
-		ShareBusy:        s.shareBusy,
-		WorktreeTrashed:  s.worktreeTrashed,
-		PoolRemote:       s.poolRemote,
-		PoolOnly:         s.cfg.PoolOnly,
-		LeadSandbox:      s.cfg.LeadSandbox,
+		Store:               s.store,
+		Runtime:             s.runtime(),
+		Pools:               s.pools,
+		Paths:               s.cfg.Paths,
+		Creds:               credentials.Store{Dir: s.cfg.Paths.Credentials()},
+		LearnGitHubIdentity: s.learnGitHubIdentity,
+		Secrets:             s.secrets(),
+		User:                s.cfg.User,
+		Log:                 log,
+		AgentSocket:         s.agentSocketPath,
+		Binary:              s.cfg.Binary,
+		BrowserSocket:       s.browserSocketPath,
+		AndroidSDK:          findAndroidSDK,
+		IOSScreenshot:       s.iosScreenshot,
+		LeadSocketPath:      s.sessionSocketPath,
+		DesktopTheme:        s.desktopTheme,
+		ImageCacheSocket:    s.imageCacheSocket,
+		PackageCacheDir:     s.packageCacheDir,
+		Admit:               s.admitBoot,
+		NodeModules:         s.nodeModules,
+		NodeModulesOn:       s.nodeModulesOn,
+		ShareRoom:           s.shareRoom,
+		ShareBusy:           s.shareBusy,
+		WorktreeTrashed:     s.worktreeTrashed,
+		PoolRemote:          s.poolRemote,
+		PoolOnly:            s.cfg.PoolOnly,
+		LeadSandbox:         s.cfg.LeadSandbox,
 	}
 }
 

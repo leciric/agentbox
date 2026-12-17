@@ -14,7 +14,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -305,6 +304,9 @@ type Manager struct {
 	LeadSandbox string
 	Paths       paths.Paths
 	Creds       credentials.Store
+	// LearnGitHubIdentity asks GitHub, in the background, who an account is,
+	// for GitIdentity: called when it isn't known yet. nil asks nobody.
+	LearnGitHubIdentity func(account string)
 	// Secrets are the keys and tokens the user hands to agents, delivered as a
 	// file inside each one (secrets.go).
 	Secrets secrets.Store
@@ -1511,7 +1513,7 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 	if err != nil {
 		return err
 	}
-	name, email := m.GitIdentity(a.GitHubAccount)
+	name, email := m.agentGitIdentity(ctx, a)
 	glHost, _ := m.gitLabFor(ctx, a.Project)
 	files = append(files, file{home + "/.gitconfig", withGitLab(gitConfig(name, email, gh != "", hooks), glHost), 0o644})
 
@@ -2094,7 +2096,7 @@ func (m *Manager) writeGitConfig(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	home := "/home/" + m.User.Name
-	name, email := m.GitIdentity(a.GitHubAccount)
+	name, email := m.agentGitIdentity(ctx, a)
 	glHost, _ := m.gitLabFor(ctx, a.Project)
 	return m.Runtime.WriteFile(ctx, a.Instance, home+"/.gitconfig", []byte(withGitLab(gitConfig(name, email, gh != "", hooks), glHost)), m.User.UID, m.User.GID, 0o644)
 }
@@ -3100,30 +3102,6 @@ func copyFiles(srcRoot, dstRoot string, rel []string) error {
 		}
 	}
 	return nil
-}
-
-func gitIdentity() (name, email string) {
-	get := func(key string) string {
-		out, _ := exec.Command("git", "config", "--global", key).Output()
-		return strings.TrimSpace(string(out))
-	}
-	return get("user.name"), get("user.email")
-}
-
-// GitIdentity is who an agent's commits are by: the identity configured in
-// this machine's git, or, where there is none (an AgentBox server, whose
-// machine is a pod), the agent's GitHub account, by its login and GitHub's
-// noreply address for it, which GitHub credits to that account. Both empty
-// when neither is known: git then refuses to commit, which says so.
-func (m *Manager) GitIdentity(githubAccount string) (name, email string) {
-	if name, email := gitIdentity(); name != "" && email != "" {
-		return name, email
-	}
-	login, err := m.Creds.GitHubLogin(githubAccount)
-	if err != nil || login == "" {
-		return "", ""
-	}
-	return login, login + "@users.noreply.github.com"
 }
 
 // gitConfig builds an agent's ~/.gitconfig: its git identity (GitIdentity), and, when it has a GitHub account, what `gh auth setup-git`

@@ -235,7 +235,7 @@ func (m *Manager) placeOnPool(ctx context.Context, a state.Agent, repo gitrepo.R
 	m.logf("Cloning %s into the runner and checking out %s", gh, a.Branch)
 	// The clone commits as a local agent's worktree would (GitIdentity): the
 	// runner sets it in the repository, and signs its WIP commits with it.
-	gitName, gitEmail := m.GitIdentity(a.GitHubAccount)
+	gitName, gitEmail := m.agentGitIdentity(ctx, a)
 	if gitName == "" || gitEmail == "" {
 		gitName, gitEmail = "AgentBox", "agentbox@users.noreply.github.com"
 	}

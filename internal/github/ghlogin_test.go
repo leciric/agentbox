@@ -58,7 +58,7 @@ func TestGHLoginReturnsGHsToken(t *testing.T) {
 		t.Errorf("codes = %+v", codes)
 	}
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
-	for _, want := range []string{"--hostname github.com", "--git-protocol https", "--web", "--insecure-storage", "--scopes repo,read:org,workflow,gist"} {
+	for _, want := range []string{"--hostname github.com", "--git-protocol https", "--web", "--insecure-storage", "--scopes repo,read:org,workflow,gist,user:email"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("gh auth login %s, want %s", strings.TrimSpace(string(args)), want)
 		}

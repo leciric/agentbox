@@ -16,8 +16,11 @@ import (
 
 // LoginScopes are what agents' gh needs to do what it does on a developer's
 // own machine: gh's own defaults (repo, read:org, gist) and workflow, which
-// pushing a change to .github/workflows takes.
-var LoginScopes = []string{"repo", "read:org", "workflow", "gist"}
+// pushing a change to .github/workflows takes. user:email is AgentBox's own:
+// it lets it tell whether the user's git identity is the account's
+// (github.Identity.Owns), so their commits keep it rather than the account's
+// noreply address.
+var LoginScopes = []string{"repo", "read:org", "workflow", "gist", "user:email"}
 
 // What ends a sign-in without a token, so a caller can offer the right next
 // step: a new code for an expired one, a token for a refusal.

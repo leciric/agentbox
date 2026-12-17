@@ -2378,6 +2378,10 @@ var migrations = []string{
 	// Agents destroyed on another computer were kept as "retired" rows that
 	// nothing deleted (internal/daemon/peers.go forgets them now).
 	`DELETE FROM remote_agents WHERE status = 'retired'`,
+	// Who a project's commits are by, when it says (Project.CommitName and
+	// CommitEmail); empty follows the GitHub account its agents push with.
+	`ALTER TABLE projects ADD COLUMN commit_name TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN commit_email TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -2697,6 +2701,11 @@ type Project struct {
 	// Placement is where the project's new agents run: "" for this machine,
 	// or "pool:<name>" (pool.ParsePlacement).
 	Placement string
+	// CommitName and CommitEmail are who the project's commits are by, its
+	// agents', its chat's and its pool runners' alike; either empty follows
+	// the GitHub account they push with (agent.Manager.GitIdentity).
+	CommitName  string
+	CommitEmail string
 }
 
 // A project's PRWatch.
@@ -2947,6 +2956,10 @@ const projectColumns = `name, display_name, root, created_at, claude_account, au
 // argument list of.
 const projectPlacement = `section, position`
 
+// projectCommit is who the project's commits are by (SetProjectCommitIdentity),
+// read beside the columns above for the same reason: AddProject never sets it.
+const projectCommit = `commit_name, commit_email`
+
 // projectSelect is projectColumns qualified, for the one query that joins the
 // sections in to order by them. One source of truth for the column list, so
 // adding a column to a project can't leave this behind.
@@ -3150,7 +3163,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.account_profile, p.account_overrides
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3165,7 +3178,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3806,12 +3819,12 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 	var p Project
 	var created int64
 	var allowed, opencode, ports, overrides string
-	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, account_profile, account_overrides FROM projects WHERE `+where, arg).
+	err := s.db.QueryRowContext(ctx, `SELECT `+projectColumns+`, `+projectPlacement+`, `+projectCommit+`, account_profile, account_overrides FROM projects WHERE `+where, arg).
 		Scan(&p.Name, &p.DisplayName, &p.Root, &created, &p.ClaudeAccount, &p.Autonomy, &p.GitHubAccount, &p.MediaRetentionDays,
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.Section, &p.Position,
-			&p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -4067,6 +4080,20 @@ func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree st
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectCommitIdentity sets who the project's commits are by: "" for
+// either follows the GitHub account its agents push with. The caller has
+// checked them (agent.CheckCommitIdentity).
+func (s *Store) SetProjectCommitIdentity(ctx context.Context, name, commitName, commitEmail string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET commit_name = ?, commit_email = ? WHERE name = ?`, commitName, commitEmail, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return nil
 }

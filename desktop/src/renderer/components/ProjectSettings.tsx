@@ -275,6 +275,15 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               render: () => <GitHubAccountPicker project={project} />,
             },
             {
+              id: 'commit-identity',
+              description: t('defaults.project.commitDescription'),
+              label: t('defaults.project.commitLabel'),
+              keywords: t('defaults.project.commitKeywords'),
+              modified: project.commitName !== '' || project.commitEmail !== '',
+              // Keyed on the saved values, so a save (or another client's) starts the draft over.
+              render: () => <CommitIdentityField key={`${project.commitName}\n${project.commitEmail}`} project={project} />,
+            },
+            {
               id: 'agent-prs',
               description: t('defaults.project.agentPRsDescription'),
               label: t('defaults.project.agentPRsLabel'),
@@ -1150,6 +1159,92 @@ function BranchPrefixField({ project }: { project: T.Project }) {
                 {t('common.save')}
               </Button>
               <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => (setDraft(project.branchPrefix), save.reset())}>
+                {t('common.cancel')}
+              </Button>
+            </>
+          )}
+        </div>
+        {save.error && <SettingNote tone="error">{errorMessage(save.error)}</SettingNote>}
+      </form>
+    </SettingRow>
+  );
+}
+
+// CommitIdentityField sets who the project's commits are by, its agents' and
+// its chat's. Empty fields follow the GitHub account the project pushes with
+// (GitIdentity in internal/agent), so commits are credited to the account
+// that pushed them; the daemon checks what's typed (CheckCommitIdentity).
+function CommitIdentityField({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const [name, setName] = useState(project.commitName);
+  const [email, setEmail] = useState(project.commitEmail);
+  const save = useMutation({
+    mutationFn: (v: { commitName: string; commitEmail: string }) => api.updateProject(project.name, v),
+    onSuccess: async (updated) => {
+      toast(
+        updated.commitName || updated.commitEmail
+          ? t('defaults.project.commitToast', { name: projectLabel(updated) })
+          : t('defaults.project.commitToastAccount', { name: projectLabel(updated) }),
+      );
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+  const changed = name.trim() !== project.commitName || email.trim() !== project.commitEmail;
+  const reset = () => {
+    setName(project.commitName);
+    setEmail(project.commitEmail);
+    save.reset();
+  };
+
+  return (
+    <SettingRow
+      label={t('defaults.project.commitLabel')}
+      htmlFor="project-commit-name"
+      description={t('defaults.project.commitDescription')}
+      details={t('defaults.project.commitDetails')}
+    >
+      <form
+        className="grid gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) save.mutate({ commitName: name.trim(), commitEmail: email.trim() });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && changed && !save.isPending) reset();
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="project-commit-name"
+            data-project-commit-name
+            className="min-w-0 flex-1 text-ui sm:max-w-48"
+            aria-label={t('defaults.project.commitName')}
+            placeholder={t('defaults.project.commitNamePlaceholder')}
+            spellCheck={false}
+            value={name}
+            disabled={save.isPending}
+            onChange={(e) => (setName(e.target.value), save.reset())}
+          />
+          <Input
+            id="project-commit-email"
+            data-project-commit-email
+            type="email"
+            className="min-w-0 flex-1 font-mono text-ui sm:max-w-64"
+            aria-label={t('defaults.project.commitEmail')}
+            placeholder={t('defaults.project.commitEmailPlaceholder')}
+            spellCheck={false}
+            value={email}
+            disabled={save.isPending}
+            onChange={(e) => (setEmail(e.target.value), save.reset())}
+          />
+          {changed && (
+            <>
+              <Button type="submit" variant="primary" size="sm" disabled={save.isPending}>
+                {save.isPending && <LoaderCircle className="animate-spin" />}
+                {t('common.save')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={reset}>
                 {t('common.cancel')}
               </Button>
             </>

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -192,7 +193,10 @@ func TestUpgradeDropsRetiredRemoteAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	start := len(migrations) - 1
+	start := slices.Index(migrations, `DELETE FROM remote_agents WHERE status = 'retired'`)
+	if start < 0 {
+		t.Fatal("no migration drops the retired remote agents")
+	}
 	for i, m := range migrations[:start] {
 		if _, err := db.ExecContext(ctx, m); err != nil {
 			t.Fatalf("migration %d: %v", i+1, err)
