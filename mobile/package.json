@@ -1,7 +1,7 @@
 {
   "name": "agentbox-mobile",
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.ts",
   "dependencies": {
     "@expo/metro-runtime": "~57.0.17",
     "@noble/curves": "^2.4.0",
@@ -26,6 +26,7 @@
     "expo-speech-recognition": "^58.2.0",
     "expo-splash-screen": "~57.0.12",
     "expo-status-bar": "~57.0.1",
+    "expo-task-manager": "~57.0.24",
     "expo-video": "~57.0.5",
     "expo-web-browser": "~57.0.3",
     "lucide-react-native": "1.60.0",
