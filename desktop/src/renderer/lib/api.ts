@@ -342,6 +342,8 @@ export const api = {
   secrets: (target: string) => call<T.Secret[]>('GET', secretsBase(target)),
   setSecret: (target: string, name: string, value: string) =>
     call<T.Secret>('PUT', `${secretsBase(target)}/${encodeURIComponent(name)}`, { value } satisfies T.SetSecretRequest),
+  setSecretDelivery: (target: string, name: string, delivery: T.SecretDelivery) =>
+    call<T.Secret>('PUT', `${secretsBase(target)}/${encodeURIComponent(name)}/delivery`, delivery),
   removeSecret: (target: string, name: string) => call<void>('DELETE', `${secretsBase(target)}/${encodeURIComponent(name)}`),
 
   // A project's browser cookies, imported from an export the user made: the

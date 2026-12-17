@@ -245,6 +245,12 @@ type Manager struct {
 	// AgentSocket, when set, returns the host path of an agent's in-agent API
 	// socket; the agent reaches it at api.InAgentSocket.
 	AgentSocket func(instance string) string
+	// SecretProxySocket, when set, returns the host path of the socket the
+	// daemon's secret proxy answers an agent on (internal/secretproxy); the
+	// agent reaches it at secretproxy.Addr:443. SecretProxyCA is the proxy's
+	// CA certificate, put in the agent's trust store.
+	SecretProxySocket func(instance string) string
+	SecretProxyCA     []byte
 	// Binary, when set, is copied into agents as /usr/local/bin/agentbox.
 	Binary string
 	// BrowserSocket, when set, returns the host path where an agent's service
@@ -826,6 +832,9 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	if err := m.configure(ctx, a, inst.IPv4(), envFiles, task); err != nil {
 		return "configure", err
 	}
+	if values, err := m.secretValues(ctx, a); err == nil {
+		m.wireSecretProxy(ctx, a, values)
+	}
 	// Before the session, so the AI tool's first install finds the caches.
 	m.EnsurePackageCache(ctx, a)
 	m.logf("Starting the tmux session")
@@ -1372,7 +1381,7 @@ func (s mcpServer) codex() string {
 // an empty one is recovered from the agent_created event. It only decides what
 // the memory section is about.
 func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles []string, task string) (string, error) {
-	secretNames, err := m.Secrets.NamesForAgent(ctx, a.Project, a.Name)
+	delivered, err := m.Secrets.DeliveredForAgent(ctx, a.Project, a.Name)
 	if err != nil {
 		return "", err
 	}
@@ -1406,7 +1415,7 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		BaseRef:      a.BaseRef,
 		IP:           ip,
 		EnvFiles:     envFiles,
-		Secrets:      secretNames,
+		Secrets:      BriefSecrets(delivered),
 		Android:      android.IsProject(a.Worktree),
 		GitHub:       m.Creds.HasGitHubLogin(),
 		VM:           hostos.InVM(),

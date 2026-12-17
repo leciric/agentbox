@@ -37,9 +37,9 @@ type Data struct {
 	BaseRef     string
 	IP          string // empty in previews, before the agent has an address
 	EnvFiles    []string
-	// Secrets are the names of the secrets this agent has as environment
-	// variables (agentbox secrets). Values never come near the brief.
-	Secrets []string
+	// Secrets are the secrets this agent can use (agentbox secrets), by name
+	// and how. Values never come near the brief.
+	Secrets []Secret
 	Android bool // the project builds an Android app
 	GitHub  bool // AgentBox shares a GitHub token with agents
 	// Nesting is whether the project turned nesting on: the agent runs a real
@@ -236,4 +236,13 @@ func render(t *template.Template, d any) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// Secret is one secret an agent can use: in its environment (Env), or held
+// outside its machine and added to its HTTPS requests to Host, its variable
+// holding a stand-in.
+type Secret struct {
+	Name string
+	Host string
+	Env  bool
 }

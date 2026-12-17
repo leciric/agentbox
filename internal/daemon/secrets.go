@@ -47,6 +47,14 @@ func (s *Server) setProjectSecret(w http.ResponseWriter, r *http.Request) error 
 	return s.setSecret(w, r, p.Name, "")
 }
 
+func (s *Server) setProjectSecretDelivery(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.store.Project(r.Context(), r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	return s.setDelivery(w, r, p.Name, "")
+}
+
 func (s *Server) removeProjectSecret(w http.ResponseWriter, r *http.Request) error {
 	p, err := s.store.Project(r.Context(), r.PathValue("project"))
 	if err != nil {
@@ -105,6 +113,14 @@ func (s *Server) setAgentSecret(w http.ResponseWriter, r *http.Request) error {
 	return s.setSecret(w, r, a.Project, a.Name)
 }
 
+func (s *Server) setAgentSecretDelivery(w http.ResponseWriter, r *http.Request) error {
+	a, err := s.secretsAgent(r)
+	if err != nil {
+		return err
+	}
+	return s.setDelivery(w, r, a.Project, a.Name)
+}
+
 func (s *Server) removeAgentSecret(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.secretsAgent(r)
 	if err != nil {
@@ -152,6 +168,44 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, project, agen
 	}
 	s.countFeature(api.FeatureSecretSet)
 	return writeJSON(w, http.StatusOK, info)
+}
+
+// setDelivery changes how one secret reaches its agents, and delivers it
+// that way: their secrets files and /etc/hosts are written again.
+func (s *Server) setDelivery(w http.ResponseWriter, r *http.Request, project, agent string) error {
+	name := strings.TrimSpace(r.PathValue("name"))
+	var req api.SecretDelivery
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	stored, err := s.secrets().SetDelivery(r.Context(), project, agent, name, secrets.Delivery{Host: req.Host, Header: req.Header, Prefix: req.Prefix, Env: req.Env})
+	if err != nil {
+		return err
+	}
+	s.logf("secret %s of %s: delivered %s", stored.Name, secretScope(project, agent), describeDelivery(stored.Delivery))
+	if err := s.deliver(r.Context(), project, agent); err != nil {
+		return err
+	}
+	info, err := s.secretInfo(r.Context(), project, stored)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, info)
+}
+
+// describeDelivery says how a secret is delivered, in a log line.
+func describeDelivery(d secrets.Delivery) string {
+	var ways []string
+	if d.Host != "" {
+		ways = append(ways, "as "+d.Header+" to "+d.Host)
+	}
+	if d.Env {
+		ways = append(ways, "in the environment")
+	}
+	if len(ways) == 0 {
+		return "to no agent"
+	}
+	return strings.Join(ways, " and ")
 }
 
 func (s *Server) removeSecret(w http.ResponseWriter, r *http.Request, project, agent string) error {
@@ -234,6 +288,7 @@ func (s *Server) secretInfo(ctx context.Context, project string, sec secrets.Sec
 		UpdatedAt: sec.UpdatedAt,
 		Agents:    []string{},
 		Warning:   toolcreds.Warning(sec.Name),
+		Delivery:  api.SecretDelivery{Host: sec.Delivery.Host, Header: sec.Delivery.Header, Prefix: sec.Delivery.Prefix, Env: sec.Delivery.Env},
 	}
 	if sec.Agent != "" {
 		info.Agents = append(info.Agents, sec.Project+"/"+sec.Agent)

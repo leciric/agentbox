@@ -59,9 +59,9 @@ These gitignored files were copied from the main checkout, because new worktrees
 
 ## Secrets you were given
 
-The user gave you these keys, already environment variables in your shell and your AI tool:
+The user gave you these keys, as environment variables in your shell:
 {{range .Secrets}}
-- `${{.}}`
+- `${{.Name}}`{{if not .Env}}: a stand-in. AgentBox adds the real key to your HTTPS requests to `{{.Host}}` from outside this machine, so use it as if it were real{{end}}
 {{- end}}
 
 Use them by name (`$OPENAI_API_KEY`). **Never print, commit or echo a secret's value** — not into a file, a commit, media or this conversation; mask or redirect output that would show one.

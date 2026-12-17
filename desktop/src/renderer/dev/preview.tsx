@@ -221,7 +221,9 @@
 //   ?page=settings          the project's page itself, beside the sidebar,
 //                           open at a tab or a section of its Settings tab
 //                           (?page=tokens, ?page=general…); with ?open=agent-99,
-//                           that agent's page (?page=secrets, ?page=machine…)
+//                           that agent's page (?page=secrets, ?page=machine…);
+//                           with &secrets=1, the project's Secrets has one
+//                           secret delivered each way
 //   ?phone=list|chat|lead|frame
 //                           the phone's web app against chats in every live
 //                           state, one running a turn over and over (dev/phone.tsx)
@@ -571,6 +573,18 @@ if (page) {
   for (const target of [PROJECT, `${PROJECT}/${openAgent ?? 'agent-99'}`]) {
     queryClient.setQueryData(['secrets', target], []);
     queryClient.setQueryData(['connectors', target], []);
+  }
+  // ?secrets=1: one secret delivered each way, for the Secrets section.
+  if (params.get('secrets') === '1') {
+    const at = new Date(Date.now() - 3_600_000).toISOString();
+    const secret = (name: string, delivery: T.SecretDelivery): T.Secret => ({
+      name, scope: 'project', project: PROJECT, updatedAt: at, agents: [`${PROJECT}/agent-01`, `${PROJECT}/agent-02`], delivery,
+    });
+    queryClient.setQueryData<T.Secret[]>(['secrets', PROJECT], [
+      secret('OPENAI_API_KEY', { host: 'api.openai.com', header: 'Authorization', prefix: 'Bearer ', env: false }),
+      secret('NPM_TOKEN', { host: '', header: '', prefix: '', env: true }),
+      secret('LEGACY_WEBHOOK_SECRET', { host: '', header: '', prefix: '', env: false }),
+    ]);
   }
 }
 if (linuxHost === 'move') {

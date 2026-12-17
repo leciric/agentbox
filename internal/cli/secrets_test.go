@@ -27,7 +27,7 @@ func TestSecretsCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, out, "Stored OPENAI_API_KEY for every agent of hello-stack", "$OPENAI_API_KEY", "can't be read back")
+	mustContain(t, out, "Stored OPENAI_API_KEY for every agent of hello-stack", "to api.openai.com as Authorization", "can't be read back")
 	if strings.Contains(out, "sk-secret-value") {
 		t.Errorf("the command printed the value back:\n%s", out)
 	}
@@ -49,6 +49,29 @@ func TestSecretsCommands(t *testing.T) {
 	}
 	if secrets, err := run(t, "", "secrets", "list", "hello-stack"); err != nil || strings.Count(secrets, "OPENAI_API_KEY") != 1 {
 		t.Errorf("setting a secret twice left %q, %v", secrets, err)
+	}
+
+	// A name AgentBox doesn't know reaches no agent until it is told how.
+	out, err = run(t, "tok", "secrets", "set", "hello-stack", "NPM_TOKEN", "--value-stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "to no agent", "agentbox secrets deliver hello-stack NPM_TOKEN")
+	out, err = run(t, "", "secrets", "deliver", "hello-stack", "NPM_TOKEN", "--env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "NPM_TOKEN is delivered in the environment")
+	out, err = run(t, "", "secrets", "deliver", "hello-stack", "NPM_TOKEN", "--no-env", "--host", "https://registry.npmjs.org/", "--header", "Authorization", "--prefix", "Bearer ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, out, "NPM_TOKEN is delivered to registry.npmjs.org as Authorization")
+	if _, err := run(t, "", "secrets", "deliver", "hello-stack", "NPM_TOKEN", "--host", "10.0.0.1"); err == nil {
+		t.Error("an address was taken as a host")
+	}
+	if _, err := run(t, "", "secrets", "rm", "hello-stack", "NPM_TOKEN"); err != nil {
+		t.Fatal(err)
 	}
 
 	out, err = run(t, "", "secrets", "rm", "hello-stack", "OPENAI_API_KEY")

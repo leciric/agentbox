@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, EyeOff, KeyRound, LoaderCircle, Lock, Plus, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, LoaderCircle, Lock, Plus, Settings2, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
@@ -13,6 +13,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, Code, Notice } from './ui/card';
 import { Field, Input } from './ui/input';
+import { Switch } from './ui/switch';
 import { Tip } from './ui/tooltip';
 import { AIToolSecretWarning } from './ToolCredential';
 
@@ -75,7 +76,7 @@ export function SecretsTab({ target }: { target: string }) {
           )}
           <ul className="grid gap-2" aria-label={t('agent.secrets.list')}>
             {mine.map((secret) => (
-              <SecretRow key={secret.name} secret={secret} onDelete={() => setDeleting(secret)} />
+              <SecretRow key={secret.name} secret={secret} target={target} onSaved={refresh} onDelete={() => setDeleting(secret)} />
             ))}
           </ul>
         </Card>
@@ -119,7 +120,11 @@ function SecretForm({ target, forAgent, onSaved }: { target: string; forAgent: b
       setValue('');
       setVisible(false);
       toast(t('agent.secrets.stored', { name: secret.name }), {
-        description: secret.agents.length > 0 ? t('agent.secrets.writtenInto', { agents: secret.agents.join(', ') }) : t('agent.secrets.nextAgents'),
+        description: !delivered(secret.delivery)
+          ? t('agent.secrets.storedUndelivered')
+          : secret.agents.length > 0
+            ? t('agent.secrets.writtenInto', { agents: secret.agents.join(', ') })
+            : t('agent.secrets.nextAgents'),
       });
       await onSaved();
     },
@@ -191,35 +196,154 @@ function SecretForm({ target, forAgent, onSaved }: { target: string; forAgent: b
   );
 }
 
-// SecretRow is one secret: its name, its scope, when it was last set and where
-// it is. No value, and no control that would ask for one.
-function SecretRow({ secret, onDelete }: { secret: T.Secret; onDelete?: () => void }) {
+// SecretRow is one secret: its name, its scope, when it was last set, how it
+// reaches its agents and where it is. No value, and no control that would ask
+// for one. A row of the scope being edited (target) can change its delivery.
+function SecretRow({ secret, target, onSaved, onDelete }: { secret: T.Secret; target?: string; onSaved?: () => Promise<unknown>; onDelete?: () => void }) {
   const t = useT();
+  const [editing, setEditing] = useState(false);
   return (
     <li
       data-secret={secret.name}
       data-secret-scope={secret.scope}
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong"
+      className="rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong"
     >
-      <span className="font-mono text-[13px] text-primary">${secret.name}</span>
-      <Badge variant={secret.scope === 'project' ? 'info' : 'brand'}>{secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}</Badge>
-      <span className="text-[11.5px] text-subtle" title={formatDateTime(secret.updatedAt)}>
-        {t('agent.secrets.updated', { when: timeAgo(secret.updatedAt) })}
-      </span>
-      <span className="text-[11.5px] text-subtle">{whereItIs(secret)}</span>
-      {secret.warning && (
-        <Tip label={secret.warning}>
-          <Badge variant="warning" data-secret-ai-tool-warning>{t('agent.secrets.forCodeOnly')}</Badge>
-        </Tip>
-      )}
-      {onDelete && (
-        <Tip label={t('common.remove')}>
-          <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
-            <X />
-          </Button>
-        </Tip>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-mono text-[13px] text-primary">${secret.name}</span>
+        <Badge variant={secret.scope === 'project' ? 'info' : 'brand'}>{secret.scope === 'project' ? t('agent.secrets.scopeProject') : t('agent.secrets.scopeAgent')}</Badge>
+        <DeliveryBadges delivery={secret.delivery} />
+        <span className="text-[11.5px] text-subtle" title={formatDateTime(secret.updatedAt)}>
+          {t('agent.secrets.updated', { when: timeAgo(secret.updatedAt) })}
+        </span>
+        <span className="text-[11.5px] text-subtle">{whereItIs(secret)}</span>
+        {secret.warning && (
+          <Tip label={secret.warning}>
+            <Badge variant="warning" data-secret-ai-tool-warning>{t('agent.secrets.forCodeOnly')}</Badge>
+          </Tip>
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          {target && onSaved && (
+            <Tip label={t('agent.secrets.delivery.edit')}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.delivery.editLabel', { name: secret.name })} aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
+                <Settings2 />
+              </Button>
+            </Tip>
+          )}
+          {onDelete && (
+            <Tip label={t('common.remove')}>
+              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
+                <X />
+              </Button>
+            </Tip>
+          )}
+        </div>
+      </div>
+      {editing && target && onSaved && (
+        <DeliveryForm
+          secret={secret}
+          target={target}
+          onDone={async (saved) => {
+            setEditing(false);
+            if (saved) await onSaved();
+          }}
+        />
       )}
     </li>
+  );
+}
+
+function delivered(d: T.SecretDelivery): boolean {
+  return d.env || d.host !== '';
+}
+
+// DeliveryBadges says how a secret reaches its agents: added to requests to a
+// host from outside their machines, in their environment, or not at all.
+function DeliveryBadges({ delivery }: { delivery: T.SecretDelivery }) {
+  const t = useT();
+  return (
+    <>
+      {delivery.host && (
+        <Tip label={t('agent.secrets.delivery.proxiedTip', { host: delivery.host, header: delivery.header })}>
+          <Badge variant="success" data-secret-delivery="proxy">
+            {t('agent.secrets.delivery.proxied', { host: delivery.host })}
+          </Badge>
+        </Tip>
+      )}
+      {delivery.env && (
+        <Tip label={t('agent.secrets.delivery.envTip')}>
+          <Badge variant="warning" data-secret-delivery="env">
+            {t('agent.secrets.delivery.env')}
+          </Badge>
+        </Tip>
+      )}
+      {!delivered(delivery) && (
+        <Tip label={t('agent.secrets.delivery.noneTip')}>
+          <Badge data-secret-delivery="none">{t('agent.secrets.delivery.none')}</Badge>
+        </Tip>
+      )}
+    </>
+  );
+}
+
+// DeliveryForm maps a secret to a host and header, and turns the environment
+// variable on or off. The daemon checks the host and header, and rewires the
+// running agents as soon as it is saved.
+function DeliveryForm({ secret, target, onDone }: { secret: T.Secret; target: string; onDone: (saved: boolean) => Promise<void> }) {
+  const t = useT();
+  const [host, setHost] = useState(secret.delivery.host);
+  const [header, setHeader] = useState(secret.delivery.header || 'Authorization');
+  const [prefix, setPrefix] = useState(secret.delivery.host ? secret.delivery.prefix : 'Bearer ');
+  const [env, setEnv] = useState(secret.delivery.env);
+  const id = `delivery-${secret.scope}-${secret.name}`;
+  const mapped = host.trim() !== '';
+  const save = useMutation({
+    mutationFn: () =>
+      api.setSecretDelivery(target, secret.name, mapped ? { host: host.trim(), header: header.trim(), prefix, env } : { host: '', header: '', prefix: '', env }),
+    onSuccess: async (saved) => {
+      toast(t('agent.secrets.delivery.saved', { name: saved.name }));
+      await onDone(true);
+    },
+  });
+  return (
+    <form
+      className="mt-3 grid gap-3 border-t border-line-faint pt-3"
+      aria-label={t('agent.secrets.delivery.formLabel', { name: secret.name })}
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <p className="text-xs leading-relaxed text-subtle">{t('agent.secrets.delivery.explain')}</p>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+        <Field label={t('agent.secrets.delivery.host')} htmlFor={`${id}-host`} hint={t('agent.secrets.delivery.hostHint')}>
+          <Input id={`${id}-host`} className="font-mono text-[13px]" placeholder="api.openai.com" autoComplete="off" spellCheck={false} value={host} onChange={(e) => setHost(e.target.value)} />
+        </Field>
+        <Field label={t('agent.secrets.delivery.header')} htmlFor={`${id}-header`}>
+          <Input id={`${id}-header`} className="font-mono text-[13px]" placeholder="Authorization" autoComplete="off" spellCheck={false} disabled={!mapped} value={header} onChange={(e) => setHeader(e.target.value)} />
+        </Field>
+        <Field label={t('agent.secrets.delivery.prefix')} htmlFor={`${id}-prefix`}>
+          <Input id={`${id}-prefix`} className="font-mono text-[13px]" placeholder="Bearer " autoComplete="off" spellCheck={false} disabled={!mapped} value={prefix} onChange={(e) => setPrefix(e.target.value)} />
+        </Field>
+      </div>
+      <div className="flex items-start gap-3 rounded-lg border border-line-faint px-3 py-2.5">
+        <Switch id={`${id}-env`} checked={env} onCheckedChange={setEnv} className="mt-0.5" />
+        <label htmlFor={`${id}-env`} className="grid gap-0.5">
+          <span className="text-[13px] text-primary">{t('agent.secrets.delivery.envLabel', { name: secret.name })}</span>
+          <span className="text-xs leading-relaxed text-subtle">{t('agent.secrets.delivery.envHint')}</span>
+        </label>
+      </div>
+      {!mapped && !env && <Notice>{t('agent.secrets.delivery.nowhere')}</Notice>}
+      {save.error && <Notice>{errorMessage(save.error)}</Notice>}
+      <div className="flex items-center justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={() => void onDone(false)}>
+          {t('common.cancel')}
+        </Button>
+        <Button type="submit" variant="primary" disabled={save.isPending}>
+          {save.isPending && <LoaderCircle className="animate-spin" />}
+          {t('common.save')}
+        </Button>
+      </div>
+    </form>
   );
 }
 

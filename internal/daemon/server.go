@@ -36,6 +36,7 @@ import (
 	"agentbox/internal/pkgcache"
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
+	"agentbox/internal/secretproxy"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -179,23 +180,28 @@ type Server struct {
 	// for too.
 	vgpu vgpuSetup
 
-	mu           sync.Mutex
-	agentAPIs    map[string]*http.Server // in-agent API servers, by instance
-	retired      map[string]bool         // agents a stop-retire stopped, by ref (markRetired)
-	groupsDone   map[string]bool         // groups whose lead was told every agent finished (groupMaybeDone)
-	freeWhenIdle map[string]bool         // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
-	machineKept  map[string]bool         // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
-	reviewHeld   map[string]bool         // projects whose review list waits for the startup look at GitHub (prreconcile.go)
-	leadAPIs     map[string]*http.Server // per-project lead API servers
-	lastStates   map[string]api.AgentChange
-	previewAddr  string                   // where the preview proxy listens; empty when it's off
-	previewIPs   map[string]previewTarget // agents' addresses, cached for the preview proxy
-	claudeLogins map[string]*claudeLogin  // in-app Claude Code logins, by job
-	distilling   map[string]bool          // projects with a distillation running, by name
-	leadCaches   map[string]*leadCache    // leads' prompt caches and their cards, by project (cachecard.go)
-	snaps        snapStore                // SnapShots waiting for the app's composer (snaps.go)
-	leadWaits    map[string]bool          // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
-	toldWaiting  map[string]bool          // agents whose chat has been told they wait on background work, until they finish, by ref
+	mu        sync.Mutex
+	agentAPIs map[string]*http.Server // in-agent API servers, by instance
+	// secretProxy adds agents' mapped secrets to their HTTPS requests, nil
+	// when its CA couldn't be made; secretProxies are its listeners, by
+	// instance (secretproxy.go).
+	secretProxy   *secretproxy.Proxy
+	secretProxies map[string]net.Listener
+	retired       map[string]bool         // agents a stop-retire stopped, by ref (markRetired)
+	groupsDone    map[string]bool         // groups whose lead was told every agent finished (groupMaybeDone)
+	freeWhenIdle  map[string]bool         // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
+	machineKept   map[string]bool         // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
+	reviewHeld    map[string]bool         // projects whose review list waits for the startup look at GitHub (prreconcile.go)
+	leadAPIs      map[string]*http.Server // per-project lead API servers
+	lastStates    map[string]api.AgentChange
+	previewAddr   string                   // where the preview proxy listens; empty when it's off
+	previewIPs    map[string]previewTarget // agents' addresses, cached for the preview proxy
+	claudeLogins  map[string]*claudeLogin  // in-app Claude Code logins, by job
+	distilling    map[string]bool          // projects with a distillation running, by name
+	leadCaches    map[string]*leadCache    // leads' prompt caches and their cards, by project (cachecard.go)
+	snaps         snapStore                // SnapShots waiting for the app's composer (snaps.go)
+	leadWaits     map[string]bool          // agents their project's chat asked for something and hasn't heard back from, by ref (D87)
+	toldWaiting   map[string]bool          // agents whose chat has been told they wait on background work, until they finish, by ref
 	// scheduleKick wakes the scheduled tasks' runner (schedules.go).
 	scheduleKick chan struct{}
 	// archivedPRChecked is when each past agent's open pull request was last
@@ -316,6 +322,7 @@ func New(cfg Config) (*Server, error) {
 		icons:            newProjectIcons(),
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
+		secretProxies:    map[string]net.Listener{},
 		leadAPIs:         map[string]*http.Server{},
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
@@ -362,6 +369,7 @@ func New(cfg Config) (*Server, error) {
 	s.recheckTell = func(ctx context.Context, project, note string) { s.tellLead(ctx, project, note, true) }
 	s.stallTell = s.recheckTell
 	s.connectors = s.newConnectors()
+	s.startSecretProxy()
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellLead
 	s.approve = s.approveInChat
@@ -628,21 +636,23 @@ func (s *Server) reconcile(ctx context.Context) {
 
 func (s *Server) manager(log io.Writer) *agent.Manager {
 	return &agent.Manager{
-		Store:            s.store,
-		Incus:            s.cfg.Incus,
-		Paths:            s.cfg.Paths,
-		Creds:            credentials.Store{Dir: s.cfg.Paths.Credentials()},
-		Secrets:          s.secrets(),
-		User:             s.cfg.User,
-		Log:              log,
-		AgentSocket:      s.agentSocketPath,
-		Binary:           s.cfg.Binary,
-		BrowserSocket:    s.browserSocketPath,
-		AndroidSDK:       findAndroidSDK,
-		LeadSocketPath:   s.leadSocketPath,
-		DesktopTheme:     s.desktopTheme,
-		ImageCacheSocket: s.imageCacheSocket,
-		PackageCacheDir:  s.packageCacheDir,
+		Store:             s.store,
+		Incus:             s.cfg.Incus,
+		Paths:             s.cfg.Paths,
+		Creds:             credentials.Store{Dir: s.cfg.Paths.Credentials()},
+		Secrets:           s.secrets(),
+		User:              s.cfg.User,
+		Log:               log,
+		AgentSocket:       s.agentSocketPath,
+		SecretProxySocket: s.secretProxySocket(),
+		SecretProxyCA:     s.secretProxyCA(),
+		Binary:            s.cfg.Binary,
+		BrowserSocket:     s.browserSocketPath,
+		AndroidSDK:        findAndroidSDK,
+		LeadSocketPath:    s.leadSocketPath,
+		DesktopTheme:      s.desktopTheme,
+		ImageCacheSocket:  s.imageCacheSocket,
+		PackageCacheDir:   s.packageCacheDir,
 	}
 }
 
@@ -804,6 +814,7 @@ func (s *Server) routes() http.Handler {
 	h("PUT /v1/projects/{project}/skills/{name}", s.setProjectSkill)
 	h("GET /v1/projects/{project}/secrets", s.listProjectSecrets)
 	h("PUT /v1/projects/{project}/secrets/{name}", s.setProjectSecret)
+	h("PUT /v1/projects/{project}/secrets/{name}/delivery", s.setProjectSecretDelivery)
 	h("DELETE /v1/projects/{project}/secrets/{name}", s.removeProjectSecret)
 	h("GET /v1/projects/{project}/browser-cookies", s.getBrowserCookies)
 	h("GET /v1/projects/{project}/browser-cookies/profiles", s.browserCookieProfiles)
@@ -872,6 +883,7 @@ func (s *Server) routes() http.Handler {
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)
 	h("PUT /v1/agents/{project}/{agent}/secrets/{name}", s.setAgentSecret)
+	h("PUT /v1/agents/{project}/{agent}/secrets/{name}/delivery", s.setAgentSecretDelivery)
 	h("DELETE /v1/agents/{project}/{agent}/secrets/{name}", s.removeAgentSecret)
 	h("GET /v1/agents/{project}/{agent}/terminal", s.terminal)
 	h("GET /v1/agents/{project}/{agent}/chat", s.getChat(s.agentOrArchivedFromPath))

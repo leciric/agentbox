@@ -73,7 +73,7 @@ func TestRender(t *testing.T) {
 			Branch:   "agentbox/agent-04",
 			BaseRef:  "main",
 			IP:       "10.239.149.25",
-			Secrets:  []string{"OPENAI_API_KEY", "STRIPE_SECRET_KEY"},
+			Secrets:  []brief.Secret{{Name: "OPENAI_API_KEY", Host: "api.openai.com"}, {Name: "STRIPE_SECRET_KEY", Env: true}},
 		},
 		"preview": {
 			Project:  "pawly",

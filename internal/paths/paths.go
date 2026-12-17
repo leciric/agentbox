@@ -43,6 +43,11 @@ func (p Paths) DaemonLog() string   { return filepath.Join(p.Data, "daemon.log")
 // ciphertext only.
 func (p Paths) SecretsKey() string { return filepath.Join(p.Config, "secrets.key") }
 
+// SecretProxyCA and SecretProxyCAKey are the secret proxy's CA, which agents'
+// machines trust (internal/secretproxy); the key never leaves this machine.
+func (p Paths) SecretProxyCA() string    { return filepath.Join(p.Config, "secret-proxy-ca.crt") }
+func (p Paths) SecretProxyCAKey() string { return filepath.Join(p.Config, "secret-proxy-ca.key") }
+
 // Socket is the daemon's API socket; AGENTBOX_SOCKET overrides it. It lives
 // with the state rather than in XDG_RUNTIME_DIR, so separate state
 // directories get separate daemons.

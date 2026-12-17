@@ -80,6 +80,7 @@ type Secret struct {
 	Agent     string // empty for a project secret
 	Name      string
 	UpdatedAt time.Time
+	Delivery  Delivery
 }
 
 // Scope is state.ScopeProject or state.ScopeAgent.
@@ -93,8 +94,9 @@ func (s Secret) Scope() string {
 // Value is a secret on its way into an agent: the only place a plaintext value
 // goes.
 type Value struct {
-	Name  string
-	Value string
+	Name     string
+	Value    string
+	Delivery Delivery
 }
 
 // Store is the secrets of every project, in the daemon's state, sealed under
@@ -130,11 +132,55 @@ func (s Store) Set(ctx context.Context, project, agent, secretName, value string
 	if err != nil {
 		return Secret{}, err
 	}
-	stored := state.Secret{Project: project, Agent: agent, Name: secretName, Value: sealed, UpdatedAt: time.Now().Truncate(time.Second)}
+	// A new secret of a name we know is mapped to its service's host; one
+	// that exists keeps the delivery the user gave it (state.SetSecret).
+	d := Suggest(secretName)
+	if prev, err := s.State.Secret(ctx, project, agent, secretName); err == nil {
+		d = prev.Delivery
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return Secret{}, err
+	}
+	if err := checkHeaderValue(secretName, value, d); err != nil {
+		return Secret{}, err
+	}
+	stored := state.Secret{Project: project, Agent: agent, Name: secretName, Value: sealed, UpdatedAt: time.Now().Truncate(time.Second), Delivery: d}
 	if err := s.State.SetSecret(ctx, stored); err != nil {
 		return Secret{}, err
 	}
-	return Secret{Project: project, Agent: agent, Name: secretName, UpdatedAt: stored.UpdatedAt}, nil
+	return without([]state.Secret{stored})[0], nil
+}
+
+// SetDelivery changes how a stored secret reaches its agents. The daemon
+// writes the agents' files again right after.
+func (s Store) SetDelivery(ctx context.Context, project, agent, secretName string, d Delivery) (Secret, error) {
+	if err := s.ready(); err != nil {
+		return Secret{}, err
+	}
+	d = Normalize(d)
+	if err := ValidateDelivery(d); err != nil {
+		return Secret{}, err
+	}
+	stored, err := s.State.Secret(ctx, project, agent, secretName)
+	if err != nil {
+		return Secret{}, err
+	}
+	if !envName.MatchString(stored.Name) {
+		return Secret{}, fmt.Errorf("secret %s: %w", secretName, state.ErrNotFound)
+	}
+	if d.Host != "" {
+		value, err := s.open(stored.Value)
+		if err != nil {
+			return Secret{}, err
+		}
+		if err := checkHeaderValue(secretName, value, d); err != nil {
+			return Secret{}, err
+		}
+	}
+	if err := s.State.SetSecretDelivery(ctx, project, agent, secretName, d); err != nil {
+		return Secret{}, err
+	}
+	stored.Delivery = d
+	return without([]state.Secret{stored})[0], nil
 }
 
 // SetSetting keeps a secret of AgentBox's own, not of any project's agents —
@@ -229,7 +275,7 @@ func without(stored []state.Secret) []Secret {
 		if !envName.MatchString(sec.Name) {
 			continue // AgentBox's own, like the browser cookies
 		}
-		out = append(out, Secret{Project: sec.Project, Agent: sec.Agent, Name: sec.Name, UpdatedAt: sec.UpdatedAt})
+		out = append(out, Secret{Project: sec.Project, Agent: sec.Agent, Name: sec.Name, UpdatedAt: sec.UpdatedAt, Delivery: sec.Delivery})
 	}
 	return out
 }
@@ -250,7 +296,7 @@ func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, er
 	if err != nil {
 		return nil, err
 	}
-	byName := map[string]string{}
+	byName := map[string]Value{}
 	for _, sec := range slices.Concat(scoped, own) {
 		if !envName.MatchString(sec.Name) {
 			continue
@@ -259,18 +305,18 @@ func (s Store) ForAgent(ctx context.Context, project, agent string) ([]Value, er
 		if err != nil {
 			return nil, fmt.Errorf("%s of %s/%s: %w", sec.Name, project, agent, err)
 		}
-		byName[sec.Name] = value
+		byName[sec.Name] = Value{Name: sec.Name, Value: value, Delivery: sec.Delivery}
 	}
 	values := make([]Value, 0, len(byName))
-	for n, value := range byName {
-		values = append(values, Value{Name: n, Value: value})
+	for _, v := range byName {
+		values = append(values, v)
 	}
 	slices.SortFunc(values, func(a, b Value) int { return strings.Compare(a.Name, b.Name) })
 	return values, nil
 }
 
-// NamesForAgent is the names one agent has as environment variables, sorted.
-// Nothing is decrypted: the brief and the app's lists only ever need these.
+// NamesForAgent is the names of every secret one agent gets, delivered or
+// not, sorted. Nothing is decrypted.
 func (s Store) NamesForAgent(ctx context.Context, project, agent string) ([]string, error) {
 	if err := s.ready(); err != nil {
 		return nil, err
@@ -293,15 +339,62 @@ func (s Store) NamesForAgent(ctx context.Context, project, agent string) ([]stri
 	return names, nil
 }
 
+// DeliveredForAgent is the secrets one agent can use, by name and how, sorted:
+// what its brief lists. Nothing is decrypted, and a secret delivered neither
+// way isn't there.
+func (s Store) DeliveredForAgent(ctx context.Context, project, agent string) ([]Secret, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	scoped, err := s.State.Secrets(ctx, project, "")
+	if err != nil {
+		return nil, err
+	}
+	own, err := s.State.Secrets(ctx, project, agent)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]Secret{}
+	for _, sec := range without(slices.Concat(scoped, own)) {
+		byName[sec.Name] = sec
+	}
+	var out []Secret
+	for _, sec := range byName {
+		if sec.Delivery.Delivered() {
+			out = append(out, sec)
+		}
+	}
+	slices.SortFunc(out, func(a, b Secret) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
 // EnvFile renders the file written inside an agent, sourced by the per-agent
-// env file. Values are single-quoted with POSIX escaping, so a value holding
-// quotes, spaces, newlines or a $ arrives byte for byte.
-func EnvFile(values []Value) string {
+// env file. Only a secret the user opted into the environment is there with its
+// value; one the secret proxy injects is there as Placeholder, so that a client
+// that refuses to start without its variable starts, and the proxy replaces
+// what it sends; any other isn't there at all. Values are single-quoted with
+// POSIX escaping, so a value holding quotes, spaces, newlines or a $ arrives
+// byte for byte. caFile, when there is a proxied secret, is the proxy's CA
+// inside the machine, which the runtimes that don't read the system's store
+// are pointed at.
+func EnvFile(values []Value, caFile string) string {
 	var b strings.Builder
 	b.WriteString("# Written by AgentBox: the secrets you were given (agentbox secrets).\n")
-	b.WriteString("# Never print, commit or echo these values.\n")
+	b.WriteString("# A secret AgentBox adds to your HTTPS requests is here as " + Placeholder + ".\n")
+	proxied := false
 	for _, v := range values {
-		b.WriteString("export " + v.Name + "=" + quote(v.Value) + "\n")
+		switch {
+		case v.Delivery.Env:
+			b.WriteString("export " + v.Name + "=" + quote(v.Value) + "\n")
+		case v.Delivery.Host != "":
+			b.WriteString("export " + v.Name + "=" + Placeholder + "\n")
+			proxied = true
+		}
+	}
+	if proxied && caFile != "" {
+		b.WriteString("export NODE_EXTRA_CA_CERTS=" + quote(caFile) + "\n")
+		b.WriteString("export REQUESTS_CA_BUNDLE=" + SystemBundle + "\n")
+		b.WriteString("export SSL_CERT_FILE=" + SystemBundle + "\n")
 	}
 	return b.String()
 }

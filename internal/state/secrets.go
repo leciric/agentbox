@@ -21,7 +21,25 @@ type Secret struct {
 	// UpdatedAt is when the value was last written. A secret has no created_at
 	// of its own: what matters is how old the value in the agents is.
 	UpdatedAt time.Time
+	Delivery  SecretDelivery
 }
+
+// SecretDelivery is how a secret reaches the agents that get it. The zero
+// value delivers nothing: the secret is stored, and no agent sees it.
+type SecretDelivery struct {
+	// Host, Header and Prefix map the secret to an HTTPS host: the daemon's
+	// secret proxy sets Header to Prefix+value on the agent's requests to
+	// Host, and the machine only ever holds a stand-in.
+	Host   string
+	Header string
+	Prefix string
+	// Env puts the value itself in the agent's environment, where anything
+	// the agent runs can read it.
+	Env bool
+}
+
+// Delivered reports whether an agent gets the secret at all.
+func (d SecretDelivery) Delivered() bool { return d.Env || d.Host != "" }
 
 // Scopes a secret can have.
 const (
@@ -39,18 +57,34 @@ func (s Secret) Scope() string {
 	return ScopeAgent
 }
 
-const secretColumns = `project, agent, name, value, updated_at`
+const secretColumns = `project, agent, name, value, updated_at, inject_host, inject_header, inject_prefix, expose_env`
 
 // SetSecret stores a secret's ciphertext, replacing whatever was there. The
 // primary key is (project, agent, name), so a project secret and an agent's own
 // secret of the same name are two rows: the agent's wins when both are
-// delivered.
+// delivered. A new secret takes sec.Delivery; replacing the value of one that
+// exists keeps the delivery it had, which only SetSecretDelivery changes.
 func (s *Store) SetSecret(ctx context.Context, sec Secret) error {
+	d := sec.Delivery
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO secrets (`+secretColumns+`) VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO secrets (`+secretColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(project, agent, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix())
+		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix(), d.Host, d.Header, d.Prefix, d.Env)
 	return err
+}
+
+// SetSecretDelivery changes how a stored secret reaches its agents.
+func (s *Store) SetSecretDelivery(ctx context.Context, project, agent, name string, d SecretDelivery) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE secrets SET inject_host = ?, inject_header = ?, inject_prefix = ?, expose_env = ? WHERE project = ? AND agent = ? AND name = ?`,
+		d.Host, d.Header, d.Prefix, d.Env, project, agent, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("secret %s: %w", name, ErrNotFound)
+	}
+	return nil
 }
 
 // Secret reads one secret, ciphertext and all. An agent is "" for a project
@@ -114,7 +148,8 @@ func (s *Store) querySecrets(ctx context.Context, clause string, args ...any) ([
 	for rows.Next() {
 		var sec Secret
 		var updated int64
-		if err := rows.Scan(&sec.Project, &sec.Agent, &sec.Name, &sec.Value, &updated); err != nil {
+		d := &sec.Delivery
+		if err := rows.Scan(&sec.Project, &sec.Agent, &sec.Name, &sec.Value, &updated, &d.Host, &d.Header, &d.Prefix, &d.Env); err != nil {
 			return nil, err
 		}
 		sec.UpdatedAt = time.Unix(updated, 0)

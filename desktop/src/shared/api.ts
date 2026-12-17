@@ -1249,6 +1249,14 @@ export interface Secret {
   updatedAt: string;
   agents: string[];
   warning?: string;
+  delivery: SecretDelivery;
+}
+
+export interface SecretDelivery {
+  host: string;
+  header: string;
+  prefix: string;
+  env: boolean;
 }
 
 export interface SetSecretRequest {
