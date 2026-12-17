@@ -1,8 +1,10 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { cn } from '../lib/utils';
 
-export type SettingsSection<Id extends string> = { id: Id; title: string; icon: LucideIcon };
+// divided starts a run of sections apart from the ones above it: a project's
+// places (its notes, memory, tokens) below its settings.
+export type SettingsSection<Id extends string> = { id: Id; title: string; icon: LucideIcon; divided?: boolean };
 
 // The Settings tab of a project or an agent: its sections in a column beside
 // the open one, drawn like the app's own Settings page, and a row of chips
@@ -31,23 +33,25 @@ export function SettingsSections<Id extends string>({
           aria-label={label}
           className="flex shrink-0 flex-wrap gap-1 px-3 py-2 @3xl:w-48 @3xl:flex-nowrap @3xl:flex-col @3xl:gap-0.5 @3xl:overflow-visible @3xl:border-r @3xl:border-line-faint @3xl:py-4"
         >
-          {sections.map(({ id, title, icon: Icon }) => {
+          {sections.map(({ id, title, icon: Icon, divided }) => {
             const active = id === value;
             return (
+              <Fragment key={id}>
+              {divided && <div role="separator" className="hidden @3xl:my-2 @3xl:block @3xl:border-t @3xl:border-line-faint" />}
               <button
-                key={id}
                 type="button"
                 data-settings-tab-section={id}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onValueChange(id)}
                 className={cn(
-                  'flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/50 @3xl:py-[7px]',
+                  'flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors @3xl:py-[7px]',
                   active ? 'bg-surface-raised text-title' : 'text-muted hover:bg-surface hover:text-primary',
                 )}
               >
                 <Icon className={cn('size-4 shrink-0', active ? 'text-brand-300' : 'text-subtle')} />
                 <span className="min-w-0 truncate">{title}</span>
               </button>
+              </Fragment>
             );
           })}
         </nav>

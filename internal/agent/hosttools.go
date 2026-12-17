@@ -2,15 +2,20 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	"agentbox/internal/shim"
 )
 
 // The lead runs its AI tool on the host, so Claude Code and its ACP adapter
@@ -27,8 +32,35 @@ const hostInstallTimeout = 15 * time.Minute
 
 // hostTools are the paths the lead's adapter runs with.
 type hostTools struct {
-	Adapter string // claude-agent-acp, resolved past any shim
+	Adapter string // claude-agent-acp: AgentBox's own, or a real one from the PATH
+	Node    string // the real node it runs with, never a version manager's shim
 	Bin     string // directories holding the tools, prepended to PATH
+}
+
+// command is what starts the adapter. A Node script is handed to node by
+// path rather than left to its `#!/usr/bin/env node`, which picks whichever
+// node comes first on the PATH, and on a machine with mise that is a shim:
+// mise itself, which under the lead's private HOME can't see the user's
+// ~/.tool-versions or ~/.mise.toml and fails with "mise ERROR". Run by path,
+// node is given claudeAdapterNode too, as an agent's adapter is.
+func (t hostTools) command() (string, []string) {
+	if t.Node != "" && nodeScript(t.Adapter) {
+		return t.Node, append(slices.Clone(claudeAdapterNode), t.Adapter)
+	}
+	return t.Adapter, nil
+}
+
+// nodeScript reports whether path is a script whose #! line runs node.
+func nodeScript(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 128)
+	n, _ := f.Read(head)
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	return strings.HasPrefix(line, "#!") && strings.Contains(line, "node")
 }
 
 // toolsHome is a HOME for the installers, so Claude Code's own installer puts
@@ -58,61 +90,29 @@ func (m *Manager) hostTools(ctx context.Context, status func(detail string)) (ho
 	if err != nil {
 		return hostTools{}, err
 	}
-	bin := []string{filepath.Dir(claude), filepath.Dir(adapter)}
+	// The adapter is a Node script, so it needs a node that runs without a
+	// version manager: the machine's own resolved past any shim, else
+	// AgentBox's. It goes on the PATH ahead of the daemon's too, for whatever
+	// the adapter starts with `node` or `npx`.
+	nodeBin, err := m.ensureNode(ctx, status)
+	if err != nil {
+		return hostTools{}, err
+	}
+	bin := []string{filepath.Dir(claude), nodeBin, filepath.Dir(adapter)}
 	// The chat works without gh, so a failed install costs the lead only gh.
 	if gh, err := m.ensureGH(ctx, status); err != nil {
 		m.logf("The project chat starts without the GitHub CLI: %v", err)
 	} else {
 		bin = append(bin, filepath.Dir(gh))
 	}
-	// The adapter is a Node script, so node has to be findable too, and node is
-	// usually a shim as well.
-	if node := onPath("node"); node != "" {
-		bin = append(bin, filepath.Dir(node))
-	}
-	if own := filepath.Join(m.nodeDir(), "bin"); usable(filepath.Join(own, "node")) {
-		bin = append(bin, own)
-	}
-	out := hostTools{Adapter: adapter, Bin: strings.Join(unique(bin), string(os.PathListSeparator))}
-	m.logf("The project chat runs %s, with %s on its PATH", out.Adapter, out.Bin)
+	out := hostTools{Adapter: adapter, Node: filepath.Join(nodeBin, "node"), Bin: strings.Join(unique(bin), string(os.PathListSeparator))}
+	m.logf("The project chat runs %s with %s, with %s on its PATH", out.Adapter, out.Node, out.Bin)
 	return out, nil
-}
-
-// deshim turns a version manager's shim into the real executable. A shim is the
-// manager itself, deciding what to run from directories under HOME; the lead
-// has its own HOME, so a shim there finds nothing. mise answers `mise which`
-// with the real path, and that path needs no manager to run.
-func deshim(path string) string {
-	if !isShim(path) {
-		return path
-	}
-	mise, err := exec.LookPath("mise")
-	if err != nil {
-		return ""
-	}
-	out, err := exec.Command(mise, "which", filepath.Base(path)).Output()
-	real := strings.TrimSpace(string(out))
-	if err != nil || real == "" || isShim(real) {
-		// mise can't resolve it from here either, so this isn't a tool the lead
-		// can run. The caller installs AgentBox's own copy instead.
-		return ""
-	}
-	return real
-}
-
-func isShim(path string) bool {
-	return path != "" && strings.Contains(path, string(os.PathSeparator)+"shims"+string(os.PathSeparator))
 }
 
 // onPath finds a command the lead can run: on the PATH, and resolved past any
 // shim, because a shim needs the HOME the lead doesn't have.
-func onPath(name string) string {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return ""
-	}
-	return deshim(path)
-}
+func onPath(name string) string { return shim.Look(name) }
 
 func unique(values []string) []string {
 	seen := map[string]bool{}
@@ -133,9 +133,22 @@ func unique(values []string) []string {
 func (m *Manager) ensureClaude(ctx context.Context, status func(string)) (string, error) {
 	own := m.claudePath()
 	if usable(own) {
-		return own, nil
-	}
-	if path := onPath(ChatTool); path != "" {
+		real, err := filepath.EvalSymlinks(own)
+		broken := err
+		if err == nil {
+			broken = binaryProblem(real)
+		}
+		if broken == nil {
+			return own, nil
+		}
+		// Downloaded, but never written to disk before the machine went
+		// down: the installer would take the empty file for the version.
+		m.logf("AgentBox's Claude Code is broken, downloading it again: %v", broken)
+		if err == nil {
+			_ = os.Remove(real)
+		}
+		_ = os.Remove(own)
+	} else if path := onPath(ChatTool); path != "" {
 		return path, nil
 	}
 	status("Downloading Claude Code (about 214 MiB), once for this machine")
@@ -155,6 +168,11 @@ func (m *Manager) ensureClaude(ctx context.Context, status func(string)) (string
 	if !usable(own) {
 		return "", fmt.Errorf("installing Claude Code: it reported success but %s isn't there: %s", own, tail(out.String()))
 	}
+	// On disk before it is used, so a machine that goes down next doesn't
+	// keep an empty binary under the version's name.
+	if err := syncTree(m.toolsHome()); err != nil {
+		return "", fmt.Errorf("writing Claude Code to disk: %w", err)
+	}
 	return own, nil
 }
 
@@ -170,21 +188,39 @@ func (m *Manager) nodeDir() string { return filepath.Join(m.toolsHome(), "node")
 func (m *Manager) ensureNode(ctx context.Context, status func(string)) (string, error) {
 	own := filepath.Join(m.nodeDir(), "bin")
 	if usable(filepath.Join(own, "npm")) && usable(filepath.Join(own, "node")) {
-		return own, nil
+		broken := nodeProblem(m.nodeDir())
+		if broken == nil {
+			return own, nil
+		}
+		m.logf("AgentBox's Node is broken, installing it again: %v", broken)
 	}
+	// The machine's own, when node and npm are side by side, resolved past any
+	// shim: callers run <dir>/node and <dir>/npm.
 	if npm := onPath("npm"); npm != "" {
-		if node := onPath("node"); node != "" {
-			return filepath.Dir(npm), nil
+		if dir := filepath.Dir(npm); usable(filepath.Join(dir, "node")) && !shim.Is(filepath.Join(dir, "node")) {
+			return dir, nil
 		}
 	}
-	status("Installing Node for the project chat, once for this machine")
-	if err := os.MkdirAll(m.nodeDir(), 0o700); err != nil {
+	if node := onPath("node"); node != "" {
+		if dir := filepath.Dir(node); usable(filepath.Join(dir, "npm")) {
+			return dir, nil
+		}
+	}
+	status("Installing Node, once for this machine")
+	if err := os.MkdirAll(m.toolsHome(), 0o700); err != nil {
 		return "", err
 	}
-	// One tarball, extracted with its top directory stripped, so node and npm
-	// land in <tools>/node/bin.
-	url := fmt.Sprintf("https://nodejs.org/dist/%[1]s/node-%[1]s-linux-%[2]s.tar.xz", NodeVersion, nodeArch())
-	script := fmt.Sprintf("set -e\ncurl -fsSL %s | tar -xJ --strip-components=1 -C %s", shellQuote(url), shellQuote(m.nodeDir()))
+	// One tarball, extracted with its top directory stripped, into a directory
+	// of its own that becomes <tools>/node, synced and marked complete, only
+	// once all of it is on disk (npmPrefix says why).
+	stage, err := os.MkdirTemp(m.toolsHome(), "node-install-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+	dist := cmp.Or(m.nodeDist, "https://nodejs.org/dist")
+	url := fmt.Sprintf("%[3]s/%[1]s/node-%[1]s-linux-%[2]s.tar.xz", NodeVersion, nodeArch(), dist)
+	script := fmt.Sprintf("set -e\ncurl -fsSL %s | tar -xJ --strip-components=1 -C %s", shellQuote(url), shellQuote(stage))
 	cmd := exec.CommandContext(ctx, "bash", "-c", script)
 	cmd.Env = m.installEnv()
 	var out bytes.Buffer
@@ -192,10 +228,41 @@ func (m *Manager) ensureNode(ctx context.Context, status func(string)) (string, 
 	if err := cmd.Run(); err != nil {
 		return "", installError("Node "+NodeVersion, err, out.String(), ctx)
 	}
-	if !usable(filepath.Join(own, "npm")) {
+	if !usable(filepath.Join(stage, "bin", "npm")) {
 		return "", fmt.Errorf("installing Node: it reported success but %s isn't there: %s", filepath.Join(own, "npm"), tail(out.String()))
 	}
+	if err := syncTree(stage); err != nil {
+		return "", fmt.Errorf("writing Node to disk: %w", err)
+	}
+	if err := writeSynced(filepath.Join(stage, npmCompleteMark), []byte(NodeVersion+"\n")); err != nil {
+		return "", err
+	}
+	// A Node already there is one that's broken: out of the way first, and
+	// deleted after, so the rename can't land inside it.
+	old := m.nodeDir() + ".old"
+	_ = os.RemoveAll(old)
+	if err := os.Rename(m.nodeDir(), old); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.Rename(stage, m.nodeDir()); err != nil {
+		return "", err
+	}
+	_ = syncDir(m.toolsHome())
+	_ = os.RemoveAll(old)
 	return own, nil
+}
+
+// nodeProblem says whether AgentBox's own Node, in dir, is broken: one
+// installed and marked complete is whole; one from before is checked for an
+// empty node or an npm whose files didn't reach the disk.
+func nodeProblem(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, npmCompleteMark)); err == nil {
+		return nil
+	}
+	if err := binaryProblem(filepath.Join(dir, "bin", "node")); err != nil {
+		return err
+	}
+	return treeProblem(filepath.Join(dir, "lib"), false)
 }
 
 // nodeArch is Node's name for this machine's architecture.
@@ -215,39 +282,210 @@ func (m *Manager) ensureAdapter(ctx context.Context, status func(string)) (strin
 	// The adapter carries its own Claude Code, so its version is the chat's:
 	// one installed by an older AgentBox is replaced rather than kept forever.
 	installed := m.adapterVersion()
-	if usable(own) && installed == pinnedVersion(adapter.Package) {
-		return own, nil
+	if installed == pinnedVersion(adapter.Package) && usable(own) {
+		// Installed, but maybe not all of it made it to disk: an install from
+		// before npmPrefix, cut off by a VM that went down.
+		broken := m.toolsPrefix().problem()
+		if broken == nil {
+			broken = claudeSDKProblem(m.toolsPrefix().nodeModules())
+		}
+		if broken == nil {
+			return own, nil
+		}
+		m.logf("The Claude Code adapter's install is broken, installing it again: %v", broken)
+		status("Installing the Claude Code adapter again: the last install didn't reach the disk")
+		return own, m.installAdapter(ctx, status, true)
 	}
-	if path := onPath(adapter.Command); path != "" && installed == "" {
+	if path := pathAdapter(); path != "" && installed == "" {
 		return path, nil
-	}
-	nodeBin, err := m.ensureNode(ctx, status)
-	if err != nil {
-		return "", err
 	}
 	if installed == "" {
 		status("Installing the Claude Code adapter, once for this machine")
 	} else {
 		status(fmt.Sprintf("Updating the Claude Code adapter from %s to %s", installed, pinnedVersion(adapter.Package)))
 	}
-	if err := os.MkdirAll(m.toolsHome(), 0o700); err != nil {
-		return "", err
+	return own, m.installAdapter(ctx, status, false)
+}
+
+// installAdapter installs the pinned ACP adapter into AgentBox's tools
+// directory (npmPrefix): fresh starts from nothing of the current tree, to
+// repair one.
+func (m *Manager) installAdapter(ctx context.Context, status func(string), fresh bool) error {
+	nodeBin, err := m.ensureNode(ctx, status)
+	if err != nil {
+		return err
 	}
+	adapter := ChatAdapters["claude"]
 	pkg := strings.TrimPrefix(adapter.Package, "npm:")
-	cmd := exec.CommandContext(ctx, filepath.Join(nodeBin, "npm"), "install", "--silent", "--no-fund", "--no-audit", "--prefix", m.toolsHome(), pkg)
-	cmd.Env = m.installEnv()
-	// npm runs node, and the only node this machine is sure to have is the one
-	// next to it.
-	cmd.Env = append(cmd.Env, "PATH="+nodeBin+string(os.PathListSeparator)+os.Getenv("PATH")+string(os.PathListSeparator)+systemPath)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Run(); err != nil {
-		return "", installError(pkg, err, out.String(), ctx)
+	return m.toolsPrefix().install(ctx, npmInstall{
+		NPM:   filepath.Join(nodeBin, "npm"),
+		Env:   m.npmEnv(nodeBin),
+		Pkg:   pkg,
+		What:  pkg,
+		Fresh: fresh,
+		Check: func(nodeModules string) error {
+			if !usable(filepath.Join(nodeModules, ".bin", adapter.Command)) {
+				return fmt.Errorf("%s isn't there", m.adapterPath())
+			}
+			return claudeSDKProblem(nodeModules)
+		},
+	})
+}
+
+// toolsPrefix is the npm prefix the lead's npm tools are installed in.
+func (m *Manager) toolsPrefix() npmPrefix { return npmPrefix{root: m.toolsHome()} }
+
+// npmEnv is the environment npm installs in: npm runs node, and the only node
+// this machine is sure to have is the one next to it.
+func (m *Manager) npmEnv(nodeBin string) []string {
+	return append(m.installEnv(), "PATH="+nodeBin+string(os.PathListSeparator)+os.Getenv("PATH")+string(os.PathListSeparator)+systemPath)
+}
+
+// claudeSDKProblem checks, without running anything, the files the adapter's
+// Claude Code needs in an npm tree: the adapter's package.json, the Agent
+// SDK's, and the SDK's package for this platform with its claude binary —
+// where Node would find them, hoisted, or under the adapter. A crash before
+// the disk was written leaves these empty while their names are all there.
+// The doctor asks Node itself (ClaudeInstallProblem).
+func claudeSDKProblem(nodeModules string) error {
+	pkg := strings.TrimPrefix(ChatAdapters["claude"].Package, "npm:")
+	adapterDir := filepath.Join(nodeModules, filepath.FromSlash(pkg[:strings.LastIndex(pkg, "@")]))
+	if err := manifestProblem(adapterDir); err != nil {
+		return err
 	}
-	if !usable(own) {
-		return "", fmt.Errorf("installing %s: it reported success but %s isn't there: %s", pkg, own, tail(out.String()))
+	find := func(name string) string {
+		for _, dir := range []string{
+			filepath.Join(adapterDir, "node_modules", filepath.FromSlash(name)),
+			filepath.Join(nodeModules, filepath.FromSlash(name)),
+		} {
+			if _, err := os.Stat(dir); err == nil {
+				return dir
+			}
+		}
+		return ""
 	}
-	return own, nil
+	sdk := find(claudeSDK)
+	if sdk == "" {
+		return fmt.Errorf("the Claude Agent SDK, %s, isn't installed", claudeSDK)
+	}
+	if err := manifestProblem(sdk); err != nil {
+		return err
+	}
+	for _, name := range claudeSDKPlatforms() {
+		dir := find(name)
+		if dir == "" {
+			continue
+		}
+		if err := manifestProblem(dir); err != nil {
+			return err
+		}
+		return binaryProblem(filepath.Join(dir, "claude"))
+	}
+	return fmt.Errorf("the Claude Agent SDK has no Claude Code for this machine: none of %s is installed", strings.Join(claudeSDKPlatforms(), ", "))
+}
+
+// claudeSDK is the Agent SDK's npm package; its Claude Code binary comes in a
+// package per platform, claudeSDKPlatforms.
+const claudeSDK = "@anthropic-ai/claude-agent-sdk"
+
+// claudeSDKPlatforms are the SDK's packages that can hold Claude Code for
+// this machine, in the order the SDK tries them on glibc.
+func claudeSDKPlatforms() []string {
+	base := claudeSDK + "-linux-" + nodeArch()
+	return []string{base, base + "-musl"}
+}
+
+// manifestProblem says whether a package's package.json is missing, empty or
+// cut short.
+func manifestProblem(dir string) error {
+	path := filepath.Join(dir, "package.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if !json.Valid(raw) {
+		return fmt.Errorf("%s is empty or cut short", path)
+	}
+	return nil
+}
+
+// binaryProblem says whether a binary is missing or empty.
+func binaryProblem(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.Size() == 0 {
+		return fmt.Errorf("%s is empty", path)
+	}
+	return nil
+}
+
+// pathAdapter is the user's own claude-agent-acp, when the PATH has a real
+// one. One the PATH reaches only through a shim is passed over for AgentBox's
+// own: mise's answer for it depends on configuration under the user's HOME and
+// the directory it is asked from, which the lead's chat doesn't share.
+//
+// Unless it resolves, from the HOME AgentBox runs in, to the pinned version,
+// which is what AgentBox would install: that copy runs without mise, and the
+// AgentBox server's image (packaging/hub/Dockerfile) has its tools behind
+// mise's shims.
+func pathAdapter() string {
+	adapter := ChatAdapters["claude"]
+	path, err := exec.LookPath(adapter.Command)
+	if err == nil && !shim.Is(path) {
+		return path
+	}
+	return pinnedOnPath(strings.TrimPrefix(adapter.Package, "npm:"), adapter.Command)
+}
+
+// pinnedOnPath is bin, the command of the npm package pkg (name@version), as
+// the PATH has it, resolved past any shim, when the package it belongs to is
+// at that version; else "". It is how a lead uses a tool the machine already
+// has (the AgentBox server's image bakes Codex's adapter in) rather than
+// installing its own copy, while still running the version agents run.
+func pinnedOnPath(pkg, bin string) string {
+	at := strings.LastIndex(pkg, "@")
+	if at <= 0 || strings.Contains(bin, "/") {
+		return ""
+	}
+	path := onPath(bin)
+	if path == "" || npmPackageVersion(path, pkg[:at]) != pkg[at+1:] {
+		return ""
+	}
+	return path
+}
+
+// npmPackageVersion is the version of the npm package name that the command
+// at path comes from, or "" when it can't tell: the package.json of a
+// directory the command resolves into, or, for a wrapper script, of the
+// package beside it: node_modules/<name> for node_modules/.bin (mise's npm
+// backend), <prefix>/lib/node_modules/<name> for an npm prefix's bin.
+func npmPackageVersion(path, name string) string {
+	bin := filepath.Dir(path)
+	dirs := []string{
+		filepath.Join(bin, "..", filepath.FromSlash(name)),
+		filepath.Join(bin, "..", "lib", "node_modules", filepath.FromSlash(name)),
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		for d := filepath.Dir(real); ; d = filepath.Dir(d) {
+			dirs = append(dirs, d)
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+	}
+	for _, d := range dirs {
+		raw, err := os.ReadFile(filepath.Join(d, "package.json"))
+		if err != nil {
+			continue
+		}
+		var manifest struct{ Name, Version string }
+		if json.Unmarshal(raw, &manifest) == nil && manifest.Name == name {
+			return manifest.Version
+		}
+	}
+	return ""
 }
 
 // adapterVersion is the version of the adapter installed in AgentBox's own
@@ -370,4 +608,59 @@ func toolEnv() []string {
 		env = append(env, dir.name+"="+filepath.Join(base, "mise"))
 	}
 	return env
+}
+
+// ClaudeInstallProblem says what is broken in AgentBox's own install of the
+// Claude Code adapter, for the doctor: the tools directory's npm tree
+// (npmPrefix.problem), and what Node itself resolves from the adapter, the
+// Agent SDK and its Claude Code binary (claudeResolveScript), each checked
+// for being empty or cut short. nil when there is nothing of AgentBox's own
+// to check: no adapter installed yet, or no Node to ask.
+func (m *Manager) ClaudeInstallProblem(ctx context.Context) error {
+	pkg := strings.TrimPrefix(ChatAdapters["claude"].Package, "npm:")
+	manifest := filepath.Join(m.toolsPrefix().nodeModules(), filepath.FromSlash(pkg[:strings.LastIndex(pkg, "@")]), "package.json")
+	if _, err := os.Stat(manifest); err != nil {
+		return nil
+	}
+	if err := m.toolsPrefix().problem(); err != nil {
+		return err
+	}
+	node := filepath.Join(m.nodeDir(), "bin", "node")
+	if !usable(node) {
+		if node = onPath("node"); node == "" {
+			return nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	args := append([]string{"-e", claudeResolveScript, manifest, claudeSDK}, claudeSDKPlatforms()...)
+	cmd := exec.CommandContext(ctx, node, args...)
+	// Without NODE_PATH, which would let Node answer with some other copy of
+	// the SDK than AgentBox's own.
+	cmd.Env = slices.DeleteFunc(m.installEnv(), func(kv string) bool { return strings.HasPrefix(kv, "NODE_PATH=") })
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("asking Node where Claude Code is: %w: %s", err, tail(stderr.String()))
+	}
+	var out struct {
+		Problems []string `json:"problems"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return fmt.Errorf("asking Node where Claude Code is: %w: %s", err, tail(string(raw)))
+	}
+	if len(out.Problems) > 0 {
+		return errors.New(strings.Join(out.Problems, "; "))
+	}
+	return nil
+}
+
+// RepairClaude installs the Claude Code adapter again from nothing of the
+// current tree, for the doctor's fix of a broken one.
+func (m *Manager) RepairClaude(ctx context.Context, status func(string)) error {
+	ctx, cancel := context.WithTimeout(ctx, hostInstallTimeout)
+	defer cancel()
+	status("Installing the Claude Code adapter again, from scratch")
+	return m.installAdapter(ctx, status, true)
 }

@@ -24,19 +24,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// Heavy commands inside an agent: a test run or a build asks the daemon
-// before it starts, waits while the VM's memory is under pressure, and joins
-// a cgroup of its own as it starts, so the daemon can pause it alone if
-// pressure stays high (internal/daemon/pressure.go). Claude Code agents ask
-// by themselves through heavy-hook, which their settings run around Bash
-// tool calls (internal/agent/heavyhooks.go); `agentbox heavy` asks around any
-// other command.
+// Heavy commands inside an agent: a test run or a build tells the daemon as
+// it starts, which is how the daemon knows the agent works, starts with as
+// many workers as the daemon answers (the VM's cores split between the heavy
+// commands running then, agent.HeavyWorkers, fewer when memory is short:
+// agent.MemoryWorkers), and joins a cgroup of its own
+// (internal/daemon/pressure.go). Nothing waits or is paused for memory. The shims for go,
+// cargo, npm, make… do it by themselves (agent/heavyshims.go); `agentbox
+// heavy` does it around any other command.
 
 // heavyClient is the part of the in-agent API heavy commands go through.
 type heavyClient interface {
 	StartHeavy(ctx context.Context, req api.HeavyRequest) (api.HeavyStart, error)
 	JoinHeavy(ctx context.Context, key string, pid int) error
-	EndHeavy(ctx context.Context, key string) error
+	EndHeavy(ctx context.Context, key string, end api.HeavyEnd) error
+	TestPolicy(ctx context.Context) (api.TestPolicy, error)
 }
 
 // heavyRenew is how often `agentbox heavy` asks again for its command while
@@ -51,14 +53,15 @@ const (
 func newHeavyCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "heavy [--] <command> [args...]",
-		Short: "Run a heavy command, waiting while the VM's memory is under pressure",
-		Long: `Runs a command that needs a lot of memory for a while (a test suite, a big
-build, an emulator) the way an agent's tests and builds run: it waits to start
-while the VM's memory is under pressure, saying why once, starts in turn as it
-eases, and may be paused, and resumed, if pressure stays high while it runs.
+		Short: "Run a heavy command, with its share of the VM's cores as its jobs",
+		Long: `Runs a command that needs a lot of CPU or memory for a while (a test suite, a
+big build, an emulator) the way an agent's tests and builds run: it starts at
+once, with the VM's cores split between the heavy commands running in every
+agent as its jobs (GOMAXPROCS, CARGO_BUILD_JOBS, MAKEFLAGS…, unless you set
+them), and the daemon counts the agent as working while it runs.
 
-Run it inside an agent. Claude Code agents do this by themselves around tests
-and builds; use it for anything else.`,
+Run it inside an agent. Its tests and builds do this by themselves; use it
+for anything else.`,
 		Example: `  agentbox heavy -- ./gradlew assembleDebug
   agentbox heavy make -j4`,
 		Args: cobra.MinimumNArgs(1),
@@ -95,24 +98,47 @@ func runHeavy(ctx context.Context, c heavyClient, args []string, stderr io.Write
 	if len(args) == 0 {
 		return 0, errors.New("say which command to run")
 	}
+	return runHeavyCommand(ctx, c, heavyCommandRun{path: args[0], argv: args, command: strings.Join(args, " ")}, stderr)
+}
+
+// heavyCommandRun is one heavy command to run: the executable, its argv
+// (argv[0] the name it is run by), and how it is shown.
+type heavyCommandRun struct {
+	path    string
+	argv    []string
+	command string
+}
+
+// runHeavyCommand tells the daemon run starts, starts it at once in a
+// cgroup of its own with the worker counts the daemon answers, and says
+// it ended once it does: how long it took, with how many workers, and its
+// exit status, which the daemon keeps as its timing.
+func runHeavyCommand(ctx context.Context, c heavyClient, run heavyCommandRun, stderr io.Writer) (code int, err error) {
+	env := os.Environ()
+	key := "heavy-" + randomKey()
+	var started time.Time // as the command starts, past asking the daemon
+	jobs := 0
 	if c != nil {
-		key := "heavy-" + randomKey()
-		req := api.HeavyRequest{Key: key, Command: strings.Join(args, " "), TTLSeconds: int(heavyTTL.Seconds())}
-		start, err := c.StartHeavy(ctx, withWait(req, 2))
-		if err == nil && !start.Started {
-			_, _ = fmt.Fprintf(stderr, "agentbox heavy: waiting for memory: %s\n", start.Why)
-			// Each ask waits up to 10 minutes; asking again keeps its place.
-			for err == nil && !start.Started {
-				start, err = c.StartHeavy(ctx, req)
-			}
-		}
-		if err != nil {
+		req := api.HeavyRequest{Key: key, Command: run.command, TTLSeconds: int(heavyTTL.Seconds())}
+		// startErr, not err: the deferred EndHeavy below reads err, the
+		// command's own.
+		if start, startErr := c.StartHeavy(ctx, req); startErr != nil {
 			if ctx.Err() != nil {
 				return 0, ctx.Err()
 			}
 			// The daemon is unreachable: the command still runs.
-			_, _ = fmt.Fprintf(stderr, "agentbox heavy: couldn't ask the daemon (%v); running anyway\n", err)
+			_, _ = fmt.Fprintf(stderr, "agentbox heavy: couldn't ask the daemon (%v); running anyway\n", startErr)
 		} else {
+			if start.Count != nil && start.Count.Memory {
+				dir, _ := os.Getwd()
+				env, run.argv = memoryKnobs(env, run.argv, run.path, dir, start.Workers)
+			} else {
+				env = agent.WorkerEnv(env, start.Workers)
+			}
+			jobs = start.Workers
+			// Asking again says what it started with, to a daemon that
+			// restarted since.
+			req.Workers = jobs
 			// In its cgroup before the command starts, so all it starts is.
 			_ = c.JoinHeavy(ctx, key, os.Getpid())
 			stop := make(chan struct{})
@@ -120,7 +146,12 @@ func runHeavy(ctx context.Context, c heavyClient, args []string, stderr io.Write
 				close(stop)
 				end, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				_ = c.EndHeavy(end, key)
+				exit := code
+				if err != nil {
+					exit = -1
+				}
+				_ = c.EndHeavy(end, key, api.HeavyEnd{Command: run.command, Jobs: jobs, ExitCode: exit,
+					DurationMS: max(time.Since(started).Milliseconds(), 1)})
 			}()
 			go func() {
 				tick := time.NewTicker(heavyRenew)
@@ -130,14 +161,18 @@ func runHeavy(ctx context.Context, c heavyClient, args []string, stderr io.Write
 					case <-stop:
 						return
 					case <-tick.C:
-						_, _ = c.StartHeavy(ctx, withWait(req, 1))
+						_, _ = c.StartHeavy(ctx, req)
 					}
 				}
 			}()
 		}
 	}
-	child := exec.Command(args[0], args[1:]...)
+	env = append(env, agent.HeavyEnv+"="+key)
+	child := exec.Command(run.path)
+	child.Args = run.argv
+	child.Env = env
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	started = time.Now()
 	if err := child.Start(); err != nil {
 		return 0, err
 	}
@@ -151,7 +186,7 @@ func runHeavy(ctx context.Context, c heavyClient, args []string, stderr io.Write
 			_ = child.Process.Signal(sig)
 		}
 	}()
-	err := child.Wait()
+	err = child.Wait()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return max(exit.ExitCode(), 1), nil
@@ -159,9 +194,72 @@ func runHeavy(ctx context.Context, c heavyClient, args []string, stderr io.Write
 	return 0, err
 }
 
-func withWait(req api.HeavyRequest, seconds int) api.HeavyRequest {
-	req.WaitSeconds = seconds
-	return req
+// The shims (agent/heavyshims.go): go, cargo, npm, make… are first in an
+// agent's PATH, and run `agentbox heavy-shim <name> <shim dir> args…`, which
+// runs the real command at once unless it is heavy, and otherwise as
+// `agentbox heavy` would.
+
+func newHeavyShimCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:    "heavy-shim <name> <shim dir> [args...]",
+		Short:  "Run a shimmed command, as agentbox heavy when it is heavy (internal)",
+		Hidden: true,
+		Args:   cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			code := heavyShim(cmd.Context(), args[0], args[1], args[2:], cmd.ErrOrStderr())
+			if code != 0 {
+				return exitCodeError(code)
+			}
+			return nil
+		},
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		DisableFlagParsing: true,
+	}
+	return cmd
+}
+
+// execReal replaces this process with the real command: a variable for
+// tests.
+var execReal = func(path string, argv, env []string) error { return syscall.Exec(path, argv, env) }
+
+// heavyShim runs name, the real one past dir in PATH, with args.
+func heavyShim(ctx context.Context, name, dir string, args []string, stderr io.Writer) int {
+	real, ok := agent.FindReal(name, dir, os.Getenv("PATH"))
+	if !ok {
+		_, _ = fmt.Fprintf(stderr, "%s: command not found\n", name)
+		return 127
+	}
+	argv := append([]string{name}, args...)
+	command := shellJoin(argv)
+	socket := inAgentSocket()
+	if os.Getenv(agent.HeavyEnv) != "" || !isHeavy(command) || !fileExists(socket) {
+		if err := execReal(real, argv, os.Environ()); err != nil {
+			_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
+			return 126
+		}
+		return 0
+	}
+	code, err := runHeavyCommand(ctx, api.NewClient(socket), heavyCommandRun{path: real, argv: argv, command: command}, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return max(code, 1)
+	}
+	return code
+}
+
+// shellJoin is argv as a command line isHeavy reads: words with spaces
+// quoted.
+func shellJoin(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`;&|<>()") {
+			out[i] = shellQuote(a)
+		} else {
+			out[i] = a
+		}
+	}
+	return strings.Join(out, " ")
 }
 
 func randomKey() string {
@@ -173,9 +271,11 @@ func randomKey() string {
 // The hook. Claude Code runs it before and after Bash tool calls
 // (agent.withHeavyHooks), with the call as JSON on stdin. It must cost the
 // conversation nothing: it prints nothing and exits 0 whenever the command
-// may start, isn't heavy, or the daemon can't be reached. Only when the wait
-// to start runs out does it print one line, and exit 2, which keeps the tool
-// from running and tells the model why.
+// may start, isn't heavy, or the daemon can't be reached. Only when the
+// command is a whole test suite the agent may not run (fullsuite.go) does it
+// print, and exit 2, which keeps the tool from running and tells the model
+// why. Telling the daemon a heavy command runs is the shims' (heavyShim),
+// for every tool alike.
 
 // heavyCommand matches a Bash command that runs tests, builds or the app:
 // the commands an agent's memory spikes in. Only a command's own words count,
@@ -189,8 +289,11 @@ var heavyCommand = regexp.MustCompile(`(?m)(?:^|[;&|(\x60]|\$\(|-c\s+["']|\b(?:t
 	`(?:npm|pnpm|yarn|bun)\s+(?:--prefix[\s=]\S+\s+|-C\s+\S+\s+|--filter[\s=]\S+\s+)*(?:(?:run\s+)?(?:test|build|e2e|dist|start|dev|preview)\b|exec\s+(?:vitest|jest|playwright|electron))|` +
 	`(?:npx|pnpx|bunx)\s+(?:vitest|jest|playwright|tsc|electron|next|vite)\b|` +
 	`(?:(?:npx|pnpx|bunx)\s+)?vp\s+(?:test|build|dev|preview)\b|` +
+	`vite(?:\s+(?:build|dev|serve|preview|--host|--port|--config|--mode)\b|\s*(?:$|[;&|)]))|` +
+	`node\s+(?:-\S+\s+)*(?:\S*/)?build[\w.-]*\.[cm]?js\b|` +
 	`(?:vitest|jest|pytest|tox|tsc|electron|gradle|gradlew|mvn|make|cmake|ninja|bazel|dotnet)\b|` +
-	`cargo\s+(?:test|build|run|bench|check|clippy)\b|` +
+	`(?:cargo|cross)\s+(?:\+\S+\s+|(?:--(?:manifest-path|config|color|target-dir|target|features|package)|-[CZp])(?:\s+|=)\S+\s+|-\S+\s+)*(?:test|build|run|bench|check|clippy|nextest|install|xtask|doc|miri)\b|` +
+	`(?:rustc|just)\b|` +
 	`docker\s+(?:build|buildx|compose\s+(?:up|build))\b|` +
 	`playwright\s+test\b` +
 	`)`)
@@ -238,27 +341,11 @@ type hookCall struct {
 	Event     string `json:"hook_event_name"`
 	Tool      string `json:"tool_name"`
 	ToolUseID string `json:"tool_use_id"`
+	Cwd       string `json:"cwd"`
 	Input     struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
 }
-
-// heavyKey is the key a call's command runs under, "" for a call that isn't
-// a heavy command.
-func heavyKey(call hookCall) string {
-	if call.Tool != "Bash" || !isHeavy(call.Input.Command) {
-		return ""
-	}
-	id := call.ToolUseID
-	if id == "" {
-		id = randomKey()
-	}
-	return "bash-" + id
-}
-
-// bashTTL is how long a Bash command that couldn't join a cgroup of its own
-// counts as running, unless it ends first.
-const bashTTL = 15 * time.Minute
 
 func newHeavyHookCmd() *cobra.Command {
 	return &cobra.Command{
@@ -289,24 +376,20 @@ func heavyHook(ctx context.Context, in io.Reader, stderr io.Writer, c heavyClien
 	if err := json.NewDecoder(io.LimitReader(in, 4<<20)).Decode(&call); err != nil {
 		return 0
 	}
-	key := heavyKey(call)
-	if key == "" {
-		return 0
+	if call.Event == "PreToolUse" && call.Tool == "Bash" {
+		if run, ok := fullSuite(call.Input.Command, call.Cwd); ok {
+			// Asked only now, so a command that isn't one costs nothing.
+			if policy, err := c.TestPolicy(ctx); err == nil && policy.BlockFullSuite {
+				_, _ = fmt.Fprint(stderr, fullSuiteMessage(ctx, run, policy.Base))
+				return 2
+			}
+		}
 	}
-	switch call.Event {
-	case "PreToolUse":
-		start, err := c.StartHeavy(ctx, api.HeavyRequest{Key: key, Command: call.Input.Command, TTLSeconds: int(bashTTL.Seconds())})
-		if err != nil {
-			return 0
-		}
-		if !start.Started {
-			_, _ = fmt.Fprintf(stderr, "Not run: it waited 10 minutes to start, as %s. Try it again later, or with fewer packages or workers at once.\n", start.Why)
-			return 2
-		}
-		writeJoin(envFile, key)
-	case "PostToolUse", "PostToolUseFailure":
-		clearJoin(envFile, key)
-		_ = c.EndHeavy(ctx, key)
+	// A heavy command tells the daemon in its shim (agent/heavyshims.go),
+	// whichever tool runs it: the hook no longer does as well. An earlier
+	// hook's join line, if one is left, goes.
+	if b, err := os.ReadFile(envFile); err == nil && len(b) > 0 {
+		writeEnvFile(envFile, "")
 	}
 	return 0
 }

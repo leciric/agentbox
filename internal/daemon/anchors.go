@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/github"
 	"agentbox/internal/memory"
 	"agentbox/internal/state"
 )
@@ -115,11 +116,11 @@ func (s *Server) questionsClosed(ctx context.Context, project string, ids []stri
 // or no token has nothing looked up, and its items wait for the recap to age
 // them out.
 func (s *Server) pullRequestsClosed(ctx context.Context, p state.Project, numbers []int, branches []string, closed map[memory.Anchor]memory.Closed) {
-	client, repo, err := s.githubFor(p)
+	client, repo, err := s.forgeFor(p)
 	if err != nil {
 		return
 	}
-	prs, byBranch, err := client.PullRequestStates(ctx, repo, numbers, branches)
+	prs, byBranch, err := client.PullRequestStates(github.InBackground(ctx, "anchors"), repo, numbers, branches)
 	if err != nil {
 		if !errors.Is(err, errNoGitHubToken) {
 			s.logf("closing %s's open items: %v", p.Name, err)

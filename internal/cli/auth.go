@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,20 +20,23 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"agentbox/internal/agent"
 	"agentbox/internal/api"
+	"agentbox/internal/codex"
 	"agentbox/internal/credentials"
+	"agentbox/internal/hostos"
 	"agentbox/internal/opencode"
 )
 
 func newAuthCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "auth",
-		Short: "Log agents in to Claude Code, Codex, OpenCode and Cursor",
+		Short: "Log agents in to Claude Code, Codex, OpenCode, Cursor, Gemini CLI and GitHub Copilot CLI",
 		Long: `Agents use AgentBox's own logins, never your host's ~/.claude, ~/.codex,
 ~/.local/share/opencode or ~/.cursor. Sharing those directories would let an
 agent change your host configuration.`,
 	}
-	cmd.AddCommand(newAuthClaudeCmd(a), newAuthCodexCmd(a), newAuthOpenCodeCmd(a), newAuthCursorCmd(a), newAuthGitHubCmd(a), newAuthStatusCmd(a))
+	cmd.AddCommand(newAuthClaudeCmd(a), newAuthCodexCmd(a), newAuthOpenCodeCmd(a), newAuthCursorCmd(a), newAuthGeminiCmd(a), newAuthCopilotCmd(a), newAuthGitHubCmd(a), newAuthStatusCmd(a))
 	return cmd
 }
 
@@ -205,8 +209,8 @@ the token was written into them when they were created.`,
 }
 
 func newAuthCodexCmd(a *app) *cobra.Command {
-	var apiKey bool
-	var account string
+	var apiKey, deviceAuth bool
+	var account, from string
 	cmd := &cobra.Command{
 		Use:   "codex",
 		Short: "Log agents in to Codex",
@@ -214,38 +218,70 @@ func newAuthCodexCmd(a *app) *cobra.Command {
 separate from your host's ~/.codex, and keeps it as a named account. New agents
 get a copy of their project's account, or the default one.
 
+It signs in with ChatGPT in your browser. In AgentBox's VM the Codex it runs is
+AgentBox's own, the version agents run, downloaded the first time, and while it
+waits your computer passes localhost:1455, where OpenAI's page sends you back
+to, on to the VM: on Linux and a Mac AgentBox does, and on Windows WSL does.
+If something on your computer holds that port (a Codex login of its own, say),
+close it, or sign in with --device-auth instead: a one-time code entered on
+OpenAI's page, which ChatGPT refuses until device code login is turned on in
+its security settings, and which some workspaces don't allow.
+
+--from imports a login Codex already made on this computer instead, from the
+directory holding its auth.json (usually ~/.codex). Both then share one
+ChatGPT session: signing out of one signs out the other.
+
 Run it once per account, with --account, to keep several.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			args := []string{"login"}
-			if apiKey {
-				args = append(args, "--with-api-key")
-			}
 			creds := a.credentials()
 			account = cmp.Or(account, credentials.DefaultAccount)
 			if err := credentials.ValidateAccount(account); err != nil {
 				return err
 			}
-			if err := os.MkdirAll(creds.Dir, 0o700); err != nil {
-				return err
-			}
-			home, err := os.MkdirTemp(creds.Dir, ".codex-login-")
-			if err != nil {
-				return err
-			}
-			defer func() { _ = os.RemoveAll(home) }()
-			login := exec.CommandContext(cmd.Context(), "codex", args...)
-			login.Env = append(os.Environ(), "CODEX_HOME="+home)
-			login.Stdin, login.Stdout, login.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-			if err := login.Run(); err != nil {
-				if errors.Is(err, exec.ErrNotFound) {
-					return errors.New("logging agents in to Codex needs the Codex CLI on this machine, and it isn't installed: install it (npm install -g @openai/codex, or a release from https://github.com/openai/codex/releases), then run agentbox auth codex again")
+			if from != "" {
+				auth, err := codexAuthFrom(from)
+				if err != nil {
+					return err
 				}
-				return fmt.Errorf("codex %s: %w", strings.Join(args, " "), err)
+				if err := creds.SaveToolAccount(credentials.ToolCodex, "", account, auth); err != nil {
+					return err
+				}
+				return savedToolAccount(cmd, a, credentials.ToolCodex, "", account)
 			}
-			auth, err := os.ReadFile(filepath.Join(home, "auth.json"))
+			login := codex.Login{Command: codex.Command, DeviceAuth: deviceAuth, Output: cmd.OutOrStdout()}
+			if apiKey {
+				login.APIKey = cmd.InOrStdin()
+			}
+			if hostos.InVM() {
+				// The VM has no Codex of its own: AgentBox fetches the
+				// version agents run, once.
+				command, err := codex.Installer{Dir: a.paths.Tools()}.Ensure(cmd.Context(), func(s string) {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), s)
+				})
+				if err != nil {
+					return fmt.Errorf("logging agents in to Codex needs the Codex CLI: %w", err)
+				}
+				login.Command = command
+				// There's no browser in the VM to open: Codex prints the
+				// page, and the user opens it on their computer.
+				login.Env = append(os.Environ(), "BROWSER=true")
+				if !login.DeviceAuth && !apiKey {
+					release, err := holdCodexCallback(cmd, a)
+					if err != nil {
+						return err
+					}
+					defer release()
+				}
+			} else if _, err := exec.LookPath(codex.Command); err != nil {
+				return errors.New("logging agents in to Codex needs the Codex CLI on this machine, and it isn't installed: install it (npm install -g @openai/codex, or a release from https://github.com/openai/codex/releases), then run agentbox auth codex again")
+			}
+			if login.DeviceAuth && !apiKey {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), codex.DeviceAuthNote)
+			}
+			auth, err := login.Run(cmd.Context(), creds.Dir)
 			if err != nil {
-				return fmt.Errorf("codex stored no login: run agentbox auth codex again and finish it (%w)", err)
+				return err
 			}
 			if err := creds.SaveToolAccount(credentials.ToolCodex, "", account, auth); err != nil {
 				return err
@@ -254,25 +290,89 @@ Run it once per account, with --account, to keep several.`,
 		},
 	}
 	cmd.Flags().BoolVar(&apiKey, "api-key-stdin", false, "read an OpenAI API key from stdin instead of logging in with ChatGPT")
+	cmd.Flags().BoolVar(&deviceAuth, "device-auth", false, "sign in with a one-time code entered on OpenAI's page, for a browser that can't reach localhost:1455")
+	cmd.Flags().StringVar(&from, "from", "", "import the login in this directory's auth.json (like ~/.codex) instead of logging in")
 	cmd.Flags().StringVar(&account, "account", "", `store it under this name (default "`+credentials.DefaultAccount+`")`)
+	cmd.MarkFlagsMutuallyExclusive("api-key-stdin", "device-auth", "from")
 	addToolAccountCmds(cmd, a, credentials.ToolCodex)
 	return cmd
 }
 
+// holdCodexCallback has the daemon ask the computer AgentBox's VM runs on to
+// pass Codex's callback port on to the VM, and keeps it passed on until
+// release. WSL2 needs nothing: Windows' localhost reaches the distro's.
+func holdCodexCallback(cmd *cobra.Command, a *app) (release func(), err error) {
+	if hostos.OS() == hostos.Windows {
+		return func() {}, nil
+	}
+	hint := func(err error) error {
+		return fmt.Errorf("%w.\n%s: agentbox auth codex --device-auth", err, codex.CallbackBusyHint)
+	}
+	c, err := a.client(cmd)
+	if err != nil {
+		return nil, hint(fmt.Errorf("the browser login needs AgentBox's daemon to pass port %d on from your computer: %w", api.CodexCallbackPort, err))
+	}
+	report, release, err := c.HoldLoginCallback(cmd.Context())
+	if err != nil {
+		return nil, hint(fmt.Errorf("passing port %d on from your computer for Codex's browser login: %w", api.CodexCallbackPort, err))
+	}
+	if !report.Listening {
+		release()
+		return nil, hint(fmt.Errorf("the browser login can't finish: %s", report.Error))
+	}
+	return release, nil
+}
+
+// codexAuthFrom is the auth.json in dir (or dir itself, when it names the
+// file), checked to be a Codex login.
+func codexAuthFrom(dir string) ([]byte, error) {
+	path := dir
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		path = filepath.Join(dir, "auth.json")
+	}
+	auth, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("there is no Codex login at %s: log in with codex login on this computer first, or point --from at the directory holding auth.json", path)
+		}
+		return nil, err
+	}
+	var login struct {
+		Key    *string         `json:"OPENAI_API_KEY"`
+		Tokens json.RawMessage `json:"tokens"`
+	}
+	if err := json.Unmarshal(auth, &login); err != nil {
+		return nil, fmt.Errorf("%s isn't a Codex login: %w", path, err)
+	}
+	if (login.Key == nil || *login.Key == "") && (len(login.Tokens) == 0 || string(login.Tokens) == "null") {
+		return nil, fmt.Errorf("%s has neither a ChatGPT login nor an API key in it: log in with codex login on this computer first", path)
+	}
+	return auth, nil
+}
+
 // newAuthOpenCodeCmd logs agents in to OpenCode. OpenCode's logins are
 // provider keys, all of them in one auth.json it reads from
-// $XDG_DATA_HOME/opencode: the login runs with that variable pointing at a
-// directory of AgentBox's own (D6), and each provider it wrote is kept as an
-// account of that provider.
+// $XDG_DATA_HOME/opencode: the login runs with that variable, and the config
+// one, pointing at directories of AgentBox's own (D6), so the host's own
+// opencode.json — which may be written for the other release — is neither read
+// nor rewritten. Each provider it wrote is kept as an account of that provider.
 func newAuthOpenCodeCmd(a *app) *cobra.Command {
 	var provider, method, account string
+	var openCodeV2 bool
 	cmd := &cobra.Command{
 		Use:   "opencode",
 		Short: "Log agents in to OpenCode",
-		Long: `Runs 'opencode auth login' against a data directory of AgentBox's own, so the
-login is separate from your host's ~/.local/share/opencode, and keeps what it
-stores as a named account of that provider. The OpenCode it runs is AgentBox's
-own, the version agents run, downloaded the first time.
+		Long: `Runs 'opencode auth login' against a data and config directory of AgentBox's
+own, so the login is separate from your host's ~/.local/share/opencode and
+~/.config/opencode (whose opencode.json may belong to the other OpenCode
+release), and keeps what it stores as a named account of that provider. The OpenCode it runs is AgentBox's
+own, the version agents run, downloaded the first time: OpenCode 2 (when the
+installation chose it) keeps credentials in its database, so they are read back
+with its own 'auth export'.
+
+The version is the installation's setting (Settings → Run OpenCode 2). Pass
+--opencode2 to sign in to OpenCode 2 anyway, without moving the agents to it:
+the account is stored the same way, and both versions can use it.
 
 OpenCode's accounts are per provider: a project picks one for each provider
 (the default otherwise), and an OpenCode agent gets all of them. Run this once
@@ -294,6 +394,22 @@ per account, with --account, to keep several for a provider.`,
 			if err := os.MkdirAll(creds.Dir, 0o700); err != nil {
 				return err
 			}
+			// Which OpenCode this installation runs is the daemon's setting. It
+			// is asked rather than guessed: the two write credentials in
+			// different places, and a login captured in the wrong one is no use
+			// to the agents. A daemon that isn't reachable leaves OpenCode 1,
+			// which is what an installation that never chose runs.
+			version := opencode.V1
+			if settings, err := api.NewClient(a.paths.Socket()).Settings(cmd.Context()); err == nil {
+				version = opencode.ReleaseOf(settings.OpenCodeVersion)
+			}
+			if openCodeV2 {
+				version = opencode.V2
+			}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Signing in to OpenCode %s\n", version)
+			if version == opencode.V2 {
+				return openCode2Login(cmd, a, creds, provider, method, account)
+			}
 			dataHome, err := os.MkdirTemp(creds.Dir, ".opencode-login-")
 			if err != nil {
 				return err
@@ -311,7 +427,7 @@ per account, with --account, to keep several for a provider.`,
 				return fmt.Errorf("logging agents in to OpenCode needs the OpenCode CLI: %w", err)
 			}
 			login := exec.CommandContext(cmd.Context(), command, args...)
-			login.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+			login.Env = opencode.HostEnv(dataHome, os.Environ())
 			login.Stdin, login.Stdout, login.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 			if err := login.Run(); err != nil {
 				return fmt.Errorf("opencode %s: %w", strings.Join(args, " "), err)
@@ -340,9 +456,65 @@ per account, with --account, to keep several for a provider.`,
 	}
 	cmd.Flags().StringVar(&provider, "provider", "", "provider id to log in to, skipping OpenCode's own list")
 	cmd.Flags().StringVar(&method, "method", "", "login method, skipping OpenCode's own list")
+	cmd.Flags().BoolVar(&openCodeV2, "opencode2", false, "sign in to OpenCode 2 even when the installation runs OpenCode 1")
 	cmd.Flags().StringVar(&account, "account", "", `store it under this name (default "`+credentials.DefaultAccount+`")`)
 	addToolAccountCmds(cmd, a, credentials.ToolOpenCode)
 	return cmd
+}
+
+// openCode2Login runs OpenCode 2's own login against a data home of AgentBox's
+// own, then asks it to export what it stored. OpenCode 2 keeps credentials in a
+// database rather than an auth.json, so this is the only way to read them back;
+// the entry it exports is the same shape AgentBox stores for OpenCode 1.
+func openCode2Login(cmd *cobra.Command, a *app, creds credentials.Store, provider, method, account string) error {
+	m := &agent.Manager{Paths: a.paths}
+	command, err := m.EnsureOpenCode2(cmd.Context(), func(s string) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), s)
+	})
+	if err != nil {
+		return fmt.Errorf("logging agents in to OpenCode 2 needs its CLI: %w", err)
+	}
+	dataHome, err := os.MkdirTemp(creds.Dir, ".opencode2-login-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(dataHome) }()
+	if err := os.MkdirAll(filepath.Join(dataHome, "opencode"), 0o700); err != nil {
+		return err
+	}
+	args := []string{"auth", "login", "--standalone"}
+	if method != "" {
+		args = append(args, "--method", method)
+	}
+	if provider != "" {
+		args = append(args, provider)
+	}
+	login := exec.CommandContext(cmd.Context(), command, args...)
+	login.Env = opencode.HostEnv(dataHome, os.Environ())
+	login.Stdin, login.Stdout, login.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+	if err := login.Run(); err != nil {
+		return fmt.Errorf("opencode %s: %w", strings.Join(args, " "), err)
+	}
+	export, err := opencode.Export(cmd.Context(), command, dataHome)
+	if err != nil {
+		return err
+	}
+	providers, err := credentials.SplitOpenCodeExport(export)
+	if err != nil {
+		return err
+	}
+	if len(providers) == 0 {
+		return errors.New("opencode stored no provider login: run agentbox auth opencode again and finish the login")
+	}
+	for _, p := range slices.Sorted(maps.Keys(providers)) {
+		if err := creds.SaveToolAccount(credentials.ToolOpenCode, p, account, providers[p]); err != nil {
+			return err
+		}
+		if err := savedToolAccount(cmd, a, credentials.ToolOpenCode, p, account); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func newAuthStatusCmd(a *app) *cobra.Command {
@@ -400,11 +572,15 @@ func newAuthStatusCmd(a *app) *cobra.Command {
 				_, _ = fmt.Fprintf(w, "  %s\t%s\n", acc.Name, claudeAccountStatus(acc, checked[acc.Name]))
 			}
 			for _, tool := range credentials.AccountTools {
+				name := credentials.ToolName(tool)
+				if tool == credentials.ToolCopilot {
+					name = "Copilot CLI" // as wide as the others
+				}
 				if len(tools[tool]) == 0 {
-					_, _ = fmt.Fprintf(w, "%s\tnot configured (run: agentbox auth %s)\n", credentials.ToolName(tool), tool)
+					_, _ = fmt.Fprintf(w, "%s\tnot configured (run: agentbox auth %s)\n", name, tool)
 					continue
 				}
-				_, _ = fmt.Fprintf(w, "%s\t%d account(s)\n", credentials.ToolName(tool), len(tools[tool]))
+				_, _ = fmt.Fprintf(w, "%s\t%d account(s)\n", name, len(tools[tool]))
 				for _, acc := range tools[tool] {
 					_, _ = fmt.Fprintf(w, "  %s\t%s\n", toolAccountLabel(acc), toolAccountStatus(acc))
 				}
@@ -489,8 +665,12 @@ func newAuthGitHubCmd(a *app) *cobra.Command {
 the GitHub API work inside them without logging in. AgentBox also uses it to
 show which pull request each agent's branch has, and whether its checks pass.
 
-Without --token-stdin, the token comes from 'gh auth token' on this machine.
-It is checked against GitHub before it is stored.
+Without --token-stdin, it signs in with the code 'gh auth login' gives, gh
+run where the daemon runs: it prints the code and opens
+github.com/login/device, where you enter it, in any browser. No token is
+needed, and no app of your own on GitHub. With --token-stdin, it reads a
+token from stdin instead, for an organization that blocks OAuth apps. A token
+is checked against GitHub before it is stored.
 
 Tokens are stored under a name, so this machine can hold several GitHub
 accounts: run this once per account, with --account. A project picks which
@@ -503,16 +683,20 @@ Agents are told to read pull requests, not to push or merge.`,
   agentbox auth github remove personal`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			token, err := githubToken(cmd, fromStdin)
-			if err != nil {
-				return err
-			}
 			c, err := a.client(cmd)
 			if err != nil {
 				return err
 			}
-			user, err := c.SaveGitHubToken(cmd.Context(), account, token)
-			if err != nil {
+			var user string
+			if fromStdin {
+				token, err := githubTokenFromStdin(cmd)
+				if err != nil {
+					return err
+				}
+				if user, err = c.SaveGitHubToken(cmd.Context(), account, token); err != nil {
+					return err
+				}
+			} else if user, err = githubDeviceLogin(cmd, c, account); err != nil {
 				return err
 			}
 			if account == "" {
@@ -533,7 +717,7 @@ Agents are told to read pull requests, not to push or merge.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&fromStdin, "token-stdin", false, "read the token from stdin instead of asking gh for it")
+	cmd.Flags().BoolVar(&fromStdin, "token-stdin", false, "read a token from stdin instead of signing in with the browser")
 	cmd.Flags().StringVar(&account, "account", "", `store it under this name (default "`+credentials.DefaultAccount+`")`)
 	cmd.AddCommand(newAuthGitHubListCmd(a), newAuthGitHubDefaultCmd(a), newAuthGitHubRenameCmd(a), newAuthGitHubRemoveCmd(a))
 	return cmd
@@ -602,30 +786,66 @@ func defaultGitHubAccountName(cmd *cobra.Command, c *api.Client) (string, error)
 }
 
 // githubToken reads the token from stdin, or borrows the one the host's gh has.
-func githubToken(cmd *cobra.Command, fromStdin bool) (string, error) {
-	if fromStdin {
-		data, err := io.ReadAll(cmd.InOrStdin())
+func githubTokenFromStdin(cmd *cobra.Command) (string, error) {
+	data, err := io.ReadAll(cmd.InOrStdin())
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(data))
+	if token == "" {
+		return "", errors.New("no token on stdin")
+	}
+	return token, nil
+}
+
+// githubDeviceLogin signs in with the daemon's gh and returns whose
+// account it was: it prints the code, opens the page to enter it on, and
+// waits. Interrupting it cancels the sign-in, so the daemon stops polling.
+func githubDeviceLogin(cmd *cobra.Command, c *api.Client, account string) (string, error) {
+	ctx := cmd.Context()
+	job, err := c.StartGitHubLogin(ctx, account)
+	if err != nil {
+		return "", err
+	}
+	out := cmd.ErrOrStderr()
+	shown := false
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		login, err := c.GitHubLogin(ctx, job.ID)
+		if ctx.Err() != nil {
+			cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_, _ = c.CancelJob(cancelCtx, job.ID)
+			cancel()
+			return "", ctx.Err()
+		}
 		if err != nil {
 			return "", err
 		}
-		token := strings.TrimSpace(string(data))
-		if token == "" {
-			return "", errors.New("no token on stdin")
+		if !shown && login.UserCode != "" {
+			shown = true
+			_, _ = fmt.Fprintf(out, "\nEnter this code on GitHub:\n\n    %s\n\nat %s (opening it in your browser)\n\nWaiting for you to enter it…\n", login.UserCode, login.VerificationURI)
+			openBrowser(cmd, login.VerificationURI)
 		}
-		return token, nil
+		switch login.Status {
+		case api.JobSucceeded:
+			return login.User, nil
+		case api.JobCancelled:
+			return "", errors.New("the GitHub sign-in was cancelled")
+		case api.JobFailed:
+			switch login.Outcome {
+			case api.GitHubLoginExpired:
+				return "", errors.New("the code expired before it was entered: run agentbox auth github again for a new one")
+			case api.GitHubLoginDenied:
+				return "", errors.New("the sign-in was denied on GitHub: run agentbox auth github again, or pipe a token in with --token-stdin")
+			}
+			return "", errors.New(login.Error)
+		}
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+		}
 	}
-	out, err := exec.CommandContext(cmd.Context(), "gh", "auth", "token").Output()
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", errors.New("gh isn't installed on this machine: install the GitHub CLI and run 'gh auth login', or pipe a token in with --token-stdin")
-	}
-	if err != nil {
-		return "", errors.New("gh has no token on this machine: run 'gh auth login', or pipe a token in with --token-stdin")
-	}
-	token := strings.TrimSpace(string(out))
-	if token == "" {
-		return "", errors.New("gh returned no token: run 'gh auth login', or pipe a token in with --token-stdin")
-	}
-	return token, nil
 }
 
 func newAuthGitHubRenameCmd(a *app) *cobra.Command {

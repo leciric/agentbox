@@ -3,7 +3,7 @@
 // them over IPC.
 import { connect } from 'node:net';
 import WebSocket from 'ws';
-import { webSocketAddress } from './connection';
+import { webSocketAddress, type Target } from './connection';
 
 type Emit = (channel: string, ...args: unknown[]) => void;
 
@@ -13,10 +13,10 @@ export class Streams {
 
   constructor(private readonly emit: Emit) {}
 
-  // open connects to a WebSocket endpoint of the daemon's API.
-  open(path: string): number {
+  // open connects to a WebSocket endpoint of a daemon's API.
+  open(path: string, target: Target): number {
     const id = this.nextId++;
-    const { url, headers, socketPath } = webSocketAddress(path);
+    const { url, headers, socketPath } = webSocketAddress(path, target);
     const ws = new WebSocket(url, { headers, ...(socketPath ? { createConnection: () => connect(socketPath) } : {}) });
     this.sockets.set(id, ws);
 

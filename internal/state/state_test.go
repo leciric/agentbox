@@ -96,6 +96,7 @@ func TestProjects(t *testing.T) {
 	p.ConsolidationModel = state.DefaultConsolidationModel // filled in by AddProject
 	p.BranchPrefix = state.DefaultBranchPrefix             // filled in by AddProject
 	p.DisplayName = "pawly"                                // filled in by AddProject
+	p.AccountProfile, p.AccountProfileName = 1, "Default"  // filled in by AddProject
 	if !reflect.DeepEqual(got, p) {
 		t.Errorf("Project() = %+v, want %+v", got, p)
 	}
@@ -262,6 +263,26 @@ func TestContextBudgetDefaultMatchesMemory(t *testing.T) {
 	if p.ContextBudget != memory.DefaultBudgetTokens {
 		t.Errorf("the context_budget column defaults to %d, but memory.DefaultBudgetTokens is %d",
 			p.ContextBudget, memory.DefaultBudgetTokens)
+	}
+}
+
+func TestSetProjectCommitIdentity(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "pawly", "Dev W", "dev@work.example"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.CommitName != "Dev W" || p.CommitEmail != "dev@work.example" {
+		t.Errorf("Project: %q <%s>", p.CommitName, p.CommitEmail)
+	}
+	if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].CommitEmail != "dev@work.example" {
+		t.Errorf("Projects: %+v", ps)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "nope", "", ""); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 // installation's idle time: no chat turn in progress, no running job, no
 // pending question or credential request, no terminal input and no
 // recording. A paused agent counts as idle from when it was paused
-// (state.Agent.PausedAt), since it still holds its RAM and swap either way.
+// (state.Agent.PausedAt), since it still holds its memory either way.
 
 // autoStopIdleInterval is how often the daemon checks for agents idle long
 // enough to stop, when the setting is on. Idle times are counted in hours, so
@@ -74,16 +74,10 @@ func (s *Server) stopIdleIn(ctx context.Context, project string, idleTime time.D
 		s.logf("auto-stop idle agents in %s: %v", project, err)
 		return 0
 	}
-	questions, err := s.store.Questions(ctx, project, true)
+	waiting, err := s.waitingAgents(ctx, project)
 	if err != nil {
 		s.logf("auto-stop idle agents in %s: %v", project, err)
 		return 0
-	}
-	waiting := make(map[string]bool, len(questions))
-	for _, q := range questions {
-		if q.Waiting() {
-			waiting[q.Agent] = true
-		}
 	}
 	stopped := 0
 	for _, st := range statuses {
@@ -156,10 +150,11 @@ func (s *Server) autoStopIdleSince(ctx context.Context, m *agent.Manager, st age
 // records why: a memory event alongside every other retiring of an agent, and
 // an api.AgentEvent the app can show in the agent's own view.
 func (s *Server) stopIdleAgent(ctx context.Context, m *agent.Manager, a state.Agent, idleTime time.Duration) error {
-	s.chat.Stop(a.Ref(), "the agent went idle")
-	if err := s.stopAgent(ctx, m, a); err != nil {
+	if err := s.stopOnPurpose(a.Ref(), func() error { return s.stopAgent(ctx, m, a, "the agent went idle") }); err != nil {
 		return err
 	}
+	// Not agentRetired: an idle agent stopped this way wakes where it was, so
+	// its after_retire hooks (hooks.go) don't run.
 	s.captureEvent(ctx, a.Project, a.Name, "agent_retired", map[string]any{"how": "auto_stop_idle", "branch": a.Branch}, "")
 	s.record(ctx, api.AgentEvent{
 		Project: a.Project, Agent: a.Name, Ref: a.Ref(), Title: a.Title,

@@ -3,7 +3,7 @@
 // reports of uncaught errors once the user turned them on. A report is a
 // message and a few sections of text — the version and setup state, the end
 // of the daemon's log, the app's — each redacted (redact.go), shown to the
-// user in full, and left out if they choose. It goes to agentbox.linting.dev
+// user in full, and left out if they choose. It goes to useagentbox.dev
 // beside the update check, with the same four things the check sends.
 //
 // The approach follows t3code's (github.com/pingdotgg/t3code): logs kept in

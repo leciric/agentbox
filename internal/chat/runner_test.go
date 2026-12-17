@@ -88,6 +88,10 @@ func TestRunnerWithNoSessionSwitchesAtOnce(t *testing.T) {
 	if err != nil || stored.Tool != "codex" || stored.NextTool != "" {
 		t.Errorf("stored tool %q, next %q (%v); want codex kept", stored.Tool, stored.NextTool, err)
 	}
+	// No account was picked, so none is stored and the project's applies.
+	if len(stored.ToolAccounts) != 0 {
+		t.Errorf("stored tool accounts %v, want none", stored.ToolAccounts)
+	}
 }
 
 // With a session behind it, the switch waits for the next message, which
@@ -313,7 +317,7 @@ func TestRunnerIsOnlyALeads(t *testing.T) {
 	if _, err := m.SetRunner(testAgent, "codex", ""); err == nil {
 		t.Error("SetRunner() on an agent succeeded, want it refused")
 	}
-	if _, err := m.SetRunner(testLead, "gemini", ""); err == nil {
+	if _, err := m.SetRunner(testLead, "aider", ""); err == nil {
 		t.Error("SetRunner() with an unknown tool succeeded, want it refused")
 	}
 }

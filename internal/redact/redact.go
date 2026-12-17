@@ -56,12 +56,14 @@ var (
 	urlUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@`)
 )
 
-// Secrets is s with every secret replaced. Running it twice changes nothing
+// Secrets is s with every secret replaced: the values AgentBox knows
+// (Learn) by their placeholder, then the rest by shape. Running it twice changes nothing
 // more.
 func Secrets(s string) string {
 	if s == "" {
 		return s
 	}
+	s = Mask(s)
 	s = privateKey.ReplaceAllString(s, PrivateKey)
 	s = tokenShapes.ReplaceAllString(s, Placeholder)
 	s = urlUserinfo.ReplaceAllString(s, "$1"+Placeholder+"@")
@@ -69,7 +71,7 @@ func Secrets(s string) string {
 	s = bearer.ReplaceAllString(s, "${1}"+Placeholder)
 	return namedSecret.ReplaceAllStringFunc(s, func(m string) string {
 		sub := namedSecret.FindStringSubmatch(m)
-		if strings.HasPrefix(sub[3], "[") || isCount(sub[1], sub[3]) {
+		if strings.HasPrefix(sub[3], "[") || strings.HasPrefix(sub[3], knownPrefix) || isKnownPlaceholder(sub) || isCount(sub[1], sub[3]) {
 			return m // already redacted, a placeholder, or a count of tokens
 		}
 		return sub[1] + sub[2] + Placeholder
@@ -81,7 +83,8 @@ func Secrets(s string) string {
 // when the name says it's secret, value with its own secrets removed
 // otherwise.
 func Named(name, value string) string {
-	if value != "" && secretName.MatchString(name) && !strings.HasPrefix(value, "[") && !isCount(name, value) {
+	value = Mask(value)
+	if value != "" && secretName.MatchString(name) && !strings.HasPrefix(value, "[") && !strings.HasPrefix(value, knownPrefix) && !isCount(name, value) {
 		return Placeholder
 	}
 	return Secrets(value)
@@ -98,4 +101,11 @@ func isCount(name, value string) bool {
 		}
 	}
 	return counted.MatchString(name)
+}
+
+// isKnownPlaceholder is whether a named secret namedSecret found is a known
+// value's placeholder, ‹secret:NAME›, which reads to it as the name "secret"
+// and the value "NAME›".
+func isKnownPlaceholder(sub []string) bool {
+	return sub[1] == "secret" && sub[2] == ":" && strings.HasSuffix(sub[3], "›")
 }

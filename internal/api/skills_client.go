@@ -59,3 +59,22 @@ func (c *Client) ImportSkills(ctx context.Context, req ImportSkillsRequest) ([]S
 	var out []Skill
 	return out, c.do(ctx, http.MethodPost, "/v1/skills/import", req, &out)
 }
+
+// OrgSkills lists the Claude organizations' skills (GET /v1/org-skills): of
+// one account when account is set ("" naming the default), else of a
+// project's accounts when project is, else of every stored account.
+func (c *Client) OrgSkills(ctx context.Context, account *string, project string) ([]OrgSkill, error) {
+	q := url.Values{}
+	if account != nil {
+		q.Set("account", *account)
+	}
+	if project != "" {
+		q.Set("project", project)
+	}
+	path := "/v1/org-skills"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out []OrgSkill
+	return out, c.do(ctx, http.MethodGet, path, nil, &out)
+}

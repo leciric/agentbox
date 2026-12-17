@@ -52,7 +52,7 @@ func (m *Manager) WriteSecrets(ctx context.Context, a state.Agent) error {
 		return err
 	}
 	content := secrets.EnvFile(values, m.secretProxyCAFile())
-	if err := m.Incus.WriteFile(ctx, a.Instance, m.SecretsPath(), []byte(content), m.User.UID, m.User.GID, 0o600); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, m.SecretsPath(), []byte(content), m.User.UID, m.User.GID, 0o600); err != nil {
 		return err
 	}
 	m.wireSecretProxy(ctx, a, values)
@@ -76,7 +76,7 @@ func (m *Manager) RewriteSecrets(ctx context.Context, project string) error {
 		if a.IsLead() || a.Status != state.AgentReady {
 			continue
 		}
-		if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+		if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 			continue
 		}
 		if err := m.WriteSecrets(ctx, a); err != nil {

@@ -44,7 +44,7 @@ func (m *Manager) ensureSecretProxyDevice(ctx context.Context, a state.Agent, de
 	if _, ok := devices[secretProxyDevice]; ok {
 		return nil
 	}
-	return m.Incus.AddDevice(ctx, a.Instance, secretProxyDevice,
+	return m.devices().AddDevice(ctx, a.Instance, secretProxyDevice,
 		"proxy",
 		"connect=unix:"+m.SecretProxySocket(a.Instance),
 		"listen=tcp:"+secretproxy.Addr+":443",
@@ -104,11 +104,11 @@ func (m *Manager) wireSecretProxy(ctx context.Context, a state.Agent, values []s
 	if m.SecretProxyCA == nil || a.IsLead() {
 		return
 	}
-	if err := m.Incus.WriteFile(ctx, a.Instance, secretProxyCAPath+".new", m.SecretProxyCA, 0, 0, 0o644); err != nil {
+	if err := m.Runtime.WriteFile(ctx, a.Instance, secretProxyCAPath+".new", m.SecretProxyCA, 0, 0, 0o644); err != nil {
 		m.logf("the secret proxy's CA for %s: %v", a.Ref(), err)
 		return
 	}
-	if out, err := m.Incus.Exec(ctx, a.Instance, "sh", "-c", secretProxyScript(hostsBlock(proxiedHosts(values)))); err != nil {
+	if out, err := m.Runtime.Exec(ctx, a.Instance, "sh", "-c", secretProxyScript(hostsBlock(proxiedHosts(values)))); err != nil {
 		m.logf("pointing %s's mapped hosts at the secret proxy: %v: %s", a.Ref(), err, strings.TrimSpace(out))
 	}
 }

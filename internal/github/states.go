@@ -9,19 +9,6 @@ import (
 	"time"
 )
 
-// PRState is where one pull request stands, for something that only needs to
-// know whether it is over: the daemon closing the memories that wait on it.
-type PRState struct {
-	Number     int
-	Title      string
-	State      string // open, closed or merged
-	HeadBranch string
-	// ClosedAt is when it was merged or closed; zero while it is open.
-	ClosedAt time.Time
-}
-
-// maxStatesPerQuery bounds the aliases in one request, well inside what
-// GitHub allows a query to ask for.
 const maxStatesPerQuery = 60
 
 // branchStatePage is how many pull requests are read per branch: a branch

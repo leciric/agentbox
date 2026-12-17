@@ -231,3 +231,44 @@ func scrubColumn(t scrubbable, col, value string) string {
 	}
 	return value // only read for the index
 }
+
+// ScrubAll removes secrets from the memory of every project, as Tidy's scrub
+// does for one: what the daemon runs when the secrets it masks change, so a
+// value given to agents after a memory quoted it leaves that memory too. It
+// is safe to run again, and finds nothing the second time.
+func (s *Store) ScrubAll(ctx context.Context) (Scrubbed, error) {
+	var projects []string
+	for _, t := range scrubbables {
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project FROM `+t.table)
+		if err != nil {
+			return Scrubbed{}, err
+		}
+		for rows.Next() {
+			var p string
+			if err := rows.Scan(&p); err != nil {
+				_ = rows.Close()
+				return Scrubbed{}, err
+			}
+			if !slices.Contains(projects, p) {
+				projects = append(projects, p)
+			}
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return Scrubbed{}, err
+		}
+	}
+	var total Scrubbed
+	for _, p := range projects {
+		n, err := s.scrub(ctx, p, true)
+		if err != nil {
+			return total, fmt.Errorf("%s: %w", p, err)
+		}
+		total.Events += n.Events
+		total.Memories += n.Memories
+		total.Reports += n.Reports
+		total.Artifacts += n.Artifacts
+		total.WorkingMemory += n.WorkingMemory
+	}
+	return total, nil
+}
