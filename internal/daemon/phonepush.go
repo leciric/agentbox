@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -123,14 +124,20 @@ func (s *Server) sendPushes(ctx context.Context, n pushNote) int {
 	if s.phonePush.now != nil {
 		now = s.phonePush.now()
 	}
-	var msgs []push.Message
+	var to []state.PhonePush
 	for _, p := range phones {
 		if p.Token != "" && p.Phone.Can(state.PhoneScopeRead) && slices.Contains(p.Kinds, n.kind) && !quietAt(p, now) {
-			msgs = append(msgs, n.messageTo(p))
+			to = append(to, p)
 		}
 	}
-	if len(msgs) == 0 {
+	if len(to) == 0 {
 		return 0
+	}
+	// Where the project stands, read once for every phone (phonestatus.go).
+	st, title, _ := s.projectStatus(ctx, n.project)
+	msgs := make([]push.Message, 0, len(to))
+	for _, p := range to {
+		msgs = append(msgs, withStatus(n.messageTo(p), n, p, st, title))
 	}
 	return s.deliverPushes(ctx, msgs)
 }
@@ -253,17 +260,21 @@ func (s *Server) lanPush(w http.ResponseWriter, r *http.Request, addr string) {
 	case http.MethodGet:
 	case http.MethodPut:
 		var req api.PhonePush
-		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10) // the line's words take a few KB
 		if err := readJSON(r, &req); err != nil {
 			writeLANError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		row, err := phonePushRow(req)
-		if err == nil && row.Token == "" {
-			// Settings changed without the token: the one registered, if
-			// any, stays.
+		if err == nil {
+			// Settings changed without the token, or the words: what was
+			// registered, if anything, stays.
 			if cur, cerr := s.store.PhonePushOf(ctx, p.ID); cerr == nil {
-				row.Token = cur.Token
+				row.Token = cmp.Or(row.Token, cur.Token)
+				row.Platform = cmp.Or(row.Platform, cur.Platform)
+				if row.Labels == nil {
+					row.Labels = cur.Labels
+				}
 			}
 		}
 		if err != nil {
@@ -323,7 +334,12 @@ func phonePushRow(req api.PhonePush) (state.PhonePush, error) {
 			return state.PhonePush{}, fmt.Errorf("%q isn't a time zone", req.TimeZone)
 		}
 	}
-	return state.PhonePush{Token: req.Token, Kinds: kinds, QuietFrom: req.QuietFrom, QuietTo: req.QuietTo, TimeZone: req.TimeZone}, nil
+	labels, err := pushLabels(req)
+	if err != nil {
+		return state.PhonePush{}, err
+	}
+	return state.PhonePush{Token: req.Token, Kinds: kinds, QuietFrom: req.QuietFrom, QuietTo: req.QuietTo, TimeZone: req.TimeZone,
+		Platform: req.Platform, Labels: labels}, nil
 }
 
 // lanPushTest sends the phone a notification now, whatever its kinds and

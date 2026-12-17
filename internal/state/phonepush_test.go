@@ -29,17 +29,19 @@ func TestPhonePush(t *testing.T) {
 	if err := st.SetPhonePush(ctx, want); err != nil {
 		t.Fatal(err)
 	}
-	// Registering again replaces it.
+	// Registering again replaces it, with the words of its status line.
 	want.Kinds = []string{"pr_ready"}
+	want.Platform, want.Labels = "android", map[string]string{"working": "{count} working"}
 	if err := st.SetPhonePush(ctx, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.PhonePushOf(ctx, p.ID)
-	if err != nil || got.Token != want.Token || !slices.Equal(got.Kinds, want.Kinds) || got.QuietFrom != 22*60 || got.QuietTo != 7*60 || got.TimeZone != want.TimeZone {
+	if err != nil || got.Token != want.Token || !slices.Equal(got.Kinds, want.Kinds) || got.QuietFrom != 22*60 || got.QuietTo != 7*60 || got.TimeZone != want.TimeZone ||
+		got.Platform != "android" || got.Labels["working"] != "{count} working" {
 		t.Fatalf("PhonePushOf = %+v, %v", got, err)
 	}
 	all, err := st.PhonePushes(ctx)
-	if err != nil || len(all) != 1 || all[0].Phone.Name != "Pixel" || !all[0].Phone.Can(state.PhoneScopeRead) {
+	if err != nil || len(all) != 1 || all[0].Phone.Name != "Pixel" || !all[0].Phone.Can(state.PhoneScopeRead) || all[0].Labels["working"] == "" {
 		t.Fatalf("PhonePushes = %+v, %v", all, err)
 	}
 

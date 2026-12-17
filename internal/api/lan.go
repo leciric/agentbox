@@ -275,6 +275,40 @@ type PhonePush struct {
 	// TimeZone is the phone's, an IANA name such as "America/Sao_Paulo";
 	// empty is the computer's.
 	TimeZone string `json:"timeZone,omitempty"`
+	// Platform is the phone's, "ios" or "android": where a notification
+	// puts the line on where its project stands (a subtitle on an iPhone,
+	// under the text on Android). Empty is unknown.
+	Platform string `json:"platform,omitempty"`
+	// Labels are the words of that line in the phone's language, by
+	// PushStatusLabels key, as ICU messages with {count} (or {done} and
+	// {total}): the app sends them from its own catalog, so what a
+	// notification says reads like the app. Left out, the PUT keeps the
+	// ones registered; an app that never sent any gets no line.
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// PushStatusLabels are the keys of PhonePush.Labels, in the order a
+// project's line names them: what needs the user first.
+var PushStatusLabels = []string{"needYou", "checksRed", "toReview", "working", "failed", "finished", "todos"}
+
+// PushStatus is where a project stands, as a push notification about it
+// carries it (its data's "status", as JSON) for the app's progress
+// notification: the counts the phone's home shows for it.
+type PushStatus struct {
+	// Working, NeedYou, Failed and Finished count its agents by how the
+	// home sums each up: busy, waiting on the user (with the questions
+	// passed on to them), stopped on an error, done.
+	Working  int `json:"working,omitempty"`
+	NeedYou  int `json:"needYou,omitempty"`
+	Failed   int `json:"failed,omitempty"`
+	Finished int `json:"finished,omitempty"`
+	// ToReview is its agents' work waiting for a review; ChecksRed its open
+	// pull requests whose checks fail, as last read from GitHub.
+	ToReview  int `json:"toReview,omitempty"`
+	ChecksRed int `json:"checksRed,omitempty"`
+	// TodosDone of TodosTotal, when it keeps todos.
+	TodosDone  int `json:"todosDone,omitempty"`
+	TodosTotal int `json:"todosTotal,omitempty"`
 }
 
 // PhonePushTest is POST /lan/push/test: the notification the phone was just

@@ -2370,6 +2370,11 @@ var migrations = []string{
 	`UPDATE account_profiles SET name = 'Profile ' || (SELECT count(*) FROM account_profiles o
 			WHERE o.id <= account_profiles.id AND (o.name LIKE '#%' OR o.name GLOB 'Profile [0-9]*'))
 		WHERE name LIKE '#%'`,
+	// What a phone's push notifications say about where each project stands
+	// (internal/daemon/phonestatus.go): its platform, which decides where the
+	// line goes, and the words for it from the phone's own language.
+	`ALTER TABLE phone_push ADD COLUMN platform TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE phone_push ADD COLUMN labels TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

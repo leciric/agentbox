@@ -3522,6 +3522,8 @@ export interface PhonePush {
   quietFrom: number;
   quietTo: number;
   timeZone?: string;
+  platform?: string;
+  labels?: Record<string, string>;
 }
 
 export interface PhonePushTest {
@@ -3530,6 +3532,17 @@ export interface PhonePushTest {
   title: string;
   body: string;
   data: Record<string, string>;
+}
+
+export interface PushStatus {
+  working?: number;
+  needYou?: number;
+  failed?: number;
+  finished?: number;
+  toReview?: number;
+  checksRed?: number;
+  todosDone?: number;
+  todosTotal?: number;
 }
 
 export interface UpdateLANRequest {

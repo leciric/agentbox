@@ -21,6 +21,9 @@ import * as Notifications from 'expo-notifications';
 import { router, usePathname } from 'expo-router';
 import { api } from '../../connection/api.ts';
 import { t } from '../../lib/i18n.tsx';
+import { subscribe } from '../../shared/i18n.ts';
+import { statusLabels } from './progress.ts';
+import { applyPush } from './projectProgress.ts';
 import { notificationTarget, sameScreen } from './target.ts';
 
 export { notificationTarget } from './target.ts';
@@ -85,7 +88,9 @@ export async function registerPush(ask: boolean): Promise<void> {
     if (!projectId) return setState('unconfigured');
     const { data: token } = await Notifications.getExpoPushTokenAsync({ projectId });
     const current = await api.push();
-    await api.setPush({ ...current, token, timeZone: timeZone() ?? current.timeZone });
+    // With the words of the line on where each project stands, in this
+    // app's language, for the daemon to fill in (progress.ts).
+    await api.setPush({ ...current, token, timeZone: timeZone() ?? current.timeZone, platform: Platform.OS, labels: statusLabels() });
     setState('registered');
   } catch (err) {
     setState('failed', err instanceof Error ? err.message : String(err));
@@ -113,7 +118,15 @@ function useNativePush(): PushStatus {
     void registerPush(true);
     // The token changes now and then (a restore, an update): register again.
     const sub = Notifications.addPushTokenListener(() => void registerPush(false));
-    return () => sub.remove();
+    // The line's words change with the language.
+    const unsubscribe = subscribe(() => void registerPush(false));
+    // A push about a project updates its progress (Android).
+    const received = Notifications.addNotificationReceivedListener((n) => applyPush(n.request.content.data));
+    return () => {
+      sub.remove();
+      unsubscribe();
+      received.remove();
+    };
   }, []);
   // A tap, including the one that started the app.
   const response = Notifications.useLastNotificationResponse();
