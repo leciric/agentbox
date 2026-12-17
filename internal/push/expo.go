@@ -38,6 +38,9 @@ type Message struct {
 	ChannelID string `json:"channelId,omitempty"`
 	// ThreadID groups an iPhone's notifications, here by project.
 	ThreadID string `json:"threadId,omitempty"`
+	// CategoryID is the notification category the app registered, whose
+	// buttons the notification shows (expo-notifications categories).
+	CategoryID string `json:"categoryId,omitempty"`
 	// Subtitle is an iPhone's line under the title.
 	Subtitle string `json:"subtitle,omitempty"`
 	// CollapseID replaces, on an iPhone, the notification shown with the

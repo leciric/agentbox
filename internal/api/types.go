@@ -4269,6 +4269,11 @@ const ErrorNotARepository = "not-a-repository"
 // branches change the same lines; the message names the files.
 const ErrorMergeConflict = "merge-conflict"
 
+// ErrorSettled is the Code of answering a question or a permission request
+// that was already answered or closed (HTTP 409): answering it again changes
+// nothing, so a client may take it as done.
+const ErrorSettled = "settled"
+
 // ErrorFolderNotEmpty is the Code of AddProjectRequest.Create refusing a
 // folder that has files in it: the same request with CommitFiles gets past it.
 const ErrorFolderNotEmpty = "folder-not-empty"

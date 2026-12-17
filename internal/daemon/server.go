@@ -1847,7 +1847,7 @@ func writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, state.ErrNotFound), errors.Is(err, incus.ErrNotFound), errors.Is(err, memory.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, state.ErrExists), errors.Is(err, agent.ErrCloneDestExists), errors.Is(err, errSessionClosed), errors.Is(err, chat.ErrAlreadySent):
+	case errors.Is(err, state.ErrExists), errors.Is(err, agent.ErrCloneDestExists), errors.Is(err, errSessionClosed), errors.Is(err, chat.ErrAlreadySent), errors.Is(err, state.ErrSettled):
 		status = http.StatusConflict
 	case errors.Is(err, incus.ErrNotAnswering):
 		status = http.StatusServiceUnavailable
@@ -1862,6 +1862,8 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 	body := api.Error{Error: err.Error()}
 	switch {
+	case errors.Is(err, state.ErrSettled):
+		body.Code = api.ErrorSettled
 	case errors.Is(err, gitrepo.ErrNotEmpty):
 		body.Code = api.ErrorFolderNotEmpty
 	case errors.Is(err, gitrepo.ErrNotARepo):

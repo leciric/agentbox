@@ -27,7 +27,8 @@ const oldMachinesKey = 'agentbox.connect.sessions';
 
 export const store = new ComputerStore(kv);
 
-const deps: HelloDeps = {
+// helloDeps is how a route is checked before a credential goes to it.
+export const helloDeps: HelloDeps = {
   fetch: (url, init) => fetch(url, init),
   sha256Hex: (s) => bytesToHex(sha256(utf8ToBytes(s))),
   hmacSha256Hex: (k, m) => bytesToHex(hmac(sha256, utf8ToBytes(k), utf8ToBytes(m))),
@@ -46,7 +47,7 @@ export const whenUnauthorized = (fn: (c: SavedComputer) => void) => {
   onUnauthorized = fn;
 };
 
-export const registry = new ConnectionRegistry(store, deps, {
+export const registry = new ConnectionRegistry(store, helloDeps, {
   session: (c, s) => {
     const credential = `phone:${s.phone.id}`;
     const had = phoneOf(c, credential);

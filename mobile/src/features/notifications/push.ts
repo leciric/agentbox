@@ -65,7 +65,9 @@ let pathname = '';
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
     handleNotification: async (n) => {
-      const show = !sameScreen(notificationTarget(n.request.content.data), pathname);
+      // What came of answering from a notification shows over its chat too
+      // (answer.ts).
+      const show = n.request.content.data?.outcome === '1' || !sameScreen(notificationTarget(n.request.content.data), pathname);
       return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
     },
   });

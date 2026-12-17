@@ -5686,6 +5686,16 @@ export const enUS = {
   'mobile.push.testSent': 'Sent: it arrives in a moment.',
   'mobile.push.testLocal': 'Shown by this phone itself, not pushed: {error}',
   'mobile.push.channel': 'AgentBox',
+  'mobile.push.answer.reply': 'Reply',
+  'mobile.push.answer.send': 'Send',
+  'mobile.push.answer.placeholder': 'Your answer',
+  'mobile.push.answer.allow': 'Allow',
+  'mobile.push.answer.deny': 'Deny',
+  'mobile.push.answer.replied': 'You replied: {text}',
+  'mobile.push.answer.allowed': 'You allowed it.',
+  'mobile.push.answer.denied': 'You denied it.',
+  'mobile.push.answer.already': 'Already answered.',
+  'mobile.push.answer.failed': 'Your answer wasn\'t sent: tap to answer in the app.',
   // Where a project stands, on each push notification about it ("Web · 1 needs you · 2 working · Todos 3/8").
   // The daemon fills these in ({count}, or {done} and {total}): only {x} and plural with one/other/=n.
   'mobile.pushStatus.needYou': '{count, plural, one {# needs you} other {# need you}}',
