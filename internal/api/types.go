@@ -207,6 +207,11 @@ type Project struct {
 	// pull request and media, and what it finds goes back to the agent once
 	// (AgentReview). On by default.
 	ReviewFinishes bool `json:"reviewFinishes"`
+	// DenyRules is whether the project's Claude Code agents start with
+	// AgentBox's default deny rules in their settings: no git reset --hard,
+	// git clean, git checkout --, git restore, git stash drop or clear, gh pr
+	// merge, and no reading .env files. On by default.
+	DenyRules bool `json:"denyRules"`
 	// Placement is where the project's new agents run: "pool:<name>" for a
 	// pool connected with PUT /v1/pools/{name}, absent for this machine.
 	Placement string `json:"placement,omitempty"`
@@ -503,6 +508,9 @@ type UpdateProjectRequest struct {
 	// ReviewFinishes turns on or off reviewing an agent's work before the
 	// project's chat hears it finished.
 	ReviewFinishes *bool `json:"reviewFinishes,omitempty"`
+	// DenyRules turns AgentBox's default deny rules on or off for the
+	// project's Claude Code agents, from each one's next chat or start.
+	DenyRules *bool `json:"denyRules,omitempty"`
 	// Placement sets where the project's new agents run: "local" or "" for
 	// this machine, or "pool:<name>". A pool needs the project's origin to be
 	// on GitHub, and the pool to be connected.

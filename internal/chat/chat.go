@@ -1600,6 +1600,11 @@ func (m *Manager) Wait() { m.background.Wait() }
 
 // conversation is one agent's chat. Everything in it is guarded by mu.
 type conversation struct {
+	// noAuto is set once the adapter, asked for auto mode for an autonomous
+	// agent, refused it or ran on another mode instead (a model auto mode
+	// isn't offered on runs on acceptEdits): the agent goes on full access
+	// from then on (autonomousKinds).
+	noAuto bool
 	// streams hold back, per open message, the end of its streamed text that
 	// could still turn into a secret's value (mask.go).
 	streams map[string]*redact.Stream
@@ -2506,7 +2511,14 @@ func (c *conversation) applyChoices(ctx context.Context, ad *adapter) {
 			return
 		}
 		var out acp.SetConfigOptionResponse
-		if err := ad.conn.Call(ctx, acp.MethodSetConfigOption, setRequest(sessionID, option, value), &out); err != nil {
+		err := ad.conn.Call(ctx, acp.MethodSetConfigOption, setRequest(sessionID, option, value), &out)
+		if isAutoChoice(option, value) && (err != nil || !modeNow(out.ConfigOptions, option.ID, value)) {
+			c.mu.Lock()
+			c.noAuto = true
+			c.mu.Unlock()
+			c.m.logf("chat %s: auto mode didn't apply, so it runs on full access", a.Ref())
+		}
+		if err != nil {
 			c.m.logf("chat %s: setting %s to %s: %v", a.Ref(), option.ID, value, err)
 			if option.ID == "model" {
 				// Say so, loudly. Every other setting may fall back to the
@@ -2529,6 +2541,26 @@ func (c *conversation) applyChoices(ctx context.Context, ad *adapter) {
 		}
 		c.mu.Unlock()
 	}
+}
+
+// isAutoChoice reports whether value is the auto mode choice (kind
+// auto_review) of a permission mode option.
+func isAutoChoice(o api.ChatOption, value string) bool {
+	if o.Category != "mode" {
+		return false
+	}
+	return slices.ContainsFunc(o.Choices, func(ch api.ChatOptionChoice) bool { return ch.Value == value && ch.Kind == "auto_review" })
+}
+
+// modeNow reports whether the options an adapter answered set_config_option
+// with have the option id on value. Options left out say nothing against it.
+func modeNow(options []acp.ConfigOption, id, value string) bool {
+	for _, o := range options {
+		if o.ID == id {
+			return o.Value == value
+		}
+	}
+	return true
 }
 
 // nextChoice is the first setting, in the tool's order, that a session being

@@ -61,6 +61,8 @@ type fakeTool struct {
 	plainOpus   bool // model choices are "opus", not "opus[1m]" — an account with no 1M-context entry
 	noKinds     bool // modes carry no _meta.kind, like claude-agent-acp 0.85 for a client that is not AIR
 	plan        bool // modes include plan, like Claude Code's
+	auto        bool // modes include auto and acceptEdits, like Claude Code's on an account with auto mode
+	autoRefused bool // ...but setting auto runs on acceptEdits, as on a model auto mode isn't offered on
 	oldSonnet   bool // also offers Sonnet 4.5, which takes no adaptive thinking
 	// strictModel refuses a model that isn't literally one of its choices,
 	// the way claude-agent-acp answers an unresolvable one ("Invalid value for
@@ -205,6 +207,9 @@ func (f *fakeTool) Request(method string, params json.RawMessage, reply func(any
 		}
 		f.mu.Lock()
 		f.values[req.ConfigID] = req.Value
+		if f.autoRefused && req.ConfigID == "mode" && req.Value == "auto" {
+			f.values["mode"] = "acceptEdits"
+		}
 		f.mu.Unlock()
 		reply(map[string]any{"configOptions": f.options()}, nil)
 	case acp.MethodSessionPrompt:
@@ -279,6 +284,11 @@ func (f *fakeTool) options() []map[string]any {
 	if f.noKinds {
 		// claude-agent-acp 0.85 only sends _meta.kind to "AIR" clients.
 		modes = []map[string]any{{"value": "default", "name": "Manual"}, {"value": "bypassPermissions", "name": "Bypass permissions"}}
+	}
+	if f.auto {
+		modes = append(modes,
+			map[string]any{"value": "acceptEdits", "name": "Accept edits"},
+			map[string]any{"value": "auto", "name": "Auto", "_meta": map[string]string{"kind": "auto_review"}})
 	}
 	if f.plan {
 		modes = append(modes, map[string]any{"value": "plan", "name": "Plan Mode", "_meta": map[string]string{"kind": "plan"}})

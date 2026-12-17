@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -432,6 +433,14 @@ func (m *Manager) prepareToolWindow(ctx context.Context, a state.Agent) {
 	if a.Interface == state.InterfaceChat {
 		return
 	}
+	if a.AI == "claude" {
+		// The deny rules follow the project's setting from the next start,
+		// as a chat's do from PrepareChatModel.
+		if err := m.prepareAgentClaudeSettings(ctx, a, withDenyRules(m.denyRulesOn(ctx, a))); err != nil {
+			m.logf("preparing %s's Claude Code: %v", a.Ref(), err)
+		}
+		return
+	}
 	if a.AI == "gemini" {
 		if err := m.prepareAgentGeminiSettings(ctx, a); err != nil {
 			m.logf("preparing %s's Gemini CLI: %v", a.Ref(), err)
@@ -452,6 +461,24 @@ func (m *Manager) prepareToolWindow(ctx context.Context, a state.Agent) {
 	}
 }
 
+// terminalFullAccess reports whether an autonomous agent's terminal should
+// run on full access rather than its tool's Autonomous mode: when its chat's
+// stored mode is a full-access one, by its tool's value (chosen in the chat,
+// or with `agentbox chat --set mode=bypassPermissions`) or by kind (its
+// project's AgentMode, setModeKind). The terminal has no menu of its own, so
+// this is how bypass permissions is still picked for one agent.
+func (m *Manager) terminalFullAccess(ctx context.Context, a state.Agent) bool {
+	chat, err := m.Store.Chat(ctx, a.Project, a.Name)
+	if err != nil {
+		return false
+	}
+	return chat.Options[state.ChatOptionModeKind] == "full_access" || slices.Contains(fullAccessModes, chat.Options["mode"])
+}
+
+// fullAccessModes are the tools' own values of their full-access permission
+// modes, as acp's modeKinds names them.
+var fullAccessModes = []string{"bypassPermissions"}
+
 // toolWindowScript opens tmux window 1 with the AI tool's command line, for an
 // agent you use from the terminal rather than the chat, started without the
 // credential variables in hide (toolHides).
@@ -464,11 +491,17 @@ func (m *Manager) toolWindowScript(ctx context.Context, a state.Agent) (string, 
 		}
 		tool = Tool{Command: version.Command(), Autonomous: version.Autonomous()}
 	}
+	if a.Interface == state.InterfaceChat {
+		return "", nil
+	}
 	command := tool.Command
 	if a.Autonomous {
 		command = tool.Autonomous
+		if tool.FullAccess != "" && m.terminalFullAccess(ctx, a) {
+			command = tool.FullAccess
+		}
 	}
-	if command == "" || a.Interface == state.InterfaceChat {
+	if command == "" {
 		return "", nil
 	}
 	hide, err := m.toolHides(a)

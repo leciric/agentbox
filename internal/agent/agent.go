@@ -53,10 +53,20 @@ const (
 type Tool struct {
 	Command    string
 	Autonomous string // used with --autonomous, where the agent's machine is the sandbox
+	// FullAccess is Autonomous with every check off, for an autonomous agent
+	// whose mode was chosen as full access (terminalFullAccess); "" when
+	// Autonomous is that already.
+	FullAccess string
 }
 
 var Tools = map[string]Tool{
-	"claude": {Command: "claude", Autonomous: "claude --dangerously-skip-permissions"},
+	// Claude Code's autonomous agents run in auto mode rather than with
+	// --dangerously-skip-permissions: it asks nothing either, but a model
+	// checks each action first and refuses what nobody asked for, and the
+	// deny rules (denyrules.go) hold in both. Checked against 2.1.349, whose
+	// git status, diff and log ask first in other modes: in auto mode in the
+	// agent's trusted worktree they run without asking.
+	"claude": {Command: "claude", Autonomous: "claude --permission-mode auto", FullAccess: "claude --dangerously-skip-permissions"},
 	"codex":  {Command: "codex", Autonomous: "codex --dangerously-bypass-approvals-and-sandbox"},
 	// OpenCode's terminal interface is its TUI, and --auto is its own way of
 	// saying "the machine is the sandbox": it approves everything that isn't
@@ -1580,6 +1590,8 @@ func (m *Manager) configure(ctx context.Context, a state.Agent, ip string, envFi
 				// Heavy commands wait while the VM's memory is under
 				// pressure, by themselves (heavyhooks.go).
 				withHeavyHooks,
+				// What no mode may do (denyrules.go).
+				withDenyRules(m.denyRulesOn(ctx, a)),
 				m.withBashEnv,
 				withDoNotTrack,
 				withClaudeAttribution(m.creditAITool(ctx)),

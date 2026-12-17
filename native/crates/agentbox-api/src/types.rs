@@ -91,6 +91,8 @@ pub struct Project {
     pub pull_requests: bool,
     #[serde(rename = "reviewFinishes")]
     pub review_finishes: bool,
+    #[serde(rename = "denyRules")]
+    pub deny_rules: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub placement: String,
     #[serde(rename = "prWatching")]
@@ -334,6 +336,8 @@ pub struct UpdateProjectRequest {
     pub pull_requests: Option<bool>,
     #[serde(rename = "reviewFinishes", skip_serializing_if = "Option::is_none")]
     pub review_finishes: Option<bool>,
+    #[serde(rename = "denyRules", skip_serializing_if = "Option::is_none")]
+    pub deny_rules: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placement: Option<String>,
 }

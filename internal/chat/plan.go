@@ -58,19 +58,40 @@ func (c *conversation) planning(o api.ChatOption) bool {
 	return plan != "" && (c.stored.Options[api.ChatOptionPlan] == "true" || c.stored.Options[o.ID] == plan)
 }
 
+// autonomousKinds are the permission modes, by kind and best first, an
+// autonomous agent's chat runs on when nothing chose one: nothing for an agent
+// that isn't. Claude Code's is auto mode, which runs on without asking and has
+// a model check each action for what nobody asked for (git reset --hard on
+// work it didn't make, say), and deny rules hold in it (agent/denyrules.go).
+// Full access comes after it, for an account or model auto mode isn't offered
+// on, and for an adapter that set auto but runs on something else (noAuto):
+// that something is acceptEdits, which would ask before every command, with
+// nobody there to answer. Every other tool's agent runs on full access, as it
+// always has: Codex's auto_review mode ("agent") asks before what leaves its
+// sandbox. A stored mode, chosen in the chat or by kind by the project, comes
+// before these, so bypass permissions can still be picked for one agent or a
+// whole project. Caller holds c.mu.
+func (c *conversation) autonomousKinds() []string {
+	switch {
+	case !c.agent.Autonomous:
+		return nil
+	case c.agent.AI == "claude" && !c.noAuto:
+		return []string{"auto_review", "full_access"}
+	default:
+		return []string{"full_access"}
+	}
+}
+
 // level is the permission mode chosen beside Plan, which the chat runs on when
-// it doesn't plan: the stored one, full access for an autonomous agent that
-// chose none, else the tool's own standard one. ok is false when there is
+// it doesn't plan: the stored one, autonomousKinds' for an autonomous agent
+// that chose none, else the tool's own standard one. ok is false when there is
 // nothing to choose from. Caller holds c.mu.
 func (c *conversation) level(o api.ChatOption) (string, bool) {
 	plan := planChoice(o)
 	if v, ok := c.stored.Options[o.ID]; ok && v != plan && validValue(o, v) {
 		return v, true
 	}
-	kinds := []string{"standard", ""}
-	if c.agent.Autonomous {
-		kinds = append([]string{"full_access"}, kinds...)
-	}
+	kinds := append(c.autonomousKinds(), "standard", "")
 	if kind := c.stored.Options[state.ChatOptionModeKind]; kind != "" {
 		kinds = append([]string{kind}, kinds...)
 	}
@@ -89,17 +110,14 @@ func (c *conversation) level(o api.ChatOption) (string, bool) {
 
 // wantedMode is wanted's value for the permission mode: plan while the chat
 // plans, the level otherwise. A tool without plan keeps the old rule: what you
-// chose, or full access for an autonomous agent. Caller holds c.mu.
+// chose, or autonomousKinds' for an autonomous agent. Caller holds c.mu.
 func (c *conversation) wantedMode(o api.ChatOption) (string, bool) {
 	// A mode chosen by kind, by the agent's project, before it knew what its
-	// tool calls it (state.ChatOptionModeKind), comes before full access.
+	// tool calls it (state.ChatOptionModeKind), comes before autonomousKinds.
 	kind := c.stored.Options[state.ChatOptionModeKind]
 	if planChoice(o) == "" {
 		value, ok := c.stored.Options[o.ID]
-		wants := []string{kind}
-		if c.agent.Autonomous {
-			wants = append(wants, "full_access")
-		}
+		wants := append([]string{kind}, c.autonomousKinds()...)
 		for _, want := range wants {
 			for _, ch := range o.Choices {
 				if !ok && want != "" && ch.Kind == want {

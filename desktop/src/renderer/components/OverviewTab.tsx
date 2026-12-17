@@ -178,7 +178,7 @@ export function OverviewTab({ agent, section = 'machine' }: { agent: T.Agent; se
                   <InterfacePicker agent={agent} />
                 </Row>
               )}
-              <Row label={t('agent.overview.permissions')}>{agent.ai === 'none' ? '—' : agent.autonomous ? t('agent.overview.bypassed') : t('agent.overview.asks')}</Row>
+              <Row label={t('agent.overview.permissions')}>{agent.ai === 'none' ? '—' : agent.autonomous ? (agent.ai === 'claude' ? t('agent.overview.autoMode') : t('agent.overview.bypassed')) : t('agent.overview.asks')}</Row>
               {agent.ai === 'claude' && (
                 <Row label={t('agent.overview.account')}>
                   <ClaudeAccountPicker agent={agent} />

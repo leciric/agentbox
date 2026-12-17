@@ -220,6 +220,14 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
                 ]
               : []),
             {
+              id: 'deny-rules',
+              description: t('defaults.project.denyRulesDescription'),
+              label: t('defaults.project.denyRulesLabel'),
+              keywords: t('defaults.project.denyRulesKeywords'),
+              modified: !project.denyRules,
+              render: () => <DenyRulesToggle project={project} />,
+            },
+            {
               id: 'full-test-suite',
               description: t('defaults.project.fullSuiteDescription'),
               label: t('defaults.project.fullSuiteLabel'),
@@ -1643,6 +1651,34 @@ function ReviewFinishesToggle({ project }: { project: T.Project }) {
       description={t('defaults.project.reviewDescription')}
       details={t('defaults.project.reviewDetails')}
       control={<Switch id="project-review-finishes" data-project-review-finishes checked={on} onCheckedChange={(next) => save.mutate(next)} />}
+    />
+  );
+}
+
+// DenyRulesToggle turns on or off the deny rules AgentBox writes into each
+// Claude Code agent's settings.json (internal/agent/denyrules.go): no
+// commands that throw away work, no merging pull requests, no reading .env
+// files. On by default.
+function DenyRulesToggle({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (denyRules: boolean) => api.updateProject(project.name, { denyRules }),
+    onSuccess: async (updated) => {
+      toast(updated.denyRules ? t('defaults.project.denyRulesOnToast', { name: updated.name }) : t('defaults.project.denyRulesOffToast', { name: updated.name }));
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const on = save.isPending ? save.variables : project.denyRules;
+
+  return (
+    <SettingRow
+      label={t('defaults.project.denyRulesLabel')}
+      htmlFor="project-deny-rules"
+      description={t('defaults.project.denyRulesDescription')}
+      details={t('defaults.project.denyRulesDetails')}
+      control={<Switch id="project-deny-rules" data-project-deny-rules checked={on} onCheckedChange={(next) => save.mutate(next)} />}
     />
   );
 }

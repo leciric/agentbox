@@ -48,6 +48,7 @@ export interface Project {
   pickUpIssues: boolean;
   pullRequests: boolean;
   reviewFinishes: boolean;
+  denyRules: boolean;
   placement?: string;
   prWatching: boolean;
   createdAt: string;
@@ -175,6 +176,7 @@ export interface UpdateProjectRequest {
   pickUpIssues?: boolean;
   pullRequests?: boolean;
   reviewFinishes?: boolean;
+  denyRules?: boolean;
   placement?: string;
 }
 
