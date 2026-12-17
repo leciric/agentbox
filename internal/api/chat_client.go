@@ -131,6 +131,13 @@ func (c *Client) AnswerChat(ctx context.Context, ref, item, option string) (Chat
 	return out, c.chatDo(ctx, http.MethodPost, ref, "/permissions/"+url.PathEscape(item), ChatAnswerRequest{OptionID: option}, &out)
 }
 
+// SendStatusToAgent sends a status question the side responder answered on to
+// the agent itself, as a message: the answer wasn't enough.
+func (c *Client) SendStatusToAgent(ctx context.Context, ref, item string) (ChatItem, error) {
+	var out ChatItem
+	return out, c.chatDo(ctx, http.MethodPost, ref, "/status/"+url.PathEscape(item)+"/send", nil, &out)
+}
+
 func (c *Client) SetChatOption(ctx context.Context, ref, option, value string) (ChatSession, error) {
 	var out ChatSession
 	return out, c.chatDo(ctx, http.MethodPut, ref, "/options/"+url.PathEscape(option), ChatOptionRequest{Value: value}, &out)

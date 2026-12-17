@@ -386,6 +386,7 @@ func New(cfg Config) (*Server, error) {
 		LeadLogins:        s.leadToolLogins,
 		Logf:              s.logf,
 		PermissionChanged: s.agentPermission,
+		StatusFacts:       s.statusFacts,
 		Version:           Version,
 		ImageDir:          cfg.Paths.ChatImages,
 	}
@@ -757,6 +758,7 @@ func (s *Server) routes() http.Handler {
 	h("GET /v1/projects/{project}/chat/cache", s.chatCache)
 	h("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
 	h("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	h("POST /v1/projects/{project}/chat/status/{item}/send", s.sendStatusToAgent(s.ensureLeadFromPath))
 	h("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
 	h("GET /v1/projects/{project}/chat/runners", s.chatRunners)
 	h("PUT /v1/projects/{project}/chat/runner", s.setChatRunner)
@@ -887,6 +889,7 @@ func (s *Server) routes() http.Handler {
 	h("POST /v1/agents/{project}/{agent}/chat/reload", s.reloadChatTools(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/resume", s.resumeChatLimit)
 	h("POST /v1/agents/{project}/{agent}/chat/permissions/{item}", s.answerChat(s.agentFromPath))
+	h("POST /v1/agents/{project}/{agent}/chat/status/{item}/send", s.sendStatusToAgent(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/chat/options/{option}", s.setChatOption(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/browser", s.browser("status", s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/browser/gpu", s.browserGPU(s.agentFromPath))

@@ -73,7 +73,12 @@ export const api = {
     return call<T.ChatThread>('GET', `${chatBase(ref)}${qs ? `?${qs}` : ''}`);
   },
   startChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/start`),
-  sendMessage: (ref: string, text: string) => call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text } satisfies T.ChatMessageRequest),
+  // intent is what a message sent mid-turn is: 'ask' is answered by AgentBox
+  // from what it knows (the side responder), 'tell' goes to the agent, 'auto'
+  // lets AgentBox decide.
+  sendMessage: (ref: string, text: string, intent: 'auto' | 'ask' | 'tell' = 'auto') =>
+    call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, intent } satisfies T.ChatMessageRequest),
+  sendStatusToAgent: (ref: string, item: string) => call<T.ChatItem>('POST', `${chatBase(ref)}/status/${encodeURIComponent(item)}/send`),
   cancelChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/cancel`),
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),

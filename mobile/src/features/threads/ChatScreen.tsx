@@ -152,7 +152,62 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
       );
     case 'note':
       return <Text style={styles.note}>{row.item.text}</Text>;
+    case 'status':
+      return <StatusRow item={row.item} chatRef={chatRef} />;
   }
+}
+
+// StatusRow is a status question and AgentBox's answer to it (the side
+// responder): the agent never saw either, until "Send to agent".
+function StatusRow({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
+  const t = useT();
+  const session = useSession();
+  const status = item.status!;
+  const send = useMutation({ mutationFn: () => api.sendStatusToAgent(chatRef, item.id), onError: (err) => Alert.alert(err instanceof Error ? err.message : String(err)) });
+  const sent = !!status.sentItem || send.isSuccess;
+  const asOf = status.asOf ? new Date(status.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined;
+  return (
+    <View style={styles.status}>
+      <View style={styles.userRow}>
+        <View style={[styles.userBubble, styles.statusQuestion]}>
+          <Text selectable style={styles.userText}>
+            {item.text}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.statusCard} accessibilityRole="summary">
+        <Text style={styles.statusFrom}>
+          {t('chat.status.from')}
+          {asOf ? ` · ${t('chat.status.asOf', { time: asOf, age: formatAge(status.asOf!) })}` : ''}
+        </Text>
+        {status.state === 'answering' ? (
+          <Text style={styles.statusMuted}>{t('chat.status.answering')}</Text>
+        ) : status.state === 'failed' ? (
+          <Text style={styles.errorText}>{t('chat.status.failed', { error: status.error ?? '' })}</Text>
+        ) : (
+          <Markdown text={status.answer ?? ''} />
+        )}
+        <View style={styles.statusFoot}>
+          <Text style={[styles.statusMuted, { flex: 1 }]}>{t('chat.status.notSeen')}</Text>
+          {sent ? (
+            <Text style={styles.statusSent}>{t('chat.status.sent')}</Text>
+          ) : can(session, 'chat') ? (
+            <Pressable accessibilityRole="button" onPress={() => send.mutate()} disabled={send.isPending || status.state === 'answering'} style={[styles.statusSend, (send.isPending || status.state === 'answering') && { opacity: 0.5 }]}>
+              <Text style={styles.statusSendText}>{t('chat.status.send')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// formatAge is how long ago a time was, the way the desktop's chat says it.
+function formatAge(at: string): string {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
 // WorkRow is a run of work folded into one line, what it did last; tapped,
@@ -198,6 +253,15 @@ const styles = StyleSheet.create({
   error: { borderRadius: 12, backgroundColor: colors.roseSoft, padding: 10, marginVertical: 6 },
   errorText: { color: colors.rose, fontSize: 13, lineHeight: 18 },
   note: { color: colors.subtle, fontSize: 12.5, textAlign: 'center', marginVertical: 6 },
+  status: { marginVertical: 4 },
+  statusQuestion: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, borderStyle: 'dashed' },
+  statusCard: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(56,189,248,0.3)', backgroundColor: 'rgba(56,189,248,0.06)', padding: 10, gap: 6, marginRight: 24 },
+  statusFrom: { color: '#7dd3fc', fontSize: 12, fontWeight: '600' },
+  statusMuted: { color: colors.subtle, fontSize: 12 },
+  statusFoot: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusSent: { color: colors.emerald, fontSize: 12 },
+  statusSend: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 10, paddingVertical: 4 },
+  statusSendText: { color: colors.secondary, fontSize: 12.5 },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   liveText: { flex: 1, color: colors.emerald, fontSize: 13 },
   asleep: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },

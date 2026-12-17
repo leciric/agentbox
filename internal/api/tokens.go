@@ -22,6 +22,9 @@ const (
 	TokensBackground    = "background"
 	TokensCompaction    = "compaction"
 	TokensConsolidation = "consolidation"
+	// TokensStatus is answering a status question about an agent's work
+	// from a snapshot, on the tool's cheap model (the side responder).
+	TokensStatus = "status"
 )
 
 // TokenCounts is spend in four counters that don't overlap, and the AI tool's

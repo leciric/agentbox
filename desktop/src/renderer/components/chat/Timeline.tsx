@@ -22,6 +22,7 @@ import { latestFinishes } from '../../lib/finished';
 import { latestGroupNotes } from '../../lib/groups';
 import { isLeadRef } from '../../lib/pages';
 import { ScheduledRunChip } from './ScheduledRunChip';
+import { StatusAnswer } from './StatusAnswer';
 import { ProjectMessageCard } from './ProjectMessageCard';
 import { SentImages } from './Images';
 import { SentPicks } from './PickChip';
@@ -94,6 +95,8 @@ const TimelineRow = memo(
         return <SubagentCard item={row.item} children={row.children} root={root} />;
       case 'compaction':
         return <CompactionCard item={row.item} />;
+      case 'status':
+        return <StatusAnswer item={row.item} chatRef={chatRef} />;
       case 'credential':
         return <ChatCredentialCard agentRef={chatRef} />;
       case 'fold':
@@ -220,6 +223,7 @@ function sameRow(a: Row, b: Row): boolean {
     case 'woken':
     case 'note':
     case 'compaction':
+    case 'status':
     case 'credential':
       return a.item === (b as typeof a).item;
     case 'assistant':

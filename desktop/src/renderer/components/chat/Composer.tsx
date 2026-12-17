@@ -42,7 +42,7 @@ import { FileLinks } from '../files/FilePanel';
 import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type MentionItem } from '../../lib/mentions';
 import { onComposerFocus, takeComposerFocus } from '../../lib/newTask';
 import { composeEvent, getDraft, setDraft } from '../../lib/drafts';
-import { formatTime, t as translate, useT } from '../../lib/i18n';
+import { formatTime, t as translate, useT, type MessageKey } from '../../lib/i18n';
 import { useNow } from '../../lib/useNow';
 import { previewUrl } from '../../lib/chatImages';
 import { droppedFiles, isElement, isFile, prepareAttachment, room, uploads, type Pending } from '../../lib/chatFiles';
@@ -112,15 +112,24 @@ export function Composer({
     setHeld(null);
   }, [held, cacheCard]);
 
+  // What a message sent while the agent works is (the side responder):
+  // Ask is answered by AgentBox from what it knows, Tell goes to the agent,
+  // and Auto lets AgentBox decide, an instruction when unsure. Between turns a
+  // message starts the next one, so the choice only shows while one runs.
+  const [intent, setIntent] = useState<Intent>('auto');
+  useEffect(() => {
+    if (!busy) setIntent('auto');
+  }, [busy]);
   const send = useMutation({
-    mutationFn: (message: { text: string; images: Pending[] }) => {
+    mutationFn: (message: { text: string; images: Pending[]; intent?: Intent }) => {
       const { images, files } = uploads(message.images, !session?.noImages);
-      return api.sendChat(agent.ref, withPicks(message.text, message.images.filter(isElement)), images, files);
+      return api.sendChat(agent.ref, withPicks(message.text, message.images.filter(isElement)), images, files, message.intent ?? 'auto');
     },
     onMutate: () => {
       setSendError(null);
       setText('');
       setImages([]);
+      setIntent('auto');
       onSent();
     },
     // A message that didn't go comes back to the composer, and why stays
@@ -350,7 +359,7 @@ export function Composer({
       setImages([]);
       return;
     }
-    send.mutate({ text: text.trim(), images });
+    send.mutate({ text: text.trim(), images, intent: busy ? intent : 'auto' });
   };
   const pick = (item: SlashItem) => {
     setText(item.kind === 'skill' ? `$${item.skill.name} ` : `/${item.command.name} `);
@@ -748,6 +757,7 @@ export function Composer({
           </Tip>
           <SessionOptions agent={agent} session={session} />
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {busy && !asleep && <IntentChoice value={intent} onChange={setIntent} tool={tool} />}
             <ContextMeter session={session} />
             {busy && (
               <Tip label={t('common.stop')}>
@@ -776,6 +786,36 @@ export function Composer({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+type Intent = 'auto' | 'ask' | 'tell';
+
+const intents: { value: Intent; label: MessageKey; tip: MessageKey }[] = [
+  { value: 'auto', label: 'chat.composer.intent.auto', tip: 'chat.composer.intent.autoTip' },
+  { value: 'ask', label: 'chat.composer.intent.ask', tip: 'chat.composer.intent.askTip' },
+  { value: 'tell', label: 'chat.composer.intent.tell', tip: 'chat.composer.intent.tellTip' },
+];
+
+// IntentChoice is Auto / Ask / Tell for a message sent mid-turn.
+function IntentChoice({ value, onChange, tool }: { value: Intent; onChange: (value: Intent) => void; tool: string }) {
+  const t = useT();
+  return (
+    <div role="radiogroup" aria-label={t('chat.composer.intent.label')} className="flex items-center rounded-full border border-line p-0.5 text-[11.5px]" data-chat-intent={value}>
+      {intents.map((it) => (
+        <Tip key={it.value} label={t(it.tip, { tool })}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={value === it.value}
+            onClick={() => onChange(it.value)}
+            className={cn('rounded-full px-2 py-0.5 transition-colors', value === it.value ? 'bg-brand-500/25 text-primary' : 'text-subtle hover:text-tertiary')}
+          >
+            {t(it.label)}
+          </button>
+        </Tip>
+      ))}
     </div>
   );
 }

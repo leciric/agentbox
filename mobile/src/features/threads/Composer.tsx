@@ -18,13 +18,19 @@ export function Composer({ chatRef, name, running, start }: { chatRef: string; n
   const session = useSession();
   const queryClient = useQueryClient();
   const [text, setText] = useState('');
+  // Ask / Tell / Auto for a message sent while the agent works (the side
+  // responder): Ask is answered by AgentBox without interrupting it.
+  const [intent, setIntent] = useState<Intent>('auto');
   const send = useMutation({
     mutationFn: async (message: string) => {
       // A lead that never ran starts with its first message.
       if (start) await start();
-      return api.sendMessage(chatRef, message);
+      return api.sendMessage(chatRef, message, running ? intent : 'auto');
     },
-    onMutate: () => setText(''),
+    onMutate: () => {
+      setText('');
+      setIntent('auto');
+    },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: chatKey(chatRef) }),
     onError: (err, message) => {
       setText(message);
@@ -35,14 +41,31 @@ export function Composer({ chatRef, name, running, start }: { chatRef: string; n
 
   if (!can(session, 'chat')) {
     return (
-      <View style={[styles.bar, { paddingBottom: insets.bottom + 10 }]}>
+      <View style={[styles.wrap, { paddingBottom: insets.bottom + 10 }]}>
         <Text style={styles.cant}>{t('mobile.chat.cantChat')}</Text>
       </View>
     );
   }
   const empty = !text.trim();
   return (
-    <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
+    <View style={[styles.wrap, { paddingBottom: insets.bottom + 8 }]}>
+      {running && (
+        <View style={styles.intents} accessibilityRole="radiogroup" accessibilityLabel={t('chat.composer.intent.label')}>
+          {intents.map((it) => (
+            <Pressable
+              key={it.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: intent === it.value }}
+              accessibilityHint={t(it.tip, { tool: name })}
+              onPress={() => setIntent(it.value)}
+              style={[styles.intent, intent === it.value && styles.intentOn]}
+            >
+              <Text style={[styles.intentText, intent === it.value && styles.intentTextOn]}>{t(it.label)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+    <View style={styles.bar}>
       <TextInput
         value={text}
         onChangeText={setText}
@@ -62,11 +85,26 @@ export function Composer({ chatRef, name, running, start }: { chatRef: string; n
         </Pressable>
       )}
     </View>
+    </View>
   );
 }
 
+type Intent = 'auto' | 'ask' | 'tell';
+
+const intents = [
+  { value: 'auto', label: 'chat.composer.intent.auto', tip: 'chat.composer.intent.autoTip' },
+  { value: 'ask', label: 'chat.composer.intent.ask', tip: 'chat.composer.intent.askTip' },
+  { value: 'tell', label: 'chat.composer.intent.tell', tip: 'chat.composer.intent.tellTip' },
+] as const;
+
 const styles = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
+  wrap: { paddingHorizontal: 10, paddingTop: 8, gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
+  bar: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  intents: { flexDirection: 'row', gap: 6 },
+  intent: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
+  intentOn: { backgroundColor: colors.brandSoft, borderColor: colors.brand400 },
+  intentText: { color: colors.subtle, fontSize: 12.5 },
+  intentTextOn: { color: colors.title },
   input: { flex: 1, maxHeight: 140, minHeight: 40, color: colors.primary, backgroundColor: colors.surface, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },
   send: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.brand500, alignItems: 'center', justifyContent: 'center' },
   arrow: { color: colors.title, fontSize: 20, fontWeight: '700', marginTop: -2 },

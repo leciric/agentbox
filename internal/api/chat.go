@@ -146,7 +146,7 @@ type ChatItem struct {
 	ID string `json:"id"`
 	// Turn is the ID of the user message whose turn this item belongs to.
 	Turn string `json:"turn"`
-	Kind string `json:"kind"` // user, aside, assistant, thought, tool, plan, permission, subagent, compaction, notice or error
+	Kind string `json:"kind"` // user, aside, status, assistant, thought, tool, plan, permission, subagent, compaction, notice or error
 	Text string `json:"text,omitempty"`
 	// Images, on a user message or an aside, are the pictures sent with it.
 	Images []ChatImage `json:"images,omitempty"`
@@ -204,10 +204,63 @@ type ChatItem struct {
 	// Parent, on a message, thought or tool call a subagent made, is that
 	// subagent's card. The app nests the item under the card instead of
 	// showing it in the conversation itself.
-	Parent    string    `json:"parent,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Parent string `json:"parent,omitempty"`
+	// Status is set on a status question's item (kind "status"): a question
+	// about how the work is going, answered by AgentBox from what it already
+	// knows instead of by the agent. The item's Text is the question.
+	Status    *ChatStatus `json:"status,omitempty"`
+	CreatedAt time.Time   `json:"createdAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
 }
+
+// ChatStatus is a status question's answer (the side responder): the agent's
+// chat cheap model reads a snapshot of what AgentBox knows of the work — the
+// task, its todo list, its latest tool calls and messages, the diff and the
+// pull request — and answers from that alone. Neither the question nor the
+// answer ever reaches the working model, unless the user sends the question
+// on to it (POST .../chat/status/{item}/send).
+type ChatStatus struct {
+	State  string `json:"state"`            // ChatStatusAnswering, ChatStatusAnswered, ChatStatusFailed or ChatStatusSteered
+	Answer string `json:"answer,omitempty"` // once answered
+	// Error says why there is no answer, when State is failed.
+	Error string `json:"error,omitempty"`
+	// AsOf is when the newest thing the snapshot held happened: what the
+	// answer is as old as.
+	AsOf *time.Time `json:"asOf,omitempty"`
+	// Model is the model that answered, as the tool reported it.
+	Model string `json:"model,omitempty"`
+	// Asked says the user chose Ask in the composer; without it, AgentBox
+	// worked out that the message was a question.
+	Asked bool `json:"asked,omitempty"`
+	// SentItem is the message the question became when the user sent it on
+	// to the agent: an aside of the running turn, or the turn it started.
+	SentItem string `json:"sentItem,omitempty"`
+}
+
+// What became of a status question.
+const (
+	ChatStatusAnswering = "answering" // the cheap model is reading the snapshot
+	ChatStatusAnswered  = "answered"
+	ChatStatusFailed    = "failed"
+	// ChatStatusSteered is a message AgentBox looked at and found to be an
+	// instruction: it went to the agent as an aside instead, and this item is
+	// hidden.
+	ChatStatusSteered = "steered"
+)
+
+// What a message sent to a chat is (ChatMessageRequest.Intent).
+const (
+	// ChatIntentTell is an instruction for the agent: steered into the
+	// running turn, or a turn of its own. "" means the same, so every caller
+	// that isn't the composer keeps doing what it did.
+	ChatIntentTell = "tell"
+	// ChatIntentAsk is a question about how the work is going, answered by
+	// AgentBox from what it knows without interrupting the agent.
+	ChatIntentAsk = "ask"
+	// ChatIntentAuto is a plain send from the composer: while a turn runs,
+	// AgentBox decides between the two, and an instruction when unsure.
+	ChatIntentAuto = "auto"
+)
 
 // ChatProjectMessage is a message one project's lead sent another's
 // (message_project, reply_project), or an alignment between them settled:
@@ -392,6 +445,8 @@ type ChatMessageRequest struct {
 	Text   string            `json:"text"`
 	Images []ChatImageUpload `json:"images,omitempty"`
 	Files  []ChatFileUpload  `json:"files,omitempty"`
+	// Intent is ChatIntentAsk, ChatIntentTell or ChatIntentAuto; "" is tell.
+	Intent string `json:"intent,omitempty"`
 }
 
 // ChatImage is a picture sent with a message. Its bytes are kept in a file

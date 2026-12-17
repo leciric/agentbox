@@ -58,6 +58,11 @@ const asideStartTimeout = startTimeout
 // else; everything that would need permission is refused, because there is
 // nobody watching this session to say yes.
 func (m *Manager) AskAside(ctx context.Context, a state.Agent, model, ask string) (answer, ranOn string, err error) {
+	return m.askAside(ctx, a, model, ask, state.TokensConsolidation)
+}
+
+// askAside is AskAside with what its tokens go in the ledger as.
+func (m *Manager) askAside(ctx context.Context, a state.Agent, model, ask, kind string) (answer, ranOn string, err error) {
 	if m.Launch == nil {
 		return "", "", errNoSession
 	}
@@ -111,7 +116,7 @@ func (m *Manager) AskAside(ctx context.Context, a state.Agent, model, ask string
 	if model != "" {
 		set, err := setAsideModel(start, conn, session.SessionID, options, model)
 		if err != nil {
-			return "", "", fmt.Errorf("%s wouldn't distil on %q: %w", ToolNames[a.AI], model, err)
+			return "", "", fmt.Errorf("%s wouldn't run a hidden prompt on %q: %w", ToolNames[a.AI], model, err)
 		}
 		ranOn = set
 	}
@@ -128,7 +133,7 @@ func (m *Manager) AskAside(ctx context.Context, a state.Agent, model, ask string
 	// whole round trip is what's timed.
 	if rows := tokenRows(state.TokenRow{
 		Project: a.Project, Agent: a.Name, AgentID: a.ID, AI: a.AI, Session: session.SessionID,
-		Turn: newID(), Kind: state.TokensConsolidation, At: m.now(),
+		Turn: newID(), Kind: kind, At: m.now(),
 	}, res.ByModel(ranOn), ranOn, h.cost(), time.Since(started).Milliseconds()); len(rows) > 0 {
 		go m.recordTokens(rows)
 	}

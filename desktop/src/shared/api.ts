@@ -2126,6 +2126,7 @@ export interface ChatItem {
   finished?: string[];
   group?: string;
   parent?: string;
+  status?: ChatStatus;
   createdAt: string;
   updatedAt: string;
 }
@@ -2190,6 +2191,16 @@ export interface ChatCompaction {
   state: string;
   waiting?: number;
   error?: string;
+}
+
+export interface ChatStatus {
+  state: string;
+  answer?: string;
+  error?: string;
+  asOf?: string;
+  model?: string;
+  asked?: boolean;
+  sentItem?: string;
 }
 
 export interface ChatProjectMessage {
@@ -2298,6 +2309,7 @@ export interface ChatMessageRequest {
   text: string;
   images?: ChatImageUpload[];
   files?: ChatFileUpload[];
+  intent?: string;
 }
 
 export interface ChatImage {
@@ -3220,6 +3232,14 @@ export const TokensTurn = "turn";
 export const TokensBackground = "background";
 export const TokensCompaction = "compaction";
 export const TokensConsolidation = "consolidation";
+export const TokensStatus = "status";
+export const ChatStatusAnswering = "answering";
+export const ChatStatusAnswered = "answered";
+export const ChatStatusFailed = "failed";
+export const ChatStatusSteered = "steered";
+export const ChatIntentTell = "tell";
+export const ChatIntentAsk = "ask";
+export const ChatIntentAuto = "auto";
 export const FeatureDesktopOpen = "desktop.open";
 export const FeatureTerminalOpen = "terminal.open";
 export const FeatureAndroidOpen = "android.open";

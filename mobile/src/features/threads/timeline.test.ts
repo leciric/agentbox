@@ -32,3 +32,21 @@ test('work between messages folds into one row, live while any of it runs', () =
   assert.ok(settled.kind === 'work' && settled.items.length === 2 && !settled.live);
   assert.ok(running.kind === 'work' && running.live);
 });
+
+test('a status question is a row of its own; a steered one is hidden', () => {
+  const rows = timelineRows({
+    agent: 'web/a',
+    seq: 1,
+    session: { state: 'running', tool: 'claude', options: [], commands: [] },
+    items: [
+      item('u1', 'user', { text: 'fix it' }),
+      item('s1', 'status', { text: 'status?', status: { state: 'answered', answer: 'Running tests.' } }),
+      item('s2', 'status', { text: 'why?', hidden: true, status: { state: 'steered' } }),
+      item('a1', 'aside', { text: 'why?' }),
+    ],
+  });
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['user', 'status', 'user'],
+  );
+});

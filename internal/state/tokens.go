@@ -28,6 +28,8 @@ const (
 	// TokensConsolidation is distilling a project's events into memories
 	// (D76, D78).
 	TokensConsolidation = api.TokensConsolidation
+	// TokensStatus is the side responder answering a status question.
+	TokensStatus = api.TokensStatus
 )
 
 // TokenRow is one line of the ledger: what one model spent in one turn.

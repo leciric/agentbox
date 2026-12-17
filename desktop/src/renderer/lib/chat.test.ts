@@ -709,3 +709,16 @@ test('agentPermissionState reads an agent request a lead shows as its outcome fo
   assert.equal(agentPermissionState(p('reject')), 'denied');
   assert.equal(agentPermissionState(p('cancelled')), 'gone');
 });
+
+test('a status question shows as its own row, stays when the turn folds, and a steered one is gone', () => {
+  const user = item({ id: 'u', kind: 'user', turn: 'u', text: 'fix it', result: { state: 'completed', endedAt: '2026-01-01T00:05:00Z' } as T.ChatTurnResult });
+  const work = item({ kind: 'tool', turn: 'u', tool: tool({ status: 'completed' }) });
+  const asked = item({ id: 's1', kind: 'status', turn: 'u', text: 'how is it going?', status: { state: 'answered', answer: 'Tests pass.' } });
+  const steered = item({ id: 's2', kind: 'status', turn: 'u', text: 'why?', hidden: true, status: { state: 'steered', sentItem: 'a' } });
+  const rows = timelineRows(thread([user, work, asked, steered, item({ kind: 'assistant', turn: 'u', text: 'Done.' })]), new Set());
+  assert.deepEqual(
+    rows.filter((r) => r.type !== 'fold').map((r) => r.type),
+    ['user', 'status', 'assistant'],
+  );
+  assert.equal(rows.find((r) => r.type === 'status')?.key, 's1');
+});
