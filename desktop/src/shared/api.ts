@@ -40,6 +40,7 @@ export interface SpeechStatus {
   runtime: SpeechModel;
   models: SpeechModel[];
   cloud: SpeechCloud[];
+  model: string;
   dictation: boolean;
   readAloud: boolean;
 }

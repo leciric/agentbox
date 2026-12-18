@@ -333,6 +333,18 @@ export const api = {
   // The user's customization of the app's look (lib/customization.ts): what
   // a chat's appearance tool changes, and Settings resets.
   customization: () => call<T.CustomizationStatus>('GET', '/v1/customization'),
+  // Dictation and read aloud, run by the daemon (internal/speech): the app
+  // records and plays, and sends WAV as base64 inside JSON.
+  speech: () => call<T.SpeechStatus>('GET', '/v1/speech'),
+  updateSpeech: (req: T.UpdateSpeechRequest) => call<T.SpeechStatus>('PATCH', '/v1/speech', req),
+  downloadSpeechModel: (id: string) => call<T.SpeechStatus>('POST', `/v1/speech/models/${encodeURIComponent(id)}`),
+  removeSpeechModel: (id: string) => call<T.SpeechStatus>('DELETE', `/v1/speech/models/${encodeURIComponent(id)}`),
+  setSpeechKey: (provider: string, value: string) =>
+    value
+      ? call<T.SpeechStatus>('PUT', `/v1/speech/keys/${encodeURIComponent(provider)}`, { value } satisfies T.SpeechKeyRequest)
+      : call<T.SpeechStatus>('DELETE', `/v1/speech/keys/${encodeURIComponent(provider)}`),
+  transcribe: (req: T.TranscribeRequest) => call<T.Transcription>('POST', '/v1/speech/transcribe', req),
+  synthesize: (req: T.SynthesizeRequest) => call<T.Synthesis>('POST', '/v1/speech/synthesize', req),
   resetCustomization: () => call<T.CustomizationStatus>('DELETE', '/v1/customization'),
   projects: () => call<T.Project[]>('GET', '/v1/projects'),
   // project is one project with its envFiles, which the list leaves empty.

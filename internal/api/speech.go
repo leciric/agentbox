@@ -80,6 +80,9 @@ type SpeechStatus struct {
 	Runtime SpeechModel   `json:"runtime"`
 	Models  []SpeechModel `json:"models"`
 	Cloud   []SpeechCloud `json:"cloud"`
+	// Model is the local model dictation uses now: the chosen one when it's
+	// downloaded, else the first that is ("" for none).
+	Model string `json:"model"`
 	// Dictation is whether a recording can be transcribed now, with the
 	// chosen engine. When it can't, the app falls back to the browser's
 	// own recogniser where it has one.

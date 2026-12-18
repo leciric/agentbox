@@ -62,6 +62,9 @@ func (s *Server) speechStatus(ctx context.Context) (api.SpeechStatus, error) {
 	for _, p := range speech.Providers {
 		out.Cloud = append(out.Cloud, api.SpeechCloud{Provider: p.ID, Name: p.Name, KeySet: s.speechKey(ctx, p.ID) != ""})
 	}
+	if out.Local && s.speech.RuntimeReady() {
+		out.Model = s.speech.TranscriptionModel(settings)
+	}
 	if settings.Engine == api.SpeechEngineLocal {
 		out.Dictation = out.Local && s.speech.RuntimeReady() && s.speech.TranscriptionModel(settings) != ""
 	} else {

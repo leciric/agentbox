@@ -61,6 +61,7 @@ pub struct SpeechStatus {
     pub models: Vec<SpeechModel>,
     #[serde(deserialize_with = "nullable")]
     pub cloud: Vec<SpeechCloud>,
+    pub model: String,
     pub dictation: bool,
     #[serde(rename = "readAloud")]
     pub read_aloud: bool,

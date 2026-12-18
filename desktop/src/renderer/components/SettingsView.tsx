@@ -122,6 +122,7 @@ import { SettingNote, SettingRow } from "./ui/settings";
 import { Input, Label } from "./ui/input";
 import { Switch } from "./ui/switch";
 import { DoNotDisturbSetting, ChimeVolume, NotificationKinds, NotificationModeChoice } from "./NotificationSettings";
+import { CloudKeys, DictationEngine, ReadAloudVoice, SpeechLanguage, SpeechModels } from "./SpeechSettings";
 import { defaults as notifyDefaults, usePrefs, useDnd } from "../lib/notifyPrefs";
 import { setGroupIdle, useGroupIdle } from "../lib/groupIdle";
 import { chosenEditor, setPickedEditor, useEditors, usePickedEditor } from "../lib/editor";
@@ -1290,6 +1291,62 @@ function InstalledSettings({
               label: t("settings.reviewSound.volume"),
               keywords: t("settings.entry.review-sound.keywords"),
               render: () => <ChimeVolume />,
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: "speech",
+      title: t("settings.section.speech.title"),
+      description: t("settings.section.speech.description"),
+      scope: "installation",
+      groups: [
+        {
+          id: "dictation",
+          title: t("settings.group.dictation.title"),
+          entries: [
+            {
+              id: "speech-engine",
+              label: t("speech.engine.label"),
+              keywords: t("settings.entry.speech.keywords"),
+              render: () => <DictationEngine />,
+            },
+            {
+              id: "speech-models",
+              label: t("speech.models.transcription"),
+              keywords: t("settings.entry.speech.keywords"),
+              render: () => <SpeechModels kind="transcription" />,
+            },
+            {
+              id: "speech-language",
+              label: t("speech.language.label"),
+              keywords: t("settings.entry.speech.keywords"),
+              render: () => <SpeechLanguage />,
+            },
+            {
+              id: "speech-keys",
+              label: t("speech.keys.title"),
+              keywords: t("settings.entry.speech-keys.keywords"),
+              render: () => <CloudKeys />,
+            },
+          ],
+        },
+        {
+          id: "read-aloud",
+          title: t("settings.group.readAloud.title"),
+          entries: [
+            {
+              id: "speech-voice",
+              label: t("speech.voice.label"),
+              keywords: t("settings.entry.read-aloud.keywords"),
+              render: () => <ReadAloudVoice />,
+            },
+            {
+              id: "speech-voices",
+              label: t("speech.models.voices"),
+              keywords: t("settings.entry.read-aloud.keywords"),
+              render: () => <SpeechModels kind="voice" />,
             },
           ],
         },

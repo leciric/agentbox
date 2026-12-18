@@ -28,6 +28,7 @@ import { latestFinishes } from '../../lib/finished';
 import { latestGroupNotes } from '../../lib/groups';
 import { isLeadRef } from '../../lib/pages';
 import { ScheduledRunChip } from './ScheduledRunChip';
+import { ReadAloudButton } from './ReadAloud';
 import { StatusAnswer } from './StatusAnswer';
 import { GoalRow } from '../GoalChip';
 import { ProjectMessageCard } from './ProjectMessageCard';
@@ -513,6 +514,7 @@ function Meta({ item, className }: { item: T.ChatItem; className?: string }) {
       >
         {copied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
       </button>
+      {item.kind === 'assistant' && !item.streaming && !!item.text && <ReadAloudButton id={item.id} text={item.text} />}
           </div>
   );
 }
