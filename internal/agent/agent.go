@@ -1025,8 +1025,16 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	// The base image can't be swapped for a new one while it is copied, and
 	// a copy started during a swap waits for the new one.
 	release := func() {}
-	if source == image.SnapshotRef() {
+	switch base := ProjectBaseInstance(a.Project); source {
+	case image.SnapshotRef():
 		release = image.UseBase()
+	case base + "/" + projectBaseSnapshot:
+		// A base an earlier release saved can still mount the agent it was
+		// saved from, which Incus refuses to copy once that agent is gone.
+		if err := m.cleanBase(cleanup, base); err != nil {
+			return "copying the base", err
+		}
+		release = useProjectBase()
 	}
 	err := run(func(ctx context.Context, c stepRuntime) error { return c.Copy(ctx, source, a.Instance) })
 	release()
@@ -1040,18 +1048,12 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 		return "copying the base", err
 	}
 	var steps []incusStep
-	// A copy of another agent brings that agent's devices along: replace them.
-	for _, device := range copiedDevices {
-		if _, ok := copied.Devices[device]; ok {
-			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
-		}
-	}
-	// And its node_modules, which ensureNodeModules mounts this agent's own of,
-	// and its .git mounts, which point at that agent's worktree.
-	for device := range copied.Devices {
-		if strings.HasPrefix(device, nodeModulesDevice) || (isGitDevice(device) && !slices.Contains(copiedDevices, device)) {
-			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
-		}
+	// A copy of another agent brings that agent's devices along: its worktree,
+	// its .git mounts (its own folder under .git/worktrees among them), its
+	// sockets, node_modules and target/. This agent gets its own of each below
+	// or as it starts.
+	for _, device := range agentDevices(copied.Devices) {
+		steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 	}
 	steps = append(steps,
 		setConfig(a.Instance, "raw.idmap="+image.IDMap(m.User)),

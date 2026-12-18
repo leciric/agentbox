@@ -364,13 +364,27 @@ type Details struct {
 
 // Details reads an instance's own configuration and devices in one query, for
 // callers that want both: build and SaveBase each look at the devices a copy
-// brought along and at the limits baked into it.
+// brought along and at the limits baked into it. instance may also be one of
+// its snapshots, "instance/snapshot": what a copy made from it would start
+// with.
 func (c Client) Details(ctx context.Context, instance string) (Details, error) {
-	args := []string{"query", "/1.0/instances/" + instance}
+	path := "/1.0/instances/" + instance
+	name, snapshot, isSnapshot := strings.Cut(instance, "/")
+	if isSnapshot {
+		path = "/1.0/instances/" + name + "/snapshots/" + snapshot
+	}
+	args := []string{"query", path}
 	if !c.cli() {
 		var d Details
 		s, err := c.server(ctx)
-		if err == nil {
+		switch {
+		case err != nil:
+		case isSnapshot:
+			var snap *api.InstanceSnapshot
+			if snap, _, err = s.GetInstanceSnapshot(name, snapshot); err == nil {
+				d = Details{Config: snap.Config, ExpandedConfig: snap.ExpandedConfig, Devices: snap.Devices}
+			}
+		default:
 			var inst *api.Instance
 			if inst, _, err = s.GetInstance(instance); err == nil {
 				d = Details{Config: inst.Config, ExpandedConfig: inst.ExpandedConfig, Devices: inst.Devices}
