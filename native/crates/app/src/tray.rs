@@ -627,6 +627,18 @@ impl Tray {
     /// (Linux without libayatana-appindicator3, which it loads at run time
     /// and panics without).
     pub fn new() -> Option<Self> {
+        // That panic is expected and said below in one line: keep its
+        // message and backtrace off stderr, and every other panic on it.
+        let prev = std::sync::Arc::new(std::panic::take_hook());
+        let hook = prev.clone();
+        std::panic::set_hook(Box::new(move |info| {
+            let appindicator = info
+                .location()
+                .is_some_and(|l| l.file().contains("appindicator"));
+            if !appindicator {
+                hook(info);
+            }
+        }));
         let built = std::panic::catch_unwind(|| {
             tray_icon::TrayIconBuilder::new()
                 .with_id("agentbox")
@@ -636,6 +648,10 @@ impl Tray {
                 .with_menu_on_left_click(!cfg!(windows))
                 .build()
         });
+        let _ = std::panic::take_hook();
+        if let Ok(prev) = std::sync::Arc::try_unwrap(prev) {
+            std::panic::set_hook(prev);
+        }
         match built {
             Ok(Ok(icon)) => Some(Self {
                 icon,

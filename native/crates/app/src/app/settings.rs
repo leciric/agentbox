@@ -487,11 +487,23 @@ fn group(id: &'static str, title: &str, entries: Vec<Entry>) -> Group {
     }
 }
 
+/// section_text is a section's title or description: the shared catalog's,
+/// or the native catalog's for a section the desktop app has folded into
+/// another (Phone and Other apps, now in its Computers).
+fn section_text(id: &str, what: &str) -> String {
+    let shared = format!("settings.section.{id}.{what}");
+    if agentbox_i18n::has(&shared) {
+        t(&shared)
+    } else {
+        t(&format!("native.{shared}"))
+    }
+}
+
 fn section(id: &str, nav: Option<&str>, groups: Vec<Group>) -> Section {
     Section {
         id: id.into(),
-        title: t(&format!("settings.section.{id}.title")),
-        description: t(&format!("settings.section.{id}.description")),
+        title: section_text(id, "title"),
+        description: section_text(id, "description"),
         nav: nav.map(t),
         project: false,
         later: groups.is_empty(),

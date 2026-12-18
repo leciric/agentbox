@@ -294,4 +294,8 @@ export const ptBRNative = {
   'native.vm.wsl.noVirtualization': 'O WSL não consegue iniciar uma distro WSL 2: a Plataforma de Máquina Virtual do Windows está desligada, ou a virtualização está desligada no firmware do computador. O AgentBox pode ativar a plataforma, com um aviso de administrador; depois o Windows precisa reiniciar.',
   'native.vm.wsl.noVirtualizationBios': 'Se ainda falhar depois de reiniciar, ative a virtualização (Intel VT-x ou AMD SVM) na BIOS/UEFI. Em Gerenciador de Tarefas → Desempenho → CPU aparece “Virtualização: Habilitado” quando está ativa.',
   'native.vm.wsl.turnOn': 'Ativar',
+  'native.settings.section.apps.description': 'Deixe um app como Claude Code, Cursor, Claude ou ChatGPT ver seus projetos e falar com os leads deles, por MCP: neste computador, pelo túnel que os celulares usam ou pelo seu hub.',
+  'native.settings.section.apps.title': 'Outros apps',
+  'native.settings.section.phone.description': 'Converse com seus projetos e agentes pelo celular.',
+  'native.settings.section.phone.title': 'Celular',
 };

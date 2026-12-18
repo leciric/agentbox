@@ -296,4 +296,8 @@ export const enUSNative = {
   'native.vm.wsl.noVirtualization': 'WSL can’t start a WSL 2 distro: Windows’ Virtual Machine Platform is off, or virtualization is off in your computer’s firmware. AgentBox can turn the platform on, with one administrator prompt; Windows then has to restart.',
   'native.vm.wsl.noVirtualizationBios': 'If it still fails after restarting, turn on virtualization (Intel VT-x or AMD SVM) in the BIOS/UEFI. Task Manager → Performance → CPU shows “Virtualization: Enabled” when it is.',
   'native.vm.wsl.turnOn': 'Turn it on',
+  'native.settings.section.apps.description': 'Let an app such as Claude Code, Cursor, Claude or ChatGPT see your projects and talk to their leads, over MCP: on this computer, through the tunnel phones use, or through your hub.',
+  'native.settings.section.apps.title': 'Other apps',
+  'native.settings.section.phone.description': 'Chat with your projects and agents from your phone.',
+  'native.settings.section.phone.title': 'Phone',
 };

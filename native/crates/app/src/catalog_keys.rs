@@ -109,3 +109,22 @@ fn every_key_the_app_names_is_in_a_catalog() {
         missing.join("\n")
     );
 }
+
+/// Settings' sections name their title and description by id
+/// (settings.rs section_text): each has both, in the shared catalog or the
+/// native one.
+#[test]
+fn every_settings_section_has_its_words() {
+    let src = include_str!("app/settings.rs");
+    let mut missing = Vec::new();
+    for part in src.split("section(\"").skip(1) {
+        let id = part.split('"').next().unwrap();
+        for what in ["title", "description"] {
+            let shared = format!("settings.section.{id}.{what}");
+            if !agentbox_i18n::has(&shared) && !agentbox_i18n::has(&format!("native.{shared}")) {
+                missing.push(shared);
+            }
+        }
+    }
+    assert!(missing.is_empty(), "sections shown with a raw key: {missing:?}");
+}
