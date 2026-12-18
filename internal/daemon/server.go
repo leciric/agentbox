@@ -262,6 +262,10 @@ type Server struct {
 	// Nil skips the review, which is what a test's daemon does unless it is
 	// about the review.
 	askReview func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (answer, ranOn string, err error)
+	// commentPR puts a comment on an agent's pull request, as the account
+	// the agent pushes with: where a finish review's verdict goes for
+	// whoever reviews the pull request next (commentReview).
+	commentPR func(ctx context.Context, a state.Agent, number int, body string) error
 	// askAdversarial is the model half of the adversarial review
 	// (adversarial.go): a prompt in a session of its own that may run the
 	// commands reviewCommandAllowed allows, answering with the commands it
@@ -843,6 +847,7 @@ func New(cfg Config) (*Server, error) {
 	s.askReview = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, error) {
 		return s.chat.AskAsideWith(ctx, a, model, prompt, state.TokensReview)
 	}
+	s.commentPR = s.commentOnPR
 	s.askAdversarial = func(ctx context.Context, a state.Agent, model string, prompt []acp.ContentBlock) (string, string, []string, error) {
 		return s.chat.AskAsideAllowing(ctx, a, model, prompt, state.TokensReview, reviewCommandAllowed)
 	}

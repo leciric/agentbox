@@ -324,7 +324,7 @@ function finishIcon(r: T.AgentReview): LucideIcon {
 
 function finishValue(t: Tr, r: T.AgentReview): string {
   const n = r.problems?.length ?? 0;
-  if (r.verdict === 'pass') return r.round > 1 ? t('review.case.passAfterFix') : t('review.case.pass');
+  if (r.verdict === 'pass') return r.round > 1 ? t('review.case.passAfterFix', { count: r.round - 1 }) : t('review.case.pass');
   if (r.verdict === 'problems') return r.sentBack ? t('review.case.sentBack', { count: n }) : t('review.case.problems', { count: n });
   return t('review.case.notRun');
 }
@@ -472,8 +472,15 @@ function FinishPanel({ review }: { review: T.AgentReview }) {
   const t = useT();
   const problems = review.problems ?? [];
   const earlier = review.earlier ?? [];
+  const notes = review.notes ?? [];
+  const pushback = review.pushback ?? [];
   return (
-    <Card title={`${t('review.case.finish')}: ${finishValue(t, review)}`} icon={finishIcon(review)} tone={finishTone(review)}>
+    <Card
+      title={`${t('review.case.finish')}: ${finishValue(t, review)}`}
+      icon={finishIcon(review)}
+      tone={finishTone(review)}
+      aside={review.rounds !== undefined && <span className="shrink-0 text-caption font-normal text-subtle">{t('review.finish.round', { round: review.round, rounds: review.rounds + 1 })}</span>}
+    >
       {review.model && <p className="text-caption text-subtle">{t('evidence.reviewOn', { model: review.model, count: review.images ?? 0 })}</p>}
       {problems.length > 0 && (
         <div className="grid gap-1">
@@ -491,6 +498,29 @@ function FinishPanel({ review }: { review: T.AgentReview }) {
           <ul className="grid list-disc gap-1 pl-5 text-ui text-secondary [overflow-wrap:anywhere]">
             {earlier.map((p, i) => (
               <li key={i}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {pushback.length > 0 && (
+        <div className="grid gap-1">
+          <span className="text-caption font-medium text-muted">{t('review.finish.pushback')}</span>
+          <ul className="grid list-disc gap-1 pl-5 text-ui text-secondary [overflow-wrap:anywhere]" data-review-finish-pushback>
+            {pushback.map((p, i) => (
+              <li key={i}>
+                {p.problem}
+                <span className="block text-caption text-subtle">{t('review.finish.reason', { reason: p.reason })}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div className="grid gap-1">
+          <span className="text-caption font-medium text-muted">{t('review.finish.notes')}</span>
+          <ul className="grid list-disc gap-1 pl-5 text-ui text-subtle [overflow-wrap:anywhere]" data-review-finish-notes>
+            {notes.map((n, i) => (
+              <li key={i}>{n}</li>
             ))}
           </ul>
         </div>
