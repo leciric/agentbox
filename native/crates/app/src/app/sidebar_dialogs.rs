@@ -1247,6 +1247,10 @@ impl AppView {
                                 .right(px(16.) + if gutter { controls::SCROLLBAR } else { px(0.) })
                                 .p_1()
                                 .rounded_md()
+                                // It stays put while the sheet scrolls under
+                                // it: on the dialog's own ground, so key caps
+                                // don't show through it.
+                                .bg(theme::modal())
                                 .cursor_pointer()
                                 .text_color(theme::subtle())
                                 .hover(|s| {

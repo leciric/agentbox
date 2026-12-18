@@ -307,7 +307,9 @@ impl AppView {
                     .child(nav)
                     .child(
                         div()
-                            .id("agent-settings-body")
+                            // One scroll per section: Connectors doesn't
+                            // open where Secrets was scrolled to.
+                            .id(SharedString::from(format!("agent-settings-body-{}", s.section)))
                             .flex_1()
                             .min_w_0()
                             .h_full()
