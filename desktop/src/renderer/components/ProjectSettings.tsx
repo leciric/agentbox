@@ -362,6 +362,22 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               render: () => <ReviewFinishesToggle project={project} />,
             },
             {
+              id: 'review-model',
+              description: t('defaults.project.reviewModelDescription'),
+              label: t('defaults.project.reviewModelLabel'),
+              keywords: t('defaults.project.reviewModelKeywords'),
+              modified: project.reviewModel !== '',
+              render: () => <ReviewModelPicker project={project} />,
+            },
+            {
+              id: 'review-rounds',
+              description: t('defaults.project.reviewRoundsDescription'),
+              label: t('defaults.project.reviewRoundsLabel'),
+              keywords: t('defaults.project.reviewRoundsKeywords'),
+              modified: project.reviewRounds !== defaultReviewRounds,
+              render: () => <ReviewRoundsPicker project={project} />,
+            },
+            {
               id: 'settle-sessions',
               description: t('defaults.project.settleDescription'),
               label: t('defaults.project.settleLabel'),
@@ -1651,6 +1667,73 @@ function ReviewFinishesToggle({ project }: { project: T.Project }) {
       description={t('defaults.project.reviewDescription')}
       details={t('defaults.project.reviewDetails')}
       control={<Switch id="project-review-finishes" data-project-review-finishes checked={on} onCheckedChange={(next) => save.mutate(next)} />}
+    />
+  );
+}
+
+// The finish review's reviewer (internal/daemon/finishreview.go): the
+// models a project may pick for it ("" is the review's own default, Sonnet
+// on Claude Code), and how many times it sends work back, 2 by default.
+const reviewModels = ['', 'sonnet', 'opus', 'haiku'];
+const defaultReviewRounds = 2;
+const reviewRoundChoices = [0, 1, 2, 3, 4, 5];
+
+// useReviewerSave saves a project's reviewer settings.
+function useReviewerSave(project: T.Project) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (req: Pick<T.UpdateProjectRequest, 'reviewModel' | 'reviewRounds'>) => api.updateProject(project.name, req),
+    onSuccess: async (updated) => {
+      toast(t('defaults.project.reviewerToast', { name: updated.name }));
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+}
+
+// ReviewModelPicker picks the model the finish review runs on.
+function ReviewModelPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const save = useReviewerSave(project);
+  const value = save.isPending && save.variables.reviewModel !== undefined ? save.variables.reviewModel : project.reviewModel;
+  return (
+    <SettingRow
+      label={t('defaults.project.reviewModelLabel')}
+      description={t('defaults.project.reviewModelDescription')}
+      details={t('defaults.project.reviewModelDetails')}
+      control={
+        <Select id="project-review-model" data-project-review-model aria-label={t('defaults.project.reviewModelLabel')} value={value} disabled={save.isPending || !project.reviewFinishes} onChange={(v) => save.mutate({ reviewModel: v })}>
+          {[...new Set([...reviewModels, value])].map((model) => (
+            <SelectOption key={model} value={model}>
+              {model === '' ? t('defaults.project.reviewModelDefault') : model}
+            </SelectOption>
+          ))}
+        </Select>
+      }
+    />
+  );
+}
+
+// ReviewRoundsPicker picks how many times the finish review sends work back.
+function ReviewRoundsPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const save = useReviewerSave(project);
+  const value = save.isPending && save.variables.reviewRounds !== undefined ? save.variables.reviewRounds : project.reviewRounds;
+  return (
+    <SettingRow
+      label={t('defaults.project.reviewRoundsLabel')}
+      description={t('defaults.project.reviewRoundsDescription')}
+      details={t('defaults.project.reviewRoundsDetails')}
+      control={
+        <Select id="project-review-rounds" data-project-review-rounds aria-label={t('defaults.project.reviewRoundsLabel')} value={String(value)} disabled={save.isPending || !project.reviewFinishes} onChange={(v) => save.mutate({ reviewRounds: Number(v) })}>
+          {reviewRoundChoices.map((n) => (
+            <SelectOption key={n} value={String(n)}>
+              {n === 0 ? t('defaults.project.reviewRoundsNever') : t('defaults.project.reviewRoundsCount', { count: n })}
+            </SelectOption>
+          ))}
+        </Select>
+      }
     />
   );
 }

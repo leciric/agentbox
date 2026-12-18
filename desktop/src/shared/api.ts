@@ -48,6 +48,8 @@ export interface Project {
   pickUpIssues: boolean;
   pullRequests: boolean;
   reviewFinishes: boolean;
+  reviewModel: string;
+  reviewRounds: number;
   denyRules: boolean;
   placement?: string;
   prWatching: boolean;
@@ -176,6 +178,8 @@ export interface UpdateProjectRequest {
   pickUpIssues?: boolean;
   pullRequests?: boolean;
   reviewFinishes?: boolean;
+  reviewModel?: string;
+  reviewRounds?: number;
   denyRules?: boolean;
   placement?: string;
 }
@@ -2929,13 +2933,21 @@ export interface FlaggedFile {
 export interface AgentReview {
   verdict: string;
   problems?: string[];
+  notes?: string[];
   round: number;
+  rounds?: number;
+  pushback?: ReviewPushback[];
   sentBack?: boolean;
   earlier?: string[];
   finish: string;
   model?: string;
   images?: number;
   note?: string;
+}
+
+export interface ReviewPushback {
+  problem: string;
+  reason: string;
 }
 
 export interface AdversarialReview {

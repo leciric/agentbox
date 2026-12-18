@@ -207,6 +207,12 @@ type Project struct {
 	// pull request and media, and what it finds goes back to the agent once
 	// (AgentReview). On by default.
 	ReviewFinishes bool `json:"reviewFinishes"`
+	// ReviewModel is the model the finish review runs on, as the agents' AI
+	// tool names it ("sonnet"); "" is the review's default for the tool.
+	ReviewModel string `json:"reviewModel"`
+	// ReviewRounds is how many times the finish review sends an agent's work
+	// back to be fixed before the project's chat is told what is left.
+	ReviewRounds int `json:"reviewRounds"`
 	// DenyRules is whether the project's Claude Code agents start with
 	// AgentBox's default deny rules in their settings: no git reset --hard,
 	// git clean, git checkout --, git restore, git stash drop or clear, gh pr
@@ -508,6 +514,11 @@ type UpdateProjectRequest struct {
 	// ReviewFinishes turns on or off reviewing an agent's work before the
 	// project's chat hears it finished.
 	ReviewFinishes *bool `json:"reviewFinishes,omitempty"`
+	// ReviewModel sets the Project's; "" goes back to the default.
+	ReviewModel *string `json:"reviewModel,omitempty"`
+	// ReviewRounds sets the Project's, 0 to MaxReviewRounds; -1 goes back to
+	// the default.
+	ReviewRounds *int `json:"reviewRounds,omitempty"`
 	// DenyRules turns AgentBox's default deny rules on or off for the
 	// project's Claude Code agents, from each one's next chat or start.
 	DenyRules *bool `json:"denyRules,omitempty"`
@@ -3234,19 +3245,30 @@ const (
 )
 
 // AgentReview is the review of an agent's work that runs as it finishes,
-// before the project's chat is told (Project.ReviewFinishes): a cheaper model
-// reads the agent's task, its diff, its pull request's description and its
-// media, screenshots and recordings' frames as images, and passes the work
-// or names what is wrong with it. Problems go back to the agent once; the
-// chat hears the finish after a pass, or after the second review either way.
+// before the project's chat is told (Project.ReviewFinishes): a session that
+// never saw the agent's conversation reads its task, its diff, its pull
+// request's description, its media (screenshots and recordings' frames, as
+// images) and the repository's REVIEW.md, and passes the work or names what
+// is wrong with it. Problems go back to the agent, up to Rounds times; the
+// chat hears the finish after a pass, or once the rounds are spent with
+// whatever is left.
 type AgentReview struct {
 	// Verdict is AgentReviewPass, AgentReviewProblems, or AgentReviewError
 	// when the review couldn't be made (Note says why).
 	Verdict  string   `json:"verdict"`
 	Problems []string `json:"problems,omitempty"`
+	// Notes are the review's style notes, at most five: never blocking, and
+	// never a reason to send the work back.
+	Notes []string `json:"notes,omitempty"`
 	// Round is 1 for the review of a finish, 2 for the review of the finish
-	// that followed problems sent back.
+	// that followed problems sent back, and so on.
 	Round int `json:"round"`
+	// Rounds is how many times the project's review sends work back
+	// (Project.ReviewRounds), as it was when this review ran.
+	Rounds int `json:"rounds,omitempty"`
+	// Pushback is what the agent disputed of the problems sent back to it,
+	// with its reasons, which this review weighed.
+	Pushback []ReviewPushback `json:"pushback,omitempty"`
 	// SentBack is set when these problems went to the agent to fix; unset on
 	// problems the chat was told of instead.
 	SentBack bool `json:"sentBack,omitempty"`
@@ -3259,6 +3281,13 @@ type AgentReview struct {
 	// Images is how many screenshots and recording frames it looked at.
 	Images int    `json:"images,omitempty"`
 	Note   string `json:"note,omitempty"`
+}
+
+// ReviewPushback is an agent disputing a problem its finish review sent back:
+// the problem, as sent, and why the agent says it is wrong.
+type ReviewPushback struct {
+	Problem string `json:"problem"`
+	Reason  string `json:"reason"`
 }
 
 // The verdicts of an AgentReview.

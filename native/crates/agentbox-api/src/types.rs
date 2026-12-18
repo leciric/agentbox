@@ -91,6 +91,10 @@ pub struct Project {
     pub pull_requests: bool,
     #[serde(rename = "reviewFinishes")]
     pub review_finishes: bool,
+    #[serde(rename = "reviewModel")]
+    pub review_model: String,
+    #[serde(rename = "reviewRounds")]
+    pub review_rounds: i64,
     #[serde(rename = "denyRules")]
     pub deny_rules: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -336,6 +340,10 @@ pub struct UpdateProjectRequest {
     pub pull_requests: Option<bool>,
     #[serde(rename = "reviewFinishes", skip_serializing_if = "Option::is_none")]
     pub review_finishes: Option<bool>,
+    #[serde(rename = "reviewModel", skip_serializing_if = "Option::is_none")]
+    pub review_model: Option<String>,
+    #[serde(rename = "reviewRounds", skip_serializing_if = "Option::is_none")]
+    pub review_rounds: Option<i64>,
     #[serde(rename = "denyRules", skip_serializing_if = "Option::is_none")]
     pub deny_rules: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4919,7 +4927,13 @@ pub struct AgentReview {
     pub verdict: String,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub problems: Vec<String>,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub notes: Vec<String>,
     pub round: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub rounds: i64,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub pushback: Vec<ReviewPushback>,
     #[serde(rename = "sentBack", skip_serializing_if = "is_empty")]
     pub sent_back: bool,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
@@ -4931,6 +4945,13 @@ pub struct AgentReview {
     pub images: i64,
     #[serde(skip_serializing_if = "is_empty")]
     pub note: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewPushback {
+    pub problem: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

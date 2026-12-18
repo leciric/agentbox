@@ -2382,6 +2382,11 @@ var migrations = []string{
 	// CommitEmail); empty follows the GitHub account its agents push with.
 	`ALTER TABLE projects ADD COLUMN commit_name TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN commit_email TEXT NOT NULL DEFAULT ''`,
+	// The finish review's reviewer (Project.ReviewModel) and how many times
+	// it sends work back before the lead is told (ReviewRounds): 0 is the
+	// default, DefaultReviewRounds, and -1 never.
+	`ALTER TABLE projects ADD COLUMN review_model TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN review_rounds INTEGER NOT NULL DEFAULT 0`,
 	// Whether the project's Claude Code agents go without AgentBox's default
 	// deny rules (agent/denyrules.go): 0, so they have them by default.
 	`ALTER TABLE projects ADD COLUMN deny_rules_off INTEGER NOT NULL DEFAULT 0`,
@@ -2701,6 +2706,14 @@ type Project struct {
 	// screenshots, and sends what it finds back to the agent once before the
 	// lead is told (daemon/finishreview.go).
 	FinishReviewOff bool
+	// ReviewModel is the model the finish review runs on, as the agent's AI
+	// tool names it; "" is the review's own default for the tool.
+	ReviewModel string
+	// ReviewRounds is how many times the finish review sends an agent's
+	// work back to be fixed before the lead is told what is left: 0 for
+	// DefaultReviewRounds, -1 for never, as stored (zero is a new project's
+	// default). RoundsOfReview reads it.
+	ReviewRounds int
 	// DenyRulesOff is whether the project's Claude Code agents start without
 	// AgentBox's default deny rules: the commands that throw work away
 	// (git reset --hard, git clean, …), merging a pull request and reading
@@ -2966,7 +2979,26 @@ const projectPlacement = `section, position`
 
 // projectCommit is who the project's commits are by (SetProjectCommitIdentity),
 // read beside the columns above for the same reason: AddProject never sets it.
-const projectCommit = `commit_name, commit_email`
+const projectCommit = `commit_name, commit_email, review_model, review_rounds`
+
+// DefaultReviewRounds is how many times a finish review sends work back
+// when the project hasn't said (Project.ReviewRounds); MaxReviewRounds is
+// the most it may say.
+const (
+	DefaultReviewRounds = 2
+	MaxReviewRounds     = 5
+)
+
+// RoundsOfReview is how many times p's finish review sends work back.
+func (p Project) RoundsOfReview() int {
+	switch {
+	case p.ReviewRounds == 0:
+		return DefaultReviewRounds
+	case p.ReviewRounds < 0:
+		return 0
+	}
+	return min(p.ReviewRounds, MaxReviewRounds)
+}
 
 // projectSelect is projectColumns qualified, for the one query that joins the
 // sections in to order by them. One source of truth for the column list, so
@@ -3171,7 +3203,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.account_profile, p.account_overrides
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3186,7 +3218,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.DenyRulesOff, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.AccountProfile, &overrides); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3845,7 +3877,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.DenyRulesOff, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.AccountProfile, &overrides)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -4110,6 +4142,20 @@ func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree st
 // checked them (agent.CheckCommitIdentity).
 func (s *Store) SetProjectCommitIdentity(ctx context.Context, name, commitName, commitEmail string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE projects SET commit_name = ?, commit_email = ? WHERE name = ?`, commitName, commitEmail, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectReviewer sets the model a project's finish review runs on ("" for
+// its default) and how many times it sends work back, as Project.ReviewRounds
+// stores it (0 the default, -1 never).
+func (s *Store) SetProjectReviewer(ctx context.Context, name, model string, rounds int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET review_model = ?, review_rounds = ? WHERE name = ?`, model, rounds, name)
 	if err != nil {
 		return err
 	}
