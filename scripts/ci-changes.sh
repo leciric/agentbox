@@ -19,7 +19,7 @@ out() { echo "$1=$2"; }
 
 # A change to how CI decides, or to the tools' versions, runs everything.
 if has '^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$'; then
-  for k in go desktop mobile connect hub helm vuln macos windows; do out "$k" true; done
+  for k in go desktop mobile connect hub helm vuln native macos windows; do out "$k" true; done
   exit 0
 fi
 
@@ -61,6 +61,12 @@ if has '^(packaging/helm/|scripts/helm-check\.sh$)'; then helm=true; fi
 
 vuln=false
 if has '^go\.(mod|sum)$'; then vuln=true; fi
+
+# The native app (cargo check): its own crates, internal/api, which its
+# types.rs is generated from (a new field breaks its struct literals), and the
+# desktop's catalogs, which its i18n crate compiles in.
+native=false
+if grep -vE '(^|/)(AGENTS|CLAUDE|README)\.md$' "$files" | grep -qE '^(native/|internal/api/|desktop/src/shared/i18n/)'; then native=true; fi
 
 # macOS and Windows run a few packages' tests, build cmd/agentbox and run
 # it. Go vet, lint, tidy builds and vets for both on Linux, so what only they
@@ -123,5 +129,6 @@ out connect "$connect"
 out hub "$hub"
 out helm "$helm"
 out vuln "$vuln"
+out native "$native"
 out macos "$macos"
 out windows "$windows"

@@ -9,7 +9,7 @@ Windows 2x), so a run runs only what its files can break. A first job checks the
 conventional commit (`feat|fix|refactor|docs|chore|test|perf|ci`) and works out, with
 [`scripts/ci-changes.sh`](../scripts/ci-changes.sh), what the change touches; the other jobs skip.
 Go is anything but `desktop/`, `mobile/`, `docs/`, `promo/`, `packaging/`, `scripts/`, `.github/` and
-root prose and every `AGENTS.md`/`CLAUDE.md`, and `native/`, which no job builds, plus
+root prose and every `AGENTS.md`/`CLAUDE.md`, and `native/`, which only the native check reads, plus
 `desktop/src/shared/api.ts`: a file Go embeds or a test reads belongs under a package (or in that
 list). The desktop app is `desktop/` and `vnc.js`; the phone app is `mobile/` and the desktop's
 `shared/api.ts` and `shared/i18n/`. A change to `ci.yml` or `ci-changes.sh` runs everything, macOS
@@ -28,6 +28,9 @@ and Windows included. A new push cancels the run it supersedes.
   import (`go list -deps -test` of `internal/hostvm/...`, `internal/paths`, `internal/api` and `internal/iossim` for
   darwin; `internal/hostos` and `internal/hostwsl/...` for Windows), a file only that OS builds,
   and for macOS `scripts/mac-sign.sh` and the entitlements.
+- **Native app compiles**: `cargo check -p agentbox-native -p fake-daemon` when `native/`,
+  `internal/api/` (its `types.rs` is generated from it) or the desktop's `shared/i18n/` catalogs
+  (compiled into it) change. No tests or binaries: it isn't released.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 
 Go caches are saved by `main`'s runs of Go vet, lint, tidy only, and restored by PRs. [Base image](workflows/base-image.yml) runs on PRs that change

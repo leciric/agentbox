@@ -61,6 +61,7 @@ jobs:
       hub: ${{ steps.paths.outputs.hub }}
       helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
+      native: ${{ steps.paths.outputs.native }}
       macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
     steps:
@@ -135,7 +136,7 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true macos=true windows=true
+            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true native=true macos=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
@@ -147,7 +148,7 @@ jobs:
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
             macos=true windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "native=$native" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
   # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
   # builds for a Mac. CI runs no Go tests: each change tests the packages it
@@ -370,6 +371,40 @@ jobs:
       - run: scripts/helm-check.sh
 
   # AgentBox Connect's Worker (connect/): its tests run inside workerd with D1.
+  # The native app (native/, Rust and GPUI) compiles: it isn't built or
+  # released, but its types are generated from internal/api and its text from
+  # the desktop's catalogs, and a change there broke it unseen for weeks
+  # (#858 had stopped building it). cargo check only, no tests or binaries.
+  native:
+    name: Native app compiles
+    needs: changes
+    if: needs.changes.outputs.native == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # GPUI's, WebKitGTK's and FFmpeg's headers, for the -sys crates' build
+      # scripts (native/README.md).
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libfontconfig-dev libfreetype-dev libx11-xcb-dev libavformat-dev libavcodec-dev libswscale-dev \
+            libavutil-dev libclang-dev libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/target
+          key: native-check-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
+          restore-keys: native-check-${{ runner.os }}-
+
+      - run: cargo check --locked -p agentbox-native -p fake-daemon
+        working-directory: native
+
   connect:
     name: Connect service
     needs: changes
