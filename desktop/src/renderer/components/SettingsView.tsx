@@ -1880,6 +1880,14 @@ function InstalledSettings({
           title: t("settings.group.agent-limits.title"),
           entries: [
             {
+              id: "agent-queue",
+              description: t("settings.agentQueue.description"),
+              label: t("settings.entry.agent-queue.label"),
+              keywords: t("settings.entry.agent-queue.keywords"),
+              modified: changed((s) => s.agentQueue),
+              render: () => <AgentQueue />,
+            },
+            {
               id: "max-running",
               description: t("settings.maxRunning.description"),
               label: t("settings.entry.max-running.label"),
@@ -2622,8 +2630,43 @@ export function PRWatch() {
   );
 }
 
+// AgentQueue turns on the daemon's agent queue and file-overlap check
+// (internal/daemon/queue.go). Off by default: it is still being tried out.
+export function AgentQueue() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (agentQueue: boolean) => api.updateSettings({ agentQueue }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+      void queryClient.invalidateQueries({ queryKey: ["agents"] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <SettingRow
+      label={t("settings.entry.agent-queue.label")}
+      htmlFor="agent-queue"
+      description={t("settings.agentQueue.description")}
+      details={t("settings.agentQueue.details")}
+      control={
+        <Switch
+          id="agent-queue"
+          data-agent-queue-setting
+          aria-label={t("settings.entry.agent-queue.label")}
+          disabled={settings.data === undefined}
+          checked={save.isPending ? save.variables : (settings.data?.agentQueue ?? false)}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
 // MaxRunning is how many agents of a project run at once unless the project
-// sets its own (Project settings); the daemon queues the rest.
+// sets its own (Project settings); the daemon queues the rest, once
+// AgentQueue is on.
 export function MaxRunning() {
   const t = useT();
   const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
@@ -2642,7 +2685,7 @@ export function MaxRunning() {
   return (
     <SettingRow
       label={t("settings.entry.max-running.label")}
-      description={t("settings.maxRunning.description")}
+      description={settings.data?.agentQueue === false ? t("settings.maxRunning.off") : t("settings.maxRunning.description")}
       details={t("settings.maxRunning.details")}
       control={
         <Input

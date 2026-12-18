@@ -556,6 +556,8 @@ pub struct Settings {
     pub merge_when_green: bool,
     #[serde(rename = "maxRunning")]
     pub max_running: i64,
+    #[serde(rename = "agentQueue")]
+    pub agent_queue: bool,
     #[serde(rename = "mediaRetention")]
     pub media_retention: String,
     pub language: String,
@@ -773,6 +775,8 @@ pub struct UpdateSettingsRequest {
     pub merge_when_green: Option<bool>,
     #[serde(rename = "maxRunning", skip_serializing_if = "Option::is_none")]
     pub max_running: Option<i64>,
+    #[serde(rename = "agentQueue", skip_serializing_if = "Option::is_none")]
+    pub agent_queue: Option<bool>,
     #[serde(rename = "mediaRetention", skip_serializing_if = "Option::is_none")]
     pub media_retention: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

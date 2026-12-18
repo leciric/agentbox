@@ -298,6 +298,7 @@ export interface Settings {
   prWatch: boolean;
   mergeWhenGreen: boolean;
   maxRunning: number;
+  agentQueue: boolean;
   mediaRetention: string;
   language: string;
   timezone: string;
@@ -395,6 +396,7 @@ export interface UpdateSettingsRequest {
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
   maxRunning?: number;
+  agentQueue?: boolean;
   mediaRetention?: string;
   language?: string;
   timezone?: string;

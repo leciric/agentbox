@@ -41,6 +41,49 @@ func createWait(t *testing.T, d testDaemon, req api.CreateAgentRequest) (api.Job
 	return j, a
 }
 
+// turnQueue turns the agent queue and the overlap check on or off; it is off
+// unless turned on.
+func turnQueue(t *testing.T, d testDaemon, on bool) {
+	t.Helper()
+	got, err := d.client.UpdateSettings(context.Background(), api.UpdateSettingsRequest{AgentQueue: &on})
+	if err != nil || got.AgentQueue != on {
+		t.Fatalf("agent queue = %v, %v; want %v", got.AgentQueue, err, on)
+	}
+}
+
+// Off, as it starts, the number holds nothing back; turning it off lets
+// whatever is queued start.
+func TestQueueOffStartsEveryCreate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), recordingIncus, testConfig{instances: runningAgents("agent-01", "agent-02", "agent-03", "agent-04")})
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := d.client.Settings(ctx); err != nil || s.AgentQueue {
+		t.Fatalf("agent queue = %v, %v; want off by default", s.AgentQueue, err)
+	}
+	one := 1
+	if _, err := d.client.UpdateProject(ctx, "hello-stack", api.UpdateProjectRequest{MaxRunning: &one}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"agent-01", "agent-02"} {
+		if j, a := createWait(t, d, api.CreateAgentRequest{Name: n}); j.Kind != "create" || j.Status != api.JobSucceeded {
+			t.Fatalf("%s's create = %+v (%+v); want it started with the queue off", n, j, a)
+		}
+	}
+
+	turnQueue(t, d, true)
+	if j, _ := createWait(t, d, api.CreateAgentRequest{Name: "agent-03"}); j.Kind != "queue" {
+		t.Fatalf("with the queue on, third create = %+v; want it queued", j)
+	}
+	turnQueue(t, d, false)
+	waitFor(t, "agent-03 to leave the queue once it is off", func() bool {
+		a, err := d.srv.store.Agent(ctx, "hello-stack", "agent-03")
+		return err == nil && a.Status != state.AgentQueued
+	})
+}
+
 // Beyond the project's number, a create queues its agent, which starts by
 // itself once a running one stops.
 func TestCreateQueuesBeyondMaxRunning(t *testing.T) {
@@ -50,6 +93,7 @@ func TestCreateQueuesBeyondMaxRunning(t *testing.T) {
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")}); err != nil {
 		t.Fatal(err)
 	}
+	turnQueue(t, d, true)
 	one := 1
 	p, err := d.client.UpdateProject(ctx, "hello-stack", api.UpdateProjectRequest{MaxRunning: &one})
 	if err != nil || p.MaxRunning != 1 || p.MaxRunningNow != 1 {
@@ -104,6 +148,7 @@ func TestCreateWaitsForOverlappingFiles(t *testing.T) {
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")}); err != nil {
 		t.Fatal(err)
 	}
+	turnQueue(t, d, true)
 	ten := 10
 	if _, err := d.client.UpdateProject(ctx, "hello-stack", api.UpdateProjectRequest{MaxRunning: &ten}); err != nil {
 		t.Fatal(err)
@@ -160,6 +205,7 @@ func TestOverlapScan(t *testing.T) {
 	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: d.fixtureRepo(t, "hello-stack")}); err != nil {
 		t.Fatal(err)
 	}
+	turnQueue(t, d, true)
 	createWait(t, d, api.CreateAgentRequest{Name: "agent-01"})
 	createWait(t, d, api.CreateAgentRequest{Name: "agent-02"})
 	for _, n := range []string{"agent-01", "agent-02", "agent-01"} {

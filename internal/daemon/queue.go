@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -33,6 +34,11 @@ import (
 // is changing waits behind that agent too, unless the create said
 // IgnoreOverlap: two agents editing one file make a conflict for whoever
 // merges second.
+//
+// All of it is off unless Settings → Agents running at once turns it on
+// (state.SettingAgentQueue, queueOn): with it off a create starts at once,
+// whatever the number says, anything still queued from when it was on starts
+// on the queue's next look, and no overlap is scanned for.
 //
 // The queue is looked at when anything might have made room — an agent's turn
 // ended, it stopped or was destroyed, its work was reviewed, a create finished,
@@ -83,6 +89,30 @@ func newRunQueue() runQueue {
 		overlaps: map[string][]api.FileOverlap{},
 		told:     map[string]string{},
 	}
+}
+
+// queueOn reports whether the agent queue and the overlap check are turned
+// on; off when the setting can't be read, which is what it was before.
+func (s *Server) queueOn(ctx context.Context) bool {
+	on, err := s.store.Flag(ctx, state.SettingAgentQueue)
+	return err == nil && on
+}
+
+// forgetOverlaps drops what overlapScan found for project's agents, or every
+// project's for "".
+func (s *Server) forgetOverlaps(project string) {
+	s.queue.mu.Lock()
+	for ref := range s.queue.overlaps {
+		if project == "" || strings.HasPrefix(ref, project+"/") {
+			delete(s.queue.overlaps, ref)
+		}
+	}
+	for key := range s.queue.told {
+		if project == "" || strings.HasPrefix(key, project+"/") {
+			delete(s.queue.told, key)
+		}
+	}
+	s.queue.mu.Unlock()
 }
 
 // kickQueue asks the queue loop to look at the queue now, without waiting for
@@ -138,7 +168,10 @@ func (s *Server) holdsPlace(ctx context.Context, st agent.Status) bool {
 // projectLoad is what a project runs now: how many places are taken, and the
 // agents taking them.
 type projectLoad struct {
-	max     int
+	max int
+	// gates is whether the queue is on: a running agent's files hold back
+	// a task that names them.
+	gates   bool
 	taken   int
 	running []agent.Status
 }
@@ -153,6 +186,10 @@ func (s *Server) loadOf(ctx context.Context, project string) (projectLoad, error
 		return projectLoad{}, err
 	}
 	l := projectLoad{max: max}
+	if l.gates = s.queueOn(ctx); !l.gates {
+		// Off: no number holds anything back, nor any file.
+		l.max = math.MaxInt
+	}
 	for _, st := range statuses {
 		if s.holdsPlace(ctx, st) {
 			l.running = append(l.running, st)
@@ -225,7 +262,7 @@ func (s *Server) admitLocked(ctx context.Context) bool {
 			waiting[q.Ref()] = queueWait{position, "its request can't be read"}
 			continue
 		}
-		if !req.Request.IgnoreOverlap {
+		if l.gates && !req.Request.IgnoreOverlap {
 			if who, files := blockedBy(req.Request.Task, l.running); who != "" {
 				waiting[q.Ref()] = queueWait{position, fmt.Sprintf("waits for %s, which is changing %s", who, fileList(files, 3))}
 				continue
@@ -331,9 +368,9 @@ func (s *Server) createOrQueue(ctx context.Context, req api.CreateAgentRequest, 
 	switch {
 	case l.taken >= l.max:
 		why = fmt.Sprintf("%d of %d agents running", l.taken, l.max)
-	case len(queued) > 0 && !s.allBlockedByFiles(queued):
+	case l.gates && len(queued) > 0 && !s.allBlockedByFiles(queued):
 		why = "others are queued ahead of it"
-	case !req.IgnoreOverlap:
+	case l.gates && !req.IgnoreOverlap:
 		if who, files := blockedBy(req.Task, l.running); who != "" {
 			why = fmt.Sprintf("waits for %s, which is changing %s", who, fileList(files, 3))
 		}
@@ -549,6 +586,9 @@ func fileList(files []string, n int) string {
 // project's chat of each overlap, or file, it hasn't heard of. It is cheap —
 // two git calls an agent — and runs when an agent's turn ends.
 func (s *Server) overlapScan(ctx context.Context, project string) {
+	if !s.queueOn(ctx) {
+		return
+	}
 	agents, err := s.store.Agents(ctx, project)
 	if err != nil {
 		return

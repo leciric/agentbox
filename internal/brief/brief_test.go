@@ -457,7 +457,7 @@ func TestRenderLeadAutonomy(t *testing.T) {
 		"Never push to `main`, merge, release or tag unless the user asked",
 		"Before putting a top model on a large task",
 		// However many agents that takes.
-		"**One agent per task, all asked for at once.**",
+		"**One agent per task, all started at once.**",
 	}
 	ask, on := lead("ask"), lead("on")
 	for name, text := range map[string]string{"ask": ask, "on": on} {
@@ -531,7 +531,7 @@ func TestRenderLeadAgentModel(t *testing.T) {
 		has(t, text, "New agents start on `opus` with a 200k context window, chosen in AgentBox's",
 			"refuses a dearer model or a\nlonger window", "`haiku` for a mechanical job")
 		// What it is told about creating agents is untouched.
-		has(t, text, "**One agent per task, all asked for at once.**", "**One agent, one task, and it stays until its work is done with.**", "This project asks you to **propose rather than act**")
+		has(t, text, "**One agent per task, all started at once.**", "**One agent, one task, and it stays until its work is done with.**", "This project asks you to **propose rather than act**")
 	})
 
 	t.Run("a model for every agent", func(t *testing.T) {
@@ -1180,5 +1180,25 @@ func TestRenderLeadCodexReady(t *testing.T) {
 	}
 	if off := lead(false); strings.Contains(off, says) || strings.Contains(off, "### Other tools agents can run") {
 		t.Error("with no Codex login, the lead's brief offers Codex agents")
+	}
+}
+
+// With the agent queue on, the lead is told AgentBox queues agents beyond
+// the project's number and flags overlapping files; off, as it starts, that
+// creates start at once.
+func TestRenderLeadAgentQueue(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		text, err := brief.RenderLead(brief.LeadData{
+			Project: "hello", Root: "/repo", Worktree: "/wt", BaseRef: "main",
+			Autonomy: "ask", CanSpawn: true, AgentQueue: on,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := strings.Contains(text, "**One agent per task, all asked for at once.**") && strings.Contains(text, "`ignore_overlap`")
+		started := strings.Contains(text, "**One agent per task, all started at once.**")
+		if queued != on || started == on {
+			t.Errorf("AgentQueue %v: queue wording %v, start-at-once wording %v", on, queued, started)
+		}
 	}
 }

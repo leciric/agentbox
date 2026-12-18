@@ -879,6 +879,10 @@ type Settings struct {
 	// MaxRunning is how many agents a project runs at once before new ones
 	// queue, for every project without its own number (Project.MaxRunning).
 	MaxRunning int `json:"maxRunning"`
+	// AgentQueue is whether the daemon enforces MaxRunning, queueing creates
+	// beyond it, and flags agents changing the same files. Off unless turned
+	// on: with it off, every create starts at once.
+	AgentQueue bool `json:"agentQueue"`
 	// MediaRetention is how long a removed agent's media is kept before the
 	// daemon purges it: one of the MediaRetention values.
 	MediaRetention string `json:"mediaRetention"`
@@ -1134,6 +1138,8 @@ type UpdateSettingsRequest struct {
 	MergeWhenGreen *bool `json:"mergeWhenGreen,omitempty"`
 	// MaxRunning sets Settings.MaxRunning, 1 to 64.
 	MaxRunning *int `json:"maxRunning,omitempty"`
+	// AgentQueue turns Settings.AgentQueue on or off.
+	AgentQueue *bool `json:"agentQueue,omitempty"`
 	// MediaRetention is one of the MediaRetention values.
 	MediaRetention *string `json:"mediaRetention,omitempty"`
 	// Language sets Settings.Language: a language tag, "" going back to

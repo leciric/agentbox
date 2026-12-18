@@ -2018,7 +2018,7 @@ function MaxRunningPicker({ project }: { project: T.Project }) {
   return (
     <SettingRow
       label={t('defaults.project.maxRunningLabel')}
-      description={t('defaults.project.maxRunningDescription')}
+      description={settings.data?.agentQueue === false ? t('defaults.project.maxRunningOff') : t('defaults.project.maxRunningDescription')}
       details={t('defaults.project.maxRunningDetails')}
     >
       <Select

@@ -2238,6 +2238,7 @@ let defaultsSettings = {
   errorReports: true,
   prWatch: true,
   maxRunning: 2,
+  agentQueue: false,
   // &green=off starts with "Resolved — merge when CI is green" off, as it ships.
   mergeWhenGreen: typeof location === 'undefined' || new URLSearchParams(location.search).get('green') !== 'off',
   defaultClaudeCompactWindow: 500_000,
