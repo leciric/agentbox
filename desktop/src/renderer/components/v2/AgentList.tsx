@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { PlaceBadge } from '../PlaceBadge';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert } from 'lucide-react';
+import { Archive, ChevronRight, ChevronsLeft, HardDrive, Laptop, Plus, Server, ShieldAlert, TriangleAlert } from 'lucide-react';
 import type * as T from '../../../shared/api';
 import type { View } from '../../App';
 import { api } from '../../lib/api';
@@ -411,6 +411,15 @@ function AgentLine({ agent, st, active, live, pr, fleet, at, report, adversarial
             {st === 'needs' && awaitsApproval(agent) && <ShieldAlert className="size-3 shrink-0" />}
             <span className="min-w-0 truncate">{reason}</span>
           </span>
+          {agent.overlaps?.map((o) => {
+            const text = t('agent.overlap', { agent: o.agent, files: o.files.join(', ') });
+            return (
+              <span key={o.agent} className="flex min-w-0 items-center gap-1 text-caption leading-4 text-amber-400" title={text} data-list-overlap>
+                <TriangleAlert className="size-3 shrink-0" />
+                <span className="min-w-0 truncate">{text}</span>
+              </span>
+            );
+          })}
           <span className="mt-1 flex min-w-0 items-center gap-1.5 overflow-x-clip whitespace-nowrap text-micro leading-4 text-faint empty:hidden" data-list-meta>
             {agent.computer && <OnComputerBadge computer={agent.computer} />}
             {pr && (

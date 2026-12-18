@@ -428,6 +428,8 @@ export function buildFixtures(): FixtureData {
     agent({ ref: `${PROJECT}/agent-97`, title: 'Long path agent', ai: 'opencode', chat: 'ready', leadSession: 'onboarding-copy' }),
     agent({ ref: `${PROJECT}/agent-98`, title: 'Question agent', ai: 'codex', chat: 'waiting', leadSession: 'prod-login-500s' }),
     agent({ ref: `${PROJECT}/agent-99`, title: 'PR agent', chat: 'running', leadSession: 'main', interface: 'chat', goal: agent99Goal() }),
+    agent({ ref: `${PROJECT}/agent-60`, title: 'Waits for a free slot', state: 'queued', queuePosition: 2, waiting: '2 of 2 agents running' }),
+    agent({ ref: `${PROJECT}/agent-61`, title: 'Touches files agent-12 also changed', chat: 'running', overlaps: [{ agent: 'agent-12', files: ['internal/daemon/start.go', 'desktop/src/renderer/components/Sidebar.tsx'] }] }),
     // Its turn ended on a CI watch it left running in the background: awaiting,
     // not idle, and kept out of Finished until the watch ends and it reports.
     agent({ ref: `${PROJECT}/agent-41`, title: 'Watch CI on the release branch', chat: 'ready', background: ['Watch CI run 42'], interface: 'chat' }),
@@ -812,6 +814,8 @@ export function buildFixtures(): FixtureData {
       branchPrefix: 'agentbox/',
       commitName: '',
       commitEmail: '',
+      finishCheck: 'scripts/check.sh',
+      finishCheckSet: false,
       finishNotices: 'lead',
       rolloverThreshold: 80,
       contextBudget: 4000,
@@ -831,6 +835,8 @@ export function buildFixtures(): FixtureData {
       fullTestSuite: false,
       pickUpIssues: false,
       prWatch: '',
+      maxRunning: 0,
+      maxRunningNow: 2,
       prWatching: true,
       pullRequests: true,
       createdAt: new Date().toISOString(),
@@ -865,6 +871,8 @@ export function buildFixtures(): FixtureData {
       branchPrefix: 'agentbox/',
       commitName: '',
       commitEmail: '',
+      finishCheck: '',
+      finishCheckSet: false,
       finishNotices: 'lead',
       rolloverThreshold: 80,
       contextBudget: 4000,
@@ -884,6 +892,8 @@ export function buildFixtures(): FixtureData {
       fullTestSuite: false,
       pickUpIssues: false,
       prWatch: '',
+      maxRunning: 0,
+      maxRunningNow: 2,
       prWatching: true,
       pullRequests: true,
       createdAt: new Date().toISOString(),
@@ -1942,6 +1952,46 @@ export function seedPower(queryClient: QueryClient, power: string, { tight = fal
   queryClient.setQueryData(['vmPower'], devState.vmPower);
 }
 
+// seedAccountUsage is Settings → AI accounts with an account of every tool
+// and their usage (?accounts=1): Claude's personal and work with readings
+// (claudeLimits) and a new one with none yet, Codex's openai at 81% of its
+// five hours and a second one no chat has used, and OpenCode and Cursor,
+// which report no limits.
+export function seedAccountUsage(queryClient: QueryClient): void {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const tool = (tool: string, name: string, isDefault: boolean, extra: Partial<T.ToolAccount> = {}): T.ToolAccount => ({ tool, name, default: isDefault, savedAt: at(-3 * 24 * 60), ...extra });
+  devState.auth = {
+    ...devState.auth!,
+    claude: true,
+    codex: true,
+    opencode: true,
+    cursor: true,
+    claudeAccounts: [
+      { name: 'personal', default: true, savedAt: at(-30 * 24 * 60), valid: 'valid' },
+      { name: 'work', default: false, savedAt: at(-9 * 24 * 60), valid: 'valid' },
+      { name: 'new-laptop', default: false, savedAt: at(-20) },
+    ],
+    codexAccounts: [tool('codex', 'openai', true, { kind: 'chatgpt', email: 'dev@example.com' }), tool('codex', 'api', false, { kind: 'apikey' })],
+    openCodeAccounts: [tool('opencode', 'default', true, { provider: 'anthropic', kind: 'apikey' })],
+    cursorAccounts: [tool('cursor', 'default', true, { kind: 'apikey' })],
+  };
+  queryClient.setQueryData(['auth'], devState.auth);
+  queryClient.setQueryData(['claudeLimits'], claudeLimits());
+  queryClient.setQueryData<T.ClaudeLimit[]>(['codexLimits'], [
+    {
+      tool: 'codex',
+      account: 'openai',
+      default: true,
+      at: at(-12),
+      status: 'allowed',
+      windows: [
+        { name: 'five_hour', label: '5-hour', utilization: 0.81, resetsAt: at(58) },
+        { name: 'seven_day', label: 'Weekly', utilization: 0.34, resetsAt: at(4 * 24 * 60) },
+      ],
+    },
+  ]);
+}
+
 // claudeLimits is two Claude accounts' latest readings: the default
 // "personal", its five-hour window a third used (near: 92%, 47 minutes to
 // go) and its week a fifth; and "work".
@@ -2227,6 +2277,8 @@ let defaultsSettings = {
   vmGPU: fixtureVMGPU(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('gpu') : null),
   errorReports: true,
   prWatch: true,
+  maxRunning: 2,
+  agentQueue: false,
   // &green=off starts with "Resolved — merge when CI is green" off, as it ships.
   mergeWhenGreen: typeof location === 'undefined' || new URLSearchParams(location.search).get('green') !== 'off',
   defaultClaudeCompactWindow: 500_000,

@@ -49,6 +49,7 @@ import (
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
 	"agentbox/internal/runnerapi"
+	"agentbox/internal/secretproxy"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -355,21 +356,26 @@ type Server struct {
 	// sweep's or the user's (removestopped.go).
 	removingStopped sync.Mutex
 
-	mu           sync.Mutex
-	agentAPIs    map[string]*http.Server  // in-agent API servers, by instance
-	retired      map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
-	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
-	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
-	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
-	arrivals     arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
-	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
-	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
-	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
-	machineKept  map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
-	reviewHeld   map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
-	reviewKnown  map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
-	cases        caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
-	leadAPIs     map[string]*http.Server  // per-project lead API servers
+	mu        sync.Mutex
+	agentAPIs map[string]*http.Server // in-agent API servers, by instance
+	// secretProxy adds agents' mapped secrets to their HTTPS requests, nil
+	// when its CA couldn't be made; secretProxies are its listeners, by
+	// instance (secretproxy.go).
+	secretProxy   *secretproxy.Proxy
+	secretProxies map[string]net.Listener
+	retired       map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
+	stopping      map[string]bool          // agents being stopped on purpose, by ref (expectStop)
+	moving        map[string]bool          // agents moving to another machine, by ref (move.go)
+	movedChats    map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
+	arrivals      arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
+	stopWaits     map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
+	groupsDone    map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
+	freeWhenIdle  map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
+	machineKept   map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
+	reviewHeld    map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
+	reviewKnown   map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
+	cases         caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
+	leadAPIs      map[string]*http.Server  // per-project lead API servers
 
 	// groupFor is the groups made here for another AgentBox's lead, by ID,
 	// until that lead is told they finished (groupOrigin). Under mu.
@@ -377,9 +383,11 @@ type Server struct {
 	// homeHost is the desktop app's helper on the user's computer, which the
 	// Home chat runs through when it is there, and homePlace where its adapter
 	// last started, by session (homehost.go). homePlace is under mu.
-	homeHost       homehost.Hub
-	homePlace      map[string]string // by session ref
-	lastStates     map[string]api.AgentChange
+	homeHost   homehost.Hub
+	homePlace  map[string]string // by session ref
+	lastStates map[string]api.AgentChange
+	// queue is the agent queue's state (queue.go).
+	queue          runQueue
 	previewAddr    string                     // where the preview proxy listens; empty when it's off
 	previewIPs     map[string]previewTarget   // agents' addresses, cached for the preview proxy
 	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
@@ -695,9 +703,11 @@ func New(cfg Config) (*Server, error) {
 		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
+		secretProxies:    map[string]net.Listener{},
 		leadAPIs:         map[string]*http.Server{},
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
+		queue:            newRunQueue(),
 		previewIPs:       map[string]previewTarget{},
 		previewPools:     map[string]*http.Transport{},
 		claudeLogins:     map[string]*claudeLogin{},
@@ -782,6 +792,7 @@ func New(cfg Config) (*Server, error) {
 	s.credentialTell = s.tellOwner
 	s.lostResumeDelay = 10 * time.Second
 	s.connectors = s.newConnectors()
+	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellSession
@@ -1089,8 +1100,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
-	// What an earlier release left queued starts now (leftoverqueue.go).
-	loops.Go(func() { s.startLeftoverQueue(ctx) })
+	// Queued agents start as running ones make room (queue.go), and what an
+	// earlier daemon left queued is looked at now.
+	loops.Go(func() { s.runAgentQueue(ctx) })
 	s.startRemote(ctx)
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
@@ -1268,6 +1280,8 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		User:                s.cfg.User,
 		Log:                 log,
 		AgentSocket:         s.agentSocketPath,
+		SecretProxySocket:   s.secretProxySocket(),
+		SecretProxyCA:       s.secretProxyCA(),
 		Binary:              s.cfg.Binary,
 		BrowserSocket:       s.browserSocketPath,
 		AndroidSDK:          findAndroidSDK,
@@ -1489,6 +1503,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/work", s.projectWork)
 	h("GET /v1/work", s.allWork)
 	h("POST /v1/agents/{project}/{agent}/review", s.reviewAgent)
+	h("POST /v1/agents/{project}/{agent}/queue", s.queuedAgent)
 	h("POST /v1/agents/{project}/{agent}/request-changes", s.requestChanges)
 	h("POST /v1/agents/{project}/{agent}/decline", s.declineAgent)
 	h("GET /v1/agents/{project}/{agent}/review-notes", s.listReviewNotes)
@@ -1535,9 +1550,11 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/projects/{project}/skills/{name}", s.setProjectSkill)
 	h("GET /v1/secrets", s.listGlobalSecrets)
 	h("PUT /v1/secrets/{name}", s.setGlobalSecret)
+	h("PUT /v1/secrets/{name}/delivery", s.setGlobalSecretDelivery)
 	h("DELETE /v1/secrets/{name}", s.removeGlobalSecret)
 	h("GET /v1/projects/{project}/secrets", s.listProjectSecrets)
 	h("PUT /v1/projects/{project}/secrets/{name}", s.setProjectSecret)
+	h("PUT /v1/projects/{project}/secrets/{name}/delivery", s.setProjectSecretDelivery)
 	h("PATCH /v1/projects/{project}/secrets/{name}", s.patchProjectSecret)
 	h("DELETE /v1/projects/{project}/secrets/{name}", s.removeProjectSecret)
 	h("GET /v1/projects/{project}/browser-cookies", s.getBrowserCookies)
@@ -1632,6 +1649,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)
 	h("PUT /v1/agents/{project}/{agent}/secrets/{name}", s.setAgentSecret)
+	h("PUT /v1/agents/{project}/{agent}/secrets/{name}/delivery", s.setAgentSecretDelivery)
 	h("DELETE /v1/agents/{project}/{agent}/secrets/{name}", s.removeAgentSecret)
 	h("GET /v1/agents/{project}/{agent}/terminal", s.terminal)
 	h("GET /v1/agents/{project}/{agent}/terminal/command", s.terminalCommand)

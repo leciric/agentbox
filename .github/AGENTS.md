@@ -4,16 +4,15 @@ How CI decides what to run, and how a release is made.
 
 ## CI
 
-[CI](workflows/ci.yml) is billed by the minute (the repository is private; macOS 10x,
-Windows 2x), so a run runs only what its files can break. A first job checks the PR title as a
+[CI](workflows/ci.yml) is billed by the minute (the repository is private; Windows 2x), so a run runs only what its files can break. A first job checks the PR title as a
 conventional commit (`feat|fix|refactor|docs|chore|test|perf|ci`) and works out, with
 [`scripts/ci-changes.sh`](../scripts/ci-changes.sh), what the change touches; the other jobs skip.
 Go is anything but `desktop/`, `mobile/`, `docs/`, `promo/`, `packaging/`, `scripts/`, `.github/` and
-root prose and every `AGENTS.md`/`CLAUDE.md`, and `native/`, which only the native check reads, plus
+root prose and every `AGENTS.md`/`CLAUDE.md`, and `native/`, which no job builds, plus
 `desktop/src/shared/api.ts`: a file Go embeds or a test reads belongs under a package (or in that
 list). The desktop app is `desktop/` and `vnc.js`; the phone app is `mobile/` and the desktop's
-`shared/api.ts` and `shared/i18n/`. A change to `ci.yml` or `ci-changes.sh` runs everything, macOS
-and Windows included. A new push cancels the run it supersedes.
+`shared/api.ts` and `shared/i18n/`. A change to `ci.yml`, `ci-changes.sh` or `ci-go-cache.sh` runs everything,
+Windows included. A new push cancels the run it supersedes.
 
 - **Go vet, lint, tidy**: `go mod tidy` with no diff, `go vet ./...` (and with `-tags integration`:
   Incus tests are only vetted, D49), `golangci-lint` (`.golangci.yml`), every package vetted for
@@ -22,22 +21,26 @@ and Windows included. A new push cancels the run it supersedes.
   used because typescript-eslint doesn't support TypeScript 7; only `react-hooks`' two rules from its
   React plugin), `typecheck`, `test` (Node's test runner, with coverage), `build`, and the committed
   `vnc.js` matching its build.
-- **macOS** (cgo, signed, the vz driver) and **Windows** (the WSL front end): on pushes to `main`,
-  and on a PR labelled `ci:full` (adding the label runs just these two, whatever changed), when the
-  change reaches what they test: `go.mod`/`go.sum`, `mise.toml`, `cmd/`, a package their tests
-  import (`go list -deps -test` of `internal/hostvm/...`, `internal/paths`, `internal/api` and `internal/iossim` for
-  darwin; `internal/hostos` and `internal/hostwsl/...` for Windows), a file only that OS builds,
-  and for macOS `scripts/mac-sign.sh` and the entitlements.
-- **Native app compiles**: `cargo check -p agentbox-native -p fake-daemon` when `native/`,
-  `internal/api/` (its `types.rs` is generated from it) or the desktop's `shared/i18n/` catalogs
-  (compiled into it) change. No tests or binaries: it isn't released.
+- **Windows** (the WSL front end): on pushes to `main`, and on a PR labelled `ci:full` (adding the
+  label runs just it, whatever changed), when the change reaches what it tests: `go.mod`/`go.sum`,
+  `mise.toml`, `cmd/`, a package its tests import (`go list -deps -test` of `internal/hostos` and
+  `internal/hostwsl/...`), a file only Windows builds, and `install.ps1`.
+- **Go on macOS** (cgo for both arches, signed, the unit tests of `internal/hostvm/...`,
+  `internal/paths`, `internal/api` and `internal/iossim`, the signed vz test) isn't CI's: at 10x it cost
+  more than all of CI's other jobs together. It runs in every nightly ([nightly.yml](workflows/nightly.yml))
+  and release ([release.yml](workflows/release.yml)), and their Publish waits for it. A change to the
+  Mac front end is checked for darwin by the cross builds only, until the next nightly.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 
-Go caches are saved by `main`'s runs of Go vet, lint, tidy only, and restored by PRs. [Base image](workflows/base-image.yml) runs on PRs that change
+Go vet, lint, tidy and the cross builds (Go builds for a Mac, its VM, and Windows) run as two jobs side by side.
+Go caches are saved by `main`'s runs only, trimmed to what that run used (`scripts/ci-go-cache.sh`; untrimmed, go-check's
+reached 5.5 GB and took two minutes to restore), and restored by PRs. Go on macOS sets files' mtimes from their git
+object ids, so unchanged packages' test results come from the cache. [Base image](workflows/base-image.yml) runs on PRs that change
 `internal/image/` (its tests aside), or by hand. [Pool images](workflows/pool-images.yml) builds the hub and runner
 images and the chart on PRs that change `packaging/runner/`, `packaging/hub/`, `packaging/helm/` or `tools.txt`; the
 hub's AgentBox server image (`--target server`, tag `<version>-server`) only when `packaging/hub/`, `tools.txt` or
-the workflow changed. A release builds and pushes all three.
+the workflow changed. A release builds and pushes all three; a Release run that published nothing (any push but release-please's merge)
+skips it without a runner, and Release itself skips its resolve job then.
 
 ## Releasing
 

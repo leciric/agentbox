@@ -1975,3 +1975,11 @@ func (c *Client) Profile(ctx context.Context, name, query string, w io.Writer) e
 func (c *Client) PutHostLoad(ctx context.Context, load HostLoad) error {
 	return c.do(ctx, http.MethodPut, "/v1/host/load", load, nil)
 }
+
+// SetQueuedIgnoreOverlap lets a queued agent start once there is room even
+// though a running agent is changing files its task names (or, false, makes
+// it wait for that agent again).
+func (c *Client) SetQueuedIgnoreOverlap(ctx context.Context, project, agent string, ignore bool) (Agent, error) {
+	var out Agent
+	return out, c.do(ctx, http.MethodPost, "/v1/agents/"+url.PathEscape(project)+"/"+url.PathEscape(agent)+"/queue", QueuedAgentRequest{IgnoreOverlap: ignore}, &out)
+}

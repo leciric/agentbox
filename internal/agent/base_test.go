@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -268,4 +269,103 @@ exit 0`, imageConfig(image.Version, false, pinnedTools(""))))
 		t.Errorf("Built = %+v", base.Built)
 	}
 	noCall(t, calls(), "config unset ab-organic-base-next user.agentbox.")
+}
+
+// A save takes out every device of the agent it is saved from — its .git
+// mounts, its own folder under .git/worktrees among them, node_modules and
+// target/ — before the copy becomes the ready snapshot, and leaves the
+// machine's own (its disk, the shared caches) alone.
+func TestSaveBaseLeavesNoDeviceOfTheAgent(t *testing.T) {
+	inc, calls := loggingIncus(t, `case "$1" in
+  list) echo '[{"name":"ab-hello-stack-base-next","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.9"}]}}}}]' ;;
+  query) echo '{"config":{},"devices":{
+    "root":{"type":"disk","pool":"default"},"pkgcache":{"type":"disk"},"imagecache":{"type":"proxy"},
+    "worktree":{"type":"disk"},"gitdir":{"type":"disk"},"gitrw-objects":{"type":"disk"},"gitrw-refs":{"type":"disk"},
+    "gitrw-worktree":{"type":"disk","source":"/r/.git/worktrees/agent-01"},"agentbox":{"type":"disk"},
+    "node-modules-web":{"type":"disk"},"build-output-core":{"type":"disk"}}}' ;;
+esac
+exit 0`)
+	f := setup(t, inc)
+	a := state.Agent{Project: "hello-stack", Name: "agent-01", Instance: "ab-hello-stack-agent-01"}
+	if _, err := f.m.SaveBase(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	const next = "ab-hello-stack-base-next"
+	all := calls()
+	snapshot := slices.Index(all, "snapshot create "+next+" ready")
+	if snapshot < 0 {
+		t.Fatalf("no ready snapshot:\n  %s", strings.Join(all, "\n  "))
+	}
+	for _, device := range []string{"worktree", "gitdir", "gitrw-objects", "gitrw-refs", "gitrw-worktree", "agentbox", "node-modules-web", "build-output-core"} {
+		if i := slices.Index(all, "config device remove "+next+" "+device); i < 0 || i > snapshot {
+			t.Errorf("%s is in the base's ready snapshot:\n  %s", device, strings.Join(all, "\n  "))
+		}
+	}
+	for _, device := range []string{"root", "pkgcache", "imagecache"} {
+		noCall(t, all, "config device remove "+next+" "+device)
+	}
+}
+
+// A base an earlier release saved carries the devices of the agent it was
+// saved from, and once that agent is gone Incus refuses to copy it ("Missing
+// source path"). Creating an agent from it takes them out of the base and
+// makes its ready snapshot again, once, instead of failing; and the agent
+// made mounts its own folder under .git/worktrees, not the saved agent's.
+func TestCreateCleansABaseSavedWithItsAgentsDevices(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLEANED", filepath.Join(dir, "cleaned"))
+	inc, calls := loggingIncus(t, `stale='"gitrw-worktree":{"type":"disk","source":"/r/.git/worktrees/agent-07"},"gitdir":{"type":"disk","source":"/r/.git"},"root":{"type":"disk","pool":"default"}'
+case "$1" in
+  list) echo '[
+    {"name":"ab-hello-stack-agent-01","status":"Running","config":{},"expanded_config":{},"state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},
+    {"name":"ab-hello-stack-agent-02","status":"Running","config":{},"expanded_config":{},"state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}}]' ;;
+  copy) [ -f "$CLEANED" ] || { echo 'Error: Failed creating instance from snapshot: Missing source path "/r/.git/worktrees/agent-07" for disk "gitrw-worktree"' >&2; exit 1; } ;;
+  snapshot) [ "$2" = create ] && [ "$3" = ab-hello-stack-base ] && touch "$CLEANED" ;;
+  query)
+    case "$2" in
+      */ab-hello-stack-base/snapshots) echo '["/1.0/instances/ab-hello-stack-base/snapshots/ready"]' ;;
+      */ab-hello-stack-base/snapshots/ready|*/ab-hello-stack-base)
+        if [ -f "$CLEANED" ]; then echo '{"config":{},"devices":{"root":{"type":"disk"}}}'
+        else echo "{\"config\":{\"user.agentbox.saved-from\":\"hello-stack/agent-07\"},\"devices\":{$stale}}"; fi ;;
+      */snapshots*) echo '[]' ;;
+      # A copy made while the saved agent still existed brings its devices along.
+      *) echo "{\"config\":{},\"expanded_config\":{},\"devices\":{$stale}}" ;;
+    esac ;;
+esac
+exit 0`)
+	f := setup(t, inc)
+	ctx := context.Background()
+	a, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	all := calls()
+	const base = "ab-hello-stack-base"
+	ran(t, all, "config device remove "+base+" gitdir")
+	ran(t, all, "config device remove "+base+" gitrw-worktree")
+	noCall(t, all, "config device remove "+base+" root")
+	// The snapshot is made again once, after the devices went and before the
+	// first copy; the second agent finds the base clean.
+	deleted := slices.Index(all, "snapshot delete "+base+" ready")
+	made := slices.Index(all, "snapshot create "+base+" ready")
+	removed := slices.Index(all, "config device remove "+base+" gitrw-worktree")
+	copied := slices.Index(all, "copy "+base+"/ready "+a.Instance)
+	if removed >= deleted || deleted >= made || made >= copied {
+		t.Errorf("want the devices removed, then ready made again, then the copy:\n  %s", strings.Join(all, "\n  "))
+	}
+	oneCall(t, all, "snapshot delete "+base)
+
+	admin, err := f.repo.WorktreeAdminDir(a.Worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(admin, "/worktrees/agent-01") {
+		t.Fatalf("agent-01's admin folder is %s", admin)
+	}
+	ran(t, all, "config device remove "+a.Instance+" gitrw-worktree")
+	ran(t, all, "config device add "+a.Instance+" gitrw-worktree disk source="+admin+" path="+admin)
+	noCall(t, all, "config device add "+a.Instance+" gitrw-worktree disk source=/r/.git/worktrees/agent-07")
 }

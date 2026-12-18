@@ -67,6 +67,7 @@ import { JobProgress } from "./JobProgress";
 import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
+import { AccountUsageRow } from "./AccountUsage";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
 import { AccountProfiles, ProjectProfiles } from "./AccountProfiles";
 import { JustInstalled, ToolInstall } from "./ToolInstall";
@@ -1880,6 +1881,22 @@ function InstalledSettings({
           title: t("settings.group.agent-limits.title"),
           entries: [
             {
+              id: "agent-queue",
+              description: t("settings.agentQueue.description"),
+              label: t("settings.entry.agent-queue.label"),
+              keywords: t("settings.entry.agent-queue.keywords"),
+              modified: changed((s) => s.agentQueue),
+              render: () => <AgentQueue />,
+            },
+            {
+              id: "max-running",
+              description: t("settings.maxRunning.description"),
+              label: t("settings.entry.max-running.label"),
+              keywords: t("settings.entry.max-running.keywords"),
+              modified: changed((s) => s.maxRunning !== 2),
+              render: () => <MaxRunning />,
+            },
+            {
               id: "agent-memory",
               description: t("defaults.newAgent.agentMemoryDescription"),
               label: t("settings.entry.agent-memory.label"),
@@ -2608,6 +2625,86 @@ export function PRWatch() {
           disabled={settings.data === undefined}
           checked={save.isPending ? save.variables : (settings.data?.prWatch ?? true)}
           onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// AgentQueue turns on the daemon's agent queue and file-overlap check
+// (internal/daemon/queue.go). Off by default: it is still being tried out.
+export function AgentQueue() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: (agentQueue: boolean) => api.updateSettings({ agentQueue }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+      void queryClient.invalidateQueries({ queryKey: ["agents"] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  return (
+    <SettingRow
+      label={t("settings.entry.agent-queue.label")}
+      htmlFor="agent-queue"
+      description={t("settings.agentQueue.description")}
+      details={t("settings.agentQueue.details")}
+      control={
+        <Switch
+          id="agent-queue"
+          data-agent-queue-setting
+          aria-label={t("settings.entry.agent-queue.label")}
+          disabled={settings.data === undefined}
+          checked={save.isPending ? save.variables : (settings.data?.agentQueue ?? false)}
+          onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// MaxRunning is how many agents of a project run at once unless the project
+// sets its own (Project settings); the daemon queues the rest, once
+// AgentQueue is on.
+export function MaxRunning() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<string | undefined>();
+  const save = useMutation({
+    mutationFn: (maxRunning: number) => api.updateSettings({ maxRunning }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+    onSettled: () => setDraft(undefined),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const saved = settings.data?.maxRunning ?? 2;
+  return (
+    <SettingRow
+      label={t("settings.entry.max-running.label")}
+      description={settings.data?.agentQueue === false ? t("settings.maxRunning.off") : t("settings.maxRunning.description")}
+      details={t("settings.maxRunning.details")}
+      control={
+        <Input
+          type="number"
+          min={1}
+          max={64}
+          data-max-running
+          aria-label={t("settings.entry.max-running.label")}
+          className="w-20 font-mono text-ui"
+          disabled={settings.data === undefined || save.isPending}
+          value={draft ?? String(saved)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft === undefined) return;
+            const n = Math.min(64, Math.max(1, Math.round(Number(draft)) || saved));
+            if (n !== saved) save.mutate(n);
+            else setDraft(undefined);
+          }}
         />
       }
     />
@@ -3505,6 +3602,7 @@ export function ClaudeAccounts({ accounts }: { accounts: T.ClaudeAccount[] }) {
                   <Trash2 />
                 </Button>
               </div>
+              <AccountUsageRow tool="claude" account={acc.name} />
             </li>
           ))}
         </ul>

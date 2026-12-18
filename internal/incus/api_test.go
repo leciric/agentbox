@@ -190,6 +190,14 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 				urls = append(urls, "/1.0/instances/"+inst.Name+"/snapshots/"+s.Name)
 			}
 			reply(w, urls)
+		case len(parts) == 4 && parts[2] == "snapshots" && r.Method == http.MethodGet:
+			for _, s := range inst.Snapshots {
+				if s.Name == parts[3] {
+					reply(w, s)
+					return
+				}
+			}
+			replyError(w, http.StatusNotFound, "Snapshot not found")
 		default:
 			f.replyOp(w, r)
 		}
@@ -279,7 +287,7 @@ func TestAPIReads(t *testing.T) {
 		},
 		Snapshots: []api.InstanceSnapshot{
 			{Name: "later", CreatedAt: created.Add(time.Hour)},
-			{Name: "ready", CreatedAt: created},
+			{Name: "ready", CreatedAt: created, Devices: map[string]map[string]string{"gitrw-worktree": {"type": "disk", "source": "/r/.git/worktrees/agent-01"}}},
 		},
 	})
 	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-02", Status: "Stopped"}})
@@ -322,6 +330,12 @@ func TestAPIReads(t *testing.T) {
 	d, err := c.Details(ctx, "agent-01")
 	if err != nil || d.Devices["worktree"]["type"] != "disk" || d.Config["limits.cpu"] != "2" || d.ExpandedConfig["limits.memory"] != "4GiB" {
 		t.Fatalf("Details = %+v, %v", d, err)
+	}
+	if d, err := c.Details(ctx, "agent-01/ready"); err != nil || d.Devices["gitrw-worktree"]["source"] != "/r/.git/worktrees/agent-01" {
+		t.Fatalf("Details of a snapshot = %+v, %v", d, err)
+	}
+	if _, err := c.Details(ctx, "agent-01/gone"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Details of a missing snapshot: %v", err)
 	}
 	if _, err := c.Config(ctx, "agent-09"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Config of a missing instance: %v", err)

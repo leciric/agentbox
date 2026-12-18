@@ -511,6 +511,7 @@ func TestCreateUsesProjectBase(t *testing.T) {
   query)
     case "$2" in
       */ab-hello-stack-base/snapshots) echo '["/1.0/instances/ab-hello-stack-base/snapshots/ready"]' ;;
+      */ab-hello-stack-base/snapshots/ready) echo '{"config": {}, "devices": {}}' ;;
       */ab-hello-stack-base) echo '{"config": {"user.agentbox.saved-from": "hello-stack/agent-01", "user.agentbox.saved-at": "2026-09-12T10:00:00Z"}}' ;;
       *) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
     esac ;;

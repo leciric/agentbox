@@ -57,6 +57,10 @@ pub struct Project {
     pub commit_name: String,
     #[serde(rename = "commitEmail")]
     pub commit_email: String,
+    #[serde(rename = "finishCheck")]
+    pub finish_check: String,
+    #[serde(rename = "finishCheckSet")]
+    pub finish_check_set: bool,
     #[serde(rename = "finishNotices")]
     pub finish_notices: String,
     #[serde(rename = "rolloverThreshold")]
@@ -79,6 +83,10 @@ pub struct Project {
     pub github_repo: String,
     #[serde(rename = "prWatch")]
     pub pr_watch: String,
+    #[serde(rename = "maxRunning")]
+    pub max_running: i64,
+    #[serde(rename = "maxRunningNow")]
+    pub max_running_now: i64,
     #[serde(rename = "syncBase")]
     pub sync_base: bool,
     #[serde(rename = "settleHours")]
@@ -308,6 +316,10 @@ pub struct UpdateProjectRequest {
     pub commit_name: Option<String>,
     #[serde(rename = "commitEmail", skip_serializing_if = "Option::is_none")]
     pub commit_email: Option<String>,
+    #[serde(rename = "finishCheck", skip_serializing_if = "Option::is_none")]
+    pub finish_check: Option<String>,
+    #[serde(rename = "finishCheckDefault", skip_serializing_if = "Option::is_none")]
+    pub finish_check_default: Option<bool>,
     #[serde(rename = "finishNotices", skip_serializing_if = "Option::is_none")]
     pub finish_notices: Option<String>,
     #[serde(rename = "rolloverThreshold", skip_serializing_if = "Option::is_none")]
@@ -326,6 +338,8 @@ pub struct UpdateProjectRequest {
     pub agent_p_rs: Option<bool>,
     #[serde(rename = "prWatch", skip_serializing_if = "Option::is_none")]
     pub pr_watch: Option<String>,
+    #[serde(rename = "maxRunning", skip_serializing_if = "Option::is_none")]
+    pub max_running: Option<i64>,
     #[serde(rename = "syncBase", skip_serializing_if = "Option::is_none")]
     pub sync_base: Option<bool>,
     #[serde(rename = "settleHours", skip_serializing_if = "Option::is_none")]
@@ -540,6 +554,10 @@ pub struct Settings {
     pub pr_watch: bool,
     #[serde(rename = "mergeWhenGreen")]
     pub merge_when_green: bool,
+    #[serde(rename = "maxRunning")]
+    pub max_running: i64,
+    #[serde(rename = "agentQueue")]
+    pub agent_queue: bool,
     #[serde(rename = "mediaRetention")]
     pub media_retention: String,
     pub language: String,
@@ -755,6 +773,10 @@ pub struct UpdateSettingsRequest {
     pub pr_watch: Option<bool>,
     #[serde(rename = "mergeWhenGreen", skip_serializing_if = "Option::is_none")]
     pub merge_when_green: Option<bool>,
+    #[serde(rename = "maxRunning", skip_serializing_if = "Option::is_none")]
+    pub max_running: Option<i64>,
+    #[serde(rename = "agentQueue", skip_serializing_if = "Option::is_none")]
+    pub agent_queue: Option<bool>,
     #[serde(rename = "mediaRetention", skip_serializing_if = "Option::is_none")]
     pub media_retention: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -888,6 +910,12 @@ pub struct Agent {
     #[serde(rename = "changesRequested", skip_serializing_if = "is_empty")]
     pub changes_requested: String,
     pub state: String,
+    #[serde(rename = "queuePosition", skip_serializing_if = "is_empty")]
+    pub queue_position: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub waiting: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub overlaps: Vec<FileOverlap>,
     #[serde(rename = "waitingForImage", skip_serializing_if = "is_empty")]
     pub waiting_for_image: bool,
     #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
@@ -1132,6 +1160,8 @@ pub struct CreateAgentRequest {
     pub queue: Option<bool>,
     #[serde(skip_serializing_if = "is_empty")]
     pub size: String,
+    #[serde(rename = "ignoreOverlap", skip_serializing_if = "is_empty")]
+    pub ignore_overlap: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<String>>,
     #[serde(
@@ -2237,6 +2267,27 @@ pub struct AgentChange {
     pub reclaimed: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub hold: String,
+    #[serde(rename = "queuePosition", skip_serializing_if = "is_empty")]
+    pub queue_position: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub waiting: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub overlaps: Vec<FileOverlap>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileOverlap {
+    pub agent: String,
+    #[serde(deserialize_with = "nullable")]
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QueuedAgentRequest {
+    #[serde(rename = "ignoreOverlap")]
+    pub ignore_overlap: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -3452,6 +3503,7 @@ pub struct Secret {
     pub agents: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub warning: String,
+    pub delivery: SecretDelivery,
     #[serde(rename = "leadManaged")]
     pub lead_managed: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -3462,6 +3514,15 @@ pub struct Secret {
         skip_serializing_if = "is_empty"
     )]
     pub overridden_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretDelivery {
+    pub host: String,
+    pub header: String,
+    pub prefix: String,
+    pub env: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -4635,6 +4696,12 @@ pub struct FleetAgent {
     #[serde(rename = "changesRequested", skip_serializing_if = "is_empty")]
     pub changes_requested: String,
     pub state: String,
+    #[serde(rename = "queuePosition", skip_serializing_if = "is_empty")]
+    pub queue_position: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub waiting: String,
+    #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
+    pub overlaps: Vec<FileOverlap>,
     #[serde(rename = "waitingForImage", skip_serializing_if = "is_empty")]
     pub waiting_for_image: bool,
     #[serde(rename = "poolQueue", skip_serializing_if = "Option::is_none")]
@@ -9451,6 +9518,7 @@ pub const GRAPH_MACHINE_PREFIX: &str = "machine:";
 pub const LEAD_NAME: &str = "lead";
 pub const HOME_PROJECT: &str = "_home";
 pub const AGENT_MODEL_AUTO: &str = "auto";
+pub const DEFAULT_FINISH_CHECK: &str = "scripts/check.sh";
 pub const CONSOLIDATION_MODEL_CHEAP: &str = "cheap";
 pub const CONSOLIDATION_MODEL_CHAT: &str = "";
 pub const EVENT_GROUP: &str = "group";

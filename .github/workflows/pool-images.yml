@@ -69,8 +69,20 @@ concurrency:
 jobs:
   # What to build, and whether to push it. Nothing here runs code from the
   # repository: every input reaches the script as an environment variable.
+  #
+  # Release runs on every push to main and publishes only on the push that
+  # merges release-please's PR ("chore(main): release X.Y.Z"), so a Release run
+  # for any other push is skipped here without starting a runner (a rerun of
+  # that push's run, or a dispatched Release, still gets here). Should a
+  # release ever be published from another push, build its images by
+  # dispatching this workflow with its tag and push on.
   resolve:
     name: What to build
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.name != 'Release' ||
+      github.event.workflow_run.event != 'push' ||
+      contains(github.event.workflow_run.head_commit.message, 'release')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

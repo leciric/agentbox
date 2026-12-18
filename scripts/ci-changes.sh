@@ -6,8 +6,9 @@
 #   scripts/ci-changes.sh <file listing the changed paths, one per line>
 #
 # PLATFORMS=true (push to main, a PR labelled ci:full) also works out whether
-# the macOS and Windows jobs can be affected, which needs Go for `go list`;
-# otherwise they're false, as CI only runs them there.
+# the Windows job can be affected, which needs Go for `go list`; otherwise
+# it's false, as CI only runs it there. macOS isn't CI's: nightly.yml and
+# release.yml test it.
 set -euo pipefail
 
 files=$1
@@ -17,9 +18,9 @@ cd "$root"
 has() { grep -qE "$1" "$files"; }
 out() { echo "$1=$2"; }
 
-# A change to how CI decides, or to the tools' versions, runs everything.
-if has '^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$'; then
-  for k in go desktop mobile connect hub helm vuln native macos windows; do out "$k" true; done
+# A change to how CI decides, or to how it caches Go, runs everything.
+if has '^(\.github/workflows/ci\.yml|scripts/ci-(changes|go-cache)\.sh)$'; then
+  for k in go desktop mobile connect hub helm vuln windows; do out "$k" true; done
   exit 0
 fi
 
@@ -62,36 +63,27 @@ if has '^(packaging/helm/|scripts/helm-check\.sh$)'; then helm=true; fi
 vuln=false
 if has '^go\.(mod|sum)$'; then vuln=true; fi
 
-# The native app (cargo check): its own crates, internal/api, which its
-# types.rs is generated from (a new field breaks its struct literals), and the
-# desktop's catalogs, which its i18n crate compiles in.
-native=false
-if grep -vE '(^|/)(AGENTS|CLAUDE|README)\.md$' "$files" | grep -qE '^(native/|internal/api/|desktop/src/shared/i18n/)'; then native=true; fi
-
-# macOS and Windows run a few packages' tests, build cmd/agentbox and run
-# it. Go vet, lint, tidy builds and vets for both on Linux, so what only they
-# can catch is in those packages, everything those packages import, the
-# binary's own package, and the files only that OS builds: a change elsewhere
-# can't reach them.
-macos=false windows=false
+# Windows runs a few packages' tests, builds cmd/agentbox and runs it. The
+# cross builds build and vet for it on Linux, so what only it can catch is in
+# those packages, everything those packages import, the binary's own package,
+# and the files only Windows builds: a change elsewhere can't reach them.
+windows=false
 if [ "${PLATFORMS:-false}" = true ] && $go; then
   always='^(go\.(mod|sum)|mise\.toml|\.gitattributes|cmd/.*)$'
   if has "$always"; then
-    macos=true windows=true
+    windows=true
   else
     # Every directory that holds a Go package, so that a file is placed in
     # the package it belongs to (its embedded files, its testdata/).
     pkgdirs=$(git ls-files '*.go' | sed -E 's#/[^/]+$##; /\.go$/s#.*#.#' | sort -u)
     deps() { go list -deps -test -f '{{if not .Standard}}{{.Dir}}{{end}}' "$@" | sed "s#^$root/##; s#^$root\$#.#" | sort -u; }
-    if ! mac_deps=$(GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 deps ./internal/hostvm/... ./internal/paths ./internal/api ./internal/iossim) \
-      || ! win_deps=$(GOOS=windows GOARCH=amd64 deps ./internal/hostos ./internal/hostwsl/...); then
-      echo "go list failed: running macOS and Windows" >&2
-      macos=true windows=true
+    if ! win_deps=$(GOOS=windows GOARCH=amd64 deps ./internal/hostos ./internal/hostwsl/...); then
+      echo "go list failed: running Windows" >&2
+      windows=true
     else
       while IFS= read -r f; do
         [ -n "$f" ] || continue
         case "$f" in
-          scripts/mac-sign.sh | scripts/agentbox.entitlements) macos=true; continue ;;
           # Windows' install script, which only Windows PowerShell 5.1 runs
           # the way `irm | iex` does.
           internal/installsh/install.ps1 | internal/installsh/installps1_test.go) windows=true; continue ;;
@@ -100,22 +92,20 @@ if [ "${PLATFORMS:-false}" = true ] && $go; then
           desktop/src/shared/api.ts) f=internal/api/api.ts ;; # read by internal/api's test
         esac
         grep -qE "$not_go" <<<"$f" && continue
-        # Files only one OS builds, wherever they are.
+        # Files only Windows builds, wherever they are.
         if [[ "$f" == *.go ]]; then
-          if [[ "$f" =~ _(darwin|ios|bsd|unix)(_test)?\.go$ ]] || { [ -f "$f" ] && grep -qE '^//go:build .*(darwin|unix)|^import "C"' "$f"; }; then macos=true; fi
           if [[ "$f" =~ _windows(_test)?\.go$ ]] || { [ -f "$f" ] && grep -qE '^//go:build .*windows' "$f"; }; then windows=true; fi
         fi
         # The package the file belongs to: its own directory or the nearest
         # above it with Go in it. None (a deleted package, testdata/ at the
-        # root) counts as both.
+        # root) counts.
         dir=$(dirname "$f")
         while [ "$dir" != . ] && ! grep -qxF "$dir" <<<"$pkgdirs"; do dir=$(dirname "$dir"); done
         if [ "$dir" = . ] && ! grep -qxF . <<<"$pkgdirs"; then
           [[ "$f" == */* ]] || continue # .golangci.yml and the like, at the root
-          macos=true windows=true
+          windows=true
           continue
         fi
-        grep -qxF "$dir" <<<"$mac_deps" && macos=true
         grep -qxF "$dir" <<<"$win_deps" && windows=true
       done <"$files"
     fi
@@ -129,6 +119,4 @@ out connect "$connect"
 out hub "$hub"
 out helm "$helm"
 out vuln "$vuln"
-out native "$native"
-out macos "$macos"
 out windows "$windows"

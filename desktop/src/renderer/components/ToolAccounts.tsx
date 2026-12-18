@@ -6,6 +6,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { formatList, useT, type MessageKey } from '../lib/i18n';
 import { errorMessage } from '../lib/utils';
+import { AccountUsageRow } from './AccountUsage';
 import { aiLabel } from './state';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -153,6 +154,7 @@ export function ToolAccountList({ tool, accounts }: { tool: string; accounts: T.
                 <Trash2 />
               </Button>
             </div>
+            <AccountUsageRow tool={tool} account={acc.name} />
           </li>
         ))}
       </ul>

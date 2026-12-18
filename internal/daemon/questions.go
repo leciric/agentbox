@@ -806,6 +806,10 @@ func (s *Server) agentFinished(a state.Agent, end chat.TurnEnd) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.runCtx), 30*time.Second+turnCheckTimeout)
 	defer cancel()
 	s.noticeAgentFinished(ctx, a, end)
+	// A turn's end may make room in the queue, and may have changed files
+	// another agent changed too.
+	s.kickQueue()
+	s.overlapScan(ctx, a.Project)
 }
 
 // tellAnswer sends an answer nobody waits on to the agent that asked, as a

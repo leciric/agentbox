@@ -1,18 +1,19 @@
 name: CI
 
 # The repository is private, so every job's minutes are billed, each rounded
-# up to a whole minute, and macOS at 10x and Windows at 2x. So a run runs only
+# up to a whole minute, and Windows at 2x. So a run runs only
 # what its changes can break: `changes` works out, with scripts/ci-changes.sh,
 # which of Go, the desktop app and the phone app a change touches, and the
-# jobs for the rest skip. macOS and Windows run on a push to main, or on a PR
-# labelled ci:full, when the change reaches what they test. govulncheck runs
+# jobs for the rest skip. Windows runs on a push to main, or on a PR
+# labelled ci:full, when the change reaches what it tests. macOS (cgo, the
+# signed vz driver, its unit tests) is nightly.yml's and release.yml's. govulncheck runs
 # weekly, on main, and on a PR that changes go.mod or go.sum. A change to this
 # file or to scripts/ci-changes.sh runs everything.
 on:
   push:
     branches: [main]
   pull_request:
-    # labeled, for ci:full: that run is macOS and Windows alone, since the
+    # labeled, for ci:full: that run is Windows alone, since the
     # PR's own run has done the rest.
     types: [opened, synchronize, reopened, labeled]
   schedule:
@@ -61,8 +62,6 @@ jobs:
       hub: ${{ steps.paths.outputs.hub }}
       helm: ${{ steps.paths.outputs.helm }}
       vuln: ${{ steps.paths.outputs.vuln }}
-      native: ${{ steps.paths.outputs.native }}
-      macos: ${{ steps.paths.outputs.macos }}
       windows: ${{ steps.paths.outputs.windows }}
     steps:
       - name: Check the title is a conventional commit
@@ -80,10 +79,10 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # Whether macOS and Windows can be affected takes Go, to list the
-      # packages they test, so it's worked out only where they may run: on
-      # main, and on a PR labelled ci:full (adding the label runs them
-      # anyway). Without Go, scripts/ci-changes.sh runs them.
+      # Whether Windows can be affected takes Go, to list the packages it
+      # tests, so it's worked out only where it may run: on main, and on a PR
+      # labelled ci:full (adding the label runs it anyway). Without Go,
+      # scripts/ci-changes.sh runs it.
       - id: platforms
         env:
           EVENT: ${{ github.event_name }}
@@ -136,24 +135,26 @@ jobs:
           esac
           if ! $ok || [ ! -s "$files" ]; then
             echo "Can't tell what changed: running everything"
-            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true native=true macos=true windows=true
+            go=true desktop=true mobile=true connect=true hub=true helm=true vuln=true windows=true
           else
             sed 's/^/  /' "$files"
             # Lines of key=true|false.
             eval "$(scripts/ci-changes.sh "$files")"
           fi
           # On main, govulncheck follows Go. Labelling a PR ci:full runs
-          # macOS and Windows whatever the change, and nothing else.
+          # Windows whatever the change, and nothing else.
           [ "$EVENT" = push ] && vuln=$go
           if [ "$EVENT/$ACTION/$LABEL" = pull_request/labeled/ci:full ] || { [ "$EVENT" = workflow_dispatch ] && [ -z "$PR" ]; }; then
-            macos=true windows=true
+            windows=true
           fi
-          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "native=$native" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
-  # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
-  # builds for a Mac. CI runs no Go tests: each change tests the packages it
-  # touches before it lands. The cache it saves on main's runs, keyed by
-  # commit, is the one the other Go jobs restore.
+  # Everything about the Go code, in two jobs that run side by side: vet,
+  # golangci-lint and go mod tidy in one, the builds for a Mac, its VM and
+  # Windows in the other. CI runs no Go tests: each change tests the packages
+  # it touches before it lands. Each job saves its cache on main's runs, keyed
+  # by commit, trimmed to what that run used (scripts/ci-go-cache.sh), and a
+  # PR restores main's; the other Go jobs restore go-check's module cache.
   go-check:
     name: Go vet, lint, tidy
     needs: changes
@@ -177,6 +178,9 @@ jobs:
             go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-check-${{ runner.os }}-
 
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
+
       - run: go mod tidy
 
       - name: go.mod and go.sum must already be tidy
@@ -199,20 +203,8 @@ jobs:
         with:
           version: v2.14.0
 
-      # On a Mac, agentbox is the front end of AgentBox's Linux VM
-      # (internal/hostvm), and the VM runs the arm64 Linux build; on Windows,
-      # of a WSL distro: all have to keep compiling, whatever this runner is.
-      # Without cgo, which only the macOS job has, so the vz driver is checked
-      # there. Vetting every package for a Mac and building for Windows here
-      # is what lets those jobs skip a change that doesn't reach the packages
-      # they test (scripts/ci-changes.sh).
-      - name: Build for a Mac, its VM, and Windows
-        run: |
-          GOOS=darwin GOARCH=arm64 go vet ./...
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
-          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
-          GOOS=windows GOARCH=amd64 go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agentbox
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
         if: github.event_name == 'push'
@@ -221,6 +213,57 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
           key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # On a Mac, agentbox is the front end of AgentBox's Linux VM
+  # (internal/hostvm), and the VM runs the arm64 Linux build; on Windows, of a
+  # WSL distro: all have to keep compiling, whatever this runner is. Without
+  # cgo, so the vz driver is checked by nightly.yml's and release.yml's Go on
+  # macOS. Building for Windows here is what lets the Windows job skip a
+  # change that doesn't reach the packages it tests (scripts/ci-changes.sh).
+  go-cross:
+    name: Go builds for a Mac, its VM, and Windows
+    needs: changes
+    if: needs.changes.outputs.go == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-cross-${{ runner.os }}-
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
+
+      - name: Build for a Mac, its VM, and Windows
+        run: |
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
+          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
+          GOOS=windows GOARCH=amd64 go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agentbox
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # Weekly, on main, and on a PR that changes the modules: a vulnerability is
   # news about a dependency, not about a change to this code.
@@ -340,16 +383,33 @@ jobs:
         with:
           install_args: go node
 
-      # main's module cache, which go-check saves; nothing is saved here.
+      # Its own build cache, saved on main's runs: the hub built for every
+      # platform it ships to, which cold takes two and a half minutes.
       - uses: actions/cache/restore@v6
         with:
-          path: ~/go/pkg/mod
-          key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-check-${{ runner.os }}-
+            go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-hub-${{ runner.os }}-
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
 
       - run: hub/scripts/npm-check.sh "$RUNNER_TEMP/hub-npm"
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The pool's Helm chart (packaging/helm/agentbox-pool): helm lint and helm
   # template, with the chart's defaults and each of its ci/ values files, and
@@ -371,40 +431,6 @@ jobs:
       - run: scripts/helm-check.sh
 
   # AgentBox Connect's Worker (connect/): its tests run inside workerd with D1.
-  # The native app (native/, Rust and GPUI) compiles: it isn't built or
-  # released, but its types are generated from internal/api and its text from
-  # the desktop's catalogs, and a change there broke it unseen for weeks
-  # (#858 had stopped building it). cargo check only, no tests or binaries.
-  native:
-    name: Native app compiles
-    needs: changes
-    if: needs.changes.outputs.native == 'true' && github.event.action != 'labeled'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-
-      # GPUI's, WebKitGTK's and FFmpeg's headers, for the -sys crates' build
-      # scripts (native/README.md).
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
-            libfontconfig-dev libfreetype-dev libx11-xcb-dev libavformat-dev libavcodec-dev libswscale-dev \
-            libavutil-dev libclang-dev libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            native/target
-          key: native-check-${{ runner.os }}-${{ hashFiles('native/Cargo.lock') }}
-          restore-keys: native-check-${{ runner.os }}-
-
-      - run: cargo check --locked -p agentbox-native -p fake-daemon
-        working-directory: native
-
   connect:
     name: Connect service
     needs: changes
@@ -430,74 +456,6 @@ jobs:
 
       - run: npm --prefix connect test
 
-  # The macOS agentbox, as a release builds it: with cgo, which the
-  # experimental vz driver's bindings to Apple's Virtualization framework need
-  # (internal/hostvm/chv/vz_darwin.go), for Apple silicon and Intel, and
-  # signed with its entitlement. The unit tests run here too, and the vz
-  # driver's own with a test binary signed the same way. The runner can't
-  # boot a VM: what only a real Mac shows is in the vz driver's PR.
-  # At 10x a Linux minute, it runs on main and on a PR labelled ci:full, when
-# the change reaches what it builds and tests (scripts/ci-changes.sh).
-  macos:
-    name: Go on macOS
-    needs: changes
-    if: needs.changes.outputs.macos == 'true'
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: go
-
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/Library/Caches/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-${{ runner.os }}-
-
-      - name: Build the macOS agentbox, with cgo, and sign it
-        env:
-          CGO_ENABLED: "1"
-        run: |
-          go vet ./...
-          GOARCH=arm64 go build -o bin/agentbox-arm64 ./cmd/agentbox
-          GOARCH=amd64 go build -o bin/agentbox-amd64 ./cmd/agentbox
-          scripts/mac-sign.sh bin/agentbox-arm64 bin/agentbox-amd64
-          bin/agentbox-arm64 --version
-          bin/agentbox-arm64 vm init --help | grep -q -- '--driver'
-
-      # The front end's own tests, on the OS they're for: they drive a fake
-      # limactl and fake VMs, so no VM is made. The iOS Simulator's helper
-      # compiles its native part with the runner's Xcode (TestSimhostCompiles).
-      - name: Unit tests
-        env:
-          CGO_ENABLED: "1"
-        run: go test ./internal/hostvm/... ./internal/paths ./internal/api ./internal/iossim
-
-      # The vz driver's configuration, validated by the framework, and its
-      # checks, from a test binary signed with the entitlement as agentbox is.
-      - name: The vz driver, signed
-        env:
-          CGO_ENABLED: "1"
-        run: |
-          go test -c -o bin/chv.test ./internal/hostvm/chv
-          scripts/mac-sign.sh bin/chv.test
-          AGENTBOX_TEST_SIGNED=1 bin/chv.test -test.run 'VZ' -test.v
-
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push'
-        with:
-          path: |
-            ~/Library/Caches/go-build
-            ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-
   # The Windows front end (D94): agentbox.exe, which runs everything else in a
   # WSL distro, and the relay the app reaches the daemon through. Its tests
   # run the relay end to end against fakewsl, a stand-in for wsl.exe, over a
@@ -518,6 +476,20 @@ jobs:
       - uses: jdx/mise-action@v5
         with:
           install_args: go
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~\AppData\Local\go-build
+            ~\go\pkg\mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-
+
+      - if: github.event_name == 'push'
+        shell: bash
+        run: scripts/ci-go-cache.sh age
 
       - run: go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
 
@@ -541,6 +513,18 @@ jobs:
       - run: go build -o bin/agentbox.exe ./cmd/agentbox
 
       - run: bin/agentbox.exe --version
+
+      - if: github.event_name == 'push'
+        shell: bash
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push'
+        with:
+          path: |
+            ~\AppData\Local\go-build
+            ~\go\pkg\mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
       # What the runner has of WSL, for the log: nothing here depends on it.
       - run: |

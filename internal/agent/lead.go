@@ -565,6 +565,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		return err
 	}
 	recheck, _, _ := m.Store.LeadRecheck(ctx)
+	agentQueue, _ := m.Store.Flag(ctx, state.SettingAgentQueue)
 	session, others, err := m.sessionTopics(ctx, a)
 	if err != nil {
 		return err
@@ -584,6 +585,7 @@ func (m *Manager) configureLead(ctx context.Context, a state.Agent, p state.Proj
 		Worktree:                 a.Worktree,
 		BaseRef:                  a.BaseRef,
 		Autonomy:                 p.Autonomy,
+		AgentQueue:               agentQueue,
 		AgentModel:               leadAgentModel(p),
 		AgentTool:                agentToolName(p.AgentTool),
 		AgentDefaultModel:        defModel,

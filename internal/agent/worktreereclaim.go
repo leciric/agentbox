@@ -101,7 +101,7 @@ func (m *Manager) orphansOf(ctx context.Context, p state.Project, now time.Time)
 	if err != nil {
 		return nil, err
 	}
-	queued, err := m.Store.LeftoverQueue(ctx, p.Name)
+	queued, err := m.Store.Queue(ctx, p.Name)
 	if err != nil {
 		return nil, err
 	}

@@ -31,6 +31,8 @@ type Secret struct {
 	// says that the tool won't use it while signed in to an account: AgentBox
 	// keeps it out of the tool's own environment (internal/toolcreds).
 	Warning string `json:"warning,omitempty"`
+	// Delivery is how the secret reaches its agents.
+	Delivery SecretDelivery `json:"delivery"`
 	// LeadManaged, for a project secret, means the project's lead keeps it
 	// fresh and may fulfil agents' credential requests for it with the stored
 	// value, by name (questions fulfil): it never reads the value either.
@@ -43,6 +45,23 @@ type Secret struct {
 	// the same name and so don't get it: projects ("pawly") and agents
 	// ("pawly/agent-01"). Removing one of those gives the global back.
 	OverriddenBy []string `json:"overriddenBy,omitempty"`
+}
+
+// SecretDelivery is how a secret reaches the agents that get it. Its value
+// stays outside their machines unless Env is set: with a Host, the daemon's
+// secret proxy sets Header to Prefix+value on each HTTPS request an agent makes
+// to Host, and the agent's variable holds a stand-in. With neither, the
+// secret is stored and no agent sees it.
+type SecretDelivery struct {
+	// Host is an HTTPS host name, like api.openai.com; "" maps it to none.
+	Host string `json:"host"`
+	// Header is the request header that carries it, like Authorization.
+	Header string `json:"header"`
+	// Prefix goes before the value in the header, like "Bearer ".
+	Prefix string `json:"prefix"`
+	// Env puts the value itself in the agent's environment, where every
+	// command it runs can read it. Off unless the user turns it on.
+	Env bool `json:"env"`
 }
 
 // SetSecretRequest is the body of PUT .../secrets/{name}. Value is the only

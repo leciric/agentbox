@@ -137,7 +137,7 @@ func TestRender(t *testing.T) {
 			Branch:   "agentbox/agent-04",
 			BaseRef:  "main",
 			IP:       "10.239.149.25",
-			Secrets:  []string{"OPENAI_API_KEY", "STRIPE_SECRET_KEY"},
+			Secrets:  []brief.Secret{{Name: "OPENAI_API_KEY", Host: "api.openai.com"}, {Name: "STRIPE_SECRET_KEY", Env: true}},
 		},
 		"preview": {
 			Project:  "pawly",
@@ -1180,5 +1180,25 @@ func TestRenderLeadCodexReady(t *testing.T) {
 	}
 	if off := lead(false); strings.Contains(off, says) || strings.Contains(off, "### Other tools agents can run") {
 		t.Error("with no Codex login, the lead's brief offers Codex agents")
+	}
+}
+
+// With the agent queue on, the lead is told AgentBox queues agents beyond
+// the project's number and flags overlapping files; off, as it starts, that
+// creates start at once.
+func TestRenderLeadAgentQueue(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		text, err := brief.RenderLead(brief.LeadData{
+			Project: "hello", Root: "/repo", Worktree: "/wt", BaseRef: "main",
+			Autonomy: "ask", CanSpawn: true, AgentQueue: on,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := strings.Contains(text, "**One agent per task, all asked for at once.**") && strings.Contains(text, "`ignore_overlap`")
+		started := strings.Contains(text, "**One agent per task, all started at once.**")
+		if queued != on || started == on {
+			t.Errorf("AgentQueue %v: queue wording %v, start-at-once wording %v", on, queued, started)
+		}
 	}
 }

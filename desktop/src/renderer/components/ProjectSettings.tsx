@@ -3,7 +3,7 @@ import { Bot, Check, ChevronsUpDown, CircleAlert, FolderOpen, GitBranch, GitPull
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
-import { AgentModelAuto } from '../../shared/api';
+import { AgentModelAuto, DefaultFinishCheck } from '../../shared/api';
 import { api } from '../lib/api';
 import { t, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
@@ -160,6 +160,14 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               render: () => <ProjectPlacement project={project} />,
             },
             {
+              id: 'max-running',
+              description: t('defaults.project.maxRunningDescription'),
+              label: t('defaults.project.maxRunningLabel'),
+              keywords: t('defaults.project.maxRunningKeywords'),
+              modified: project.maxRunning !== 0,
+              render: () => <MaxRunningPicker project={project} />,
+            },
+            {
               id: 'tool',
               description: t('defaults.project.toolDescription'),
               essential: true,
@@ -226,6 +234,15 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.fullSuiteKeywords'),
               modified: project.fullTestSuite,
               render: () => <FullTestSuiteToggle project={project} />,
+            },
+            {
+              id: 'finish-check',
+              description: t('defaults.project.finishCheckDescription'),
+              label: t('defaults.project.finishCheckLabel'),
+              keywords: t('defaults.project.finishCheckKeywords'),
+              modified: project.finishCheckSet,
+              // Keyed on the saved value, so a save (or another client's) starts the draft over.
+              render: () => <FinishCheckField key={`${project.finishCheckSet}\n${project.finishCheck}`} project={project} />,
             },
           ],
         },
@@ -1517,6 +1534,91 @@ function PickUpIssuesToggle({ project }: { project: T.Project }) {
   );
 }
 
+// FinishCheckField sets the command every new agent of the project must pass
+// before it may finish (internal/daemon/finishcheck.go): a check on its goal,
+// run in its worktree after each turn that ends its task. Until the project
+// sets one it follows the repository's scripts/check.sh; empty turns it off.
+function FinishCheckField({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState(project.finishCheck);
+  const save = useMutation({
+    mutationFn: (v: T.UpdateProjectRequest) => api.updateProject(project.name, v),
+    onSuccess: async (updated) => {
+      const name = projectLabel(updated);
+      toast(updated.finishCheck ? t('defaults.project.finishCheckToast', { name, command: updated.finishCheck }) : t('defaults.project.finishCheckOffToast', { name }));
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+  const changed = draft.trim() !== project.finishCheck;
+  const reset = () => {
+    setDraft(project.finishCheck);
+    save.reset();
+  };
+
+  return (
+    <SettingRow
+      label={t('defaults.project.finishCheckLabel')}
+      htmlFor="project-finish-check"
+      description={t('defaults.project.finishCheckDescription')}
+      details={t('defaults.project.finishCheckDetails')}
+    >
+      <form
+        className="grid gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) save.mutate({ finishCheck: draft.trim() });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && changed && !save.isPending) reset();
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="project-finish-check"
+            data-project-finish-check
+            className="min-w-0 flex-1 font-mono text-ui sm:max-w-80"
+            placeholder={t('defaults.project.finishCheckPlaceholder')}
+            spellCheck={false}
+            value={draft}
+            disabled={save.isPending}
+            onChange={(e) => (setDraft(e.target.value), save.reset())}
+          />
+          {changed && (
+            <>
+              <Button type="submit" variant="primary" size="sm" disabled={save.isPending}>
+                {save.isPending && <LoaderCircle className="animate-spin" />}
+                {t('common.save')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={reset}>
+                {t('common.cancel')}
+              </Button>
+            </>
+          )}
+        </div>
+        {!project.finishCheckSet && project.finishCheck !== '' && <SettingNote>{t('defaults.project.finishCheckFromRepo', { file: project.finishCheck })}</SettingNote>}
+        {!project.finishCheckSet && project.finishCheck === '' && (
+          <SettingNote>{t('defaults.project.finishCheckHint', { file: DefaultFinishCheck })}</SettingNote>
+        )}
+        {project.finishCheckSet && !changed && (
+          <SettingNote>
+            <button
+              type="button"
+              data-finish-check-default
+              className="underline underline-offset-2"
+              disabled={save.isPending}
+              onClick={() => save.mutate({ finishCheckDefault: true })}
+            >
+              {t('defaults.project.finishCheckUseDefault', { file: DefaultFinishCheck })}
+            </button>
+          </SettingNote>
+        )}
+        {save.error && <SettingNote tone="error">{errorMessage(save.error)}</SettingNote>}
+      </form>
+    </SettingRow>
+  );
+}
+
 // FullTestSuiteToggle lets this project's agents run a whole test suite while
 // Settings → Experimental blocks them (internal/cli/fullsuite.go): the one
 // setting decides for every project, and this only matters while it's on.
@@ -1893,6 +1995,46 @@ function PRWatchPicker({ project }: { project: T.Project }) {
         <SelectOption value="">{settings.data ? t('defaults.project.asInSettingsState', { on: settings.data.prWatch ? 'yes' : 'no' }) : t('defaults.project.asInSettings')}</SelectOption>
         <SelectOption value="on">{t('defaults.project.onForProject')}</SelectOption>
         <SelectOption value="off">{t('defaults.project.offForProject')}</SelectOption>
+      </Select>
+    </SettingRow>
+  );
+}
+
+// MaxRunningPicker overrides Settings' "Agents running at once" for this
+// project, or follows it (0). Beyond it new agents wait in a queue.
+function MaxRunningPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const pick = useMutation({
+    mutationFn: (maxRunning: number) => api.updateProject(project.name, { maxRunning }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: ['agents'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  return (
+    <SettingRow
+      label={t('defaults.project.maxRunningLabel')}
+      description={settings.data?.agentQueue === false ? t('defaults.project.maxRunningOff') : t('defaults.project.maxRunningDescription')}
+      details={t('defaults.project.maxRunningDetails')}
+    >
+      <Select
+        data-project-max-running
+        aria-label={t('defaults.project.maxRunningLabel')}
+        disabled={pick.isPending}
+        className="sm:max-w-sm"
+        value={String(project.maxRunning)}
+        onChange={(value) => pick.mutate(Number(value))}
+      >
+        <SelectOption value="0">{t('defaults.project.maxRunningFollow', { n: settings.data?.maxRunning ?? project.maxRunningNow })}</SelectOption>
+        {Array.from({ length: 64 }, (_, i) => (
+          <SelectOption key={i + 1} value={String(i + 1)}>
+            {i + 1}
+          </SelectOption>
+        ))}
       </Select>
     </SettingRow>
   );

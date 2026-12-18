@@ -40,6 +40,10 @@ func (s *Server) setGlobalSecret(w http.ResponseWriter, r *http.Request) error {
 	return s.setSecret(w, r, state.GlobalProject, "")
 }
 
+func (s *Server) setGlobalSecretDelivery(w http.ResponseWriter, r *http.Request) error {
+	return s.setDelivery(w, r, state.GlobalProject, "")
+}
+
 func (s *Server) removeGlobalSecret(w http.ResponseWriter, r *http.Request) error {
 	return s.removeSecret(w, r, state.GlobalProject, "")
 }
@@ -90,6 +94,14 @@ func (s *Server) setProjectSecret(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	return s.setSecret(w, r, p.Name, "")
+}
+
+func (s *Server) setProjectSecretDelivery(w http.ResponseWriter, r *http.Request) error {
+	p, err := s.store.Project(r.Context(), r.PathValue("project"))
+	if err != nil {
+		return err
+	}
+	return s.setDelivery(w, r, p.Name, "")
 }
 
 func (s *Server) removeProjectSecret(w http.ResponseWriter, r *http.Request) error {
@@ -159,6 +171,14 @@ func (s *Server) setAgentSecret(w http.ResponseWriter, r *http.Request) error {
 	return s.setSecret(w, r, a.Project, a.Name)
 }
 
+func (s *Server) setAgentSecretDelivery(w http.ResponseWriter, r *http.Request) error {
+	a, err := s.secretsAgent(r)
+	if err != nil {
+		return err
+	}
+	return s.setDelivery(w, r, a.Project, a.Name)
+}
+
 func (s *Server) removeAgentSecret(w http.ResponseWriter, r *http.Request) error {
 	a, err := s.secretsAgent(r)
 	if err != nil {
@@ -223,6 +243,29 @@ func (s *Server) setSecret(w http.ResponseWriter, r *http.Request, project, agen
 	return writeJSON(w, http.StatusOK, info)
 }
 
+// setDelivery changes how one secret reaches its agents, and delivers it
+// that way: their secrets files and /etc/hosts are written again.
+func (s *Server) setDelivery(w http.ResponseWriter, r *http.Request, project, agent string) error {
+	name := strings.TrimSpace(r.PathValue("name"))
+	var req api.SecretDelivery
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	stored, err := s.secrets().SetDelivery(r.Context(), project, agent, name, secrets.Delivery{Host: req.Host, Header: req.Header, Prefix: req.Prefix, Env: req.Env})
+	if err != nil {
+		return err
+	}
+	s.logf("secret %s of %s: delivered %s", stored.Name, secretScope(project, agent), describeDelivery(stored.Delivery))
+	if err := s.deliver(r.Context(), project, agent); err != nil {
+		return err
+	}
+	info, err := s.secretInfo(r.Context(), project, stored)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, http.StatusOK, info)
+}
+
 var (
 	errLeadManagedAgentSecret  = errors.New("only a project's own secrets can be managed by its lead: an agent's own secret is the user's to set")
 	errLeadManagedGlobalSecret = errors.New("only a project's own secrets can be managed by its lead: a global secret belongs to no project's lead")
@@ -249,11 +292,27 @@ func (s *Server) patchProjectSecret(w http.ResponseWriter, r *http.Request) erro
 	}
 	info, err := s.secretInfo(r.Context(), p.Name, secrets.Secret{
 		Project: row.Project, Name: row.Name, UpdatedAt: row.UpdatedAt, LeadManaged: row.LeadManaged,
+		Delivery: secrets.Delivery{Host: row.Delivery.Host, Header: row.Delivery.Header, Prefix: row.Delivery.Prefix, Env: row.Delivery.Env},
 	})
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, http.StatusOK, info)
+}
+
+// describeDelivery says how a secret is delivered, in a log line.
+func describeDelivery(d secrets.Delivery) string {
+	var ways []string
+	if d.Host != "" {
+		ways = append(ways, "as "+d.Header+" to "+d.Host)
+	}
+	if d.Env {
+		ways = append(ways, "in the environment")
+	}
+	if len(ways) == 0 {
+		return "to no agent"
+	}
+	return strings.Join(ways, " and ")
 }
 
 func (s *Server) setLeadManaged(ctx context.Context, project, name string, managed bool) error {
@@ -369,6 +428,7 @@ func (s *Server) secretInfo(ctx context.Context, project string, sec secrets.Sec
 		Agents:      []string{},
 		Warning:     toolcreds.Warning(sec.Name),
 		LeadManaged: sec.LeadManaged,
+		Delivery:    api.SecretDelivery{Host: sec.Delivery.Host, Header: sec.Delivery.Header, Prefix: sec.Delivery.Prefix, Env: sec.Delivery.Env},
 	}
 	if sec.Agent != "" {
 		info.Agents = append(info.Agents, sec.Project+"/"+sec.Agent)

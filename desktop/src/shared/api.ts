@@ -29,6 +29,8 @@ export interface Project {
   branchPrefix: string;
   commitName: string;
   commitEmail: string;
+  finishCheck: string;
+  finishCheckSet: boolean;
   finishNotices: string;
   rolloverThreshold: number;
   contextBudget: number;
@@ -42,6 +44,8 @@ export interface Project {
   noRemote: boolean;
   githubRepo?: string;
   prWatch: string;
+  maxRunning: number;
+  maxRunningNow: number;
   syncBase: boolean;
   settleHours: number;
   fullTestSuite: boolean;
@@ -162,6 +166,8 @@ export interface UpdateProjectRequest {
   branchPrefix?: string;
   commitName?: string;
   commitEmail?: string;
+  finishCheck?: string;
+  finishCheckDefault?: boolean;
   finishNotices?: string;
   rolloverThreshold?: number;
   contextBudget?: number;
@@ -171,6 +177,7 @@ export interface UpdateProjectRequest {
   iosForwardPorts?: number[];
   agentPRs?: boolean;
   prWatch?: string;
+  maxRunning?: number;
   syncBase?: boolean;
   settleHours?: number;
   fullTestSuite?: boolean;
@@ -290,6 +297,8 @@ export interface Settings {
   errorReports: boolean;
   prWatch: boolean;
   mergeWhenGreen: boolean;
+  maxRunning: number;
+  agentQueue: boolean;
   mediaRetention: string;
   language: string;
   timezone: string;
@@ -386,6 +395,8 @@ export interface UpdateSettingsRequest {
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
+  maxRunning?: number;
+  agentQueue?: boolean;
   mediaRetention?: string;
   language?: string;
   timezone?: string;
@@ -451,6 +462,9 @@ export interface Agent {
   outcomeUntil?: string;
   changesRequested?: string;
   state: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
@@ -591,6 +605,7 @@ export interface CreateAgentRequest {
   goal?: GoalSpec;
   queue?: boolean;
   size?: string;
+  ignoreOverlap?: boolean;
   connectors?: string[];
   hookVars?: Record<string, string>;
 }
@@ -1285,6 +1300,18 @@ export interface AgentChange {
   poolRunner?: PoolRunner;
   reclaimed?: string;
   hold?: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
+}
+
+export interface FileOverlap {
+  agent: string;
+  files: string[];
+}
+
+export interface QueuedAgentRequest {
+  ignoreOverlap: boolean;
 }
 
 export interface Theme {
@@ -2033,9 +2060,17 @@ export interface Secret {
   updatedAt: string;
   agents: string[];
   warning?: string;
+  delivery: SecretDelivery;
   leadManaged: boolean;
   overridden?: boolean;
   overriddenBy?: string[];
+}
+
+export interface SecretDelivery {
+  host: string;
+  header: string;
+  prefix: string;
+  env: boolean;
 }
 
 export interface SetSecretRequest {
@@ -2761,6 +2796,9 @@ export interface FleetAgent {
   outcomeUntil?: string;
   changesRequested?: string;
   state: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
@@ -5758,6 +5796,7 @@ export const GraphMachinePrefix = "machine:";
 export const LeadName = "lead";
 export const HomeProject = "_home";
 export const AgentModelAuto = "auto";
+export const DefaultFinishCheck = "scripts/check.sh";
 export const ConsolidationModelCheap = "cheap";
 export const ConsolidationModelChat = "";
 export const EventGroup = "group";

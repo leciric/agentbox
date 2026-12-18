@@ -257,6 +257,17 @@ JSON`)
 	}
 }
 
+// A snapshot's devices are what a copy made from it starts with, and they
+// are read at the snapshot's own path.
+func TestDetailsOfASnapshot(t *testing.T) {
+	c := fakeIncus(t, `[ "$2" = /1.0/instances/ab-p-base/snapshots/ready ] || { echo "Error: not found" >&2; exit 1; }
+echo '{"config":{},"devices":{"gitrw-worktree":{"type":"disk"}}}'`)
+	d, err := c.Details(context.Background(), "ab-p-base/ready")
+	if err != nil || d.Devices["gitrw-worktree"]["type"] != "disk" {
+		t.Errorf("Details(snapshot) = %+v, %v", d, err)
+	}
+}
+
 func TestDetailsReturnsErrNotFoundForAMissingInstance(t *testing.T) {
 	c := fakeIncus(t, `echo "Error: not found" >&2; exit 1`)
 	_, err := c.Details(context.Background(), "gone")

@@ -52,7 +52,8 @@ var browserPorts = map[string]struct {
 }
 
 // copiedDevices point at one agent's host paths and sockets, so a copy of an
-// agent (a fork or a project base) must not keep them.
+// agent (a fork or a project base) must not keep them. agentDevice says which
+// devices those are, these and the families named by prefix.
 var copiedDevices = []string{"worktree", "gitdir", gitConfigDevice, gitHooksDevice, agentAPIDevice, vncDevice, devtoolsDevice, androidStreamDevice, legacyAndroidViewDevice, recordingDevice}
 
 type BrowserStatus struct {

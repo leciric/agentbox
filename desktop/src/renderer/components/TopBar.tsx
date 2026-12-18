@@ -25,7 +25,7 @@ import { MachineStatus } from './MachineStatus';
 import { RunningDialogHost } from './RunningProcesses';
 import { ServerChip, useServer } from './ServerOff';
 import { useCurrentSession } from './ProjectChatPanel';
-import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui/popover';
 
 const backToLeadKeys = onMac ? '⌥←' : 'Alt+←';
 
@@ -276,14 +276,16 @@ function ClaudeUsage({ view, agents }: { view: View; agents: T.Agent[] }) {
   // taken for a broken one. Claude with no reading stays hidden.
   if ((!account || !five) && (noLimits(pick.tool) || codex)) {
     return (
-      <span
-        className="hidden items-center gap-1.5 rounded-full py-1 pl-2 pr-2.5 text-caption text-faint sm:flex bg-surface-raised"
-        title={t('shell.top.noLimitsHint', { tool: toolName(pick.tool) })}
+      <button
+        type="button"
+        className="hidden items-center gap-1.5 rounded-full py-1 pl-2 pr-2.5 text-caption text-faint ring-1 ring-inset ring-line transition hover:bg-surface-raised hover:text-muted sm:flex"
+        title={`${t('shell.top.noLimitsHint', { tool: toolName(pick.tool) })} ${t('shell.top.allAccountsHint')}`}
         data-usage-quiet={pick.tool}
+        onClick={() => openSettingsSection('accounts')}
       >
         <ToolMark ai={pick.tool} className="!size-3.5" />
         {codex ? t('shell.top.noReading', { tool: toolName(pick.tool) }) : t('shell.top.noLimits')}
-      </span>
+      </button>
     );
   }
   if (!account || !five) return null;
@@ -340,7 +342,14 @@ function ClaudeUsage({ view, agents }: { view: View; agents: T.Agent[] }) {
             </span>
           )}
           <OtherAccounts limits={(codex ? codexLimits.data : limits.data) ?? []} shown={account.account} clock={clock} />
-          <span className="text-caption text-faint">{t('shell.top.asOf', { ago: timeAgo(account.at) })}</span>
+          <div className="flex items-center justify-between gap-3 text-caption">
+            <span className="text-faint">{t('shell.top.asOf', { ago: timeAgo(account.at) })}</span>
+            <PopoverClose asChild>
+              <button type="button" className="shrink-0 text-muted underline underline-offset-2 hover:text-primary" data-open-account-usage onClick={() => openSettingsSection('accounts')}>
+                {t('shell.top.allAccounts')}
+              </button>
+            </PopoverClose>
+          </div>
         </div>
       </PopoverContent>
     </Popover>
