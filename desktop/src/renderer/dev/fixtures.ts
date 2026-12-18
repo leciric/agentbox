@@ -1952,6 +1952,46 @@ export function seedPower(queryClient: QueryClient, power: string, { tight = fal
   queryClient.setQueryData(['vmPower'], devState.vmPower);
 }
 
+// seedAccountUsage is Settings → AI accounts with an account of every tool
+// and their usage (?accounts=1): Claude's personal and work with readings
+// (claudeLimits) and a new one with none yet, Codex's openai at 81% of its
+// five hours and a second one no chat has used, and OpenCode and Cursor,
+// which report no limits.
+export function seedAccountUsage(queryClient: QueryClient): void {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const tool = (tool: string, name: string, isDefault: boolean, extra: Partial<T.ToolAccount> = {}): T.ToolAccount => ({ tool, name, default: isDefault, savedAt: at(-3 * 24 * 60), ...extra });
+  devState.auth = {
+    ...devState.auth!,
+    claude: true,
+    codex: true,
+    opencode: true,
+    cursor: true,
+    claudeAccounts: [
+      { name: 'personal', default: true, savedAt: at(-30 * 24 * 60), valid: 'valid' },
+      { name: 'work', default: false, savedAt: at(-9 * 24 * 60), valid: 'valid' },
+      { name: 'new-laptop', default: false, savedAt: at(-20) },
+    ],
+    codexAccounts: [tool('codex', 'openai', true, { kind: 'chatgpt', email: 'dev@example.com' }), tool('codex', 'api', false, { kind: 'apikey' })],
+    openCodeAccounts: [tool('opencode', 'default', true, { provider: 'anthropic', kind: 'apikey' })],
+    cursorAccounts: [tool('cursor', 'default', true, { kind: 'apikey' })],
+  };
+  queryClient.setQueryData(['auth'], devState.auth);
+  queryClient.setQueryData(['claudeLimits'], claudeLimits());
+  queryClient.setQueryData<T.ClaudeLimit[]>(['codexLimits'], [
+    {
+      tool: 'codex',
+      account: 'openai',
+      default: true,
+      at: at(-12),
+      status: 'allowed',
+      windows: [
+        { name: 'five_hour', label: '5-hour', utilization: 0.81, resetsAt: at(58) },
+        { name: 'seven_day', label: 'Weekly', utilization: 0.34, resetsAt: at(4 * 24 * 60) },
+      ],
+    },
+  ]);
+}
+
 // claudeLimits is two Claude accounts' latest readings: the default
 // "personal", its five-hour window a third used (near: 92%, 47 minutes to
 // go) and its week a fifth; and "work".

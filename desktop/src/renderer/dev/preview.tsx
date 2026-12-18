@@ -212,6 +212,11 @@
 //                           was taken for before)
 //   ?mem=tight              with ?power: the VM's memory, or the host's, past 85%
 //   ?claude=near            with ?power: the Claude account's 5-hour window at 92%
+//   ?accounts=1             Settings → AI accounts with every tool's accounts
+//                           and each one's usage: two Claude accounts with
+//                           readings and one with none yet, a Codex account
+//                           with a reading and one with none yet, and OpenCode
+//                           and Cursor, which report none (with &settings=accounts)
 //   ?usage=1                the top bar's usage meter against two Claude
 //                           accounts: on Home (the default account), on a
 //                           project that uses the other one, on a Claude
@@ -479,7 +484,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -999,6 +1004,7 @@ if (usage) {
   queryClient.setQueryData<T.LeadRunners>(['chatRunners', PROJECT], { tool: 'claude', account: 'work', runners: [{ tool: 'claude', name: 'Claude Code', ready: true, installed: true }] });
 }
 if (defaults) seedDefaults(queryClient);
+if (params.get('accounts') === '1') seedAccountUsage(queryClient);
 // The project's chat can switch tool and account from its composer: Claude Code
 // on two accounts with their quota, Codex, and Cursor signed out.
 if (chat === 'lead') {

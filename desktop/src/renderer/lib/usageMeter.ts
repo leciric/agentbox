@@ -77,3 +77,19 @@ export function projectLimits({ limits, project, agents }: { limits: T.ClaudeLim
   }
   return out;
 }
+
+// AccountUsage is what Settings → AI accounts says about one stored account's
+// limits: its reading, none yet (a Claude or Codex account no chat has
+// reported for since the daemon started), or none at all (a tool that
+// reports no limits).
+export type AccountUsage = { kind: 'reading'; reading: T.ClaudeLimit } | { kind: 'notYet' } | { kind: 'none' };
+
+// accountUsage finds one account's reading in what the top bar's meter reads
+// (GET /v1/limits, and ?tool=codex): readings are keyed by account name, one
+// per account, so every stored account is matched by its own name.
+export function accountUsage({ tool, account, limits, codexLimits }: { tool: string; account: string; limits: T.ClaudeLimit[]; codexLimits: T.ClaudeLimit[] }): AccountUsage {
+  const readings = tool === 'claude' ? limits : tool === 'codex' ? codexLimits : undefined;
+  if (!readings) return { kind: 'none' };
+  const reading = readings.find((l) => l.account === account);
+  return reading && reading.windows.length > 0 ? { kind: 'reading', reading } : { kind: 'notYet' };
+}

@@ -67,6 +67,7 @@ import { JobProgress } from "./JobProgress";
 import { ReportDialog } from "./ReportDialog";
 import { UsageSentDialog } from "./UsageSentDialog";
 import { WhatsNewDialog } from "./WhatsNewDialog";
+import { AccountUsageRow } from "./AccountUsage";
 import { ToolAccountList, ToolKeyForm } from "./ToolAccounts";
 import { AccountProfiles, ProjectProfiles } from "./AccountProfiles";
 import { JustInstalled, ToolInstall } from "./ToolInstall";
@@ -3601,6 +3602,7 @@ export function ClaudeAccounts({ accounts }: { accounts: T.ClaudeAccount[] }) {
                   <Trash2 />
                 </Button>
               </div>
+              <AccountUsageRow tool="claude" account={acc.name} />
             </li>
           ))}
         </ul>
