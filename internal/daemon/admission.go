@@ -1,4 +1,4 @@
-package daemon // MEASURE-SCAFFOLD: a typical Go change
+package daemon
 
 import (
 	"context"

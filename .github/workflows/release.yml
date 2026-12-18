@@ -415,6 +415,97 @@ jobs:
             ~/go/pkg/mod
           key: release-go-mac-${{ matrix.arch }}-${{ hashFiles('go.sum', 'mise.toml') }}
 
+  # The macOS agentbox's tests, which CI doesn't run (at 10x a Linux minute,
+  # on every push to main it cost more than everything else together): the
+  # build with cgo, which the experimental vz driver's bindings to Apple's
+  # Virtualization framework need (internal/hostvm/chv/vz_darwin.go), for
+  # Apple silicon and Intel, signed with its entitlement; the front end's unit
+  # tests on the OS they're for; and the vz driver's own, from a test binary
+  # signed the same way. The runner can't boot a VM: what only a real Mac
+  # shows is in the vz driver's PR. Publishing waits for it.
+  go-macos:
+    name: Go on macOS
+    needs: [release, checks]
+    if: always() && needs.checks.result == 'success'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag_name }}
+
+      # CoreSimulator's service starts on first use, and on a fresh runner that
+      # sometimes takes a minute: internal/iossim's TestSimhostCompiles, whose
+      # simhost asks it for a simulator that isn't there within a minute,
+      # failed that way 3 times in 17 when CI ran it. Start it now, while Go
+      # builds.
+      - name: Start CoreSimulator
+        run: nohup xcrun simctl list devices >/dev/null 2>&1 &
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+
+      # Shared by nightly.yml and release.yml, trimmed to what a run used
+      # (scripts/ci-go-cache.sh).
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: go-macos-test-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-macos-test-${{ hashFiles('go.sum') }}-
+            go-macos-test-
+
+      - run: scripts/ci-go-cache.sh age
+
+      # So that a test whose package and files haven't changed since the run
+      # that saved the cache is reused, not run again: internal/iossim's
+      # TestSimhostCompiles alone, which compiles the simulator helper with
+      # Xcode, takes a minute.
+      - run: scripts/ci-go-cache.sh mtimes
+
+      - name: Build the macOS agentbox, with cgo, and sign it
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go vet ./...
+          GOARCH=arm64 go build -o bin/agentbox-arm64 ./cmd/agentbox
+          GOARCH=amd64 go build -o bin/agentbox-amd64 ./cmd/agentbox
+          scripts/mac-sign.sh bin/agentbox-arm64 bin/agentbox-amd64
+          bin/agentbox-arm64 --version
+          bin/agentbox-arm64 vm init --help | grep -q -- '--driver'
+
+      # They drive a fake limactl and fake VMs, so no VM is made. The iOS
+      # Simulator's helper compiles its native part with the runner's Xcode
+      # (TestSimhostCompiles).
+      - name: Unit tests
+        env:
+          CGO_ENABLED: "1"
+        run: go test ./internal/hostvm/... ./internal/paths ./internal/api ./internal/iossim
+
+      # The vz driver's configuration, validated by the framework, and its
+      # checks, from a test binary signed with the entitlement as agentbox is.
+      - name: The vz driver, signed
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test -c -o bin/chv.test ./internal/hostvm/chv
+          scripts/mac-sign.sh bin/chv.test
+          AGENTBOX_TEST_SIGNED=1 bin/chv.test -test.run 'VZ' -test.v
+
+      # The release PR's ref keeps it from one nightly to the next; a
+      # release's, on main, is every ref's.
+      - run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: go-macos-test-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+
   # Everything at once: once linux, windows and macos have all succeeded,
   # upload their assets to the draft release release-please made and take it
   # off draft. `skipped` is only there for when checks itself fails, which
@@ -425,12 +516,13 @@ jobs:
   # this workflow gets all three green.
   publish:
     name: Publish
-    needs: [release, linux, windows, macos]
+    needs: [release, linux, windows, macos, go-macos]
     if: >-
       always() &&
       needs.release.outputs.release_created == 'true' &&
       needs.linux.result == 'success' &&
       needs.windows.result == 'success' &&
+      needs.go-macos.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
