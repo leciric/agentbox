@@ -4071,6 +4071,7 @@ export interface ChatItem {
   finished?: string[];
   group?: string;
   parent?: string;
+  status?: ChatStatus;
   createdAt: string;
   updatedAt: string;
 }
@@ -4165,6 +4166,16 @@ export interface ChatCacheExpired {
   ttlSeconds: number;
   contextUsed: number;
   inPlace?: boolean;
+}
+
+export interface ChatStatus {
+  state: string;
+  answer?: string;
+  error?: string;
+  asOf?: string;
+  model?: string;
+  asked?: boolean;
+  sentItem?: string;
 }
 
 export interface AgentGoal {
@@ -4418,6 +4429,7 @@ export interface ChatMessageRequest {
   text: string;
   images?: ChatImageUpload[];
   files?: ChatFileUpload[];
+  intent?: string;
   to?: string;
   runOn?: string;
 }
@@ -5869,6 +5881,14 @@ export const TokensCompaction = "compaction";
 export const TokensConsolidation = "consolidation";
 export const TokensKeepalive = "keepalive";
 export const TokensReview = "review";
+export const TokensStatus = "status";
+export const ChatStatusAnswering = "answering";
+export const ChatStatusAnswered = "answered";
+export const ChatStatusFailed = "failed";
+export const ChatStatusSteered = "steered";
+export const ChatIntentTell = "tell";
+export const ChatIntentAsk = "ask";
+export const ChatIntentAuto = "auto";
 export const FeatureDesktopOpen = "desktop.open";
 export const FeatureTerminalOpen = "terminal.open";
 export const FeatureAndroidOpen = "android.open";

@@ -822,6 +822,7 @@ func New(cfg Config) (*Server, error) {
 		LeadLogins:        s.leadToolLogins,
 		Logf:              s.logf,
 		PermissionChanged: s.agentPermission,
+		StatusFacts:       s.statusFacts,
 		LeadWaiting:       s.leadWaiting,
 		IdleStop:          s.chatSleepAfter,
 		StayUp:            s.leadDueSoon,
@@ -1466,6 +1467,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/chat/cache", s.chatCache)
 	sessionRoute("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
 	sessionRoute("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/status/{item}/send", s.sendStatusToAgent(s.ensureLeadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss", s.dismissAgentPermission(s.leadFromPath))
 	sessionRoute("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/runners", s.chatRunners)
@@ -1654,6 +1656,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/agents/{project}/{agent}/chat/reload", s.reloadChatTools(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/resume", s.resumeChatLimit)
 	h("POST /v1/agents/{project}/{agent}/chat/permissions/{item}", s.answerChat(s.agentFromPath))
+	h("POST /v1/agents/{project}/{agent}/chat/status/{item}/send", s.sendStatusToAgent(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/chat/options/{option}", s.setChatOption(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/runners", s.agentChatRunners)
 	h("PUT /v1/agents/{project}/{agent}/chat/runner", s.setAgentChatRunner)

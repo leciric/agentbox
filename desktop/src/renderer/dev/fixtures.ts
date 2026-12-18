@@ -2446,6 +2446,12 @@ export function seedImageUpdate(queryClient: QueryClient): void {
   queryClient.setQueryData(['job', imageToolsJob], devState.job);
 }
 
+// seedSignedIn gives Claude Code a login, so a chat's composer sends.
+export function seedSignedIn(queryClient: QueryClient): void {
+  devState.auth = { ...devState.auth!, claudeAccounts: [{ name: 'default', default: true, savedAt: new Date().toISOString() }] };
+  queryClient.setQueryData(['auth'], devState.auth);
+}
+
 // toolInstallRows is GET /v1/tools/installs' six tools, installed as said.
 function toolInstallRows(installed: (tool: string) => boolean): T.ToolInstall[] {
   const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor', gemini: 'Gemini CLI', copilot: 'GitHub Copilot CLI' };
@@ -3564,6 +3570,57 @@ export function richStreamText(which: 'open' | 'tall'): string {
   const fence = '```';
   const rows = Array.from({ length: which === 'tall' ? 40 : 6 }, (_, i) => `<div style="padding:6px 0;border-bottom:1px solid #8884">Row ${i + 1}</div>`);
   return ['Here is the page:', '', `${fence}html preview`, '<!doctype html><html><body><h3>Tall page</h3>', ...rows, ...(which === 'tall' ? ['</body></html>', fence, '', 'And that was all.'] : [])].join('\n');
+}
+
+// statusChat is an agent in the middle of a turn, asked how it's going: with
+// side, the side responder answered it (a status item, the agent untouched);
+// without, the question went to the agent as an aside, as before it.
+export function statusChat(ref: string, side: boolean): T.ChatThread {
+  const at = (ago: number) => new Date(Date.now() - ago).toISOString();
+  const tool = (id: string, ago: number, t: Omit<T.ChatTool, 'callId'>): T.ChatItem => ({ id, turn: 'u1', kind: 'tool', tool: { callId: id, ...t }, createdAt: at(ago), updatedAt: at(ago) });
+  const question = 'did the tests pass?';
+  return {
+    agent: ref,
+    seq: 1,
+    session: { state: 'running', tool: 'claude', turnStartedAt: at(14 * 60_000), options: [], commands: [] },
+    items: [
+      { id: 'u1', turn: 'u1', kind: 'user', text: 'Add retries with backoff to the webhook sender, with tests.', createdAt: at(14 * 60_000), updatedAt: at(14 * 60_000) },
+      {
+        id: 'p1',
+        turn: 'u1',
+        kind: 'plan',
+        plan: [
+          { content: 'Add a retry policy to the sender', status: 'completed' },
+          { content: 'Cover it with tests', status: 'completed' },
+          { content: 'Open the pull request', status: 'in_progress' },
+        ],
+        createdAt: at(12 * 60_000),
+        updatedAt: at(3 * 60_000),
+      },
+      tool('t1', 9 * 60_000, { name: 'Edit', title: 'Edit internal/webhook/sender.go', kind: 'edit', status: 'completed', paths: ['internal/webhook/sender.go'] }),
+      tool('t2', 6 * 60_000, { name: 'Bash', title: 'go test ./internal/webhook/...', kind: 'execute', status: 'completed', command: 'go test ./internal/webhook/...', output: 'ok  \tagentbox/internal/webhook\t1.84s' }),
+      { id: 'a1', turn: 'u1', kind: 'assistant', text: 'The retry tests pass. Pushing the branch and opening the pull request next.', createdAt: at(4 * 60_000), updatedAt: at(4 * 60_000) },
+      tool('t3', 2 * 60_000, { name: 'Bash', title: 'git push -u origin agentbox/webhook-retries', kind: 'execute', status: 'in_progress', command: 'git push -u origin agentbox/webhook-retries' }),
+      side
+        ? {
+            id: 's1',
+            turn: 'u1',
+            kind: 'status',
+            text: question,
+            status: {
+              state: 'answered',
+              asked: true,
+              model: 'haiku',
+              asOf: at(2 * 60_000),
+              answer:
+                'Yes — `go test ./internal/webhook/...` passed 6 minutes ago (`ok agentbox/internal/webhook 1.84s`). It has finished the retry policy and its tests, and is pushing the branch to open the pull request (as of 2 minutes ago).',
+            },
+            createdAt: at(20_000),
+            updatedAt: at(15_000),
+          }
+        : { id: 's1', turn: 'u1', kind: 'aside', text: question, delivery: 'sent', createdAt: at(20_000), updatedAt: at(19_000) },
+    ],
+  };
 }
 
 // hooksRequest answers the hook editor (components/ProjectHooks.tsx) the

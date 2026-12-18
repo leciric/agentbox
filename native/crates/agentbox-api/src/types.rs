@@ -6772,6 +6772,8 @@ pub struct ChatItem {
     pub group: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub parent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ChatStatus>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]
@@ -6929,6 +6931,24 @@ pub struct ChatCacheExpired {
     pub context_used: i64,
     #[serde(rename = "inPlace", skip_serializing_if = "is_empty")]
     pub in_place: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatStatus {
+    pub state: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub answer: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(rename = "asOf", skip_serializing_if = "Option::is_none")]
+    pub as_of: Option<String>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub model: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub asked: bool,
+    #[serde(rename = "sentItem", skip_serializing_if = "is_empty")]
+    pub sent_item: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -7350,6 +7370,8 @@ pub struct ChatMessageRequest {
     pub images: Vec<ChatImageUpload>,
     #[serde(deserialize_with = "nullable", skip_serializing_if = "is_empty")]
     pub files: Vec<ChatFileUpload>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub intent: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub to: String,
     #[serde(rename = "runOn", skip_serializing_if = "is_empty")]
@@ -9553,6 +9575,14 @@ pub const TOKENS_COMPACTION: &str = "compaction";
 pub const TOKENS_CONSOLIDATION: &str = "consolidation";
 pub const TOKENS_KEEPALIVE: &str = "keepalive";
 pub const TOKENS_REVIEW: &str = "review";
+pub const TOKENS_STATUS: &str = "status";
+pub const CHAT_STATUS_ANSWERING: &str = "answering";
+pub const CHAT_STATUS_ANSWERED: &str = "answered";
+pub const CHAT_STATUS_FAILED: &str = "failed";
+pub const CHAT_STATUS_STEERED: &str = "steered";
+pub const CHAT_INTENT_TELL: &str = "tell";
+pub const CHAT_INTENT_ASK: &str = "ask";
+pub const CHAT_INTENT_AUTO: &str = "auto";
 pub const FEATURE_DESKTOP_OPEN: &str = "desktop.open";
 pub const FEATURE_TERMINAL_OPEN: &str = "terminal.open";
 pub const FEATURE_ANDROID_OPEN: &str = "android.open";

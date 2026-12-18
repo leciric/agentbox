@@ -484,9 +484,15 @@ export const api = {
   // to sends a message written in a project's chat to one of its agents
   // instead (shared/messageTarget.ts).
   // extra is who it goes to (to) in a project's chat, or where the agents it
-  // asks for run (runOn) in a project another AgentBox shares.
-  sendChat: (ref: string, text: string, images?: T.ChatImageUpload[], files?: T.ChatFileUpload[], extra?: { to?: string; runOn?: string }) =>
+  // asks for run (runOn) in a project another AgentBox shares. intent is what a
+  // message sent mid-turn is: 'ask' is answered by AgentBox from what it knows
+  // (the side responder), 'tell' goes to the agent, and 'auto' lets AgentBox
+  // decide.
+  sendChat: (ref: string, text: string, images?: T.ChatImageUpload[], files?: T.ChatFileUpload[], extra?: { to?: string; runOn?: string; intent?: 'auto' | 'ask' | 'tell' }) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, images, files: files?.length ? files : undefined, ...extra } satisfies T.ChatMessageRequest),
+  // sendStatusToAgent sends a status question AgentBox answered on to the
+  // agent, as a message.
+  sendStatusToAgent: (ref: string, item: string) => call<T.ChatItem>('POST', `${chatBase(ref)}/status/${encodeURIComponent(item)}/send`),
   chatImageUrl: (ref: string, id: string) => window.agentbox.chatImageUrl(`${chatBase(ref)}/images/${encodeURIComponent(id)}`),
   // chatFileUrl is where the renderer plays a file sent in a chat from.
   chatFileUrl: (ref: string, file: T.ChatFile) => window.agentbox.chatImageUrl(`${chatBase(ref)}/files/${encodeURIComponent(file.id)}`),
