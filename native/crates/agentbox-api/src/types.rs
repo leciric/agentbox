@@ -6,6 +6,120 @@ use crate::de::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SpeechModel {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    pub size: i64,
+    #[serde(deserialize_with = "nullable")]
+    pub languages: Vec<String>,
+    pub recommended: bool,
+    pub state: String,
+    pub downloaded: i64,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub error: String,
+    #[serde(deserialize_with = "nullable")]
+    pub voices: Vec<SpeechVoice>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechVoice {
+    pub id: String,
+    pub name: String,
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechSettings {
+    pub engine: String,
+    pub model: String,
+    pub language: String,
+    pub voice: String,
+    #[serde(rename = "systemVoice")]
+    pub system_voice: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechCloud {
+    pub provider: String,
+    pub name: String,
+    #[serde(rename = "keySet")]
+    pub key_set: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechStatus {
+    pub settings: SpeechSettings,
+    pub local: bool,
+    pub runtime: SpeechModel,
+    #[serde(deserialize_with = "nullable")]
+    pub models: Vec<SpeechModel>,
+    #[serde(deserialize_with = "nullable")]
+    pub cloud: Vec<SpeechCloud>,
+    pub dictation: bool,
+    #[serde(rename = "readAloud")]
+    pub read_aloud: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSpeechRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(rename = "systemVoice", skip_serializing_if = "Option::is_none")]
+    pub system_voice: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechKeyRequest {
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranscribeRequest {
+    #[serde(deserialize_with = "nullable")]
+    pub audio: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transcription {
+    pub text: String,
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SynthesizeRequest {
+    pub text: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub voice: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Synthesis {
+    #[serde(deserialize_with = "nullable")]
+    pub audio: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Project {
     pub name: String,
     #[serde(rename = "displayName")]
@@ -9692,6 +9806,11 @@ pub const VM_MISSING: &str = "missing";
 pub const SPAN_LEVEL_WARN: &str = "warn";
 pub const SPAN_SOURCE_APP: &str = "app";
 pub const EVENT_CUSTOMIZATION: &str = "customization";
+pub const EVENT_SPEECH: &str = "speech";
+pub const SPEECH_ENGINE_LOCAL: &str = "local";
+pub const SPEECH_ENGINE_OPEN_AI: &str = "openai";
+pub const SPEECH_ENGINE_ELEVEN_LABS: &str = "elevenlabs";
+pub const SPEECH_VOICE_SYSTEM: &str = "system";
 pub const DENSITY_COMPACT: &str = "compact";
 pub const DENSITY_COMFORTABLE: &str = "comfortable";
 pub const DENSITY_SPACIOUS: &str = "spacious";

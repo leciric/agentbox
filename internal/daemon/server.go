@@ -51,6 +51,7 @@ import (
 	"agentbox/internal/runnerapi"
 	"agentbox/internal/secretproxy"
 	"agentbox/internal/secrets"
+	"agentbox/internal/speech"
 	"agentbox/internal/state"
 )
 
@@ -223,6 +224,9 @@ type Server struct {
 
 	// customization is the user's changes to the app's look (customization.go).
 	customization *customize.Store
+	// speech runs dictation and read aloud (speech.go).
+	speech    *speech.Manager
+	speechCtx context.Context
 
 	runCtx context.Context // Run's, for connections that outlive a request
 	// follow moves chats to their projects' accounts after a profile or
@@ -701,6 +705,7 @@ func New(cfg Config) (*Server, error) {
 		pools:            &pool.Runtime{PoolsFile: pool.File(cfg.Paths.Config)},
 		icons:            newProjectIcons(),
 		customization:    &customize.Store{Path: cfg.Paths.Customization()},
+		speech:           &speech.Manager{Dir: filepath.Join(cfg.Paths.Data, "speech")},
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
 		secretProxies:    map[string]net.Listener{},
@@ -944,6 +949,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	s.stop = stop
+	s.speechCtx = ctx
 	s.jobs = newJobs(ctx, s.store, s.events)
 	s.learnSecrets(ctx) // before any chat resumes: what it publishes is masked
 	defer func() { _ = s.store.Close() }()
@@ -1373,6 +1379,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 
 	h("GET /v1/theme", s.themeStatus)
 	h("PATCH /v1/theme", s.updateTheme)
+	s.speechRoutes(h)
 	h("GET /v1/customization", s.getCustomization)
 	h("PATCH /v1/customization", s.patchCustomization)
 	h("DELETE /v1/customization", s.resetCustomization)

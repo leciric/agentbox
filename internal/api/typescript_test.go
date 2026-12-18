@@ -19,6 +19,7 @@ import (
 const tsFile = "../../desktop/src/shared/api.ts"
 
 var tsTypes = []any{
+	SpeechModel{}, SpeechVoice{}, SpeechSettings{}, SpeechCloud{}, SpeechStatus{}, UpdateSpeechRequest{}, SpeechKeyRequest{}, TranscribeRequest{}, Transcription{}, SynthesizeRequest{}, Synthesis{},
 	Project{}, ProjectActivity{}, ProjectIcon{}, ProjectIconCandidate{}, SetProjectIconRequest{}, AddProjectRequest{}, SkippedPath{}, MergeAgentRequest{}, MergeAgentResult{}, CloneProjectRequest{}, UpdateProjectRequest{}, Section{}, AddSectionRequest{}, UpdateSectionRequest{},
 	ProjectLayout{}, SectionProjects{}, SidebarLayout{}, Notes{}, NotesRequest{}, Instructions{}, InstructionsRequest{}, Settings{}, AgentPick{}, ToolAutoUpdate{}, UpdateSettingsRequest{}, Agent{}, WorktreeFiles{}, FileEntry{}, FileList{}, FileStatus{}, FileContent{}, SQLiteTable{}, SQLiteQuery{}, FilesChange{}, ArchivedAgent{}, DeleteArchivedRequest{}, DeleteArchivedResult{}, ContinueArchivedRequest{}, CreateAgentRequest{}, ForkRequest{}, MoveRequest{}, MoveResult{}, SyncedAgent{}, UpdateAgentRequest{},
 	Snapshot{}, SnapshotRequest{}, RestoreRequest{}, Checkpoint{}, RollbackRequest{}, RollbackResult{}, Base{}, BaseBehind{}, BaseImageChange{}, BaseToolChange{}, SaveBaseRequest{},
@@ -130,7 +131,7 @@ var tsConstants = [][2]string{
 	{"ModeHost", ModeHost}, {"ModeVM", ModeVM}, {"VMDriverLima", VMDriverLima}, {"VMDriverCloudHypervisor", VMDriverCloudHypervisor},
 	{"VMOff", VMOff}, {"VMStarting", VMStarting}, {"VMRunning", VMRunning}, {"VMPaused", VMPaused}, {"VMStopping", VMStopping}, {"VMMissing", VMMissing},
 	{"SpanLevelWarn", SpanLevelWarn}, {"SpanSourceApp", SpanSourceApp},
-	{"EventCustomization", EventCustomization}, {"DensityCompact", DensityCompact}, {"DensityComfortable", DensityComfortable}, {"DensitySpacious", DensitySpacious},
+	{"EventCustomization", EventCustomization}, {"EventSpeech", EventSpeech}, {"SpeechEngineLocal", SpeechEngineLocal}, {"SpeechEngineOpenAI", SpeechEngineOpenAI}, {"SpeechEngineElevenLabs", SpeechEngineElevenLabs}, {"SpeechVoiceSystem", SpeechVoiceSystem}, {"DensityCompact", DensityCompact}, {"DensityComfortable", DensityComfortable}, {"DensitySpacious", DensitySpacious},
 	{"RadiusSharp", RadiusSharp}, {"RadiusSubtle", RadiusSubtle}, {"RadiusDefault", RadiusDefault}, {"RadiusRound", RadiusRound},
 	{"FontSizeDefault", strconv.Itoa(FontSizeDefault)}, {"SidebarSettings", SidebarSettings},
 	{"SidebarTopItems", strings.Join(SidebarTopItems, " ")}, {"SidebarFootItems", strings.Join(SidebarFootItems, " ")},

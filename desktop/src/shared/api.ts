@@ -1,5 +1,80 @@
 // Generated from internal/api/types.go. Don't edit: run UPDATE_TS=1 go test ./internal/api
 
+export interface SpeechModel {
+  id: string;
+  kind: string;
+  name: string;
+  description: string;
+  size: number;
+  languages: string[];
+  recommended: boolean;
+  state: string;
+  downloaded: number;
+  error?: string;
+  voices: SpeechVoice[];
+}
+
+export interface SpeechVoice {
+  id: string;
+  name: string;
+  language: string;
+}
+
+export interface SpeechSettings {
+  engine: string;
+  model: string;
+  language: string;
+  voice: string;
+  systemVoice: string;
+}
+
+export interface SpeechCloud {
+  provider: string;
+  name: string;
+  keySet: boolean;
+}
+
+export interface SpeechStatus {
+  settings: SpeechSettings;
+  local: boolean;
+  runtime: SpeechModel;
+  models: SpeechModel[];
+  cloud: SpeechCloud[];
+  dictation: boolean;
+  readAloud: boolean;
+}
+
+export interface UpdateSpeechRequest {
+  engine?: string;
+  model?: string;
+  language?: string;
+  voice?: string;
+  systemVoice?: string;
+}
+
+export interface SpeechKeyRequest {
+  value: string;
+}
+
+export interface TranscribeRequest {
+  audio: string;
+  language?: string;
+}
+
+export interface Transcription {
+  text: string;
+  engine: string;
+}
+
+export interface SynthesizeRequest {
+  text: string;
+  voice?: string;
+}
+
+export interface Synthesis {
+  audio: string;
+}
+
 export interface Project {
   name: string;
   displayName: string;
@@ -5969,6 +6044,11 @@ export const VMMissing = "missing";
 export const SpanLevelWarn = "warn";
 export const SpanSourceApp = "app";
 export const EventCustomization = "customization";
+export const EventSpeech = "speech";
+export const SpeechEngineLocal = "local";
+export const SpeechEngineOpenAI = "openai";
+export const SpeechEngineElevenLabs = "elevenlabs";
+export const SpeechVoiceSystem = "system";
 export const DensityCompact = "compact";
 export const DensityComfortable = "comfortable";
 export const DensitySpacious = "spacious";
