@@ -457,6 +457,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # CoreSimulator's service starts on first use, and on a fresh runner that
+      # sometimes takes a minute: internal/iossim's TestSimhostCompiles, whose
+      # simhost asks it for a simulator that isn't there within a minute,
+      # failed on main that way 3 times in 17 (and took 66 s, not 15, when it
+      # only just made it). Start it now, while Go builds.
+      - name: Start CoreSimulator
+        run: nohup xcrun simctl list devices >/dev/null 2>&1 &
+
       - uses: jdx/mise-action@v5
         with:
           install_args: go
