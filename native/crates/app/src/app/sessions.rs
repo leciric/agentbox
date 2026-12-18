@@ -954,7 +954,11 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> bool {
         let k = &ev.keystroke;
-        if !k.modifiers.control || self.open != "lead" || self.settings || self.work.is_some() {
+        // Mod (⌘ on a Mac, Ctrl elsewhere) for T, W and 1…9; Ctrl+Tab is
+        // Ctrl everywhere, as a browser's tabs (shortcuts.ts sessionShortcut).
+        let modk = k.modifiers.secondary(cx);
+        let ctrl = k.modifiers.control && !k.modifiers.platform && !k.modifiers.alt;
+        if !(modk || ctrl) || self.open != "lead" || self.settings || self.work.is_some() {
             return false;
         }
         let Some(project) = self.project.clone() else {
@@ -968,13 +972,18 @@ impl AppView {
             .collect();
         let current = self.sessions.current(&project).map(|s| s.id.clone());
         match k.key.as_str() {
-            "t" if !k.modifiers.shift => self.add_session(window, cx),
-            "w" if !k.modifiers.shift => {
+            "t" if modk && !k.modifiers.shift => self.add_session(window, cx),
+            "w" if modk && !k.modifiers.shift => {
                 if let Some(id) = current {
                     self.close_session(project, id, window, cx);
                 }
             }
-            "tab" if !awake.is_empty() => {
+            "backspace" if modk && k.modifiers.shift => {
+                if let Some(id) = current {
+                    self.close_session(project, id, window, cx);
+                }
+            }
+            "tab" if ctrl && !awake.is_empty() => {
                 let i = current
                     .and_then(|c| awake.iter().position(|x| *x == c))
                     .unwrap_or(0);
@@ -986,7 +995,7 @@ impl AppView {
                 };
                 self.select_session(project, awake[to].clone(), window, cx);
             }
-            d if d.len() == 1 && ("1"..="9").contains(&d) => {
+            d if modk && !k.modifiers.shift && d.len() == 1 && ("1"..="9").contains(&d) => {
                 let n: usize = d.parse().unwrap_or(1);
                 if let Some(id) = awake.get(n - 1) {
                     self.select_session(project, id.clone(), window, cx);

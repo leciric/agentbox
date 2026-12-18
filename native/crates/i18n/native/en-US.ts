@@ -300,4 +300,5 @@ export const enUSNative = {
   'native.settings.section.apps.title': 'Other apps',
   'native.settings.section.phone.description': 'Chat with your projects and agents from your phone.',
   'native.settings.section.phone.title': 'Phone',
+  'native.chat.output.rest': '{count, plural, one {Show # more line} other {Show # more lines}}',
 };

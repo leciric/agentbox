@@ -355,6 +355,18 @@ fn outcome_label(run: &ScheduleRun) -> (String, bool) {
 }
 
 impl AppView {
+    /// on_schedule_event reads the open project's schedules again when one
+    /// of them changed (EVENT_SCHEDULE: made, edited, paused or run),
+    /// if they're shown.
+    pub(super) fn on_schedule_event(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.project.as_deref() == Some(project)
+            && self.schedules.project == project
+            && self.schedules.list.is_some()
+        {
+            self.load_schedules(cx);
+        }
+    }
+
     pub(super) fn load_schedules(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project.clone() else {
             return;

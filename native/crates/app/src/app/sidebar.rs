@@ -692,7 +692,7 @@ impl AppView {
                                             .text_color(theme::secondary())
                                             .child(t("v2.sidebar.newTask")),
                                     )
-                                    .child(theme::kbd("Ctrl N")),
+                                    .child(theme::kbd(format!("{} N", theme::MOD))),
                             )
                             .child(self.home_row(cx))
                             .children(self.office_row(cx))

@@ -1995,6 +1995,25 @@ async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body
                 .body(Full::new(Bytes::new()).boxed())
                 .unwrap()
         }
+        // Sending a status question on to the agent, as the daemon does
+        // (POST …/chat/status/<item>/send): the item, now naming the message.
+        (&Method::POST, ["v1", "agents", p, a, "chat", "status", item, "send"]) if fake.is_fake(p) => {
+            let item = item.to_string();
+            let mut sent = None;
+            fake.chat_event(&format!("{p}/{a}"), |ev, _, items| {
+                if let Some(it) = items.iter_mut().find(|i| i.id == item)
+                    && let Some(st) = it.status.as_mut()
+                {
+                    st.sent_item = format!("{item}-sent");
+                    ev.item = Some(it.clone());
+                    sent = Some(it.clone());
+                }
+            });
+            match sent {
+                Some(it) => json(StatusCode::OK, &it),
+                None => not_found(&path),
+            }
+        }
         (&Method::GET, ["v1", "agents", p, a, "chat", "runners"]) if fake.is_fake(p) => {
             let t = fake.thread(&format!("{p}/{a}"));
             let account = fake.account.lock().unwrap().clone();

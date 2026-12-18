@@ -531,7 +531,7 @@ impl AppView {
                 .is_some_and(|p| p.android);
         let mut out = vec![
             action("new-agent", None, ""),
-            action("new-task", None, "Ctrl+N"),
+            action("new-task", None, "Mod+N"),
             action("add-project", None, ""),
             project("fan-out"),
             agent("record"),
@@ -585,8 +585,8 @@ impl AppView {
                 ("jobs", ""),
                 ("all-media", ""),
                 ("past-agents", ""),
-                ("settings", "Ctrl+,"),
-                ("shortcuts", "Ctrl+/"),
+                ("settings", "Mod+,"),
+                ("shortcuts", "Mod+/"),
                 ("add-connector", ""),
                 ("add-skill", ""),
             ]
@@ -1641,7 +1641,7 @@ impl AppView {
                         .gap_0p5()
                         .text_size(theme::text::CAPTION)
                         .text_color(theme::subtle())
-                        .children(c.keys.split('+').map(kbd)),
+                        .children(c.keys.split('+').map(|k| kbd(if k == "Mod" { theme::MOD } else { k }))),
                 )
             })
             .into_any_element()

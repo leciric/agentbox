@@ -153,7 +153,7 @@ impl AppView {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new(tv("tour.help.keys", &[("keys", "Ctrl+/".into())]))
+                        PopupMenuItem::new(tv("tour.help.keys", &[("keys", format!("{}+/", theme::MOD).into())]))
                             .icon(crate::icons::ic("keyboard"))
                             .on_click(move |_, _, cx| {
                                 v3.update(cx, |this, cx| {

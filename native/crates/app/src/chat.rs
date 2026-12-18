@@ -24,6 +24,7 @@ pub mod requests;
 pub mod rows;
 mod run_on;
 mod select;
+mod status;
 mod stream;
 
 pub use composer::{Composer, match_files, tokens};
@@ -821,6 +822,7 @@ impl ChatView {
                 | rows::Row::Woken(i)
                 | rows::Row::Note(i)
                 | rows::Row::Compaction(i)
+                | rows::Row::Status(i)
                 | rows::Row::Assistant { ix: i, .. } => *i == ix,
                 rows::Row::Subagent { ix: i, children } => *i == ix || children.contains(&ix),
                 rows::Row::Work { items, .. } => items.contains(&ix),
@@ -1351,7 +1353,7 @@ impl Render for ChatView {
             // Ctrl+F finds in this chat; Escape closes the find bar.
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
-                if k.modifiers.control && !k.modifiers.shift && k.key == "f" {
+                if k.modifiers.secondary(cx) && !k.modifiers.shift && k.key == "f" {
                     this.open_find(window, cx);
                     cx.stop_propagation();
                 }

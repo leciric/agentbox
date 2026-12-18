@@ -129,12 +129,20 @@ fn no_virtualization(error: &str) -> bool {
 /// Windows has to restart before it can be used (hostwsl's restartExit).
 const RESTART: i32 = 3;
 
+/// MANUAL is its exit status when what's left is the user's outside
+/// Windows: virtualization off in the BIOS/UEFI, or a VM's host that doesn't
+/// pass it on (hostwsl's manualExit; hostsetup.ts fixWSL).
+const MANUAL: i32 = 4;
+
 /// How a step ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
     Done,
     /// WSL is installed, and counts after Windows restarts.
     Restart,
+    /// What's left can't be done from Windows: the BIOS/UEFI's, or a VM
+    /// host's. What the tool said, to show with how to.
+    Manual(String),
     Failed(String),
 }
 
@@ -156,6 +164,9 @@ pub(super) struct Setup {
     pub error: Option<String>,
     /// restart is WSL installed, waiting for Windows to restart.
     pub restart: bool,
+    /// manual is the error being one Windows can't fix (Outcome::Manual):
+    /// trying again won't help, the BIOS/UEFI or the VM's host will.
+    pub manual: bool,
     /// last is the step run last, which an error or a restart is about.
     pub last: Option<Step>,
 }
@@ -244,6 +255,7 @@ fn run_step(bin: &Path, step: Step, run: &Mutex<Run>) {
     let done = match run_logged(bin, &step.args(), |s| run.lock().unwrap().step = s) {
         Ok(()) => Outcome::Done,
         Err((Some(RESTART), _)) if step == Step::InstallWsl => Outcome::Restart,
+        Err((Some(MANUAL), e)) if step == Step::InstallWsl => Outcome::Manual(e),
         Err((_, e)) => Outcome::Failed(e),
     };
     run.lock().unwrap().done = Some(done);
@@ -276,6 +288,7 @@ impl AppView {
         s.said.clear();
         s.error = None;
         s.restart = false;
+        s.manual = false;
         std::thread::spawn(move || run_step(&bin, step, &run));
         cx.spawn(async move |this, cx| {
             loop {
@@ -315,6 +328,10 @@ impl AppView {
         match done {
             Outcome::Failed(e) => self.conn.setup.error = Some(e),
             Outcome::Restart => self.conn.setup.restart = true,
+            Outcome::Manual(e) => {
+                self.conn.setup.error = Some(e);
+                self.conn.setup.manual = true;
+            }
             Outcome::Done if step == Step::InstallWsl => return Some(Step::InitWsl),
             // `wsl init` and `vm init` leave a daemon running, which the
             // connection finds by itself; one that isn't is started again.
@@ -434,7 +451,7 @@ impl AppView {
                     )
                 })
         });
-        let no_virt = s.error.as_deref().is_some_and(no_virtualization);
+        let no_virt = !s.manual && s.error.as_deref().is_some_and(no_virtualization);
         let (terminal, command) = match need {
             Need::Wsl => (t("vm.wsl.orPowerShell"), "wsl --install --no-distribution"),
             _ => (t("vm.setup.orTerminal"), step.command()),
@@ -475,6 +492,11 @@ impl AppView {
             })
             .when_some(s.error.clone().filter(|_| !no_virt), |el, e| {
                 el.child(notice(e, theme::error()))
+            })
+            // Exit 4: nothing more Windows can do; how to turn virtualization
+            // on in the firmware, and no button that would fail again.
+            .when(s.manual, |el| {
+                el.child(muted(t("native.vm.wsl.noVirtualizationBios")))
             })
             .child(div().text_xs().text_color(theme::faint()).child(terminal))
             .child(self.command_box("setup-command", command, cx))
@@ -575,6 +597,7 @@ mod tests {
         // And its install's exit status for "restart Windows".
         let install = include_str!("../../../../../internal/hostwsl/install.go");
         assert!(install.contains(&format!("restartExit = {RESTART}")));
+        assert!(install.contains(&format!("manualExit  = {MANUAL}")));
     }
 
     #[cfg(unix)]
@@ -672,6 +695,20 @@ mod tests {
             assert_eq!(log.trim(), "wsl install");
             // Only the install's: any other step that exits 3 failed.
             let (done, _, _) = step("exit 3", Step::InitWsl);
+            assert!(matches!(done, Outcome::Failed(_)), "{done:?}");
+        }
+
+        #[::core::prelude::v1::test]
+        fn installing_wsl_can_leave_the_rest_to_the_firmware() {
+            let (done, _, _) = step(
+                "echo 'error: virtualization is off in the BIOS/UEFI' >&2\nexit 4",
+                Step::InstallWsl,
+            );
+            assert!(
+                matches!(&done, Outcome::Manual(e) if e.contains("BIOS/UEFI")),
+                "{done:?}"
+            );
+            let (done, _, _) = step("exit 4", Step::InitVm);
             assert!(matches!(done, Outcome::Failed(_)), "{done:?}");
         }
 

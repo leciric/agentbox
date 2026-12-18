@@ -581,6 +581,38 @@ impl AppView {
                     self.on_todo_event(p, cx);
                 }
             }
+            // What the views polling for these would see next, at once.
+            agentbox_api::EVENT_SCHEDULE => {
+                if let Some(p) = ev.data.get("project").and_then(|v| v.as_str()) {
+                    self.on_schedule_event(p, cx);
+                }
+            }
+            agentbox_api::EVENT_JOB => {
+                if let Ok(job) = serde_json::from_value::<agentbox_api::Job>(ev.data) {
+                    self.job_changed(job, cx);
+                }
+            }
+            agentbox_api::EVENT_USAGE => {
+                if let Ok(u) = serde_json::from_value::<agentbox_api::Usage>(ev.data) {
+                    self.meters.usage_changed(u);
+                    cx.notify();
+                }
+            }
+            agentbox_api::EVENT_DISK => {
+                if let Ok(d) = serde_json::from_value::<agentbox_api::DiskGuard>(ev.data) {
+                    self.meters.disk_changed(d);
+                    cx.notify();
+                }
+            }
+            agentbox_api::EVENT_CONNECTOR => {
+                self.on_connector_event(cx);
+            }
+            // A group's agents carry it: the open project's fleet again.
+            agentbox_api::EVENT_GROUP => {
+                if ev.data.get("project").and_then(|v| v.as_str()) == self.project.as_deref() {
+                    self.load_fleet(window, cx);
+                }
+            }
             _ => {}
         }
     }
@@ -1607,7 +1639,7 @@ impl Render for AppView {
                 }
                 // Ctrl+/ lists the shortcuts from anywhere, a text box
                 // included (where the key is otherwise the editor's own).
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "/"
                     && this.side.dialog.is_none()
                 {
@@ -1625,7 +1657,7 @@ impl Render for AppView {
                 if crate::large::is_open(cx) {
                     return;
                 }
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "n"
                     && this.new_task.is_none()
                 {
@@ -1633,14 +1665,14 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }
                 // Ctrl+K searches everything; Ctrl+/ lists the shortcuts.
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "k"
                     && this.side.palette.is_none()
                 {
                     this.open_search(window, cx);
                     cx.stop_propagation();
                 }
-                if ev.keystroke.modifiers.control && ev.keystroke.key == "," {
+                if ev.keystroke.modifiers.secondary(cx) && ev.keystroke.key == "," {
                     this.open_settings(window, cx);
                     cx.stop_propagation();
                 }
@@ -1662,7 +1694,7 @@ impl Render for AppView {
                 // Ctrl+D opens the panel on the agents' list, and folds it
                 // when it's there (panel_shortcut; a terminal's or a
                 // controlled desktop's own keys stop before here).
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "d"
                     && !this.is_home()
                     && this.project.is_some()

@@ -2337,7 +2337,7 @@ impl ReviewView {
                             .min_w_0()
                             .text_color(theme::subtle())
                             .truncate()
-                            .child(tv(hint_key, &[("mod", "Ctrl".into())])),
+                            .child(tv(hint_key, &[("mod", theme::MOD.into())])),
                     ),
             )
             .child(body)
@@ -2634,7 +2634,7 @@ impl ReviewView {
                     .text_center()
                     .text_size(theme::text::CAPTION)
                     .text_color(theme::on_media().opacity(0.4))
-                    .child(tv("review.zoom.hint", &[("mod", "Ctrl".into())])),
+                    .child(tv("review.zoom.hint", &[("mod", theme::MOD.into())])),
             )
             .into_any_element()
     }

@@ -771,6 +771,10 @@ pub fn glow(color: Hsla, strength: f32) -> Vec<BoxShadow> {
 }
 
 /// kbd is a keyboard shortcut's chip, as Electron's <kbd>.
+/// MOD is the shortcuts' Mod key as the app writes it: ⌘ on a Mac, Ctrl
+/// elsewhere (shortcuts.ts keyName), matched by Modifiers::secondary.
+pub const MOD: &str = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+
 pub fn kbd(keys: impl Into<SharedString>) -> gpui::Div {
     use gpui::{ParentElement, Styled, div};
     div()

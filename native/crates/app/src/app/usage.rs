@@ -149,6 +149,19 @@ impl Meters {
     pub(super) fn host(&self) -> Option<HostUsage> {
         self.host.clone()
     }
+
+    /// usage_changed is the machine's reading as its event (EVENT_USAGE)
+    /// brings it, between the five-second polls.
+    pub(super) fn usage_changed(&mut self, u: Usage) {
+        self.host = Some(u.host);
+    }
+
+    /// disk_changed is the disk guard's state as its event (EVENT_DISK)
+    /// brings it, so the pill shows at once rather than at the next
+    /// thirty-second read.
+    pub(super) fn disk_changed(&mut self, d: DiskGuard) {
+        self.disk = Some(d);
+    }
 }
 
 impl AppView {

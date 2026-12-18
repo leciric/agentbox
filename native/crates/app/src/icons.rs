@@ -493,6 +493,9 @@ gpui_kit_assets::icon_assets!(
         // agent runs (the owner's computer, or yours).
         Link2,
         Server,
+        // A status answer's card (chat/status.rs).
+        Radar,
+        Send,
     ]
 );
 

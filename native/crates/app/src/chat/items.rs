@@ -106,6 +106,25 @@ fn link(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
         .child(format!("{label}  ↗"))
 }
 
+/// OUTPUT_SHOWN is how much of a tool's output shows before Show the rest.
+const OUTPUT_SHOWN: usize = 6000;
+
+/// output_shown is the part of a tool's output to lay out, and how many of
+/// its lines are left out (0 when it all shows).
+fn output_shown(output: &str, whole: bool) -> (String, usize) {
+    if whole || output.len() <= OUTPUT_SHOWN {
+        return (output.to_string(), 0);
+    }
+    let mut end = OUTPUT_SHOWN;
+    while !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    // Cut at the end of a line, so the rest starts on its own.
+    let end = output[..end].rfind('\n').map_or(end, |n| n + 1);
+    let rest = output[end..].lines().count().max(1);
+    (output[..end].to_string(), rest)
+}
+
 fn mono() -> Div {
     div()
         .px_3()
@@ -343,6 +362,7 @@ impl ChatView {
             Row::Note(i) => self.render_note(*i, &view),
             Row::Subagent { ix, children } => self.render_subagent(*ix, children, &view),
             Row::Compaction(i) => self.render_compaction(*i),
+            Row::Status(i) => self.render_status(*i, &view),
             Row::Changes(files) => {
                 let key = r.key.clone();
                 let open = self.expanded.contains(&key);
@@ -494,7 +514,7 @@ impl ChatView {
         };
         // The match Find shows is marked.
         let found = match &r.row {
-            Row::User(i) | Row::Note(i) | Row::Woken(i) | Row::Compaction(i) => {
+            Row::User(i) | Row::Note(i) | Row::Woken(i) | Row::Compaction(i) | Row::Status(i) => {
                 self.found(&self.items[*i].id)
             }
             Row::Assistant { ix, .. } | Row::Subagent { ix, .. } => self.found(&self.items[*ix].id),
@@ -1040,7 +1060,7 @@ impl ChatView {
         let open = self.expanded.contains(&it.id);
         let active = rows::is_active(it);
         let failed = it.tool.as_ref().is_some_and(|t| t.status == "failed");
-        let detail = self.entry_detail(it);
+        let detail = self.entry_detail(it, view);
         let page = rows::page_url(it);
         let (v, id) = (view.clone(), it.id.clone());
         let has_detail = detail.is_some();
@@ -1145,7 +1165,7 @@ impl ChatView {
             .into_any_element()
     }
 
-    fn entry_detail(&self, it: &ChatItem) -> Option<AnyElement> {
+    fn entry_detail(&self, it: &ChatItem, view: &Entity<Self>) -> Option<AnyElement> {
         if it.kind == "thought" {
             return (!it.text.is_empty()).then(|| {
                 div()
@@ -1177,13 +1197,44 @@ impl ChatView {
         if command.is_none() && tool.output.is_empty() {
             return None;
         }
-        let out: String = tool.output.chars().take(6000).collect();
+        // Work.tsx shows the whole output in a box that scrolls past 288px.
+        // A long one is laid out a piece at a time here (all of a build's
+        // log at once costs frames), with the rest a click away.
+        let key = format!("{}:output", it.id);
+        let whole = self.expanded.contains(&key);
+        let (out, rest) = output_shown(&tool.output, whole);
+        let (v, more) = (view.clone(), key.clone());
         Some(
-            mono()
-                .when_some(command, |el, c| {
-                    el.child(div().text_color(theme::primary()).child(format!("$ {c}")))
+            v_flex()
+                .child(
+                    mono()
+                        .id(SharedString::from(format!("output-{}", it.id)))
+                        .max_h(px(288.))
+                        .overflow_y_scroll()
+                        .when_some(command, |el, c| {
+                            el.child(div().text_color(theme::primary()).child(format!("$ {c}")))
+                        })
+                        .when(!out.is_empty(), |el| el.child(out)),
+                )
+                .when(rest > 0, |el| {
+                    el.child(
+                        div()
+                            .id(SharedString::from(format!("output-more-{}", it.id)))
+                            .px_3()
+                            .pb_2()
+                            .text_xs()
+                            .text_color(theme::subtle())
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme::primary()))
+                            .on_click(move |_, _, cx| {
+                                v.update(cx, |this, cx| {
+                                    this.expanded.insert(more.clone());
+                                    cx.notify();
+                                });
+                            })
+                            .child(tv("native.chat.output.rest", &[("count", rest.into())])),
+                    )
                 })
-                .when(!out.is_empty(), |el| el.child(out))
                 .into_any_element(),
         )
     }
@@ -2033,5 +2084,32 @@ pub fn agent_permission_state(p: &ChatPermission) -> &'static str {
         Some(k) if k.starts_with("reject") => "denied",
         Some("allow_always") => "approvedAlways",
         Some(_) => "approved",
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::{OUTPUT_SHOWN, output_shown};
+
+    #[test]
+    fn a_short_output_shows_whole() {
+        assert_eq!(output_shown("ok\n", false), ("ok\n".to_string(), 0));
+    }
+
+    #[test]
+    fn a_long_output_stops_at_a_line_and_counts_the_rest() {
+        let line = "x".repeat(99) + "\n";
+        let all = line.repeat(100); // 10,000 bytes, 100 lines
+        let (shown, rest) = output_shown(&all, false);
+        assert!(shown.len() <= OUTPUT_SHOWN && shown.ends_with('\n'));
+        assert_eq!(shown.lines().count() + rest, 100);
+        assert_eq!(output_shown(&all, true), (all.clone(), 0));
+    }
+
+    #[test]
+    fn it_never_cuts_a_character() {
+        let all = "é".repeat(OUTPUT_SHOWN); // two bytes each, no newline
+        let (shown, rest) = output_shown(&all, false);
+        assert!(shown.len() <= OUTPUT_SHOWN && rest == 1);
     }
 }

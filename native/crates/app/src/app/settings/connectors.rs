@@ -261,6 +261,15 @@ impl AppView {
         ]
     }
 
+    /// on_connector_event reads the connectors again when one changed
+    /// (EVENT_CONNECTOR: added, signed in, removed) while the page shows
+    /// them, rather than at the next poll.
+    pub(in crate::app) fn on_connector_event(&mut self, cx: &mut Context<Self>) {
+        if self.settings && self.settings_page.open == "connectors" {
+            self.load_connectors(cx);
+        }
+    }
+
     pub(super) fn load_connectors(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
