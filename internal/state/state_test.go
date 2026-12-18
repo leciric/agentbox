@@ -286,6 +286,30 @@ func TestSetProjectCommitIdentity(t *testing.T) {
 	}
 }
 
+// A project's finish reviewer: its model, and how many times it sends work
+// back, the default until set and never when set to -1.
+func TestSetProjectReviewer(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.ReviewModel != "" || p.RoundsOfReview() != state.DefaultReviewRounds {
+		t.Errorf("a new project: %q, %d rounds", p.ReviewModel, p.RoundsOfReview())
+	}
+	for _, tc := range []struct{ stored, rounds int }{{-1, 0}, {3, 3}, {9, state.MaxReviewRounds}, {0, state.DefaultReviewRounds}} {
+		if err := st.SetProjectReviewer(ctx, "pawly", "opus", tc.stored); err != nil {
+			t.Fatal(err)
+		}
+		if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].ReviewModel != "opus" || ps[0].RoundsOfReview() != tc.rounds {
+			t.Errorf("stored %d: %+v, want %d rounds", tc.stored, ps, tc.rounds)
+		}
+	}
+	if err := st.SetProjectReviewer(ctx, "nope", "", 0); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
+	}
+}
+
 func TestSetProjectFinishCheck(t *testing.T) {
 	ctx := context.Background()
 	st := open(t, filepath.Join(t.TempDir(), "state.db"))
