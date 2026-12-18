@@ -457,7 +457,7 @@ func TestRenderLeadAutonomy(t *testing.T) {
 		"Never push to `main`, merge, release or tag unless the user asked",
 		"Before putting a top model on a large task",
 		// However many agents that takes.
-		"**One agent per task, all started at once.**",
+		"**One agent per task, all asked for at once.**",
 	}
 	ask, on := lead("ask"), lead("on")
 	for name, text := range map[string]string{"ask": ask, "on": on} {
@@ -531,7 +531,7 @@ func TestRenderLeadAgentModel(t *testing.T) {
 		has(t, text, "New agents start on `opus` with a 200k context window, chosen in AgentBox's",
 			"refuses a dearer model or a\nlonger window", "`haiku` for a mechanical job")
 		// What it is told about creating agents is untouched.
-		has(t, text, "**One agent per task, all started at once.**", "**One agent, one task, and it stays until its work is done with.**", "This project asks you to **propose rather than act**")
+		has(t, text, "**One agent per task, all asked for at once.**", "**One agent, one task, and it stays until its work is done with.**", "This project asks you to **propose rather than act**")
 	})
 
 	t.Run("a model for every agent", func(t *testing.T) {
