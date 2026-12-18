@@ -1198,8 +1198,10 @@ impl ChatView {
             return None;
         }
         // Work.tsx shows the whole output in a box that scrolls past 288px.
-        // A long one is laid out a piece at a time here (all of a build's
-        // log at once costs frames), with the rest a click away.
+        // Here it's drawn at its height: GPUI scrolls every box under the
+        // wheel, so a box inside the chat's list would scroll the chat with
+        // it. A long one is laid out a piece at a time (all of a build's log
+        // at once costs frames), with the rest a click away.
         let key = format!("{}:output", it.id);
         let whole = self.expanded.contains(&key);
         let (out, rest) = output_shown(&tool.output, whole);
@@ -1208,9 +1210,6 @@ impl ChatView {
             v_flex()
                 .child(
                     mono()
-                        .id(SharedString::from(format!("output-{}", it.id)))
-                        .max_h(px(288.))
-                        .overflow_y_scroll()
                         .when_some(command, |el, c| {
                             el.child(div().text_color(theme::primary()).child(format!("$ {c}")))
                         })

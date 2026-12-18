@@ -258,6 +258,17 @@ pub fn history(agent: &str, n: usize, answer: impl Fn(usize) -> String) -> Vec<C
                 }),
                 ..item(format!("{tid}-sch"), "notice", &tid, t(1))
             }),
+            // A build whose log runs past what the chat shows at first.
+            5 => {
+                let log: String = (1..=240)
+                    .map(|k| format!("ok  \tagentbox/internal/pkg{k:03}\t0.{:03}s\n", k * 7 % 1000))
+                    .collect();
+                let mut c = tool(format!("{tid}-log"), &tid, t(2), "execute", "go test ./...");
+                if let Some(tool) = c.tool.as_mut() {
+                    tool.output = log;
+                }
+                out.push(c);
+            }
             _ if i + 2 == n => out.push(ChatItem {
                 text: "agent-02 finished.".into(),
                 finished: vec!["demo/agent-02".into()],
