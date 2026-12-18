@@ -121,6 +121,11 @@ export function Composer({
     },
     onRefused: () => toast.error(t('chat.composer.micDenied')),
     onNoMic: () => toast.error(t('chat.composer.micMissing')),
+    onSetup: () =>
+      toast(t('chat.composer.micSetup'), {
+        action: { label: t('chat.composer.micSetupAction'), onClick: () => openSettingsSection('speech') },
+      }),
+    onFailed: (message) => toast.error(t('chat.composer.micFailed', { message })),
   });
   const session = thread?.session;
   const busy = !!session?.turnStartedAt;
@@ -938,23 +943,40 @@ export function Composer({
               </button>
             </span>
           </Tip>
-          {dictation.support !== 'off' && dictation.support !== 'missing' && (
-            <Tip label={dictation.support === 'insecure' ? t('chat.composer.micInsecure') : dictation.listening ? t('chat.composer.micStop') : t('chat.composer.micTip')}>
+          {dictation.mode !== 'off' && (
+            <Tip
+              label={
+                dictation.mode === 'insecure'
+                  ? t('chat.composer.micInsecure')
+                  : dictation.transcribing
+                    ? t('chat.composer.micTranscribing')
+                    : dictation.listening
+                      ? t('chat.composer.micStop')
+                      : dictation.mode === 'setup'
+                        ? t('chat.composer.micSetup')
+                        : t('chat.composer.micTip')
+              }
+            >
               {/* The span takes the tap a disabled button won't, since a phone has no hover for the tip. */}
-              <span className="shrink-0" onClick={() => dictation.support === 'insecure' && toast(t('chat.composer.micInsecure'))}>
+              <span className="shrink-0" onClick={() => dictation.mode === 'insecure' && toast(t('chat.composer.micInsecure'))}>
                 <button
                   type="button"
-                  aria-label={dictation.listening ? t('chat.composer.micStop') : t('chat.composer.mic')}
+                  aria-label={dictation.transcribing ? t('chat.composer.micTranscribing') : dictation.listening ? t('chat.composer.micStop') : t('chat.composer.mic')}
                   aria-pressed={dictation.listening}
-                  disabled={disabled || dictation.support === 'insecure'}
+                  aria-busy={dictation.transcribing}
+                  disabled={disabled || dictation.mode === 'insecure' || dictation.transcribing}
                   onClick={dictation.toggle}
+                  // The ring grows with the voice while recording for the daemon.
+                  style={dictation.listening && dictation.mode === 'daemon' ? { boxShadow: `0 0 0 ${2 + Math.round(dictation.level * 8)}px color-mix(in srgb, var(--color-brand-500) 30%, transparent)` } : undefined}
                   className={cn(
                     'flex size-8 items-center justify-center rounded-full text-subtle transition hover:bg-surface-raised hover:text-primary disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent',
-                    dictation.support === 'insecure' && 'pointer-events-none',
-                    dictation.listening && 'animate-pulse bg-brand-500 text-on-brand ring-4 ring-brand-500/30 hover:bg-brand-600 hover:text-on-brand',
+                    dictation.mode === 'insecure' && 'pointer-events-none',
+                    dictation.listening && 'bg-brand-500 text-on-brand hover:bg-brand-600 hover:text-on-brand',
+                    dictation.listening && dictation.mode !== 'daemon' && 'animate-pulse ring-4 ring-brand-500/30',
+                    dictation.transcribing && 'disabled:opacity-100',
                   )}
                 >
-                  <Mic className="size-4" />
+                  {dictation.transcribing ? <LoaderCircle className="size-4 animate-spin" /> : <Mic className="size-4" />}
                 </button>
               </span>
             </Tip>

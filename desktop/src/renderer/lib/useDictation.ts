@@ -1,14 +1,19 @@
-// The hook behind the phone composer's mic button: it drives the browser's
-// SpeechRecognition (see dictation.ts for the rules). Tap to start; it ends
-// on a tap, not at a pause: when the browser ends a session by itself we start
-// another, after the text so far. The
-// interim guess goes to onText as it comes, so the composer shows it live;
-// nothing is ever sent from here.
+// The hook behind the composer's mic button. The daemon transcribes
+// (internal/speech): the button records the microphone, and on the second tap
+// sends the recording and puts the text at the cursor. Where the daemon has
+// nothing to transcribe with yet (no model downloaded, no cloud key), the
+// phone falls back to the browser's own SpeechRecognition (see dictation.ts
+// for its rules): tap to start, it ends on a tap, not at a pause, and its
+// interim guess goes to onText as it comes. Nothing is ever sent from here.
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { dictationSupport, draftAt, heard, micMissing, micRefused, quietError, recognitionLang, shouldRestart, speak, type Support } from './dictation';
+import { useQuery } from '@tanstack/react-query';
+import { api } from './api.ts';
+import { dictationSupport, draftAt, heard, micMissing, micRefused, quietError, recognitionLang, shouldRestart, speak, spoken } from './dictation';
+import { canRecord, micError, Recorder } from './recorder.ts';
+import { dictationMode, encodeWav, toBase64, type DictationMode } from './speech.ts';
 
-// The composer is the phone's only where PhoneApp says so: the desktop app
-// shares it and has no button.
+// PhoneMode says the composer is the phone's (PhoneApp), where the browser's
+// recogniser is the fallback; the desktop app's has only the daemon's.
 export const PhoneMode = createContext(false);
 
 type Recognition = {
@@ -23,7 +28,16 @@ type Recognition = {
   abort(): void;
 };
 
-export type Dictation = { support: Support | 'off'; listening: boolean; toggle: () => void; stop: () => void };
+export type Dictation = {
+  mode: DictationMode;
+  listening: boolean;
+  // transcribing is the daemon working on a recording.
+  transcribing: boolean;
+  // level is the microphone's loudness while recording, 0 to 1.
+  level: number;
+  toggle: () => void;
+  stop: () => void;
+};
 
 export function useDictation({
   language,
@@ -31,6 +45,8 @@ export function useDictation({
   onText,
   onRefused,
   onNoMic,
+  onSetup,
+  onFailed,
 }: {
   language: string;
   // current is the composer's text and cursor (selection) right now.
@@ -38,6 +54,10 @@ export function useDictation({
   onText: (text: string, cursor: number) => void;
   onRefused: () => void;
   onNoMic: () => void;
+  // onSetup is a tap with nothing to transcribe with: Settings → Speech.
+  onSetup?: () => void;
+  // onFailed is a transcription the daemon couldn't make.
+  onFailed?: (message: string) => void;
 }): Dictation {
   const phone = useContext(PhoneMode);
   const [listening, setListening] = useState(false);
@@ -46,15 +66,26 @@ export function useDictation({
   // is the browser's pause handling, and we listen again.
   const wanted = useRef(false);
   const idle = useRef(0);
-  const latest = useRef({ current, onText, onRefused, onNoMic });
-  latest.current = { current, onText, onRefused, onNoMic };
-  const support: Support = dictationSupport(window as unknown as Parameters<typeof dictationSupport>[0]);
+  const latest = useRef({ current, onText, onRefused, onNoMic, onSetup, onFailed });
+  latest.current = { current, onText, onRefused, onNoMic, onSetup, onFailed };
+  const browser = dictationSupport(window as unknown as Parameters<typeof dictationSupport>[0]);
+  const status = useQuery({ queryKey: ['speech'], queryFn: api.speech, staleTime: 30_000, retry: false });
+  const mode = dictationMode({ status: status.data, browser, mic: canRecord(), secure: window.isSecureContext !== false, phone });
+  const recorder = useRef<Recorder | null>(null);
+  const starting = useRef(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [level, setLevel] = useState(0);
+  // A recording's draft: where its text goes, and the composer's text then.
+  const recordedInto = useRef<{ draft: ReturnType<typeof draftAt>; text: string } | null>(null);
+  // generation drops the answer to a recording stopped by stop().
+  const generation = useRef(0);
 
   // Leaving the screen stops the mic.
   useEffect(
     () => () => {
       wanted.current = false;
       rec.current?.abort();
+      recorder.current?.cancel();
     },
     [],
   );
@@ -66,7 +97,56 @@ export function useDictation({
     wanted.current = false;
     rec.current = null;
     r?.abort();
+    recorder.current?.cancel();
+    recorder.current = null;
+    generation.current++;
+    setTranscribing(false);
+    setLevel(0);
     setListening(false);
+  };
+
+  // record starts the microphone for the daemon.
+  const record = async () => {
+    if (starting.current) return;
+    starting.current = true;
+    const here = latest.current.current();
+    recordedInto.current = { draft: draftAt(here.text, here.start, here.end), text: here.text };
+    try {
+      recorder.current = await Recorder.start((l) => setLevel(l));
+      setListening(true);
+    } catch (err) {
+      const why = micError(err);
+      if (why === 'refused') latest.current.onRefused();
+      else latest.current.onNoMic();
+    } finally {
+      starting.current = false;
+    }
+  };
+
+  // finish stops the microphone and has the daemon transcribe what it heard.
+  const finish = async () => {
+    const r = recorder.current;
+    recorder.current = null;
+    setListening(false);
+    setLevel(0);
+    if (!r) return;
+    const samples = r.stop();
+    if (samples.length < 1600) return; // under a tenth of a second: a slip
+    const mine = ++generation.current;
+    setTranscribing(true);
+    try {
+      const { text } = await api.transcribe({ audio: toBase64(encodeWav(samples)) });
+      if (generation.current !== mine || !text.trim()) return;
+      const into = recordedInto.current;
+      const now = latest.current.current().text;
+      // Typed since? The text goes at the end instead of where the cursor was.
+      const next = into && into.text === now ? spoken(into.draft, text) : spoken(draftAt(now, now.length), text);
+      latest.current.onText(next.text, next.cursor);
+    } catch (err) {
+      if (generation.current === mine) latest.current.onFailed?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (generation.current === mine) setTranscribing(false);
+    }
   };
 
   // begin starts one session, dictating after the composer's text as it is now
@@ -123,6 +203,16 @@ export function useDictation({
   };
 
   const toggle = () => {
+    if (mode === 'setup') {
+      latest.current.onSetup?.();
+      return;
+    }
+    if (mode === 'daemon') {
+      if (transcribing) return;
+      if (recorder.current) void finish();
+      else void record();
+      return;
+    }
     if (rec.current) {
       wanted.current = false;
       rec.current.stop();
@@ -134,5 +224,5 @@ export function useDictation({
     else wanted.current = false;
   };
 
-  return { support: phone ? support : 'off', listening, toggle, stop };
+  return { mode, listening, transcribing, level, toggle, stop };
 }

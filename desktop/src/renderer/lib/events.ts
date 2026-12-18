@@ -241,6 +241,10 @@ export function connectEvents(queryClient: QueryClient): void {
         // restyles the window, while the chat is still answering.
         queryClient.setQueryData(['customization'], event.data as T.CustomizationStatus);
         break;
+      case T.EventSpeech:
+        // A model's download moved on, or a speech setting changed.
+        queryClient.setQueryData(['speech'], event.data as T.SpeechStatus);
+        break;
       case T.EventUpdate:
         // The daily update check found something, or was turned on or off.
         queryClient.setQueryData(['update'], event.data as T.UpdateStatus);

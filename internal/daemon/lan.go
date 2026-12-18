@@ -1224,6 +1224,10 @@ var lanReads = []*regexp.Regexp{
 	// schedule, stay the app's.
 	regexp.MustCompile(`^/v1/notifications$`),
 	regexp.MustCompile(`^/v1/projects/[^/]+/schedules(/runs)?$`),
+	// Whether dictation and read aloud are ready, and with what: the phone's
+	// composer records for the daemon when they are (speech.go). Changing
+	// the settings, the models and the keys stays the app's.
+	regexp.MustCompile(`^/v1/speech$`),
 }
 
 // lanWrites are what a phone may change, and the scope each needs.
@@ -1287,6 +1291,10 @@ var lanWrites = []struct {
 	// stays the computer's (lanRefused).
 	{state.PhoneScopeTodos, regexp.MustCompile(`^(POST /v1/projects/[^/]+/todos|PUT /v1/projects/[^/]+/todos/order|(PATCH|DELETE) /v1/projects/[^/]+/todos/[^/]+)$`), "", false},
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/usage-stats/[^/]+$`), "", false},
+	// Dictating into the composer and hearing a message read aloud: the
+	// phone records or plays, the daemon transcribes or speaks (speech.go).
+	// Part of chatting, and nothing is sent by them.
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/speech/(transcribe|synthesize)$`), "", false},
 	// A session shown on the phone is read there, which is reading.
 	{state.PhoneScopeRead, regexp.MustCompile(`^POST /v1/projects/[^/]+/sessions/[^/]+/seen$`), "", false},
 	// So is work back from a Send back, once its review is opened there.
@@ -1375,6 +1383,13 @@ var lanRefused = []struct {
 		"PUT /v1/presence",
 		"DELETE /v1/presence/{client}",
 		"POST /v1/notifications/seen",
+	}},
+	{"Speech settings, models and cloud keys: chosen and downloaded in the app's Settings → Speech; the phone dictates and reads aloud with them (lanReads, lanWrites)", []string{
+		"PATCH /v1/speech",
+		"POST /v1/speech/models/{id}",
+		"DELETE /v1/speech/models/{id}",
+		"PUT /v1/speech/keys/{provider}",
+		"DELETE /v1/speech/keys/{provider}",
 	}},
 	{"The rest of usage and the machine's load: the phone's Usage screen reads tokens, limits and the VM's memory and CPU (lanReads); timing, recaps, disk, pressure and per-agent resources are the app's", []string{
 		"GET /v1/timing",
