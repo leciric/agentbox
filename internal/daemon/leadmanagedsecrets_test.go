@@ -73,6 +73,10 @@ func setLeadManaged(t *testing.T, d testDaemon, name, value string) {
 	if !sec.LeadManaged {
 		t.Fatalf("SetSecretWith(lead-managed) = %+v, want it lead-managed", sec)
 	}
+	// The agent's file is checked for the value, so it is in the environment.
+	if _, err := d.client.SetSecretDelivery(context.Background(), "hello-stack", name, api.SecretDelivery{Env: true}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A request for a secret the lead manages wakes the lead, which refreshes the

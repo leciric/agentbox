@@ -100,7 +100,7 @@ func Warning(name string) string {
 		names[i] = Names[t]
 	}
 	return name + " is for the agent's code only: " + strings.Join(names, " and ") +
-		" won't use it while signed in to an account. AgentBox keeps it out of the AI tool's own environment, so it never replaces that account; the agent's shell, its tests and the commands its AI tool runs still have it."
+		" won't use it while signed in to an account. AgentBox keeps it out of the AI tool's own environment, so it never replaces that account; what the agent runs still uses it, the way the secret is delivered."
 }
 
 // Joined is a tool's variables as one space-separated string, for the

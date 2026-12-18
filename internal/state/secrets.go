@@ -24,11 +24,29 @@ type Secret struct {
 	// UpdatedAt is when the value was last written. A secret has no created_at
 	// of its own: what matters is how old the value in the agents is.
 	UpdatedAt time.Time
+	Delivery  SecretDelivery
 	// LeadManaged, for a project secret, is the user letting the project's lead
 	// answer agents' requests for it with the stored value: the lead keeps it
 	// fresh itself. Setting the value leaves it as it was.
 	LeadManaged bool
 }
+
+// SecretDelivery is how a secret reaches the agents that get it. The zero
+// value delivers nothing: the secret is stored, and no agent sees it.
+type SecretDelivery struct {
+	// Host, Header and Prefix map the secret to an HTTPS host: the daemon's
+	// secret proxy sets Header to Prefix+value on the agent's requests to
+	// Host, and the machine only ever holds a stand-in.
+	Host   string
+	Header string
+	Prefix string
+	// Env puts the value itself in the agent's environment, where anything
+	// the agent runs can read it.
+	Env bool
+}
+
+// Delivered reports whether an agent gets the secret at all.
+func (d SecretDelivery) Delivered() bool { return d.Env || d.Host != "" }
 
 // GlobalProject is the project of a global secret. It can't be a project's
 // name, and it isn't "": that is where AgentBox-wide connectors keep their
@@ -57,18 +75,34 @@ func (s Secret) Scope() string {
 	return ScopeAgent
 }
 
-const secretColumns = `project, agent, name, value, updated_at, lead_managed`
+const secretColumns = `project, agent, name, value, updated_at, lead_managed, inject_host, inject_header, inject_prefix, expose_env`
 
 // SetSecret stores a secret's ciphertext, replacing whatever was there. The
 // primary key is (project, agent, name), so a project secret and an agent's own
 // secret of the same name are two rows: the agent's wins when both are
-// delivered.
+// delivered. A new secret takes sec.Delivery; replacing the value of one that
+// exists keeps the delivery it had, which only SetSecretDelivery changes.
 func (s *Store) SetSecret(ctx context.Context, sec Secret) error {
+	d := sec.Delivery
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO secrets (`+secretColumns+`) VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO secrets (`+secretColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(project, agent, name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix(), sec.Project != "" && sec.Project != GlobalProject && sec.Agent == "" && sec.LeadManaged)
+		sec.Project, sec.Agent, sec.Name, sec.Value, sec.UpdatedAt.Unix(), sec.Project != "" && sec.Project != GlobalProject && sec.Agent == "" && sec.LeadManaged, d.Host, d.Header, d.Prefix, d.Env)
 	return err
+}
+
+// SetSecretDelivery changes how a stored secret reaches its agents.
+func (s *Store) SetSecretDelivery(ctx context.Context, project, agent, name string, d SecretDelivery) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE secrets SET inject_host = ?, inject_header = ?, inject_prefix = ?, expose_env = ? WHERE project = ? AND agent = ? AND name = ?`,
+		d.Host, d.Header, d.Prefix, d.Env, project, agent, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("secret %s: %w", name, ErrNotFound)
+	}
+	return nil
 }
 
 // SetSecretLeadManaged marks a project secret as kept by the project's lead,
@@ -167,7 +201,8 @@ func (s *Store) querySecrets(ctx context.Context, clause string, args ...any) ([
 	for rows.Next() {
 		var sec Secret
 		var updated int64
-		if err := rows.Scan(&sec.Project, &sec.Agent, &sec.Name, &sec.Value, &updated, &sec.LeadManaged); err != nil {
+		d := &sec.Delivery
+		if err := rows.Scan(&sec.Project, &sec.Agent, &sec.Name, &sec.Value, &updated, &sec.LeadManaged, &d.Host, &d.Header, &d.Prefix, &d.Env); err != nil {
 			return nil, err
 		}
 		sec.UpdatedAt = time.Unix(updated, 0)

@@ -3452,6 +3452,7 @@ pub struct Secret {
     pub agents: Vec<String>,
     #[serde(skip_serializing_if = "is_empty")]
     pub warning: String,
+    pub delivery: SecretDelivery,
     #[serde(rename = "leadManaged")]
     pub lead_managed: bool,
     #[serde(skip_serializing_if = "is_empty")]
@@ -3462,6 +3463,15 @@ pub struct Secret {
         skip_serializing_if = "is_empty"
     )]
     pub overridden_by: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretDelivery {
+    pub host: String,
+    pub header: String,
+    pub prefix: String,
+    pub env: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

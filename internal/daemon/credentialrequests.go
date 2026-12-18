@@ -231,7 +231,7 @@ func (s *Server) leadFulfilCredential(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	s.logf("%s's request for %s is fulfilled by the lead from the stored value", q.Ref(), credentialWanted(q))
-	answered, err := s.answerQuestion(ctx, q.ID, secretOutcome(q.SecretName), "lead")
+	answered, err := s.answerQuestion(ctx, q.ID, secretOutcome(q.SecretName, sec.Delivery.Host, sec.Delivery.Env), "lead")
 	if err != nil {
 		return err
 	}
@@ -308,19 +308,27 @@ func (s *Server) answerCredentialFor(ctx context.Context, q state.Question, req 
 		if req.Value == "" {
 			return q, fmt.Errorf("this request is for the secret $%s: give its value", q.SecretName)
 		}
-		if err := s.giveSecret(ctx, q, req.Value); err != nil {
+		given, err := s.giveSecret(ctx, q, req.Value)
+		if err != nil {
 			return q, err
 		}
-		outcome = secretOutcome(q.SecretName)
+		outcome = secretOutcome(q.SecretName, given.Delivery.Host, given.Delivery.Env)
 	}
 	return s.answerQuestion(ctx, q.ID, outcome, "user")
 }
 
 // secretOutcome is what an agent is told once the secret it asked for is in
 // its environment: where, never what.
-func secretOutcome(name string) string {
-	outcome := fmt.Sprintf("It's in $%s now, for every agent of this project. A shell that started before this doesn't "+
-		"have it: run `. %s` in the command that needs it. Use it by name, and never print its value.", name, envFile)
+func secretOutcome(name, host string, env bool) string {
+	var outcome string
+	if host != "" && !env {
+		outcome = fmt.Sprintf("$%s holds a stand-in now, for every agent of this project: AgentBox adds the real value to "+
+			"your HTTPS requests to %s from outside your machine, so use the variable as if it were the key. A shell that "+
+			"started before this doesn't have it: run `. %s` in the command that needs it.", name, host, envFile)
+	} else {
+		outcome = fmt.Sprintf("It's in $%s now, for every agent of this project. A shell that started before this doesn't "+
+			"have it: run `. %s` in the command that needs it. Use it by name, and never print its value.", name, envFile)
+	}
 	if warning := toolcreds.Warning(name); warning != "" {
 		outcome += " " + warning
 	}
@@ -360,12 +368,22 @@ func (s *Server) giveGitHubAccount(ctx context.Context, q state.Question, accoun
 
 // giveSecret stores the value as a project secret, the way Settings → Secrets
 // does, and writes it into the project's running agents.
-func (s *Server) giveSecret(ctx context.Context, q state.Question, value string) error {
+func (s *Server) giveSecret(ctx context.Context, q state.Question, value string) (secrets.Secret, error) {
 	stored, err := s.secrets().Set(ctx, q.Project, "", q.SecretName, value)
 	if err != nil {
-		return err
+		return secrets.Secret{}, err
+	}
+	// The agent asked for it as a variable and the user gave it: a secret
+	// AgentBox can't map to a host goes into the environment, as asked. The
+	// user can map it and take it out of the environment in Settings.
+	if !stored.Delivery.Delivered() {
+		d := stored.Delivery
+		d.Env = true
+		if stored, err = s.secrets().SetDelivery(ctx, q.Project, "", q.SecretName, d); err != nil {
+			return secrets.Secret{}, err
+		}
 	}
 	// Nothing is logged about the value, and the event carries only the name.
 	s.logf("secret %s set for %s, as %s/%s asked", stored.Name, secretScope(q.Project, ""), q.Project, q.Agent)
-	return s.deliver(ctx, q.Project, "")
+	return stored, s.deliver(ctx, q.Project, "")
 }

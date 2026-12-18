@@ -24,9 +24,17 @@ func newSecretsCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secrets",
 		Short: "Give agents API keys and tokens",
-		Long: `A secret is a name and a value. It becomes an environment variable inside the
-agents that get it, and its value never comes back out: AgentBox stores it
-encrypted and writes it into the agent, and no command or page reads it again.
+		Long: `A secret is a name and a value. AgentBox stores it encrypted, and no command
+or page reads the value back.
+
+How it reaches the agents is up to you (agentbox secrets deliver):
+  - mapped to a host: AgentBox adds it as a header to the agents' HTTPS requests
+    to that host, from outside their machines. The value never enters them;
+    their $NAME holds a stand-in. Known API keys (OPENAI_API_KEY and others)
+    start mapped to their service.
+  - in the environment: the value is a variable in the agents' machines, where
+    anything they run can read it. Off unless you turn it on for that secret.
+A secret with neither reaches no agent.
 
 A global secret (--global) goes to every agent of every project. A project's
 secrets go to every agent of the project, including the ones you make later.
@@ -36,7 +44,7 @@ of the same name, the narrower one wins: agent > project > global.
 The value is read from stdin, or asked for without echoing it. It is never
 taken as an argument: that would leave it in your shell history and in ps.`,
 	}
-	cmd.AddCommand(newSecretsSetCmd(a), newSecretsListCmd(a), newSecretsRemoveCmd(a))
+	cmd.AddCommand(newSecretsSetCmd(a), newSecretsListCmd(a), newSecretsDeliverCmd(a), newSecretsRemoveCmd(a))
 	return cmd
 }
 
@@ -140,7 +148,10 @@ setting the value again keeps the secret as it was.
 			} else {
 				_, _ = fmt.Fprintf(out, "Written into %s: %s\n", agentsWord(len(secret.Agents)), strings.Join(secret.Agents, ", "))
 			}
-			_, _ = fmt.Fprintf(out, "Agents read it as $%s; the value can't be read back, here or in the app.\n", secret.Name)
+			_, _ = fmt.Fprintf(out, "Delivered %s; the value can't be read back, here or in the app.\n", deliveryText(secret.Delivery))
+			if secret.Delivery.Host == "" && !secret.Delivery.Env {
+				_, _ = fmt.Fprintf(out, "Say how agents get it: agentbox secrets deliver %s %s --host <api host> --header Authorization --prefix 'Bearer '\n", target, secret.Name)
+			}
 			if secret.LeadManaged {
 				_, _ = fmt.Fprintf(out, "Managed by the lead: it may fulfil agents' requests for $%s with the stored value.\n", secret.Name)
 			}
@@ -190,7 +201,7 @@ marked overridden: the narrower one is what the agents get.`,
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
-			_, _ = fmt.Fprintln(w, "NAME\tSCOPE\tUPDATED\tIN")
+			_, _ = fmt.Fprintln(w, "NAME\tSCOPE\tUPDATED\tDELIVERED\tIN")
 			for _, s := range secrets {
 				scope := s.Scope
 				if s.LeadManaged {
@@ -202,13 +213,108 @@ marked overridden: the narrower one is what the agents get.`,
 				if global && len(s.OverriddenBy) > 0 {
 					scope += ", overridden in " + strings.Join(s.OverriddenBy, ", ")
 				}
-				_, _ = fmt.Fprintf(w, "$%s\t%s\t%s\t%s\n", s.Name, scope, ago(s.UpdatedAt), agentsIn(s))
+				_, _ = fmt.Fprintf(w, "$%s\t%s\t%s\t%s\t%s\n", s.Name, scope, ago(s.UpdatedAt), deliveryText(s.Delivery), agentsIn(s))
 			}
 			return w.Flush()
 		},
 	}
 	cmd.Flags().BoolVar(&global, "global", false, "list the secrets every agent of every project gets")
 	return cmd
+}
+
+func newSecretsDeliverCmd(a *app) *cobra.Command {
+	var host, header, prefix string
+	var env, noEnv, noHost, global bool
+	cmd := &cobra.Command{
+		Use:   "deliver <project | project/agent | --global> NAME",
+		Short: "Say how a secret reaches its agents: added to requests to a host, or in their environment",
+		Long: `Maps a secret to an HTTPS host, so that AgentBox adds it as a header to the
+agents' requests to that host from outside their machines, and the value never
+enters them; or puts the value in their environment, where anything they run
+can read it; or both. Flags you leave out keep what the secret had.
+
+  agentbox secrets deliver pawly OPENAI_API_KEY --host api.openai.com --header Authorization --prefix 'Bearer '
+  agentbox secrets deliver pawly ANTHROPIC_API_KEY --host api.anthropic.com --header x-api-key
+  agentbox secrets deliver pawly NPM_TOKEN --env         # a value the agent's tools read themselves
+  agentbox secrets deliver pawly NPM_TOKEN --no-env      # back out of the environment
+  agentbox secrets deliver pawly OPENAI_API_KEY --no-host
+  agentbox secrets deliver --global NPM_TOKEN --env     # a global secret
+
+Only HTTPS on port 443 is proxied, to the host by name. Running agents are
+rewired at once.`,
+		Args: secretsTargetArgs(&global, 1, "agentbox secrets deliver <project | project/agent | --global> NAME"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, rest := secretsArgs(global, args)
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			var d api.SecretDelivery
+			found := false
+			list, err := c.Secrets(cmd.Context(), target)
+			if err != nil {
+				return err
+			}
+			for _, s := range list {
+				if s.Name == rest[0] && (!strings.Contains(target, "/") || s.Scope == "agent") && (!global || s.Scope == "global") && (global || s.Scope != "global") {
+					d, found = s.Delivery, true
+				}
+			}
+			if !found {
+				return fmt.Errorf("%s has no secret %s of its own: agentbox secrets list %s", target, rest[0], target)
+			}
+			f := cmd.Flags()
+			if f.Changed("host") {
+				d.Host = host
+			}
+			if f.Changed("header") {
+				d.Header = header
+			}
+			if f.Changed("prefix") {
+				d.Prefix = prefix
+			}
+			if noHost {
+				d.Host, d.Header, d.Prefix = "", "", ""
+			}
+			if env {
+				d.Env = true
+			}
+			if noEnv {
+				d.Env = false
+			}
+			secret, err := c.SetSecretDelivery(cmd.Context(), target, rest[0], d)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s is delivered %s\n", secret.Name, deliveryText(secret.Delivery))
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&global, "global", false, "a global secret, which every agent of every project gets")
+	cmd.Flags().StringVar(&host, "host", "", "the HTTPS host whose requests get the secret, like api.openai.com")
+	cmd.Flags().StringVar(&header, "header", "", "the header it goes in, like Authorization or x-api-key")
+	cmd.Flags().StringVar(&prefix, "prefix", "", "what goes before the value in the header, like 'Bearer '")
+	cmd.Flags().BoolVar(&noHost, "no-host", false, "map it to no host")
+	cmd.Flags().BoolVar(&env, "env", false, "put the value in the agents' environment, where anything they run can read it")
+	cmd.Flags().BoolVar(&noEnv, "no-env", false, "take the value out of the agents' environment")
+	cmd.MarkFlagsMutuallyExclusive("env", "no-env")
+	cmd.MarkFlagsMutuallyExclusive("host", "no-host")
+	return cmd
+}
+
+// deliveryText says how a secret reaches its agents.
+func deliveryText(d api.SecretDelivery) string {
+	var ways []string
+	if d.Host != "" {
+		ways = append(ways, fmt.Sprintf("to %s as %s", d.Host, d.Header))
+	}
+	if d.Env {
+		ways = append(ways, "in the environment")
+	}
+	if len(ways) == 0 {
+		return "to no agent"
+	}
+	return strings.Join(ways, ", and ")
 }
 
 func newSecretsRemoveCmd(a *app) *cobra.Command {

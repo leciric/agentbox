@@ -2387,6 +2387,23 @@ var migrations = []string{
 	// default, DefaultReviewRounds, and -1 never.
 	`ALTER TABLE projects ADD COLUMN review_model TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN review_rounds INTEGER NOT NULL DEFAULT 0`,
+	// How a secret reaches its agents. inject_host and inject_header map it
+	// to an HTTPS host: the daemon's secret proxy adds the header, prefixed
+	// by inject_prefix, to the agent's requests to that host, and the value
+	// never enters the machine. expose_env (0 or 1) puts the value itself in
+	// the agent's environment. A secret with neither isn't delivered at all.
+	`ALTER TABLE secrets ADD COLUMN inject_host TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN inject_header TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN inject_prefix TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN expose_env INTEGER NOT NULL DEFAULT 0`,
+	// The secrets stored before delivery existed, of the names whose service
+	// we know (secrets.Suggest), mapped to it so that they keep working.
+	// Every other one is no longer delivered until the user says how.
+	`UPDATE secrets SET
+		inject_host = CASE name WHEN 'OPENAI_API_KEY' THEN 'api.openai.com' WHEN 'ANTHROPIC_API_KEY' THEN 'api.anthropic.com' WHEN 'GEMINI_API_KEY' THEN 'generativelanguage.googleapis.com' WHEN 'OPENROUTER_API_KEY' THEN 'openrouter.ai' WHEN 'GROQ_API_KEY' THEN 'api.groq.com' WHEN 'MISTRAL_API_KEY' THEN 'api.mistral.ai' WHEN 'STRIPE_SECRET_KEY' THEN 'api.stripe.com' WHEN 'STRIPE_API_KEY' THEN 'api.stripe.com' WHEN 'ELEVENLABS_API_KEY' THEN 'api.elevenlabs.io' WHEN 'RESEND_API_KEY' THEN 'api.resend.com' WHEN 'SENDGRID_API_KEY' THEN 'api.sendgrid.com' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'api.cloudflare.com' WHEN 'HF_TOKEN' THEN 'huggingface.co' END,
+		inject_header = CASE name WHEN 'OPENAI_API_KEY' THEN 'Authorization' WHEN 'ANTHROPIC_API_KEY' THEN 'x-api-key' WHEN 'GEMINI_API_KEY' THEN 'x-goog-api-key' WHEN 'OPENROUTER_API_KEY' THEN 'Authorization' WHEN 'GROQ_API_KEY' THEN 'Authorization' WHEN 'MISTRAL_API_KEY' THEN 'Authorization' WHEN 'STRIPE_SECRET_KEY' THEN 'Authorization' WHEN 'STRIPE_API_KEY' THEN 'Authorization' WHEN 'ELEVENLABS_API_KEY' THEN 'xi-api-key' WHEN 'RESEND_API_KEY' THEN 'Authorization' WHEN 'SENDGRID_API_KEY' THEN 'Authorization' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'Authorization' WHEN 'HF_TOKEN' THEN 'Authorization' END,
+		inject_prefix = CASE name WHEN 'OPENAI_API_KEY' THEN 'Bearer ' WHEN 'ANTHROPIC_API_KEY' THEN '' WHEN 'GEMINI_API_KEY' THEN '' WHEN 'OPENROUTER_API_KEY' THEN 'Bearer ' WHEN 'GROQ_API_KEY' THEN 'Bearer ' WHEN 'MISTRAL_API_KEY' THEN 'Bearer ' WHEN 'STRIPE_SECRET_KEY' THEN 'Bearer ' WHEN 'STRIPE_API_KEY' THEN 'Bearer ' WHEN 'ELEVENLABS_API_KEY' THEN '' WHEN 'RESEND_API_KEY' THEN 'Bearer ' WHEN 'SENDGRID_API_KEY' THEN 'Bearer ' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'Bearer ' WHEN 'HF_TOKEN' THEN 'Bearer ' END
+	 WHERE name IN ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_API_KEY', 'ELEVENLABS_API_KEY', 'RESEND_API_KEY', 'SENDGRID_API_KEY', 'CLOUDFLARE_API_TOKEN', 'HF_TOKEN')`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

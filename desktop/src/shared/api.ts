@@ -2033,9 +2033,17 @@ export interface Secret {
   updatedAt: string;
   agents: string[];
   warning?: string;
+  delivery: SecretDelivery;
   leadManaged: boolean;
   overridden?: boolean;
   overriddenBy?: string[];
+}
+
+export interface SecretDelivery {
+  host: string;
+  header: string;
+  prefix: string;
+  env: boolean;
 }
 
 export interface SetSecretRequest {

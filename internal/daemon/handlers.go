@@ -901,7 +901,7 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The names of the secrets such an agent would have: the project's, plus
 	// anything set for this very name if the agent exists.
-	secretNames, err := s.secrets().NamesForAgent(r.Context(), p.Name, name)
+	delivered, err := s.secrets().DeliveredForAgent(r.Context(), p.Name, name)
 	if err != nil {
 		return err
 	}
@@ -940,7 +940,7 @@ func (s *Server) brief(w http.ResponseWriter, r *http.Request) error {
 		Branch:       a.Branch,
 		BaseRef:      repo.CurrentBranch(),
 		EnvFiles:     envFiles,
-		Secrets:      secretNames,
+		Secrets:      agent.BriefSecrets(delivered),
 		Android:      android.IsProject(p.Root),
 		VM:           hostos.InVM(),
 		Host:         hostos.Name(),

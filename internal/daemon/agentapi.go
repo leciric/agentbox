@@ -46,6 +46,9 @@ func (s *Server) serveAgentAPI(instance string) error {
 	srv := &http.Server{Handler: s.inAgentRoutes(instance)}
 	s.agentAPIs[instance] = srv
 	go func() { _ = srv.Serve(ln) }()
+	if err := s.serveSecretProxyLocked(instance); err != nil {
+		s.logf("secret proxy socket for %s: %v", instance, err)
+	}
 	return nil
 }
 
@@ -58,6 +61,7 @@ func (s *Server) stopAgentAPI(instance string) {
 		_ = srv.Close()
 	}
 	_ = os.Remove(s.agentSocketPath(instance))
+	s.stopSecretProxy(instance)
 }
 
 func (s *Server) closeAgentAPIs() {
