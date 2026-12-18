@@ -384,16 +384,33 @@ jobs:
         with:
           install_args: go node
 
-      # main's module cache, which go-check saves; nothing is saved here.
+      # Its own build cache, saved on main's runs: the hub built for every
+      # platform it ships to, which cold takes two and a half minutes.
       - uses: actions/cache/restore@v6
         with:
-          path: ~/go/pkg/mod
-          key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-check-${{ runner.os }}-
+            go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-hub-${{ runner.os }}-
+
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        run: scripts/ci-go-cache.sh age
 
       - run: hub/scripts/npm-check.sh "$RUNNER_TEMP/hub-npm"
+
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-hub-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # The pool's Helm chart (packaging/helm/agentbox-pool): helm lint and helm
   # template, with the chart's defaults and each of its ci/ values files, and
@@ -549,6 +566,20 @@ jobs:
         with:
           install_args: go
 
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~\AppData\Local\go-build
+            ~\go\pkg\mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-${{ runner.os }}-
+
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        shell: bash
+        run: scripts/ci-go-cache.sh age
+
       - run: go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
 
       - run: go test ./internal/hostos ./internal/hostwsl/...
@@ -571,6 +602,18 @@ jobs:
       - run: go build -o bin/agentbox.exe ./cmd/agentbox
 
       - run: bin/agentbox.exe --version
+
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        shell: bash
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
+        with:
+          path: |
+            ~\AppData\Local\go-build
+            ~\go\pkg\mod
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
       # What the runner has of WSL, for the log: nothing here depends on it.
       - run: |

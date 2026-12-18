@@ -23,6 +23,7 @@ set -euo pipefail
 case "${1:-}" in
   age)
     dir=$(go env GOCACHE)
+    if command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi # Git Bash on Windows
     [ -d "$dir" ] || exit 0
     find "$dir" -mindepth 2 -type f -exec touch -t 200001010000 {} +
     date +%s >"$dir/trim.txt"
@@ -30,6 +31,7 @@ case "${1:-}" in
     ;;
   trim)
     dir=$(go env GOCACHE)
+    if command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
     [ -d "$dir" ] || exit 0
     before=$(du -sh "$dir" | cut -f1)
     find "$dir" -mindepth 2 -type f -mtime +1 -delete
