@@ -265,13 +265,16 @@ function EvidenceCard({ agentRef }: { agentRef: string }) {
 }
 
 // FinishReview is what the review of the agent's finish found, on its card:
-// a pass (after one round of fixes, when there was one), the problems sent
-// back to it that it is fixing now, the problems left after that round, or
-// that the review couldn't run.
+// a pass (after rounds of fixes, when there were any), the problems sent
+// back to it that it is fixing now, the problems left after the last round,
+// or that the review couldn't run; then what the agent pushed back on, and
+// the style notes, which never block.
 function FinishReview({ review }: { review: T.AgentReview }) {
   const t = useT();
   const problems = review.problems ?? [];
   const earlier = review.earlier ?? [];
+  const notes = review.notes ?? [];
+  const pushback = review.pushback ?? [];
   const on = review.model ? t('evidence.reviewOn', { model: review.model, count: review.images ?? 0 }) : '';
   let icon = <ShieldCheck className="size-3.5 shrink-0 text-emerald-400" />;
   let label = t('evidence.reviewPass');
@@ -279,7 +282,7 @@ function FinishReview({ review }: { review: T.AgentReview }) {
   let list: string[] = [];
   let tone = 'text-secondary';
   if (review.verdict === 'pass' && review.round > 1) {
-    label = t('evidence.reviewPassAfterFix');
+    label = t('evidence.reviewPassAfterFix', { count: review.round - 1 });
     tip = [on, t('evidence.reviewFixed'), ...earlier.map((p) => `• ${p}`)].filter(Boolean).join('\n');
   } else if (review.verdict === 'problems' && review.sentBack) {
     icon = <RotateCcw className="size-3.5 shrink-0 text-amber-300" />;
@@ -319,6 +322,20 @@ function FinishReview({ review }: { review: T.AgentReview }) {
             </li>
           ))}
         </ul>
+      )}
+      {pushback.length > 0 && (
+        <Tip label={<span className="whitespace-pre-line">{pushback.map((p) => `• ${p.problem}\n  ${t('review.finish.reason', { reason: p.reason })}`).join('\n')}</span>}>
+          <span className="w-fit max-w-full truncate pl-5 text-[12px] text-secondary" data-evidence-review-pushback>
+            {t('evidence.reviewPushback', { count: pushback.length })}
+          </span>
+        </Tip>
+      )}
+      {notes.length > 0 && (
+        <Tip label={<span className="whitespace-pre-line">{notes.map((n) => `• ${n}`).join('\n')}</span>}>
+          <span className="w-fit max-w-full truncate pl-5 text-[12px] text-subtle" data-evidence-review-notes>
+            {t('evidence.reviewNotes', { count: notes.length })}
+          </span>
+        </Tip>
       )}
     </div>
   );

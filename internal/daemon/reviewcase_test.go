@@ -95,7 +95,7 @@ func TestParseCase(t *testing.T) {
 	}
 	// A review's problems still parse after a case.
 	answer := "CASE:\n```json\n" + good + "\n```\n\nVERDICT: PROBLEMS\n- the tabs overlap"
-	if v, problems, ok := parseReview(answer); !ok || v != api.AgentReviewProblems || len(problems) != 1 {
+	if v, problems, _, ok := parseReview(answer); !ok || v != api.AgentReviewProblems || len(problems) != 1 {
 		t.Errorf("the verdict after a case = %q %v %v", v, problems, ok)
 	}
 }

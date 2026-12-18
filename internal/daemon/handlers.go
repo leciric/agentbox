@@ -111,7 +111,7 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
-		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, Placement: p.Placement, CreatedAt: p.CreatedAt}
+		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
 	// One primary-key lookup: listProjects runs this for every project.
 	if v, err := s.store.ProjectIconVersion(ctx, p.Name); err == nil {
 		info.IconVersion = v
@@ -770,6 +770,34 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		p.FinishReviewOff = !*req.ReviewFinishes
 		// The lead's brief says what "Reviewed: …" in a finish means.
 		rewriteBrief()
+	}
+	if req.ReviewModel != nil || req.ReviewRounds != nil {
+		model, stored := p.ReviewModel, p.ReviewRounds
+		if req.ReviewModel != nil {
+			model = strings.TrimSpace(*req.ReviewModel)
+			if !reviewModelRE.MatchString(model) {
+				return fmt.Errorf("%q isn't a model's name: a word such as sonnet or opus, or empty for the default", model)
+			}
+		}
+		if req.ReviewRounds != nil {
+			rounds := *req.ReviewRounds
+			if rounds < -1 || rounds > state.MaxReviewRounds {
+				return fmt.Errorf("a review sends work back 0 to %d times (or -1 for the default, %d), not %d", state.MaxReviewRounds, state.DefaultReviewRounds, rounds)
+			}
+			// Stored with zero as the default (state.Project.ReviewRounds).
+			switch rounds {
+			case -1:
+				stored = 0
+			case 0:
+				stored = -1
+			default:
+				stored = rounds
+			}
+		}
+		if err := s.store.SetProjectReviewer(r.Context(), p.Name, model, stored); err != nil {
+			return err
+		}
+		p.ReviewModel, p.ReviewRounds = model, stored
 	}
 	if req.Placement != nil {
 		placement, err := s.checkPlacement(p, *req.Placement)
