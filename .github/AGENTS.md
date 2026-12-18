@@ -30,11 +30,15 @@ and Windows included. A new push cancels the run it supersedes.
   and for macOS `scripts/mac-sign.sh` and the entitlements.
 - **govulncheck**: weekly, on `main`, and on PRs that change `go.mod`/`go.sum`.
 
-Go caches are saved by `main`'s runs of Go vet, lint, tidy only, and restored by PRs. [Base image](workflows/base-image.yml) runs on PRs that change
+Go vet, lint, tidy and the cross builds (Go builds for a Mac, its VM, and Windows) run as two jobs side by side.
+Go caches are saved by `main`'s runs only, trimmed to what that run used (`scripts/ci-go-cache.sh`; untrimmed, go-check's
+reached 5.5 GB and took two minutes to restore), and restored by PRs. The macOS job sets files' mtimes from their git
+object ids, so unchanged packages' test results come from the cache. A change to `ci-go-cache.sh` runs everything too. [Base image](workflows/base-image.yml) runs on PRs that change
 `internal/image/` (its tests aside), or by hand. [Pool images](workflows/pool-images.yml) builds the hub and runner
 images and the chart on PRs that change `packaging/runner/`, `packaging/hub/`, `packaging/helm/` or `tools.txt`; the
 hub's AgentBox server image (`--target server`, tag `<version>-server`) only when `packaging/hub/`, `tools.txt` or
-the workflow changed. A release builds and pushes all three.
+the workflow changed. A release builds and pushes all three; a Release run that published nothing (any push but release-please's merge)
+skips it without a runner, and Release itself skips its resolve job then.
 
 ## Releasing
 

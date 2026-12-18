@@ -149,10 +149,12 @@ jobs:
           fi
           printf '%s\n' "go=$go" "desktop=$desktop" "mobile=$mobile" "connect=$connect" "hub=$hub" "helm=$helm" "vuln=$vuln" "macos=$macos" "windows=$windows" | tee -a "$GITHUB_OUTPUT"
 
-  # Everything about the Go code: vet, golangci-lint, go mod tidy, and the
-  # builds for a Mac. CI runs no Go tests: each change tests the packages it
-  # touches before it lands. The cache it saves on main's runs, keyed by
-  # commit, is the one the other Go jobs restore.
+  # Everything about the Go code, in two jobs that run side by side: vet,
+  # golangci-lint and go mod tidy in one, the builds for a Mac, its VM and
+  # Windows in the other. CI runs no Go tests: each change tests the packages
+  # it touches before it lands. Each job saves its cache on main's runs, keyed
+  # by commit, trimmed to what that run used (scripts/ci-go-cache.sh), and a
+  # PR restores main's; the other Go jobs restore go-check's module cache.
   go-check:
     name: Go vet, lint, tidy
     needs: changes
@@ -176,6 +178,9 @@ jobs:
             go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-check-${{ runner.os }}-
 
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
+
       - run: go mod tidy
 
       - name: go.mod and go.sum must already be tidy
@@ -198,20 +203,8 @@ jobs:
         with:
           version: v2.14.0
 
-      # On a Mac, agentbox is the front end of AgentBox's Linux VM
-      # (internal/hostvm), and the VM runs the arm64 Linux build; on Windows,
-      # of a WSL distro: all have to keep compiling, whatever this runner is.
-      # Without cgo, which only the macOS job has, so the vz driver is checked
-      # there. Vetting every package for a Mac and building for Windows here
-      # is what lets those jobs skip a change that doesn't reach the packages
-      # they test (scripts/ci-changes.sh).
-      - name: Build for a Mac, its VM, and Windows
-        run: |
-          GOOS=darwin GOARCH=arm64 go vet ./...
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
-          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
-          GOOS=windows GOARCH=amd64 go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agentbox
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
         if: github.event_name == 'push'
@@ -220,6 +213,58 @@ jobs:
             ~/.cache/go-build
             ~/go/pkg/mod
           key: go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  # On a Mac, agentbox is the front end of AgentBox's Linux VM
+  # (internal/hostvm), and the VM runs the arm64 Linux build; on Windows, of a
+  # WSL distro: all have to keep compiling, whatever this runner is. Without
+  # cgo, which only the macOS job has, so the vz driver is checked there.
+  # Vetting every package for a Mac and building for Windows here is what lets
+  # those jobs skip a change that doesn't reach the packages they test
+  # (scripts/ci-changes.sh).
+  go-cross:
+    name: Go builds for a Mac, its VM, and Windows
+    needs: changes
+    if: needs.changes.outputs.go == 'true' && github.event.action != 'labeled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-cross-${{ runner.os }}-
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
+
+      - name: Build for a Mac, its VM, and Windows
+        run: |
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
+          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/agentbox
+          GOOS=windows GOARCH=amd64 go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agentbox
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
+
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # Weekly, on main, and on a PR that changes the modules: a vulnerability is
   # news about a dependency, not about a change to this code.
@@ -426,6 +471,15 @@ jobs:
             go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-${{ runner.os }}-
 
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh age
+
+      # So that a test whose package and files haven't changed since the run
+      # that saved the cache is reused, not run again: internal/iossim's
+      # TestSimhostCompiles alone, which compiles the simulator helper with
+      # Xcode, takes a minute.
+      - run: scripts/ci-go-cache.sh mtimes
+
       - name: Build the macOS agentbox, with cgo, and sign it
         env:
           CGO_ENABLED: "1"
@@ -454,6 +508,9 @@ jobs:
           go test -c -o bin/chv.test ./internal/hostvm/chv
           scripts/mac-sign.sh bin/chv.test
           AGENTBOX_TEST_SIGNED=1 bin/chv.test -test.run 'VZ' -test.v
+
+      - if: github.event_name == 'push'
+        run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
         if: github.event_name == 'push'

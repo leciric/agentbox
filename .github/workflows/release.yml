@@ -79,10 +79,12 @@ jobs:
   # somehow didn't (a draft made before that setting landed, say). This is
   # what every job below reads, instead of release-please's directly, so they
   # don't need to know which trigger started them.
+  # Skipped (no runner, no minute billed) on a push that made no release,
+  # which is most of them: every job below needs a release_created from it.
   release:
     name: Resolve the release to build
     needs: release-please
-    if: always()
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.release_created == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
