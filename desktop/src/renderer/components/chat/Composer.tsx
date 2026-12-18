@@ -48,7 +48,7 @@ import { FileLinks } from '../files/FilePanel';
 import { mentionAt, matchAgents, matchFiles, matchProjects, mentionLimit, type MentionItem } from '../../lib/mentions';
 import { onComposerFocus, requestSessionFocus, takeComposerFocus } from '../../lib/newTask';
 import { composeEvent, draftAttachmentsLoaded, getDraft, getDraftAttachments, setDraft, setDraftAttachments } from '../../lib/drafts';
-import { formatTime, t as translate, useLanguage, useT } from '../../lib/i18n';
+import { formatTime, t as translate, useLanguage, useT, type MessageKey } from '../../lib/i18n';
 import { PhoneMode, useDictation } from '../../lib/useDictation';
 import { accountTools, roomiest } from '../../lib/leadRunner';
 import { useNow } from '../../lib/useNow';
@@ -195,12 +195,21 @@ export function Composer({
   const queryClient = useQueryClient();
   const sending = useSending(agent.ref);
   const inFlight = sending.some((s) => !s.error);
-  const send = (message: { text: string; images: Pending[] }, to?: { to: string }) => {
+  // What a message sent while the agent works is (the side responder):
+  // Ask is answered by AgentBox from what it knows, Tell goes to the agent,
+  // and Auto lets AgentBox decide, an instruction when unsure. Between turns a
+  // message starts the next one, so the choice only shows while one runs.
+  const [intent, setIntent] = useState<Intent>('auto');
+  useEffect(() => {
+    if (!busy) setIntent('auto');
+  }, [busy]);
+  const send = (message: { text: string; images: Pending[]; intent?: Intent }, to?: { to: string }) => {
     const { images, files } = uploads(message.images, !session?.noImages);
     const text = withPicks(message.text, message.images.filter(isElement));
     dictation.stop();
     setText('');
     setImages([]);
+    setIntent('auto');
     onSent();
     if (to) {
       // The agent's chat takes it; the lead's keeps a notice, and no turn.
@@ -216,7 +225,7 @@ export function Composer({
     };
     queryClient.setQueryData<T.Agent[]>(['agents'], (list) => list?.map((a) => (a.ref === agent.ref && a.chat !== 'running' ? { ...a, chat: 'running' } : a)));
     queryClient.setQueryData<T.ProjectChat>(['projectChat', project], (info) => (info && info.ref === agent.ref ? { ...info, chat: 'running' } : info));
-    const runOn = sharedBy ? { runOn: sentRunOn(chosenRunOn, runOnInfo.data?.here) } : undefined;
+    const runOn = { ...(sharedBy ? { runOn: sentRunOn(chosenRunOn, runOnInfo.data?.here) } : {}), ...(message.intent && message.intent !== 'auto' ? { intent: message.intent } : {}) };
     void sendMessage(agent.ref, { text: text.trim(), attachments: message.images, after: thread?.items.at(-1)?.id }, () =>
       api.sendChat(agent.ref, text, images, files, runOn).then((item) => keptAway(queryClient, item)),
     ).then((sent) => {
@@ -503,7 +512,7 @@ export function Composer({
       setImages([]);
       return;
     }
-    send({ text: text.trim(), images });
+    send({ text: text.trim(), images, intent: busy ? intent : 'auto' });
   };
   const pick = (item: SlashItem) => {
     setText(item.kind === 'skill' ? `$${item.skill.name} ` : `/${item.command.name} `);
@@ -952,6 +961,7 @@ export function Composer({
           )}
           <SessionOptions agent={agent} session={session} />
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {busy && !asleep && <IntentChoice value={intent} onChange={setIntent} tool={tool} />}
             <ContextMeter session={session} />
             {busy && (
               <Tip label={t('common.stop')}>
@@ -980,6 +990,36 @@ export function Composer({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+type Intent = 'auto' | 'ask' | 'tell';
+
+const intents: { value: Intent; label: MessageKey; tip: MessageKey }[] = [
+  { value: 'auto', label: 'chat.composer.intent.auto', tip: 'chat.composer.intent.autoTip' },
+  { value: 'ask', label: 'chat.composer.intent.ask', tip: 'chat.composer.intent.askTip' },
+  { value: 'tell', label: 'chat.composer.intent.tell', tip: 'chat.composer.intent.tellTip' },
+];
+
+// IntentChoice is Auto / Ask / Tell for a message sent mid-turn.
+function IntentChoice({ value, onChange, tool }: { value: Intent; onChange: (value: Intent) => void; tool: string }) {
+  const t = useT();
+  return (
+    <div role="radiogroup" aria-label={t('chat.composer.intent.label')} className="flex items-center rounded-full border border-line p-0.5 text-[11.5px]" data-chat-intent={value}>
+      {intents.map((it) => (
+        <Tip key={it.value} label={t(it.tip, { tool })}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={value === it.value}
+            onClick={() => onChange(it.value)}
+            className={cn('rounded-full px-2 py-0.5 transition-colors', value === it.value ? 'bg-brand-500/25 text-primary' : 'text-subtle hover:text-tertiary')}
+          >
+            {t(it.label)}
+          </button>
+        </Tip>
+      ))}
     </div>
   );
 }

@@ -181,9 +181,17 @@ type Manager struct {
 	// StayUp, when set, keeps an idle chat's AI tool running a while longer
 	// because something is about to wake it: a schedule due soon. Off the
 	// conversation's lock.
-	StayUp  func(a state.Agent) bool
-	Logf    func(format string, args ...any) // may be nil
-	Version string                           // AgentBox's, told to adapters
+	StayUp func(a state.Agent) bool
+	// StatusFacts, when set, is what the daemon knows of an agent's work
+	// beyond its chat — its diff stat, its pull request and CI — for the
+	// side responder's snapshot (status.go). It must not reach into the
+	// agent's machine.
+	StatusFacts func(ctx context.Context, a state.Agent) string
+	// StatusAsk, when set, replaces the cheap model's throwaway session for
+	// the side responder: for tests.
+	StatusAsk func(ctx context.Context, a state.Agent, model, prompt string) (answer, ranOn string, err error)
+	Logf      func(format string, args ...any) // may be nil
+	Version   string                           // AgentBox's, told to adapters
 	// Now and After are the clock a chat waits on: what time it is, and how
 	// work is scheduled for later. Both are nil outside tests, where the real
 	// clock is used; a test injects one so a wait of hours takes none.
@@ -637,6 +645,14 @@ func (m *Manager) SendMessage(a state.Agent, msg api.ChatMessageRequest) (api.Ch
 	}
 	if c.holding && c.turn == nil {
 		return clone(*c.waitHidden(text, sent, command)), nil
+	}
+	// A question about how the work is going is the side responder's, not
+	// the agent's (status.go).
+	switch c.routeOf(text, sent, msg.Intent) {
+	case routeAsk:
+		return clone(*c.askStatus(text, msg.Intent == api.ChatIntentAsk, false)), nil
+	case routeUnsure:
+		return clone(*c.askStatus(text, false, true)), nil
 	}
 	if c.turn != nil {
 		return clone(*c.aside(text, sent, command)), nil
@@ -2075,6 +2091,13 @@ func (c *conversation) settle() {
 			it.Compaction.State = api.ChatCompactionFailed
 			it.Compaction.Error = "AgentBox stopped while it ran"
 			it.Text = "The session couldn't be replaced; AgentBox stopped first."
+			changed = true
+		case it.Status != nil && it.Status.State == api.ChatStatusAnswering:
+			it.Status.State = api.ChatStatusFailed
+			it.Status.Error = "AgentBox stopped before it answered"
+			changed = true
+		case it.Status != nil && it.Status.SentItem == statusSending:
+			it.Status.SentItem = ""
 			changed = true
 		case it.Kind == "aside" && it.Delivery != api.ChatAsideSent && it.Delivery != api.ChatAsideLost:
 			// The outbox only ever lived in memory, so a message still waiting

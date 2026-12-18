@@ -109,8 +109,10 @@ func TestCredentialRequestForASecret(t *testing.T) {
 	if len(secrets) != 1 || secrets[0].Name != "STRIPE_SECRET_KEY" || secrets[0].Scope != "project" {
 		t.Errorf("the project's secrets = %+v, want STRIPE_SECRET_KEY", secrets)
 	}
-	if file := agentFile(t, files, "/home/dev/.config/agentbox/secrets.env"); !strings.Contains(file, value) {
-		t.Errorf("the agent's secrets file = %q, want the value in it", file)
+	// A key AgentBox knows the host of is added to the agent's requests
+	// there, and the machine holds a stand-in.
+	if file := agentFile(t, files, "/home/dev/.config/agentbox/secrets.env"); strings.Contains(file, value) || !strings.Contains(file, "export STRIPE_SECRET_KEY=agentbox-proxied") {
+		t.Errorf("the agent's secrets file = %q, want the stand-in and not the value", file)
 	}
 
 	// It is over: answering again is refused.

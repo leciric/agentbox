@@ -401,6 +401,7 @@ export type Row =
   | { type: 'note'; key: string; item: T.ChatItem }
   | { type: 'subagent'; key: string; item: T.ChatItem; children: T.ChatItem[] }
   | { type: 'compaction'; key: string; item: T.ChatItem }
+  | { type: 'status'; key: string; item: T.ChatItem }
   | { type: 'goal'; key: string; item: T.ChatItem }
   | { type: 'credential'; key: string; item: T.ChatItem }
   | { type: 'changes'; key: string; files: ChangedFile[] }
@@ -454,6 +455,9 @@ export const isWork = (it: T.ChatItem) => it.kind === 'tool' || it.kind === 'tho
 // So does a goal's row (agent goals, components/GoalChip.tsx).
 const isNote = (it: T.ChatItem) => it.kind === 'notice' || it.kind === 'error' || it.kind === 'compaction' || it.kind === 'goal';
 const isAside = (it: T.ChatItem) => it.kind === 'aside';
+// A status question and AgentBox's answer to it (the side responder): asked
+// of AgentBox, not the agent, and never folded away with the work.
+const isStatus = (it: T.ChatItem) => it.kind === 'status';
 
 // isCredentialRequest is the agent calling request_credential (D95), or
 // request_connector, under whatever name its tool gives an MCP call:
@@ -548,7 +552,7 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
   for (const turn of turnsOf(top)) {
     const { user } = turn;
     const running = !!user && !user.result;
-    const body = turn.items.filter((it) => !isSilent(it) && (it.kind === 'assistant' || it.kind === 'subagent' || isWork(it) || isNote(it) || isAside(it)));
+    const body = turn.items.filter((it) => !isSilent(it) && (it.kind === 'assistant' || it.kind === 'subagent' || isWork(it) || isNote(it) || isAside(it) || isStatus(it)));
     const final = body.findLast((it) => it.kind === 'assistant');
     const settled = !!user?.result;
     const hidden = settled ? body.filter(folds).length : 0;
@@ -585,6 +589,10 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
       endGroup(false);
       if (isAside(it)) {
         rows.push({ type: 'user', key: it.id, item: it });
+        continue;
+      }
+      if (isStatus(it)) {
+        rows.push({ type: 'status', key: it.id, item: it });
         continue;
       }
       if (it.kind === 'subagent') {
@@ -630,7 +638,7 @@ export function timelineRows(thread: T.ChatThread, openTurns: ReadonlySet<string
 // folds says what a settled turn puts behind its "Worked for …": the work —
 // tool calls, thoughts, subagents — never what was said. A message you read
 // while the turn ran stays where it was when the turn ends.
-const folds = (it: T.ChatItem) => it.kind !== 'assistant' && !isNote(it) && !isAside(it);
+const folds = (it: T.ChatItem) => it.kind !== 'assistant' && !isNote(it) && !isAside(it) && !isStatus(it);
 
 function foldLabel(user: T.ChatItem): string {
   const result = user.result!;

@@ -9,6 +9,7 @@ import (
 
 	"agentbox/internal/agent"
 	"agentbox/internal/incus"
+	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
 
@@ -70,8 +71,10 @@ func TestCreateDeliversSecrets(t *testing.T) {
 	}
 
 	secretsFile := inAgent(t, files, a.Instance, "/home/dev/.config/agentbox/secrets.env")
-	if !strings.Contains(secretsFile, "export OPENAI_API_KEY='sk-project'") {
-		t.Errorf("the secrets file doesn't carry the secret:\n%s", secretsFile)
+	// A key AgentBox knows the service of is mapped to it: the machine has
+	// a stand-in, never the value.
+	if !strings.Contains(secretsFile, "export OPENAI_API_KEY="+secrets.Placeholder) || strings.Contains(secretsFile, "sk-project") {
+		t.Errorf("the secrets file doesn't carry the stand-in, or carries the value:\n%s", secretsFile)
 	}
 	if mode := fileMode(t, files, a.Instance, "/home/dev/.config/agentbox/secrets.env"); mode != 0o600 {
 		t.Errorf("the secrets file is mode %o, want 600", mode)
@@ -118,12 +121,8 @@ func TestRewriteSecretsReachesRunningAgents(t *testing.T) {
 	}
 
 	// Added after the agent existed: the project's, and one of its own.
-	if _, err := f.m.Secrets.Set(ctx, "hello-stack", "", "SHARED_KEY", "shared"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.m.Secrets.Set(ctx, "hello-stack", a.Name, "OWN_KEY", "own"); err != nil {
-		t.Fatal(err)
-	}
+	setEnvSecret(t, f.m.Secrets, "hello-stack", "", "SHARED_KEY", "shared")
+	setEnvSecret(t, f.m.Secrets, "hello-stack", a.Name, "OWN_KEY", "own")
 	if err := f.m.RewriteSecrets(ctx, "hello-stack"); err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +163,7 @@ func TestStartWritesSecrets(t *testing.T) {
 	if err := os.Remove(path); err != nil { // as if the machine had been stopped since
 		t.Fatal(err)
 	}
-	if _, err := f.m.Secrets.Set(ctx, "hello-stack", "", "LATE_KEY", "late"); err != nil {
-		t.Fatal(err)
-	}
+	setEnvSecret(t, f.m.Secrets, "hello-stack", "", "LATE_KEY", "late")
 
 	if _, err := f.m.Start(ctx, a); err != nil {
 		t.Fatal(err)
@@ -206,4 +203,16 @@ func fileMode(t *testing.T, files, instance, path string) os.FileMode {
 		t.Fatal(err)
 	}
 	return info.Mode().Perm()
+}
+
+// setEnvSecret stores a secret the user opted into the environment.
+func setEnvSecret(t *testing.T, st secrets.Store, project, agentName, name, value string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := st.Set(ctx, project, agentName, name, value); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetDelivery(ctx, project, agentName, name, secrets.Delivery{Env: true}); err != nil {
+		t.Fatal(err)
+	}
 }

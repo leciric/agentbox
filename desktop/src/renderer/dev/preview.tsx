@@ -33,6 +33,10 @@
 //                           a "Publish a page" button to watch one arrive;
 //                           ?pages=agent-12 that agent's chat, its own; with
 //                           ?media=project|all|agent, that Media view's Pages tab
+//   ?side=after             agent-99 mid-turn, asked "did the tests pass?" and
+//                           answered by the side responder; =before the same
+//                           question steered into the turn as an aside. Ask
+//                           in its composer answers on the side after a moment
 //   ?sessionStatus=live     the chat's sessions start quiet, then move through
 //                           needing you, working, finishing and failing every
 //                           few seconds, as the daemon's status events say
@@ -475,7 +479,7 @@ import { chooseSession } from '../lib/sessions';
 import { MoveAgentDialog } from '../components/MoveAgentDialog';
 import { AddProjectDialog } from '../components/AddProjectDialog';
 import { shareFixture } from './share';
-import { agent12Chat, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
+import { agent12Chat, statusChat, seedSignedIn, asleepChat, buildFixtures, remoteAgents, syncedAgents, claudeLimits, dropDevAgent, compactionThread, continuedThread, thinkingThread, audioChat, richChat, richStreamText, freeRun, leadChat, leadOptions, homeAskChats, pairedLeadChats, pairedShareStatus, installDevBridge, PROJECT, pullRequests, devRequests, seedDefaults, setCockpitMode, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedFirstRun, seedSignedOut, seedNightly, seedCacheCard, settleDemo, seedStaleDaemon, seedRestartHold, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, seedMacVZ, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { restoreMode } from '../lib/theme';
 import { seedPastAgents } from './pastAgents';
@@ -1042,6 +1046,41 @@ if (chat === 'limited') {
 }
 // Before the first render, so the chat reads it rather than the dev bridge.
 if (chat === 'stopped' || chat === 'paused') queryClient.setQueryData(['chat', asleepRef], asleepChat(asleepRef));
+const side = params.get('side');
+const sideRef = `${PROJECT}/agent-99`;
+if (side) {
+  queryClient.setQueryData(['chat', sideRef], statusChat(sideRef, side !== 'before'));
+  // Signed in, so the composer sends.
+  seedSignedIn(queryClient);
+  // Ask answers on the side after a moment, the way the daemon does; anything
+  // else joins the turn as an aside.
+  api.sendChat = async (_ref, text, _images, _files, extra) => {
+    const intent = extra?.intent;
+    const now = new Date().toISOString();
+    const status = intent === 'ask' || /^(status|how'?s it going|did .* pass)\??$/i.test(text.trim());
+    const item: T.ChatItem = status
+      ? { id: `s-${now}`, turn: 'u1', kind: 'status', text, status: { state: 'answering', asked: intent === 'ask', asOf: new Date(Date.now() - 2 * 60_000).toISOString() }, createdAt: now, updatedAt: now }
+      : { id: `a-${now}`, turn: 'u1', kind: 'aside', text, delivery: 'sent', createdAt: now, updatedAt: now };
+    queryClient.setQueryData<T.ChatThread>(['chat', sideRef], (thread) => thread && { ...thread, items: [...thread.items, item] });
+    if (status)
+      setTimeout(() => {
+        const answered: T.ChatItem = { ...item, updatedAt: new Date().toISOString(), status: { ...item.status!, state: 'answered', model: 'haiku', answer: 'It is pushing the branch to open the pull request; the webhook tests passed 6 minutes ago (as of 2 minutes ago).' } };
+        queryClient.setQueryData<T.ChatThread>(['chat', sideRef], (thread) => thread && { ...thread, items: thread.items.map((it) => (it.id === item.id ? answered : it)) });
+      }, 1800);
+    return item;
+  };
+  api.sendStatusToAgent = async (_ref, id) => {
+    const now = new Date().toISOString();
+    const thread = queryClient.getQueryData<T.ChatThread>(['chat', sideRef])!;
+    const question = thread.items.find((it) => it.id === id)!;
+    const aside: T.ChatItem = { id: `a-${now}`, turn: 'u1', kind: 'aside', text: question.text, delivery: 'sent', createdAt: now, updatedAt: now };
+    queryClient.setQueryData<T.ChatThread>(['chat', sideRef], {
+      ...thread,
+      items: [...thread.items.map((it) => (it.id === id ? { ...it, status: { ...it.status!, sentItem: aside.id } } : it)), aside],
+    });
+    return aside;
+  };
+}
 if (chat === 'stream') seedStreamChat(queryClient);
 // &sleep=stopped|paused, with ?app=agent-15&review=1: that agent has
 // finished awaiting review and its machine is asleep, so the review card and
@@ -1785,6 +1824,10 @@ function Preview() {
               autoStart={false}
               onStart={() => {}}
             />
+          </div>
+        ) : side ? (
+          <div style={{ height: '100%', margin: -24 }}>
+            <ChatTab agent={fixtures.agents.find((a) => a.ref === sideRef)!} starting={false} autoStart={false} onStart={() => {}} />
           </div>
         ) : chat === 'lead' ? (
           <div style={{ height: '100%', margin: -24 }}>

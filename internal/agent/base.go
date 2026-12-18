@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/internal/agentrt"
@@ -106,10 +108,13 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 	if err != nil {
 		return fail(err)
 	}
-	for _, device := range copiedDevices {
-		if _, ok := copied.Devices[device]; !ok {
-			continue
-		}
+	// Every device that belongs to the agent goes, before the copy boots and
+	// before it becomes the ready snapshot. Each one names a path of the
+	// agent's, such as its folder under .git/worktrees: left in the base, it
+	// would be in every agent made from it, and once the agent it was saved
+	// from is gone Incus refuses to make one at all ("Missing source path").
+	// Each new agent gets its own (makeMachine).
+	for _, device := range agentDevices(copied.Devices) {
 		if err := m.devices().RemoveDevice(ctx, next, device); err != nil {
 			return fail(err)
 		}
@@ -334,4 +339,80 @@ rm -rf .config/agentbox/env .config/agentbox/secrets.env .codex/auth.json .claud
   .gemini .copilot .android .local/share/android-sdk
 truncate -s0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id`, shellQuote("/home/"+user))
+}
+
+// agentDevice reports whether a machine's device belongs to one agent rather
+// than to the machine: it names that agent's worktree, .git mounts (gitguard.go),
+// sockets, recordings, node_modules or target/ directories. A copy of the
+// machine, a project base or an agent made from one, must not keep it.
+func agentDevice(name string) bool {
+	return slices.Contains(copiedDevices, name) || isGitDevice(name) ||
+		strings.HasPrefix(name, nodeModulesDevice) || strings.HasPrefix(name, buildOutputDevice)
+}
+
+// agentDevices are the names of the devices in devices that agentDevice
+// claims, sorted.
+func agentDevices(devices map[string]map[string]string) []string {
+	var names []string
+	for name := range devices {
+		if agentDevice(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// projectBases is held for reading while a machine is copied from a project
+// base, and for writing while cleanBase replaces a base's ready snapshot,
+// which a copy in progress would lose from under it.
+var projectBases sync.RWMutex
+
+func useProjectBase() (release func()) {
+	projectBases.RLock()
+	return projectBases.RUnlock
+}
+
+// cleanBase takes the devices of the agent a project base was saved from out
+// of the base and its ready snapshot. Releases before this one kept some of
+// them (the .git mounts among them), and Incus refuses to make a machine from
+// a snapshot whose disk names a path that is gone, as the saved agent's folder
+// under .git/worktrees is once it is destroyed: every agent made from the base
+// failed, and so did reverting to the base before it, saved the same way.
+//
+// An Incus snapshot's devices can't be changed, so the snapshot is made
+// again from the base, which is the same machine: SaveBase stopped it before
+// it snapshotted it, and nothing starts it after.
+func (m *Manager) cleanBase(ctx context.Context, instance string) error {
+	ready := instance + "/" + projectBaseSnapshot
+	stale := func() ([]string, error) {
+		d, err := m.devices().Details(ctx, ready)
+		return agentDevices(d.Devices), err
+	}
+	if devices, err := stale(); err != nil || len(devices) == 0 {
+		return err
+	}
+	projectBases.Lock()
+	defer projectBases.Unlock()
+	devices, err := stale() // another create may have cleaned it meanwhile
+	if err != nil || len(devices) == 0 {
+		return err
+	}
+	m.logf("Taking %s, which belong to the agent the base was saved from, out of %s", strings.Join(devices, ", "), instance)
+	own, err := m.devices().Details(ctx, instance)
+	if err != nil {
+		return err
+	}
+	for _, device := range agentDevices(own.Devices) {
+		if err := m.devices().RemoveDevice(ctx, instance, device); err != nil {
+			return fmt.Errorf("cleaning the project base: %w", err)
+		}
+	}
+	if err := m.snapshots().DeleteSnapshot(ctx, instance, projectBaseSnapshot); err != nil {
+		return fmt.Errorf("cleaning the project base: %w", err)
+	}
+	if err := m.snapshots().CreateSnapshot(ctx, instance, projectBaseSnapshot); err != nil {
+		return fmt.Errorf("cleaning the project base: its %s snapshot is gone, and making it again failed: %w", projectBaseSnapshot, err)
+	}
+	return nil
 }

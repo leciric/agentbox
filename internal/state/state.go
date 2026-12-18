@@ -2387,6 +2387,28 @@ var migrations = []string{
 	// default, DefaultReviewRounds, and -1 never.
 	`ALTER TABLE projects ADD COLUMN review_model TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN review_rounds INTEGER NOT NULL DEFAULT 0`,
+	// How a secret reaches its agents. inject_host and inject_header map it
+	// to an HTTPS host: the daemon's secret proxy adds the header, prefixed
+	// by inject_prefix, to the agent's requests to that host, and the value
+	// never enters the machine. expose_env (0 or 1) puts the value itself in
+	// the agent's environment. A secret with neither isn't delivered at all.
+	`ALTER TABLE secrets ADD COLUMN inject_host TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN inject_header TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN inject_prefix TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE secrets ADD COLUMN expose_env INTEGER NOT NULL DEFAULT 0`,
+	// The secrets stored before delivery existed, of the names whose service
+	// we know (secrets.Suggest), mapped to it so that they keep working.
+	// Every other one is no longer delivered until the user says how.
+	`UPDATE secrets SET
+		inject_host = CASE name WHEN 'OPENAI_API_KEY' THEN 'api.openai.com' WHEN 'ANTHROPIC_API_KEY' THEN 'api.anthropic.com' WHEN 'GEMINI_API_KEY' THEN 'generativelanguage.googleapis.com' WHEN 'OPENROUTER_API_KEY' THEN 'openrouter.ai' WHEN 'GROQ_API_KEY' THEN 'api.groq.com' WHEN 'MISTRAL_API_KEY' THEN 'api.mistral.ai' WHEN 'STRIPE_SECRET_KEY' THEN 'api.stripe.com' WHEN 'STRIPE_API_KEY' THEN 'api.stripe.com' WHEN 'ELEVENLABS_API_KEY' THEN 'api.elevenlabs.io' WHEN 'RESEND_API_KEY' THEN 'api.resend.com' WHEN 'SENDGRID_API_KEY' THEN 'api.sendgrid.com' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'api.cloudflare.com' WHEN 'HF_TOKEN' THEN 'huggingface.co' END,
+		inject_header = CASE name WHEN 'OPENAI_API_KEY' THEN 'Authorization' WHEN 'ANTHROPIC_API_KEY' THEN 'x-api-key' WHEN 'GEMINI_API_KEY' THEN 'x-goog-api-key' WHEN 'OPENROUTER_API_KEY' THEN 'Authorization' WHEN 'GROQ_API_KEY' THEN 'Authorization' WHEN 'MISTRAL_API_KEY' THEN 'Authorization' WHEN 'STRIPE_SECRET_KEY' THEN 'Authorization' WHEN 'STRIPE_API_KEY' THEN 'Authorization' WHEN 'ELEVENLABS_API_KEY' THEN 'xi-api-key' WHEN 'RESEND_API_KEY' THEN 'Authorization' WHEN 'SENDGRID_API_KEY' THEN 'Authorization' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'Authorization' WHEN 'HF_TOKEN' THEN 'Authorization' END,
+		inject_prefix = CASE name WHEN 'OPENAI_API_KEY' THEN 'Bearer ' WHEN 'ANTHROPIC_API_KEY' THEN '' WHEN 'GEMINI_API_KEY' THEN '' WHEN 'OPENROUTER_API_KEY' THEN 'Bearer ' WHEN 'GROQ_API_KEY' THEN 'Bearer ' WHEN 'MISTRAL_API_KEY' THEN 'Bearer ' WHEN 'STRIPE_SECRET_KEY' THEN 'Bearer ' WHEN 'STRIPE_API_KEY' THEN 'Bearer ' WHEN 'ELEVENLABS_API_KEY' THEN '' WHEN 'RESEND_API_KEY' THEN 'Bearer ' WHEN 'SENDGRID_API_KEY' THEN 'Bearer ' WHEN 'CLOUDFLARE_API_TOKEN' THEN 'Bearer ' WHEN 'HF_TOKEN' THEN 'Bearer ' END
+	 WHERE name IN ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'MISTRAL_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_API_KEY', 'ELEVENLABS_API_KEY', 'RESEND_API_KEY', 'SENDGRID_API_KEY', 'CLOUDFLARE_API_TOKEN', 'HF_TOKEN')`,
+	// The command a project's agents must pass before they finish
+	// (Project.FinishCheck), once the project says; until then it follows the
+	// repository's scripts/check.sh.
+	`ALTER TABLE projects ADD COLUMN finish_check TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE projects ADD COLUMN finish_check_set INTEGER NOT NULL DEFAULT 0`,
 	// Whether the project's Claude Code agents go without AgentBox's default
 	// deny rules (agent/denyrules.go): 0, so they have them by default.
 	`ALTER TABLE projects ADD COLUMN deny_rules_off INTEGER NOT NULL DEFAULT 0`,
@@ -2727,6 +2749,13 @@ type Project struct {
 	// the GitHub account they push with (agent.Manager.GitIdentity).
 	CommitName  string
 	CommitEmail string
+	// FinishCheck is the command each new agent must pass before it may
+	// finish, run in its worktree after each turn that ends its task (a goal
+	// check, internal/daemon/finishcheck.go): "" is off. It counts only once
+	// FinishCheckSet; until the project says, the repository's
+	// scripts/check.sh is used when it has one.
+	FinishCheck    string
+	FinishCheckSet bool
 }
 
 // A project's PRWatch.
@@ -2979,7 +3008,7 @@ const projectPlacement = `section, position`
 
 // projectCommit is who the project's commits are by (SetProjectCommitIdentity),
 // read beside the columns above for the same reason: AddProject never sets it.
-const projectCommit = `commit_name, commit_email, review_model, review_rounds`
+const projectCommit = `commit_name, commit_email, review_model, review_rounds, finish_check, finish_check_set`
 
 // DefaultReviewRounds is how many times a finish review sends work back
 // when the project hasn't said (Project.ReviewRounds); MaxReviewRounds is
@@ -3203,7 +3232,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.account_profile, p.account_overrides
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectSelect+`, p.section, p.position, p.commit_name, p.commit_email, p.review_model, p.review_rounds, p.finish_check, p.finish_check_set, p.account_profile, p.account_overrides
 		FROM projects p LEFT JOIN project_sections s ON s.id = p.section `+projectOrder)
 	if err != nil {
 		return nil, err
@@ -3218,7 +3247,7 @@ func (s *Store) Projects(ctx context.Context) ([]Project, error) {
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.DenyRulesOff, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.AccountProfile, &overrides); err != nil {
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -3877,7 +3906,7 @@ func (s *Store) projectWhere(ctx context.Context, where string, arg any) (Projec
 			&p.FinishNotices, &p.AgentModel, &p.RolloverThreshold, &p.ContextBudget, &p.Consolidation,
 			&p.ConsolidationModel, &allowed, &p.BranchPrefix, &p.Nesting, &p.AgentPRs, &p.PRWatch, &p.BaseSyncOff,
 			&p.CodexAccount, &opencode, &p.CursorAccount, &p.FullTestSuite, &p.PickUpIssues, &p.PullsOff, &p.AgentTool, &p.AgentEffort, &p.AgentContextWindow, &p.AgentMode, &p.GeminiAccount, &p.SettleHours, &ports, &p.CopilotAccount, &p.FinishReviewOff, &p.Placement, &p.DenyRulesOff, &p.Section, &p.Position,
-			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.AccountProfile, &overrides)
+			&p.CommitName, &p.CommitEmail, &p.ReviewModel, &p.ReviewRounds, &p.FinishCheck, &p.FinishCheckSet, &p.AccountProfile, &overrides)
 	p.Allowed = ParseAccountLists(allowed)
 	p.ClaudeAccounts = p.Allowed["claude"]
 	p.OpenCodeAccounts = ParseAccountMap(opencode)
@@ -4133,6 +4162,23 @@ func (s *Store) SetAgentWorktree(ctx context.Context, project, name, worktree st
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("agent %s/%s: %w", project, name, ErrNotFound)
+	}
+	return nil
+}
+
+// SetProjectFinishCheck sets the command the project's new agents must pass
+// before they finish: "" turns it off. set false goes back to the default,
+// the repository's scripts/check.sh when it has one.
+func (s *Store) SetProjectFinishCheck(ctx context.Context, name, command string, set bool) error {
+	if !set {
+		command = ""
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET finish_check = ?, finish_check_set = ? WHERE name = ?`, command, set, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("project %q: %w", name, ErrNotFound)
 	}
 	return nil
 }

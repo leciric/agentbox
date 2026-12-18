@@ -332,6 +332,12 @@ type Manager struct {
 	// AgentSocket, when set, returns the host path of an agent's in-agent API
 	// socket; the agent reaches it at api.InAgentSocket.
 	AgentSocket func(instance string) string
+	// SecretProxySocket, when set, returns the host path of the socket the
+	// daemon's secret proxy answers an agent on (internal/secretproxy); the
+	// agent reaches it at secretproxy.Addr:443. SecretProxyCA is the proxy's
+	// CA certificate, put in the agent's trust store.
+	SecretProxySocket func(instance string) string
+	SecretProxyCA     []byte
 	// Binary, when set, is copied into agents as /usr/local/bin/agentbox.
 	Binary string
 	// BrowserSocket, when set, returns the host path where an agent's service
@@ -1035,8 +1041,16 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	// The base image can't be swapped for a new one while it is copied, and
 	// a copy started during a swap waits for the new one.
 	release := func() {}
-	if source == image.SnapshotRef() {
+	switch base := ProjectBaseInstance(a.Project); source {
+	case image.SnapshotRef():
 		release = image.UseBase()
+	case base + "/" + projectBaseSnapshot:
+		// A base an earlier release saved can still mount the agent it was
+		// saved from, which Incus refuses to copy once that agent is gone.
+		if err := m.cleanBase(cleanup, base); err != nil {
+			return "copying the base", err
+		}
+		release = useProjectBase()
 	}
 	err := run(func(ctx context.Context, c stepRuntime) error { return c.Copy(ctx, source, a.Instance) })
 	release()
@@ -1050,18 +1064,12 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 		return "copying the base", err
 	}
 	var steps []incusStep
-	// A copy of another agent brings that agent's devices along: replace them.
-	for _, device := range copiedDevices {
-		if _, ok := copied.Devices[device]; ok {
-			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
-		}
-	}
-	// And its node_modules, which ensureNodeModules mounts this agent's own of,
-	// and its .git mounts, which point at that agent's worktree.
-	for device := range copied.Devices {
-		if strings.HasPrefix(device, nodeModulesDevice) || (isGitDevice(device) && !slices.Contains(copiedDevices, device)) {
-			steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
-		}
+	// A copy of another agent brings that agent's devices along: its worktree,
+	// its .git mounts (its own folder under .git/worktrees among them), its
+	// sockets, node_modules and target/. This agent gets its own of each below
+	// or as it starts.
+	for _, device := range agentDevices(copied.Devices) {
+		steps = append(steps, func(ctx context.Context, c stepRuntime) error { return c.RemoveDevice(ctx, a.Instance, device) })
 	}
 	steps = append(steps,
 		setConfig(a.Instance, "raw.idmap="+image.IDMap(m.User)),
@@ -1145,6 +1153,9 @@ func (m *Manager) makeMachine(ctx context.Context, a state.Agent, repo gitrepo.R
 	m.logf("Configuring git, AI tool logins and the agent brief")
 	if err := m.configure(ctx, a, inst.IPv4(), envFiles, task); err != nil {
 		return "configure", err
+	}
+	if values, err := m.secretValues(ctx, a); err == nil {
+		m.wireSecretProxy(ctx, a, values)
 	}
 	// Before the session, so the AI tool's first install finds the caches.
 	m.EnsurePackageCache(ctx, a)
@@ -1930,7 +1941,7 @@ func (s mcpServer) codex() string {
 // an empty one is recovered from the agent_created event. It only decides what
 // the memory section is about.
 func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles []string, task string) (string, error) {
-	secretNames, err := m.Secrets.NamesForAgent(ctx, a.Project, a.Name)
+	delivered, err := m.Secrets.DeliveredForAgent(ctx, a.Project, a.Name)
 	if err != nil {
 		return "", err
 	}
@@ -1971,7 +1982,7 @@ func (m *Manager) brief(ctx context.Context, a state.Agent, ip string, envFiles 
 		EnvFiles:        envFiles,
 		NodeModules:     m.nodeModulesDirs(a),
 		CargoTargets:    m.buildOutputDirs(a),
-		Secrets:         secretNames,
+		Secrets:         BriefSecrets(delivered),
 		Android:         android.IsProject(a.Worktree),
 		IOS:             hostos.OS() == "darwin" && iossim.IsProject(a.Worktree),
 		IOSPorts:        p.IOSForwardPorts,
