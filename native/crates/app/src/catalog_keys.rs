@@ -63,7 +63,9 @@ fn looks_like_key(s: &str) -> bool {
         && first.starts_with(|c: char| c.is_ascii_lowercase())
         && first.chars().all(|c| c.is_ascii_alphanumeric())
         && rest.iter().all(|p| {
-            !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         })
 }
 
@@ -97,7 +99,10 @@ fn every_key_the_app_names_is_in_a_catalog() {
                 && !keys.contains(lit)
                 && !NOT_KEYS.contains(&lit)
             {
-                missing.push(format!("{}: {lit}", f.strip_prefix(&src).unwrap().display()));
+                missing.push(format!(
+                    "{}: {lit}",
+                    f.strip_prefix(&src).unwrap().display()
+                ));
             }
         }
     }
@@ -126,5 +131,8 @@ fn every_settings_section_has_its_words() {
             }
         }
     }
-    assert!(missing.is_empty(), "sections shown with a raw key: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "sections shown with a raw key: {missing:?}"
+    );
 }

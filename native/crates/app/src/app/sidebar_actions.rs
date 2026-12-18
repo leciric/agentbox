@@ -153,15 +153,18 @@ impl AppView {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new(tv("tour.help.keys", &[("keys", format!("{}+/", theme::MOD).into())]))
-                            .icon(crate::icons::ic("keyboard"))
-                            .on_click(move |_, _, cx| {
-                                v3.update(cx, |this, cx| {
-                                    this.side.dialog = Some(Dialog::Keys);
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                        PopupMenuItem::new(tv(
+                            "tour.help.keys",
+                            &[("keys", format!("{}+/", theme::MOD).into())],
+                        ))
+                        .icon(crate::icons::ic("keyboard"))
+                        .on_click(move |_, _, cx| {
+                            v3.update(cx, |this, cx| {
+                                this.side.dialog = Some(Dialog::Keys);
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
                     )
                     // The app's own way out, whatever the close button
                     // does (alerts.rs, on_close) and wherever the tray is.

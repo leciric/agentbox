@@ -299,4 +299,5 @@ export const ptBRNative = {
   'native.settings.section.phone.description': 'Converse com seus projetos e agentes pelo celular.',
   'native.settings.section.phone.title': 'Celular',
   'native.chat.output.rest': '{count, plural, one {Mostrar mais # linha} other {Mostrar mais # linhas}}',
+  'native.computers.hubOpenElsewhere': "Este app abre seus outros computadores pelo AgentBox Connect; abra os computadores de um hub no app para desktop.",
 };

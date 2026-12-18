@@ -479,11 +479,9 @@ fn signature(items: &[ChatItem], row: &Row) -> u64 {
             .hash(h);
     };
     match row {
-        Row::User(ix)
-        | Row::Woken(ix)
-        | Row::Note(ix)
-        | Row::Compaction(ix)
-        | Row::Status(ix) => item(&mut h, *ix),
+        Row::User(ix) | Row::Woken(ix) | Row::Note(ix) | Row::Compaction(ix) | Row::Status(ix) => {
+            item(&mut h, *ix)
+        }
         Row::Assistant { ix, last } => {
             item(&mut h, *ix);
             last.hash(&mut h);

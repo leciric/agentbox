@@ -14,6 +14,7 @@ mod add_project;
 pub(crate) mod agent;
 mod alerts;
 mod cockpit;
+pub(crate) mod computers;
 mod drafts;
 pub use alerts::initial_bounds;
 mod agent_settings;
@@ -328,6 +329,7 @@ impl AppView {
             .detach();
         }
         this.start_mem_bench(window, cx);
+        this.start_computers(cx);
         this
     }
 
@@ -355,6 +357,7 @@ impl AppView {
                 self.load_settings_page(cx);
             }
             self.load_projects(window, cx);
+            self.load_computers(cx);
             self.here.forget();
             self.load_here(cx);
             self.reload_review(cx);
@@ -567,6 +570,9 @@ impl AppView {
             // this one paired with came or went; or a paired one did
             // something here (Settings → Share).
             agentbox_api::EVENT_SHARE | agentbox_api::EVENT_LAN => self.on_share_event(None, cx),
+            // Connect signed in or out, its tunnel, a device waiting for
+            // approval (events.ts EventConnect).
+            agentbox_api::EVENT_CONNECT => self.load_computers(cx),
             agentbox_api::EVENT_SHARE_ACTIVITY => {
                 let peer = serde_json::from_value::<agentbox_api::ShareActivityEvent>(ev.data)
                     .map(|e| e.peer)
@@ -850,6 +856,31 @@ impl AppView {
             self.load_pulls(false, cx);
         }
         self.open_chat("lead".into(), window, cx);
+    }
+
+    /// forget_computer drops what this window showed of the computer it
+    /// leaves (settings/computers.rs switch_computer): the next one's
+    /// projects come with the event stream's reconnect, and the window opens
+    /// on its Home, as the desktop app's does.
+    pub(super) fn forget_computer(&mut self, cx: &mut Context<Self>) {
+        self.close_media(cx);
+        self.settings = false;
+        self.work = None;
+        self.side.page = None;
+        self.sessions.history = false;
+        self.sessions.reading = None;
+        self.sessions.lists.clear();
+        self.kept_fleets = Default::default();
+        self.fleet.clear();
+        self.remote_agents.clear();
+        self.projects.clear();
+        self.here.forget();
+        self.project = None;
+        self.open = "lead".into();
+        if self.chat.take().is_some() {
+            crate::alloc::trim_soon();
+        }
+        cx.notify();
     }
 
     fn open_chat(&mut self, who: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1734,7 +1765,10 @@ impl Render for AppView {
                     && this.project.is_some()
                     && !this.settings
                     && this.work.is_none()
-                    && !(cfg!(target_os = "macos") && window.focused(cx).is_some_and(|f| f != this.side.root_focus))
+                    && !(cfg!(target_os = "macos")
+                        && window
+                            .focused(cx)
+                            .is_some_and(|f| f != this.side.root_focus))
                 {
                     this.open_chat("lead".into(), window, cx);
                     cx.stop_propagation();
@@ -1952,6 +1986,8 @@ impl AppView {
             self.topbar.pop = None;
         } else if self.side.filter_open {
             self.side.filter_open = false;
+        } else if self.settings_page.computers.switcher {
+            self.settings_page.computers.switcher = false;
         } else if self.pulls.picker.is_some() {
             self.pulls.picker = None;
         } else if self.agent.info.is_some() {

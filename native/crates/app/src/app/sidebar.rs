@@ -861,6 +861,9 @@ impl AppView {
                             }),
                     ),
             )
+            // The computer this window manages, and every other one to
+            // switch to, while there's another (SidebarV2.tsx).
+            .children(self.computer_switcher(cx))
             .child(self.sidebar_foot(cx))
     }
 

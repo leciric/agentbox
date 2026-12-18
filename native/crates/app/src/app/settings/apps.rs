@@ -543,7 +543,7 @@ impl AppView {
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 this.update(cx, |this, cx| {
                     this.settings_page.apps.polling = false;
-                    if this.settings && this.settings_page.open == "apps" {
+                    if this.settings && this.settings_page.open == "computers" {
                         this.load_apps(cx);
                     }
                 })

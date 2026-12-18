@@ -492,6 +492,11 @@ gpui_kit_assets::icon_assets!(
         // Shared projects (#813, #821): the pairing link, and where a remote
         // agent runs (the owner's computer, or yours).
         Link2,
+        // Settings → Computers and the computer switcher (app/settings/computers.rs).
+        LogIn,
+        MonitorSmartphone,
+        Network,
+        Settings2,
         Server,
         // A status answer's card (chat/status.rs).
         Radar,
@@ -694,6 +699,14 @@ mod tests {
         // agent_settings.rs, review.rs, sidebar_actions.rs, views.rs).
         for n in [
             "monitor",
+            // app/computers.rs Kind::icon's, the sections' (settings/kit.rs)
+            // and the switcher's.
+            "laptop",
+            "server",
+            "monitor-smartphone",
+            "network",
+            "log-in",
+            "settings-2",
             "square-terminal",
             "folder-tree",
             "images",

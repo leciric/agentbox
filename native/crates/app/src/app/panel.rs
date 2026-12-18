@@ -1485,7 +1485,11 @@ impl AppView {
     /// to its strip and back (PanelButton).
     pub(super) fn render_panel_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = !self.panel.folded;
-        let tip: SharedString = tv("panel.toggleTip", &[("keys", format!("{}+D", theme::MOD).into())]).into();
+        let tip: SharedString = tv(
+            "panel.toggleTip",
+            &[("keys", format!("{}+D", theme::MOD).into())],
+        )
+        .into();
         div()
             .id("panel-toggle")
             .flex_none()

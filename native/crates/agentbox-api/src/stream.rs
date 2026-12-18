@@ -31,7 +31,7 @@ impl Client {
     /// stream opens a WebSocket at `path` (with its query).
     pub async fn stream(&self, path: &str) -> Result<Stream> {
         let socket = self.socket().to_path_buf();
-        let url = format!("ws://agentbox{path}");
+        let url = format!("ws://agentbox{}", self.route(path));
         let ws = self
             .on_rt(async move {
                 let conn = crate::client::dial(&socket).await?;

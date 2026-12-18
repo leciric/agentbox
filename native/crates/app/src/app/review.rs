@@ -2832,16 +2832,17 @@ impl ReviewView {
                 _ => "review.claims.byInferred",
             };
             let (id, mark) = (c.id.clone(), c.mark.clone());
-            let button = |key: &'static str, label: String, value: &'static str, cx: &mut Context<Self>| {
-                let (id, active) = (id.clone(), mark == value);
-                controls::button(
-                    SharedString::from(format!("claim-{key}-{id}")),
-                    label,
-                    if active { Btn::Primary } else { Btn::Secondary },
-                    false,
-                    cx.listener(move |this, _, _, cx| this.mark_claim(&id, value, cx)),
-                )
-            };
+            let button =
+                |key: &'static str, label: String, value: &'static str, cx: &mut Context<Self>| {
+                    let (id, active) = (id.clone(), mark == value);
+                    controls::button(
+                        SharedString::from(format!("claim-{key}-{id}")),
+                        label,
+                        if active { Btn::Primary } else { Btn::Secondary },
+                        false,
+                        cx.listener(move |this, _, _, cx| this.mark_claim(&id, value, cx)),
+                    )
+                };
             list = list.child(
                 v_flex()
                     .gap_1p5()
@@ -2874,7 +2875,11 @@ impl ReviewView {
                             div()
                                 .text_size(theme::text::UI)
                                 .text_color(theme::secondary())
-                                .child(format!("{} {}", t("review.claims.reviewerSaid"), c.reviewer)),
+                                .child(format!(
+                                    "{} {}",
+                                    t("review.claims.reviewerSaid"),
+                                    c.reviewer
+                                )),
                         )
                     })
                     .child(
@@ -2886,12 +2891,15 @@ impl ReviewView {
             );
         }
         let files = |title: String, items: &[String]| {
-            v_flex().gap_1().child(caption(title)).children(items.iter().map(|f| {
-                div()
-                    .text_size(theme::text::UI)
-                    .text_color(theme::muted())
-                    .child(f.clone())
-            }))
+            v_flex()
+                .gap_1()
+                .child(caption(title))
+                .children(items.iter().map(|f| {
+                    div()
+                        .text_size(theme::text::UI)
+                        .text_color(theme::muted())
+                        .child(f.clone())
+                }))
         };
         Some(
             v_flex()

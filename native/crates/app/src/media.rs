@@ -105,7 +105,11 @@ pub async fn fetch_thumb(client: Client, item: MediaItem) -> Result<PathBuf> {
 /// thumb_path is where an item's thumbnail goes, beside its file in the cache.
 fn thumb_path(item: &MediaItem) -> PathBuf {
     let file = cached(item);
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let stem = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
     file.with_file_name(format!("{stem}.thumb.jpg"))
 }
 
