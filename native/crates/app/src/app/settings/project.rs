@@ -540,8 +540,8 @@ impl AppView {
         vec![
             pgroup(
                 "p-name",
-                t("defaults.project.groupProject"),
-                t("defaults.project.groupProjectDescription"),
+                t("native.defaults.project.groupProject"),
+                t("native.defaults.project.groupProjectDescription"),
                 vec![
                     pentry(
                         "p-name",
@@ -555,17 +555,17 @@ impl AppView {
             ),
             pgroup(
                 "p-agents",
-                t("defaults.project.groupAgents"),
+                t("native.defaults.project.groupAgents"),
                 tv(
-                    "defaults.project.groupAgentsDescription",
+                    "native.defaults.project.groupAgentsDescription",
                     &[("name", (&name).into())],
                 ),
                 agents,
             ),
             pgroup(
                 "p-placement",
-                t("defaults.project.groupPlacement"),
-                t("defaults.project.groupPlacementDescription"),
+                t("native.defaults.project.groupPlacement"),
+                t("native.defaults.project.groupPlacementDescription"),
                 vec![
                     pentry(
                         "p-placement",
@@ -587,8 +587,8 @@ impl AppView {
             ),
             pgroup(
                 "p-github",
-                t("defaults.project.groupGitHub"),
-                t("defaults.project.groupGitHubDescription"),
+                t("native.defaults.project.groupGitHub"),
+                t("native.defaults.project.groupGitHubDescription"),
                 vec![
                     pentry(
                         "p-github-account",
@@ -649,9 +649,9 @@ impl AppView {
             ),
             pgroup(
                 "p-chat",
-                t("defaults.project.groupChat"),
+                t("native.defaults.project.groupChat"),
                 tv(
-                    "defaults.project.groupChatDescription",
+                    "native.defaults.project.groupChatDescription",
                     &[("name", (&name).into())],
                 ),
                 vec![
@@ -683,8 +683,8 @@ impl AppView {
             ),
             pgroup(
                 "p-tests",
-                t("defaults.project.groupTests"),
-                t("defaults.project.groupTestsDescription"),
+                t("native.defaults.project.groupTests"),
+                t("native.defaults.project.groupTestsDescription"),
                 vec![
                     pentry(
                         "p-full-suite",

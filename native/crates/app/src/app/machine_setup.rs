@@ -358,7 +358,7 @@ impl AppView {
             Need::Wsl => (
                 t("vm.wsl.title"),
                 Some(t("vm.wsl.noWSL")),
-                t("vm.wsl.install"),
+                t("native.vm.wsl.install"),
                 t("vm.wsl.onePrompt"),
             ),
             Need::Distro { exists, name } => (
@@ -464,14 +464,14 @@ impl AppView {
                 el.child(notice(t("vm.wsl.restart"), theme::starting()))
             })
             .when(no_virt, |el| {
-                el.child(notice(t("vm.wsl.noVirtualization"), theme::error()))
+                el.child(notice(t("native.vm.wsl.noVirtualization"), theme::error()))
                     .child(h_flex().gap_2().child(run(
                         "setup-platform",
-                        t("vm.wsl.turnOn"),
+                        t("native.vm.wsl.turnOn"),
                         Step::InstallWsl,
                         cx,
                     )))
-                    .child(muted(t("vm.wsl.noVirtualizationBios")))
+                    .child(muted(t("native.vm.wsl.noVirtualizationBios")))
             })
             .when_some(s.error.clone().filter(|_| !no_virt), |el, e| {
                 el.child(notice(e, theme::error()))
@@ -574,7 +574,7 @@ mod tests {
         assert!(!no_virtualization("downloading Ubuntu: connection reset"));
         // And its install's exit status for "restart Windows".
         let install = include_str!("../../../../../internal/hostwsl/install.go");
-        assert!(install.contains(&format!("const restartExit = {RESTART}")));
+        assert!(install.contains(&format!("restartExit = {RESTART}")));
     }
 
     #[cfg(unix)]

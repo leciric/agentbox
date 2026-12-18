@@ -50,6 +50,7 @@ fn seed(fake: &Fake) -> ShareStatus {
                 paired: ago(mins(9 * 24 * 60)),
                 last_seen: ago(mins(1)),
                 last_addr: "192.168.1.24".into(),
+                online: true,
                 all_projects: false,
                 projects: vec![fake.opts.project.clone()],
                 slots: -1,

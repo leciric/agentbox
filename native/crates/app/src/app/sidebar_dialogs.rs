@@ -967,8 +967,9 @@ const SHEET: &[(&str, &[Row])] = &[
             (&["Ctrl", "/"], "keys.sheet"),
             (&["Ctrl", "Q"], "main.tray.quit"),
             (&["Alt", "←"], "keys.backToLead"),
-            (&["F6"], "keys.f6"),
-            (&["Shift", "F6"], "keys.f6back"),
+            // No F6 / Shift+F6 rows: the native app has no region cycling
+            // (shortcuts.ts cycleRegion) yet, and the sheet lists only keys
+            // that work.
         ],
     ),
     (

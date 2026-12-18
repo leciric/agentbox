@@ -218,6 +218,7 @@ pub fn history(agent: &str, n: usize, answer: impl Fn(usize) -> String) -> Vec<C
                     topic: "chat events".into(),
                     expects_reply: true,
                     hop: 0,
+                    machine: String::new(),
                 }),
                 ..item(format!("{tid}-pm"), "notice", &tid, t(1))
             }),

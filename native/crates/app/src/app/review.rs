@@ -262,7 +262,7 @@ impl ReviewView {
         let changes = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 8)
-                .placeholder(t("review.changesPlaceholder"))
+                .placeholder(t("native.review.changesPlaceholder"))
         });
         // Ctrl or ⌘ with Enter sends them (Enter alone is a new line).
         let sub = cx.subscribe_in(&changes, window, |this, _, ev: &InputEvent, window, cx| {
@@ -815,6 +815,7 @@ impl ReviewView {
         let req = ReviewRequest {
             verdict: "reviewed".into(),
             fingerprint: i.fingerprint.clone(),
+            ..Default::default()
         };
         self.send(path, serde_json::to_vec(&req).unwrap_or_default(), cx);
     }
@@ -978,6 +979,7 @@ impl ReviewView {
             method: self.method(),
             agent: i.agent.clone(),
             fingerprint: i.fingerprint.clone(),
+            confirmed: false,
         };
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -1050,6 +1052,7 @@ impl ReviewView {
                     &format!("/v1/projects/{}/pulls/{}/merge", i.project, pr.number),
                     &MergePullRequestRequest {
                         method: method.clone(),
+                        head_sha: pr.head_sha.clone(),
                         confirmed: false,
                     },
                 )
@@ -1062,6 +1065,7 @@ impl ReviewView {
                         serde_json::to_vec(&ReviewRequest {
                             verdict: "reviewed".into(),
                             fingerprint: i.fingerprint.clone(),
+                            ..Default::default()
                         })
                         .ok(),
                     )
@@ -1134,6 +1138,7 @@ impl ReviewView {
                         serde_json::to_vec(&ReviewRequest {
                             verdict: "reviewed".into(),
                             fingerprint: i.fingerprint.clone(),
+                            ..Default::default()
                         })
                         .ok(),
                     )
@@ -1612,7 +1617,7 @@ impl ReviewView {
             .when_some(self.pr().map(|p| p.url.clone()), |el, url| {
                 el.child(controls::button(
                     "review-github",
-                    t("review.github"),
+                    t("native.review.github"),
                     Btn::Ghost,
                     false,
                     move |_, _, cx| cx.open_url(&url),
@@ -1682,7 +1687,7 @@ impl ReviewView {
                                     t("review.reportMore")
                                 } else {
                                     tv(
-                                        "review.reportMoreOpen",
+                                        "native.review.reportMoreOpen",
                                         &[("count", remaining.len().into())],
                                     )
                                 }),
@@ -2014,9 +2019,9 @@ impl ReviewView {
         };
         let modes = h_flex().gap_4().children(
             [
-                (Compare::Side, "review.compare.side"),
-                (Compare::Slider, "review.compare.slider"),
-                (Compare::Flip, "review.compare.flip"),
+                (Compare::Side, "native.review.compare.side"),
+                (Compare::Slider, "native.review.compare.slider"),
+                (Compare::Flip, "native.review.compare.flip"),
             ]
             .into_iter()
             .map(|(c, key)| {
@@ -2039,17 +2044,17 @@ impl ReviewView {
             _ => None,
         };
         let note = diff.map(|d| match d {
-            Difference::Working => t("review.compare.working"),
+            Difference::Working => t("native.review.compare.working"),
             Difference::Sizes(a, b) => tv(
-                "review.compare.sizes",
+                "native.review.compare.sizes",
                 &[("before", a.into()), ("after", b.into())],
             ),
-            Difference::Failed(e) => tv("review.compare.failed", &[("error", e.into())]),
-            Difference::Ready { changed: 0, .. } => t("review.compare.unchanged"),
+            Difference::Failed(e) => tv("native.review.compare.failed", &[("error", e.into())]),
+            Difference::Ready { changed: 0, .. } => t("native.review.compare.unchanged"),
             Difference::Ready { changed, total, .. } => {
                 let pc = *changed as f64 / (*total).max(1) as f64 * 100.;
                 tv(
-                    "review.compare.changed",
+                    "native.review.compare.changed",
                     &[(
                         "percent",
                         if pc < 0.1 {
@@ -2269,9 +2274,9 @@ impl ReviewView {
             }
         };
         let hint_key = match self.compare {
-            Compare::Side => "review.compare.sideHint",
-            Compare::Slider => "review.compare.sliderHint",
-            Compare::Flip => "review.compare.flipHint",
+            Compare::Side => "native.review.compare.sideHint",
+            Compare::Slider => "native.review.compare.sliderHint",
+            Compare::Flip => "native.review.compare.flipHint",
         };
         let on = self.highlight;
         v_flex()
@@ -2288,7 +2293,7 @@ impl ReviewView {
                         div()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::muted())
-                            .child(t("review.compare.modes")),
+                            .child(t("native.review.compare.modes")),
                     )
                     .child(modes)
                     .child(hint("Q"))
@@ -2307,14 +2312,14 @@ impl ReviewView {
                             })
                             .tooltip(|w, cx| {
                                 gpui_component::tooltip::Tooltip::new(t(
-                                    "review.compare.highlightTitle",
+                                    "native.review.compare.highlightTitle",
                                 ))
                                 .build(w, cx)
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.set_compare(this.compare, !this.highlight, cx)
                             }))
-                            .child(t("review.compare.highlight")),
+                            .child(t("native.review.compare.highlight")),
                     )
                     .child(hint("H"))
                     .when_some(note, |el, n| {
@@ -3006,7 +3011,7 @@ impl ReviewView {
                     .text_size(theme::text::CAPTION)
                     .text_color(theme::muted())
                     .child(tv(
-                        "review.changesTo",
+                        "native.review.changesTo",
                         &[("agent", (&self.item.item.agent).into())],
                     )),
             )
@@ -3027,7 +3032,7 @@ impl ReviewView {
                     ))
                     .child(controls::button_busy(
                         "changes-send",
-                        t("review.changesSend"),
+                        t("native.review.changesSend"),
                         Btn::Primary,
                         self.busy,
                         false,
@@ -3116,7 +3121,7 @@ impl ReviewView {
         } else if self.armed {
             self.pr().map(|pr| {
                 (
-                    tv("review.mergeArmed", &[("number", pr.number.into())]),
+                    tv("native.review.mergeArmed", &[("number", pr.number.into())]),
                     theme::primary(),
                 )
             })

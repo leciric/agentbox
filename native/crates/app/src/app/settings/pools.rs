@@ -549,7 +549,7 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     // Not super::*, whose gpui::* brings gpui's own #[test].
-    use super::{hub_host, placement_choices, placement_value, pool_of, valid_name};
+    use super::{hub_host, placement_choices, placement_value, pool_of, pool_users, valid_name};
     use agentbox_api::{Pool, Project};
     use agentbox_i18n::t;
 

@@ -86,7 +86,7 @@ const MORE_FIELDS: &[(&str, &str, bool)] = &[
     ("share-name", "peers.namePlaceholder", false),
     ("share-slots", "0", false),
     ("share-link", "peers.linkPlaceholder", false),
-    ("share-search", "share.projects.search", false),
+    ("share-search", "native.share.projects.search", false),
     ("tunnel-token", "eyJhIjoi…", true),
     (apps::NAME, "settings.apps.wizard.namePlaceholder", false),
     ("project-name", "", false),
@@ -2113,7 +2113,7 @@ impl AppView {
                                         .text_size(theme::text::UI)
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::primary())
-                                        .child(t("shell.env.thisMachine")),
+                                        .child(t("native.shell.env.thisMachine")),
                                 )
                                 .child(
                                     div()
@@ -2121,7 +2121,7 @@ impl AppView {
                                         .text_size(theme::text::CAPTION)
                                         .line_height(px(18.))
                                         .text_color(theme::subtle())
-                                        .child(t("shell.env.local")),
+                                        .child(t("native.shell.env.local")),
                                 ),
                         )
                         // No chevrons: it opens nothing, and with them it

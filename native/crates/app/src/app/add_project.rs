@@ -419,6 +419,7 @@ impl AppView {
             init: d.not_a_repo(cx),
             create: creating,
             commit_files: creating && code == ERROR_FOLDER_NOT_EMPTY,
+            ..Default::default()
         };
         let asked = req.path.clone();
         d.busy = true;

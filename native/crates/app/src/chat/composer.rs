@@ -948,6 +948,7 @@ impl ChatView {
                         files,
                         to: to.clone(),
                         run_on,
+                        intent: String::new(),
                     },
                 )
                 .await;

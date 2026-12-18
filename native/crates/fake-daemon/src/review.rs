@@ -239,6 +239,7 @@ impl Review {
                 insertions: f.changes.1,
                 deletions: f.changes.2,
                 dirty: false,
+                unpushed: false,
             }),
             merge_when_green: f.pr.and_then(|(n, ..)| self.pulls().mark_of(n)),
             pr: f.pr.map(|(number, state, checks)| {

@@ -102,7 +102,7 @@ impl AppView {
     pub(super) fn phone_groups(&self) -> Vec<Group> {
         vec![group(
             "phone",
-            "defaults.phone.title",
+            "native.defaults.phone.title",
             vec![
                 entry(
                     "phone-chat",

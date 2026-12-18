@@ -178,7 +178,7 @@ fn tool_menu(
     menu = menu.label(if lead {
         t("chat.runner.title")
     } else {
-        t("chat.runner.titleAgent")
+        t("native.chat.runner.titleAgent")
     });
     for runner in &r.runners {
         if !lead && runner.tool != tool {

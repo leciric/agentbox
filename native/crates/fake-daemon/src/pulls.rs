@@ -534,6 +534,7 @@ impl Pulls {
             review: pr.review,
             watched: pr.watched,
             labels: pr.labels,
+            merge_when_green: None,
             body: f.body.into(),
             check_runs: runs
                 .iter()

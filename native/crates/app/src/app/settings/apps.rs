@@ -499,7 +499,7 @@ impl AppView {
         // One group, under the section's own heading: it has no title.
         let mut apps = group(
             "apps",
-            "settings.section.apps.title",
+            "native.settings.section.apps.title",
             vec![
                 entry(
                     "apps-routes",

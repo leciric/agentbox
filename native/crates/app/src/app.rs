@@ -1399,7 +1399,7 @@ impl AppView {
                             .rounded_lg()
                             .bg(theme::surface())
                             .child(tab(0, "messages-square", t("project.view.tab.chat"), cx))
-                            .child(tab(1, "activity", t("chat.home.tab.status"), cx))
+                            .child(tab(1, "activity", t("native.chat.home.tab.status"), cx))
                             .child(tab(2, "brain", t("chat.home.tab.memory"), cx)),
                     )
                     // ChatMenu, on the chat's tab: it was a button that did
@@ -1668,6 +1668,25 @@ impl Render for AppView {
                     && this.project.is_some()
                 {
                     this.panel_shortcut(window, cx);
+                    cx.stop_propagation();
+                }
+                // Alt+← goes from an agent's chat back to its lead's, as
+                // the sheet says (shortcuts.ts isBackToLeadShortcut). A
+                // terminal's or a controlled desktop's own keys stop before
+                // here; on a Mac a text box keeps ⌥← for moving a word.
+                let m = ev.keystroke.modifiers;
+                if m.alt
+                    && !m.control
+                    && !m.platform
+                    && !m.shift
+                    && ev.keystroke.key == "left"
+                    && this.open != "lead"
+                    && this.project.is_some()
+                    && !this.settings
+                    && this.work.is_none()
+                    && !(cfg!(target_os = "macos") && window.focused(cx).is_some_and(|f| f != this.side.root_focus))
+                {
+                    this.open_chat("lead".into(), window, cx);
                     cx.stop_propagation();
                 }
             }))
