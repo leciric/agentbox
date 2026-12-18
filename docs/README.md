@@ -78,6 +78,7 @@ flowchart LR
   to with OAuth on the host and relayed so no token reaches an agent; the API routes.
 - [SnapShots](snapshots.md) — a shortcut, or `agentbox snap`, that sends the window you're in to a
   chat as a bug report, with its accessibility tree.
+- [Secrets](secrets.md) — API keys added to agents' requests from outside their machines, or put in their environment.
 - [A hub](hub.md) — `npx agentbox-hub`, its setup link, connecting the app and your environments
   to it, and approving and revoking devices.
 - [Using AgentBox from another app](other-apps.md) — Claude Code, Cursor, Claude, ChatGPT and other

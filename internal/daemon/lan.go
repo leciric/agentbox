@@ -1237,7 +1237,7 @@ var lanWrites = []struct {
 	// the card its lead's chat shows (leadpermissions.go): what the agent
 	// asks, like a question.
 	{state.PhoneScopeAnswer, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/chat/permissions/[^/]+$`), state.PhoneScopeChat, false},
-	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/(start|messages|cancel|reload|resume|permissions/[^/]+)$`), "", false},
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/(start|messages|cancel|reload|resume|permissions/[^/]+|status/[^/]+/send)$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^PUT /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/options/[^/]+$`), "", false},
 	// Editing or withdrawing a message still waiting for the AI tool.
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PATCH|DELETE) /v1/(projects/[^/]+(/sessions/[^/]+)?|agents/[^/]+/[^/]+)/chat/messages/[^/]+$`), "", false},

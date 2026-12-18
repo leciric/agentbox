@@ -579,6 +579,8 @@ func TestLANRoute(t *testing.T) {
 		{"DELETE", "/v1/projects/p/chat/messages/m1", "chat"},
 		{"POST", "/v1/agents/p/a/chat/permissions/42", "answer"},
 		{"POST", "/v1/projects/p/chat/permissions/42", "chat"},
+		{"POST", "/v1/agents/p/a/chat/status/42/send", "chat"},
+		{"POST", "/v1/projects/p/chat/status/42/send", "chat"},
 		{"PUT", "/v1/agents/p/a/chat/options/model", "chat"},
 		{"POST", "/v1/projects/p/chat/reload", "chat"},
 		{"POST", "/v1/agents/p/a/start", "chat"},

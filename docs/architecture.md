@@ -181,6 +181,10 @@ erDiagram
         string agent FK
         string name PK
         blob value
+        string inject_host
+        string inject_header
+        string inject_prefix
+        bool expose_env
     }
 ```
 

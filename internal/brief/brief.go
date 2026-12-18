@@ -47,9 +47,9 @@ type Data struct {
 	// CargoTargets are the directories of the worktree whose Cargo target/
 	// is on the machine's own disk (agent/buildoutputs.go), "." for its top.
 	CargoTargets []string
-	// Secrets are the names of the secrets this agent has as environment
-	// variables (agentbox secrets). Values never come near the brief.
-	Secrets []string
+	// Secrets are the secrets this agent can use (agentbox secrets), by name
+	// and how. Values never come near the brief.
+	Secrets []Secret
 	Android bool // the project builds an Android app
 	// IOS is whether the project builds an iOS app and the user's computer
 	// is a Mac, whose iOS Simulator agents drive with agentbox ios.
@@ -342,4 +342,13 @@ func render(t *template.Template, d any) (string, error) {
 		return "", err
 	}
 	return b.String(), nil
+}
+
+// Secret is one secret an agent can use: in its environment (Env), or held
+// outside its machine and added to its HTTPS requests to Host, its variable
+// holding a stand-in.
+type Secret struct {
+	Name string
+	Host string
+	Env  bool
 }

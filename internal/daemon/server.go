@@ -49,6 +49,7 @@ import (
 	"agentbox/internal/pressure"
 	"agentbox/internal/remote"
 	"agentbox/internal/runnerapi"
+	"agentbox/internal/secretproxy"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -355,21 +356,26 @@ type Server struct {
 	// sweep's or the user's (removestopped.go).
 	removingStopped sync.Mutex
 
-	mu           sync.Mutex
-	agentAPIs    map[string]*http.Server  // in-agent API servers, by instance
-	retired      map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
-	stopping     map[string]bool          // agents being stopped on purpose, by ref (expectStop)
-	moving       map[string]bool          // agents moving to another machine, by ref (move.go)
-	movedChats   map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
-	arrivals     arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
-	stopWaits    map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
-	groupsDone   map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
-	freeWhenIdle map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
-	machineKept  map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
-	reviewHeld   map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
-	reviewKnown  map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
-	cases        caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
-	leadAPIs     map[string]*http.Server  // per-project lead API servers
+	mu        sync.Mutex
+	agentAPIs map[string]*http.Server // in-agent API servers, by instance
+	// secretProxy adds agents' mapped secrets to their HTTPS requests, nil
+	// when its CA couldn't be made; secretProxies are its listeners, by
+	// instance (secretproxy.go).
+	secretProxy   *secretproxy.Proxy
+	secretProxies map[string]net.Listener
+	retired       map[string]bool          // agents a stop-retire stopped, by ref (markRetired)
+	stopping      map[string]bool          // agents being stopped on purpose, by ref (expectStop)
+	moving        map[string]bool          // agents moving to another machine, by ref (move.go)
+	movedChats    map[string]bool          // moved agents whose next chat starts a new session told the conversation (move.go)
+	arrivals      arrivals                 // agents arriving from paired AgentBoxes (movepeer.go)
+	stopWaits     map[string]chan struct{} // agents whose machine is stopping, by ref, closed when it has (stopAgent)
+	groupsDone    map[string]bool          // groups whose lead was told every agent finished (groupMaybeDone)
+	freeWhenIdle  map[string]bool          // reviewed agents still at work, whose machine goes when the turn ends (reviewfree.go)
+	machineKept   map[string]bool          // reviewed agents whose machine was kept for unpushed work (reviewfree.go)
+	reviewHeld    map[string]bool          // projects whose review list waits for the startup look at GitHub (prreconcile.go)
+	reviewKnown   map[string]knownReview   // each finished agent's review item as last read in full, by ref (review.go)
+	cases         caseCache                // each agent's case as last built, and what moves it (reviewcase.go)
+	leadAPIs      map[string]*http.Server  // per-project lead API servers
 
 	// groupFor is the groups made here for another AgentBox's lead, by ID,
 	// until that lead is told they finished (groupOrigin). Under mu.
@@ -697,6 +703,7 @@ func New(cfg Config) (*Server, error) {
 		customization:    &customize.Store{Path: cfg.Paths.Customization()},
 		events:           newBroker(),
 		agentAPIs:        map[string]*http.Server{},
+		secretProxies:    map[string]net.Listener{},
 		leadAPIs:         map[string]*http.Server{},
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
@@ -785,6 +792,7 @@ func New(cfg Config) (*Server, error) {
 	s.credentialTell = s.tellOwner
 	s.lostResumeDelay = 10 * time.Second
 	s.connectors = s.newConnectors()
+	s.startSecretProxy()
 	s.agentSamples.pod = s.podUsage(podReadAge)
 	s.disks = newAgentDiskCache(func(ctx context.Context, a state.Agent) agent.AgentDisk { return s.manager(nil).AgentDisk(ctx, a) })
 	s.prTell, s.prLead = s.prTellAgent, s.tellSession
@@ -825,6 +833,7 @@ func New(cfg Config) (*Server, error) {
 		LeadLogins:        s.leadToolLogins,
 		Logf:              s.logf,
 		PermissionChanged: s.agentPermission,
+		StatusFacts:       s.statusFacts,
 		LeadWaiting:       s.leadWaiting,
 		IdleStop:          s.chatSleepAfter,
 		StayUp:            s.leadDueSoon,
@@ -1271,6 +1280,8 @@ func (s *Server) manager(log io.Writer) *agent.Manager {
 		User:                s.cfg.User,
 		Log:                 log,
 		AgentSocket:         s.agentSocketPath,
+		SecretProxySocket:   s.secretProxySocket(),
+		SecretProxyCA:       s.secretProxyCA(),
 		Binary:              s.cfg.Binary,
 		BrowserSocket:       s.browserSocketPath,
 		AndroidSDK:          findAndroidSDK,
@@ -1470,6 +1481,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	sessionRoute("GET /v1/projects/{project}/chat/cache", s.chatCache)
 	sessionRoute("POST /v1/projects/{project}/chat/cache", s.chatCacheChoice)
 	sessionRoute("POST /v1/projects/{project}/chat/permissions/{item}", s.answerChat(s.leadFromPath))
+	sessionRoute("POST /v1/projects/{project}/chat/status/{item}/send", s.sendStatusToAgent(s.ensureLeadFromPath))
 	sessionRoute("POST /v1/projects/{project}/chat/agent-permissions/{item}/dismiss", s.dismissAgentPermission(s.leadFromPath))
 	sessionRoute("PUT /v1/projects/{project}/chat/options/{option}", s.setChatOption(s.leadFromPath))
 	sessionRoute("GET /v1/projects/{project}/chat/runners", s.chatRunners)
@@ -1538,9 +1550,11 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("PUT /v1/projects/{project}/skills/{name}", s.setProjectSkill)
 	h("GET /v1/secrets", s.listGlobalSecrets)
 	h("PUT /v1/secrets/{name}", s.setGlobalSecret)
+	h("PUT /v1/secrets/{name}/delivery", s.setGlobalSecretDelivery)
 	h("DELETE /v1/secrets/{name}", s.removeGlobalSecret)
 	h("GET /v1/projects/{project}/secrets", s.listProjectSecrets)
 	h("PUT /v1/projects/{project}/secrets/{name}", s.setProjectSecret)
+	h("PUT /v1/projects/{project}/secrets/{name}/delivery", s.setProjectSecretDelivery)
 	h("PATCH /v1/projects/{project}/secrets/{name}", s.patchProjectSecret)
 	h("DELETE /v1/projects/{project}/secrets/{name}", s.removeProjectSecret)
 	h("GET /v1/projects/{project}/browser-cookies", s.getBrowserCookies)
@@ -1635,6 +1649,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	s.connectorRoutes(h)
 	h("GET /v1/agents/{project}/{agent}/secrets", s.listAgentSecrets)
 	h("PUT /v1/agents/{project}/{agent}/secrets/{name}", s.setAgentSecret)
+	h("PUT /v1/agents/{project}/{agent}/secrets/{name}/delivery", s.setAgentSecretDelivery)
 	h("DELETE /v1/agents/{project}/{agent}/secrets/{name}", s.removeAgentSecret)
 	h("GET /v1/agents/{project}/{agent}/terminal", s.terminal)
 	h("GET /v1/agents/{project}/{agent}/terminal/command", s.terminalCommand)
@@ -1659,6 +1674,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/agents/{project}/{agent}/chat/reload", s.reloadChatTools(s.agentFromPath))
 	h("POST /v1/agents/{project}/{agent}/chat/resume", s.resumeChatLimit)
 	h("POST /v1/agents/{project}/{agent}/chat/permissions/{item}", s.answerChat(s.agentFromPath))
+	h("POST /v1/agents/{project}/{agent}/chat/status/{item}/send", s.sendStatusToAgent(s.agentFromPath))
 	h("PUT /v1/agents/{project}/{agent}/chat/options/{option}", s.setChatOption(s.agentFromPath))
 	h("GET /v1/agents/{project}/{agent}/chat/runners", s.agentChatRunners)
 	h("PUT /v1/agents/{project}/{agent}/chat/runner", s.setAgentChatRunner)
