@@ -178,7 +178,7 @@ jobs:
             go-check-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-check-${{ runner.os }}-
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh age
 
       - run: go mod tidy
@@ -203,11 +203,11 @@ jobs:
         with:
           version: v2.14.0
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         with:
           path: |
             ~/.cache/go-build
@@ -244,7 +244,7 @@ jobs:
             go-cross-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-cross-${{ runner.os }}-
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh age
 
       - name: Build for a Mac, its VM, and Windows
@@ -255,11 +255,11 @@ jobs:
           GOOS=windows GOARCH=amd64 go vet ./cmd/agentbox ./internal/hostos ./internal/hostwsl/...
           GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agentbox
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         with:
           path: |
             ~/.cache/go-build
@@ -471,7 +471,7 @@ jobs:
             go-${{ runner.os }}-${{ hashFiles('go.sum') }}-
             go-${{ runner.os }}-
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh age
 
       # So that a test whose package and files haven't changed since the run
@@ -509,11 +509,11 @@ jobs:
           scripts/mac-sign.sh bin/chv.test
           AGENTBOX_TEST_SIGNED=1 bin/chv.test -test.run 'VZ' -test.v
 
-      - if: github.event_name == 'push'
+      - if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         run: scripts/ci-go-cache.sh trim
 
       - uses: actions/cache/save@v6
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'pull_request' # MEASURE-SCAFFOLD
         with:
           path: |
             ~/Library/Caches/go-build
