@@ -2,8 +2,8 @@
 //! messages, each settled with its result, its tool calls and thoughts
 //! between, and now and then what else a chat holds — a subagent and its
 //! work, pictures and a file you sent, a compaction, a notice with its
-//! handoff, another project's message, a scheduled run, a Hatch page, an
-//! error — and the checkpoints its last turns ended with, and finding in it
+//! handoff, another project's message, a scheduled run, a Hatch page, a
+//! status question AgentBox answered, an error — and the checkpoints its last turns ended with, and finding in it
 //! (GET …/chat/search).
 use std::time::{Duration, SystemTime};
 
@@ -189,6 +189,31 @@ pub fn history(agent: &str, n: usize, answer: impl Fn(usize) -> String) -> Vec<C
                     ..item(format!("{tid}-pg"), "tool", &tid, t(6))
                 });
             }
+            // A status question AgentBox answered (internal/chat/status.go),
+            // and one it is still reading the transcript for.
+            7 => out.push(ChatItem {
+                text: "How far along are you? Is the events endpoint done?".into(),
+                status: Some(ChatStatus {
+                    state: "done".into(),
+                    answer: "Mostly. It has finished **`internal/api/chat.go`** and is running \
+                             the tests now:\n\n- the events endpoint is done and tested\n\
+                             - the search endpoint is next"
+                        .into(),
+                    as_of: Some(at(t(took / 2))),
+                    model: "claude-haiku-4-5".into(),
+                    asked: true,
+                    ..Default::default()
+                }),
+                ..item(format!("{tid}-st"), "status", &tid, t(took / 2))
+            }),
+            9 => out.push(ChatItem {
+                text: "Is it stuck on the tests?".into(),
+                status: Some(ChatStatus {
+                    state: "answering".into(),
+                    ..Default::default()
+                }),
+                ..item(format!("{tid}-st"), "status", &tid, t(took / 2))
+            }),
             8 => out.push(ChatItem {
                 text: "The connection to the tool dropped; it carries on from where it was.".into(),
                 ..item(format!("{tid}-err"), "error", &tid, t(8))
@@ -218,6 +243,7 @@ pub fn history(agent: &str, n: usize, answer: impl Fn(usize) -> String) -> Vec<C
                     topic: "chat events".into(),
                     expects_reply: true,
                     hop: 0,
+                    machine: String::new(),
                 }),
                 ..item(format!("{tid}-pm"), "notice", &tid, t(1))
             }),
@@ -232,6 +258,17 @@ pub fn history(agent: &str, n: usize, answer: impl Fn(usize) -> String) -> Vec<C
                 }),
                 ..item(format!("{tid}-sch"), "notice", &tid, t(1))
             }),
+            // A build whose log runs past what the chat shows at first.
+            5 => {
+                let log: String = (1..=240)
+                    .map(|k| format!("ok  \tagentbox/internal/pkg{k:03}\t0.{:03}s\n", k * 7 % 1000))
+                    .collect();
+                let mut c = tool(format!("{tid}-log"), &tid, t(2), "execute", "go test ./...");
+                if let Some(tool) = c.tool.as_mut() {
+                    tool.output = log;
+                }
+                out.push(c);
+            }
             _ if i + 2 == n => out.push(ChatItem {
                 text: "agent-02 finished.".into(),
                 finished: vec!["demo/agent-02".into()],

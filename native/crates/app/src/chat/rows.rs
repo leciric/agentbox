@@ -47,6 +47,9 @@ pub enum Row {
         children: Vec<usize>,
     },
     Compaction(usize),
+    /// A status question and AgentBox's answer to it (chat/status.rs):
+    /// asked of AgentBox, not the agent, and never folded away.
+    Status(usize),
     Changes(Vec<ChangedFile>),
     Turn(Checkpoint),
 }
@@ -97,7 +100,13 @@ pub fn is_active(it: &ChatItem) -> bool {
 
 /// folds: what a settled turn puts behind its fold, the work, never what was said.
 fn folds(it: &ChatItem) -> bool {
-    it.kind != "assistant" && !is_note(it) && it.kind != "aside"
+    it.kind != "assistant" && !is_note(it) && it.kind != "aside" && !is_status(it)
+}
+
+/// is_status is a status question and AgentBox's answer to it (the side
+/// responder, internal/chat/status.go).
+fn is_status(it: &ChatItem) -> bool {
+    it.kind == "status" && it.status.is_some()
 }
 
 pub fn millis(time: &str) -> Option<i64> {
@@ -308,7 +317,8 @@ pub fn rows(
                         || it.kind == "subagent"
                         || is_work(it)
                         || is_note(it)
-                        || it.kind == "aside")
+                        || it.kind == "aside"
+                        || is_status(it))
             })
             .collect();
         let last_answer = body
@@ -384,6 +394,7 @@ pub fn rows(
                     children: children.get(it.id.as_str()).cloned().unwrap_or_default(),
                 },
                 "compaction" => Row::Compaction(ix),
+                "status" => Row::Status(ix),
                 "assistant" => Row::Assistant {
                     ix,
                     last: settled && Some(ix) == last_answer,
@@ -462,9 +473,15 @@ fn signature(items: &[ChatItem], row: &Row) -> u64 {
             .map(|p| &p.permission.outcome)
             .hash(h);
         it.result.as_ref().map(|r| &r.state).hash(h);
+        it.status
+            .as_ref()
+            .map(|s| (&s.state, s.answer.len(), &s.error, &s.sent_item))
+            .hash(h);
     };
     match row {
-        Row::User(ix) | Row::Woken(ix) | Row::Note(ix) | Row::Compaction(ix) => item(&mut h, *ix),
+        Row::User(ix) | Row::Woken(ix) | Row::Note(ix) | Row::Compaction(ix) | Row::Status(ix) => {
+            item(&mut h, *ix)
+        }
         Row::Assistant { ix, last } => {
             item(&mut h, *ix);
             last.hash(&mut h);
@@ -718,6 +735,7 @@ mod tests {
                 Row::Changes(_) => "changes".into(),
                 Row::Turn(_) => "turn".into(),
                 Row::Note(_) => "note".into(),
+                Row::Status(_) => "status".into(),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -761,6 +779,47 @@ mod tests {
             kinds(&open),
             ["user", "fold+", "work2", "assistant!", "turn"]
         );
+    }
+
+    #[test]
+    fn a_status_question_is_its_own_row_never_folded() {
+        let mut u = item("u1", "user", "");
+        u.result = Some(ChatTurnResult {
+            state: "completed".into(),
+            ended_at: "2026-11-05T10:01:05Z".into(),
+            ..Default::default()
+        });
+        let mut st = item("s1", "status", "u1");
+        st.status = Some(agentbox_api::ChatStatus {
+            state: "done".into(),
+            answer: "Nearly done.".into(),
+            ..Default::default()
+        });
+        let items = vec![
+            u,
+            tool("t1", "u1", "execute", "completed"),
+            st,
+            item("a1", "assistant", "u1"),
+        ];
+        let r = rows(
+            &items,
+            &ChatSession::default(),
+            &HashSet::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(kinds(&r), ["user", "fold", "status", "assistant!"]);
+        assert_eq!(r[2].row, Row::Status(2));
+        assert_eq!(r[2].key, "s1");
+        // Its answer arriving changes what the row shows.
+        let mut later = items.clone();
+        later[2].status.as_mut().unwrap().sent_item = "m1".into();
+        let r2 = rows(
+            &later,
+            &ChatSession::default(),
+            &HashSet::new(),
+            &HashMap::new(),
+        );
+        assert_ne!(r[2].sig, r2[2].sig);
     }
 
     #[test]

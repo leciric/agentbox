@@ -998,6 +998,22 @@ impl AppView {
             .into_any_element()
     }
 
+    /// job_changed takes a job's event (EVENT_JOB) into the lists that show
+    /// jobs, the footer's and Home's, without asking for them all again.
+    pub(super) fn job_changed(&mut self, job: Job, cx: &mut Context<Self>) {
+        let put = |list: &mut Vec<Job>| match list.iter_mut().find(|j| j.id == job.id) {
+            Some(j) => *j = job.clone(),
+            None => list.insert(0, job.clone()),
+        };
+        if self.side.foot.loaded {
+            put(&mut self.side.foot.jobs);
+        }
+        if self.home_status.jobs_loaded {
+            put(&mut self.home_status.jobs);
+        }
+        cx.notify();
+    }
+
     fn load_jobs(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {

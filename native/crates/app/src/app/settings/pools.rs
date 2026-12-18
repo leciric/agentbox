@@ -37,6 +37,13 @@ pub(in crate::app) struct Pools {
     all_users: Option<String>,
 }
 
+impl Pools {
+    /// busy: a pool is being connected or disconnected.
+    pub(in crate::app) fn busy(&self) -> bool {
+        self.busy
+    }
+}
+
 /// pool_of is the pool a placement names, "pool:<name>"; None for this machine.
 pub(in crate::app) fn pool_of(placement: &str) -> Option<&str> {
     placement.strip_prefix("pool:").filter(|n| !n.is_empty())
@@ -245,7 +252,7 @@ impl AppView {
         cx.notify();
     }
 
-    fn disconnect_pool(&mut self, name: String, cx: &mut Context<Self>) {
+    pub(super) fn disconnect_pool(&mut self, name: String, cx: &mut Context<Self>) {
         self.settings_page.pools.busy = true;
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -280,7 +287,7 @@ impl AppView {
     /// (PoolSettings.tsx PoolUsers): a handful at once and the rest unfolded,
     /// each opening that project's settings at its placement, which is where
     /// a project is given a pool.
-    fn pool_users(&self, pool: &Pool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn pool_users(&self, pool: &Pool, cx: &mut Context<Self>) -> AnyElement {
         const SHOWN: usize = 6;
         let users = pool_users(pool, &self.projects);
         if users.is_empty() {
@@ -305,7 +312,10 @@ impl AppView {
             let open = name.clone();
             chips = chips.child(
                 h_flex()
-                    .id(SharedString::from(format!("pool-user-{}-{}", pool.name, name)))
+                    .id(SharedString::from(format!(
+                        "pool-user-{}-{}",
+                        pool.name, name
+                    )))
                     .min_w_0()
                     .gap_1()
                     .px_2()
@@ -316,7 +326,10 @@ impl AppView {
                     .text_size(theme::text::CAPTION)
                     .text_color(theme::secondary())
                     .cursor_pointer()
-                    .hover(|s| s.border_color(theme::line_strong()).text_color(theme::primary()))
+                    .hover(|s| {
+                        s.border_color(theme::line_strong())
+                            .text_color(theme::primary())
+                    })
                     .tooltip(move |w, cx| super::super::controls::long_tip(tip.clone(), w, cx))
                     .child(
                         crate::icons::ic("folder-git-2")
@@ -342,7 +355,10 @@ impl AppView {
         let mut col = v_flex()
             .gap_1p5()
             .min_w_0()
-            .child(note(tv("pools.users.count", &[("count", (count as i64).into())])))
+            .child(note(tv(
+                "pools.users.count",
+                &[("count", (count as i64).into())],
+            )))
             .child(chips);
         if count > SHOWN {
             let name = pool.name.clone();
@@ -351,7 +367,10 @@ impl AppView {
                 if all {
                     t("pools.users.fewer")
                 } else {
-                    tv("pools.users.more", &[("count", ((count - SHOWN) as i64).into())])
+                    tv(
+                        "pools.users.more",
+                        &[("count", ((count - SHOWN) as i64).into())],
+                    )
                 },
                 Btn::Ghost,
                 false,
@@ -377,7 +396,7 @@ impl AppView {
         }
     }
 
-    fn pools_connect(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn pools_connect(&self, e: &Entry, cx: &mut Context<Self>) -> AnyElement {
         let p = &self.settings_page.pools;
         let mut row = self.more_row(e, None, cx);
         let ready = valid_name(self.field_value(NAME, cx).trim())
@@ -549,7 +568,7 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     // Not super::*, whose gpui::* brings gpui's own #[test].
-    use super::{hub_host, placement_choices, placement_value, pool_of, valid_name};
+    use super::{hub_host, placement_choices, placement_value, pool_of, pool_users, valid_name};
     use agentbox_api::{Pool, Project};
     use agentbox_i18n::t;
 

@@ -995,6 +995,7 @@ impl AppView {
                     &format!("/v1/projects/{project}/pulls/{number}/merge"),
                     &MergePullRequestRequest {
                         method: c.method.clone(),
+                        head_sha: c.pr.head_sha.clone(),
                         confirmed: false,
                     },
                 )

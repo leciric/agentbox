@@ -953,7 +953,17 @@ fn img_of(i: std::sync::Arc<Image>) -> AnyElement {
     .into_any_element()
 }
 
-/// The shortcut sheet (lib/shortcuts.ts sheet), with Ctrl for Mod.
+/// key_name is how a key of the sheet reads on this computer
+/// (shortcuts.ts keyName): Mod is ⌘ on a Mac and Ctrl elsewhere.
+pub(super) fn key_name(k: &str) -> String {
+    match k {
+        "Mod" if cfg!(target_os = "macos") => "⌘".into(),
+        "Mod" => "Ctrl".into(),
+        k => k.to_string(),
+    }
+}
+
+/// The shortcut sheet (lib/shortcuts.ts sheet), Mod for ⌘ or Ctrl.
 /// A shortcut's keys and what they do.
 type Row = (&'static [&'static str], &'static str);
 
@@ -961,14 +971,15 @@ const SHEET: &[(&str, &[Row])] = &[
     (
         "keys.group.app",
         &[
-            (&["Ctrl", "K"], "keys.search"),
-            (&["Ctrl", "N"], "keys.newTask"),
-            (&["Ctrl", ","], "keys.settings"),
-            (&["Ctrl", "/"], "keys.sheet"),
-            (&["Ctrl", "Q"], "main.tray.quit"),
+            (&["Mod", "K"], "keys.search"),
+            (&["Mod", "N"], "keys.newTask"),
+            (&["Mod", ","], "keys.settings"),
+            (&["Mod", "/"], "keys.sheet"),
+            (&["Mod", "Q"], "main.tray.quit"),
             (&["Alt", "←"], "keys.backToLead"),
-            (&["F6"], "keys.f6"),
-            (&["Shift", "F6"], "keys.f6back"),
+            // No F6 / Shift+F6 rows: the native app has no region cycling
+            // (shortcuts.ts cycleRegion) yet, and the sheet lists only keys
+            // that work.
         ],
     ),
     (
@@ -988,26 +999,26 @@ const SHEET: &[(&str, &[Row])] = &[
             (&["↑"], "keys.recall"),
             (&["@"], "keys.mention"),
             (&["/"], "keys.commands"),
-            (&["Ctrl", "F"], "keys.find"),
+            (&["Mod", "F"], "keys.find"),
         ],
     ),
     (
         "keys.group.sessions",
         &[
-            (&["Ctrl", "T"], "keys.sessionNew"),
-            (&["Ctrl", "W"], "keys.sessionClose"),
-            (&["Ctrl", "Shift", "⌫"], "keys.sessionClose"),
+            (&["Mod", "T"], "keys.sessionNew"),
+            (&["Mod", "W"], "keys.sessionClose"),
+            (&["Mod", "Shift", "⌫"], "keys.sessionClose"),
             (&["Ctrl", "Tab"], "keys.sessionNext"),
             (&["Ctrl", "Shift", "Tab"], "keys.sessionPrevious"),
-            (&["Ctrl", "1…9"], "keys.sessionJump"),
-            (&["Ctrl", "K"], "keys.sessionSearch"),
+            (&["Mod", "1…9"], "keys.sessionJump"),
+            (&["Mod", "K"], "keys.sessionSearch"),
         ],
     ),
     (
         "keys.group.target",
         &[
-            (&["Ctrl", "."], "keys.targetNext"),
-            (&["Ctrl", "Shift", "."], "keys.targetPrevious"),
+            (&["Mod", "."], "keys.targetNext"),
+            (&["Mod", "Shift", "."], "keys.targetPrevious"),
             (&["Esc"], "keys.targetLead"),
             (&["@agent"], "keys.targetMention"),
         ],
@@ -1015,7 +1026,7 @@ const SHEET: &[(&str, &[Row])] = &[
     (
         "keys.group.panel",
         &[
-            (&["Ctrl", "D"], "native.keys.panel"),
+            (&["Mod", "D"], "native.keys.panel"),
             (&["F", "D", "T", "B", "P", "M"], "keys.launcher"),
             (&["Delete"], "keys.closeTab"),
         ],
@@ -1086,7 +1097,7 @@ impl AppView {
                                             .text_size(theme::text::CAPTION)
                                             .line_height(px(18.))
                                             .text_color(theme::primary())
-                                            .child(k.to_string())
+                                            .child(key_name(k))
                                     }),
                                 ))
                         })),
@@ -1229,7 +1240,11 @@ impl AppView {
                                                         .text_color(theme::muted())
                                                         .child(tv(
                                                             "keys.description",
-                                                            &[("keys", "Ctrl /".into())],
+                                                            &[(
+                                                                "keys",
+                                                                format!("{} /", key_name("Mod"))
+                                                                    .into(),
+                                                            )],
                                                         )),
                                                 ),
                                         )
@@ -1246,6 +1261,10 @@ impl AppView {
                                 .right(px(16.) + if gutter { controls::SCROLLBAR } else { px(0.) })
                                 .p_1()
                                 .rounded_md()
+                                // It stays put while the sheet scrolls under
+                                // it: on the dialog's own ground, so key caps
+                                // don't show through it.
+                                .bg(theme::modal())
                                 .cursor_pointer()
                                 .text_color(theme::subtle())
                                 .hover(|s| {

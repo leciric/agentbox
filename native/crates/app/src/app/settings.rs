@@ -11,6 +11,7 @@
 //! reads what it shows as it opens (load_section).
 mod accounts;
 mod apps;
+pub(super) mod computers;
 pub(super) mod connectors;
 pub(super) mod defaults;
 mod diagnostics;
@@ -86,9 +87,11 @@ const MORE_FIELDS: &[(&str, &str, bool)] = &[
     ("share-name", "peers.namePlaceholder", false),
     ("share-slots", "0", false),
     ("share-link", "peers.linkPlaceholder", false),
-    ("share-search", "share.projects.search", false),
+    ("share-search", "native.share.projects.search", false),
     ("tunnel-token", "eyJhIjoi…", true),
     (apps::NAME, "settings.apps.wizard.namePlaceholder", false),
+    (computers::HUB_URL, "https://hub.example.com", false),
+    (computers::PAIR_CODE, "BCDF-GHJK", false),
     ("project-name", "", false),
     ("project-prefix", "defaults.project.noPrefix", false),
     ("secret-name", "API_KEY", false),
@@ -128,6 +131,9 @@ pub struct SettingsPage {
     /// dialog's placement offer too (pools.rs).
     pub(super) pools: pools::Pools,
     apps: apps::Apps,
+    /// Settings → Computers, which the sidebar's switcher lists too
+    /// (computers.rs).
+    pub(super) computers: computers::Computers,
     project: project::ProjectPage,
     /// skill_draft is the SKILL.md being written or edited.
     skill_draft: Entity<gpui_component::input::TextareaState>,
@@ -236,6 +242,7 @@ impl SettingsPage {
             share: Default::default(),
             pools: Default::default(),
             apps: Default::default(),
+            computers: Default::default(),
             project: Default::default(),
             skill_draft: cx.new(|cx| gpui_component::input::TextareaState::new(window, cx)),
             scroll: ScrollHandle::new(),
@@ -487,11 +494,23 @@ fn group(id: &'static str, title: &str, entries: Vec<Entry>) -> Group {
     }
 }
 
+/// section_text is a section's title or description: the shared catalog's,
+/// or the native catalog's for a section the desktop app has folded into
+/// another (Phone and Other apps, now in its Computers).
+fn section_text(id: &str, what: &str) -> String {
+    let shared = format!("settings.section.{id}.{what}");
+    if agentbox_i18n::has(&shared) {
+        t(&shared)
+    } else {
+        t(&format!("native.{shared}"))
+    }
+}
+
 fn section(id: &str, nav: Option<&str>, groups: Vec<Group>) -> Section {
     Section {
         id: id.into(),
-        title: t(&format!("settings.section.{id}.title")),
-        description: t(&format!("settings.section.{id}.description")),
+        title: section_text(id, "title"),
+        description: section_text(id, "description"),
         nav: nav.map(t),
         project: false,
         later: groups.is_empty(),
@@ -905,14 +924,10 @@ impl AppView {
             // Notifications are the app's own (lib/notifyPrefs.ts): kept here,
             // given once this app notifies.
             section("notifications", None, self.notify_groups()),
-            // Phones, then the AgentBoxes this one shares projects with
-            // (SettingsView.tsx: [...phoneGroups(), ...shareGroups()]).
-            section("phone", None, {
-                let mut groups = self.phone_groups();
-                groups.extend(self.share_groups());
-                groups
-            }),
-            section("apps", None, self.apps_groups()),
+            // Every computer, the ways to add one, and what reaches this
+            // one (Computers.tsx computersGroups); then, on this computer,
+            // the AgentBoxes it shares projects with (SettingsView.tsx).
+            section("computers", None, self.computers_groups()),
             section("experimental", None, experimental),
             section("accounts", ai, self.accounts_groups()),
             section("models", ai, self.models_groups()),
@@ -925,6 +940,14 @@ impl AppView {
             section("transfer", machine, self.transfer_groups()),
             section("diagnostics", machine, self.diagnostics_groups()),
         ];
+        // Other AgentBoxes are this computer's own: not on another one.
+        if self.client.computer().is_empty() {
+            let at = out
+                .iter()
+                .position(|s| s.id == "computers")
+                .map_or(0, |i| i + 1);
+            out.insert(at, section("agentboxes", None, self.share_groups()));
+        }
         for p in &self.projects {
             out.push(Section {
                 id: format!("project:{}", p.name),
@@ -1891,11 +1914,19 @@ impl AppView {
             "diagnostics" => self.load_diagnostics(cx),
             "setup" => self.load_setup(cx),
             "transfer" => self.load_transfer_preview(cx),
-            "phone" => {
+            "computers" => {
+                self.load_computers(cx);
+                self.load_pools(cx);
+                if self.client.computer().is_empty() {
+                    self.load_lan(cx);
+                    self.load_share(cx);
+                    self.load_apps(cx);
+                }
+            }
+            "agentboxes" => {
                 self.load_lan(cx);
                 self.load_share(cx);
             }
-            "apps" => self.load_apps(cx),
             "general" => self.load_pools(cx),
             _ => {}
         }
@@ -1912,6 +1943,8 @@ impl AppView {
             "share-link" => self.join_share(window, cx),
             pools::NAME | pools::HUB | pools::TOKEN => self.connect_pool(window, cx),
             apps::NAME => self.apps_pair(cx),
+            computers::HUB_URL => self.connect_add_hub(window, cx),
+            computers::PAIR_CODE => self.approve_lookup(cx),
             "project-name" | "project-prefix" | "secret-name" | "secret-value" => {
                 if let Some(p) = self.open_project_name() {
                     match name {
@@ -1930,6 +1963,7 @@ impl AppView {
             .notify_entry(e, cx)
             .or_else(|| self.setup_entry(e, cx))
             .or_else(|| self.transfer_entry(e, cx))
+            .or_else(|| self.computers_entry(e, cx))
             .or_else(|| self.phone_entry(e, cx))
             .or_else(|| self.pools_entry(e, cx))
             .or_else(|| self.apps_entry(e, cx))
@@ -2113,7 +2147,7 @@ impl AppView {
                                         .text_size(theme::text::UI)
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::primary())
-                                        .child(t("shell.env.thisMachine")),
+                                        .child(t("native.shell.env.thisMachine")),
                                 )
                                 .child(
                                     div()
@@ -2121,7 +2155,7 @@ impl AppView {
                                         .text_size(theme::text::CAPTION)
                                         .line_height(px(18.))
                                         .text_color(theme::subtle())
-                                        .child(t("shell.env.local")),
+                                        .child(t("native.shell.env.local")),
                                 ),
                         )
                         // No chevrons: it opens nothing, and with them it

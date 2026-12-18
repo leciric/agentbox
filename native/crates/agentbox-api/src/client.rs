@@ -11,7 +11,7 @@ pub use hyper::Method;
 use hyper::Request;
 use hyper_util::rt::TokioIo;
 use serde::{Serialize, de::DeserializeOwned};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::sse;
 
@@ -101,6 +101,30 @@ pub struct Client {
     socket: PathBuf,
     rt: tokio::runtime::Handle,
     pool: Arc<Pool>,
+    /// computer is the AgentBox Connect computer every request goes to,
+    /// through this machine's daemon, which serves that computer's API at
+    /// /v1/connect/machines/<id>/api (connection.ts connectPath); empty for
+    /// this machine's. Shared by every clone, so switching moves the whole
+    /// window, and the event stream follows it.
+    computer: Arc<watch::Sender<String>>,
+}
+
+/// connect_path is where this machine's daemon serves a Connect computer's
+/// API path (connection.ts connectPath); the path itself for this machine.
+pub fn connect_path(machine: &str, path: &str) -> String {
+    if machine.is_empty() {
+        return path.to_string();
+    }
+    let id: String = machine
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("/v1/connect/machines/{id}/api{path}")
 }
 
 /// Pool keeps the connections requests are sent on, as Node's keep-alive
@@ -187,11 +211,46 @@ impl Client {
             socket: socket.into(),
             rt: handle,
             pool: Arc::new(Pool::new()),
+            computer: Arc::new(watch::channel(String::new()).0),
         }
     }
 
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// computer is the Connect computer requests go to; empty for this one.
+    pub fn computer(&self) -> String {
+        self.computer.borrow().clone()
+    }
+
+    /// set_computer sends every later request, on every clone, to another
+    /// computer of the Connect account (empty: back to this machine's). The
+    /// event stream reconnects there, which says so with its `None`.
+    pub fn set_computer(&self, machine: &str) {
+        self.computer.send_if_modified(|m| {
+            if m == machine {
+                return false;
+            }
+            *m = machine.to_string();
+            true
+        });
+    }
+
+    /// on_this is a client for this machine's daemon whatever computer the
+    /// window is on: opening a Connect computer is this daemon's to do.
+    pub fn on_this(&self) -> Client {
+        Client {
+            socket: self.socket.clone(),
+            rt: self.rt.clone(),
+            pool: self.pool.clone(),
+            computer: Arc::new(watch::channel(String::new()).0),
+        }
+    }
+
+    /// route is a path as it is sent: on the computer requests go to.
+    pub fn route(&self, path: &str) -> String {
+        connect_path(&self.computer.borrow(), path)
     }
 
     pub(crate) async fn on_rt<T: Send + 'static>(
@@ -229,7 +288,7 @@ impl Client {
     /// the daemon's {"error": …}.
     pub async fn raw(&self, method: Method, path: &str, body: Option<Vec<u8>>) -> Result<Bytes> {
         let (socket, pool) = (self.socket.clone(), self.pool.clone());
-        let path = path.to_string();
+        let path = self.route(path);
         self.on_rt(async move {
             let body = Bytes::from(body.unwrap_or_default());
             let (status, headers, bytes) = send(&socket, &pool, method, &path, true, body).await?;
@@ -265,7 +324,7 @@ impl Client {
     /// Content-Security-Policy), as the Electron app's protocol relays it.
     pub async fn fetch(&self, path: &str) -> Result<(u16, Vec<(String, String)>, Bytes)> {
         let (socket, pool) = (self.socket.clone(), self.pool.clone());
-        let path = path.to_string();
+        let path = self.route(path);
         self.on_rt(async move {
             let (status, headers, bytes) =
                 send(&socket, &pool, Method::GET, &path, false, Bytes::new()).await?;
@@ -284,9 +343,21 @@ impl Client {
     pub fn events(&self) -> mpsc::UnboundedReceiver<Option<Event>> {
         let (tx, rx) = mpsc::unbounded_channel();
         let socket = self.socket.clone();
+        let mut computer = self.computer.subscribe();
         self.rt.spawn(async move {
             loop {
-                let _ = follow(&socket, &tx).await;
+                let machine = computer.borrow_and_update().clone();
+                // A switch to another computer ends this stream; the next
+                // one is that computer's.
+                tokio::select! {
+                    _ = follow(&socket, &machine, &tx) => {}
+                    gone = computer.changed() => {
+                        if gone.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                }
                 if tx.is_closed() {
                     return;
                 }
@@ -523,9 +594,13 @@ fn relay_refusal(
     })
 }
 
-async fn follow(socket: &Path, tx: &mpsc::UnboundedSender<Option<Event>>) -> Result<()> {
+async fn follow(
+    socket: &Path,
+    machine: &str,
+    tx: &mpsc::UnboundedSender<Option<Event>>,
+) -> Result<()> {
     let mut sender = connect(socket).await?;
-    let req = Request::get("/v1/events")
+    let req = Request::get(connect_path(machine, "/v1/events"))
         .header("host", "agentbox")
         .body(Full::new(Bytes::new()))?;
     let res = sender.send_request(req).await?;
@@ -587,6 +662,24 @@ mod tests {
         let p = dir.join("d.sock");
         let _ = std::fs::remove_file(&p);
         p
+    }
+
+    #[test]
+    fn a_connect_computer_is_reached_under_its_machine() {
+        assert_eq!(connect_path("", "/v1/projects"), "/v1/projects");
+        assert_eq!(
+            connect_path("m 1/x", "/v1/events"),
+            "/v1/connect/machines/m%201%2Fx/api/v1/events"
+        );
+        let client = Client::new(sock("route"));
+        client.set_computer("mB");
+        assert_eq!(
+            client.clone().route("/v1/projects"),
+            "/v1/connect/machines/mB/api/v1/projects"
+        );
+        assert_eq!(client.on_this().route("/v1/connect"), "/v1/connect");
+        client.set_computer("");
+        assert_eq!(client.route("/v1/projects"), "/v1/projects");
     }
 
     #[test]

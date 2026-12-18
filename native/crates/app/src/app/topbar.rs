@@ -425,7 +425,7 @@ impl AppView {
                     .bg(theme::surface_raised())
                     .text_color(theme::subtle())
                     .child(theme::fit(
-                        "Ctrl K",
+                        format!("{} K", theme::MOD),
                         theme::text::CAPTION,
                         FontWeight::NORMAL,
                         true,

@@ -245,6 +245,9 @@ fn cmd_icon(c: &Cmd) -> &'static str {
         "record-stop" => "circle-stop",
         "screenshot" => "camera",
         "android-start" | "android-stop" | "agent-android" | "connect-phone" => "smartphone",
+        "add-computer" => "monitor-smartphone",
+        id if id.starts_with("computer:this") => "laptop",
+        id if id.starts_with("computer:") => "monitor",
         "agent-start" | "agent-resume" => "play",
         "agent-stop" => "square",
         "agent-pause" => "pause",
@@ -531,7 +534,7 @@ impl AppView {
                 .is_some_and(|p| p.android);
         let mut out = vec![
             action("new-agent", None, ""),
-            action("new-task", None, "Ctrl+N"),
+            action("new-task", None, "Mod+N"),
             action("add-project", None, ""),
             project("fan-out"),
             agent("record"),
@@ -585,8 +588,8 @@ impl AppView {
                 ("jobs", ""),
                 ("all-media", ""),
                 ("past-agents", ""),
-                ("settings", "Ctrl+,"),
-                ("shortcuts", "Ctrl+/"),
+                ("settings", "Mod+,"),
+                ("shortcuts", "Mod+/"),
                 ("add-connector", ""),
                 ("add-skill", ""),
             ]
@@ -595,6 +598,36 @@ impl AppView {
         // Phones pair with this machine's own daemon, which Settings has.
         #[cfg(target_os = "linux")]
         out.push(action("connect-phone", None, ""));
+        out.push(action("add-computer", None, ""));
+        // Every other computer, to switch to (paletteCommands.tsx); a hub's
+        // is the desktop app's to open.
+        for c in self.computer_list_model() {
+            if c.current
+                || matches!(
+                    c.kind,
+                    super::computers::Kind::Hub | super::computers::Kind::Server
+                )
+            {
+                continue;
+            }
+            out.push(Cmd {
+                id: format!("computer:{}", c.key),
+                setting: false,
+                title: tv(
+                    "palette.switch-computer.title",
+                    &[("name", super::computers::name(&c).into())],
+                ),
+                keywords: format!(
+                    "{} {}",
+                    t("palette.switch-computer.keywords"),
+                    super::computers::route_line(&c)
+                ),
+                place: String::new(),
+                needs: None,
+                keys: "",
+                section: String::new(),
+            });
+        }
         let dnd = crate::prefs::dnd_until() > chrono::Utc::now().timestamp_millis();
         out.push(action(if dnd { "dnd-off" } else { "dnd-on" }, None, ""));
         out.extend(
@@ -1122,7 +1155,24 @@ impl AppView {
             }
             "add-connector" => self.open_settings_at("connectors".into(), window, cx),
             "add-skill" => self.open_settings_at("skills".into(), window, cx),
-            "connect-phone" => self.open_settings_at("phone".into(), window, cx),
+            "add-computer" => {
+                self.open_settings_at("computers".into(), window, cx);
+                crate::motion::flash("setting:computers-hubs");
+            }
+            id if id.starts_with("computer:") => {
+                let key = &id["computer:".len()..];
+                if let Some(c) = self
+                    .computer_list_model()
+                    .into_iter()
+                    .find(|c| c.key == key)
+                {
+                    self.open_computer(c, cx);
+                }
+            }
+            "connect-phone" => {
+                self.open_settings_at("computers".into(), window, cx);
+                crate::motion::flash("setting:phone-chat");
+            }
             "dnd-on" => {
                 crate::prefs::set_dnd_until(chrono::Utc::now().timestamp_millis() + 3_600_000);
                 toasts::info(cx, t("palette.done.dnd"));
@@ -1641,7 +1691,11 @@ impl AppView {
                         .gap_0p5()
                         .text_size(theme::text::CAPTION)
                         .text_color(theme::subtle())
-                        .children(c.keys.split('+').map(kbd)),
+                        .children(
+                            c.keys
+                                .split('+')
+                                .map(|k| kbd(if k == "Mod" { theme::MOD } else { k })),
+                        ),
                 )
             })
             .into_any_element()

@@ -14,6 +14,7 @@ mod add_project;
 pub(crate) mod agent;
 mod alerts;
 mod cockpit;
+pub(crate) mod computers;
 mod drafts;
 pub use alerts::initial_bounds;
 mod agent_settings;
@@ -177,6 +178,10 @@ pub struct AppView {
     sessions: sessions::Sessions,
     /// The lead's chat should show another session: opened on the next frame.
     reopen_lead: bool,
+    /// The focus last seen outside the window's tree (a text box no longer
+    /// drawn, as Settings' search once Settings closes): keys go nowhere
+    /// while it holds it, so the next frame gives it back to the root.
+    stray_focus: Option<FocusHandle>,
     /// The lead's chat opened in the next moments takes the cursor in its
     /// message box (a new session: it may open twice, see session_shown).
     pub(crate) focus_lead: bool,
@@ -287,6 +292,7 @@ impl AppView {
             alerts: Default::default(),
             sessions: sessions::Sessions::new(window, cx),
             reopen_lead: false,
+            stray_focus: None,
             focus_lead: false,
             asking_home: None,
             _chat_sub: None,
@@ -323,6 +329,7 @@ impl AppView {
             .detach();
         }
         this.start_mem_bench(window, cx);
+        this.start_computers(cx);
         this
     }
 
@@ -350,6 +357,7 @@ impl AppView {
                 self.load_settings_page(cx);
             }
             self.load_projects(window, cx);
+            self.load_computers(cx);
             self.here.forget();
             self.load_here(cx);
             self.reload_review(cx);
@@ -562,6 +570,9 @@ impl AppView {
             // this one paired with came or went; or a paired one did
             // something here (Settings → Share).
             agentbox_api::EVENT_SHARE | agentbox_api::EVENT_LAN => self.on_share_event(None, cx),
+            // Connect signed in or out, its tunnel, a device waiting for
+            // approval (events.ts EventConnect).
+            agentbox_api::EVENT_CONNECT => self.load_computers(cx),
             agentbox_api::EVENT_SHARE_ACTIVITY => {
                 let peer = serde_json::from_value::<agentbox_api::ShareActivityEvent>(ev.data)
                     .map(|e| e.peer)
@@ -579,6 +590,38 @@ impl AppView {
             agentbox_api::EVENT_TODO => {
                 if let Some(p) = ev.data.get("project").and_then(|v| v.as_str()) {
                     self.on_todo_event(p, cx);
+                }
+            }
+            // What the views polling for these would see next, at once.
+            agentbox_api::EVENT_SCHEDULE => {
+                if let Some(p) = ev.data.get("project").and_then(|v| v.as_str()) {
+                    self.on_schedule_event(p, cx);
+                }
+            }
+            agentbox_api::EVENT_JOB => {
+                if let Ok(job) = serde_json::from_value::<agentbox_api::Job>(ev.data) {
+                    self.job_changed(job, cx);
+                }
+            }
+            agentbox_api::EVENT_USAGE => {
+                if let Ok(u) = serde_json::from_value::<agentbox_api::Usage>(ev.data) {
+                    self.meters.usage_changed(u);
+                    cx.notify();
+                }
+            }
+            agentbox_api::EVENT_DISK => {
+                if let Ok(d) = serde_json::from_value::<agentbox_api::DiskGuard>(ev.data) {
+                    self.meters.disk_changed(d);
+                    cx.notify();
+                }
+            }
+            agentbox_api::EVENT_CONNECTOR => {
+                self.on_connector_event(cx);
+            }
+            // A group's agents carry it: the open project's fleet again.
+            agentbox_api::EVENT_GROUP => {
+                if ev.data.get("project").and_then(|v| v.as_str()) == self.project.as_deref() {
+                    self.load_fleet(window, cx);
                 }
             }
             _ => {}
@@ -813,6 +856,31 @@ impl AppView {
             self.load_pulls(false, cx);
         }
         self.open_chat("lead".into(), window, cx);
+    }
+
+    /// forget_computer drops what this window showed of the computer it
+    /// leaves (settings/computers.rs switch_computer): the next one's
+    /// projects come with the event stream's reconnect, and the window opens
+    /// on its Home, as the desktop app's does.
+    pub(super) fn forget_computer(&mut self, cx: &mut Context<Self>) {
+        self.close_media(cx);
+        self.settings = false;
+        self.work = None;
+        self.side.page = None;
+        self.sessions.history = false;
+        self.sessions.reading = None;
+        self.sessions.lists.clear();
+        self.kept_fleets = Default::default();
+        self.fleet.clear();
+        self.remote_agents.clear();
+        self.projects.clear();
+        self.here.forget();
+        self.project = None;
+        self.open = "lead".into();
+        if self.chat.take().is_some() {
+            crate::alloc::trim_soon();
+        }
+        cx.notify();
     }
 
     fn open_chat(&mut self, who: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1399,7 +1467,7 @@ impl AppView {
                             .rounded_lg()
                             .bg(theme::surface())
                             .child(tab(0, "messages-square", t("project.view.tab.chat"), cx))
-                            .child(tab(1, "activity", t("chat.home.tab.status"), cx))
+                            .child(tab(1, "activity", t("native.chat.home.tab.status"), cx))
                             .child(tab(2, "brain", t("chat.home.tab.memory"), cx)),
                     )
                     // ChatMenu, on the chat's tab: it was a button that did
@@ -1507,8 +1575,21 @@ impl Render for AppView {
         self.focus_tour(window, cx);
         // The tour's spotlight reads where its anchors were drawn last.
         crate::spot::measure(self.onboarding_touring());
-        if window.focused(cx).is_none() {
-            self.side.root_focus.focus(window, cx);
+        match window.focused(cx) {
+            None => self.side.root_focus.focus(window, cx),
+            // contains_focused reads the last frame's tree, where a box
+            // focused as it opens isn't yet: only the same stray focus a
+            // frame later is taken back.
+            Some(f) if !self.side.root_focus.contains_focused(window, cx) => {
+                if self.stray_focus.as_ref() == Some(&f) {
+                    self.stray_focus = None;
+                    self.side.root_focus.focus(window, cx);
+                } else {
+                    self.stray_focus = Some(f);
+                    window.request_animation_frame();
+                }
+            }
+            Some(_) => self.stray_focus = None,
         }
         // The sidebar's search follows a language switch.
         if self.side.lang != agentbox_i18n::language() {
@@ -1607,7 +1688,7 @@ impl Render for AppView {
                 }
                 // Ctrl+/ lists the shortcuts from anywhere, a text box
                 // included (where the key is otherwise the editor's own).
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "/"
                     && this.side.dialog.is_none()
                 {
@@ -1625,7 +1706,7 @@ impl Render for AppView {
                 if crate::large::is_open(cx) {
                     return;
                 }
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "n"
                     && this.new_task.is_none()
                 {
@@ -1633,14 +1714,14 @@ impl Render for AppView {
                     cx.stop_propagation();
                 }
                 // Ctrl+K searches everything; Ctrl+/ lists the shortcuts.
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "k"
                     && this.side.palette.is_none()
                 {
                     this.open_search(window, cx);
                     cx.stop_propagation();
                 }
-                if ev.keystroke.modifiers.control && ev.keystroke.key == "," {
+                if ev.keystroke.modifiers.secondary(cx) && ev.keystroke.key == "," {
                     this.open_settings(window, cx);
                     cx.stop_propagation();
                 }
@@ -1662,12 +1743,34 @@ impl Render for AppView {
                 // Ctrl+D opens the panel on the agents' list, and folds it
                 // when it's there (panel_shortcut; a terminal's or a
                 // controlled desktop's own keys stop before here).
-                if ev.keystroke.modifiers.control
+                if ev.keystroke.modifiers.secondary(cx)
                     && ev.keystroke.key == "d"
                     && !this.is_home()
                     && this.project.is_some()
                 {
                     this.panel_shortcut(window, cx);
+                    cx.stop_propagation();
+                }
+                // Alt+← goes from an agent's chat back to its lead's, as
+                // the sheet says (shortcuts.ts isBackToLeadShortcut). A
+                // terminal's or a controlled desktop's own keys stop before
+                // here; on a Mac a text box keeps ⌥← for moving a word.
+                let m = ev.keystroke.modifiers;
+                if m.alt
+                    && !m.control
+                    && !m.platform
+                    && !m.shift
+                    && ev.keystroke.key == "left"
+                    && this.open != "lead"
+                    && this.project.is_some()
+                    && !this.settings
+                    && this.work.is_none()
+                    && !(cfg!(target_os = "macos")
+                        && window
+                            .focused(cx)
+                            .is_some_and(|f| f != this.side.root_focus))
+                {
+                    this.open_chat("lead".into(), window, cx);
                     cx.stop_propagation();
                 }
             }))
@@ -1883,6 +1986,8 @@ impl AppView {
             self.topbar.pop = None;
         } else if self.side.filter_open {
             self.side.filter_open = false;
+        } else if self.settings_page.computers.switcher {
+            self.settings_page.computers.switcher = false;
         } else if self.pulls.picker.is_some() {
             self.pulls.picker = None;
         } else if self.agent.info.is_some() {

@@ -58,6 +58,11 @@ pub fn message(key: &str) -> &str {
         .unwrap_or(key)
 }
 
+/// keys is every en-US key, shared and native.*.
+pub fn keys() -> impl Iterator<Item = &'static str> {
+    catalogs::EN_US.iter().map(|(k, _)| *k)
+}
+
 /// has says whether en-US has a key.
 pub fn has(key: &str) -> bool {
     lookup(0, key).is_some()

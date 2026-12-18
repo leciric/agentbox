@@ -331,7 +331,7 @@ pub enum Phase {
     },
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder();
     #[cfg(not(target_os = "linux"))]
     let tls = tls
@@ -831,6 +831,7 @@ mod tests {
     /// it the app takes the daemon's for its own and offers again the update
     /// it has just installed.
     #[test]
+    #[ignore = "the nightly hasn't built the native app since #858 (ci: stop building the native app)"]
     fn the_nightly_stamps_each_native_build_with_its_version() {
         let flow = include_str!("../../../../.github/workflows/nightly.yml");
         let jobs: Vec<&str> = flow.split("\n  native-").skip(1).collect();

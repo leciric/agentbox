@@ -22,6 +22,7 @@ mod editors;
 mod files;
 mod highlight;
 mod hostpower;
+mod hubs;
 mod icons;
 mod large;
 mod media;
@@ -50,6 +51,9 @@ mod viewers;
 mod vnc;
 mod webview;
 mod zoom;
+
+#[cfg(test)]
+mod catalog_keys;
 
 use gpui::{App, AppContext as _, WindowOptions, px, size};
 use gpui_component::Root;

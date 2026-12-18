@@ -692,7 +692,7 @@ impl AppView {
                                             .text_color(theme::secondary())
                                             .child(t("v2.sidebar.newTask")),
                                     )
-                                    .child(theme::kbd("Ctrl N")),
+                                    .child(theme::kbd(format!("{} N", theme::MOD))),
                             )
                             .child(self.home_row(cx))
                             .children(self.office_row(cx))
@@ -861,6 +861,9 @@ impl AppView {
                             }),
                     ),
             )
+            // The computer this window manages, and every other one to
+            // switch to, while there's another (SidebarV2.tsx).
+            .children(self.computer_switcher(cx))
             .child(self.sidebar_foot(cx))
     }
 

@@ -23,12 +23,12 @@ use crate::theme;
 pub(in crate::app) const SECTIONS: [(&str, &str, &str); 8] = [
     (
         "repository",
-        "project.view.section.repository",
+        "native.project.view.section.repository",
         "folder-git-2",
     ),
     (
         "general",
-        "project.view.section.general",
+        "native.project.view.section.general",
         "sliders-horizontal",
     ),
     ("brief", "project.view.section.brief", "file-text"),
@@ -635,7 +635,7 @@ impl AppView {
                             .text_size(theme::text::BODY)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::primary())
-                            .child(t("project.view.section.repository")),
+                            .child(t("native.project.view.section.repository")),
                     ),
             )
             .child(

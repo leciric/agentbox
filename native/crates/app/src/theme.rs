@@ -771,6 +771,14 @@ pub fn glow(color: Hsla, strength: f32) -> Vec<BoxShadow> {
 }
 
 /// kbd is a keyboard shortcut's chip, as Electron's <kbd>.
+/// MOD is the shortcuts' Mod key as the app writes it: ⌘ on a Mac, Ctrl
+/// elsewhere (shortcuts.ts keyName), matched by Modifiers::secondary.
+pub const MOD: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
+
 pub fn kbd(keys: impl Into<SharedString>) -> gpui::Div {
     use gpui::{ParentElement, Styled, div};
     div()
@@ -1296,7 +1304,10 @@ mod tests {
             "Dracula's window comes from its theme"
         );
         assert_eq!(DEEP_OCEAN.chat, 0x0f111aff);
-        assert_eq!(DEEP_OCEAN.ink, DARK.ink, "Deep Ocean's window comes from its theme");
+        assert_eq!(
+            DEEP_OCEAN.ink, DARK.ink,
+            "Deep Ocean's window comes from its theme"
+        );
     }
 
     /// tokens.rs is generated from the JSON the Electron app's tokens.css is

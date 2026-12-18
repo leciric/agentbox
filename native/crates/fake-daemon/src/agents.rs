@@ -103,6 +103,7 @@ pub fn fleet_extras(a: &mut FleetAgent, root: &Path, i: usize) {
             insertions: ins,
             deletions: del,
             dirty: i.is_multiple_of(2),
+            unpushed: false,
         };
     }
     a.ip = format!("10.8.8.{}", 11 + i);

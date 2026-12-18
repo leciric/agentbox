@@ -333,14 +333,8 @@ impl AppView {
         vec![
             group(
                 "share",
-                "peers.title",
+                "native.peers.title",
                 vec![
-                    entry(
-                        PAIR,
-                        "share.pair.title",
-                        "share.pair.giveText",
-                        "peers.peersKeywords",
-                    ),
                     entry(
                         PEERS,
                         "share.peers.heading",
@@ -353,15 +347,9 @@ impl AppView {
                         "peers.joinDescription",
                         "peers.joinKeywords",
                     ),
-                    entry(
-                        SELF,
-                        "share.self.heading",
-                        "peers.slotsDetails",
-                        "share.self.keywords",
-                    ),
                 ],
             )
-            .described("share.intro")
+            .described("native.share.intro")
             .cards(),
         ]
     }
@@ -437,7 +425,8 @@ impl AppView {
     /// on_share_event takes the stream's share events: the status again
     /// while Settings shows it, and a peer's activity when it did something.
     pub(in crate::app) fn on_share_event(&mut self, peer: Option<String>, cx: &mut Context<Self>) {
-        if !self.settings || self.settings_page.open != "phone" {
+        if !self.settings || !matches!(self.settings_page.open.as_str(), "computers" | "agentboxes")
+        {
             return;
         }
         self.load_share(cx);
@@ -998,17 +987,20 @@ impl AppView {
         if more > 0 {
             names = format!(
                 "{names} {}",
-                tv("share.summary.more", &[("n", more.into())])
+                tv("native.share.summary.more", &[("n", more.into())])
             );
         }
         let summary = format!(
             "{} · {} · {}",
             if p.all_projects {
-                t("share.summary.all")
+                t("native.share.summary.all")
             } else {
-                tv("share.summary.projects", &[("count", reach.len().into())])
+                tv(
+                    "native.share.summary.projects",
+                    &[("count", reach.len().into())],
+                )
             },
-            tv("share.summary.slots", &[("n", limit.into())]),
+            tv("native.share.summary.slots", &[("n", limit.into())]),
             access_text(&p.access),
         );
         let online = peer_status(p.online, &p.last_seen) == PeerStatus::Online;
@@ -1067,7 +1059,7 @@ impl AppView {
                 )
                 .when(p.running > 0, |el| {
                     el.child(badge(
-                        tv("share.summary.running", &[("n", p.running.into())]),
+                        tv("native.share.summary.running", &[("n", p.running.into())]),
                         theme::accent(),
                     ))
                 })
@@ -1257,10 +1249,10 @@ impl AppView {
                         div()
                             .text_size(theme::text::UI)
                             .text_color(theme::secondary())
-                            .child(t("share.projects.all")),
+                            .child(t("native.share.projects.all")),
                     )
                     .child(note(tv(
-                        "share.projects.allHint",
+                        "native.share.projects.allHint",
                         &[("count", local.len().into())],
                     ))),
             );
@@ -1288,12 +1280,15 @@ impl AppView {
                 vec![
                     (
                         "all".into(),
-                        tv("share.projects.showAll", &[("n", local.len().into())]),
+                        tv(
+                            "native.share.projects.showAll",
+                            &[("n", local.len().into())],
+                        ),
                     ),
                     (
                         "selected".into(),
                         tv(
-                            "share.projects.showSelected",
+                            "native.share.projects.showSelected",
                             &[("n", selected.len().into())],
                         ),
                     ),
@@ -1313,7 +1308,7 @@ impl AppView {
             .child(
                 caption(
                     tv(
-                        "share.projects.count",
+                        "native.share.projects.count",
                         &[
                             ("selected", selected.len().into()),
                             ("total", local.len().into()),
@@ -1326,9 +1321,12 @@ impl AppView {
             .child(button(
                 SharedString::from(format!("share-select-all-{}", p.id)),
                 if query.is_empty() {
-                    t("share.projects.selectAll")
+                    t("native.share.projects.selectAll")
                 } else {
-                    tv("share.projects.selectShown", &[("n", shown.len().into())])
+                    tv(
+                        "native.share.projects.selectShown",
+                        &[("n", shown.len().into())],
+                    )
                 },
                 Btn::Ghost,
                 all_shown_on,
@@ -1338,7 +1336,7 @@ impl AppView {
             ))
             .child(button(
                 SharedString::from(format!("share-select-none-{}", p.id)),
-                t("share.projects.selectNone"),
+                t("native.share.projects.selectNone"),
                 Btn::Ghost,
                 none_shown_on,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1352,7 +1350,10 @@ impl AppView {
                 .child(note(if query.is_empty() {
                     t("peers.nothingShared")
                 } else {
-                    tv("share.projects.noMatch", &[("query", (&query).into())])
+                    tv(
+                        "native.share.projects.noMatch",
+                        &[("query", (&query).into())],
+                    )
                 }))
                 .into_any_element()
         } else {
@@ -1472,7 +1473,7 @@ impl AppView {
                     .items_start()
                     .gap_3()
                     .child(labeled(
-                        t("peers.access"),
+                        t("native.peers.access"),
                         settings_select_at(
                             &format!("share-access-{}", p.id),
                             ["view", "chat", "full"]
@@ -1990,11 +1991,11 @@ mod tests {
     #[test]
     fn share_keys_are_in_the_catalog() {
         for key in [
-            "share.intro",
+            "native.share.intro",
             "share.pair.make",
             "share.peers.emptyTitle",
             "share.tab.permissions",
-            "share.projects.selectShown",
+            "native.share.projects.selectShown",
             "share.unpair.confirm",
             "share.remotes.empty",
             "share.self.heading",
@@ -2002,11 +2003,11 @@ mod tests {
             assert_ne!(agentbox_i18n::t(key), key, "{key}");
         }
         assert_eq!(
-            agentbox_i18n::tv("share.summary.projects", &[("count", 0usize.into())]),
+            agentbox_i18n::tv("native.share.summary.projects", &[("count", 0usize.into())]),
             "No projects"
         );
         assert_eq!(
-            agentbox_i18n::tv("share.summary.slots", &[("n", 1usize.into())]),
+            agentbox_i18n::tv("native.share.summary.slots", &[("n", 1usize.into())]),
             "up to 1 agent"
         );
     }
