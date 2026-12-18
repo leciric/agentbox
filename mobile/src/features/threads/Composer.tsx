@@ -78,6 +78,9 @@ export function Composer({
   const session = useSession();
   const queryClient = useQueryClient();
   const [text, setText] = useState('');
+  // Ask / Tell / Auto for a message sent while the agent works (the side
+  // responder): Ask is answered by AgentBox without interrupting it.
+  const [intent, setIntent] = useState<Intent>('auto');
   const [images, setImages] = useState<PendingImage[]>([]);
   const [attaching, setAttaching] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -87,15 +90,16 @@ export function Composer({
   const at = lead ? atTarget(text, [...choices.own, ...choices.others].map((a) => a.name)) : undefined;
   const sendTo = at?.to ?? target;
   const send = useMutation({
-    mutationFn: async (m: { text: string; images: PendingImage[]; to?: { to: string }; once?: boolean }) => {
+    mutationFn: async (m: { text: string; images: PendingImage[]; to?: { to: string }; once?: boolean; intent?: Intent }) => {
       const attached = { ...uploads(m.images, !chat?.noImages), ...m.to };
       if (m.to) return api.sendMessage(chatRef, m.text, attached);
       // A lead that never ran starts with its first message.
       if (start) await start();
-      return api.sendMessage(chatRef, m.text, attached);
+      return api.sendMessage(chatRef, m.text, m.intent && m.intent !== 'auto' ? { ...attached, intent: m.intent } : attached);
     },
     onMutate: () => {
       setText('');
+      setIntent('auto');
       setImages([]);
     },
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: chatKey(chatRef) }),
@@ -107,7 +111,7 @@ export function Composer({
   });
   const dictation = useDictation(text, setText);
   const submit = () => {
-    if (!sendTo) return send.mutate({ text: text.trim(), images });
+    if (!sendTo) return send.mutate({ text: text.trim(), images, intent: running ? intent : 'auto' });
     const body = at ? at.text : text.trim();
     if (!body && images.length === 0) return;
     send.mutate({ text: body, images, to: { to: sendTo }, once: !!at });
@@ -156,6 +160,22 @@ export function Composer({
     <View>
       {dictation.notice ? <Text style={styles.notice}>{dictation.notice}</Text> : null}
     <View style={[styles.bar, { paddingBottom: insets.bottom + 8 }]}>
+      {running && (
+        <View style={styles.intents} accessibilityRole="radiogroup" accessibilityLabel={t('chat.composer.intent.label')}>
+          {intents.map((it) => (
+            <Pressable
+              key={it.value}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: intent === it.value }}
+              accessibilityHint={t(it.tip, { tool: name })}
+              onPress={() => setIntent(it.value)}
+              style={[styles.intent, intent === it.value && styles.intentOn]}
+            >
+              <Text style={[styles.intentText, intent === it.value && styles.intentTextOn]}>{t(it.label)}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {images.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.thumbs}>
           {images.map((img) => (
@@ -420,7 +440,20 @@ function Chip({ label, prefix, accessibilityLabel, onPress, busy, testID }: { la
   );
 }
 
+type Intent = 'auto' | 'ask' | 'tell';
+
+const intents = [
+  { value: 'auto', label: 'chat.composer.intent.auto', tip: 'chat.composer.intent.autoTip' },
+  { value: 'ask', label: 'chat.composer.intent.ask', tip: 'chat.composer.intent.askTip' },
+  { value: 'tell', label: 'chat.composer.intent.tell', tip: 'chat.composer.intent.tellTip' },
+] as const;
+
 const styles = StyleSheet.create({
+  intents: { flexDirection: 'row', gap: 6 },
+  intent: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong },
+  intentOn: { backgroundColor: colors.brandSoft, borderColor: colors.brand400 },
+  intentText: { color: colors.subtle, fontSize: 12.5 },
+  intentTextOn: { color: colors.title },
   bar: { gap: 6, paddingHorizontal: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   input: { flex: 1, maxHeight: 140, minHeight: 40, color: colors.primary, backgroundColor: colors.surface, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, fontSize: 15 },

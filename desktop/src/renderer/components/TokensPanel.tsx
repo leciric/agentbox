@@ -39,6 +39,7 @@ const kindLabel: Record<string, MessageKey> = {
   [A.TokensBackground]: 'vm.tokens.kind.background',
   [A.TokensCompaction]: 'vm.tokens.kind.compaction',
   [A.TokensConsolidation]: 'vm.tokens.kind.consolidation',
+  [A.TokensStatus]: 'vm.tokens.kind.status',
   [A.TokensKeepalive]: 'vm.tokens.kind.keepalive',
   [A.TokensReview]: 'vm.tokens.kind.review',
 };
@@ -48,6 +49,7 @@ const kindVariant: Record<string, BadgeVariant> = {
   [A.TokensBackground]: 'info',
   [A.TokensCompaction]: 'brand',
   [A.TokensConsolidation]: 'brand',
+  [A.TokensStatus]: 'info',
   [A.TokensKeepalive]: 'info',
   [A.TokensReview]: 'brand',
 };

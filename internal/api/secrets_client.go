@@ -71,6 +71,17 @@ func (c *Client) SetSecretLeadManaged(ctx context.Context, project, name string,
 		SecretSettingsRequest{LeadManaged: managed}, &out)
 }
 
+// SetSecretDelivery changes how a stored secret reaches its agents, and
+// writes their files again.
+func (c *Client) SetSecretDelivery(ctx context.Context, target, name string, d SecretDelivery) (Secret, error) {
+	path, err := SecretsPath(target)
+	if err != nil {
+		return Secret{}, err
+	}
+	var out Secret
+	return out, c.do(ctx, http.MethodPut, path+"/"+url.PathEscape(name)+"/delivery", d, &out)
+}
+
 // RemoveSecret forgets a secret and takes it out of the agents that have it.
 func (c *Client) RemoveSecret(ctx context.Context, target, name string) error {
 	path, err := SecretsPath(target)

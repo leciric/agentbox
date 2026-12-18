@@ -135,9 +135,12 @@ export const api = {
   },
   chatItem: (ref: string, id: string) => call<unknown>('GET', `${chatBase(ref)}/items/${encodeURIComponent(id)}`).then(P.chatItemWhole),
   startChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/start`),
+  // intent is what a message sent mid-turn is: 'ask' is answered by AgentBox
+  // from what it knows (the side responder), 'tell' goes to the agent, 'auto'
+  // lets AgentBox decide.
   // `to` sends a message written in a project's chat to one of its agents
   // (desktop/src/shared/messageTarget.ts); images and files are attachments.
-  sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'images' | 'files' | 'to'> = {}) =>
+  sendMessage: (ref: string, text: string, attached: Pick<T.ChatMessageRequest, 'images' | 'files' | 'to' | 'intent'> = {}) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/messages`, { text, ...attached } satisfies T.ChatMessageRequest),
   // The composer's pickers: the tool's own options (model, context window,
   // effort), and a lead's AI tool and account, from its next message.
@@ -146,7 +149,7 @@ export const api = {
   // A lead switches at its next message; an agent at once, between turns.
   chatRunners: (ref: string) => call<T.LeadRunners>('GET', `${chatBase(ref)}/runners`),
   setChatRunner: (ref: string, req: T.LeadRunnerRequest) => call<T.ChatSession>('PUT', `${chatBase(ref)}/runner`, req),
-
+  sendStatusToAgent: (ref: string, item: string) => call<T.ChatItem>('POST', `${chatBase(ref)}/status/${encodeURIComponent(item)}/send`),
   cancelChat: (ref: string) => call<T.ChatSession>('POST', `${chatBase(ref)}/cancel`),
   answerPermission: (ref: string, item: string, optionId: string) =>
     call<T.ChatItem>('POST', `${chatBase(ref)}/permissions/${encodeURIComponent(item)}`, { optionId } satisfies T.ChatAnswerRequest),

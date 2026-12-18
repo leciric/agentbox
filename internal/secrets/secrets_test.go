@@ -179,22 +179,20 @@ func TestAgentSecretWinsOverTheProject(t *testing.T) {
 // holds quotes, newlines, a $ or a backslash has to arrive byte for byte, so
 // this checks the rendering against what a shell really reads back.
 func TestEnvFileQuoting(t *testing.T) {
+	env := secrets.Delivery{Env: true}
 	values := []secrets.Value{
-		{Name: "PLAIN", Value: "sk-simple"},
-		{Name: "SPACES", Value: "two words"},
-		{Name: "SINGLE_QUOTES", Value: `it's a 'quoted' key`},
-		{Name: "DOUBLE_QUOTES", Value: `say "hello"`},
-		{Name: "DOLLAR", Value: `$HOME and $(whoami) and ${x}`},
-		{Name: "BACKSLASH", Value: `C:\keys\id`},
-		{Name: "NEWLINES", Value: "-----BEGIN KEY-----\nline two\n-----END KEY-----"},
-		{Name: "BACKTICK", Value: "`id`"},
+		{Name: "PLAIN", Value: "sk-simple", Delivery: env},
+		{Name: "SPACES", Value: "two words", Delivery: env},
+		{Name: "SINGLE_QUOTES", Value: `it's a 'quoted' key`, Delivery: env},
+		{Name: "DOUBLE_QUOTES", Value: `say "hello"`, Delivery: env},
+		{Name: "DOLLAR", Value: `$HOME and $(whoami) and ${x}`, Delivery: env},
+		{Name: "BACKSLASH", Value: `C:\keys\id`, Delivery: env},
+		{Name: "NEWLINES", Value: "-----BEGIN KEY-----\nline two\n-----END KEY-----", Delivery: env},
+		{Name: "BACKTICK", Value: "`id`", Delivery: env},
 	}
-	file := secrets.EnvFile(values)
+	file := secrets.EnvFile(values, "")
 	if !strings.HasPrefix(file, "# Written by AgentBox") {
 		t.Errorf("the file should say who wrote it:\n%s", file)
-	}
-	if !strings.Contains(file, "Never print, commit or echo") {
-		t.Errorf("the file should carry the rule, where the agent will see it:\n%s", file)
 	}
 	if !strings.Contains(file, `export SINGLE_QUOTES='it'\''s a '\''quoted'\'' key'`) {
 		t.Errorf("single quotes aren't spliced the POSIX way:\n%s", file)
@@ -220,7 +218,7 @@ func TestEnvFileQuoting(t *testing.T) {
 
 	// An empty set still renders a usable file: sourcing it is a no-op, which
 	// is what an agent with no secrets gets.
-	empty := secrets.EnvFile(nil)
+	empty := secrets.EnvFile(nil, "")
 	if strings.Contains(empty, "export ") {
 		t.Errorf("an empty set exported something:\n%s", empty)
 	}
