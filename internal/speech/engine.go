@@ -90,7 +90,7 @@ func (m *Manager) Transcribe(ctx context.Context, modelID string, audio Audio, l
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	wav := filepath.Join(dir, "in.wav")
 	if err := os.WriteFile(wav, EncodeWAV(audio), 0o600); err != nil {
 		return "", err
@@ -199,7 +199,7 @@ func (m *Manager) Synthesize(ctx context.Context, ref, text string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	wav := filepath.Join(dir, "out.wav")
 	md := m.modelDir(modelID)
 	args := []string{"--num-threads=" + strconv.Itoa(threads()), "--output-filename=" + wav}

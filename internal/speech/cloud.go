@@ -92,7 +92,7 @@ func CloudTranscribe(ctx context.Context, p Provider, key string, wav []byte, la
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", p.Name, err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if err != nil {
 		return "", err

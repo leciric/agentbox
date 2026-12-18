@@ -230,7 +230,7 @@ func (m *Manager) fetch(ctx context.Context, id, dir string, files []file) error
 	if err := os.MkdirAll(part, 0o755); err != nil {
 		return err
 	}
-	defer os.RemoveAll(part)
+	defer func() { _ = os.RemoveAll(part) }()
 	for _, f := range files {
 		if err := m.fetchFile(ctx, id, part, f); err != nil {
 			return err
@@ -256,7 +256,7 @@ func (m *Manager) fetchFile(ctx context.Context, id, dir string, f file) error {
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s answered %s", req.URL.Host, res.Status)
 	}
@@ -264,8 +264,8 @@ func (m *Manager) fetchFile(ctx context.Context, id, dir string, f file) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = tmp.Close() }()
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, sum, progressWriter{m, id}), io.LimitReader(res.Body, f.Size+1))
 	if err != nil {
@@ -355,7 +355,7 @@ func untar(r io.Reader, dir string) error {
 				return err
 			}
 			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
+				_ = out.Close()
 				return err
 			}
 			if err := out.Close(); err != nil {
