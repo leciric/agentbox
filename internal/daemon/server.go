@@ -1085,6 +1085,7 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	// reattached to are running still.
 	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
 	loops.Go(func() { s.rearmLimits(ctx) })
+	loops.Go(func() { s.unloadChats(ctx) })
 	// Queued agents start as running ones make room (queue.go), and what an
 	// earlier daemon left queued is looked at now.
 	loops.Go(func() { s.runAgentQueue(ctx) })
