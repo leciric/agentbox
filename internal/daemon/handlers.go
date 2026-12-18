@@ -108,7 +108,7 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		ClaudeAccount: p.ClaudeAccount, ClaudeAccounts: nonNil(p.ClaudeAccounts), AllowedAccounts: allowedAccounts(p.Allowed),
 		AccountProfile: p.AccountProfile, AccountProfileName: p.AccountProfileName, AccountOverrides: nonNil(p.AccountOverrides), GitHubAccount: p.GitHubAccount, Autonomy: p.Autonomy,
 		CodexAccount: p.CodexAccount, OpenCodeAccounts: accountMap(p.OpenCodeAccounts), CursorAccount: p.CursorAccount, GeminiAccount: p.GeminiAccount, CopilotAccount: p.CopilotAccount,
-		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishNotices: p.FinishNotices,
+		AgentModel: p.AgentModel, AgentTool: p.AgentTool, AgentEffort: p.AgentEffort, AgentContextWindow: p.AgentContextWindow, AgentMode: p.AgentMode, BranchPrefix: p.BranchPrefix, CommitName: p.CommitName, CommitEmail: p.CommitEmail, FinishCheck: finishCheckOf(p), FinishCheckSet: p.FinishCheckSet, FinishNotices: p.FinishNotices,
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
 		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
@@ -537,6 +537,17 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		if err := s.manager(nil).ReconfigureLead(r.Context(), p.Name); err != nil {
 			s.logf("reconfiguring the %s chat: %v", p.Name, err)
 		}
+		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
+	}
+	if req.FinishCheck != nil || req.FinishCheckDefault != nil {
+		command, set, err := finishCheckRequest(req)
+		if err != nil {
+			return err
+		}
+		if err := s.store.SetProjectFinishCheck(r.Context(), p.Name, command, set); err != nil {
+			return err
+		}
+		p.FinishCheck, p.FinishCheckSet = command, set
 		s.events.publish(api.EventProject, api.ProjectChange{Name: p.Name})
 	}
 	if list, ok := req.AllowedAccounts["claude"]; ok {
@@ -1628,7 +1639,16 @@ func (s *Server) createJob(req api.CreateAgentRequest, byLead bool, queued strin
 		req.Name = queued
 	}
 	task := strings.TrimSpace(req.Task)
-	first := firstMessage(task, req.Goal)
+	// The project's check before finishing (finishcheck.go) is a check on
+	// every new agent's goal, as the project has it when the agent is made.
+	req.Goal = withFinishCheck(req.Goal, s.projectFinishCheck(s.background(), req.Project))
+	// An agent made with no task isn't sent one: the goal it has only for
+	// the check is kept (startGoal) for when it is given work, and told it
+	// when it is first sent back.
+	first := ""
+	if task != "" {
+		first = firstMessage(task, req.Goal)
+	}
 	return func(ctx context.Context, log io.Writer) (any, error) {
 		began := time.Now()
 		// A peer's slot held for it is given back as the job ends: the agent

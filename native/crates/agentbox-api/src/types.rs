@@ -57,6 +57,10 @@ pub struct Project {
     pub commit_name: String,
     #[serde(rename = "commitEmail")]
     pub commit_email: String,
+    #[serde(rename = "finishCheck")]
+    pub finish_check: String,
+    #[serde(rename = "finishCheckSet")]
+    pub finish_check_set: bool,
     #[serde(rename = "finishNotices")]
     pub finish_notices: String,
     #[serde(rename = "rolloverThreshold")]
@@ -312,6 +316,10 @@ pub struct UpdateProjectRequest {
     pub commit_name: Option<String>,
     #[serde(rename = "commitEmail", skip_serializing_if = "Option::is_none")]
     pub commit_email: Option<String>,
+    #[serde(rename = "finishCheck", skip_serializing_if = "Option::is_none")]
+    pub finish_check: Option<String>,
+    #[serde(rename = "finishCheckDefault", skip_serializing_if = "Option::is_none")]
+    pub finish_check_default: Option<bool>,
     #[serde(rename = "finishNotices", skip_serializing_if = "Option::is_none")]
     pub finish_notices: Option<String>,
     #[serde(rename = "rolloverThreshold", skip_serializing_if = "Option::is_none")]
@@ -9506,6 +9514,7 @@ pub const GRAPH_MACHINE_PREFIX: &str = "machine:";
 pub const LEAD_NAME: &str = "lead";
 pub const HOME_PROJECT: &str = "_home";
 pub const AGENT_MODEL_AUTO: &str = "auto";
+pub const DEFAULT_FINISH_CHECK: &str = "scripts/check.sh";
 pub const CONSOLIDATION_MODEL_CHEAP: &str = "cheap";
 pub const CONSOLIDATION_MODEL_CHAT: &str = "";
 pub const EVENT_GROUP: &str = "group";
