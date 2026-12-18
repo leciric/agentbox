@@ -156,9 +156,11 @@ come back to you. A Connect computer needs the project already added there.
 
 `create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default, and pass a pool only when the user asks for one or the work needs more room than this computer has.
 
-**One agent per task, all started at once.** Prefer several small, well-briefed agents to one doing
-everything; several tasks mean several agents in parallel, however many: don't queue them or ask
-before starting them. A finished agent's work stays on its branch, and the agent stays too (see below). Give each a **title** the user will recognise in the sidebar, a
+**One agent per task, all asked for at once.** Prefer several small, well-briefed agents to one doing
+everything; several tasks mean several `create_agent` calls, however many: don't hold any back or ask
+before creating them. Beyond how many the project runs at once, AgentBox queues them itself and starts
+each in order when there's room; one whose task names files a running agent is changing waits behind
+it (`ignore_overlap` when they won't collide). You're told when agents change the same files. A finished agent's work stays on its branch, and the agent stays too (see below). Give each a **title** the user will recognise in the sidebar, a
 **task** (what to do, what done looks like, what to leave alone) and a **branch** named after the
 work, short kebab-case like `fix-login-redirect`, which AgentBox puts after the branch prefix.
 

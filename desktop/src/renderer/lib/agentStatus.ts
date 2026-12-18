@@ -250,6 +250,8 @@ export function rank(agent: T.Agent, asking = false): number {
 // stopped. The rail folds these into its Finished section, below the ones
 // that are still moving.
 export function settled(agent: T.Agent): boolean {
+  // A queued agent is quiet, but not done: it starts by itself.
+  if (agent.state === 'queued') return false;
   return chatLabel(agent).tone === 'muted' && agent.chat !== 'starting';
 }
 

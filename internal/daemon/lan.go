@@ -1251,6 +1251,9 @@ var lanWrites = []struct {
 	// one named agent that loses nothing (lanRetireRefusal). Destroying one
 	// stays lanNever.
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/(start|resume|pause|stop)$`), "", false},
+	// Letting a queued agent start despite files another agent is changing
+	// (queue.go): controlling it, like starting it.
+	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/agents/[^/]+/[^/]+/queue$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^(PUT|DELETE) /v1/agents/[^/]+/[^/]+/goal$`), "", false},
 	{state.PhoneScopeChat, regexp.MustCompile(`^POST /v1/projects/[^/]+/retire$`), "", false},
 	// Choosing what a chat runs on, from its composer's picker: a lead's AI

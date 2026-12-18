@@ -667,10 +667,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
 					"agent's branch); the project's branch by default"),
 				"research": map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
-				"ignore_overlap": map[string]any{"type": "boolean", "description": "start it even if files its task names are being changed " +
-					"by a running agent; otherwise it queues behind that agent, since whoever merges second gets a conflict"},
-				"release": str("instead of creating one: a queued agent's name (list_agents) that waits for another agent's files, " +
-					"to let it start once there is room anyway; nothing else is needed with it"),
+				"ignore_overlap": map[string]any{"type": "boolean", "description": "start even if a running agent is changing files its task names; else it queues behind that agent"},
+				"release": str("instead: a queued agent's name, to let it start despite overlapping files"),
 				"placement": placementDoc,
 				"notify": choiceOf("\"off\" only records its finish instead of waking you (\"chat\", the default), for a job you needn't "+
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),

@@ -1672,14 +1672,6 @@ function InstalledSettings({
               render: () => <PRWatch />,
             },
             {
-              id: "max-running",
-              description: t("settings.maxRunning.description"),
-              label: t("settings.entry.max-running.label"),
-              keywords: t("settings.entry.max-running.keywords"),
-              modified: changed((s) => s.maxRunning !== 2),
-              render: () => <MaxRunning />,
-            },
-            {
               id: "merge-when-green",
               description: t("settings.mergeWhenGreen.description"),
               label: t("settings.entry.merge-when-green.label"),
@@ -1887,6 +1879,14 @@ function InstalledSettings({
           id: "agent-limits",
           title: t("settings.group.agent-limits.title"),
           entries: [
+            {
+              id: "max-running",
+              description: t("settings.maxRunning.description"),
+              label: t("settings.entry.max-running.label"),
+              keywords: t("settings.entry.max-running.keywords"),
+              modified: changed((s) => s.maxRunning !== 2),
+              render: () => <MaxRunning />,
+            },
             {
               id: "agent-memory",
               description: t("defaults.newAgent.agentMemoryDescription"),
