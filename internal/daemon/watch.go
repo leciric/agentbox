@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"time"
 
@@ -124,6 +125,9 @@ func (s *Server) publishAgentChanges(statuses []agent.Status) {
 	seen := map[string]bool{}
 	for _, st := range statuses {
 		change := api.AgentChange{Ref: st.Ref(), State: st.State, IP: st.IP, Memory: s.memoryHold(st.Ref()), Reclaimed: s.reclaimedOf(st.Ref(), st.State), Hold: holdOf(st.Agent, st.State), WaitingForImage: s.agentsOnImage[st.Ref()], PoolQueue: toAPIPoolQueue(st.PoolQueue), PoolRunner: toAPIPoolRunner(st.PoolRunner)}
+		info := api.Agent{Ref: change.Ref, State: change.State}
+		s.queueInfo(&info)
+		change.QueuePosition, change.Waiting, change.Overlaps = info.QueuePosition, info.Waiting, info.Overlaps
 		seen[change.Ref] = true
 		if !sameChange(s.lastStates[change.Ref], change) {
 			s.lastStates[change.Ref] = change
@@ -216,16 +220,9 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 
 // sameChange reports whether two changes say the same.
 func sameChange(a, b api.AgentChange) bool {
-	am, bm := a.Memory, b.Memory
-	aq, bq := a.PoolQueue, b.PoolQueue
-	ar, br := a.PoolRunner, b.PoolRunner
-	a.Memory, b.Memory = nil, nil
-	a.PoolQueue, b.PoolQueue = nil, nil
-	a.PoolRunner, b.PoolRunner = nil, nil
-	if a != b || (am == nil) != (bm == nil) || (aq == nil) != (bq == nil) || (ar == nil) != (br == nil) {
-		return false
-	}
-	return (am == nil || *am == *bm) && (aq == nil || *aq == *bq) && (ar == nil || *ar == *br)
+	// Deep: its pointers (Memory, PoolQueue, PoolRunner) are compared by
+	// what they point to, and Overlaps by its files.
+	return reflect.DeepEqual(a, b)
 }
 
 // leanChatEvent is a chat event with its item Lean, when it has one.

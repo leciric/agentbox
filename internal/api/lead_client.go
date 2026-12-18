@@ -88,6 +88,14 @@ func (c *Client) LeadIssues(ctx context.Context) (ProjectIssues, error) {
 	return out, c.do(ctx, http.MethodGet, c.leadPath("/issues"), nil, &out)
 }
 
+// LetQueuedOverlap lets a queued agent of the project behind the lead socket
+// start once there is room, even though a running agent is changing files its
+// task names.
+func (c *Client) LetQueuedOverlap(ctx context.Context, agent string) (Agent, error) {
+	var out Agent
+	return out, c.do(ctx, http.MethodPost, c.leadPath("/agents/"+url.PathEscape(agent)+"/queue"), QueuedAgentRequest{IgnoreOverlap: true}, &out)
+}
+
 func (c *Client) TellAgent(ctx context.Context, agent, message string) (TellResult, error) {
 	var out TellResult
 	path := c.leadPath("/agents/" + url.PathEscape(agent) + "/chat/messages")

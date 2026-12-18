@@ -291,6 +291,15 @@ const (
 	// project, and it replaced projects.media_retention_days, which is no
 	// longer read.
 	SettingMediaRetention = "media_retention"
+	// SettingMaxRunning is how many agents a project runs at once before
+	// new ones queue, for every project that hasn't its own number
+	// (Project max_running). Empty means DefaultMaxRunning.
+	SettingMaxRunning = "max_running_agents"
+	// SettingAgentQueue says whether the daemon holds a project to its
+	// number of agents at once and gates on file overlap (daemon queue.go).
+	// Off until somebody turns it on (Flag): with it off, every create starts
+	// at once and nothing scans for overlapping files.
+	SettingAgentQueue = "agent_queue"
 	// SettingSidebarLayout is UI v2's sidebar's hidden projects,
 	// an api.SidebarLayout as JSON; empty is none.
 	SettingSidebarLayout = "sidebar_layout"

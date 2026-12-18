@@ -189,6 +189,11 @@ type Project struct {
 	// PRWatch is whether the daemon watches this project's agents' pull
 	// requests: "" to follow Settings.PRWatch, "on" or "off" to override it.
 	PRWatch string `json:"prWatch"`
+	// MaxRunning is how many of this project's agents run at once before a
+	// new one queues: its own number, or 0 to follow Settings.MaxRunning.
+	// MaxRunningNow is what that comes to.
+	MaxRunning    int `json:"maxRunning"`
+	MaxRunningNow int `json:"maxRunningNow"`
 	// SyncBase is whether the daemon keeps this project's base branch (main)
 	// up to date with its remote: it fetches every few minutes and before it
 	// creates an agent, and fast-forwards the local branch when it is strictly
@@ -510,6 +515,9 @@ type UpdateProjectRequest struct {
 	// PRWatch is "on" or "off" to override the installation's pull request
 	// watch for this project, or "" to follow it again.
 	PRWatch *string `json:"prWatch,omitempty"`
+	// MaxRunning sets Project.MaxRunning: 1 to 64, or 0 to follow the
+	// installation's again.
+	MaxRunning *int `json:"maxRunning,omitempty"`
 	// SyncBase turns on or off keeping this project's base branch up to date
 	// with its remote.
 	SyncBase *bool `json:"syncBase,omitempty"`
@@ -876,6 +884,13 @@ type Settings struct {
 	// review: the daemon merges a pull request the user resolved once its
 	// checks pass. Off unless turned on.
 	MergeWhenGreen bool `json:"mergeWhenGreen"`
+	// MaxRunning is how many agents a project runs at once before new ones
+	// queue, for every project without its own number (Project.MaxRunning).
+	MaxRunning int `json:"maxRunning"`
+	// AgentQueue is whether the daemon enforces MaxRunning, queueing creates
+	// beyond it, and flags agents changing the same files. Off unless turned
+	// on: with it off, every create starts at once.
+	AgentQueue bool `json:"agentQueue"`
 	// MediaRetention is how long a removed agent's media is kept before the
 	// daemon purges it: one of the MediaRetention values.
 	MediaRetention string `json:"mediaRetention"`
@@ -1129,6 +1144,10 @@ type UpdateSettingsRequest struct {
 	PRWatch *bool `json:"prWatch,omitempty"`
 	// MergeWhenGreen turns "Resolved — merge when CI is green" on or off.
 	MergeWhenGreen *bool `json:"mergeWhenGreen,omitempty"`
+	// MaxRunning sets Settings.MaxRunning, 1 to 64.
+	MaxRunning *int `json:"maxRunning,omitempty"`
+	// AgentQueue turns Settings.AgentQueue on or off.
+	AgentQueue *bool `json:"agentQueue,omitempty"`
 	// MediaRetention is one of the MediaRetention values.
 	MediaRetention *string `json:"mediaRetention,omitempty"`
 	// Language sets Settings.Language: a language tag, "" going back to
@@ -1285,7 +1304,17 @@ type Agent struct {
 	// (RequestChangesRequest), while it works on that: set from the request
 	// until its chat's turn ends.
 	ChangesRequested string `json:"changesRequested,omitempty"`
-	State            string `json:"state"` // running, stopped, paused, initializing, incomplete or missing; queued only for one an earlier release left queued, as the daemon starts it
+	State            string `json:"state"` // running, stopped, paused, initializing, incomplete, missing or queued
+	// QueuePosition is a queued agent's place in its project's queue, 1 for
+	// the next to start; 0 for any agent that isn't queued.
+	QueuePosition int `json:"queuePosition,omitempty"`
+	// Waiting says, in one line, why a queued agent hasn't started yet: the
+	// project runs as many as it may, or a running agent is changing files
+	// its task names.
+	Waiting string `json:"waiting,omitempty"`
+	// Overlaps are the other agents of its project that changed some of the
+	// same files as this one, with those files. Absent when none did.
+	Overlaps []FileOverlap `json:"overlaps,omitempty"`
 	// WaitingForImage is set while an initializing agent waits for the base
 	// image, which is being downloaded or built (ImageStatus says how far):
 	// its worktree and branch are there, and its machine is made as soon as
@@ -1488,10 +1517,15 @@ type CreateAgentRequest struct {
 	// after each of its turns (AgentGoal).
 	Goal *GoalSpec `json:"goal,omitempty"`
 	// Queue and Size are accepted for the callers that still send them,
-	// and do nothing: every agent starts at once, and the VM's memory
-	// pressure, not a size, decides when its heavy commands run.
+	// and do nothing: an agent queues when its project already runs as many
+	// as it may (Project.MaxRunningNow), whatever a create says, and the
+	// VM's memory pressure, not a size, decides when its heavy commands run.
 	Queue *bool  `json:"queue,omitempty"`
 	Size  string `json:"size,omitempty"`
+	// IgnoreOverlap starts the agent even though files its task names are
+	// being changed by a running agent of the project. Without it, such an
+	// agent waits in the queue until that one has finished (Agent.Waiting).
+	IgnoreOverlap bool `json:"ignoreOverlap,omitempty"`
 	// Connectors limits which of the project's connectors the agent is
 	// given, by name; absent gives it every one, and an empty list none. An
 	// agent's own connectors, added to it later, aren't limited by it.
@@ -4184,6 +4218,24 @@ type AgentChange struct {
 	Reclaimed string `json:"reclaimed,omitempty"`
 	// Hold is Agent.Hold.
 	Hold string `json:"hold,omitempty"`
+	// QueuePosition, Waiting and Overlaps are Agent's.
+	QueuePosition int           `json:"queuePosition,omitempty"`
+	Waiting       string        `json:"waiting,omitempty"`
+	Overlaps      []FileOverlap `json:"overlaps,omitempty"`
+}
+
+// FileOverlap is another agent of the same project that changed some of the
+// same files, since each one's start commit.
+type FileOverlap struct {
+	Agent string   `json:"agent"`
+	Files []string `json:"files"`
+}
+
+// QueuedAgentRequest changes a queued agent: IgnoreOverlap lets it start
+// once there is room even though a running agent is changing files its task
+// names (POST /v1/agents/{project}/{agent}/queue).
+type QueuedAgentRequest struct {
+	IgnoreOverlap bool `json:"ignoreOverlap"`
 }
 
 // Why an agent is On hold (Agent.Hold).

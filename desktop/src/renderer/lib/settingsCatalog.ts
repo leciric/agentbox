@@ -109,6 +109,8 @@ export const catalog: CatalogSetting[] = [
   { section: 'instructions', group: 'settings.group.instructions.title', id: 'global-instructions', label: 'settings.section.instructions.title', keywords: 'settings.entry.instructions.keywords' },
   { section: 'secrets', group: 'settings.group.secrets.title', id: 'global-secrets', label: 'settings.section.secrets.title', keywords: 'settings.entry.secrets.keywords' },
   { section: 'memory', group: 'settings.group.memory.title', id: 'global-memory', label: 'settings.section.memory.title', keywords: 'settings.entry.memory.keywords' },
+  { section: 'resources', group: 'settings.group.agent-limits.title', id: 'agent-queue', label: 'settings.entry.agent-queue.label', keywords: 'settings.entry.agent-queue.keywords' },
+  { section: 'resources', group: 'settings.group.agent-limits.title', id: 'max-running', label: 'settings.entry.max-running.label', keywords: 'settings.entry.max-running.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'agent-memory', label: 'settings.entry.agent-memory.label', keywords: 'settings.entry.agent-memory.keywords' },
   { section: 'resources', group: 'settings.group.agent-limits.title', id: 'fewer-workers', label: 'settings.entry.fewer-workers.label', keywords: 'settings.entry.fewer-workers.keywords' },
   { section: 'resources', group: 'settings.group.disk.title', id: 'disk-usage', label: 'settings.entry.disk-usage.label', keywords: 'settings.entry.disk-usage.keywords' },

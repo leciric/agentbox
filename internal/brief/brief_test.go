@@ -1182,3 +1182,23 @@ func TestRenderLeadCodexReady(t *testing.T) {
 		t.Error("with no Codex login, the lead's brief offers Codex agents")
 	}
 }
+
+// With the agent queue on, the lead is told AgentBox queues agents beyond
+// the project's number and flags overlapping files; off, as it starts, that
+// creates start at once.
+func TestRenderLeadAgentQueue(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		text, err := brief.RenderLead(brief.LeadData{
+			Project: "hello", Root: "/repo", Worktree: "/wt", BaseRef: "main",
+			Autonomy: "ask", CanSpawn: true, AgentQueue: on,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued := strings.Contains(text, "**One agent per task, all asked for at once.**") && strings.Contains(text, "`ignore_overlap`")
+		started := strings.Contains(text, "**One agent per task, all started at once.**")
+		if queued != on || started == on {
+			t.Errorf("AgentQueue %v: queue wording %v, start-at-once wording %v", on, queued, started)
+		}
+	}
+}
