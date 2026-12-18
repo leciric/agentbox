@@ -41,8 +41,10 @@ test('a stalled turn is Stalled, not Working, and a stopped chat is not Idle', (
   assert.deepEqual(chatLabel(agent('stopped', 'error')), { text: 'Stopped', tone: 'muted' });
 });
 
-test('a queued agent, left by an earlier release, reads like one starting', () => {
-  assert.deepEqual(chatLabel(agent('queued')), { text: 'Initializing', tone: 'live' });
+test('a queued agent shows its place in line, and the daemon\'s reason as its tip', () => {
+  const queued = { ...agent('queued'), queuePosition: 2, waiting: 'Waiting: 2 agents running' } as T.Agent;
+  assert.deepEqual(chatLabel(queued), { text: 'Queued #2', tone: 'muted' });
+  assert.equal(statusTip(queued), 'Waiting: 2 agents running');
 });
 
 test('commands paused by pausing whole agents show as a warning; nothing shows them waiting', () => {
@@ -255,7 +257,7 @@ test('an agent being made is starting whatever its chat says, and never needs yo
   for (const chat of ['waiting', 'error', 'running', undefined]) {
     for (const state of ['initializing', 'queued']) {
       const a = agent(state, chat);
-      assert.deepEqual(chatLabel(a), { text: 'Initializing', tone: 'live' }, `${state}/${chat}`);
+      assert.deepEqual(chatLabel(a), state === 'queued' ? { text: 'Queued #1', tone: 'muted' } : { text: 'Initializing', tone: 'live' }, `${state}/${chat}`);
       assert.equal(avatarMood(a), 'sleeping', `${state}/${chat}`);
       assert.equal(rank(a), 1, `${state}/${chat}`);
     }

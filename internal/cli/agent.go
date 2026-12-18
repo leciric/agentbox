@@ -572,8 +572,9 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 		cmd.Flags().BoolVar(&all, "all", false, "stop every running or paused agent of every project")
 	}
 	if action == "start" {
-		// Accepted for scripts that still pass it: every agent starts at once.
-		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: nothing waits to start")
+		// Accepted for scripts that still pass it: starting a queued agent
+		// always starts it now.
+		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: start always starts a queued agent now")
 		_ = cmd.Flags().MarkHidden("now")
 	}
 	return cmd

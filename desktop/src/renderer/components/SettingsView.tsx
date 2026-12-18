@@ -1672,6 +1672,14 @@ function InstalledSettings({
               render: () => <PRWatch />,
             },
             {
+              id: "max-running",
+              description: t("settings.maxRunning.description"),
+              label: t("settings.entry.max-running.label"),
+              keywords: t("settings.entry.max-running.keywords"),
+              modified: changed((s) => s.maxRunning !== 2),
+              render: () => <MaxRunning />,
+            },
+            {
               id: "merge-when-green",
               description: t("settings.mergeWhenGreen.description"),
               label: t("settings.entry.merge-when-green.label"),
@@ -2608,6 +2616,51 @@ export function PRWatch() {
           disabled={settings.data === undefined}
           checked={save.isPending ? save.variables : (settings.data?.prWatch ?? true)}
           onCheckedChange={(next) => save.mutate(next)}
+        />
+      }
+    />
+  );
+}
+
+// MaxRunning is how many agents of a project run at once unless the project
+// sets its own (Project settings); the daemon queues the rest.
+export function MaxRunning() {
+  const t = useT();
+  const settings = useQuery({ queryKey: ["settings"], queryFn: api.settings });
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<string | undefined>();
+  const save = useMutation({
+    mutationFn: (maxRunning: number) => api.updateSettings({ maxRunning }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["settings"], next);
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+    onSettled: () => setDraft(undefined),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+  const saved = settings.data?.maxRunning ?? 2;
+  return (
+    <SettingRow
+      label={t("settings.entry.max-running.label")}
+      description={t("settings.maxRunning.description")}
+      details={t("settings.maxRunning.details")}
+      control={
+        <Input
+          type="number"
+          min={1}
+          max={64}
+          data-max-running
+          aria-label={t("settings.entry.max-running.label")}
+          className="w-20 font-mono text-ui"
+          disabled={settings.data === undefined || save.isPending}
+          value={draft ?? String(saved)}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft === undefined) return;
+            const n = Math.min(64, Math.max(1, Math.round(Number(draft)) || saved));
+            if (n !== saved) save.mutate(n);
+            else setDraft(undefined);
+          }}
         />
       }
     />

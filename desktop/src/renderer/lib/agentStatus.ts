@@ -24,15 +24,14 @@ export function chatLabel(agent: T.Agent): { text: string; tone: StatusTone } {
   if (machine) return { text: machine.text, tone: 'warning' };
   const hold = onHold(agent);
   if (hold) return { text: hold.text, tone: agent.hold === 'idle' ? 'muted' : 'warning' };
-  if (agent.state === 'initializing' || agent.state === 'queued') return { text: t('agent.status.initializing'), tone: 'live' };
+  // Waiting in the project's queue (agents running at once): its place in line.
+  if (agent.state === 'queued') return { text: t('agent.status.queued', { n: agent.queuePosition ?? 1 }), tone: 'muted' };
+  if (agent.state === 'initializing') return { text: t('agent.status.initializing'), tone: 'live' };
   // Its machine on its way up: a pool's pod its runner is connecting.
   if (agent.state === 'starting') return { text: t('agent.status.starting'), tone: 'live' };
   if (agent.chat === 'waiting') return { text: t('agent.status.needsYou'), tone: 'urgent' };
   if (agent.state === 'incomplete') return { text: t('agent.status.needsAttention'), tone: 'error' };
   if (agent.state === 'missing') return { text: t('agent.status.missing'), tone: 'error' };
-  // 'queued' is only ever a leftover from an earlier release, started as the
-  // daemon starts: it reads like an agent that is on its way up.
-  if (agent.state === 'initializing' || agent.state === 'queued') return { text: t('agent.status.initializing'), tone: 'live' };
   // A stalled turn still says running: the daemon's stall watch found no
   // progress on it for long enough that it is stuck, not working.
   if (agent.chat === 'running' && agent.stalledSince) return { text: t('agent.status.stalled'), tone: 'error' };
@@ -80,7 +79,8 @@ function limitedText(agent: Pick<T.Agent, 'outcomeUntil'>): string {
 
 // statusTip is what chatLabel's words leave out, for a tooltip: what holds
 // its commands for memory, the question it asked, the error it stopped on.
-export function statusTip(agent: Pick<T.Agent, 'state' | 'chat' | 'memory' | 'outcome' | 'outcomeNote' | 'reclaimed' | 'hold'>): string | undefined {
+export function statusTip(agent: Pick<T.Agent, 'state' | 'waiting' | 'chat' | 'memory' | 'outcome' | 'outcomeNote' | 'reclaimed' | 'hold'>): string | undefined {
+  if (agent.state === 'queued' && agent.waiting) return agent.waiting;
   const machine = machineHold(agent);
   if (machine) return machine.tip;
   const hold = onHold(agent);
