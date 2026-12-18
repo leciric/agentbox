@@ -469,10 +469,10 @@ type CreateOptions struct {
 	// project learned about OAuth (D75). Every brief written afterwards
 	// recovers it from the agent_created event instead.
 	Task string
-	// Queued makes the agent Name, which an earlier release left waiting in
-	// its project's queue, rather than a new one: it keeps the name, title
-	// and branch it was queued with. The daemon starts every one of them as
-	// it starts (leftoverqueue.go).
+	// Queued makes the agent Name, which waited in its project's queue
+	// (Enqueue), rather than a new one: it keeps the name, title and branch
+	// it was queued with. The daemon starts them in order as running agents
+	// finish (package daemon, queue.go).
 	Queued bool
 	// BeforeCreate runs once the agent's name and branch are chosen and
 	// before anything is made for it: the project's before_create hooks

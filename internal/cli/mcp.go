@@ -666,7 +666,11 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					"characters. Pass one every time; a taken one gets -2 appended"),
 				"from": str("the branch to start from, or an agent to stack this one on (its pull request then targets that " +
 					"agent's branch); the project's branch by default"),
-				"research":  map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
+				"research": map[string]any{"type": "boolean", "description": "it only investigates, so it gets no branch"},
+				"ignore_overlap": map[string]any{"type": "boolean", "description": "start it even if files its task names are being changed " +
+					"by a running agent; otherwise it queues behind that agent, since whoever merges second gets a conflict"},
+				"release": str("instead of creating one: a queued agent's name (list_agents) that waits for another agent's files, " +
+					"to let it start once there is room anyway; nothing else is needed with it"),
 				"placement": placementDoc,
 				"notify": choiceOf("\"off\" only records its finish instead of waking you (\"chat\", the default), for a job you needn't "+
 					"react to; it matters only when the project's finish notices go to the lead", "chat", "off"),
@@ -689,6 +693,8 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					CopilotAccount                           string            `json:"copilot_account"`
 					OpenCodeAccounts                         map[string]string `json:"opencode_accounts"`
 					Research                                 bool
+					IgnoreOverlap                            bool   `json:"ignore_overlap"`
+					Release                                  string `json:"release"`
 					// Pointers: an agent given no model is not the same as one
 					// asked for the empty model, and only the first falls back
 					// to what new agents start on.
@@ -699,6 +705,16 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				}
 				if err := decodeArgs(args, &in); err != nil {
 					return "", err
+				}
+				if in.Release != "" {
+					a, err := c.LetQueuedOverlap(ctx, in.Release)
+					if err != nil {
+						return "", err
+					}
+					if a.State != state.AgentQueued {
+						return fmt.Sprintf("%s is starting.", in.Release), nil
+					}
+					return fmt.Sprintf("%s no longer waits for files; it is #%d in line: %s.", in.Release, a.QueuePosition, a.Waiting), nil
 				}
 				if in.Issue == 0 && (strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Task) == "") {
 					return "", errors.New("an agent needs a title and a task, or an issue")
@@ -742,6 +758,7 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 					Connectors:       in.Connectors,
 					HookVars:         in.HookVars,
 					Goal:             goalSpec(in.Goal, in.GoalChecks, in.GoalBudget),
+					IgnoreOverlap:    in.IgnoreOverlap,
 				})
 				if err != nil {
 					return "", err
@@ -749,6 +766,10 @@ func projectTools(ctx context.Context, c *api.Client) []mcp.Tool {
 				what := fmt.Sprintf("%q", in.Title)
 				if in.Issue != 0 {
 					what = fmt.Sprintf("an agent for issue #%d", in.Issue)
+				}
+				if queued, ok := queuedAgent(job); ok {
+					return fmt.Sprintf("Queued %s as %s, #%d in line: %s. It starts by itself, on its task, when there is room; you'll hear when it does.",
+						what, queued.Name, queued.QueuePosition, queued.Waiting), nil
 				}
 				return fmt.Sprintf("Creating %s%s%s; it starts on the task by itself. Job %s.%s",
 					what, onMachineText(args), describeChoices(cmp.Or(job.AI, ai), in.Model, in.Effort, autonomous, notify, cmp.Or(in.ClaudeAccount, in.CodexAccount, in.CursorAccount, in.GeminiAccount, in.CopilotAccount, describeAccountMap(in.OpenCodeAccounts)))+windowChoice(in.ContextWindow)+connectorChoice(in.Connectors), job.ID, toolNotice(job.Notice)), nil
@@ -1211,6 +1232,12 @@ func describeFleet(fleet api.Fleet) string {
 		}
 		if f.SessionTopic != "" {
 			fmt.Fprintf(&b, "\n  session: %s", f.SessionTopic)
+		}
+		if f.State == state.AgentQueued {
+			fmt.Fprintf(&b, "\n  queued: #%d in line, %s", f.QueuePosition, dash(f.Waiting))
+		}
+		for _, o := range f.Overlaps {
+			fmt.Fprintf(&b, "\n  also changed by %s: %s", o.Agent, strings.Join(o.Files, ", "))
 		}
 		fmt.Fprintf(&b, "\n  changes: %s", changes(f.Changes))
 		if f.Media > 0 {
@@ -1912,4 +1939,17 @@ func describeProjectThreads(threads []api.ProjectThread) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// queuedAgent is the agent a create_agent job queued, when it queued one: the
+// job is done at once, with the agent in state "queued" as its result.
+func queuedAgent(j api.Job) (api.Agent, bool) {
+	if j.Kind != "queue" || len(j.Result) == 0 {
+		return api.Agent{}, false
+	}
+	var a api.Agent
+	if json.Unmarshal(j.Result, &a) != nil || a.State != state.AgentQueued {
+		return api.Agent{}, false
+	}
+	return a, true
 }

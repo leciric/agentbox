@@ -291,6 +291,10 @@ const (
 	// project, and it replaced projects.media_retention_days, which is no
 	// longer read.
 	SettingMediaRetention = "media_retention"
+	// SettingMaxRunning is how many agents a project runs at once before
+	// new ones queue, for every project that hasn't its own number
+	// (Project max_running). Empty means DefaultMaxRunning.
+	SettingMaxRunning = "max_running_agents"
 	// SettingSidebarLayout is UI v2's sidebar's hidden projects,
 	// an api.SidebarLayout as JSON; empty is none.
 	SettingSidebarLayout = "sidebar_layout"

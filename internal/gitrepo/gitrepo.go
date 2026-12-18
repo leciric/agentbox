@@ -663,6 +663,32 @@ func CommitsSince(dir, base string) (int, error) {
 	return strconv.Atoi(strings.TrimSpace(out))
 }
 
+// ChangedPaths lists the paths a worktree changed since base: committed,
+// uncommitted and untracked (but not ignored), deleted ones too, sorted and
+// each once. Unlike ChangedFiles it is two cheap git calls, git diff
+// --name-only and git ls-files --others, with no index or tree written, so it
+// can run for every agent of a project.
+func ChangedPaths(worktree, base string) ([]string, error) {
+	diffed, err := run(worktree, "diff", "--name-only", "--no-renames", base)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := run(worktree, "ls-files", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, line := range strings.Split(diffed+"\n"+untracked, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !seen[line] {
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 func run(dir string, args ...string) (string, error) {
 	out, err := output(dir, nil, args...)
 	return strings.TrimSpace(out), err

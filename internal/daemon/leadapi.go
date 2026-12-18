@@ -163,6 +163,7 @@ func (s *Server) leadRoutes(project, session string) http.Handler {
 	mux.HandleFunc("GET /v1/project/agents", withProject(s.fleet))
 	mux.HandleFunc("POST /v1/project/agents", withProject(s.leadCreateAgent))
 	mux.HandleFunc("GET /v1/project/issues", withProject(s.leadIssues))
+	mux.HandleFunc("POST /v1/project/agents/{agent}/queue", withProject(s.queuedAgent))
 	mux.HandleFunc("POST /v1/project/groups", withProject(s.leadFanOut))
 	mux.HandleFunc("GET /v1/project/groups", withProject(s.leadListGroups))
 	mux.HandleFunc("GET /v1/project/groups/{id}", withProject(s.getGroup))

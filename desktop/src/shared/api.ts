@@ -42,6 +42,8 @@ export interface Project {
   noRemote: boolean;
   githubRepo?: string;
   prWatch: string;
+  maxRunning: number;
+  maxRunningNow: number;
   syncBase: boolean;
   settleHours: number;
   fullTestSuite: boolean;
@@ -169,6 +171,7 @@ export interface UpdateProjectRequest {
   iosForwardPorts?: number[];
   agentPRs?: boolean;
   prWatch?: string;
+  maxRunning?: number;
   syncBase?: boolean;
   settleHours?: number;
   fullTestSuite?: boolean;
@@ -286,6 +289,7 @@ export interface Settings {
   errorReports: boolean;
   prWatch: boolean;
   mergeWhenGreen: boolean;
+  maxRunning: number;
   mediaRetention: string;
   language: string;
   timezone: string;
@@ -382,6 +386,7 @@ export interface UpdateSettingsRequest {
   errorReports?: boolean;
   prWatch?: boolean;
   mergeWhenGreen?: boolean;
+  maxRunning?: number;
   mediaRetention?: string;
   language?: string;
   timezone?: string;
@@ -447,6 +452,9 @@ export interface Agent {
   outcomeUntil?: string;
   changesRequested?: string;
   state: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
@@ -587,6 +595,7 @@ export interface CreateAgentRequest {
   goal?: GoalSpec;
   queue?: boolean;
   size?: string;
+  ignoreOverlap?: boolean;
   connectors?: string[];
   hookVars?: Record<string, string>;
 }
@@ -1281,6 +1290,18 @@ export interface AgentChange {
   poolRunner?: PoolRunner;
   reclaimed?: string;
   hold?: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
+}
+
+export interface FileOverlap {
+  agent: string;
+  files: string[];
+}
+
+export interface QueuedAgentRequest {
+  ignoreOverlap: boolean;
 }
 
 export interface Theme {
@@ -2757,6 +2778,9 @@ export interface FleetAgent {
   outcomeUntil?: string;
   changesRequested?: string;
   state: string;
+  queuePosition?: number;
+  waiting?: string;
+  overlaps?: FileOverlap[];
   waitingForImage?: boolean;
   poolQueue?: PoolQueue;
   poolRunner?: PoolRunner;
