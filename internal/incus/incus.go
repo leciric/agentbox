@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strings"
@@ -42,6 +43,11 @@ type Client struct {
 	// says Incus isn't answering, every call fails at once (health.go).
 	// Copies of the Client share it.
 	Health *Health
+	// Absent, when set, says why this machine has no Incus at all (an
+	// AgentBox server, whose every agent runs on a pool): every call fails
+	// at once with ErrAbsent and this, rather than looking for an incus
+	// command or socket. Unlike Health, nothing clears it.
+	Absent string
 }
 
 func (c Client) Path() string {
@@ -67,6 +73,11 @@ func (c Client) run(ctx context.Context, args ...string) (string, error) {
 func (c Client) runInput(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
 	if err := c.notAnsweringErr(); err != nil {
 		return "", c.fail(args, err)
+	}
+	if mutates(args) {
+		// Before and after: a listing started meanwhile must not be kept.
+		invalidateListings()
+		defer invalidateListings()
 	}
 	return c.runUnchecked(ctx, stdin, args...)
 }
@@ -149,6 +160,8 @@ type Instance struct {
 	ExpandedConfig map[string]string `json:"expanded_config"`
 	// Devices are the instance's own devices, without its profiles'.
 	Devices map[string]map[string]string `json:"devices"`
+	// LastUsedAt is when the instance was last started.
+	LastUsedAt time.Time `json:"last_used_at"`
 }
 
 type InstanceState struct {
@@ -193,6 +206,21 @@ func (i Instance) IPv4() string {
 // Instances lists every instance with its state, in Incus' own order, as
 // `incus list --format json` does.
 func (c Client) Instances(ctx context.Context) ([]Instance, error) {
+	if c.Absent != "" {
+		// No Incus has no machines: what lists every runtime's (Placed)
+		// lists the others'.
+		return nil, nil
+	}
+	v, err := cachedListing(ctx, listKey{bin: c.Bin}, func(ctx context.Context) (any, error) {
+		return c.listInstances(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(v.([]Instance)), nil
+}
+
+func (c Client) listInstances(ctx context.Context) ([]Instance, error) {
 	args := []string{"list", "--format", "json"}
 	if c.cli() {
 		out, err := c.run(ctx, args...)
@@ -205,36 +233,64 @@ func (c Client) Instances(ctx context.Context) ([]Instance, error) {
 		}
 		return instances, nil
 	}
-	var full []api.InstanceFull
-	err := c.do(ctx, args, func(s incusclient.InstanceServer) (err error) {
-		full, err = s.GetInstancesFull(api.InstanceTypeAny)
-		return err
-	})
-	if err != nil {
+	var instances []Instance
+	if err := c.get(ctx, args, "/instances?recursion=2", &instances); err != nil {
 		return nil, err
-	}
-	instances := make([]Instance, len(full))
-	for i := range full {
-		instances[i] = instanceOf(&full[i])
 	}
 	return instances, nil
 }
 
+// Statuses is every instance's status (Running, Stopped, Frozen...), by
+// name: Instances without each one's state, which Incus has to gather from
+// the kernel for every instance and which is most of what a listing costs it
+// and the daemon. For loops that only ask what runs (DiskWriters).
+func (c Client) Statuses(ctx context.Context) (map[string]string, error) {
+	if c.Absent != "" {
+		return map[string]string{}, nil
+	}
+	if c.cli() {
+		instances, err := c.Instances(ctx)
+		out := map[string]string{}
+		for _, inst := range instances {
+			out[inst.Name] = inst.Status
+		}
+		return out, err
+	}
+	v, err := cachedListing(ctx, listKey{fast: true}, func(ctx context.Context) (any, error) {
+		var list []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		}
+		err := c.get(ctx, []string{"list", "--format", "json", "--fast"}, "/instances?recursion=1", &list)
+		out := map[string]string{}
+		for _, inst := range list {
+			out[inst.Name] = inst.Status
+		}
+		return out, err
+	})
+	out := map[string]string{}
+	if err != nil {
+		return out, err
+	}
+	for k, s := range v.(map[string]string) {
+		out[k] = s
+	}
+	return out, nil
+}
+
 // Instance returns one instance with its state, or ErrNotFound.
 func (c Client) Instance(ctx context.Context, name string) (Instance, error) {
+	if err := c.notAnsweringErr(); err != nil && c.Absent != "" {
+		// Instances answers none, which would read as "not found".
+		return Instance{}, c.fail([]string{"list", name}, err)
+	}
 	if !c.cli() {
-		var full *api.InstanceFull
-		s, err := c.server(ctx)
-		if err == nil {
-			full, _, err = s.GetInstanceFull(name)
+		var inst Instance
+		err := c.get(ctx, []string{"list", "--format", "json"}, "/instances/"+url.PathEscape(name)+"?recursion=1", &inst)
+		if isNotFound(err) {
+			return Instance{}, errNotFound(name, err)
 		}
-		if err != nil {
-			if isNotFound(err) {
-				return Instance{}, errNotFound(name, err)
-			}
-			return Instance{}, c.fail([]string{"list", "--format", "json"}, err)
-		}
-		return instanceOf(full), nil
+		return inst, err
 	}
 	instances, err := c.Instances(ctx)
 	if err != nil {
@@ -246,35 +302,6 @@ func (c Client) Instance(ctx context.Context, name string) (Instance, error) {
 		}
 	}
 	return Instance{}, fmt.Errorf("%s: %w", name, ErrNotFound)
-}
-
-// instanceOf keeps what Instance holds of what Incus answers: the same fields
-// `incus list --format json` gave, read from the same JSON.
-func instanceOf(full *api.InstanceFull) Instance {
-	inst := Instance{
-		Name:           full.Name,
-		Status:         full.Status,
-		Config:         full.Config,
-		ExpandedConfig: full.ExpandedConfig,
-		Devices:        full.Devices,
-	}
-	if st := full.State; st != nil {
-		inst.State = &InstanceState{}
-		inst.State.CPU.Usage = st.CPU.Usage
-		inst.State.Memory.Usage = st.Memory.Usage
-		inst.State.Processes = st.Processes
-		if st.Network != nil {
-			inst.State.Network = make(map[string]Network, len(st.Network))
-			for name, network := range st.Network {
-				var n Network
-				for _, addr := range network.Addresses {
-					n.Addresses = append(n.Addresses, Address{Family: addr.Family, Address: addr.Address})
-				}
-				inst.State.Network[name] = n
-			}
-		}
-	}
-	return inst
 }
 
 // HasSnapshot reports whether an instance exists and has the named snapshot.
@@ -337,13 +364,27 @@ type Details struct {
 
 // Details reads an instance's own configuration and devices in one query, for
 // callers that want both: build and SaveBase each look at the devices a copy
-// brought along and at the limits baked into it.
+// brought along and at the limits baked into it. instance may also be one of
+// its snapshots, "instance/snapshot": what a copy made from it would start
+// with.
 func (c Client) Details(ctx context.Context, instance string) (Details, error) {
-	args := []string{"query", "/1.0/instances/" + instance}
+	path := "/1.0/instances/" + instance
+	name, snapshot, isSnapshot := strings.Cut(instance, "/")
+	if isSnapshot {
+		path = "/1.0/instances/" + name + "/snapshots/" + snapshot
+	}
+	args := []string{"query", path}
 	if !c.cli() {
 		var d Details
 		s, err := c.server(ctx)
-		if err == nil {
+		switch {
+		case err != nil:
+		case isSnapshot:
+			var snap *api.InstanceSnapshot
+			if snap, _, err = s.GetInstanceSnapshot(name, snapshot); err == nil {
+				d = Details{Config: snap.Config, ExpandedConfig: snap.ExpandedConfig, Devices: snap.Devices}
+			}
+		default:
 			var inst *api.Instance
 			if inst, _, err = s.GetInstance(instance); err == nil {
 				d = Details{Config: inst.Config, ExpandedConfig: inst.ExpandedConfig, Devices: inst.Devices}

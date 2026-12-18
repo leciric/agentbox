@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { agentStatus, leadStatus, liveStatus, rank, workLabel } from './activity.ts';
-import { advance, prependPage } from './thread.ts';
+import { advance, chatLoad, prependPage } from './thread.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 15, 12, 0, s)).toISOString();
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: at(Number(id.replace(/\D/g, '')) || 0), updatedAt: at(0), ...more });
@@ -71,4 +71,32 @@ test("an agent's line is the rail's word when its chat shows nothing live", () =
 test('work rows name the file or command', () => {
   assert.equal(workLabel(item('t', 'tool', { tool: { callId: 'c', title: 'Read', kind: 'read', status: 'in_progress', paths: ['/w/src/app.ts'] } })), 'Reading app.ts');
   assert.equal(workLabel(item('t', 'tool', { tool: { callId: 'c', title: 'Run', kind: 'execute', status: 'completed', command: 'go test ./...' } })), 'go test ./...');
+});
+
+test('a chat whose thread is off yet, or failed, never loads forever', () => {
+  const off = { isLoading: false, error: null };
+  const loading = { isLoading: true, error: null };
+  const failed = { isLoading: false, error: new Error('took too long') };
+  // Waiting on the chat's own first read, or on what finds it (the agent, the lead's session).
+  assert.deepEqual(chatLoad(loading, [off]), { kind: 'loading' });
+  assert.deepEqual(chatLoad(off, [loading]), { kind: 'loading' });
+  // A lead's chat that hasn't started, or an agent still starting: the thread is off, and that's not loading.
+  assert.deepEqual(chatLoad(off, [off, off]), { kind: 'ready' });
+  // A read that failed is said, whichever it was, rather than spinning.
+  assert.deepEqual(chatLoad(failed, [off]), { kind: 'error', error: 'took too long' });
+  assert.deepEqual(chatLoad(off, [failed]), { kind: 'error', error: 'took too long' });
+  // A thread held stays on screen when reading it again fails.
+  assert.deepEqual(chatLoad({ ...failed, data: thread([]) }, [off]), { kind: 'ready' });
+});
+
+test("a thought's streamed text isn't kept: the phone reads it lean", () => {
+  const th = thread([item('th1', 'thought', { text: 'Thinking…', trimmed: true }), item('a2', 'assistant', { text: 'Hi' })]);
+  const next = advance(th, [
+    { agent: 'web/lead', seq: 2, append: { id: 'th1', text: ' a lot more' } },
+    { agent: 'web/lead', seq: 3, append: { id: 'a2', text: ' there' } },
+  ]);
+  assert.notEqual(next, 'gap');
+  if (next === 'gap') return;
+  assert.equal(next.items[0].text, 'Thinking…');
+  assert.equal(next.items[1].text, 'Hi there');
 });

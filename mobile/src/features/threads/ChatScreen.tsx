@@ -4,22 +4,32 @@
 // you scroll up to them. After t3code's features/threads/ThreadDetailScreen.tsx
 // and ThreadFeed.tsx (which uses LegendList; FlatList is enough here).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
-import { api, chatImagePath, isLead, mediaSource } from '../../connection/api.ts';
+import { api, chatImagePath, isLead, mediaSource, sessionOf, sessionRef } from '../../connection/api.ts';
 import { can, useSession } from '../../connection/session.ts';
 import { useT } from '../../lib/i18n.tsx';
+import { ErrorBoundary } from '../../ui/ErrorBoundary.tsx';
+import { AgentAvatar, LeadAvatar } from '../../ui/icons.tsx';
 import { Button, Dot, ScreenHeader } from '../../ui/parts.tsx';
 import { colors, mono } from '../../ui/theme.ts';
-import { agentStatus, isWaiting, leadStatus, liveStatus, workLabel } from './activity.ts';
+import { AgentActionsButton } from '../agent/AgentActions.tsx';
+import { mediaRoute } from '../media/media.ts';
+import { changesHref } from '../changes/diff.ts';
+import { AuthorName, ChatPeople, HerePeople, personHue } from '../people/People.tsx';
+import { agentStatus, avatarMood, isWaiting, leadMood, leadStatus, liveStatus, workLabel } from './activity.ts';
 import { AgentPermissionCard, PermissionCard, QuestionCard } from './cards.tsx';
 import { Composer } from './Composer.tsx';
+import { SessionBar } from './SessionBar.tsx';
+import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
 import { timelineRows, type Row } from './timeline.ts';
 import { loadOlder, useThread } from './useThread.ts';
+import { chatLoad } from './thread.ts';
 
 export function ChatScreen() {
   const t = useT();
@@ -27,22 +37,47 @@ export function ChatScreen() {
   const parts = (Array.isArray(params.ref) ? params.ref : [params.ref]).filter(Boolean).map(decodeURIComponent);
   const project = parts[0];
   const lead = isLead(parts.join('/'));
+  // The Home chat (T.HomeProject) is a lead's chat in sessions too, of no
+  // project.
+  const home = project === T.HomeProject;
   const agentRef = lead ? undefined : `${parts[0]}/${parts[1]}`;
   const session = useSession();
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   const projects = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const info = useQuery({ queryKey: ['projectChat', project], queryFn: () => api.projectChat(project), enabled: lead });
+  // A project's chat is one of its sessions: the one the link named
+  // (/chat/web/lead.prod), the one chosen here since, or else the most
+  // recently active.
+  const sessions = useQuery({ queryKey: ['leadSessions', project], queryFn: () => api.leadSessions(project), enabled: lead });
+  const [chosen, setChosen] = useState(() => (parts[1] && parts[1] !== T.LeadName ? sessionOf(parts.join('/')) : undefined));
+  const list = sessions.data ?? [];
+  const shown = list.find((s) => s.id === chosen) ?? [...list].sort((a, b) => b.activeAt.localeCompare(a.activeAt))[0];
+  // The session on screen is read, on the desktop too.
+  const shownLast = shown?.last?.at;
+  useEffect(() => {
+    if (lead && shown?.id) void api.seeLeadSession(project, shown.id).catch(() => undefined);
+  }, [lead, project, shown?.id, shownLast]);
+  const openSession = useMutation({
+    // Untitled, on the settings of the session shown (NewLeadSessionRequest.from).
+    mutationFn: () => api.newLeadSession(project, { from: shown?.id }),
+    onSuccess: (s) => {
+      setChosen(s.id);
+      void queryClient.invalidateQueries({ queryKey: ['leadSessions', project] });
+    },
+    onError: (err) => Alert.alert(t('sessions.new'), err instanceof Error ? err.message : String(err)),
+  });
+  const info = useQuery({ queryKey: ['projectChat', project, shown?.id], queryFn: () => api.projectChat(project, shown!.id), enabled: lead && !!shown });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents, enabled: !lead });
   const agent = agents.data?.find((a) => a.ref === agentRef);
   const ref = lead ? (info.data?.started ? info.data.ref : undefined) : agent && agent.state !== 'initializing' ? agent.ref : undefined;
   const thread = useThread(ref);
-  const questions = useQuery({ queryKey: ['questions', project], queryFn: () => api.questions(project) });
+  const questions = useQuery({ queryKey: ['questions', project], queryFn: () => api.questions(project), enabled: !home });
   const waiting = (questions.data ?? []).filter((q) => isWaiting(q) && (lead || q.ref === agentRef));
 
   const p = projects.data?.find((x) => x.name === project);
-  const title = lead ? t('web.phone.projectChat') : agent?.title || parts[1];
-  const subtitle = lead ? p?.displayName || project : agent?.title ? agent.name : undefined;
+  const title = lead ? shown?.topic || t(home ? 'chat.home.title' : 'web.phone.projectChat') : agent?.title || parts[1];
+  const subtitle = home ? t('chat.home.title') : lead ? p?.displayName || project : agent?.title ? agent.name : undefined;
   const status = lead ? (info.data ? leadStatus(info.data.chat, thread.data) : undefined) : agent ? agentStatus(agent, thread.data) : undefined;
   const live = thread.data ? liveStatus(thread.data) : undefined;
   const asleep = agent && (agent.state === 'stopped' || agent.state === 'paused') ? agent.state : undefined;
@@ -54,22 +89,66 @@ export function ChatScreen() {
   const older = async () => {
     if (!ref || !thread.data?.older || loadingOlder) return;
     setLoadingOlder(true);
-    await loadOlder(queryClient, ref).finally(() => setLoadingOlder(false));
+    // A page that didn't come is read again when the list's end is reached again.
+    await loadOlder(queryClient, ref)
+      .catch(() => undefined)
+      .finally(() => setLoadingOlder(false));
   };
-  const chatRef = lead ? `${project}/${T.LeadName}` : agentRef!;
+  const needs = lead ? [sessions, info] : [agents];
+  const load = chatLoad(thread, needs);
+  const retry = () => {
+    for (const q of [...needs, thread]) if (q.error) void q.refetch();
+  };
+  const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
 
-  const missing = lead ? projects.data && !p : agents.data && !agent;
+  const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScreenHeader title={title} subtitle={subtitle} status={status} />
-      {missing ? (
+    <View style={styles.root}>
+      <ScreenHeader
+        title={title}
+        subtitle={subtitle}
+        status={status}
+        icon={lead ? <LeadAvatar mood={leadMood(info.data?.chat, waiting.length > 0)} size={32} /> : agent ? <AgentAvatar ai={agent.ai} mood={avatarMood(agent, waiting.length > 0)} size={32} /> : undefined}
+        // Who else is in the project, or on this agent (a shared project's).
+        right={
+          home ? undefined : (
+            <>
+              <HerePeople project={project} agent={lead ? undefined : parts[1]} />
+              {agent && <MediaButton agent={agent.ref} />}
+              {agent && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('mobile.changes.agentChanges', { name: agent.title || agent.name })}
+                  onPress={() => router.push(changesHref({ project: agent.project, agent: agent.name }))}
+                  style={styles.headerButton}
+                  hitSlop={6}
+                >
+                  <FileDiff size={20} color={colors.secondary} />
+                </Pressable>
+              )}
+              {agent && can(session, 'chat') && <AgentActionsButton agent={agent} />}
+            </>
+          )
+        }
+      />
+      {lead && sessions.data && (
+        <SessionBar sessions={list} current={shown?.id} canAdd={can(session, 'chat')} onChoose={setChosen} onAdd={() => openSession.mutate()} />
+      )}
+      {lead && !home && shown && <SessionOutput project={project} session={shown.id} />}
+      {lead && sessions.data && !shown ? (
+        <Text style={styles.empty}>{t('sessions.none')}</Text>
+      ) : missing ? (
         <Text style={styles.empty}>{lead ? t('web.phone.missingProject', { name: project }) : t('web.phone.missingAgent', { name: agentRef ?? '' })}</Text>
       ) : (
         <FlatList
           inverted
           data={rows}
           keyExtractor={(row) => row.id}
-          renderItem={({ item: row }) => <TimelineRow row={row} chatRef={chatRef} tools={tools} />}
+          renderItem={({ item: row }) => (
+            <ErrorBoundary label={t('mobile.error.row')} resetKey={row}>
+              <TimelineRow row={row} chatRef={chatRef} tools={tools} />
+            </ErrorBoundary>
+          )}
           contentContainerStyle={styles.list}
           onEndReached={() => void older()}
           onEndReachedThreshold={0.3}
@@ -87,38 +166,61 @@ export function ChatScreen() {
                 </View>
               )}
               {waiting.map((q) => (
-                <QuestionCard key={q.id} question={q} />
+                <ErrorBoundary key={q.id} label={t('mobile.error.row')} resetKey={q}>
+                  <QuestionCard question={q} />
+                </ErrorBoundary>
               ))}
             </View>
           }
-          ListFooterComponent={loadingOlder || thread.isPending ? <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} /> : null}
-          ListEmptyComponent={!thread.isPending ? <Text style={[styles.empty, styles.flip]}>{lead && !info.data?.started ? t('mobile.chat.notStarted') : t('mobile.chat.empty')}</Text> : null}
+          ListFooterComponent={loadingOlder || load.kind === 'loading' ? <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} /> : null}
+          ListEmptyComponent={
+            load.kind === 'error' ? (
+              <View style={[styles.loadError, styles.flip]} accessibilityRole="alert">
+                <Text selectable style={styles.errorText}>
+                  {t('mobile.chat.couldntLoad', { error: load.error })}
+                </Text>
+                <Button label={t('mobile.crash.retry')} icon={RotateCw} kind="secondary" onPress={retry} />
+              </View>
+            ) : load.kind === 'ready' ? (
+              <Text style={[styles.empty, styles.flip]}>{lead && !info.data?.started ? t('mobile.chat.notStarted') : t('mobile.chat.empty')}</Text>
+            ) : null
+          }
         />
       )}
+      {!home && !missing && (!lead || shown) && <ChatPeople project={project} on={{ session: lead ? shown?.id : undefined, agent: lead ? undefined : parts[1] }} />}
       {asleep && (
         <View style={styles.asleep}>
           <Text style={styles.asleepText}>{t('mobile.chat.asleep', { name: agent?.name ?? '', state: asleep })}</Text>
-          {can(session, 'chat') && <Button label={t('mobile.chat.wake')} kind="secondary" busy={wake.isPending} onPress={() => wake.mutate()} />}
+          {can(session, 'chat') && <Button label={t('mobile.chat.wake')} icon={Play} kind="secondary" busy={wake.isPending} onPress={() => wake.mutate()} />}
         </View>
       )}
-      {!missing && !asleep && (
+      {!missing && !asleep && (!lead || shown) && (
         <Composer
           chatRef={chatRef}
+          lead={lead && shown ? { project, session: shown.id, sessions: list } : undefined}
           name={lead ? t('web.phone.projectChat') : agent?.name ?? ''}
           running={!!live}
+          chat={thread.data?.session}
+          tool={lead ? '' : (agent?.ai ?? '')}
+          project={lead ? project : undefined}
           start={lead && info.data && !info.data.started ? () => api.startChat(chatRef).then(() => queryClient.invalidateQueries({ queryKey: ['projectChat', project] })) : undefined}
         />
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool> }) {
   switch (row.kind) {
-    case 'user':
+    case 'user': {
+      // Someone else's message (from another AgentBox sharing the project) sits
+      // on the other side, under their avatar and name, in their colour.
+      const author = row.item.author;
       return (
-        <View style={styles.userRow}>
-          <View style={styles.userBubble}>
+        <View style={[styles.userRow, author && styles.authorRow]}>
+          {author && <AuthorName person={author} />}
+          {row.item.to ? <Text style={[styles.toldTag, author && styles.toldTagAuthor]}>→ {row.item.to}</Text> : null}
+          <View style={[styles.userBubble, author && [styles.authorBubble, { borderLeftColor: `${personHue(author)}b3` }]]}>
             {row.item.images?.map((img) => (
               <Image key={img.id} source={mediaSource(chatImagePath(chatRef, img.id))} style={styles.image} contentFit="cover" />
             ))}
@@ -130,6 +232,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
           </View>
         </View>
       );
+    }
     case 'assistant':
       return (
         <View style={styles.assistant}>
@@ -137,7 +240,7 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
         </View>
       );
     case 'work':
-      return <WorkRow items={row.items} live={row.live} />;
+      return <WorkRow items={row.items} live={row.live} chatRef={chatRef} />;
     case 'permission':
       return row.item.permission?.outcome ? null : <PermissionCard chatRef={chatRef} item={row.item} tool={tools.get(row.item.permission?.callId ?? '')} />;
     case 'agentPermission':
@@ -152,41 +255,178 @@ function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools
       );
     case 'note':
       return <Text style={styles.note}>{row.item.text}</Text>;
+    case 'status':
+      return <StatusRow item={row.item} chatRef={chatRef} />;
   }
+}
+
+// StatusRow is a status question and AgentBox's answer to it (the side
+// responder): the agent never saw either, until "Send to agent".
+function StatusRow({ item, chatRef }: { item: T.ChatItem; chatRef: string }) {
+  const t = useT();
+  const session = useSession();
+  const status = item.status!;
+  const send = useMutation({ mutationFn: () => api.sendStatusToAgent(chatRef, item.id), onError: (err) => Alert.alert(err instanceof Error ? err.message : String(err)) });
+  const sent = !!status.sentItem || send.isSuccess;
+  const asOf = status.asOf ? new Date(status.asOf).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined;
+  return (
+    <View style={styles.status}>
+      <View style={styles.userRow}>
+        <View style={[styles.userBubble, styles.statusQuestion]}>
+          <Text selectable style={styles.userText}>
+            {item.text}
+          </Text>
+        </View>
+      </View>
+      <View style={styles.statusCard} accessibilityRole="summary">
+        <Text style={styles.statusFrom}>
+          {t('chat.status.from')}
+          {asOf ? ` · ${t('chat.status.asOf', { time: asOf, age: formatAge(status.asOf!) })}` : ''}
+        </Text>
+        {status.state === 'answering' ? (
+          <Text style={styles.statusMuted}>{t('chat.status.answering')}</Text>
+        ) : status.state === 'failed' ? (
+          <Text style={styles.errorText}>{t('chat.status.failed', { error: status.error ?? '' })}</Text>
+        ) : (
+          <Markdown text={status.answer ?? ''} />
+        )}
+        <View style={styles.statusFoot}>
+          <Text style={[styles.statusMuted, { flex: 1 }]}>{t('chat.status.notSeen')}</Text>
+          {sent ? (
+            <Text style={styles.statusSent}>{t('chat.status.sent')}</Text>
+          ) : can(session, 'chat') ? (
+            <Pressable accessibilityRole="button" onPress={() => send.mutate()} disabled={send.isPending || status.state === 'answering'} style={[styles.statusSend, (send.isPending || status.state === 'answering') && { opacity: 0.5 }]}>
+              <Text style={styles.statusSendText}>{t('chat.status.send')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+// formatAge is how long ago a time was, the way the desktop's chat says it.
+function formatAge(at: string): string {
+  const s = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+// Each step's icon by what it does, the desktop's (chat/Work.tsx).
+const toolIcons: Record<string, LucideIcon> = {
+  read: Eye,
+  edit: SquarePen,
+  delete: Trash2,
+  move: ArrowRightLeft,
+  search: Search,
+  execute: SquareTerminal,
+  think: Brain,
+  fetch: Globe,
+};
+
+function iconOf(it: T.ChatItem): LucideIcon {
+  if (it.kind === 'thought') return Brain;
+  if (it.kind === 'permission') return it.permission?.options.find((o) => o.id === it.permission?.outcome)?.kind.startsWith('allow') ? ShieldCheck : ShieldX;
+  if (it.tool?.status === 'failed') return CircleAlert;
+  return toolIcons[it.tool?.kind ?? ''] ?? Wrench;
 }
 
 // WorkRow is a run of work folded into one line, what it did last; tapped,
 // every step.
-function WorkRow({ items, live }: { items: T.ChatItem[]; live: boolean }) {
+function WorkRow({ items, live, chatRef }: { items: T.ChatItem[]; live: boolean; chatRef: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const last = items.at(-1)!;
+  const Icon = iconOf(last);
   return (
-    <Pressable onPress={() => setOpen((o) => !o)} style={styles.work} accessibilityRole="button" accessibilityState={{ expanded: open }}>
-      <View style={styles.workHead}>
-        <Dot status={{ tone: live ? 'live' : 'muted', live }} />
+    // Only the head folds and unfolds: a step that opens is a button of its
+    // own, never one inside another.
+    <View style={styles.work}>
+      <Pressable onPress={() => setOpen((o) => !o)} style={styles.workHead} accessibilityRole="button" accessibilityLabel={[workLabel(last), items.length > 1 ? t('mobile.chat.steps', { count: items.length }) : ''].filter(Boolean).join(', ')} accessibilityState={{ expanded: open }}>
+        <Icon size={15} color={live ? colors.secondary : colors.subtle} strokeWidth={1.8} />
         <Text style={[styles.workText, live && { color: colors.secondary }]} numberOfLines={1}>
           {workLabel(last)}
         </Text>
         {items.length > 1 && <Text style={styles.workCount}>{t('mobile.chat.steps', { count: items.length })}</Text>}
-      </View>
-      {open &&
-        items.map((it) => (
-          <Text key={it.id} style={[styles.workStep, it.kind === 'tool' && it.tool?.kind === 'execute' && mono]} numberOfLines={2}>
-            {workLabel(it)}
-          </Text>
-        ))}
+        <ChevronRight size={13} color={colors.faint} style={open ? { transform: [{ rotate: '90deg' }] } : undefined} />
+      </Pressable>
+      {open && items.map((it) => <WorkStep key={it.id} item={it} chatRef={chatRef} />)}
+    </View>
+  );
+}
+
+// WorkStep is one step of a run; one the chat's lean page left something
+// out of (its output, its diffs, a thought) opens to read it, fetched then.
+function WorkStep({ item: it, chatRef }: { item: T.ChatItem; chatRef: string }) {
+  const [open, setOpen] = useState(false);
+  const StepIcon = iconOf(it);
+  const head = (
+    <View style={styles.workStepRow}>
+      <StepIcon size={13} color={colors.faint} strokeWidth={1.8} />
+      <Text style={[styles.workStep, it.kind === 'tool' && it.tool?.kind === 'execute' && mono]} numberOfLines={open ? undefined : 2}>
+        {workLabel(it)}
+      </Text>
+    </View>
+  );
+  if (!it.trimmed) return head;
+  return (
+    <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+      {head}
+      {open && <StepDetail chatRef={chatRef} id={it.id} />}
+    </Pressable>
+  );
+}
+
+// stepLines is how much of a step's output the phone shows: its end.
+const stepLines = 40;
+
+function StepDetail({ chatRef, id }: { chatRef: string; id: string }) {
+  const t = useT();
+  const q = useQuery({ queryKey: ['chatItem', chatRef, id], queryFn: () => api.chatItem(chatRef, id), staleTime: 30_000 });
+  if (q.isPending) return <ActivityIndicator color={colors.muted} style={{ marginVertical: 6 }} />;
+  if (q.error) return <Text style={[styles.stepDetail, { color: colors.rose }]}>{t('mobile.chat.stepFailed', { error: q.error.message })}</Text>;
+  const text = stepText(q.data);
+  return (
+    <Text selectable style={[styles.stepDetail, mono]}>
+      {text || t('mobile.chat.noOutput')}
+    </Text>
+  );
+}
+
+// stepText is what a step opened shows: a thought's text, the end of a
+// tool's output, or the files it changed.
+function stepText(it: T.ChatItem): string {
+  if (it.kind === 'thought') return it.text ?? '';
+  const out = it.tool?.output?.trimEnd();
+  if (out) return out.split('\n').slice(-stepLines).join('\n');
+  return (it.tool?.diffs ?? []).map((d) => `${d.created ? '+ ' : '~ '}${d.path}`).join('\n');
+}
+
+// MediaButton opens the agent's Media screen: its screenshots and recordings.
+function MediaButton({ agent }: { agent: string }) {
+  const t = useT();
+  const router = useRouter();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={t('agent.tab.media')} onPress={() => router.push(mediaRoute(agent))} style={styles.headerButton} hitSlop={8} testID="chat-media">
+      <Images size={20} color={colors.secondary} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  headerButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 20 },
   list: { paddingHorizontal: 14, paddingVertical: 12 },
   flip: { transform: [{ scaleY: -1 }] },
   empty: { color: colors.subtle, fontSize: 14, textAlign: 'center', padding: 24 },
   userRow: { alignItems: 'flex-end', marginVertical: 8 },
+  authorRow: { alignItems: 'flex-start' },
+  toldTag: { color: colors.brand300, fontSize: 11.5, fontWeight: '600', marginBottom: 3, marginRight: 4 },
+  toldTagAuthor: { marginRight: 0, marginLeft: 4 },
   userBubble: { maxWidth: '85%', backgroundColor: colors.brandSoft, borderRadius: 18, borderBottomRightRadius: 6, paddingHorizontal: 14, paddingVertical: 9, gap: 6 },
+  // Another person's message: a plain surface with their colour down its edge.
+  authorBubble: { backgroundColor: colors.surface, borderLeftWidth: 2, borderTopLeftRadius: 6, borderBottomLeftRadius: 6, borderBottomRightRadius: 18 },
   userText: { color: colors.title, fontSize: 15, lineHeight: 21 },
   image: { width: 180, height: 120, borderRadius: 10 },
   assistant: { marginVertical: 6 },
@@ -194,10 +434,22 @@ const styles = StyleSheet.create({
   workHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   workText: { flex: 1, color: colors.subtle, fontSize: 13 },
   workCount: { color: colors.faint, fontSize: 12 },
-  workStep: { color: colors.subtle, fontSize: 12, paddingLeft: 16 },
+  workStepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingLeft: 2 },
+  workStep: { flex: 1, color: colors.subtle, fontSize: 12 },
+  stepDetail: { color: colors.secondary, fontSize: 11, lineHeight: 15, marginLeft: 21, marginTop: 4, marginBottom: 6 },
+  loadError: { gap: 12, alignItems: 'center', padding: 24 },
   error: { borderRadius: 12, backgroundColor: colors.roseSoft, padding: 10, marginVertical: 6 },
   errorText: { color: colors.rose, fontSize: 13, lineHeight: 18 },
   note: { color: colors.subtle, fontSize: 12.5, textAlign: 'center', marginVertical: 6 },
+  status: { marginVertical: 4 },
+  statusQuestion: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, borderStyle: 'dashed' },
+  statusCard: { borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(56,189,248,0.3)', backgroundColor: 'rgba(56,189,248,0.06)', padding: 10, gap: 6, marginRight: 24 },
+  statusFrom: { color: '#7dd3fc', fontSize: 12, fontWeight: '600' },
+  statusMuted: { color: colors.subtle, fontSize: 12 },
+  statusFoot: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusSent: { color: colors.emerald, fontSize: 12 },
+  statusSend: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong, paddingHorizontal: 10, paddingVertical: 4 },
+  statusSendText: { color: colors.secondary, fontSize: 12.5 },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
   liveText: { flex: 1, color: colors.emerald, fontSize: 13 },
   asleep: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong, backgroundColor: colors.overlay },

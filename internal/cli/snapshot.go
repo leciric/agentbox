@@ -81,10 +81,14 @@ func newSnapshotsCmd(a *app) *cobra.Command {
 
 func newRestoreCmd(a *app) *cobra.Command {
 	return &cobra.Command{
-		Use:   "restore <project/agent> <snapshot>",
-		Short: "Put an agent back to a snapshot: machine, branch and files",
-		Args:  cobra.ExactArgs(2),
+		Use:   "restore <agent> | restore <project/agent> <snapshot>",
+		Short: "Bring a past agent back as it was, or put an agent back to a snapshot",
+		Long:  restoreLong,
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				return restorePast(cmd, a, args[0])
+			}
 			c, err := a.client(cmd)
 			if err != nil {
 				return err

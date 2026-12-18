@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"agentbox/internal/agentrt"
 	"agentbox/internal/image"
-	"agentbox/internal/incus"
 	"agentbox/internal/state"
 )
 
@@ -64,11 +66,11 @@ func (m *Manager) PreviousBase(ctx context.Context, project string) (base Base, 
 }
 
 func (m *Manager) baseAt(ctx context.Context, name string) (base Base, ok bool, err error) {
-	ready, err := m.Incus.HasSnapshot(ctx, name, projectBaseSnapshot)
+	ready, err := m.snapshots().HasSnapshot(ctx, name, projectBaseSnapshot)
 	if err != nil || !ready {
 		return Base{}, false, err
 	}
-	config, err := m.Incus.Config(ctx, name)
+	config, err := m.devices().Config(ctx, name)
 	if err != nil {
 		return Base{}, false, err
 	}
@@ -87,37 +89,33 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 	cleanup := context.WithoutCancel(ctx)
 
 	m.logf("Snapshotting %s", a.Instance)
-	if err := m.Incus.CreateSnapshot(ctx, a.Instance, snapshot); err != nil {
+	if err := m.snapshots().CreateSnapshot(ctx, a.Instance, snapshot); err != nil {
 		return Base{}, err
 	}
-	defer func() { _ = m.Incus.DeleteSnapshot(cleanup, a.Instance, snapshot) }()
+	defer func() { _ = m.snapshots().DeleteSnapshot(cleanup, a.Instance, snapshot) }()
 
-	_ = m.Incus.Delete(ctx, next) // left over by an interrupted save
+	_ = m.Runtime.Delete(ctx, next) // left over by an interrupted save
 	m.logf("Copying the snapshot to %s", next)
-	if err := m.Incus.Copy(ctx, a.Instance+"/"+snapshot, next); err != nil {
+	if err := m.snapshots().Copy(ctx, a.Instance+"/"+snapshot, next); err != nil {
 		return Base{}, err
 	}
 	fail := func(err error) (Base, error) {
-		_ = m.Incus.Delete(cleanup, next)
+		_ = m.Runtime.Delete(cleanup, next)
 		return Base{}, fmt.Errorf("saving the base of %s: %w", a.Project, err)
 	}
 
-	copied, err := m.Incus.Details(ctx, next)
+	copied, err := m.devices().Details(ctx, next)
 	if err != nil {
 		return fail(err)
 	}
-	for _, device := range copiedDevices {
-		if _, ok := copied.Devices[device]; !ok {
-			continue
-		}
-		if err := m.Incus.RemoveDevice(ctx, next, device); err != nil {
-			return fail(err)
-		}
-	}
-	// The agent's CPU share comes along in the copy (cpushare.go): a base boots
-	// with every core, and each agent made from it gets a share of its own.
-	if _, ok := copied.Config[cpuShareKey]; ok {
-		if err := m.Incus.UnsetConfig(ctx, next, cpuShareKey); err != nil {
+	// Every device that belongs to the agent goes, before the copy boots and
+	// before it becomes the ready snapshot. Each one names a path of the
+	// agent's, such as its folder under .git/worktrees: left in the base, it
+	// would be in every agent made from it, and once the agent it was saved
+	// from is gone Incus refuses to make one at all ("Missing source path").
+	// Each new agent gets its own (makeMachine).
+	for _, device := range agentDevices(copied.Devices) {
+		if err := m.devices().RemoveDevice(ctx, next, device); err != nil {
 			return fail(err)
 		}
 	}
@@ -128,18 +126,19 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 	// A base has no GPU of its own: each agent made from it gets the VM's.
 	steps := append(oldLimitSteps(next, copied.Config, copied.Devices), m.gpuSteps(next, VMGPU{}, copied.Devices)...)
 	for _, step := range steps {
-		if err := step(ctx, m.Incus); err != nil {
+		if err := step(ctx, m.forSteps()); err != nil {
 			return fail(err)
 		}
 	}
-	if err := m.Incus.Start(ctx, next); err != nil {
+	ClearStaleCgroups(next)
+	if err := m.Runtime.Start(ctx, next); err != nil {
 		return fail(err)
 	}
-	if _, err := m.Incus.WaitReady(ctx, next, readyTimeout); err != nil {
+	if _, err := m.Runtime.WaitReady(ctx, next, readyTimeout); err != nil {
 		return fail(err)
 	}
 	m.logf("Removing the agent's own identity, logins and AI sessions from the copy")
-	if _, err := m.Incus.Exec(ctx, next, "sh", "-c", scrubScript(m.User.Name)); err != nil {
+	if _, err := m.Runtime.Exec(ctx, next, "sh", "-c", scrubScript(m.User.Name)); err != nil {
 		return fail(err)
 	}
 	savedAt := time.Now().UTC().Truncate(time.Second)
@@ -147,15 +146,15 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 	// the copy (Base.Built), and is kept as it is: limits are an agent's, but
 	// that is the machine's.
 	built := image.InstalledFrom(copied.Config)
-	if err := m.Incus.Stop(ctx, next); err != nil {
+	if err := m.Runtime.Stop(ctx, next); err != nil {
 		return fail(err)
 	}
-	if err := m.Incus.SetConfig(ctx, next,
+	if err := m.devices().SetConfig(ctx, next,
 		"user.agentbox.saved-from="+a.Ref(),
 		"user.agentbox.saved-at="+savedAt.Format(time.RFC3339)); err != nil {
 		return fail(err)
 	}
-	if err := m.Incus.CreateSnapshot(ctx, next, projectBaseSnapshot); err != nil {
+	if err := m.snapshots().CreateSnapshot(ctx, next, projectBaseSnapshot); err != nil {
 		return fail(err)
 	}
 
@@ -166,21 +165,21 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 	// what the save before last replaced goes now.
 	previous := PreviousBaseInstance(a.Project)
 	kept := false
-	if _, err := m.Incus.Instance(ctx, name); err == nil {
+	if _, err := m.Runtime.Instance(ctx, name); err == nil {
 		m.logf("Keeping the base this replaces as %s, so the save can be undone", previous)
-		_ = m.Incus.Delete(ctx, previous) // the one from two saves ago
-		if err := m.Incus.Rename(ctx, name, previous); err != nil {
+		_ = m.Runtime.Delete(ctx, previous) // the one from two saves ago
+		if err := m.Runtime.Rename(ctx, name, previous); err != nil {
 			return fail(err)
 		}
 		kept = true
-	} else if !errors.Is(err, incus.ErrNotFound) {
+	} else if !errors.Is(err, agentrt.ErrNotFound) {
 		return fail(err)
 	}
-	if err := m.Incus.Rename(ctx, next, name); err != nil {
+	if err := m.Runtime.Rename(ctx, next, name); err != nil {
 		// The project would otherwise be left with no base at all, when a
 		// moment ago it had a working one under its own name.
 		if kept {
-			_ = m.Incus.Rename(cleanup, previous, name)
+			_ = m.Runtime.Rename(cleanup, previous, name)
 		}
 		return fail(err)
 	}
@@ -190,7 +189,7 @@ func (m *Manager) SaveBase(ctx context.Context, a state.Agent) (Base, error) {
 // BaseBehind is how far a project base is behind the base image this AgentBox
 // makes now; its Any is false when it is up to date.
 func (m *Manager) BaseBehind(ctx context.Context, base Base) (image.Behind, error) {
-	built, err := image.InstalledBuild(ctx, m.Incus)
+	built, err := m.installedBuild(ctx)
 	if err != nil {
 		return image.Behind{}, err
 	}
@@ -204,11 +203,11 @@ func (m *Manager) BaseBehind(ctx context.Context, base Base) (image.Behind, erro
 // the base saved from it. An agent that isn't behind is left alone, and ""
 // comes back. What it set out to do comes back even when it fails.
 func (m *Manager) CatchUp(ctx context.Context, a state.Agent) (string, error) {
-	config, err := m.Incus.Config(ctx, a.Instance)
+	config, err := m.devices().Config(ctx, a.Instance)
 	if err != nil {
 		return "", err
 	}
-	built, err := image.InstalledBuild(ctx, m.Incus)
+	built, err := m.installedBuild(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +221,11 @@ func (m *Manager) CatchUp(ctx context.Context, a state.Agent) (string, error) {
 	if log == nil {
 		log = io.Discard
 	}
-	if err := image.CatchUp(ctx, m.Incus, a.Instance, m.User, behind, log); err != nil {
+	inc, err := m.incusClient()
+	if err != nil {
+		return what, err
+	}
+	if err := image.CatchUp(ctx, inc, a.Instance, m.User, behind, log); err != nil {
 		return what, fmt.Errorf("catching %s up with the base image: %w", a.Ref(), err)
 	}
 	return what, nil
@@ -281,16 +284,16 @@ func (m *Manager) RevertBase(ctx context.Context, project string) (Base, error) 
 	if !ok {
 		return Base{}, fmt.Errorf("project %s has no previous base to go back to", project)
 	}
-	if _, err := m.Incus.Instance(ctx, name); err == nil {
+	if _, err := m.Runtime.Instance(ctx, name); err == nil {
 		m.logf("Dropping the base saved from %s", project)
-		if err := m.Incus.Delete(ctx, name); err != nil {
+		if err := m.Runtime.Delete(ctx, name); err != nil {
 			return Base{}, err
 		}
-	} else if !errors.Is(err, incus.ErrNotFound) {
+	} else if !errors.Is(err, agentrt.ErrNotFound) {
 		return Base{}, err
 	}
 	m.logf("Putting the base saved from %s back", was.SavedFrom)
-	if err := m.Incus.Rename(ctx, previous, name); err != nil {
+	if err := m.Runtime.Rename(ctx, previous, name); err != nil {
 		return Base{}, err
 	}
 	was.Instance = name
@@ -300,8 +303,8 @@ func (m *Manager) RevertBase(ctx context.Context, project string) (Base, error) 
 // RemoveBase deletes the project's base, and with it the one a save kept: new
 // agents start from the plain base image again.
 func (m *Manager) RemoveBase(ctx context.Context, project string) error {
-	_ = m.Incus.Delete(ctx, PreviousBaseInstance(project))
-	err := m.Incus.Delete(ctx, ProjectBaseInstance(project))
+	_ = m.Runtime.Delete(ctx, PreviousBaseInstance(project))
+	err := m.Runtime.Delete(ctx, ProjectBaseInstance(project))
 	if err != nil && strings.Contains(err.Error(), "not found") {
 		return fmt.Errorf("project %s has no saved base", project)
 	}
@@ -311,7 +314,7 @@ func (m *Manager) RemoveBase(ctx context.Context, project string) error {
 // RemovePreviousBase drops what a save kept, giving its disk back. The project
 // keeps the base it is on, and loses the one step back.
 func (m *Manager) RemovePreviousBase(ctx context.Context, project string) error {
-	err := m.Incus.Delete(ctx, PreviousBaseInstance(project))
+	err := m.Runtime.Delete(ctx, PreviousBaseInstance(project))
 	if err != nil && strings.Contains(err.Error(), "not found") {
 		return fmt.Errorf("project %s has no previous base", project)
 	}
@@ -332,7 +335,84 @@ cd %s
 rm -rf .config/agentbox/env .config/agentbox/secrets.env .codex/auth.json .claude.json .gitconfig AGENTBOX.md \
   .claude/CLAUDE.md .claude/projects .claude/sessions .claude/todos .claude/shell-snapshots \
   .codex/AGENTS.md .codex/sessions .codex/history.jsonl .bash_history \
-  .config/agentbox/browser .local/state/agentbox .android .local/share/android-sdk
+  .config/agentbox/browser .local/state/agentbox .config/opencode .local/share/opencode \
+  .gemini .copilot .android .local/share/android-sdk
 truncate -s0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id`, shellQuote("/home/"+user))
+}
+
+// agentDevice reports whether a machine's device belongs to one agent rather
+// than to the machine: it names that agent's worktree, .git mounts (gitguard.go),
+// sockets, recordings, node_modules or target/ directories. A copy of the
+// machine, a project base or an agent made from one, must not keep it.
+func agentDevice(name string) bool {
+	return slices.Contains(copiedDevices, name) || isGitDevice(name) ||
+		strings.HasPrefix(name, nodeModulesDevice) || strings.HasPrefix(name, buildOutputDevice)
+}
+
+// agentDevices are the names of the devices in devices that agentDevice
+// claims, sorted.
+func agentDevices(devices map[string]map[string]string) []string {
+	var names []string
+	for name := range devices {
+		if agentDevice(name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// projectBases is held for reading while a machine is copied from a project
+// base, and for writing while cleanBase replaces a base's ready snapshot,
+// which a copy in progress would lose from under it.
+var projectBases sync.RWMutex
+
+func useProjectBase() (release func()) {
+	projectBases.RLock()
+	return projectBases.RUnlock
+}
+
+// cleanBase takes the devices of the agent a project base was saved from out
+// of the base and its ready snapshot. Releases before this one kept some of
+// them (the .git mounts among them), and Incus refuses to make a machine from
+// a snapshot whose disk names a path that is gone, as the saved agent's folder
+// under .git/worktrees is once it is destroyed: every agent made from the base
+// failed, and so did reverting to the base before it, saved the same way.
+//
+// An Incus snapshot's devices can't be changed, so the snapshot is made
+// again from the base, which is the same machine: SaveBase stopped it before
+// it snapshotted it, and nothing starts it after.
+func (m *Manager) cleanBase(ctx context.Context, instance string) error {
+	ready := instance + "/" + projectBaseSnapshot
+	stale := func() ([]string, error) {
+		d, err := m.devices().Details(ctx, ready)
+		return agentDevices(d.Devices), err
+	}
+	if devices, err := stale(); err != nil || len(devices) == 0 {
+		return err
+	}
+	projectBases.Lock()
+	defer projectBases.Unlock()
+	devices, err := stale() // another create may have cleaned it meanwhile
+	if err != nil || len(devices) == 0 {
+		return err
+	}
+	m.logf("Taking %s, which belong to the agent the base was saved from, out of %s", strings.Join(devices, ", "), instance)
+	own, err := m.devices().Details(ctx, instance)
+	if err != nil {
+		return err
+	}
+	for _, device := range agentDevices(own.Devices) {
+		if err := m.devices().RemoveDevice(ctx, instance, device); err != nil {
+			return fmt.Errorf("cleaning the project base: %w", err)
+		}
+	}
+	if err := m.snapshots().DeleteSnapshot(ctx, instance, projectBaseSnapshot); err != nil {
+		return fmt.Errorf("cleaning the project base: %w", err)
+	}
+	if err := m.snapshots().CreateSnapshot(ctx, instance, projectBaseSnapshot); err != nil {
+		return fmt.Errorf("cleaning the project base: its %s snapshot is gone, and making it again failed: %w", projectBaseSnapshot, err)
+	}
+	return nil
 }

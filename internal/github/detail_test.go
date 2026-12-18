@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestPullRequestDetailReadsBodyLabelsAndCheckRuns(t *testing.T) {
@@ -32,7 +34,7 @@ func TestPullRequestDetailReadsBodyLabelsAndCheckRuns(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	pr, err := Client{BaseURL: srv.URL}.PullRequestDetail(context.Background(), Repo{"acme", "app"}, 7)
+	pr, err := Client{BaseURL: srv.URL}.PullRequestDetail(context.Background(), Repo{Owner: "acme", Name: "app"}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +49,43 @@ func TestPullRequestDetailReadsBodyLabelsAndCheckRuns(t *testing.T) {
 	}
 	if pr.Checks != "pending" {
 		t.Errorf("Checks = %q, want pending while one runs", pr.Checks)
+	}
+}
+
+// Told where the head was, the pull request and its check runs are read at
+// once: here the pull request isn't answered until the check runs have been
+// asked for. When the head has moved, the runs are read again for the new one.
+func TestPullRequestDetailAtReadsChecksAlongside(t *testing.T) {
+	t.Parallel()
+	asked := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/app/pulls/7":
+			select {
+			case <-asked:
+			case <-time.After(5 * time.Second):
+				t.Error("the check runs weren't asked for alongside the pull request")
+			}
+			_, _ = w.Write([]byte(`{"number":7,"title":"Pages","state":"open","base":{"ref":"main"},"head":{"ref":"feat/pages","sha":"new"}}`))
+		case "/repos/acme/app/commits/old/check-runs":
+			once.Do(func() { close(asked) })
+			_, _ = w.Write([]byte(`{"check_runs":[{"name":"go","status":"completed","conclusion":"failure"}]}`))
+		case "/repos/acme/app/commits/new/check-runs":
+			_, _ = w.Write([]byte(`{"check_runs":[{"name":"go","status":"completed","conclusion":"success"}]}`))
+		default:
+			t.Errorf("unexpected call %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	pr, err := Client{BaseURL: srv.URL}.PullRequestDetailAt(context.Background(), Repo{Owner: "acme", Name: "app"}, 7, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Checks != "passing" || len(pr.CheckRuns) != 1 || pr.CheckRuns[0].Conclusion != "success" {
+		t.Errorf("checks = %q %+v, want the new head's", pr.Checks, pr.CheckRuns)
 	}
 }
 
@@ -68,7 +107,7 @@ func TestPullRequestFilesReadsEveryPage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	files, truncated, err := Client{BaseURL: srv.URL}.PullRequestFiles(context.Background(), Repo{"acme", "app"}, 7)
+	files, truncated, err := Client{BaseURL: srv.URL}.PullRequestFiles(context.Background(), Repo{Owner: "acme", Name: "app"}, 7)
 	if err != nil || truncated {
 		t.Fatal(err, truncated)
 	}
@@ -79,7 +118,7 @@ func TestPullRequestFilesReadsEveryPage(t *testing.T) {
 
 func TestImageURLOnlyReadsGitHub(t *testing.T) {
 	t.Parallel()
-	repo := Repo{"Acme", "App"}
+	repo := Repo{Owner: "Acme", Name: "App"}
 	for src, want := range map[string]string{
 		"https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963":                                       "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963",
 		"https://github.com/acme/app/assets/1/shot.png":                                                                         "https://github.com/acme/app/assets/1/shot.png",
@@ -129,7 +168,7 @@ func TestImageSendsTheTokenOnlyToGitHub(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res, err := Client{Token: "secret", HTTP: everyHostTo(srv)}.Image(context.Background(), Repo{"acme", "app"}, "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963")
+	res, err := Client{Token: "secret", HTTP: everyHostTo(srv)}.Image(context.Background(), Repo{Owner: "acme", Name: "app"}, "https://github.com/user-attachments/assets/4b37bf83-2696-4c69-9789-9c88a55e0963")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +189,7 @@ func TestImageRefusesWhatIsNotAnImage(t *testing.T) {
 		_, _ = w.Write([]byte("<html>"))
 	}))
 	defer srv.Close()
-	if _, err := (Client{HTTP: everyHostTo(srv)}).Image(context.Background(), Repo{"acme", "app"}, "https://camo.githubusercontent.com/x"); err == nil || !strings.Contains(err.Error(), "not an image") {
+	if _, err := (Client{HTTP: everyHostTo(srv)}).Image(context.Background(), Repo{Owner: "acme", Name: "app"}, "https://camo.githubusercontent.com/x"); err == nil || !strings.Contains(err.Error(), "not an image") {
 		t.Errorf("err = %v, want not an image", err)
 	}
 }

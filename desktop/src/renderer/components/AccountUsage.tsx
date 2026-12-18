@@ -26,7 +26,7 @@ export function AccountUsageRow({ tool, account }: { tool: string; account: stri
       {usage.kind === 'reading' ? (
         <div className="grid gap-1.5">
           <LimitBars reading={usage.reading} clock={clock} />
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-faint">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-faint">
             {usage.reading.status && usage.reading.status !== 'allowed' && (
               <Badge variant={usage.reading.status === 'rejected' ? 'danger' : 'warning'}>{usage.reading.status.replace('_', ' ')}</Badge>
             )}
@@ -34,7 +34,7 @@ export function AccountUsageRow({ tool, account }: { tool: string; account: stri
           </div>
         </div>
       ) : (
-        <p className="text-[11.5px] text-faint">
+        <p className="text-caption text-faint">
           {usage.kind === 'notYet' ? t('settings.accountUsage.notYet') : t('settings.accountUsage.none', { tool: aiLabel(tool) })}
         </p>
       )}

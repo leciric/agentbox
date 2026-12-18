@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,15 +36,24 @@ func TestRemoveReason(t *testing.T) {
 		{"merged, but uncommitted work", cleanupFacts{Dirty: true, PR: pr("merged", time.Hour)}, false},
 		{"merged, but unpushed commits", cleanupFacts{Unpushed: true, PR: pr("merged", time.Hour)}, false},
 		{"merged, on its own command line", cleanupFacts{Attended: true, PR: pr("merged", time.Hour)}, false},
+		{"merged, but idle ten minutes", cleanupFacts{PR: pr("merged", time.Hour), IdleSince: *ago(10 * time.Minute)}, false},
+		{"merged, talked to since", cleanupFacts{PR: pr("merged", time.Hour), LastActive: ago(10 * time.Minute)}, false},
+		{"merged, idle since when nobody knows", cleanupFacts{PR: pr("merged", time.Hour), IdleSince: time.Time{}}, false},
 		{"a pull request from before the agent", cleanupFacts{PR: pr("merged", 100*time.Hour)}, false},
+		{"branch merged with no pull request", cleanupFacts{Changed: true, Merged: true}, true},
+		{"branch merged, but uncommitted work", cleanupFacts{Changed: true, Merged: true, Dirty: true}, false},
+		{"branch merged, open pull request", cleanupFacts{Changed: true, Merged: true, PR: pr("open", time.Hour)}, true},
 		{"finished with nothing, two days ago", cleanupFacts{FinishedAt: ago(48 * time.Hour)}, true},
-		{"finished with nothing, an hour ago", cleanupFacts{FinishedAt: ago(time.Hour)}, false},
-		{"finished two days ago, talked to since", cleanupFacts{FinishedAt: ago(48 * time.Hour), LastActive: ago(time.Hour)}, false},
+		{"finished with nothing, half an hour ago", cleanupFacts{FinishedAt: ago(30 * time.Minute)}, false},
+		{"finished two days ago, talked to since", cleanupFacts{FinishedAt: ago(48 * time.Hour), LastActive: ago(time.Minute)}, false},
 		{"finished with changes and no pull request", cleanupFacts{Changed: true, FinishedAt: ago(48 * time.Hour)}, false},
 		{"never finished", cleanupFacts{LastActive: ago(48 * time.Hour)}, false},
 	} {
 		tc.facts.CreatedAt = created
-		if got := removeReason(tc.facts, now); (got != "") != tc.remove {
+		if tc.facts.IdleSince.IsZero() && !strings.Contains(tc.name, "nobody knows") {
+			tc.facts.IdleSince = *ago(2 * time.Hour)
+		}
+		if got := removeReason(tc.facts, now, time.Hour); (got != "") != tc.remove {
 			t.Errorf("%s: removeReason() = %q, want removed %v", tc.name, got, tc.remove)
 		}
 	}
@@ -133,9 +143,76 @@ func TestRemoveFinishedAgentsByAMergedPullRequest(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	d.srv.removeFinishedAgents(ctx, time.Now())
+	d.srv.removeFinishedAgents(ctx, time.Now().Add(2*time.Hour)) // idle past cleanup's wait
 
 	if _, err := d.srv.store.Agent(ctx, a.Project, a.Name); err == nil {
 		t.Error("the agent whose pull request was merged is still there")
+	}
+}
+
+// A branch merged into main by hand, with no pull request, is removed once
+// idle past cleanup's wait, and its chat says so, which its timeline shows;
+// with the setting off, nothing is.
+func TestRemoveFinishedAgentsByAMergedBranch(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), `case "$1" in
+  list) echo '[]' ;;
+esac`)
+	ctx := context.Background()
+	root := testutil.FixtureRepo(t, "hello-stack")
+	if _, err := d.client.AddProject(ctx, api.AddProjectRequest{Path: root}); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ := gitrepo.Open(root)
+	worktree := filepath.Join(t.TempDir(), "agent-01")
+	branch := "agentbox/agent-01"
+	if err := repo.AddWorktree(worktree, branch, "HEAD", "test"); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := repo.ResolveCommit("main")
+	if err := os.WriteFile(filepath.Join(worktree, "work.txt"), []byte("work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Git(t, worktree, "add", "work.txt")
+	testutil.Git(t, worktree, "commit", "--quiet", "-m", "work")
+	testutil.Git(t, root, "merge", "--quiet", "--ff-only", branch)
+	now := time.Now()
+	a := state.Agent{
+		Project: "hello-stack", Name: "agent-01", Instance: "ab-hello-stack-agent-01", AI: "none",
+		Branch: branch, BaseRef: "main", BaseCommit: base, Worktree: worktree,
+		Status: state.AgentReady, CreatedAt: now.Add(-3 * time.Hour),
+	}
+	if err := d.srv.store.AddAgent(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+
+	off := false
+	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{AutoCleanup: &off}); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.removeFinishedAgents(ctx, now)
+	if _, err := d.srv.store.Agent(ctx, a.Project, a.Name); err != nil {
+		t.Fatalf("removed with cleanup off: %v", err)
+	}
+	on, wait := true, 4*60*60
+	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{AutoCleanup: &on, AutoCleanupIdleSeconds: &wait}); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.removeFinishedAgents(ctx, now)
+	if _, err := d.srv.store.Agent(ctx, a.Project, a.Name); err != nil {
+		t.Fatalf("removed before its four hours' wait: %v", err)
+	}
+	d.srv.removeFinishedAgents(ctx, now.Add(2*time.Hour))
+	if _, err := d.srv.store.Agent(ctx, a.Project, a.Name); err == nil {
+		t.Fatal("the agent whose branch was merged is still there")
+	}
+	items, err := d.srv.store.ChatItems(ctx, a.Project, a.Name)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("chat = %d items, %v; want the cleanup's notice", len(items), err)
+	}
+	var notice api.ChatItem
+	_ = json.Unmarshal(items[0].Data, &notice)
+	if notice.Lifecycle != api.ChatLifecycleRemoved || !strings.Contains(notice.Text, "its branch agentbox/agent-01 was merged into main") {
+		t.Errorf("notice = %+v", notice)
 	}
 }

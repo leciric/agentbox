@@ -30,10 +30,13 @@ const (
 	// don't name one, and where a single-account setup lands.
 	DefaultAccount = "default"
 
-	tokenSuffix  = ".token"
-	loginSuffix  = ".login"
-	defaultFile  = "default-account"
-	legacyTokens = "claude-oauth-token" // single-account layout, before named accounts
+	tokenSuffix = ".token"
+	loginSuffix = ".login"
+	// identitySuffix is a GitHub account's commit identity, as GitHub gave
+	// it (GitHubIdentity).
+	identitySuffix = ".identity"
+	defaultFile    = "default-account"
+	legacyTokens   = "claude-oauth-token" // single-account layout, before named accounts
 )
 
 type Store struct {
@@ -444,9 +447,12 @@ func (s Store) SaveGitHubToken(account, token string) error {
 		return err
 	}
 	// A new token can belong to another GitHub user, so the login recorded for
-	// this account is stale until the caller saves the one it checked.
-	if err := os.Remove(s.GitHubLoginPath(account)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	// this account is stale until the caller saves the one it checked, and
+	// so is its identity until it is asked for again.
+	for _, path := range []string{s.GitHubLoginPath(account), s.gitHubIdentityPath(account)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if name, err := s.DefaultGitHubAccount(); err == nil && name == account {
 		// Either it already was the default, or it's the only account there is.
@@ -526,6 +532,48 @@ func (s Store) GitHubLogin(account string) (string, error) {
 		return "", nil
 	}
 	return strings.TrimSpace(string(b)), err
+}
+
+func (s Store) gitHubIdentityPath(account string) string {
+	return filepath.Join(s.GitHubDir(), account+identitySuffix)
+}
+
+// SaveGitHubIdentity remembers who an account is when it commits: JSON its
+// caller owns (github.Identity), asked of GitHub once per token so that
+// writing an agent's .gitconfig never waits on the network. Saving the
+// account's token again forgets it.
+func (s Store) SaveGitHubIdentity(account string, identity []byte) error {
+	account, err := s.gitHubAccountName(account)
+	if err != nil || account == "" {
+		return err
+	}
+	if err := os.MkdirAll(s.GitHubDir(), 0o700); err != nil {
+		return err
+	}
+	return writeTokenFile(s.gitHubIdentityPath(account), string(identity))
+}
+
+// GitHubIdentity is what SaveGitHubIdentity kept for an account, or nil when
+// nothing was. An empty account means the default one.
+func (s Store) GitHubIdentity(account string) ([]byte, error) {
+	account, err := s.gitHubAccountName(account)
+	if err != nil || account == "" {
+		return nil, err
+	}
+	b, err := os.ReadFile(s.gitHubIdentityPath(account))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// gitHubAccountName is account checked, or the default account's name for
+// "", "" when there is none.
+func (s Store) gitHubAccountName(account string) (string, error) {
+	if account == "" {
+		return s.DefaultGitHubAccount()
+	}
+	return account, ValidateAccount(account)
 }
 
 // GitHubAccounts lists the stored accounts, in name order.
@@ -635,6 +683,9 @@ func (s Store) RemoveGitHubAccount(name string) error {
 	if err := os.Remove(s.GitHubLoginPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	if err := os.Remove(s.gitHubIdentityPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	// The marker would point at nothing; let DefaultGitHubAccount pick again.
 	if marked, err := os.ReadFile(s.githubDefaultPath()); err == nil && strings.TrimSpace(string(marked)) == name {
 		if err := os.Remove(s.githubDefaultPath()); err != nil {
@@ -683,6 +734,12 @@ func (s Store) RenameGitHubAccount(old, name string) error {
 		return err
 	}
 	if err := os.Rename(s.GitHubLoginPath(old), s.GitHubLoginPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(s.gitHubIdentityPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(s.gitHubIdentityPath(old), s.gitHubIdentityPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if def == old {

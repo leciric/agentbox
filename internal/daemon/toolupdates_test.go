@@ -10,6 +10,7 @@ import (
 
 	"agentbox/internal/api"
 	"agentbox/internal/image"
+	"agentbox/internal/state"
 )
 
 // fakeNPM answers npm's latest tag with versions, by package.
@@ -38,17 +39,23 @@ func movedTools() []image.Tool {
 // waitToolUpdate polls Settings until the check that is running has ended.
 func waitToolUpdate(t *testing.T, d testDaemon) api.ToolAutoUpdate {
 	t.Helper()
+	return waitToolUpdateOf(t, d, func(s api.Settings) api.ToolAutoUpdate { return s.ClaudeCodeUpdate })
+}
+
+// waitToolUpdateOf is waitToolUpdate for the tool pick reads from Settings.
+func waitToolUpdateOf(t *testing.T, d testDaemon, pick func(api.Settings) api.ToolAutoUpdate) api.ToolAutoUpdate {
+	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		s, err := d.client.Settings(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if u := s.ClaudeCodeUpdate; !u.Checking && u.CheckedAt != nil {
+		if u := pick(s); !u.Checking && u.CheckedAt != nil {
 			return u
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the check never ended: %+v", s.ClaudeCodeUpdate)
+			t.Fatalf("the check never ended: %+v", pick(s))
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -74,14 +81,9 @@ func TestKeepClaudeCodeUpToDate(t *testing.T) {
 		t.Fatal(err)
 	}
 	pin := image.Overrides(nil).Version("claude")
-	if u := s.ClaudeCodeUpdate; u.On || u.Installed != pin || u.Pinned != pin || u.CheckedAt != nil {
-		t.Fatalf("before it's turned on: %+v", u)
-	}
-	on := true
-	if s, err = d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{ClaudeCodeAutoUpdate: &on}); err != nil {
-		t.Fatal(err)
-	} else if !s.ClaudeCodeUpdate.On || !s.ClaudeCodeUpdate.Checking {
-		t.Errorf("turning it on doesn't check at once: %+v", s.ClaudeCodeUpdate)
+	// Nobody chose: it's on, and the first check ran as the daemon started.
+	if u := s.ClaudeCodeUpdate; !u.On || u.Pinned != pin {
+		t.Fatalf("by default: %+v", u)
 	}
 	u := waitToolUpdate(t, d)
 	if u.Installed != "99.1.0" || u.Latest != "99.1.0" || u.Error != "" || u.Pinned != pin {
@@ -166,5 +168,142 @@ func TestClaudeCodeCheckOffline(t *testing.T) {
 	}
 	if u := waitToolUpdate(t, d); !strings.Contains(u.Error, "asking npm for the newest @anthropic-ai/claude-code") || u.Latest != "" {
 		t.Errorf("offline: %+v", u)
+	}
+}
+
+// A user who turned it off keeps it off when the daemon starts: no check runs.
+func TestClaudeCodeAutoUpdateOffSurvivesStart(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	pinned := image.ToolsFor(image.Components{})
+	d := startTestDaemon(t, root, toolsIncus(image.Version, image.Components{}, image.ToolsVersion(pinned), toolSpecs(pinned), withNext, ""),
+		testConfig{npmRegistry: fakeNPM(t, newerClaude).URL, setup: func(srv *Server) {
+			if err := srv.store.SetFlag(ctx, state.SettingClaudeCodeAutoUpdate, false); err != nil {
+				t.Error(err)
+			}
+		}})
+	s, err := d.client.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := s.ClaudeCodeUpdate; u.On || u.Checking {
+		t.Fatalf("explicitly off: %+v", u)
+	}
+	if got := d.srv.beginToolCheck(ctx, claudeAutoUpdate); got {
+		t.Error("a check began while it's off")
+	}
+}
+
+func codexOf(s api.Settings) api.ToolAutoUpdate { return s.CodexUpdate }
+
+// Keeping Codex up to date is on by default, like Claude Code's, and moves
+// Codex and codex-acp on npm's newest the same way.
+func TestKeepCodexUpToDate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	pinned := image.ToolsFor(image.Components{})
+	moved := image.Overrides{"codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}.Apply(pinned)
+	extra := withNext + `  rename) [ "$2" = agentbox-base-next ] && touch "$INCUS_LOG.updated" ;;
+`
+	d := startTestDaemon(t, root, toolsIncus(image.Version, image.Components{}, image.ToolsVersion(pinned), toolSpecs(pinned), extra,
+		imageConfig(image.Version, image.Components{}, image.ToolsVersion(moved), toolSpecs(moved))),
+		testConfig{npmRegistry: fakeNPM(t, map[string]string{
+			"@openai/codex": "99.1.0", "@agentclientprotocol/codex-acp": "99.0.0",
+			"@anthropic-ai/claude-code": image.Overrides(nil).Version("claude"), "@agentclientprotocol/claude-agent-acp": image.Overrides(nil).Version("npm:@agentclientprotocol/claude-agent-acp"),
+		}).URL})
+	s, err := d.client.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := s.CodexUpdate; !u.On || u.Pinned != image.Overrides(nil).Version("codex") {
+		t.Fatalf("by default: %+v", u)
+	}
+	u := waitToolUpdateOf(t, d, codexOf)
+	if u.Installed != "99.1.0" || u.Latest != "99.1.0" || u.Error != "" {
+		t.Errorf("after the update: %+v", u)
+	}
+	if !ranLine(incusLog(t, root), "rename agentbox-base-next agentbox-base") {
+		t.Error("the update never swapped the base")
+	}
+	o, _ := d.srv.store.ToolOverrides(ctx)
+	if o["codex"] != "99.1.0" || o["npm:@agentclientprotocol/codex-acp"] != "99.0.0" || o["claude"] != "" {
+		t.Errorf("recorded %v", o)
+	}
+	d.srv.jobs.wait()
+}
+
+// Versions put in tool_versions by hand, which the base already runs, become
+// Codex's own recorded versions at its first check, whatever Claude Code's
+// setting does, and a pin that has caught up with one just stops it counting.
+func TestCodexTakesOverRecordedVersions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	pinned := image.ToolsFor(image.Components{})
+	hand := image.Overrides{"codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}
+	moved := hand.Apply(pinned)
+	d := startTestDaemon(t, root, toolsIncus(image.Version, image.Components{}, image.ToolsVersion(moved), toolSpecs(moved), withNext, ""),
+		testConfig{npmRegistry: fakeNPM(t, map[string]string{
+			"@openai/codex": "99.1.0", "@agentclientprotocol/codex-acp": "99.0.0",
+			"@anthropic-ai/claude-code": image.Overrides(nil).Version("claude"), "@agentclientprotocol/claude-agent-acp": image.Overrides(nil).Version("npm:@agentclientprotocol/claude-agent-acp"),
+		}).URL, setup: func(srv *Server) {
+			for name, v := range hand {
+				if err := srv.store.SetToolVersion(ctx, state.ToolVersion{Name: name, Version: v}); err != nil {
+					t.Error(err)
+				}
+			}
+		}})
+	u := waitToolUpdateOf(t, d, codexOf)
+	if u.Installed != "99.1.0" || u.Latest != "99.1.0" || u.Error != "" {
+		t.Errorf("after the first check: %+v", u)
+	}
+	if o, _ := d.srv.store.ToolOverrides(ctx); o["codex"] != "99.1.0" || o["npm:@agentclientprotocol/codex-acp"] != "99.0.0" {
+		t.Errorf("the recorded versions changed: %v", o)
+	}
+	if ranLine(incusLog(t, root), "copy ") {
+		t.Error("the base already runs them, yet it was copied")
+	}
+
+	// Claude Code's setting off, then on, leaves Codex's versions alone.
+	for _, on := range []bool{false, true} {
+		if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{ClaudeCodeAutoUpdate: &on}); err != nil {
+			t.Fatal(err)
+		}
+		if on {
+			waitToolUpdate(t, d)
+		}
+		d.srv.jobs.wait()
+		if o, _ := d.srv.store.ToolOverrides(ctx); o["codex"] != "99.1.0" || o["npm:@agentclientprotocol/codex-acp"] != "99.0.0" {
+			t.Fatalf("Claude Code's setting (on=%v) changed Codex's versions: %v", on, o)
+		}
+	}
+
+	// A pin that catches up: a recorded version at it is no override, so the
+	// spec stays the pin's.
+	pin := image.Overrides(nil).Version("codex")
+	if got, want := (image.Overrides{"codex": pin}).Spec("codex"), image.Pin("codex"); got != want {
+		t.Fatalf("a recorded version at the pin gives %s, not %s", got, want)
+	}
+}
+
+// Turning Codex's setting off forgets Codex's versions and nobody else's.
+func TestCodexOffKeepsClaudeVersions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), imageIncus(image.Version, image.Components{}))
+	rows := map[string]string{"claude": "99.1.0", "codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}
+	for name, v := range rows {
+		if err := d.srv.store.SetToolVersion(ctx, state.ToolVersion{Name: name, Version: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	off := false
+	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{CodexAutoUpdate: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := d.srv.store.ToolOverrides(ctx); len(o) != 1 || o["claude"] != "99.1.0" {
+		t.Errorf("after turning Codex's off: %v", o)
 	}
 }

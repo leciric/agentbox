@@ -29,4 +29,17 @@ default=$user
 appendWindowsPath=false
 CONF
 
+# gh, which the daemon signs in to GitHub with (github.GHLogin), from
+# Ubuntu's universe; and zstd, which Incus imports the published base image
+# (a .tar.zst) with: without it the image is unpacked to a 3 GB .tar first
+# (haveZstd, internal/image).
+missing=
+command -v gh >/dev/null || missing="$missing gh"
+command -v zstd >/dev/null || missing="$missing zstd"
+if [ -n "$missing" ]; then
+	apt-get update -q
+	# shellcheck disable=SC2086 # one package a word
+	DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $missing
+fi
+
 echo "configured $user"

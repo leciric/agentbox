@@ -52,7 +52,7 @@ func setAutoStopIdle(t *testing.T, d testDaemon, on bool, idleTime time.Duration
 
 func instanceStatus(t *testing.T, d testDaemon) string {
 	t.Helper()
-	insts, err := d.srv.manager(nil).Incus.Instances(context.Background())
+	insts, err := d.srv.manager(nil).Runtime.Instances(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

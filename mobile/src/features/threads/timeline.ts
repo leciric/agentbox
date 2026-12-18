@@ -6,7 +6,7 @@ import type * as T from '../../shared/api.ts';
 import { isActive } from './thread.ts';
 
 export type Row =
-  | { kind: 'user' | 'assistant' | 'error' | 'note'; id: string; item: T.ChatItem }
+  | { kind: 'user' | 'assistant' | 'error' | 'note' | 'status'; id: string; item: T.ChatItem }
   | { kind: 'work'; id: string; items: T.ChatItem[]; live: boolean }
   | { kind: 'permission' | 'agentPermission'; id: string; item: T.ChatItem };
 
@@ -37,11 +37,24 @@ export function timelineRows(thread: T.ChatThread): Row[] {
       case 'assistant':
         if (it.text?.trim()) rows.push({ kind: 'assistant', id: it.id, item: it });
         break;
+      // A status question AgentBox answered instead of the agent.
+      case 'status':
+        if (it.status) rows.push({ kind: 'status', id: it.id, item: it });
+        break;
       case 'permission':
         rows.push({ kind: 'permission', id: it.id, item: it });
         break;
       case 'error':
         rows.push({ kind: 'error', id: it.id, item: it });
+        break;
+      case 'notice':
+        // What you wrote from a project's chat to one of its agents: your
+        // message, tagged with the agent.
+        if (it.to) {
+          rows.push({ kind: 'user', id: it.id, item: it });
+          break;
+        }
+        if (it.text?.trim()) rows.push({ kind: 'note', id: it.id, item: it });
         break;
       default:
         // A handoff, a message from another project's chat, a compaction:

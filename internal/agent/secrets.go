@@ -21,30 +21,42 @@ func (m *Manager) SecretsPath() string {
 	return "/home/" + m.User.Name + "/.config/agentbox/secrets.env"
 }
 
-// secretsFile renders what goes into one agent: its project's secrets and its
-// own. A lead has no machine, so it gets none — its adapter runs on the host,
-// where these would land in the user's own environment.
-func (m *Manager) secretsFile(ctx context.Context, a state.Agent) (string, error) {
+// secretValues is what one agent gets: its project's secrets and its own. A
+// lead has no machine, so it gets none — its adapter runs on the host, where
+// these would land in the user's own environment.
+func (m *Manager) secretValues(ctx context.Context, a state.Agent) ([]secrets.Value, error) {
 	if a.IsLead() {
-		return secrets.EnvFile(nil), nil
+		return nil, nil
 	}
-	values, err := m.Secrets.ForAgent(ctx, a.Project, a.Name)
+	return m.Secrets.ForAgent(ctx, a.Project, a.Name)
+}
+
+// secretsFile renders what goes into one agent's secrets file: only the
+// secrets opted into its environment have their value there (secrets.EnvFile).
+func (m *Manager) secretsFile(ctx context.Context, a state.Agent) (string, error) {
+	values, err := m.secretValues(ctx, a)
 	if err != nil {
 		return "", err
 	}
-	return secrets.EnvFile(values), nil
+	return secrets.EnvFile(values, m.secretProxyCAFile()), nil
 }
 
-// WriteSecrets writes an agent's secrets file, replacing what was there. It is
-// called when the agent is created or forked, when it starts, after a restore,
-// and whenever a secret it gets is added, changed or removed — so the file is
-// the whole set every time, and a removed secret really leaves.
+// WriteSecrets writes an agent's secrets file, replacing what was there, and
+// points the hosts its secrets are mapped to at the secret proxy. It is
+// called when the agent is created or forked, when it starts, after a
+// restore, and whenever a secret it gets is added, changed or removed — so
+// the file is the whole set every time, and a removed secret really leaves.
 func (m *Manager) WriteSecrets(ctx context.Context, a state.Agent) error {
-	content, err := m.secretsFile(ctx, a)
+	values, err := m.secretValues(ctx, a)
 	if err != nil {
 		return err
 	}
-	return m.Incus.WriteFile(ctx, a.Instance, m.SecretsPath(), []byte(content), m.User.UID, m.User.GID, 0o600)
+	content := secrets.EnvFile(values, m.secretProxyCAFile())
+	if err := m.Runtime.WriteFile(ctx, a.Instance, m.SecretsPath(), []byte(content), m.User.UID, m.User.GID, 0o600); err != nil {
+		return err
+	}
+	m.wireSecretProxy(ctx, a, values)
+	return nil
 }
 
 // RewriteSecrets writes the secrets file again for every running agent of a
@@ -64,7 +76,7 @@ func (m *Manager) RewriteSecrets(ctx context.Context, project string) error {
 		if a.IsLead() || a.Status != state.AgentReady {
 			continue
 		}
-		if inst, err := m.Incus.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
+		if inst, err := m.Runtime.Instance(ctx, a.Instance); err != nil || inst.Status != "Running" {
 			continue
 		}
 		if err := m.WriteSecrets(ctx, a); err != nil {

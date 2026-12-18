@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentBox Connect · AgentBox hub</title>
+{{template "style"}}
+<style>
+  .solo .panel input[type=text] { font: 600 18px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 9px 12px; width: 100%; margin-bottom: 12px; }
+  .warn { border-left: 3px solid var(--bad); padding-left: 10px; }
+  .code.long { font-size: 14px; letter-spacing: 0; overflow-wrap: anywhere; }
+  .stack { display: grid; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="solo">
+  <div class="brandmark">{{template "logo"}}<span>AgentBox hub</span></div>
+  <section class="panel">
+  {{if eq .Page "signin"}}
+    <h2>Sign in to the hub</h2>
+    {{if not .Claimed}}
+      <p>This hub has no owner yet: open the setup link it printed in its terminal first.</p>
+    {{else}}
+      <p>An AgentBox app is asking to sign in with your account on this hub. Sign in here first.</p>
+      <div class="stack">
+        {{if .Entra}}<a class="btn primary" href="/hub/auth/entra/login?next={{.Next}}">Sign in with Microsoft</a>{{end}}
+        {{if .GitHub}}<a class="btn{{if not .Entra}} primary{{end}}" href="/hub/auth/github/login?next={{.Next}}">Sign in with GitHub</a>{{end}}
+        <a class="btn{{if not (or .Entra .GitHub)}} primary{{end}}" href="/hub/connect?next={{.Next}}">Approve this browser from a device that's signed in</a>
+      </div>
+    {{end}}
+  {{else if eq .Page "authorize"}}
+    <h2>Sign in {{.Device}}?</h2>
+    <p>As <b>{{.User}}</b>. {{.Device}} will be able to reach every computer linked to your account on this hub. You can sign it out from any of them, or from the hub's Devices page.</p>
+    <p class="warn">Only continue if you started this sign-in yourself, just now. It goes back to {{.Back}}.</p>
+    <div class="row">
+      <form method="post">{{template "params" .}}<input type="hidden" name="decision" value="allow"><button class="primary">Sign in</button></form>
+      <form method="post">{{template "params" .}}<input type="hidden" name="decision" value="deny"><button>Cancel</button></form>
+    </div>
+  {{else if eq .Page "done"}}
+    <h2>Almost there</h2>
+    <p>Copy this code back into the app that asked:</p>
+    <div class="code long">{{.Code}}</div>
+  {{else if eq .Page "link"}}
+    {{if .Device}}
+      <h2>Link {{.Device}}?</h2>
+      <p>As <b>{{.User}}</b>. Your phones and computers signed in to this hub will reach it, each with its own session that the computer can end.</p>
+      <p class="warn">Only continue if <code>{{.Code}}</code> is the code that computer shows.</p>
+      <div class="row">
+        <form method="post" action="/connect/link"><input type="hidden" name="code" value="{{.Code}}"><input type="hidden" name="decision" value="allow"><button class="primary">Link it</button></form>
+        <form method="post" action="/connect/link"><input type="hidden" name="code" value="{{.Code}}"><input type="hidden" name="decision" value="deny"><button>Don't link it</button></form>
+      </div>
+    {{else}}
+      <h2>Link a computer</h2>
+      <p>Type the code AgentBox shows on the computer, signed in as <b>{{.User}}</b>.</p>
+      {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+      <form method="get" action="/connect/link">
+        <input type="text" name="code" placeholder="BCDF-GHJK" autocomplete="off" autocapitalize="characters" spellcheck="false" autofocus required>
+        <button class="primary">Continue</button>
+      </form>
+    {{end}}
+  {{else if eq .Page "linked"}}
+    {{if .Denied}}
+      <h2>{{.Device}} wasn't linked</h2>
+      <p>Nothing was shared with it. You can close this page.</p>
+    {{else}}
+      <h2>{{.Device}} is linked</h2>
+      <p>It finishes on its own in a few seconds. You can close this page.</p>
+    {{end}}
+  {{else}}
+    <h2>AgentBox Connect</h2>
+    <p class="error">{{.Error}}</p>
+    <a class="btn primary" href="/hub/">Back to the hub</a>
+  {{end}}
+  </section>
+  <div class="foot">AgentBox hub{{if .Version}} {{.Version}}{{end}}</div>
+</div>
+</body>
+</html>
+{{define "params"}}{{range $name, $value := .Params}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}{{end}}

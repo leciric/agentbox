@@ -3,12 +3,14 @@ package secrets_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"agentbox/internal/redact"
 	"agentbox/internal/secrets"
 	"agentbox/internal/state"
 )
@@ -177,22 +179,20 @@ func TestAgentSecretWinsOverTheProject(t *testing.T) {
 // holds quotes, newlines, a $ or a backslash has to arrive byte for byte, so
 // this checks the rendering against what a shell really reads back.
 func TestEnvFileQuoting(t *testing.T) {
+	env := secrets.Delivery{Env: true}
 	values := []secrets.Value{
-		{Name: "PLAIN", Value: "sk-simple"},
-		{Name: "SPACES", Value: "two words"},
-		{Name: "SINGLE_QUOTES", Value: `it's a 'quoted' key`},
-		{Name: "DOUBLE_QUOTES", Value: `say "hello"`},
-		{Name: "DOLLAR", Value: `$HOME and $(whoami) and ${x}`},
-		{Name: "BACKSLASH", Value: `C:\keys\id`},
-		{Name: "NEWLINES", Value: "-----BEGIN KEY-----\nline two\n-----END KEY-----"},
-		{Name: "BACKTICK", Value: "`id`"},
+		{Name: "PLAIN", Value: "sk-simple", Delivery: env},
+		{Name: "SPACES", Value: "two words", Delivery: env},
+		{Name: "SINGLE_QUOTES", Value: `it's a 'quoted' key`, Delivery: env},
+		{Name: "DOUBLE_QUOTES", Value: `say "hello"`, Delivery: env},
+		{Name: "DOLLAR", Value: `$HOME and $(whoami) and ${x}`, Delivery: env},
+		{Name: "BACKSLASH", Value: `C:\keys\id`, Delivery: env},
+		{Name: "NEWLINES", Value: "-----BEGIN KEY-----\nline two\n-----END KEY-----", Delivery: env},
+		{Name: "BACKTICK", Value: "`id`", Delivery: env},
 	}
-	file := secrets.EnvFile(values)
+	file := secrets.EnvFile(values, "")
 	if !strings.HasPrefix(file, "# Written by AgentBox") {
 		t.Errorf("the file should say who wrote it:\n%s", file)
-	}
-	if !strings.Contains(file, "Never print, commit or echo") {
-		t.Errorf("the file should carry the rule, where the agent will see it:\n%s", file)
 	}
 	if !strings.Contains(file, `export SINGLE_QUOTES='it'\''s a '\''quoted'\'' key'`) {
 		t.Errorf("single quotes aren't spliced the POSIX way:\n%s", file)
@@ -218,7 +218,7 @@ func TestEnvFileQuoting(t *testing.T) {
 
 	// An empty set still renders a usable file: sourcing it is a no-op, which
 	// is what an agent with no secrets gets.
-	empty := secrets.EnvFile(nil)
+	empty := secrets.EnvFile(nil, "")
 	if strings.Contains(empty, "export ") {
 		t.Errorf("an empty set exported something:\n%s", empty)
 	}
@@ -371,5 +371,170 @@ func TestSettingIsSealed(t *testing.T) {
 	}
 	if v, err := s.Setting(ctx, "tunnel_token"); err != nil || v != "" {
 		t.Fatalf("removed: %q, %v", v, err)
+	}
+}
+
+// TestPrecedenceAgentOverProjectOverGlobal is the rule every agent's
+// environment is built by: of secrets of one name, the agent's own wins over
+// its project's, which wins over the global one, and removing an override
+// gives back the next one out.
+func TestPrecedenceAgentOverProjectOverGlobal(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	set := func(project, agent, value string) {
+		t.Helper()
+		if _, err := s.Set(ctx, project, agent, "API_KEY", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := func(agent string) string {
+		t.Helper()
+		values, err := s.ForAgent(ctx, "pawly", agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := s.Resolve(ctx, "pawly", agent, "API_KEY")
+		for _, v := range values {
+			if v.Name == "API_KEY" {
+				if err != nil || resolved != v.Value {
+					t.Errorf("Resolve(%s) = %q, %v; ForAgent gives %q", agent, resolved, err, v.Value)
+				}
+				return v.Value
+			}
+		}
+		if err == nil {
+			t.Errorf("Resolve(%s) = %q; ForAgent gives nothing", agent, resolved)
+		}
+		return ""
+	}
+
+	set(state.GlobalProject, "", "global")
+	if v := got("agent-01"); v != "global" {
+		t.Errorf("global only: agent-01 gets %q, want the global value", v)
+	}
+	if names, err := s.NamesForAgent(ctx, "pawly", "agent-01"); err != nil || len(names) != 1 || names[0] != "API_KEY" {
+		t.Errorf("NamesForAgent() = %v, %v; want the global name", names, err)
+	}
+	if list, err := s.List(ctx, state.GlobalProject, ""); err != nil || len(list) != 1 || list[0].Scope() != state.ScopeGlobal {
+		t.Errorf("List(global) = %+v, %v", list, err)
+	}
+
+	set("pawly", "", "project")
+	if v := got("agent-01"); v != "project" {
+		t.Errorf("project over global: agent-01 gets %q, want the project's", v)
+	}
+	if v, _ := s.ForAgent(ctx, "other", "agent-01"); len(v) != 1 || v[0].Value != "global" {
+		t.Errorf("another project's agent = %+v; want the global value, untouched by pawly's", v)
+	}
+
+	set("pawly", "agent-01", "agent")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("agent over project and global: agent-01 gets %q, want its own", v)
+	}
+	if v := got("agent-02"); v != "project" {
+		t.Errorf("agent-02, with no own, gets %q; want the project's", v)
+	}
+	// Setting the global again doesn't climb over either override.
+	set(state.GlobalProject, "", "global-2")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("a changed global replaced the agent's own: %q", v)
+	}
+
+	// Removing each override falls back to the next scope out.
+	if err := s.Remove(ctx, "pawly", "agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "project" {
+		t.Errorf("after removing the agent's own: %q, want the project's", v)
+	}
+	if err := s.Remove(ctx, "pawly", "", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "global-2" {
+		t.Errorf("after removing the project's: %q, want the global", v)
+	}
+	// An agent override straight over the global, removed, also falls back.
+	set("pawly", "agent-01", "agent")
+	if v := got("agent-01"); v != "agent" {
+		t.Errorf("agent over global: %q", v)
+	}
+	if err := s.Remove(ctx, "pawly", "agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "global-2" {
+		t.Errorf("after removing the agent's own over a global: %q, want the global", v)
+	}
+	if err := s.Remove(ctx, state.GlobalProject, "", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if v := got("agent-01"); v != "" {
+		t.Errorf("after removing the global too: %q, want nothing", v)
+	}
+}
+
+// TestOwnDoesNotInherit keeps the code that copies a project's secrets from
+// taking a global one for the project's.
+func TestOwnDoesNotInherit(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, state.GlobalProject, "", "API_KEY", "global"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Own(ctx, "pawly", "", "API_KEY"); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("Own(project) = %v; want not found, the global isn't the project's", err)
+	}
+	if v, err := s.Resolve(ctx, "pawly", "", "API_KEY"); err != nil || v != "global" {
+		t.Errorf("Resolve(project) = %q, %v; want the global", v, err)
+	}
+	if _, err := s.Set(ctx, state.GlobalProject, "agent-01", "API_KEY", "x"); err == nil {
+		t.Error("an agent secret with no project was stored")
+	}
+}
+
+// TestWideConnectorTokenIsNotGlobal: an AgentBox-wide connector keeps its
+// token as the secret of no project (connectors.Service.SetSecret), which the
+// relay on the host sends as a header. It is not a global secret: no agent's
+// environment gets it, and the global list doesn't show it.
+func TestWideConnectorTokenIsNotGlobal(t *testing.T) {
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, "", "", "NOTION_TOKEN", "connector-token"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.ForAgent(ctx, "pawly", "agent-01"); err != nil || len(v) != 0 {
+		t.Errorf("ForAgent() = %+v, %v; a wide connector's token reached an agent", v, err)
+	}
+	if names, _ := s.NamesForAgent(ctx, "pawly", "agent-01"); len(names) != 0 {
+		t.Errorf("NamesForAgent() = %v; want none", names)
+	}
+	if list, _ := s.List(ctx, state.GlobalProject, ""); len(list) != 0 {
+		t.Errorf("List(global) = %+v; the connector's token isn't a global secret", list)
+	}
+	if v, err := s.Resolve(ctx, "", "", "NOTION_TOKEN"); err != nil || v != "connector-token" {
+		t.Errorf("Resolve(wide connector) = %q, %v", v, err)
+	}
+}
+
+// Not parallel: what redact knows is the process's.
+func TestSetAndLearnAllTeachTheMasker(t *testing.T) {
+	redact.ForgetAll()
+	t.Cleanup(redact.ForgetAll)
+	s, _, _ := store(t)
+	ctx := context.Background()
+	if _, err := s.Set(ctx, "p", "", "API_KEY", "made-up-value-123"); err != nil {
+		t.Fatal(err)
+	}
+	if got := redact.Mask("key made-up-value-123"); got != "key ‹secret:API_KEY›" {
+		t.Errorf("after Set: %q", got)
+	}
+	if _, err := s.Set(ctx, state.GlobalProject, "", "GLOBAL_KEY", "made-up-global-456"); err != nil {
+		t.Fatal(err)
+	}
+	redact.ForgetAll()
+	if err := s.LearnAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := redact.Mask("made-up-value-123 made-up-global-456"); got != "‹secret:API_KEY› ‹secret:GLOBAL_KEY›" {
+		t.Errorf("after LearnAll: %q", got)
 	}
 }

@@ -1,12 +1,10 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"agentbox/internal/cursor"
@@ -33,20 +31,27 @@ func (m *Manager) CursorHelper(ctx context.Context, status func(string)) (cursor
 		return cursor.Helper{}, err
 	}
 	home := m.cursorHome()
-	if m.cursorSDKVersion() != cursor.SDKVersion() {
+	prefix := npmPrefix{root: home}
+	broken := prefix.problem()
+	if m.cursorSDKVersion() != cursor.SDKVersion() || broken != nil {
+		if broken != nil {
+			m.logf("Cursor's SDK's install is broken, installing it again: %v", broken)
+		}
 		status("Installing Cursor's SDK, once for this machine")
 		if err := os.MkdirAll(home, 0o700); err != nil {
 			return cursor.Helper{}, err
 		}
-		cmd := exec.CommandContext(ctx, filepath.Join(nodeBin, "npm"), "install", "--silent", "--no-fund", "--no-audit", "--prefix", home, "@cursor/sdk@"+cursor.SDKVersion())
-		cmd.Env = append(m.installEnv(), "PATH="+nodeBin+string(os.PathListSeparator)+os.Getenv("PATH")+string(os.PathListSeparator)+systemPath)
-		var out bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &out, &out
-		if err := cmd.Run(); err != nil {
-			return cursor.Helper{}, installError("@cursor/sdk", err, out.String(), ctx)
+		err := prefix.install(ctx, npmInstall{
+			NPM: filepath.Join(nodeBin, "npm"), Env: m.npmEnv(nodeBin), Pkg: "@cursor/sdk@" + cursor.SDKVersion(), What: "@cursor/sdk", Fresh: broken != nil,
+			Check: func(nodeModules string) error {
+				return manifestProblem(filepath.Join(nodeModules, "@cursor", "sdk"))
+			},
+		})
+		if err != nil {
+			return cursor.Helper{}, err
 		}
 		if got := m.cursorSDKVersion(); got != cursor.SDKVersion() {
-			return cursor.Helper{}, fmt.Errorf("installing @cursor/sdk: it reported success but %s has %q: %s", home, got, tail(out.String()))
+			return cursor.Helper{}, fmt.Errorf("installing @cursor/sdk: it reported success but %s has %q", home, got)
 		}
 	}
 	// Written every time, so the script always matches this binary.

@@ -3,6 +3,8 @@ package state
 import (
 	"context"
 	"time"
+
+	"agentbox/internal/redact"
 )
 
 // AgentEvent is one thing an agent of a project reported — it was created, it
@@ -25,6 +27,7 @@ type AgentEvent struct {
 const keepAgentEvents = 500
 
 func (s *Store) AddAgentEvent(ctx context.Context, ev AgentEvent) error {
+	ev.Data, _ = redact.MaskJSON(ev.Data) // a finish summary is the agent's last message
 	_, err := s.db.ExecContext(ctx,
 		`INSERT INTO agent_events (id, project, agent, created_at, data) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET data = excluded.data`,

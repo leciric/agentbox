@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"agentbox/internal/agent"
+	"agentbox/internal/agentrt"
 	"agentbox/internal/api"
 	"agentbox/internal/credentials"
 	"agentbox/internal/gitrepo"
@@ -155,7 +157,7 @@ func setup(t *testing.T, inc incus.Client) fixture {
 	return fixture{
 		m: &agent.Manager{
 			Store:   st,
-			Incus:   inc,
+			Runtime: agentrt.Incus{Client: inc},
 			Paths:   paths.Paths{Config: t.TempDir(), Data: t.TempDir()},
 			Creds:   credentials.Store{Dir: t.TempDir()},
 			Secrets: secrets.Store{State: st, KeyPath: filepath.Join(t.TempDir(), "secrets.key")},
@@ -469,7 +471,12 @@ func TestChatChoicesRefusesWhatCouldNotApply(t *testing.T) {
 		wantErr       string
 	}{
 		{name: "nothing chosen", ai: "claude"},
-		{name: "a model for a Codex agent", ai: "codex", model: choice("haiku"), wantErr: "Claude Code settings"},
+		// Codex takes its own model and reasoning effort (codex-acp's
+		// "model" and "reasoning_effort"), as `agentbox create --ai codex
+		// --model` asks for.
+		{name: "a model for a Codex agent", ai: "codex", model: choice("gpt-6.3-astra")},
+		{name: "a model and effort for a Codex agent", ai: "codex", model: choice("gpt-6.3-astra"), effort: choice("xhigh")},
+		{name: "an empty Codex model", ai: "codex", model: choice(" "), wantErr: "an empty model isn't a choice"},
 		{name: "an effort for a shell-only agent", ai: "none", effort: choice("low"), wantErr: "no AI tool"},
 		{name: "an empty model", ai: "claude", model: choice(""), wantErr: "an empty model isn't a choice"},
 		{name: "an empty effort", ai: "claude", effort: choice("  "), wantErr: "an empty effort isn't a choice"},
@@ -504,6 +511,7 @@ func TestCreateUsesProjectBase(t *testing.T) {
   query)
     case "$2" in
       */ab-hello-stack-base/snapshots) echo '["/1.0/instances/ab-hello-stack-base/snapshots/ready"]' ;;
+      */ab-hello-stack-base/snapshots/ready) echo '{"config": {}, "devices": {}}' ;;
       */ab-hello-stack-base) echo '{"config": {"user.agentbox.saved-from": "hello-stack/agent-01", "user.agentbox.saved-at": "2026-09-12T10:00:00Z"}}' ;;
       *) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
     esac ;;
@@ -596,8 +604,8 @@ func TestClaudeAccountResolution(t *testing.T) {
 }
 
 // TestClaudeAccountAllowList: a project limited to some accounts has
-// every level of the resolution refused outside that list, the machine's
-// default included, and the error names the accounts it may use. Moving an
+// every account asked for refused outside that list, and the error names the
+// accounts it may use; with none asked for, it gets one it allows. Moving an
 // agent and a fork go through the same ClaudeAccountFor, and so does the lead.
 func TestClaudeAccountAllowList(t *testing.T) {
 	f := setup(t, fakeIncus(t, `exit 0`))
@@ -620,9 +628,11 @@ func TestClaudeAccountAllowList(t *testing.T) {
 			t.Errorf("%s: %v, want it refused naming work and spare", what, err)
 		}
 	}
-	// The machine's default, personal, is outside the list.
-	_, err = f.m.ClaudeAccountFor(p, "")
-	refused("the machine's default", err)
+	// The machine's default, personal, is outside the list: a project that
+	// names none gets the first account it allows instead.
+	if got, err := f.m.ClaudeAccountFor(p, ""); got != "work" || err != nil {
+		t.Errorf("with the machine's default outside the list = %q, %v; want work", got, err)
+	}
 	_, err = f.m.ClaudeAccountFor(p, "personal")
 	refused("an account asked for", err)
 	if got, err := f.m.ClaudeAccountFor(p, "spare"); got != "spare" || err != nil {
@@ -634,8 +644,6 @@ func TestClaudeAccountAllowList(t *testing.T) {
 	}
 	_, err = f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "claude", ClaudeAccount: "personal"})
 	refused("creating an agent", err)
-	_, err = f.m.EnsureLead(ctx, "hello-stack")
-	refused("the lead", err)
 
 	if err := f.st.SetProjectClaudeAccount(ctx, "hello-stack", "work"); err != nil {
 		t.Fatal(err)
@@ -645,6 +653,45 @@ func TestClaudeAccountAllowList(t *testing.T) {
 	}
 	if got, err := f.m.ClaudeAccountFor(p, ""); got != "work" || err != nil {
 		t.Errorf("the project's account = %q, %v", got, err)
+	}
+}
+
+// TestToolAccountAllowList: Codex's and OpenCode's accounts are limited by
+// the project's lists like Claude Code's, for agents, forks and the lead.
+func TestToolAccountAllowList(t *testing.T) {
+	f := setup(t, fakeIncus(t, `exit 0`))
+	ctx := context.Background()
+	for _, account := range []string{"default", "work", "home"} {
+		if err := f.m.Creds.SaveToolAccount("codex", "", account, []byte(`{"tokens": {}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.m.Creds.SaveToolAccount("opencode", "anthropic", account, []byte(`{"type": "api", "key": "sk-`+account+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.st.SetProjectToolAccounts(ctx, "hello-stack", state.ProjectAccountsChange{Allowed: map[string][]string{"codex": {"work", "home"}, "opencode/anthropic": {"home"}}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.st.Project(ctx, "hello-stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.CheckLogin("codex", p, agent.Logins{Codex: "default"}); err == nil ||
+		!strings.Contains(err.Error(), `may only use the Codex accounts work, home, not "default"`) {
+		t.Errorf("an account outside the list: %v", err)
+	}
+	// None named: the machine's default isn't allowed, so the first that is.
+	if got, err := f.m.CheckLogin("codex", p, agent.Logins{}); got.Codex != "work" || err != nil {
+		t.Errorf("none named = %+v, %v; want work", got, err)
+	}
+	if got, err := f.m.CheckLogin("codex", p, agent.Logins{Codex: "home"}); got.Codex != "home" || err != nil {
+		t.Errorf("an allowed account = %+v, %v", got, err)
+	}
+	if _, err := f.m.CheckLogin("opencode", p, agent.Logins{OpenCode: state.AccountMap{"anthropic": "work"}}); err == nil || !strings.Contains(err.Error(), "OpenCode (anthropic) accounts home") {
+		t.Errorf("an OpenCode account outside the list: %v", err)
+	}
+	if got, err := f.m.CheckLogin("opencode", p, agent.Logins{}); got.OpenCode["anthropic"] != "home" || err != nil {
+		t.Errorf("OpenCode with none named = %+v, %v; want home", got, err)
 	}
 }
 
@@ -835,32 +882,33 @@ func codexLogin(t *testing.T, f fixture) {
 // Codex is optional in the base image, so an agent asking for it on an image
 // built without it is refused before anything is copied, with the words Setup
 // uses for the same thing.
+// Codex is in every image; a base from before has it once its tools update
+// added it, and an agent asking for it before then is refused.
 func TestCreateChecksCodexIsInTheImage(t *testing.T) {
-	base := func(codex string) incus.Client {
+	base := func(tools string) incus.Client {
 		return fakeIncus(t, `case "$1" in
   query)
     case "$2" in
       */snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
-      *) echo '{"config": {"user.agentbox.with-codex": "`+codex+`"}, "devices": {}}' ;;
+      *) echo '{"config": {"user.agentbox.with-codex": "0", "user.agentbox.tools": "`+tools+`"}, "devices": {}}' ;;
     esac ;;
-  list) echo '[{"name": "agentbox-base", "config": {"user.agentbox.with-codex": "`+codex+`"}}]' ;;
+  list) echo '[{"name": "agentbox-base", "config": {"user.agentbox.with-codex": "0", "user.agentbox.tools": "`+tools+`"}}]' ;;
   copy) echo "Error: copied, which is as far as this test goes" >&2; exit 1 ;;
 esac
 exit 0`)
 	}
 	ctx := context.Background()
 
-	f := setup(t, base("0"))
+	f := setup(t, base(image.Pin("claude")))
 	codexLogin(t, f)
 	_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"})
-	if err == nil || !strings.Contains(err.Error(), image.CodexMissing) {
+	if err == nil || !strings.Contains(err.Error(), image.CodexComing) {
 		t.Errorf("Codex on an image without it: %v", err)
 	}
-	// A tool the image always has is not refused, and neither is Codex once
-	// the image has been built with it.
-	f = setup(t, base("1"))
+	// Once the tools update added it, whatever with-codex says, it isn't.
+	f = setup(t, base(image.Pin("claude")+" "+image.Pin("codex")))
 	codexLogin(t, f)
-	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"}); err == nil || strings.Contains(err.Error(), image.CodexMissing) {
+	if _, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"}); err == nil || strings.Contains(err.Error(), image.CodexComing) {
 		t.Errorf("Codex on an image with it: %v", err)
 	}
 }
@@ -933,9 +981,75 @@ func TestOpenCodeReady(t *testing.T) {
 // session starts, and never mixed up with Claude Code's settings. OpenCode has
 // no effort at all, and no installation-wide model either — only what was
 // chosen for this one agent is stored.
+func TestCodexAgentModelAndEffortAreStored(t *testing.T) {
+	f := setup(t, fakeIncus(t, `case "$1" in
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.7"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.8"}]}}}},{"name":"ab-hello-stack-agent-05","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.9"}]}}}}]' ;;
+  query)
+    case "$2" in
+      */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
+      */snapshots) echo '[]' ;;
+      *) echo '{"config": {"user.agentbox.tools": "`+image.Pin("codex")+`"}, "devices": {}, "status": "Running", "state": {"network": {"eth0": {"addresses": [{"family": "inet", "address": "10.0.0.5"}]}}}}' ;;
+    esac ;;
+esac
+exit 0`))
+	ctx := context.Background()
+	choice := func(v string) *string { return &v }
+	if err := f.m.Creds.SaveToolAccount("codex", "", "work", []byte(`{"OPENAI_API_KEY":"sk-test"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.m.CodexReady() {
+		t.Error("CodexReady with a Codex account named work")
+	}
+	options := func(a state.Agent) map[string]string {
+		t.Helper()
+		chat, err := f.st.Chat(ctx, a.Project, a.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return chat.Options
+	}
+
+	// The model and effort chosen are stored under codex-acp's own option
+	// ids, for the chat to set when the session starts.
+	chosen, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex", CodexAccount: "work", Model: choice("gpt-6.3-astra"), Effort: choice("xhigh")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(chosen); got["model"] != "gpt-6.3-astra" || got[agent.CodexEffortOption] != "xhigh" || got["effort"] != "" {
+		t.Errorf("with a Codex model and effort chosen: %+v", got)
+	}
+	// Nothing chosen: Codex's own configuration decides, and nothing of
+	// Claude Code's is seeded.
+	if err := f.st.SetSetting(ctx, state.SettingDefaultClaudeModel, "sonnet"); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(plain); len(got) != 0 {
+		t.Errorf("with nothing chosen: %+v, want nothing stored", got)
+	}
+
+	// With Codex's catalog known, an effort the model doesn't take is
+	// refused here: codex-acp would drop it without a word.
+	if err := f.st.SetSetting(ctx, state.SettingCodexModelChoices, `[{"value":"gpt-5.5","efforts":["low","medium","high","xhigh"]}]`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-5.5"), choice("ultra")); err == nil || !strings.Contains(err.Error(), "takes low, medium, high, xhigh") {
+		t.Errorf("an effort gpt-5.5 lacks: %v", err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-5.5"), choice("high")); err != nil {
+		t.Errorf("an effort gpt-5.5 takes: %v", err)
+	}
+	if err := f.m.ChatChoices(ctx, "codex", choice("gpt-7-unlisted"), choice("ultra")); err != nil {
+		t.Errorf("a model the catalog doesn't know is Codex's to judge: %v", err)
+	}
+}
+
 func TestOpenCodeAgentModelIsStored(t *testing.T) {
 	f := setup(t, fakeIncus(t, `case "$1" in
-  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}}]' ;;
+  list) echo '[{"name":"ab-hello-stack-agent-01","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.5"}]}}}},{"name":"ab-hello-stack-agent-02","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.6"}]}}}},{"name":"ab-hello-stack-agent-03","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.7"}]}}}},{"name":"ab-hello-stack-agent-04","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.8"}]}}}},{"name":"ab-hello-stack-agent-05","status":"Running","state":{"network":{"eth0":{"addresses":[{"family":"inet","address":"10.0.0.9"}]}}}}]' ;;
   query)
     case "$2" in
       */agentbox-base/snapshots) echo '["/1.0/instances/agentbox-base/snapshots/ready"]' ;;
@@ -985,6 +1099,40 @@ exit 0`))
 	}
 	if err := f.m.ChatChoices(ctx, "opencode", nil, choice("high")); err == nil || !strings.Contains(err.Error(), "Claude Code setting") {
 		t.Errorf("an effort for an OpenCode agent: %v", err)
+	}
+
+	// A project on OpenCode gives its model and mode to its OpenCode agents,
+	// and none of them to a Claude Code one.
+	if err := f.st.SetProjectAgentDefaults(ctx, "hello-stack", state.ProjectAgentDefaults{Tool: choice("opencode"), Model: choice("openrouter/kimi"), Mode: choice("plan")}); err != nil {
+		t.Fatal(err)
+	}
+	project, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(project); got["model"] != "openrouter/kimi" || got["plan"] != "true" {
+		t.Errorf("on the project's defaults: %+v", got)
+	}
+	if err := f.m.Creds.SaveClaudeToken("dev", "sk-ant-oat01-dev"); err != nil {
+		t.Fatal(err)
+	}
+	claude, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(claude); got["model"] != "sonnet" || got["plan"] != "" {
+		t.Errorf("a Claude Code agent of an OpenCode project: %+v", got)
+	}
+	// And on Claude Code, the project's effort and mode come before Settings'.
+	if err := f.st.SetProjectAgentDefaults(ctx, "hello-stack", state.ProjectAgentDefaults{Tool: choice("claude"), Effort: choice("low"), Mode: choice("standard")}); err != nil {
+		t.Fatal(err)
+	}
+	claude, err = f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options(claude); got["model"] != "sonnet" || got["effort"] != "low" || got[state.ChatOptionModeKind] != "standard" {
+		t.Errorf("a Claude Code agent of a Claude Code project: %+v", got)
 	}
 }
 
@@ -1096,5 +1244,76 @@ func TestListNeverCallsAFinishedCreateIncomplete(t *testing.T) {
 	}
 	if len(statuses) != 1 || statuses[0].State == "incomplete" {
 		t.Fatalf("List() = %+v, want a ready agent, not incomplete", statuses)
+	}
+}
+
+// An agent asked for while the base image isn't ready is listed at once,
+// with its worktree, and its machine is made once AwaitImage returns; a
+// failed wait rolls it back the way a failed copy does.
+func TestCreateWaitsForTheImage(t *testing.T) {
+	f := setup(t, fakeIncus(t, `case "$1" in
+  query) if [ -f "$ROOT.built" ]; then echo '["/1.0/instances/agentbox-base/snapshots/ready"]'; else echo '[]'; fi ;;
+  copy) echo copy >>"$ROOT.copied"; echo "Error: simulated copy failure" >&2; exit 1 ;;
+esac`))
+	root := f.repo.Root
+	t.Setenv("ROOT", root)
+	ctx := context.Background()
+
+	waiting := make(chan state.Agent, 1)
+	ready := make(chan error)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", AwaitImage: func(ctx context.Context, a state.Agent) error {
+			waiting <- a
+			err := <-ready
+			if err == nil {
+				err = os.WriteFile(root+".built", nil, 0o644)
+			}
+			return err
+		}})
+		done <- err
+	}()
+	a := <-waiting
+	got, err := f.st.Agent(ctx, "hello-stack", a.Name)
+	if err != nil || got.Status != state.AgentCreating {
+		t.Fatalf("while it waits: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(a.Worktree); err != nil {
+		t.Errorf("its worktree isn't there while it waits: %v", err)
+	}
+	if _, err := os.Stat(root + ".copied"); !os.IsNotExist(err) {
+		t.Error("its machine was copied before the image was ready")
+	}
+	ready <- nil
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "simulated copy failure") {
+		t.Fatalf("Create() = %v, want it to go on to the copy", err)
+	}
+	if _, err := os.Stat(root + ".copied"); err != nil {
+		t.Errorf("no copy once the image was ready: %v", err)
+	}
+
+	// Waiting fails: nothing is left of it.
+	_ = os.Remove(root + ".built")
+	_ = os.Remove(root + ".copied")
+	go func() {
+		_, err := f.m.Create(ctx, "hello-stack", agent.CreateOptions{AI: "none", AwaitImage: func(ctx context.Context, a state.Agent) error {
+			waiting <- a
+			return <-ready
+		}})
+		done <- err
+	}()
+	a = <-waiting
+	ready <- errors.New("the base image build failed")
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "base image: the base image build failed") {
+		t.Fatalf("Create() = %v, want the wait's failure", err)
+	}
+	if agents, _ := f.st.Agents(ctx, ""); len(agents) != 0 {
+		t.Errorf("agents left after the wait failed: %+v", agents)
+	}
+	if _, err := os.Stat(a.Worktree); !os.IsNotExist(err) {
+		t.Errorf("worktree left after the wait failed (stat: %v)", err)
+	}
+	if _, err := os.Stat(root + ".copied"); !os.IsNotExist(err) {
+		t.Error("a machine was copied though the image never came")
 	}
 }

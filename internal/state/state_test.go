@@ -96,6 +96,7 @@ func TestProjects(t *testing.T) {
 	p.ConsolidationModel = state.DefaultConsolidationModel // filled in by AddProject
 	p.BranchPrefix = state.DefaultBranchPrefix             // filled in by AddProject
 	p.DisplayName = "pawly"                                // filled in by AddProject
+	p.AccountProfile, p.AccountProfileName = 1, "Default"  // filled in by AddProject
 	if !reflect.DeepEqual(got, p) {
 		t.Errorf("Project() = %+v, want %+v", got, p)
 	}
@@ -262,6 +263,82 @@ func TestContextBudgetDefaultMatchesMemory(t *testing.T) {
 	if p.ContextBudget != memory.DefaultBudgetTokens {
 		t.Errorf("the context_budget column defaults to %d, but memory.DefaultBudgetTokens is %d",
 			p.ContextBudget, memory.DefaultBudgetTokens)
+	}
+}
+
+func TestSetProjectCommitIdentity(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "pawly", "Dev W", "dev@work.example"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.CommitName != "Dev W" || p.CommitEmail != "dev@work.example" {
+		t.Errorf("Project: %q <%s>", p.CommitName, p.CommitEmail)
+	}
+	if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].CommitEmail != "dev@work.example" {
+		t.Errorf("Projects: %+v", ps)
+	}
+	if err := st.SetProjectCommitIdentity(ctx, "nope", "", ""); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
+	}
+}
+
+// A project's finish reviewer: its model, and how many times it sends work
+// back, the default until set and never when set to -1.
+func TestSetProjectReviewer(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.ReviewModel != "" || p.RoundsOfReview() != state.DefaultReviewRounds {
+		t.Errorf("a new project: %q, %d rounds", p.ReviewModel, p.RoundsOfReview())
+	}
+	for _, tc := range []struct{ stored, rounds int }{{-1, 0}, {3, 3}, {9, state.MaxReviewRounds}, {0, state.DefaultReviewRounds}} {
+		if err := st.SetProjectReviewer(ctx, "pawly", "opus", tc.stored); err != nil {
+			t.Fatal(err)
+		}
+		if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].ReviewModel != "opus" || ps[0].RoundsOfReview() != tc.rounds {
+			t.Errorf("stored %d: %+v, want %d rounds", tc.stored, ps, tc.rounds)
+		}
+	}
+	if err := st.SetProjectReviewer(ctx, "nope", "", 0); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
+	}
+}
+
+func TestSetProjectFinishCheck(t *testing.T) {
+	ctx := context.Background()
+	st := open(t, filepath.Join(t.TempDir(), "state.db"))
+	if err := st.AddProject(ctx, state.Project{Name: "pawly", Root: "/src/pawly"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "" || p.FinishCheckSet {
+		t.Errorf("a new project: %q set=%v, want the default", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "make check", true); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "make check" || !p.FinishCheckSet {
+		t.Errorf("Project: %q set=%v", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := st.Projects(ctx); len(ps) != 1 || ps[0].FinishCheck != "" || !ps[0].FinishCheckSet {
+		t.Errorf("turned off: %+v", ps)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "pawly", "ignored", false); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Project(ctx, "pawly"); p.FinishCheck != "" || p.FinishCheckSet {
+		t.Errorf("back to the default: %q set=%v", p.FinishCheck, p.FinishCheckSet)
+	}
+	if err := st.SetProjectFinishCheck(ctx, "nope", "x", true); !errors.Is(err, state.ErrNotFound) {
+		t.Errorf("unknown project: got %v, want ErrNotFound", err)
 	}
 }
 

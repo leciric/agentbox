@@ -7,8 +7,11 @@ import { StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { restoreLanguage } from './lib/i18n';
 import { restoreMode } from './lib/theme';
+import { reloadOnce } from './web/boot';
+import { BootFailed } from './web/BootFailed';
 import { currentWebTarget, followPhoneEvents, installWebBridge, lan } from './web/bridge';
 import { currentSession, NotPaired, pairFromURL } from './web/PhonePair';
+import { registerShell } from './web/pwa';
 import { SignIn } from './web/SignIn';
 
 installWebBridge();
@@ -23,16 +26,51 @@ restoreLanguage();
 const container = document.getElementById('root')!;
 let root: Root | undefined = createRoot(container);
 
+// A script loaded on demand that's gone, as after the hub is upgraded under
+// an open page, would leave it blank: it's loaded again, once (web/boot.ts).
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadOnce(sessionStorage, () => location.reload())) event.preventDefault();
+});
+
+// failed shows why the page couldn't start, rather than nothing.
+function failed(err: unknown): void {
+  console.error('AgentBox:', err);
+  if (root === undefined) root = createRoot(container);
+  root.render(
+    <StrictMode>
+      <BootFailed error={err instanceof Error ? err.message : String(err)} />
+    </StrictMode>,
+  );
+}
+
 async function start(): Promise<void> {
   // The app renders into a fresh root; main.tsx creates it.
   root?.unmount();
   root = undefined;
-  await import('./main');
+  try {
+    await import('./main');
+  } catch (err) {
+    if (!reloadOnce(sessionStorage, () => location.reload())) failed(err);
+  }
 }
 
 async function bootPhone(): Promise<void> {
+  registerShell();
   const paired = await pairFromURL();
-  const session = paired?.session ?? (await currentSession().catch(() => null));
+  // Not reaching the daemon isn't being unpaired: the installed app opens
+  // offline from its cache (web/sw.ts), and tries again once back online, or
+  // when it's opened again.
+  let unreachable: string | undefined;
+  const session =
+    paired?.session ??
+    (await currentSession().catch((err: unknown) => {
+      unreachable = err instanceof Error ? err.message : String(err);
+      window.addEventListener('online', () => location.reload());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') location.reload();
+      });
+      return null;
+    }));
   if (session) {
     root?.unmount();
     root = undefined;
@@ -46,7 +84,7 @@ async function bootPhone(): Promise<void> {
   });
   root!.render(
     <StrictMode>
-      <NotPaired error={paired?.error} />
+      <NotPaired error={paired?.error} unreachable={unreachable} />
     </StrictMode>,
   );
 }
@@ -62,4 +100,4 @@ async function boot(): Promise<void> {
   );
 }
 
-void boot();
+boot().catch(failed);

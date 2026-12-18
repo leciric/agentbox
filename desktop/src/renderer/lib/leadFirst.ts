@@ -43,6 +43,10 @@ export function agentSt(a: T.Agent, ctx: StContext): AgentSt {
   // mid-run: it was read as done, and the daemon's memory pressure flipping
   // it in and out of the hold made its project blink in and out of the list.
   if (tone === 'live' || tone === 'warning' || a.chat === 'starting') return 'working';
+  // Queued (its project runs as many agents as it may) is quiet, but in line
+  // to work: it starts by itself, so it sits with the working ones, not
+  // folded away with the done.
+  if (a.state === 'queued') return 'working';
   return 'done';
 }
 
@@ -140,6 +144,20 @@ export type ProjectCtx = {
 // leadBusy is whether a lead's chat is mid-turn: thinking, running tools or
 // answering.
 export const leadBusy = (chat: string | undefined) => chat === 'running';
+
+// foldLeads is each project's lead state with its sessions folded in, so a
+// session that isn't the one the chat shows still counts: any waiting on a
+// permission makes it 'waiting', else any running or starting makes it
+// 'running', else the chat's own. sessions go by names, one list each.
+export function foldLeads(leads: ReadonlyMap<string, string | undefined>, names: readonly string[], sessions: readonly (readonly { chat?: string }[] | undefined)[]): Map<string, string | undefined> {
+  const out = new Map(leads);
+  names.forEach((name, i) => {
+    const mine = sessions[i] ?? [];
+    if (mine.some((s) => s.chat === 'waiting')) out.set(name, 'waiting');
+    else if (mine.some((s) => s.chat === 'running' || s.chat === 'starting')) out.set(name, 'running');
+  });
+  return out;
+}
 
 // activeProjects is the projects with something going on, which the sidebar
 // lists above the Idle list: a lead mid-turn or waiting on the user's

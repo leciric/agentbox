@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
+import { displayName } from '../lib/agentName';
 import { useT } from '../lib/i18n';
 import { pastAgentsKey } from '../lib/pastAgents';
 import { removeAgent } from '../lib/removing';
@@ -55,7 +56,7 @@ export function DestroyAgentDialog({
       // row reads "removing…" meanwhile (lib/removing.ts), and a toast says
       // how it ended.
       onConfirm={async () => {
-        const name = agent.title || agent.name;
+        const name = agent.title || displayName(agent);
         removeAgent(agent.ref, async () => {
           await api.destroyAgent(agent.ref, force, deleteBranch, deleteMedia);
           disposeTerminal(agent.ref);

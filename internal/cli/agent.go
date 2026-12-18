@@ -14,11 +14,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"agentbox/internal/agent"
 	"agentbox/internal/api"
 	"agentbox/internal/image"
 	"agentbox/internal/incus"
+	"agentbox/internal/pool"
+	"agentbox/internal/state"
 )
 
 func newImageCmd(a *app) *cobra.Command {
@@ -33,22 +36,21 @@ func newImageCmd(a *app) *cobra.Command {
 		Short: "Build the base image (replaces an existing one; existing agents are unaffected)",
 		Long: `Makes the base image agents are copied from. With no optional component, it
 downloads the image AgentBox publishes for this version (Debian and the agent tools
-it may redistribute), then installs the rest, Claude Code first of all, here, and
-so does it with --codex or --opencode, whose tools it installs the same way. With
---android, --dev-caches or --incus, with --local, or when there is no published
-image to download, it builds the image here from Debian instead, which takes a few
-minutes longer.
+it may redistribute, Codex and Gemini CLI among them), then installs the rest,
+Claude Code first of all, here, and so does it with --opencode, whose tools it
+installs the same way. With --android, --dev-caches or --incus, with --local, or
+when there is no published image to download, it builds the image here from Debian
+instead, which takes a few minutes longer.
 
-Five components are optional and off until you ask, because most agents use
+Four components are optional and off until you ask, because most agents use
 none of them: --android adds scrcpy, which mirrors an Android emulator's screen,
---codex adds the Codex CLI and the adapter the app's chat drives it with,
 --opencode adds the OpenCode CLI, which is its own adapter, --dev-caches
 fills the Go, npm and Electron caches from AgentBox's own repository, for a
 machine whose agents work on AgentBox itself, and --incus adds Incus itself, for
 a project whose agents need to run a real Incus daemon of their own (its
 "nesting" setting). What you choose is remembered, so a later rebuild keeps it;
-turn one off again with --android=false, --codex=false, --opencode=false,
---dev-caches=false or --incus=false.`,
+turn one off again with --android=false, --opencode=false, --dev-caches=false or
+--incus=false. Codex is in every image.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client(cmd)
@@ -59,9 +61,6 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 			f := cmd.Flags()
 			if f.Changed("android") {
 				req.Android = &android
-			}
-			if f.Changed("codex") {
-				req.Codex = &codex
 			}
 			if f.Changed("opencode") {
 				req.OpenCode = &withOpenCode
@@ -78,7 +77,7 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 				return err
 			}
 			req.Local = local
-			if !local && !components.NeedsLocalBuild() && image.ImagesURL() != "" {
+			if !local && !components.NeedsLocalBuild() && len(image.ImagesURLs()) > 0 {
 				also := ""
 				if components.Any() {
 					also = ", and " + components.Summary()
@@ -103,7 +102,9 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 	}
 	build.Flags().BoolVar(&local, "local", false, "build the image here from Debian rather than download the published one")
 	build.Flags().BoolVar(&android, "android", false, "build in scrcpy, for watching an agent's Android emulator")
+	// Codex is in every image now: the flag stays so older scripts still run.
 	build.Flags().BoolVar(&codex, "codex", false, "build in the Codex CLI and its chat adapter")
+	_ = build.Flags().MarkDeprecated("codex", "Codex is in every base image now")
 	build.Flags().BoolVar(&withOpenCode, "opencode", false, "build in the OpenCode CLI, which is its own chat adapter")
 	build.Flags().BoolVar(&devCaches, "dev-caches", false, "fill the Go, npm and Electron caches from AgentBox's own repository, for agents that work on AgentBox")
 	build.Flags().BoolVar(&withIncus, "incus", false, "build in Incus, for a project whose agents run a real Incus daemon of their own")
@@ -141,6 +142,17 @@ turn one off again with --android=false, --codex=false, --opencode=false,
 	}
 	publish.Flags().StringVar(&commit, "commit", "", "the commit it is built from, for image.json")
 	cmd.AddCommand(publish)
+	// The Published image workflow, after build-for-publishing: the delta from
+	// the image published before, as GitHub has it.
+	cmd.AddCommand(&cobra.Command{
+		Use:    "make-delta <dir> <previous-dir>",
+		Short:  "Add to the image in dir a delta from the published image in previous-dir",
+		Hidden: true,
+		Args:   cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return image.MakeDelta(cmd.Context(), args[0], args[1], cmd.OutOrStdout())
+		},
+	})
 	return cmd
 }
 
@@ -155,16 +167,12 @@ func buildComponents(ctx context.Context, c *api.Client, req api.BuildImageReque
 	}
 	components := image.Components{
 		Android:   status.Image.Components.Android,
-		Codex:     status.Image.Components.Codex,
 		OpenCode:  status.Image.Components.OpenCode,
 		DevCaches: status.Image.Components.DevCaches,
 		Incus:     status.Image.Components.Incus,
 	}
 	if req.Android != nil {
 		components.Android = *req.Android
-	}
-	if req.Codex != nil {
-		components.Codex = *req.Codex
 	}
 	if req.OpenCode != nil {
 		components.OpenCode = *req.OpenCode
@@ -187,6 +195,10 @@ func newCreateCmd(a *app) *cobra.Command {
 	var (
 		autonomous, queue     bool
 		model, effort, window string
+		goal                  string
+		goalChecks            []string
+		goalBudget            int
+		hookVars              []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create <project>",
@@ -205,9 +217,33 @@ func newCreateCmd(a *app) *cobra.Command {
 			if f.Changed("context-window") {
 				req.ContextWindow = &window
 			}
+			for _, kv := range hookVars {
+				name, value, ok := strings.Cut(kv, "=")
+				if !ok {
+					return fmt.Errorf("--hook-var %q: give it as name=value", kv)
+				}
+				if req.HookVars == nil {
+					req.HookVars = map[string]string{}
+				}
+				req.HookVars[strings.TrimSpace(name)] = value
+			}
+			req.Goal = goalSpec(goal, goalChecks, goalBudget)
+			if req.Goal == nil && (len(goalChecks) > 0 || goalBudget != 0) {
+				return errors.New("--goal-check and --goal-budget go with --goal")
+			}
 			c, err := a.client(cmd)
 			if err != nil {
 				return err
+			}
+			if !f.Changed("ai") {
+				// The project's tool, when it names one; Claude Code, as
+				// always, when it doesn't. Never the chat's: that is the
+				// chat's own.
+				p, err := c.Project(cmd.Context(), req.Project)
+				if err != nil {
+					return err
+				}
+				req.AI = cmp.Or(p.AgentTool, "claude")
 			}
 			start := time.Now()
 			j, err := c.CreateAgent(cmd.Context(), req)
@@ -221,23 +257,31 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&req.Name, "name", "", "agent name (default: the next free agent-NN)")
 	f.StringVar(&req.Title, "title", "", `a title shown next to the agent's name, like "Medication reminders"`)
 	f.StringVar(&req.Branch, "branch", "", "its branch, after the project's prefix, in lowercase kebab-case like fix-login-redirect (default: made from --title, then the agent's name; a taken branch gets -2, -3…)")
-	f.StringVar(&req.AI, "ai", "claude", "AI tool to start: claude, codex, opencode, cursor or none")
+	f.StringVar(&req.AI, "ai", "", "AI tool to start: claude, codex, opencode, cursor, gemini, copilot or none (default: the project's, then claude)")
 	f.StringVar(&req.Interface, "interface", "", "how you use the AI tool: chat (the default: the app's Chat tab, or agentbox chat) or cli (its command line, in the terminal)")
 	f.BoolVar(&autonomous, "autonomous", true, "start the AI tool without permission prompts (the agent's machine is the sandbox); --autonomous=false asks first")
-	f.StringVar(&model, "model", "", "the Claude Code model this agent runs on, as Claude Code names it, like opus, sonnet or haiku (default: the project's, then the model new agents start on in Settings, then opus)")
-	f.StringVar(&window, "context-window", "", "this agent's context window, where its chat compacts, like 200k or 1m, if its model has that window (default: the window new agents start with in Settings, then the installation's compact window)")
+	f.StringVar(&model, "model", "", "the model this agent runs on, as its tool names it: for Claude Code like opus, sonnet or haiku (default: the project's, then the model new agents start on in Settings, then opus)")
+	f.StringVar(&window, "context-window", "", "this agent's context window, where its chat compacts: any window from "+state.FormatContextWindow(state.MinContextWindow)+" up to its model's whole window, like 200k or 1m (a longer one is refused); default: the window new agents start with in Settings, then the installation's compact window")
 	f.StringVar(&effort, "effort", "", "how hard this agent thinks, as Claude Code names it, like xhigh or low (default: the effort new agents start on, then high)")
 	f.StringVar(&req.From, "from", "", "branch or commit to start from (default: the branch checked out in the project)")
+	f.StringVar(&req.Placement, "placement", "", "where its machine runs: local, or pool:<name> for a pool you connected with agentbox pool connect (default: the project's placement, agentbox project placement)")
 	f.StringVar(&req.ClaudeAccount, "claude-account", "", "a stored Claude Code account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CodexAccount, "codex-account", "", "with --ai codex, a stored Codex account for this agent (default: the project's, then this machine's default)")
 	f.StringVar(&req.CursorAccount, "cursor-account", "", "with --ai cursor, a stored Cursor account for this agent (default: the project's, then this machine's default)")
+	f.StringVar(&req.GeminiAccount, "gemini-account", "", "with --ai gemini, a stored Gemini CLI account for this agent (default: the project's, then this machine's default)")
+	f.StringVar(&req.CopilotAccount, "copilot-account", "", "with --ai copilot, a stored GitHub Copilot CLI account for this agent (default: the project's, then this machine's default)")
 	f.StringToStringVar(&req.OpenCodeAccounts, "opencode-account", nil, "with --ai opencode, a stored OpenCode account for a provider, as provider=account; repeat it for several (default: the project's, then each provider's default)")
 	f.StringVar(&req.GitHubAccount, "github-account", "", "a stored GitHub account for this agent (default: the project's, then this machine's default, then none)")
-	f.BoolVar(&queue, "queue", false, "accepted and ignored: every agent starts at once")
+	f.BoolVar(&queue, "queue", false, "accepted and ignored: an agent queues by itself when its project runs as many as it may")
+	f.BoolVar(&req.IgnoreOverlap, "ignore-overlap", false, "start it even if files its task names are being changed by a running agent, rather than queue it behind that agent")
 	f.StringVar(&req.Size, "size", "", "accepted and ignored: the VM's memory pressure, not a size, decides when an agent's tests and builds run")
 	_ = f.MarkHidden("queue")
 	_ = f.MarkHidden("size")
 	f.StringVar(&req.Task, "task", "", "its first message, sent once it's ready: what to do")
+	f.StringVar(&goal, "goal", "", "what done looks like; after each turn AgentBox runs the --goal-check checks and sends the agent back until they pass")
+	f.StringArrayVar(&goalChecks, "goal-check", nil, "with --goal: a shell command that must exit 0 in its worktree; repeat it for several")
+	f.IntVar(&goalBudget, "goal-budget", 0, "with --goal: the most times the agent is sent back (default 10)")
+	f.StringArrayVar(&hookVars, "hook-var", nil, "a variable for the project's lifecycle hooks, as name=value, which they read as {{vars.<name>}}; repeat it for several")
 	f.BoolVar(&req.NoEnv, "no-env", false, "don't copy gitignored env files from the project")
 	f.BoolVar(&req.Clean, "clean", false, "start from the base image even if the project has a saved base")
 	f.BoolVar(&req.CatchUp, "catch-up", false, "bring the machine up to the current base image's packages and agent tools before its task: how a project base is refreshed")
@@ -260,6 +304,10 @@ func finishAgentJob(cmd *cobra.Command, c *api.Client, j api.Job, start time.Tim
 
 func printAgent(cmd *cobra.Command, ag api.Agent, took time.Duration) {
 	out := cmd.OutOrStdout()
+	if ag.State == state.AgentQueued {
+		_, _ = fmt.Fprintf(out, "\nAgent %s queued, #%d in line: %s.\nIt starts by itself when there is room; agentbox start %s starts it now.\n", ag.Ref, ag.QueuePosition, ag.Waiting, ag.Ref)
+		return
+	}
 	_, _ = fmt.Fprintf(out, "\nAgent %s ready in %s\n\n", ag.Ref, took.Round(100*time.Millisecond))
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	if ag.Title != "" {
@@ -272,16 +320,22 @@ func printAgent(cmd *cobra.Command, ag api.Agent, took time.Duration) {
 	if ag.ClaudeAccount != "" {
 		_, _ = fmt.Fprintf(w, "  account\t%s (Claude Code)\n", ag.ClaudeAccount)
 	}
-	if account := cmp.Or(ag.CodexAccount, ag.CursorAccount, describeAccountMap(ag.OpenCodeAccounts)); account != "" {
+	if account := cmp.Or(ag.CodexAccount, ag.CursorAccount, ag.GeminiAccount, ag.CopilotAccount, describeAccountMap(ag.OpenCodeAccounts)); account != "" {
 		_, _ = fmt.Fprintf(w, "  account\t%s (%s)\n", account, describeAI(ag.AI, true))
 	}
 	if ag.GitHubAccount != "" {
 		_, _ = fmt.Fprintf(w, "  account\t%s (GitHub)\n", ag.GitHubAccount)
 	}
-	_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	if name, err := pool.ParsePlacement(ag.Placement); err == nil && name != "" {
+		_, _ = fmt.Fprintf(w, "  machine\ta runner pod of the pool %s\n", name)
+	} else {
+		_, _ = fmt.Fprintf(w, "  machine\tcopy of %s\n", ag.Source)
+	}
 	_, _ = fmt.Fprintf(w, "  branch\t%s (from %s)\n", ag.Branch, ag.BaseRef)
 	_, _ = fmt.Fprintf(w, "  worktree\t%s\n", ag.Worktree)
-	_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	if ag.IP != "" {
+		_, _ = fmt.Fprintf(w, "  ip\t%s\n", ag.IP)
+	}
 	_ = w.Flush()
 	if ag.Interface == "chat" {
 		_, _ = fmt.Fprintf(out, "\nChat with it in the app, or: agentbox chat %s \"<message>\"", ag.Ref)
@@ -319,12 +373,22 @@ func newListCmd(a *app) *cobra.Command {
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 			// TITLE comes last: it can contain spaces, and scripts read the columns before it.
-			_, _ = fmt.Fprintln(w, "AGENT\tAI\tSTATE\tBRANCH\tIP\tCREATED\tTITLE")
+			_, _ = fmt.Fprintln(w, "AGENT\tAI\tSTATE\tBRANCH\tIP\tCREATED\tGOAL\tTITLE")
+			var goals []string
 			for _, ag := range agents {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					ag.Ref, describeAI(ag.AI, ag.Autonomous), ag.State, ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), orDash(ag.Title))
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+					ag.Ref, describeAI(ag.AI, ag.Autonomous), ag.State, ag.Branch, orDash(ag.IP), ago(ag.CreatedAt), goalColumn(ag.Goal), orDash(ag.Title))
+				if g := ag.Goal; g != nil && g.Status != api.GoalCleared {
+					goals = append(goals, fmt.Sprintf("  %s: %s", ag.Ref, g.Objective))
+				}
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if len(goals) > 0 {
+				_, _ = fmt.Fprintf(out, "\nGoals (agentbox goal <project/agent> for the checks):\n%s\n", strings.Join(goals, "\n"))
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&archived, "archived", false, "list past agents instead, as agentbox past list does")
@@ -370,11 +434,20 @@ func newShellCmd(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			u, err := hostUser()
-			if err != nil {
-				return err
+			var argv []string
+			if onPool(ag) {
+				// Its machine is a runner pod: the daemon's runtime knows
+				// its placement and reaches it through the hub.
+				if argv, err = c.TerminalCommand(cmd.Context(), args[0], "", true); err != nil {
+					return err
+				}
+			} else {
+				u, err := hostUser()
+				if err != nil {
+					return err
+				}
+				argv = agent.ShellCommand(incus.Client{}.Path(), ag.Instance, u.Name, ag.Worktree)
 			}
-			argv := agent.ShellCommand(incus.Client{}.Path(), ag.Instance, u.Name, ag.Worktree)
 			bin, err := exec.LookPath(argv[0])
 			if err != nil {
 				return err
@@ -405,13 +478,26 @@ func newExecCmd(a *app) *cobra.Command {
 			if ag.State != "running" {
 				return notRunning(ag)
 			}
-			u, err := hostUser()
-			if err != nil {
-				return err
+			var run *exec.Cmd
+			if onPool(ag) {
+				// Its machine is a runner pod, which the daemon's runtime
+				// reaches through the hub; with a terminal here, as Incus
+				// decides below, the command gets one there.
+				tty := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+				argv, err := c.TerminalCommand(cmd.Context(), args[0], command, tty)
+				if err != nil {
+					return err
+				}
+				run = exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+			} else {
+				u, err := hostUser()
+				if err != nil {
+					return err
+				}
+				// The incus command, not the API: with a terminal on stdin it
+				// gives the command one too, as ssh does.
+				run = incus.Client{}.UserCommand(cmd.Context(), ag.Instance, u.Name, agent.ExecCommand(ag.Worktree, command))
 			}
-			// The incus command, not the API: with a terminal on stdin it
-			// gives the command one too, as ssh does.
-			run := incus.Client{}.UserCommand(cmd.Context(), ag.Instance, u.Name, agent.ExecCommand(ag.Worktree, command))
 			run.Stdin, run.Stdout, run.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
 			err = run.Run()
 			if code, ok := incus.ExitCode(err); ok {
@@ -422,6 +508,12 @@ func newExecCmd(a *app) *cobra.Command {
 	}
 	cmd.Flags().SetInterspersed(false)
 	return cmd
+}
+
+// onPool is whether ag's machine is on a pool rather than this machine's Incus.
+func onPool(ag api.Agent) bool {
+	name, err := pool.ParsePlacement(ag.Placement)
+	return err == nil && name != ""
 }
 
 // commandLine joins the words after the agent into one shell command, as ssh
@@ -468,7 +560,7 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 				return err
 			}
 			msg := done + " " + ag.Ref
-			if action == "start" {
+			if action == "start" && ag.IP != "" { // a pool's machine has none
 				msg += " (ip " + ag.IP + ")"
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg)
@@ -480,8 +572,9 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 		cmd.Flags().BoolVar(&all, "all", false, "stop every running or paused agent of every project")
 	}
 	if action == "start" {
-		// Accepted for scripts that still pass it: every agent starts at once.
-		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: nothing waits to start")
+		// Accepted for scripts that still pass it: starting a queued agent
+		// always starts it now.
+		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: start always starts a queued agent now")
 		_ = cmd.Flags().MarkHidden("now")
 	}
 	return cmd
@@ -580,10 +673,58 @@ func newDiffCmd(a *app) *cobra.Command {
 	return cmd
 }
 
+func newMergeCmd(a *app) *cobra.Command {
+	var message string
+	cmd := &cobra.Command{
+		Use:   "merge <project/agent>",
+		Short: "Merge the agent's branch into the branch it started from, on this machine",
+		Long: `Merge the agent's branch into the branch it started from (its parent's, for
+a stacked agent; the project's checked-out branch otherwise), here, with no
+remote involved: how a project with nowhere to push lands an agent's work.
+
+Only what the agent committed is merged, so an agent with uncommitted changes
+is refused. A merge that conflicts changes nothing and names the files: have
+the agent merge the base into its branch and resolve them, then merge again.
+Where the branch is checked out, its files move with it, so that checkout
+mustn't have uncommitted changes to tracked files.`,
+		Example: `  agentbox merge my-app/agent-03`,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			m, err := c.MergeAgent(cmd.Context(), args[0], api.MergeAgentRequest{Message: message})
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			switch {
+			case m.UpToDate:
+				_, _ = fmt.Fprintf(out, "%s is already in %s: nothing to merge\n", m.Branch, m.Into)
+			case m.FastForward:
+				_, _ = fmt.Fprintf(out, "Merged %s into %s (fast-forward to %s)\n", m.Branch, m.Into, shortSHA(m.Commit))
+			default:
+				_, _ = fmt.Fprintf(out, "Merged %s into %s (merge commit %s)\n", m.Branch, m.Into, shortSHA(m.Commit))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&message, "message", "m", "", "the merge commit's message, when one is needed")
+	return cmd
+}
+
+func shortSHA(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
 func newPathCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "path <project/agent>",
-		Short: "Print the agent's worktree path",
+		Short: "Print the agent's worktree path, as its machine sees it",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client(cmd)

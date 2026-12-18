@@ -22,15 +22,17 @@ import (
 // operations here use. It answers from instances, and records every request
 // that changes something, as "METHOD path body".
 type fakeAPI struct {
-	mu        sync.Mutex
-	instances map[string]*api.InstanceFull
-	profiles  map[string]*api.Profile
-	networks  map[string]*api.Network
-	failOp    string // an operation whose request path has this suffix fails
-	failFast  bool   // and has already failed when it is first looked at
-	etagFails int    // how many instance updates are refused with "ETag doesn't match"
-	lastOp    api.Operation
-	changes   []string
+	mu         sync.Mutex
+	instances  map[string]*api.InstanceFull
+	profiles   map[string]*api.Profile
+	networks   map[string]*api.Network
+	failOp     string // an operation whose request path has this suffix fails
+	failFast   bool   // and has already failed when it is first looked at
+	etagFails  int    // how many instance updates are refused with "ETag doesn't match"
+	lastOp     api.Operation
+	changes    []string
+	lost       []string // containers whose storage Incus has lost track of
+	importDeps []string // what /internal/recover/import answers it couldn't take back, importing nothing
 }
 
 func startFakeAPI(t *testing.T) *fakeAPI {
@@ -188,6 +190,14 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 				urls = append(urls, "/1.0/instances/"+inst.Name+"/snapshots/"+s.Name)
 			}
 			reply(w, urls)
+		case len(parts) == 4 && parts[2] == "snapshots" && r.Method == http.MethodGet:
+			for _, s := range inst.Snapshots {
+				if s.Name == parts[3] {
+					reply(w, s)
+					return
+				}
+			}
+			replyError(w, http.StatusNotFound, "Snapshot not found")
 		default:
 			f.replyOp(w, r)
 		}
@@ -216,10 +226,33 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			_ = json.Unmarshal(body, &n.NetworkPut)
 			reply(w, nil)
 		}
+	case path == "/networks" && r.Method == http.MethodPost:
+		var post api.NetworksPost
+		_ = json.Unmarshal(body, &post)
+		f.networks[post.Name] = &api.Network{Name: post.Name, Type: post.Type, NetworkPut: post.NetworkPut}
+		reply(w, nil)
 	case path == "/profiles":
 		var post api.ProfilesPost
 		_ = json.Unmarshal(body, &post)
 		f.profiles[post.Name] = &api.Profile{Name: post.Name}
+		reply(w, nil)
+	case path == "/storage-pools":
+		reply(w, []api.StoragePool{{Name: "default", Driver: "btrfs", StoragePoolPut: api.StoragePoolPut{Config: map[string]string{"source": "/pool"}}}})
+	case path == "/internal/recover/validate":
+		var vols []map[string]any
+		for _, name := range f.lost {
+			vols = append(vols, map[string]any{"name": name, "type": "container", "project": "default", "pool": "default"})
+		}
+		reply(w, map[string]any{"UnknownVolumes": vols, "DependencyErrors": nil})
+	case path == "/internal/recover/import":
+		if len(f.importDeps) > 0 {
+			reply(w, map[string]any{"UnknownVolumes": nil, "DependencyErrors": f.importDeps})
+			return
+		}
+		for _, name := range f.lost {
+			f.instances[name] = &api.InstanceFull{Instance: api.Instance{Name: name, Status: "Stopped", StatusCode: api.Stopped}}
+		}
+		f.lost = nil
 		reply(w, nil)
 	case path == "/storage-pools/default":
 		reply(w, api.StoragePool{Name: "default", Driver: "btrfs"})
@@ -254,7 +287,7 @@ func TestAPIReads(t *testing.T) {
 		},
 		Snapshots: []api.InstanceSnapshot{
 			{Name: "later", CreatedAt: created.Add(time.Hour)},
-			{Name: "ready", CreatedAt: created},
+			{Name: "ready", CreatedAt: created, Devices: map[string]map[string]string{"gitrw-worktree": {"type": "disk", "source": "/r/.git/worktrees/agent-01"}}},
 		},
 	})
 	f.add(api.InstanceFull{Instance: api.Instance{Name: "agent-02", Status: "Stopped"}})
@@ -297,6 +330,12 @@ func TestAPIReads(t *testing.T) {
 	d, err := c.Details(ctx, "agent-01")
 	if err != nil || d.Devices["worktree"]["type"] != "disk" || d.Config["limits.cpu"] != "2" || d.ExpandedConfig["limits.memory"] != "4GiB" {
 		t.Fatalf("Details = %+v, %v", d, err)
+	}
+	if d, err := c.Details(ctx, "agent-01/ready"); err != nil || d.Devices["gitrw-worktree"]["source"] != "/r/.git/worktrees/agent-01" {
+		t.Fatalf("Details of a snapshot = %+v, %v", d, err)
+	}
+	if _, err := c.Details(ctx, "agent-01/gone"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Details of a missing snapshot: %v", err)
 	}
 	if _, err := c.Config(ctx, "agent-09"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Config of a missing instance: %v", err)
@@ -428,6 +467,45 @@ func TestAPIProfiles(t *testing.T) {
 	}
 	if err := c.SetProfileConfig(ctx, "missing", "a=b"); err == nil || err.Error() != "incus profile set missing a=b: Profile not found" {
 		t.Fatalf("SetProfileConfig of a missing profile: %v", err)
+	}
+}
+
+// What host setup makes, which the image build checks and makes again.
+func TestAPIHostSetup(t *testing.T) {
+	f := startFakeAPI(t)
+	f.profiles["default"] = &api.Profile{Name: "default"}
+	ctx := context.Background()
+	c := Client{}
+	if ok, err := c.HasStoragePool(ctx, "default"); err != nil || !ok {
+		t.Fatalf("HasStoragePool(default) = %v, %v", ok, err)
+	}
+	if ok, err := c.HasStoragePool(ctx, "gone"); err != nil || ok {
+		t.Fatalf("HasStoragePool(gone) = %v, %v", ok, err)
+	}
+	if ok, err := c.HasNetwork(ctx, "incusbr0"); err != nil || ok {
+		t.Fatalf("HasNetwork before it's made = %v, %v", ok, err)
+	}
+	if err := c.CreateNetwork(ctx, "incusbr0", "ipv4.address=auto", "ipv6.address=none"); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.networks["incusbr0"]; n == nil || n.Type != "bridge" || n.Config["ipv4.address"] != "auto" || n.Config["ipv6.address"] != "none" {
+		t.Fatalf("the network made = %+v", n)
+	}
+	if ok, err := c.HasNetwork(ctx, "incusbr0"); err != nil || !ok {
+		t.Fatalf("HasNetwork after it's made = %v, %v", ok, err)
+	}
+	if err := c.AddProfileDevice(ctx, "default", "root", "disk", "path=/", "pool=default"); err != nil {
+		t.Fatal(err)
+	}
+	devices, err := c.ProfileDevices(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := devices["root"]; d["type"] != "disk" || d["path"] != "/" || d["pool"] != "default" {
+		t.Fatalf("ProfileDevices = %v", devices)
+	}
+	if err := c.AddProfileDevice(ctx, "default", "root", "disk", "path=/"); err == nil {
+		t.Fatal("adding a device the profile has should fail")
 	}
 }
 

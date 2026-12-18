@@ -25,6 +25,7 @@ import (
 	"agentbox/internal/image"
 	"agentbox/internal/incus"
 	"agentbox/internal/paths"
+	"agentbox/internal/sshconfig"
 )
 
 var version = "dev"
@@ -53,13 +54,34 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 		}
 		return api.HubClient{URL: h.URL, Token: h.Token}.Environment(e.ID), nil
 	}
+	// An agent has no daemon of its own, and one started here would be
+	// empty: every project and agent "not found". Only a nesting agent, which
+	// has its own Incus, runs one for real.
+	// The marker or the agent's socket, not insideAgent's hostname fallback,
+	// which any host named ab-… would match.
+	inAgent := onAgentMachine()
 	c := api.NewClient(a.paths.Socket())
-	autostart := os.Getenv("AGENTBOX_NO_AUTOSTART") == ""
+	// An AgentBox server's daemon runs in its hub's process: one started
+	// here would be a second, and no server.
+	server := daemon.ServerData(a.paths.Data)
+	autostart := os.Getenv("AGENTBOX_NO_AUTOSTART") == "" && !server
 	if info, err := c.Version(cmd.Context()); err == nil {
+		// One that runs Incus is a nesting agent's; one that doesn't is used
+		// only when this process reaches Incus, which restartIfStale then
+		// restarts it to see (or one too old to say).
+		if inAgent && (info.Incus == nil || !*info.Incus) && !(incus.Client{}).Reachable() {
+			return nil, errInAgent()
+		}
 		if autostart {
 			a.restartIfStale(cmd, c, info)
 		}
 		return c, nil
+	}
+	if inAgent && !(incus.Client{}).Reachable() {
+		return nil, errInAgent()
+	}
+	if server {
+		return nil, fmt.Errorf("the AgentBox server's daemon isn't answering on %s: it runs in agentbox-hub --agentbox, which starts it again when the hub restarts", c.Socket())
 	}
 	if !autostart {
 		return nil, fmt.Errorf("the AgentBox daemon isn't running on %s: start it with agentbox daemon", c.Socket())
@@ -77,6 +99,17 @@ func (a *app) client(cmd *cobra.Command) (*api.Client, error) {
 	return c, nil
 }
 
+// errInAgent is a host command run inside an agent that isn't nesting.
+func errInAgent() error {
+	msg := "this runs inside an agent, where commands about the host's projects and agents " +
+		"(chat, exec, list, …) don't work. To reach the project's chat: agentbox ask for a decision, or end " +
+		"your turn saying what it should do, since it reads your last message when you finish"
+	if _, err := exec.LookPath((incus.Client{}).Path()); err == nil {
+		msg += ". In a nesting agent, run sudo agentbox host setup first: this user can't open Incus's socket yet"
+	}
+	return errors.New(msg)
+}
+
 // neededGroups are the groups that give AgentBox access to Incus and KVM.
 var neededGroups = []string{"incus-admin", "incus", "kvm"}
 
@@ -85,6 +118,12 @@ var neededGroups = []string{"incus-admin", "incus", "kvm"}
 // keeps the groups it had, and may have started with no Incus to reach at all.
 // A daemon running jobs is left alone.
 func (a *app) restartIfStale(cmd *cobra.Command, c *api.Client, info api.VersionInfo) {
+	// A server's daemon, whichever socket reached it (AGENTBOX_SOCKET may
+	// name it from unmarked data): it lives in agentbox-hub, which a
+	// shutdown would only stop.
+	if info.Server != nil {
+		return
+	}
 	mine, err := os.Getgroups()
 	if err != nil || info.Groups == nil {
 		return
@@ -269,10 +308,15 @@ func NewRootCmd() *cobra.Command {
 		newRemoveCmd(a),
 		newBriefCmd(a),
 		newNotesCmd(a),
+		newInstructionsCmd(a),
+		newExportCmd(a),
+		newImportCmd(a),
 		newScheduleCmd(a),
+		newHooksCmd(a),
 		newAuthCmd(a),
 		newClaudeAccountCmd(a),
 		newGitHubAccountCmd(a),
+		newGitHubCmd(a),
 		newSecretsCmd(a),
 		newSkillsCmd(a),
 		newBrowserCookiesCmd(a),
@@ -284,6 +328,7 @@ func NewRootCmd() *cobra.Command {
 		newListCmd(a),
 		newPastCmd(a),
 		newTitleCmd(a),
+		newGoalCmd(a),
 		newChatCmd(a),
 		newFleetCmd(a),
 		newRetireCmd(a),
@@ -291,9 +336,14 @@ func NewRootCmd() *cobra.Command {
 		newDesktopCmd(a),
 		newMemoryCmd(a),
 		newAskCmd(a),
+		newPRCmd(a),
 		newHeavyCmd(a),
+		newRunCmd(a),
 		newTraceCmd(a),
+		newDebugCmd(a),
+		newDoctorCmd(a),
 		newHeavyHookCmd(),
+		newHeavyShimCmd(),
 		newHeavyJoinCmd(),
 		newQuestionsCmd(a),
 		newAnswerCmd(a),
@@ -303,6 +353,7 @@ func NewRootCmd() *cobra.Command {
 		newRolloverCmd(a),
 		newNestingCmd(a),
 		newAgentPRsCmd(a),
+		newMaxRunningCmd(a),
 		newConsolidationCmd(a),
 		newConsolidationModelCmd(a),
 		newAutoStopCmd(a),
@@ -313,6 +364,8 @@ func NewRootCmd() *cobra.Command {
 		newInterfaceCmd(a),
 		newShellCmd(a),
 		newExecCmd(a),
+		newSSHProxyCmd(a),
+		sshconfig.Command(),
 		newActionCmd(a, "start", "Start a stopped agent and its tmux session", "Started"),
 		newActionCmd(a, "stop", "Stop an agent (its worktree and branch stay)", "Stopped"),
 		newActionCmd(a, "pause", "Freeze an agent: its processes keep their memory but use no CPU", "Paused"),
@@ -321,12 +374,18 @@ func NewRootCmd() *cobra.Command {
 		newSnapshotsCmd(a),
 		newRestoreCmd(a),
 		newForkCmd(a),
+		newMoveCmd(a),
 		newCheckpointsCmd(a),
 		newRollbackCmd(a),
 		newTopCmd(a),
+		newPsCmd(a),
+		newKillCmd(a),
 		newTokensCmd(a),
+		newTimingCmd(a),
 		newDestroyCmd(a),
 		newDiffCmd(a),
+		newMergeCmd(a),
+		newShareCmd(a),
 		newPathCmd(a),
 		newJobsCmd(a),
 		newEventsCmd(a),
@@ -334,17 +393,24 @@ func NewRootCmd() *cobra.Command {
 		newHostCmd(a),
 		newBrowserCmd(a),
 		newMediaCmd(a),
+		newClaimCmd(a),
+		newReviewCmd(a),
 		newMachinesCmd(a),
 		newAndroidCmd(a),
+		newIOSCmd(a),
 		newWhoamiCmd(),
 		newVersionCmd(a),
 		newReportCmd(a),
 		newRemoteCmd(a),
+		newPoolCmd(a),
+		newRunnerCmd(),
 		newPhoneCmd(a),
+		newConnectCmd(a),
 		newLoginCmd(a),
 		newLogoutCmd(a),
 		newEnvCmd(a),
 		newWSLBridgeCmd(a),
+		newSetupFunnelCmd(a),
 	)
 	return root
 }

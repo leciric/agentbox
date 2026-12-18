@@ -260,21 +260,12 @@ func (s *Server) refreshArchivedPRs(ctx context.Context, found []state.ArchivedA
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	m := s.manager(nil)
 	for project, idx := range byProject {
 		p, err := s.store.Project(ctx, project)
 		if err != nil {
 			continue
 		}
-		account, err := m.GitHubAccountFor(p, found[idx[0]].GitHubAccount)
-		if err != nil {
-			continue
-		}
-		token, err := m.Creds.GitHubToken(account)
-		if err != nil || token == "" {
-			continue
-		}
-		repo, err := github.RepoOf(p.Root)
+		client, repo, err := s.forgeForAgent(ctx, p, found[idx[0]].GitHubAccount)
 		if err != nil {
 			continue
 		}
@@ -282,7 +273,7 @@ func (s *Server) refreshArchivedPRs(ctx context.Context, found []state.ArchivedA
 		for k, i := range idx {
 			numbers[k] = found[i].PR.Number
 		}
-		states, _, err := s.gitHub(token).PullRequestStates(ctx, repo, numbers, nil)
+		states, _, err := client.PullRequestStates(github.WithCaller(ctx, "past agents"), repo, numbers, nil)
 		if err != nil {
 			s.logf("reading past agents' pull requests in %s: %v", project, err)
 			continue

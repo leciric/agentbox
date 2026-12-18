@@ -256,3 +256,70 @@ func TestAwaitingUntilFollowUpEnds(t *testing.T) {
 		t.Errorf("after its follow-up, the agent is busy %t, idle %t", busy, idle)
 	}
 }
+
+// agentFinishes counts a's finish events: what Ready to review reads
+// (finishOf).
+func agentFinishes(t *testing.T, d testDaemon, a state.Agent) int {
+	t.Helper()
+	events, err := d.srv.store.AgentEvents(context.Background(), a.Project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, raw := range events {
+		var ev api.AgentEvent
+		if json.Unmarshal(raw.Data, &ev) == nil && ev.Kind == api.AgentFinished && ev.Agent == a.Name {
+			n++
+		}
+	}
+	return n
+}
+
+// A Codex agent that leaves a server running in a background terminal has
+// finished when its turn ends: codex-acp reports the terminal as an async
+// task, but nothing wakes the session when it ends. It was held "awaiting
+// background work" with no finish event, so never in Ready to review.
+func TestACodexAgentLeavingAServerRunningFinishes(t *testing.T) {
+	t.Parallel()
+	d, a := newAutoStopIdleTest(t, "Running", time.Now())
+	a.AI = "codex"
+	tool := &bgTool{}
+	d.srv.chat.Launch, d.srv.chat.Prepare = tool.launch, nil
+	if _, err := d.srv.chat.Send(a, "fix it and run the dev server"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the finish", func() bool { return agentFinishes(t, d, a) == 1 })
+	status := agent.Status{Agent: a, State: "running"}
+	if info := d.srv.agentInfo(status); len(info.Background) != 0 {
+		t.Errorf("the Codex agent is listed awaiting %q", info.Background)
+	}
+	if busy, idle, _, _ := d.srv.idleOf(context.Background(), status, api.AgentChanges{}); busy || !idle {
+		t.Errorf("the finished Codex agent is busy %t, idle %t", busy, idle)
+	}
+}
+
+// An agent a previous daemon judged waiting on background work — that
+// daemon gone, and the work with its session — is reported finished once
+// by the next one (finishStranded), so it reaches Ready to review and the
+// lead without anyone touching it.
+func TestAnAgentStrandedWaitingIsFinishedOnceAfterARestart(t *testing.T) {
+	t.Parallel()
+	d, a := newAutoStopIdleTest(t, "Running", time.Now())
+	a.AI = "claude"
+	watchInBackground(t, d, a)
+	waitFor(t, "the waiting turn to be judged", func() bool { return d.srv.isToldWaiting(a) })
+	// What a restart leaves: the session gone, and no finish.
+	d.srv.chat.Stop(a.Ref(), "AgentBox restarted")
+	if n := agentFinishes(t, d, a); n != 0 {
+		t.Fatalf("%d finish event(s) before the restart's look", n)
+	}
+	ctx := context.Background()
+	d.srv.finishStranded(ctx, []state.Agent{a}, nil)
+	if n := agentFinishes(t, d, a); n != 1 {
+		t.Fatalf("%d finish event(s) after the restart's look, want 1", n)
+	}
+	d.srv.finishStranded(ctx, []state.Agent{a}, nil)
+	if n := agentFinishes(t, d, a); n != 1 {
+		t.Errorf("%d finish event(s) after a second look, want still 1", n)
+	}
+}

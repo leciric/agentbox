@@ -102,8 +102,10 @@ func TestSecretsAPI(t *testing.T) {
 
 	// It reached the agent, and nothing else did.
 	file := agentFile(t, files, "/home/dev/.config/agentbox/secrets.env")
-	if !strings.Contains(file, "export OPENAI_API_KEY='sk-project-value'") {
-		t.Errorf("the secret didn't reach the running agent:\n%s", file)
+	// As a stand-in: a key AgentBox knows the host of is added to the
+	// agent's requests from outside, and its value stays out.
+	if !strings.Contains(file, "export OPENAI_API_KEY=agentbox-proxied") || strings.Contains(file, "sk-project-value") {
+		t.Errorf("the secret didn't reach the running agent as a stand-in:\n%s", file)
 	}
 
 	// The list carries names, scopes and times — and no value, in any field.
@@ -139,7 +141,7 @@ func TestSecretsAPI(t *testing.T) {
 		t.Errorf("the project's list picked up an agent's own secret: %+v", secrets)
 	}
 	file = agentFile(t, files, "/home/dev/.config/agentbox/secrets.env")
-	if !strings.Contains(file, "export STRIPE_SECRET_KEY='sk-agent-value'") || !strings.Contains(file, "OPENAI_API_KEY") {
+	if !strings.Contains(file, "export STRIPE_SECRET_KEY=agentbox-proxied") || !strings.Contains(file, "OPENAI_API_KEY") {
 		t.Errorf("the agent should hold both secrets:\n%s", file)
 	}
 
@@ -190,6 +192,9 @@ func TestProjectSecretsReachAgentsMadeLater(t *testing.T) {
 	d, files := secretsDaemon(t)
 	ctx := context.Background()
 	if _, err := d.client.SetSecret(ctx, "hello-stack", "SHARED_KEY", "shared-value"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.client.SetSecretDelivery(ctx, "hello-stack", "SHARED_KEY", api.SecretDelivery{Env: true}); err != nil {
 		t.Fatal(err)
 	}
 	// agent-01 is the one the harness made; a second agent stands in for "made
@@ -292,4 +297,237 @@ func rawBody(t *testing.T, d testDaemon, method, path string) string {
 		t.Fatal(err)
 	}
 	return string(body)
+}
+
+// TestSecretDelivery walks a secret's delivery through the API: delivered to
+// no agent until it is told how, in the environment only when opted in, and
+// mapped to a host, which the secret proxy then adds it to requests for.
+func TestSecretDelivery(t *testing.T) {
+	t.Parallel()
+	d, files := secretsDaemon(t)
+	ctx := context.Background()
+	path := "/home/dev/.config/agentbox/secrets.env"
+
+	stored, err := d.client.SetSecret(ctx, "hello-stack", "SERVICE_TOKEN", "tok-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Delivery != (api.SecretDelivery{}) {
+		t.Errorf("a new secret of an unknown name starts as %+v", stored.Delivery)
+	}
+	if file := agentFile(t, files, path); strings.Contains(file, "SERVICE_TOKEN") {
+		t.Errorf("a secret delivered neither way reached the agent:\n%s", file)
+	}
+
+	stored, err = d.client.SetSecretDelivery(ctx, "hello-stack", "SERVICE_TOKEN", api.SecretDelivery{Env: true})
+	if err != nil || !stored.Delivery.Env {
+		t.Fatalf("SetSecretDelivery(env) = %+v, %v", stored, err)
+	}
+	if file := agentFile(t, files, path); !strings.Contains(file, "export SERVICE_TOKEN='tok-value'") {
+		t.Errorf("an opted-in secret isn't in the environment:\n%s", file)
+	}
+
+	stored, err = d.client.SetSecretDelivery(ctx, "hello-stack", "SERVICE_TOKEN", api.SecretDelivery{Host: "API.Service.example", Header: "Authorization", Prefix: "Token "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Delivery.Host != "api.service.example" || stored.Delivery.Env {
+		t.Errorf("SetSecretDelivery(host) = %+v", stored.Delivery)
+	}
+	if file := agentFile(t, files, path); strings.Contains(file, "tok-value") || !strings.Contains(file, "export SERVICE_TOKEN=agentbox-proxied") {
+		t.Errorf("a mapped secret's value is in the machine:\n%s", file)
+	}
+	// The proxy's CA is trusted inside, and the rule is what it injects.
+	if ca := agentFile(t, files, "/usr/local/share/ca-certificates/agentbox-secret-proxy.crt.new"); !strings.Contains(ca, "BEGIN CERTIFICATE") {
+		t.Errorf("the proxy's CA wasn't written into the agent:\n%s", ca)
+	}
+	a, err := d.srv.store.Agent(ctx, "hello-stack", "agent-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := d.srv.secretProxyRules(a.Instance)(ctx)
+	if err != nil || len(rules) != 1 || rules[0].Host != "api.service.example" || rules[0].Header != "Authorization" || rules[0].Value != "Token tok-value" {
+		t.Errorf("the proxy's rules = %+v, %v", rules, err)
+	}
+	if body := rawBody(t, d, "GET", "/v1/projects/hello-stack/secrets"); strings.Contains(body, "tok-value") {
+		t.Errorf("a value came back in a GET response:\n%s", body)
+	}
+
+	if _, err := d.client.SetSecretDelivery(ctx, "hello-stack", "SERVICE_TOKEN", api.SecretDelivery{Host: "api.service.example:8443", Header: "Authorization"}); err == nil {
+		t.Error("a host with a port was taken")
+	}
+}
+
+// TestGlobalSecretPrecedence walks a global secret through every level of
+// override on a running agent: what its file holds after each change (agent >
+// project > global), what each list marks overridden, and removing each
+// override giving the global back.
+func TestGlobalSecretPrecedence(t *testing.T) {
+	t.Parallel()
+	d, files := secretsDaemon(t)
+	ctx := context.Background()
+	const path = "/home/dev/.config/agentbox/secrets.env"
+	// Only a secret delivered in the environment has its value in the file.
+	setEnv := func(ctx context.Context, target, name, value string) (api.Secret, error) {
+		sec, err := d.client.SetSecret(ctx, target, name, value)
+		if err != nil {
+			return sec, err
+		}
+		return d.client.SetSecretDelivery(ctx, target, name, api.SecretDelivery{Env: true})
+	}
+	holds := func(value string) {
+		t.Helper()
+		file := agentFile(t, files, path)
+		if want := "export API_KEY='" + value + "'"; !strings.Contains(file, want) {
+			t.Errorf("the running agent's file should hold %s:\n%s", want, file)
+		}
+	}
+	find := func(list []api.Secret, scope string) (api.Secret, bool) {
+		for _, s := range list {
+			if s.Name == "API_KEY" && s.Scope == scope {
+				return s, true
+			}
+		}
+		return api.Secret{}, false
+	}
+	// overridden checks the global's row in the project's and the agent's
+	// lists, and who the global list says overrides it.
+	overridden := func(inProject, inAgent bool, by ...string) {
+		t.Helper()
+		for target, want := range map[string]bool{"hello-stack": inProject, "hello-stack/agent-01": inAgent} {
+			list, err := d.client.Secrets(ctx, target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g, ok := find(list, "global")
+			if !ok || g.Overridden != want {
+				t.Errorf("%s's list: global API_KEY = %+v (listed %v); want overridden=%v", target, g, ok, want)
+			}
+		}
+		global, err := d.client.Secrets(ctx, api.GlobalSecrets)
+		if err != nil || len(global) != 1 {
+			t.Fatalf("Secrets(global) = %+v, %v", global, err)
+		}
+		if strings.Join(global[0].OverriddenBy, ",") != strings.Join(by, ",") {
+			t.Errorf("global OverriddenBy = %v, want %v", global[0].OverriddenBy, by)
+		}
+		if reaches := len(global[0].Agents) == 1; reaches == (inProject || inAgent) {
+			t.Errorf("global Agents = %v with overridden project=%v agent=%v", global[0].Agents, inProject, inAgent)
+		}
+	}
+
+	g, err := setEnv(ctx, api.GlobalSecrets, "API_KEY", "from-global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Scope != "global" || g.Project != "" || len(g.Agents) != 1 || g.Agents[0] != "hello-stack/agent-01" {
+		t.Errorf("SetSecret(global) = %+v; want global scope, delivered to the running agent", g)
+	}
+	holds("from-global")
+	overridden(false, false)
+
+	// Project over global.
+	if _, err := setEnv(ctx, "hello-stack", "API_KEY", "from-project"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-project")
+	overridden(true, true, "hello-stack")
+
+	// Agent over project over global.
+	if _, err := setEnv(ctx, "hello-stack/agent-01", "API_KEY", "from-agent"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-agent")
+	overridden(true, true, "hello-stack", "hello-stack/agent-01")
+	// Changing the global live doesn't climb over the overrides.
+	if _, err := setEnv(ctx, api.GlobalSecrets, "API_KEY", "from-global-2"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-agent")
+
+	// Removing the agent's own falls back to the project's...
+	if err := d.client.RemoveSecret(ctx, "hello-stack/agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-project")
+	overridden(true, true, "hello-stack")
+	// ...and removing the project's to the global.
+	if err := d.client.RemoveSecret(ctx, "hello-stack", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-global-2")
+	overridden(false, false)
+
+	// An agent's own straight over the global: only the agent's list and the
+	// global's say so, and removing it gives the global back.
+	if _, err := setEnv(ctx, "hello-stack/agent-01", "API_KEY", "from-agent"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-agent")
+	overridden(false, true, "hello-stack/agent-01")
+	if err := d.client.RemoveSecret(ctx, "hello-stack/agent-01", "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	holds("from-global-2")
+
+	// Lists never carry a value, the global one included.
+	if body := rawBody(t, d, "GET", "/v1/secrets"); strings.Contains(body, "from-global") {
+		t.Errorf("a value came back in a GET response:\n%s", body)
+	}
+	managed := true
+	if _, err := d.client.SetSecretWith(ctx, api.GlobalSecrets, "API_KEY", api.SetSecretRequest{Value: "x", LeadManaged: &managed}); err == nil {
+		t.Error("a global secret was made lead-managed")
+	}
+
+	// Removing the global takes it out of the agent.
+	if err := d.client.RemoveSecret(ctx, api.GlobalSecrets, "API_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if file := agentFile(t, files, path); strings.Contains(file, "API_KEY") {
+		t.Errorf("a removed global secret is still in the agent:\n%s", file)
+	}
+}
+
+// TestLeadSecretsListGlobalNames: a project's chat sees the global secrets'
+// names too, marked global, marked overridden where the project has its own,
+// and nothing of other projects.
+func TestLeadSecretsListGlobalNames(t *testing.T) {
+	t.Parallel()
+	d, _ := secretsDaemon(t)
+	ctx := context.Background()
+	for _, set := range []struct{ target, name, value string }{
+		{api.GlobalSecrets, "NPM_TOKEN", "npm-global-value"},
+		{api.GlobalSecrets, "OPENAI_API_KEY", "sk-global-value"},
+		{"hello-stack", "OPENAI_API_KEY", "sk-project-value"},
+	} {
+		if _, err := d.client.SetSecret(ctx, set.target, set.name, set.value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another project overriding a global must not show up in this one's lists.
+	if err := d.srv.store.SetSecret(ctx, state.Secret{Project: "elsewhere", Name: "NPM_TOKEN", Value: []byte("x"), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	lead := api.NewClient(d.srv.leadSocketPath("hello-stack"))
+	secrets, err := lead.ProjectSecretNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]api.Secret{}
+	for _, s := range secrets {
+		got[s.Scope+" "+s.Name] = s
+	}
+	if len(secrets) != 3 {
+		t.Fatalf("ProjectSecretNames() = %+v; want the project's one and both globals", secrets)
+	}
+	if g, ok := got["global NPM_TOKEN"]; !ok || g.Overridden || len(g.OverriddenBy) != 0 || len(g.Agents) != 1 {
+		t.Errorf("global NPM_TOKEN = %+v; want not overridden here, other projects not named, this project's agent", g)
+	}
+	if g, ok := got["global OPENAI_API_KEY"]; !ok || !g.Overridden {
+		t.Errorf("global OPENAI_API_KEY = %+v; want overridden by the project's own", g)
+	}
+	if body := rawBody(t, d, "GET", "/v1/projects/hello-stack/secrets"); strings.Contains(body, "elsewhere") || strings.Contains(body, "-value") {
+		t.Errorf("a project's list carried another project's name or a value:\n%s", body)
+	}
 }

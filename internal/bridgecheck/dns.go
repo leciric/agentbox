@@ -137,8 +137,11 @@ func static(what string, servers []string) choice {
 // nameservers are the servers systemd-resolved forwards to, as dnsmasq could
 // use them: no loopback address, which on this machine is a stub or a cache of
 // its own, and no address scoped to an interface.
-func nameservers(env Env) []string {
-	data, err := env.ReadFile(ResolvedConf)
+func nameservers(env Env) []string { return nameserversIn(env, ResolvedConf) }
+
+// nameserversIn are the servers a resolv.conf file names, as nameservers.
+func nameserversIn(env Env, file string) []string {
+	data, err := env.ReadFile(file)
 	if err != nil {
 		return nil
 	}

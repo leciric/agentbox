@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/redact"
 	"agentbox/internal/state"
 )
 
@@ -66,17 +67,34 @@ func questionEvent(q state.Question, title, kind string, at time.Time) api.Agent
 // written from the event so the two say the same thing.
 func finishNotice(ev api.AgentEvent) string {
 	notice := fmt.Sprintf("%s (%s) finished.", ev.Agent, titleOrNone(ev.Title))
-	if c := ev.Changes; c != nil && c.Files > 0 {
+	if ev.Late != "" {
+		notice = lateNotice(ev)
+	}
+	c := ev.Changes
+	switch {
+	case c != nil && c.Files > 0:
 		notice += fmt.Sprintf(" It has changed %d file(s), +%d/-%d", c.Files, c.Insertions, c.Deletions)
-		if c.Dirty {
+		switch {
+		case c.Unpushed && c.Dirty:
+			// A pool agent's: only its runner has what it didn't commit.
+			notice += ", not all of it committed, and not yet pushed"
+		case c.Unpushed:
+			notice += ", not all of it pushed yet"
+		case c.Dirty:
 			notice += ", not yet committed"
 		}
 		notice += "."
-	} else {
+	case c != nil && c.Unpushed:
+		// Commits that come to nothing against its base, but commits.
+		notice += " It has commits it hasn't pushed, which change nothing against its base."
+	default:
 		notice += " It has changed nothing."
 	}
 	if ev.PR != nil {
 		notice += fmt.Sprintf(" PR #%d, %s: %s.", ev.PR.Number, ev.PR.State, ev.PR.URL)
+	}
+	if len(ev.Flagged) > 0 {
+		notice += flaggedNotice(ev.Flagged)
 	}
 	if ev.Summary == "" {
 		// Nothing to quote, so reading the conversation is the first step again.
@@ -105,6 +123,14 @@ func (s *Server) record(ctx context.Context, ev api.AgentEvent) api.AgentEvent {
 	if err != nil {
 		s.logf("recording what %s did: %v", ev.Ref, err)
 		return ev
+	}
+	// Masked here, not only by the store, so the app is told what is kept:
+	// a finish summary, a question, a review can quote a secret's value.
+	if masked, changed := redact.MaskJSON(data); changed {
+		var clean api.AgentEvent
+		if json.Unmarshal(masked, &clean) == nil {
+			ev, data = clean, masked
+		}
 	}
 	row := state.AgentEvent{ID: ev.ID, Project: ev.Project, Agent: ev.Agent, CreatedAt: ev.At, Data: data}
 	if err := s.store.AddAgentEvent(ctx, row); err != nil {
