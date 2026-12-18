@@ -177,6 +177,10 @@ pub struct AppView {
     sessions: sessions::Sessions,
     /// The lead's chat should show another session: opened on the next frame.
     reopen_lead: bool,
+    /// The focus last seen outside the window's tree (a text box no longer
+    /// drawn, as Settings' search once Settings closes): keys go nowhere
+    /// while it holds it, so the next frame gives it back to the root.
+    stray_focus: Option<FocusHandle>,
     /// The lead's chat opened in the next moments takes the cursor in its
     /// message box (a new session: it may open twice, see session_shown).
     pub(crate) focus_lead: bool,
@@ -287,6 +291,7 @@ impl AppView {
             alerts: Default::default(),
             sessions: sessions::Sessions::new(window, cx),
             reopen_lead: false,
+            stray_focus: None,
             focus_lead: false,
             asking_home: None,
             _chat_sub: None,
@@ -1539,8 +1544,21 @@ impl Render for AppView {
         self.focus_tour(window, cx);
         // The tour's spotlight reads where its anchors were drawn last.
         crate::spot::measure(self.onboarding_touring());
-        if window.focused(cx).is_none() {
-            self.side.root_focus.focus(window, cx);
+        match window.focused(cx) {
+            None => self.side.root_focus.focus(window, cx),
+            // contains_focused reads the last frame's tree, where a box
+            // focused as it opens isn't yet: only the same stray focus a
+            // frame later is taken back.
+            Some(f) if !self.side.root_focus.contains_focused(window, cx) => {
+                if self.stray_focus.as_ref() == Some(&f) {
+                    self.stray_focus = None;
+                    self.side.root_focus.focus(window, cx);
+                } else {
+                    self.stray_focus = Some(f);
+                    window.request_animation_frame();
+                }
+            }
+            Some(_) => self.stray_focus = None,
         }
         // The sidebar's search follows a language switch.
         if self.side.lang != agentbox_i18n::language() {

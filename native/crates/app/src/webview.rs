@@ -648,6 +648,10 @@ fn place(
             let built = wry::WebViewBuilder::new()
                 .with_html(framed(html))
                 .with_bounds(rect(at))
+                // A preview drawn doesn't take the keyboard (WebKitGTK
+                // focuses a new webview): the review's and the chat's keys
+                // stay the app's until it's clicked, as an iframe's.
+                .with_focused(false)
                 .with_visible(show)
                 .with_incognito(true)
                 .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:"))
@@ -902,6 +906,7 @@ fn place_page(id: &str, url: &str, bounds: Bounds<Pixels>, window: &mut Window) 
         let built = with_daemon(wry::WebViewBuilder::new())
             .with_url(url.split('#').next().unwrap_or(url))
             .with_bounds(rect(bounds))
+            .with_focused(false)
             .with_incognito(true)
             .build_as_child(&Parent(window));
         match built {
