@@ -47,8 +47,15 @@ import (
 // without the user: a line of its last message starting "GOAL BLOCKED:".
 var goalBlockedLine = regexp.MustCompile(`(?im)^[\s>*_` + "`" + `]*GOAL BLOCKED:?\s*(.*)$`)
 
-// goalCheckTimeout bounds one check: a command.
-const goalCheckTimeout = 5 * time.Minute
+// goalOutputTail is how much of a failing check's output, from its end, the
+// agent is sent back with and the lead hears: enough for a check script's
+// closing summary (scripts/check.sh prints one) to fit.
+const goalOutputTail = 1200
+
+// goalCheckTimeout bounds one check: a command. A project's check before
+// finishing (finishcheck.go) runs its changed packages' tests, which in a
+// slow package alone take minutes.
+const goalCheckTimeout = 10 * time.Minute
 
 // goalOf is an agent's goal for the API: nil when it has none.
 func (s *Server) goalOf(ctx context.Context, project, name string) *api.AgentGoal {
@@ -436,8 +443,8 @@ func (s *Server) goalCommand(ctx context.Context, a state.Agent, command string)
 	var out bytes.Buffer
 	err := s.manager(nil).Exec(run, a, command, nil, &out, &out)
 	tail := strings.TrimSpace(out.String())
-	if len(tail) > 400 {
-		tail = "…" + tail[len(tail)-400:]
+	if len(tail) > goalOutputTail {
+		tail = "…" + tail[len(tail)-goalOutputTail:]
 	}
 	if err == nil {
 		return true, "exited 0"
@@ -459,6 +466,9 @@ func (s *Server) setGoalOn(ctx context.Context, a state.Agent, spec api.GoalSpec
 	if err != nil {
 		return api.GoalResult{}, err
 	}
+	// A goal set later keeps the project's check before finishing, which the
+	// agent's first goal had (finishcheck.go).
+	checked = withFinishCheck(checked, s.projectFinishCheck(ctx, a.Project))
 	changed := false
 	if cur, ok, err := s.store.AgentGoalOf(ctx, a.Project, a.Name); err != nil {
 		return api.GoalResult{}, err

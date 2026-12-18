@@ -3,7 +3,7 @@ import { Bot, Check, ChevronsUpDown, CircleAlert, FolderOpen, GitBranch, GitPull
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
-import { AgentModelAuto } from '../../shared/api';
+import { AgentModelAuto, DefaultFinishCheck } from '../../shared/api';
 import { api } from '../lib/api';
 import { t, useT, type MessageKey } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
@@ -226,6 +226,15 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               keywords: t('defaults.project.fullSuiteKeywords'),
               modified: project.fullTestSuite,
               render: () => <FullTestSuiteToggle project={project} />,
+            },
+            {
+              id: 'finish-check',
+              description: t('defaults.project.finishCheckDescription'),
+              label: t('defaults.project.finishCheckLabel'),
+              keywords: t('defaults.project.finishCheckKeywords'),
+              modified: project.finishCheckSet,
+              // Keyed on the saved value, so a save (or another client's) starts the draft over.
+              render: () => <FinishCheckField key={`${project.finishCheckSet}\n${project.finishCheck}`} project={project} />,
             },
           ],
         },
@@ -1514,6 +1523,91 @@ function PickUpIssuesToggle({ project }: { project: T.Project }) {
         <Switch id="project-pick-up-issues" data-project-pick-up-issues checked={project.pickUpIssues} disabled={save.isPending} onCheckedChange={(on) => save.mutate(on)} />
       }
     />
+  );
+}
+
+// FinishCheckField sets the command every new agent of the project must pass
+// before it may finish (internal/daemon/finishcheck.go): a check on its goal,
+// run in its worktree after each turn that ends its task. Until the project
+// sets one it follows the repository's scripts/check.sh; empty turns it off.
+function FinishCheckField({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState(project.finishCheck);
+  const save = useMutation({
+    mutationFn: (v: T.UpdateProjectRequest) => api.updateProject(project.name, v),
+    onSuccess: async (updated) => {
+      const name = projectLabel(updated);
+      toast(updated.finishCheck ? t('defaults.project.finishCheckToast', { name, command: updated.finishCheck }) : t('defaults.project.finishCheckOffToast', { name }));
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+  });
+  const changed = draft.trim() !== project.finishCheck;
+  const reset = () => {
+    setDraft(project.finishCheck);
+    save.reset();
+  };
+
+  return (
+    <SettingRow
+      label={t('defaults.project.finishCheckLabel')}
+      htmlFor="project-finish-check"
+      description={t('defaults.project.finishCheckDescription')}
+      details={t('defaults.project.finishCheckDetails')}
+    >
+      <form
+        className="grid gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (changed) save.mutate({ finishCheck: draft.trim() });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && changed && !save.isPending) reset();
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="project-finish-check"
+            data-project-finish-check
+            className="min-w-0 flex-1 font-mono text-ui sm:max-w-80"
+            placeholder={t('defaults.project.finishCheckPlaceholder')}
+            spellCheck={false}
+            value={draft}
+            disabled={save.isPending}
+            onChange={(e) => (setDraft(e.target.value), save.reset())}
+          />
+          {changed && (
+            <>
+              <Button type="submit" variant="primary" size="sm" disabled={save.isPending}>
+                {save.isPending && <LoaderCircle className="animate-spin" />}
+                {t('common.save')}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={reset}>
+                {t('common.cancel')}
+              </Button>
+            </>
+          )}
+        </div>
+        {!project.finishCheckSet && project.finishCheck !== '' && <SettingNote>{t('defaults.project.finishCheckFromRepo', { file: project.finishCheck })}</SettingNote>}
+        {!project.finishCheckSet && project.finishCheck === '' && (
+          <SettingNote>{t('defaults.project.finishCheckHint', { file: DefaultFinishCheck })}</SettingNote>
+        )}
+        {project.finishCheckSet && !changed && (
+          <SettingNote>
+            <button
+              type="button"
+              data-finish-check-default
+              className="underline underline-offset-2"
+              disabled={save.isPending}
+              onClick={() => save.mutate({ finishCheckDefault: true })}
+            >
+              {t('defaults.project.finishCheckUseDefault', { file: DefaultFinishCheck })}
+            </button>
+          </SettingNote>
+        )}
+        {save.error && <SettingNote tone="error">{errorMessage(save.error)}</SettingNote>}
+      </form>
+    </SettingRow>
   );
 }
 

@@ -86,7 +86,7 @@ var tsConstants = [][2]string{
 	{"DefaultLanguage", DefaultLanguage},
 	{"PRStateOpen", PRStateOpen}, {"PRStateMerged", PRStateMerged}, {"PRStateClosed", PRStateClosed}, {"PRStateNone", PRStateNone},
 	{"GraphProject", GraphProject}, {"GraphAgent", GraphAgent}, {"GraphSession", GraphSession}, {"GraphGroup", GraphGroup}, {"GraphStack", GraphStack}, {"GraphFanOut", GraphFanOut}, {"GraphMade", GraphMade}, {"GraphMessages", GraphMessages}, {"GraphLocal", GraphLocal}, {"GraphPoolPrefix", GraphPoolPrefix}, {"GraphMachinePrefix", GraphMachinePrefix},
-	{"LeadName", LeadName}, {"HomeProject", HomeProject}, {"AgentModelAuto", AgentModelAuto},
+	{"LeadName", LeadName}, {"HomeProject", HomeProject}, {"AgentModelAuto", AgentModelAuto}, {"DefaultFinishCheck", DefaultFinishCheck},
 	{"ConsolidationModelCheap", ConsolidationModelCheap}, {"ConsolidationModelChat", ConsolidationModelChat},
 	{"EventGroup", EventGroup}, {"EventChat", EventChat}, {"EventChatCache", EventChatCache}, {"EventLeadSessions", EventLeadSessions}, {"EventSessionsSettled", EventSessionsSettled}, {"EventLeadSessionStatus", EventLeadSessionStatus}, {"SessionNeedsYou", SessionNeedsYou}, {"SessionFailed", SessionFailed}, {"SessionWorking", SessionWorking}, {"SessionIdle", SessionIdle}, {"EventQuestion", EventQuestion}, {"EventSchedule", EventSchedule}, {"EventHooks", EventHooks}, {"HookBeforeCreate", HookBeforeCreate}, {"HookAfterRetire", HookAfterRetire}, {"EventTodo", EventTodo}, {"EventAgentEvent", EventAgentEvent},
 	{"ReviewReviewed", ReviewReviewed}, {"ReviewDismissed", ReviewDismissed}, {"EventReview", EventReview},
