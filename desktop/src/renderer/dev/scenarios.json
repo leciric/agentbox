@@ -410,6 +410,13 @@
     ]
   },
   {
+    "id": "settings-accounts-usage-dark",
+    "description": "Settings → AI accounts with each account's usage under it: Claude and Codex readings, none yet, and tools that report none — dark, xl width",
+    "query": "settings=accounts&accounts=1&theme=dark",
+    "width": 1280,
+    "height": 1400
+  },
+  {
     "id": "settings-models-dark",
     "description": "Settings on a set-up machine, open at Models: the sidebar, groups of rows, and rows changed from their default marked — dark, xl width",
     "query": "settings=models&theme=dark",

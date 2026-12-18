@@ -98,6 +98,11 @@
 //                           the connection to the daemon (default: connected)
 //   ?mem=tight              with ?power: the VM's memory, or the host's, past 85%
 //   ?claude=near            with ?power: the Claude account's 5-hour window at 92%
+//   ?accounts=1             Settings → AI accounts with every tool's accounts
+//                           and each one's usage: two Claude accounts with
+//                           readings and one with none yet, a Codex account
+//                           with a reading and one with none yet, and OpenCode
+//                           and Cursor, which report none (with &settings=accounts)
 //   ?usage=1                the top bar's usage meter against two Claude
 //                           accounts: on Home (the default account), on a
 //                           project that uses the other one, on a Claude
@@ -272,7 +277,7 @@ import { leadAgentFrom } from '../components/ProjectChatPanel';
 import { api } from '../lib/api';
 import type { AgentPlaceName, ProjectPlaceName } from '../lib/tabs';
 import { Markdown } from '../components/chat/Markdown';
-import { agent12Chat, asleepChat, buildFixtures, claudeLimits, dropDevAgent, compactionThread, richChat, richStreamText, freeRun, leadChat, installDevBridge, PROJECT, pullRequests,  seedDefaults, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedSignedOut, seedNightly, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedLinuxHost, seedLinuxVM, setNotifications } from './fixtures';
+import { agent12Chat, asleepChat, buildFixtures, claudeLimits, dropDevAgent, compactionThread, richChat, richStreamText, freeRun, leadChat, installDevBridge, PROJECT, pullRequests,  seedDefaults, seedAllMedia, seedMedia, seedImageUpdate, seedSettings, seedSignedOut, seedNightly, seedMeterUsage, seedVMDisk, seedPower, seedQueryClient, seedAccountUsage, seedLinuxHost, seedLinuxVM, setNotifications } from './fixtures';
 import { publishOne, seedPages } from './pages';
 import { seedPastAgents } from './pastAgents';
 import { openPanelOn, pickTarget, setPanel, setPanelOpen, setView, type PanelView } from '../lib/rightPanel';
@@ -429,6 +434,7 @@ if (params.get('gpu')) {
 }
 seedQueryClient(queryClient, fixtures);
 if (defaults) seedDefaults(queryClient);
+if (params.get('accounts') === '1') seedAccountUsage(queryClient);
 // The project's chat can switch tool and account from its composer: Claude Code
 // on two accounts with their quota, Codex, and Cursor signed out.
 if (chat === 'lead') {

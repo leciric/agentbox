@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api';
-import { noLimits, pickMeter, projectLimits } from './usageMeter.ts';
+import { accountUsage, noLimits, pickMeter, projectLimits } from './usageMeter.ts';
 
 const reading = (account: string, isDefault = false): T.ClaudeLimit => ({
   account,
@@ -77,4 +77,17 @@ test("a chat switched in its composer shows its own tool and account", () => {
   const named = pickMeter({ limits, codexLimits: [{ ...reading('work'), tool: 'codex' }], project: project(''), lead: { ...lead('codex'), toolAccounts: { codex: 'work' } } });
   assert.equal(named.reading?.account, 'work');
   assert.equal(pickMeter({ limits, lead: lead('claude', 'work') }).reading?.account, 'work');
+});
+
+test("Settings shows each account's own reading, by tool", () => {
+  const codexLimits = [reading('openai')];
+  const usage = (tool: string, account: string) => accountUsage({ tool, account, limits, codexLimits });
+  const claudeWork = usage('claude', 'work');
+  assert.equal(claudeWork.kind === 'reading' && claudeWork.reading.account, 'work');
+  const codex = usage('codex', 'openai');
+  assert.equal(codex.kind === 'reading' && codex.reading, codexLimits[0]);
+  // A Claude account's name means nothing to Codex's readings, and back.
+  assert.equal(usage('codex', 'work').kind, 'notYet');
+  assert.equal(usage('claude', 'openai').kind, 'notYet');
+  for (const tool of ['opencode', 'cursor', 'gemini', 'copilot']) assert.equal(usage(tool, 'work').kind, 'none');
 });

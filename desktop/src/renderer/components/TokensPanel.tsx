@@ -134,31 +134,43 @@ function ClaudeLimits({ project }: { project?: string }) {
               {l.status && l.status !== 'allowed' && <Badge variant={l.status === 'rejected' ? 'danger' : 'warning'}>{l.status.replace('_', ' ')}</Badge>}
               <span className="ml-auto text-faint">{t('vm.tokens.asOf', { ago: timeAgo(l.at) })}</span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {l.windows.map((w) => {
-                const now = windowNow(w);
-                const tone = limitTone(now);
-                return (
-                  <div key={w.name} className="min-w-0">
-                    <div className="flex items-baseline justify-between gap-2 text-[12px]">
-                      <span className="text-muted">{w.label}</span>
-                      <span className="tabular-nums text-secondary">{now === null ? t('vm.tokens.resetSince') : `${Math.round(now * 100)}%`}</span>
-                    </div>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-strong" aria-hidden>
-                      <div
-                        className={cn('h-full rounded-full', tone === 'high' ? 'bg-rose-400' : tone === 'warn' ? 'bg-amber-400' : 'bg-brand-400')}
-                        style={{ width: `${now === null ? 0 : Math.max(Math.min(now, 1) * 100, 2)}%` }}
-                      />
-                    </div>
-                    <div className="mt-1 text-[11px] text-faint">{now === null ? t('vm.tokens.resetNoChat', { ago: timeAgo(w.resetsAt) }) : t('vm.tokens.resetsIn', { time: timeUntil(w.resetsAt) })}</div>
-                  </div>
-                );
-              })}
-            </div>
+            <LimitBars reading={l} />
           </div>
         ))}
       </div>
     </Card>
+  );
+}
+
+// LimitBars is one account's limit windows, each a bar with how much is used
+// and when it resets: the Tokens tab draws them under each account it shows,
+// and Settings → AI accounts under each account there. clock moves the
+// windows on (a window past its reset shows no number), for a caller that
+// ticks it.
+export function LimitBars({ reading, clock }: { reading: T.ClaudeLimit; clock?: number }) {
+  const t = useT();
+  return (
+    <div className="grid gap-3 sm:grid-cols-2" data-limit-bars={reading.account}>
+      {reading.windows.map((w) => {
+        const now = windowNow(w, clock);
+        const tone = limitTone(now);
+        return (
+          <div key={w.name} className="min-w-0" data-limit={w.name}>
+            <div className="flex items-baseline justify-between gap-2 text-[12px]">
+              <span className="text-muted">{w.label}</span>
+              <span className="tabular-nums text-secondary">{now === null ? t('vm.tokens.resetSince') : `${Math.round(now * 100)}%`}</span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-strong" aria-hidden>
+              <div
+                className={cn('h-full rounded-full', tone === 'high' ? 'bg-rose-400' : tone === 'warn' ? 'bg-amber-400' : 'bg-brand-400')}
+                style={{ width: `${now === null ? 0 : Math.max(Math.min(now, 1) * 100, 2)}%` }}
+              />
+            </div>
+            <div className="mt-1 text-[11px] text-faint">{now === null ? t('vm.tokens.resetNoChat', { ago: timeAgo(w.resetsAt) }) : t('vm.tokens.resetsIn', { time: timeUntil(w.resetsAt, clock) })}</div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
