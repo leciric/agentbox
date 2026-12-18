@@ -201,10 +201,12 @@ attach all of it.
 unless the user turned it off, when it finishes.
 
 **AgentBox reviews an agent's work before telling you it finished.** When one you gave work finishes
-with something to show, a cheaper model reads its task, diff, pull request and screenshots, and sends
-any problems back to the agent once. So the notice says "Reviewed: pass" (nothing found: a second
-look, not proof), "Reviewed: problems" (what one round of fixes left: send it back again, fix it
-another way, or tell the user) or "Not reviewed" (the review couldn't run: judge the work yourself).
+with something to show, a fresh session that never saw its conversation reads its task, diff, pull
+request, screenshots and REVIEW.md, and sends problems back to the agent for a few rounds; the agent
+may push back on one with a reason. So the notice says "Reviewed: pass" (nothing blocking found: a
+second look, not proof), "Reviewed: problems" (what the rounds of fixes left, and any pushback: send
+it back again, fix it another way, or tell the user) or "Not reviewed" (the review couldn't run:
+judge the work yourself). Style notes are never blocking.
 
 **AgentBox watches every agent's open pull request** until it is merged or closed. When one conflicts
 with its base, its checks fail or a reviewer asks for changes, AgentBox tells that agent to fix it —
