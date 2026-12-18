@@ -373,11 +373,11 @@ type Server struct {
 	// homeHost is the desktop app's helper on the user's computer, which the
 	// Home chat runs through when it is there, and homePlace where its adapter
 	// last started, by session (homehost.go). homePlace is under mu.
-	homeHost       homehost.Hub
-	homePlace      map[string]string // by session ref
-	lastStates     map[string]api.AgentChange
+	homeHost   homehost.Hub
+	homePlace  map[string]string // by session ref
+	lastStates map[string]api.AgentChange
 	// queue is the agent queue's state (queue.go).
-	queue runQueue
+	queue          runQueue
 	previewAddr    string                     // where the preview proxy listens; empty when it's off
 	previewIPs     map[string]previewTarget   // agents' addresses, cached for the preview proxy
 	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
