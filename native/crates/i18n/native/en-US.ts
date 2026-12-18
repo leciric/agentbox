@@ -301,4 +301,5 @@ export const enUSNative = {
   'native.settings.section.phone.description': 'Chat with your projects and agents from your phone.',
   'native.settings.section.phone.title': 'Phone',
   'native.chat.output.rest': '{count, plural, one {Show # more line} other {Show # more lines}}',
+  'native.computers.hubOpenElsewhere': "This app opens your other computers through AgentBox Connect; open a hub's computers in the desktop app.",
 };

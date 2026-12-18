@@ -21,6 +21,8 @@
 //! FAKE_FLEET_DELAY_MS=<ms> holds GET /v1/projects/<p>/fleet that long (a slow daemon: what the
 //! rail shows while its agents are read), and FAKE_LOG=1 prints each request, "METHOD /path".
 //! FAKE_POOLS=1 connects two pools and puts the project's first agents on one (pools.rs).
+//! FAKE_CONNECT=linked|signedout signs this computer in to AgentBox Connect, or not, with other
+//! computers to open, and FAKE_HUB_LISTEN=<addr> serves a hub's API there (connect.rs).
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -40,6 +42,7 @@ use tokio::sync::broadcast;
 mod agents;
 mod asks;
 mod chat;
+mod connect;
 mod desktop;
 mod notify;
 mod panel;
@@ -1095,7 +1098,19 @@ async fn fleet_delay() {
     }
 }
 
-async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+async fn handle(fake: Arc<Fake>, mut req: Request<Incoming>) -> Result<Response<Body>, Infallible> {
+    // Another computer of the Connect account, opened through this one: this
+    // fake answers for it (connect.rs).
+    let machine = connect::on_machine(req.uri().path()).map(|(id, rest)| {
+        let uri = match req.uri().query() {
+            Some(q) => format!("{rest}?{q}"),
+            None => rest,
+        };
+        if let Ok(uri) = uri.parse() {
+            *req.uri_mut() = uri;
+        }
+        id
+    });
     let path = req.uri().path().to_string();
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     let method = req.method().clone();
@@ -1127,6 +1142,10 @@ async fn handle(fake: Arc<Fake>, req: Request<Incoming>) -> Result<Response<Body
         Err(req) => *req,
     };
     let req = match notify::route(&fake, req, &query).await {
+        Ok(res) => return Ok(res),
+        Err(req) => *req,
+    };
+    let req = match connect::route(&fake, req, machine.as_deref()).await {
         Ok(res) => return Ok(res),
         Err(req) => *req,
     };
@@ -2560,6 +2579,7 @@ async fn main() -> Result<()> {
         tokio::spawn(resources::sample(fake.clone()));
     }
     tokio::spawn(panel::serve_preview());
+    tokio::spawn(connect::serve_hub());
     tokio::spawn(watch_release(fake.clone()));
     loop {
         let (stream, _) = listener.accept().await?;

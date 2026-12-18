@@ -22,6 +22,7 @@ mod editors;
 mod files;
 mod highlight;
 mod hostpower;
+mod hubs;
 mod icons;
 mod large;
 mod media;

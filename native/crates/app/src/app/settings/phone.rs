@@ -19,9 +19,9 @@ use gpui_component::{h_flex, v_flex};
 
 use super::super::AppView;
 use super::super::controls::{Btn, button, labeled, note_in, toggle};
+use super::Entry;
 use super::kit::note;
 use super::kit::{ask, enc, link, local_date, local_date_time, mono, plain};
-use super::{Entry, Group, entry, group};
 use crate::theme;
 
 const SCOPES: [&str; 3] = ["read", "chat", "answer"];
@@ -99,33 +99,6 @@ fn qr(rows: &[String], module: f32) -> AnyElement {
 }
 
 impl AppView {
-    pub(super) fn phone_groups(&self) -> Vec<Group> {
-        vec![group(
-            "phone",
-            "native.defaults.phone.title",
-            vec![
-                entry(
-                    "phone-chat",
-                    "defaults.phone.chatLabel",
-                    "defaults.phone.chatDescription",
-                    "defaults.phone.chatKeywords",
-                ),
-                entry(
-                    "phone-tunnel",
-                    "defaults.phone.tunnelLabel",
-                    "defaults.phone.tunnelDescription",
-                    "defaults.phone.tunnelKeywords",
-                ),
-                entry(
-                    "phones",
-                    "defaults.phone.pairedLabel",
-                    "defaults.phone.pairedDescription",
-                    "defaults.phone.pairedKeywords",
-                ),
-            ],
-        )]
-    }
-
     pub(super) fn load_lan(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         cx.spawn(async move |this, cx| {
@@ -149,7 +122,7 @@ impl AppView {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             this.update(cx, |this, cx| {
                 this.settings_page.phone.polling = false;
-                if this.settings && this.settings_page.open == "phone" {
+                if this.settings && this.settings_page.open == "computers" {
                     this.load_lan(cx);
                     this.load_share(cx);
                 }

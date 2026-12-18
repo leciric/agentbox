@@ -85,9 +85,9 @@ impl ChatView {
                 .gap_2()
                 .text_sm()
                 .text_color(theme::subtle())
-                .child(
-                    crate::icons::spin(crate::icons::ic("loader-circle").size(px(14.))),
-                )
+                .child(crate::icons::spin(
+                    crate::icons::ic("loader-circle").size(px(14.)),
+                ))
                 .child(crate::motion::shine(
                     t("chat.status.answering"),
                     SharedString::from(format!("status-shine-{}", it.id)),
@@ -99,9 +99,11 @@ impl ChatView {
                 .text_sm()
                 .text_color(theme::rose(200))
                 .child(
-                    div().mt_0p5().flex_none().text_color(theme::rose(300)).child(
-                        crate::icons::ic("circle-alert").size(px(16.)),
-                    ),
+                    div()
+                        .mt_0p5()
+                        .flex_none()
+                        .text_color(theme::rose(300))
+                        .child(crate::icons::ic("circle-alert").size(px(16.))),
                 )
                 .child(div().min_w_0().child(tv(
                     "chat.status.failed",
@@ -159,9 +161,7 @@ impl ChatView {
                     .when(disabled, |el| el.opacity(0.5))
                     .when(!disabled, |el| {
                         el.cursor_pointer()
-                            .hover(|s| {
-                                s.bg(theme::surface_raised()).text_color(theme::primary())
-                            })
+                            .hover(|s| s.bg(theme::surface_raised()).text_color(theme::primary()))
                             .on_click(move |_, _, cx| {
                                 v.update(cx, |this, cx| this.send_status(item.clone(), cx))
                             })
@@ -219,7 +219,11 @@ impl ChatView {
             return;
         }
         let client = self.client.clone();
-        let path = format!("{}/chat/status/{}/send", self.prefix, crate::files::encode(&item));
+        let path = format!(
+            "{}/chat/status/{}/send",
+            self.prefix,
+            crate::files::encode(&item)
+        );
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = client

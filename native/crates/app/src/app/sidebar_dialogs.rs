@@ -1240,7 +1240,11 @@ impl AppView {
                                                         .text_color(theme::muted())
                                                         .child(tv(
                                                             "keys.description",
-                                                            &[("keys", format!("{} /", key_name("Mod")).into())],
+                                                            &[(
+                                                                "keys",
+                                                                format!("{} /", key_name("Mod"))
+                                                                    .into(),
+                                                            )],
                                                         )),
                                                 ),
                                         )

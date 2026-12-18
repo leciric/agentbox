@@ -331,7 +331,7 @@ pub enum Phase {
     },
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder();
     #[cfg(not(target_os = "linux"))]
     let tls = tls

@@ -1021,7 +1021,9 @@ impl AppView {
             // use, not this computer's VM.
             let pod = a.pod.as_ref();
             let name = match pod {
-                Some(p) if !p.node.is_empty() => format!("{} · {} ({})", a.r#ref, t("pod.tag"), p.node),
+                Some(p) if !p.node.is_empty() => {
+                    format!("{} · {} ({})", a.r#ref, t("pod.tag"), p.node)
+                }
                 Some(_) => format!("{} · {}", a.r#ref, t("pod.tag")),
                 None => a.r#ref.clone(),
             };
@@ -1035,7 +1037,8 @@ impl AppView {
                     .map(|s| (millis(&s.at), s.memory as f64))
                     .collect(),
                 pod.filter(|p| p.cpu_limit > 0.).map(|p| p.cpu_limit * 100.),
-                pod.filter(|p| p.memory_limit > 0).map(|p| p.memory_limit as f64),
+                pod.filter(|p| p.memory_limit > 0)
+                    .map(|p| p.memory_limit as f64),
             ));
         }
         v_flex()
