@@ -272,7 +272,8 @@ func newCreateCmd(a *app) *cobra.Command {
 	f.StringVar(&req.CopilotAccount, "copilot-account", "", "with --ai copilot, a stored GitHub Copilot CLI account for this agent (default: the project's, then this machine's default)")
 	f.StringToStringVar(&req.OpenCodeAccounts, "opencode-account", nil, "with --ai opencode, a stored OpenCode account for a provider, as provider=account; repeat it for several (default: the project's, then each provider's default)")
 	f.StringVar(&req.GitHubAccount, "github-account", "", "a stored GitHub account for this agent (default: the project's, then this machine's default, then none)")
-	f.BoolVar(&queue, "queue", false, "accepted and ignored: every agent starts at once")
+	f.BoolVar(&queue, "queue", false, "accepted and ignored: an agent queues by itself when its project runs as many as it may")
+	f.BoolVar(&req.IgnoreOverlap, "ignore-overlap", false, "start it even if files its task names are being changed by a running agent, rather than queue it behind that agent")
 	f.StringVar(&req.Size, "size", "", "accepted and ignored: the VM's memory pressure, not a size, decides when an agent's tests and builds run")
 	_ = f.MarkHidden("queue")
 	_ = f.MarkHidden("size")
@@ -303,6 +304,10 @@ func finishAgentJob(cmd *cobra.Command, c *api.Client, j api.Job, start time.Tim
 
 func printAgent(cmd *cobra.Command, ag api.Agent, took time.Duration) {
 	out := cmd.OutOrStdout()
+	if ag.State == state.AgentQueued {
+		_, _ = fmt.Fprintf(out, "\nAgent %s queued, #%d in line: %s.\nIt starts by itself when there is room; agentbox start %s starts it now.\n", ag.Ref, ag.QueuePosition, ag.Waiting, ag.Ref)
+		return
+	}
 	_, _ = fmt.Fprintf(out, "\nAgent %s ready in %s\n\n", ag.Ref, took.Round(100*time.Millisecond))
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	if ag.Title != "" {
@@ -567,8 +572,9 @@ func newActionCmd(a *app, action, short, done string) *cobra.Command {
 		cmd.Flags().BoolVar(&all, "all", false, "stop every running or paused agent of every project")
 	}
 	if action == "start" {
-		// Accepted for scripts that still pass it: every agent starts at once.
-		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: nothing waits to start")
+		// Accepted for scripts that still pass it: starting a queued agent
+		// always starts it now.
+		cmd.Flags().BoolVar(&now, "now", false, "accepted and ignored: start always starts a queued agent now")
 		_ = cmd.Flags().MarkHidden("now")
 	}
 	return cmd

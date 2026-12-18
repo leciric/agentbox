@@ -265,6 +265,22 @@ func (s *Server) updateSettings(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	}
+	if req.MaxRunning != nil {
+		if err := s.store.SetMaxRunning(r.Context(), *req.MaxRunning); err != nil {
+			return err
+		}
+		s.kickQueue()
+	}
+	if req.AgentQueue != nil {
+		if err := s.store.SetFlag(r.Context(), state.SettingAgentQueue, *req.AgentQueue); err != nil {
+			return err
+		}
+		// Off lets everything queued start; on gates the next create.
+		s.kickQueue()
+		if !*req.AgentQueue {
+			s.forgetOverlaps("")
+		}
+	}
 	if req.MediaRetention != nil {
 		want := strings.TrimSpace(*req.MediaRetention)
 		if _, _, ok := state.MediaRetentionPeriod(want); !ok {
@@ -842,6 +858,14 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 	if err != nil {
 		return api.Settings{}, err
 	}
+	maxRunning, err := s.store.MaxRunning(r.Context())
+	if err != nil {
+		return api.Settings{}, err
+	}
+	agentQueue, err := s.store.Flag(r.Context(), state.SettingAgentQueue)
+	if err != nil {
+		return api.Settings{}, err
+	}
 	timezone, _ := s.store.Setting(r.Context(), state.SettingTimezone)
 	language, err := s.store.Language(r.Context())
 	if err != nil {
@@ -965,6 +989,8 @@ func (s *Server) currentSettings(r *http.Request) (api.Settings, error) {
 		PRWatch:                prWatch,
 		MergeWhenGreen:         mergeWhenGreen,
 		MediaRetention:         mediaRetention,
+		MaxRunning:             maxRunning,
+		AgentQueue:             agentQueue,
 		Language:               language,
 		Timezone:               timezone,
 

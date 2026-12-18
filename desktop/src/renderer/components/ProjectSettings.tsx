@@ -160,6 +160,14 @@ export function projectSettingSections(project: T.Project, _agents?: T.Agent[], 
               render: () => <ProjectPlacement project={project} />,
             },
             {
+              id: 'max-running',
+              description: t('defaults.project.maxRunningDescription'),
+              label: t('defaults.project.maxRunningLabel'),
+              keywords: t('defaults.project.maxRunningKeywords'),
+              modified: project.maxRunning !== 0,
+              render: () => <MaxRunningPicker project={project} />,
+            },
+            {
               id: 'tool',
               description: t('defaults.project.toolDescription'),
               essential: true,
@@ -1987,6 +1995,46 @@ function PRWatchPicker({ project }: { project: T.Project }) {
         <SelectOption value="">{settings.data ? t('defaults.project.asInSettingsState', { on: settings.data.prWatch ? 'yes' : 'no' }) : t('defaults.project.asInSettings')}</SelectOption>
         <SelectOption value="on">{t('defaults.project.onForProject')}</SelectOption>
         <SelectOption value="off">{t('defaults.project.offForProject')}</SelectOption>
+      </Select>
+    </SettingRow>
+  );
+}
+
+// MaxRunningPicker overrides Settings' "Agents running at once" for this
+// project, or follows it (0). Beyond it new agents wait in a queue.
+function MaxRunningPicker({ project }: { project: T.Project }) {
+  const t = useT();
+  const queryClient = useQueryClient();
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const pick = useMutation({
+    mutationFn: (maxRunning: number) => api.updateProject(project.name, { maxRunning }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: ['agents'] });
+    },
+    onError: (err) => toast.error(errorMessage(err)),
+  });
+
+  return (
+    <SettingRow
+      label={t('defaults.project.maxRunningLabel')}
+      description={settings.data?.agentQueue === false ? t('defaults.project.maxRunningOff') : t('defaults.project.maxRunningDescription')}
+      details={t('defaults.project.maxRunningDetails')}
+    >
+      <Select
+        data-project-max-running
+        aria-label={t('defaults.project.maxRunningLabel')}
+        disabled={pick.isPending}
+        className="sm:max-w-sm"
+        value={String(project.maxRunning)}
+        onChange={(value) => pick.mutate(Number(value))}
+      >
+        <SelectOption value="0">{t('defaults.project.maxRunningFollow', { n: settings.data?.maxRunning ?? project.maxRunningNow })}</SelectOption>
+        {Array.from({ length: 64 }, (_, i) => (
+          <SelectOption key={i + 1} value={String(i + 1)}>
+            {i + 1}
+          </SelectOption>
+        ))}
       </Select>
     </SettingRow>
   );

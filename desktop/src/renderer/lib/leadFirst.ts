@@ -43,6 +43,10 @@ export function agentSt(a: T.Agent, ctx: StContext): AgentSt {
   // mid-run: it was read as done, and the daemon's memory pressure flipping
   // it in and out of the hold made its project blink in and out of the list.
   if (tone === 'live' || tone === 'warning' || a.chat === 'starting') return 'working';
+  // Queued (its project runs as many agents as it may) is quiet, but in line
+  // to work: it starts by itself, so it sits with the working ones, not
+  // folded away with the done.
+  if (a.state === 'queued') return 'working';
   return 'done';
 }
 

@@ -112,6 +112,8 @@ func (s *Server) projectSettings(ctx context.Context, p state.Project) api.Proje
 		RolloverThreshold: p.RolloverThreshold, ContextBudget: p.ContextBudget,
 		Consolidation: p.Consolidation, ConsolidationModel: p.ConsolidationModel,
 		Section: p.Section, Position: p.Position, Nesting: p.Nesting, IOSForwardPorts: nonNilPorts(p.IOSForwardPorts), AgentPRs: p.AgentPRs, SyncBase: !p.BaseSyncOff, SettleHours: int(p.SettleAfter() / time.Hour), FullTestSuite: p.FullTestSuite, PickUpIssues: p.PickUpIssues, PullRequests: !p.PullsOff, ReviewFinishes: !p.FinishReviewOff, ReviewModel: p.ReviewModel, ReviewRounds: p.RoundsOfReview(), Placement: p.Placement, CreatedAt: p.CreatedAt}
+	info.MaxRunning, _ = s.store.ProjectMaxRunning(ctx, p.Name)
+	info.MaxRunningNow, _ = s.store.EffectiveMaxRunning(ctx, p.Name)
 	// One primary-key lookup: listProjects runs this for every project.
 	if v, err := s.store.ProjectIconVersion(ctx, p.Name); err == nil {
 		info.IconVersion = v
@@ -749,6 +751,13 @@ func (s *Server) updateProject(w http.ResponseWriter, r *http.Request) error {
 		if err := s.manager(nil).RewriteBriefs(r.Context(), p.Name); err != nil {
 			s.logf("rewriting %s's briefs after a full test suite change: %v", p.Name, err)
 		}
+	}
+	if req.MaxRunning != nil {
+		if err := s.store.SetProjectMaxRunning(r.Context(), p.Name, *req.MaxRunning); err != nil {
+			return err
+		}
+		// More room starts what waits for it now.
+		s.kickQueue()
 	}
 	if req.SyncBase != nil {
 		if err := s.store.SetProjectBaseSync(r.Context(), p.Name, *req.SyncBase); err != nil {
@@ -1442,11 +1451,7 @@ func (s *Server) createAgentJob(ctx context.Context, req api.CreateAgentRequest,
 	if err != nil {
 		return api.Job{}, err
 	}
-	create := s.createJob(req, byLead, "")
-	j, err := s.launchJob("create", req.Project, create)
-	if err != nil {
-		s.releaseShareSlot(req.ShareHold)
-	}
+	j, err := s.createOrQueue(ctx, req, byLead)
 	return withTool(j, req), err
 }
 
@@ -1546,9 +1551,10 @@ func (s *Server) checkCreate(ctx context.Context, req api.CreateAgentRequest, by
 		// The goal is what it is to do.
 		req.Task = req.Goal.Objective
 	}
-	// Every agent starts at once: Queue and Size are accepted and do
-	// nothing (CreateAgentRequest). The VM's memory pressure holds back
-	// heavy commands, not agents (pressure.go).
+	// Queue and Size are accepted and do nothing (CreateAgentRequest): an
+	// agent queues when its project runs as many as it may (queue.go),
+	// whatever the request says. The VM's memory pressure holds back heavy
+	// commands, not agents (pressure.go).
 	if err := s.diskRefusal("creating an agent"); err != nil {
 		return fail(err)
 	}
@@ -1856,6 +1862,19 @@ func (s *Server) agentAction(action string) func(http.ResponseWriter, *http.Requ
 			if err := s.diskPausedRefusal(a.Ref()); err != nil {
 				return err
 			}
+		}
+		if action == "start" && a.Status == state.AgentQueued {
+			// Starting a queued agent starts it now, past the number its
+			// project runs at once and any files it waits on: the user's call.
+			if err := s.startQueuedNow(ctx, a); err != nil {
+				return err
+			}
+			s.refreshAgents(ctx)
+			info, err := s.describe(ctx, a)
+			if err != nil {
+				return err
+			}
+			return writeJSON(w, http.StatusOK, info)
 		}
 		switch action {
 		case "start":

@@ -383,9 +383,11 @@ type Server struct {
 	// homeHost is the desktop app's helper on the user's computer, which the
 	// Home chat runs through when it is there, and homePlace where its adapter
 	// last started, by session (homehost.go). homePlace is under mu.
-	homeHost       homehost.Hub
-	homePlace      map[string]string // by session ref
-	lastStates     map[string]api.AgentChange
+	homeHost   homehost.Hub
+	homePlace  map[string]string // by session ref
+	lastStates map[string]api.AgentChange
+	// queue is the agent queue's state (queue.go).
+	queue          runQueue
 	previewAddr    string                     // where the preview proxy listens; empty when it's off
 	previewIPs     map[string]previewTarget   // agents' addresses, cached for the preview proxy
 	previewLookups singleflight.Group         // lookups of previewIPs' entries, one at a time each
@@ -705,6 +707,7 @@ func New(cfg Config) (*Server, error) {
 		leadAPIs:         map[string]*http.Server{},
 		waiting:          newWaiters(),
 		lastStates:       map[string]api.AgentChange{},
+		queue:            newRunQueue(),
 		previewIPs:       map[string]previewTarget{},
 		previewPools:     map[string]*http.Transport{},
 		claudeLogins:     map[string]*claudeLogin{},
@@ -1097,8 +1100,9 @@ func (s *Server) serve(ctx context.Context, socket string, ln net.Listener) erro
 	loops.Go(func() { s.continueTurnsBut(ctx, s.reattachPoolChats(ctx, poolChats)) })
 	loops.Go(func() { s.rearmLimits(ctx) })
 	loops.Go(func() { s.unloadChats(ctx) })
-	// What an earlier release left queued starts now (leftoverqueue.go).
-	loops.Go(func() { s.startLeftoverQueue(ctx) })
+	// Queued agents start as running ones make room (queue.go), and what an
+	// earlier daemon left queued is looked at now.
+	loops.Go(func() { s.runAgentQueue(ctx) })
 	s.startRemote(ctx)
 	// A new AgentBox may pin newer agent tools than the base image has: they
 	// are moved on in the background, while agents go on being made from it.
@@ -1499,6 +1503,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("GET /v1/projects/{project}/work", s.projectWork)
 	h("GET /v1/work", s.allWork)
 	h("POST /v1/agents/{project}/{agent}/review", s.reviewAgent)
+	h("POST /v1/agents/{project}/{agent}/queue", s.queuedAgent)
 	h("POST /v1/agents/{project}/{agent}/request-changes", s.requestChanges)
 	h("POST /v1/agents/{project}/{agent}/decline", s.declineAgent)
 	h("GET /v1/agents/{project}/{agent}/review-notes", s.listReviewNotes)

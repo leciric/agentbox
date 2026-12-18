@@ -717,3 +717,25 @@ func TestChangedFiles(t *testing.T) {
 		t.Fatalf("ChangedFiles = %+v, want %+v", got, want)
 	}
 }
+
+func TestChangedPaths(t *testing.T) {
+	root := testutil.FixtureRepo(t, "hello-stack")
+	base := strings.TrimSpace(testutil.Git(t, root, "rev-parse", "HEAD"))
+	wt := filepath.Join(t.TempDir(), "wt")
+	testutil.Git(t, root, "worktree", "add", "-q", "-b", "feature", wt)
+	if files, err := gitrepo.ChangedPaths(wt, base); err != nil || len(files) != 0 {
+		t.Fatalf("fresh worktree: %q, %v", files, err)
+	}
+	write(t, wt, "committed.txt", "a\n")
+	testutil.Git(t, wt, "add", "committed.txt")
+	testutil.Git(t, wt, "commit", "-qm", "c")
+	write(t, wt, "committed.txt", "a\nb\n")
+	write(t, wt, "dir/untracked.txt", "u\n")
+	files, err := gitrepo.ChangedPaths(wt, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(files, []string{"committed.txt", "dir/untracked.txt"}) {
+		t.Errorf("ChangedFiles = %q", files)
+	}
+}

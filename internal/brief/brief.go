@@ -194,6 +194,11 @@ type LeadData struct {
 	Recheck bool
 	// Autonomy is how much it may do without being asked: "ask" or "on".
 	Autonomy string
+	// AgentQueue is whether the daemon queues creates beyond the project's
+	// number of agents at once and holds back tasks naming files a running
+	// agent changes (Settings → Agents running at once); off, it says
+	// nothing of a queue.
+	AgentQueue bool
 	// AgentModel is what the project says the agents it creates run on: "" to
 	// follow the model new agents start on, a model name they all get, or
 	// state.AgentModelAuto, which asks the lead to choose one per task.

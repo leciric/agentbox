@@ -543,6 +543,9 @@ func (s *Server) reviewAgent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.events.publish(api.EventReview, a.Project)
+	// A verdict can free a place in the queue (an agent at work again that
+	// is retired now); the queue looks either way.
+	s.kickQueue()
 	if req.Verdict != api.ReviewReviewed {
 		w.WriteHeader(http.StatusNoContent)
 		return nil

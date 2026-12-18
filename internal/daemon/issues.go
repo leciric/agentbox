@@ -286,7 +286,9 @@ func (s *Server) issueAgentJob(ctx context.Context, req api.CreateAgentRequest, 
 	if req.Branch == "" {
 		req.Branch = agent.SlugForBranch(fmt.Sprintf("issue-%d-%s", issue.Number, issue.Title))
 	}
-	j, err := s.launchJob("create", req.Project, s.createJob(req, byLead, ""))
+	// Through the queue like any other create: a project picking up issues
+	// by itself runs no more agents at once than it may.
+	j, err := s.createOrQueue(ctx, req, byLead)
 	if err != nil {
 		return api.Job{}, err
 	}

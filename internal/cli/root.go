@@ -353,6 +353,7 @@ func NewRootCmd() *cobra.Command {
 		newRolloverCmd(a),
 		newNestingCmd(a),
 		newAgentPRsCmd(a),
+		newMaxRunningCmd(a),
 		newConsolidationCmd(a),
 		newConsolidationModelCmd(a),
 		newAutoStopCmd(a),

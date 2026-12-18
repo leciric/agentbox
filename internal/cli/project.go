@@ -1033,3 +1033,86 @@ func iosPortsWords(ports []int) string {
 	}
 	return "agents may forward " + strings.Join(parts, ", ") + " to the Mac"
 }
+
+// newMaxRunningCmd shows or sets how many agents a project runs at once
+// before new ones queue: a project's own number, or with --all the
+// installation's, which every project without its own follows.
+func newMaxRunningCmd(a *app) *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:   "max-running [project] [n|default] | --all [n|on|off]",
+		Short: "How many agents a project runs at once before new ones queue",
+		Long: `Shows or sets how many of a project's agents run at once. A create beyond it,
+from you, the app or the project's chat, queues the agent: it gets its name and
+branch at once, and starts by itself, in order, when a running agent finishes,
+stops or waits for review. "default" makes the project follow the installation's
+number again; --all shows or sets that number (2 unless changed).
+
+It is off unless turned on: "--all on" makes the daemon hold projects to their
+number and flag agents changing the same files, "--all off" starts every create
+at once again (and whatever is queued).`,
+		Args: cobra.RangeArgs(0, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client(cmd)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if all {
+				if len(args) > 1 {
+					return errors.New("with --all, give only the number")
+				}
+				settings, err := c.Settings(cmd.Context())
+				if len(args) == 1 && (args[0] == "on" || args[0] == "off") {
+					on := args[0] == "on"
+					settings, err = c.UpdateSettings(cmd.Context(), api.UpdateSettingsRequest{AgentQueue: &on})
+				} else if len(args) == 1 {
+					n, convErr := strconv.Atoi(args[0])
+					if convErr != nil {
+						return fmt.Errorf("%q isn't a number of agents", args[0])
+					}
+					settings, err = c.UpdateSettings(cmd.Context(), api.UpdateSettingsRequest{MaxRunning: &n})
+				}
+				if err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(out, "every project: %d at once (%s)\n", settings.MaxRunning, queueWord(settings.AgentQueue))
+				return nil
+			}
+			if len(args) == 0 {
+				return errors.New("name a project, or use --all for the installation's number")
+			}
+			var p api.Project
+			if len(args) == 1 {
+				p, err = c.Project(cmd.Context(), args[0])
+			} else {
+				n := 0
+				if args[1] != "default" {
+					if n, err = strconv.Atoi(args[1]); err != nil {
+						return fmt.Errorf("%q isn't a number of agents, or default", args[1])
+					}
+				}
+				p, err = c.UpdateProject(cmd.Context(), args[0], api.UpdateProjectRequest{MaxRunning: &n})
+			}
+			if err != nil {
+				return err
+			}
+			how := "its own number"
+			if p.MaxRunning == 0 {
+				how = "the installation's"
+			}
+			_, _ = fmt.Fprintf(out, "%s: %d at once (%s)\n", p.Called(), p.MaxRunningNow, how)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "the installation's number, for every project without its own, or on/off")
+	return cmd
+}
+
+// queueWord says whether the daemon enforces the number of agents at once.
+func queueWord(on bool) string {
+	if on {
+		return "enforced"
+	}
+	return `off: not enforced, "agentbox max-running --all on" turns it on`
+}

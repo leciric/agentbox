@@ -2409,6 +2409,10 @@ var migrations = []string{
 	// repository's scripts/check.sh.
 	`ALTER TABLE projects ADD COLUMN finish_check TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE projects ADD COLUMN finish_check_set INTEGER NOT NULL DEFAULT 0`,
+	// How many agents the project runs at once before new ones queue
+	// (queue.go): 0 follows the installation's SettingMaxRunning. The
+	// agent_queue table an earlier release left is the queue again.
+	`ALTER TABLE projects ADD COLUMN max_running INTEGER NOT NULL DEFAULT 0`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
@@ -3912,7 +3916,7 @@ const (
 	AgentReady    = "ready"
 	// AgentQueued is an agent waiting in its project's queue: its name,
 	// title and branch are chosen, but it has no worktree and no machine
-	// until the daemon starts it (queue.go).
+	// until the daemon starts it (queue.go, and package daemon's).
 	AgentQueued = "queued"
 	// AgentDestroying is an agent whose destroy has begun: its machine is
 	// being deleted, and it is archived once that is done. Lists of live
