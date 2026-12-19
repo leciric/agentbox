@@ -157,6 +157,24 @@ test('a route that fails soon after being switched to cools down, longer each ti
   assert.equal(s.coolingDown(lan.url), false);
 });
 
+test('a route whose hello answers but whose connection fails at once is not landed on again', async () => {
+  // The LAN says hello, and what follows it (the event stream, requests)
+  // fails: the phone on its home Wi-Fi must end up on the tunnel, not go
+  // back to the LAN on every attempt.
+  const { clock, s } = supervise([lan, tunnel], { [lan.url]: ready, [tunnel.url]: ready });
+  s.start();
+  await clock.advance(1);
+  assert.equal(using(s), lan.url);
+  await clock.advance(5_000);
+  s.transportFailed('the event stream never opened');
+  assert.equal(s.coolingDown(lan.url), true);
+  await clock.advance(2_000);
+  assert.equal(using(s), tunnel.url);
+  // Not switched back up while it cools down.
+  await clock.advance(30_000);
+  assert.equal(using(s), tunnel.url);
+});
+
 test('a wakeup probes the route in use: kept when it answers, replaced when not', async () => {
   const { clock, s, w, states } = supervise([lan, tunnel], { [lan.url]: ready, [tunnel.url]: ready });
   s.start();

@@ -9,7 +9,7 @@
 // ones needing you, then the latest to answer, first (projectList.ts).
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, ListTodo, MessageCircleQuestion, Smartphone } from '../../ui/lucide.tsx';
+import { Bell, CalendarClock, ChevronRight, CircleCheck, Gauge, GitPullRequest, Globe, ListTodo, MessageCircleQuestion, Smartphone, Wifi } from '../../ui/lucide.tsx';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -104,11 +104,13 @@ export function HomeScreen() {
     <View style={styles.root}>
       <View style={[styles.top, { paddingTop: top + 10 }]}>
         <Text style={styles.heading}>{t('mobile.home.title')}</Text>
-        <Pressable onPress={() => router.push('/settings')} hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={`${t('mobile.settings.title')}: ${session?.phone.name ?? ''}`} style={styles.phoneChip}>
+        <Pressable onPress={() => router.push('/settings')} hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }} accessibilityRole="button" accessibilityLabel={[`${t('mobile.settings.title')}: ${session?.phone.name ?? ''}`, ...(session?.route ? [t(`computers.route.${session.route.kind}`)] : [])].join(', ')} style={styles.phoneChip}>
           <Smartphone size={13} color={colors.muted} />
           <Text numberOfLines={1} style={styles.phoneChipText}>
             {session?.phone.name}
           </Text>
+          {/* The route in use: the local network, or through the internet (a tunnel, Connect, a hub). Settings names it. */}
+          {session?.route && (session.route.kind === 'lan' ? <Wifi size={12} color={colors.faint} /> : <Globe size={12} color={colors.faint} />)}
         </Pressable>
       </View>
       {list.length > 0 && (

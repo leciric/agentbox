@@ -799,9 +799,17 @@ func (s *Server) lanPair(w http.ResponseWriter, r *http.Request, addr string, vi
 	_ = writeJSON(w, http.StatusOK, out)
 }
 
-// lanPhoneOf is the phone a request's cookie says it is. A cookie that is no
-// phone's counts against its address, as a wrong pairing code does: a
-// request with none, a phone that isn't paired yet, doesn't.
+// lanPhoneOf is the phone a request's cookie or bearer token says it is. A
+// token that is no phone's counts against its address, as a wrong pairing
+// code does: a request with none, a phone that isn't paired yet, doesn't.
+//
+// A phone's own token is never held back by its address's failures: on a
+// home network over IPv6 the phone's address there is its address on the
+// internet too, so a stale token it sent the computer directly (an old
+// pairing, a session the computer dropped) would otherwise lock its good
+// AgentBox Connect session out through the tunnel, while the same phone on
+// mobile data got in. A token is 256 random bits: the limit slows and logs a
+// guesser, it isn't what keeps one out.
 func (s *Server) lanPhoneOf(w http.ResponseWriter, r *http.Request, addr string) (state.Phone, bool) {
 	token, bearer := lanBearer(r)
 	if !bearer {
@@ -810,10 +818,6 @@ func (s *Server) lanPhoneOf(w http.ResponseWriter, r *http.Request, addr string)
 		}
 	}
 	if token != "" {
-		if s.lan.limiter.Blocked(addr, false) {
-			s.tooMany(w)
-			return state.Phone{}, false
-		}
 		p, err := s.store.PhoneByToken(r.Context(), token)
 		if err == nil {
 			return p, true
@@ -822,7 +826,12 @@ func (s *Server) lanPhoneOf(w http.ResponseWriter, r *http.Request, addr string)
 			writeLANError(w, http.StatusInternalServerError, err.Error())
 			return state.Phone{}, false
 		}
+		if s.lan.limiter.Blocked(addr, false) {
+			s.tooMany(w)
+			return state.Phone{}, false
+		}
 		s.lan.limiter.Fail(addr)
+		s.logf("phones: refused a token this computer doesn't know, from %s (%s)", addr, r.URL.Path)
 		// The browser forgets it, so a revoked phone asking again and again
 		// doesn't count against its address as a guesser would. The app
 		// forgets its token itself on the 401.

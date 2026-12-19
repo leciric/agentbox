@@ -75,6 +75,53 @@ func TestConnectRedeemIsntHeldBackByThePhonesOtherFailures(t *testing.T) {
 	}
 }
 
+// And once redeemed, the phone's session through the tunnel works from that
+// same address: its hello and its own token are never held back by the
+// stale token's failures, which only the stale token goes on paying for.
+// Before, the redeem worked and everything after it got 429 ("too many
+// wrong attempts"): the phone on its home Wi-Fi never connected, and on
+// mobile data, from another address, it did (agent-1123).
+func TestConnectSessionIsntHeldBackByThePhonesOtherFailures(t *testing.T) {
+	t.Parallel()
+	log := &syncBuffer{}
+	d, f, origin, _ := linkedDaemonOn(t, fakeIncus, testConfig{log: log})
+	stale := map[string]string{"Authorization": "Bearer a-token-this-computer-forgot"}
+	for range d.srv.lan.limiter.PerAddr + 5 {
+		tunnelGet(t, origin, "/lan/session", phoneIPv6, stale)
+	}
+	if code := tunnelGet(t, origin, "/lan/session", phoneIPv6, stale); code != http.StatusTooManyRequests {
+		t.Fatalf("the stale token, again and again = %d; want 429", code)
+	}
+	waitLog(t, log, "phones: refused a token this computer doesn't know, from "+phoneIPv6+" (/lan/session)")
+	dev := connect.NewTestDevice()
+	reply := mint(t, f, d, origin, dev)
+	resp, body := redeemFrom(t, origin, phoneIPv6, "https://"+connectHost+"/connect/redeem", dev, reply.Credential)
+	if resp.StatusCode != 200 {
+		t.Fatalf("redeem: %d %s", resp.StatusCode, body)
+	}
+	var got struct {
+		Token string `json:"token"`
+		Phone struct {
+			ID string `json:"id"`
+		} `json:"phone"`
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got.Token == "" {
+		t.Fatalf("redeem answered %s (%v)", body, err)
+	}
+	good := map[string]string{"Authorization": "Bearer " + got.Token}
+	if code := tunnelGet(t, origin, "/lan/hello?phone="+got.Phone.ID+"&nonce=0123456789abcdef0123", phoneIPv6, nil); code != 200 {
+		t.Fatalf("the phone's hello from its held-back address = %d; want 200", code)
+	}
+	for _, path := range []string{"/lan/session", "/api/v1/projects"} {
+		if code := tunnelGet(t, origin, path, phoneIPv6, good); code != 200 {
+			t.Fatalf("GET %s with the phone's own token from its held-back address = %d; want 200", path, code)
+		}
+	}
+	if code := tunnelGet(t, origin, "/lan/session", phoneIPv6, stale); code != http.StatusTooManyRequests {
+		t.Fatalf("the stale token after = %d; still 429", code)
+	}
+}
+
 // A proof for another address (a client and this computer disagreeing on
 // the URL) is refused, logged with what this computer expected, and never
 // counted as a guess: the device isn't locked out retrying it.
