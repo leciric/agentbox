@@ -1,0 +1,42 @@
+[
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_answer_video_low.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_answer_video_low.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_answer_low.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_answer_low.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_decline.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_decline.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/notification_bg_low.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/notification_bg_low.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_answer.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_answer.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/notification_bg.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/notification_bg.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_decline_low.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_decline_low.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/notification_tile_bg.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/notification_tile_bg.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/ic_call_answer_video.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/ic_call_answer_video.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/drawable/notification_icon_background.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/drawable/notification_icon_background.xml"
+    }
+]

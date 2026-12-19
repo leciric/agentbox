@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml:2:13-83
+INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml:2:13-83
+	package
+		INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml
+	xmlns:android
+		ADDED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml:2:23-81
+uses-sdk
+INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml reason: use-sdk injection requested
+INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml
+INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml
+	android:targetSdkVersion
+		INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml
+	android:minSdkVersion
+		INJECTED from /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/tmp/ProcessLibraryManifest/release/tempAndroidManifest1404726650077216140.xml

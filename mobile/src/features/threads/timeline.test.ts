@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { timelineRows } from './timeline.ts';
+import { stableRows, timelineRows } from './timeline.ts';
 
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: '', updatedAt: '', ...more });
 const tool = (id: string, status: string): T.ChatItem => item(id, 'tool', { tool: { callId: id, title: 'x', kind: 'read', status } });
@@ -74,4 +74,16 @@ test('an agent finishing leaves no card on the phone, merged or not: its notice 
     items: [item('n1', 'notice', { hidden: true, finished: ['web/a'], text: 'a finished.' }), item('a1', 'assistant', { text: 'a is done.' })],
   } as T.ChatThread);
   assert.deepEqual(rows.map((r) => r.id), ['a1']);
+});
+
+test('rows that did not change stay the same objects, so only changed rows draw again', () => {
+  const u = item('u1', 'user', { text: 'hi' });
+  const t2 = item('t2', 'tool', { tool: { callId: 'c', title: 'ls', kind: 'execute', status: 'completed' } });
+  const a3 = item('a3', 'assistant', { text: 'Hel' });
+  const before = timelineRows({ agent: 'web/lead', seq: 1, session: { state: 'running', tool: 'claude', options: [], commands: [] }, items: [u, t2, a3] });
+  const a3more = { ...a3, text: 'Hello' };
+  const after = stableRows(before, timelineRows({ agent: 'web/lead', seq: 2, session: { state: 'running', tool: 'claude', options: [], commands: [] }, items: [u, t2, a3more] }));
+  assert.equal(after[0], before[0]);
+  assert.equal(after[1], before[1]);
+  assert.notEqual(after[2], before[2]);
 });

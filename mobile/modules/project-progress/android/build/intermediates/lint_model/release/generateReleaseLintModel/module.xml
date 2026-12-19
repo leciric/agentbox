@@ -1,0 +1,18 @@
+<lint-module
+    format="1"
+    dir="/var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android"
+    name=":project-progress"
+    type="LIBRARY"
+    maven="dev.agentbox.mobile:project-progress:1.0.0"
+    agpVersion="8.12.0"
+    buildFolder="build"
+    bootClassPath="/home/lint/.local/share/android-sdk/platforms/android-36/android.jar:/home/lint/.local/share/android-sdk/build-tools/35.0.0/core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-36"
+    neverShrinking="true">
+  <lintOptions
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

@@ -1,0 +1,15 @@
+dev.agentbox.progress.project-progress-profileinstaller-1.3.0-0 /home/lint/.gradle/caches/9.3.1/transforms/23ed0a848b80c23a7851f0cfcfbe296d/transformed/profileinstaller-1.3.0/res
+dev.agentbox.progress.project-progress-startup-runtime-1.1.1-1 /home/lint/.gradle/caches/9.3.1/transforms/2765446cc641e15ae278c5aae08919a1/transformed/startup-runtime-1.1.1/res
+dev.agentbox.progress.project-progress-core-runtime-2.2.0-2 /home/lint/.gradle/caches/9.3.1/transforms/2c98b3ab0575eb4836ce0ae512e09609/transformed/core-runtime-2.2.0/res
+dev.agentbox.progress.project-progress-core-1.17.0-3 /home/lint/.gradle/caches/9.3.1/transforms/dd9f2a1467ccd0221c2ca76ee840eec4/transformed/core-1.17.0/res
+dev.agentbox.progress.project-progress-core-viewtree-1.0.0-4 /home/lint/.gradle/caches/9.3.1/transforms/eb2099f71844b3c8140beabc14a18eee/transformed/core-viewtree-1.0.0/res
+dev.agentbox.progress.project-progress-annotation-experimental-1.4.1-5 /home/lint/.gradle/caches/9.3.1/transforms/ebfd829dcdc53853fbc2cedd786b93fd/transformed/annotation-experimental-1.4.1/res
+dev.agentbox.progress.project-progress-lifecycle-runtime-2.6.2-6 /home/lint/.gradle/caches/9.3.1/transforms/ec3ff502ff541c7fa7c95a04cdbbb865/transformed/lifecycle-runtime-2.6.2/res
+dev.agentbox.progress.project-progress-tracing-1.2.0-7 /home/lint/.gradle/caches/9.3.1/transforms/fd8d096bf8f6d756f02d30d703136ecc/transformed/tracing-1.2.0/res
+dev.agentbox.progress.project-progress-pngs-8 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/generated/res/pngs/release
+dev.agentbox.progress.project-progress-resValues-9 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/generated/res/resValues/release
+dev.agentbox.progress.project-progress-mergeReleaseResources-10 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+dev.agentbox.progress.project-progress-mergeReleaseResources-11 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+dev.agentbox.progress.project-progress-release-12 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/build/intermediates/merged_res/release/mergeReleaseResources
+dev.agentbox.progress.project-progress-main-13 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/src/main/res
+dev.agentbox.progress.project-progress-release-14 /var/lib/agentbox/worktrees/agentbox/agent-1122/mobile/modules/project-progress/android/src/release/res

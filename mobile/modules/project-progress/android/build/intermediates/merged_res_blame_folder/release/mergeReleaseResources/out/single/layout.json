@@ -1,0 +1,22 @@
+[
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/layout/ime_secondary_split_test_activity.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/layout/ime_secondary_split_test_activity.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/layout/notification_template_part_time.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/layout/notification_template_part_time.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/layout/custom_dialog.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/layout/custom_dialog.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/layout/ime_base_split_test_activity.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/layout/ime_base_split_test_activity.xml"
+    },
+    {
+        "merged": "dev.agentbox.progress.project-progress-release-11:/layout/notification_template_part_chronometer.xml",
+        "source": "dev.agentbox.progress.project-progress-core-1.17.0-3:/layout/notification_template_part_chronometer.xml"
+    }
+]
