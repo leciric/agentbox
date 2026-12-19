@@ -23,6 +23,8 @@
 //! FAKE_POOLS=1 connects two pools and puts the project's first agents on one (pools.rs).
 //! FAKE_CONNECT=linked|signedout signs this computer in to AgentBox Connect, or not, with other
 //! computers to open, and FAKE_HUB_LISTEN=<addr> serves a hub's API there (connect.rs).
+//! Without --upstream, GET /v1/auth has a few accounts per AI tool and the account profiles
+//! and the agents' credentials are served in memory (profiles.rs).
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::PathBuf;
@@ -48,6 +50,7 @@ mod notify;
 mod panel;
 mod pools;
 mod processes;
+mod profiles;
 mod pulls;
 mod remote;
 mod resources;
@@ -1149,6 +1152,10 @@ async fn handle(fake: Arc<Fake>, mut req: Request<Incoming>) -> Result<Response<
         Ok(res) => return Ok(res),
         Err(req) => *req,
     };
+    let req = match profiles::route(&fake, req).await {
+        Ok(res) => return Ok(res),
+        Err(req) => *req,
+    };
     let req = match pools::route(&fake, req).await {
         Ok(res) => return Ok(res),
         Err(req) => *req,
@@ -1256,23 +1263,6 @@ async fn handle(fake: Arc<Fake>, mut req: Request<Incoming>) -> Result<Response<
         (&Method::GET, ["v1", "tokens", "turns"]) if fake.opts.upstream.is_none() => {
             json(StatusCode::OK, &Vec::<TokenTurn>::new())
         }
-        // Signed in to Claude Code with one account, as the limits say; no
-        // other tool yet (auth.go's AuthStatus).
-        (&Method::GET, ["v1", "auth"]) if fake.opts.upstream.is_none() => json(
-            StatusCode::OK,
-            &AuthStatus {
-                claude: true,
-                claude_accounts: vec![ClaudeAccount {
-                    name: "default".into(),
-                    default: true,
-                    saved_at: now(),
-                    ..Default::default()
-                }],
-                github: true,
-                github_accounts: asks::github_accounts(),
-                ..Default::default()
-            },
-        ),
         (&Method::GET, ["v1", "projects"]) if fake.opts.upstream.is_none() => {
             let p = Project {
                 name: fake.opts.project.clone(),
@@ -1292,6 +1282,7 @@ async fn handle(fake: Arc<Fake>, mut req: Request<Incoming>) -> Result<Response<
                     p.icon_version = 1;
                 }
                 pools::project(p, &fake);
+                profiles::dress(p, &fake);
             }
             json(StatusCode::OK, &all)
         }

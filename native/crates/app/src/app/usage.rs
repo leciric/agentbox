@@ -150,6 +150,27 @@ impl Meters {
         self.host.clone()
     }
 
+    /// five_hour is an account's five-hour window used, 0 to 1, for a tool
+    /// that reports one (Claude Code, Codex), or None (leadRunner's
+    /// fiveHour): Settings → AI accounts shows it on each account.
+    pub(super) fn five_hour(&self, tool: &str, account: &str) -> Option<f64> {
+        let list = match tool {
+            "claude" => &self.limits,
+            "codex" => &self.codex,
+            _ => return None,
+        };
+        let reading = list.iter().find(|l| l.account == account)?;
+        let w = reading
+            .windows
+            .iter()
+            .find(|w| w.name == "five_hour")
+            .or(reading.windows.first())?;
+        if millis(&w.resets_at).is_some_and(|r| r <= now_ms()) {
+            return None;
+        }
+        Some(w.utilization.clamp(0., 1.))
+    }
+
     /// usage_changed is the machine's reading as its event (EVENT_USAGE)
     /// brings it, between the five-second polls.
     pub(super) fn usage_changed(&mut self, u: Usage) {

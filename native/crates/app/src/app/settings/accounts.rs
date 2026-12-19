@@ -232,6 +232,34 @@ impl AppView {
                 ids.into_iter().map(card).collect(),
             )
             .cards(),
+            // Account profiles: named sets of accounts across every tool,
+            // and which one each project uses: the one place that sets
+            // which accounts a project may use (profiles.rs).
+            group(
+                "profiles",
+                "accounts.profiles.groupTitle",
+                vec![
+                    Entry {
+                        id: "account-profiles",
+                        label: t("accounts.profiles.label"),
+                        description: t("accounts.profiles.groupDescription"),
+                        keywords: t("accounts.profiles.keywords"),
+                        essential: true,
+                        modified: false,
+                        scope: String::new(),
+                    },
+                    Entry {
+                        id: "project-accounts",
+                        label: t("accounts.profiles.projectsLabel"),
+                        description: t("accounts.profiles.projectsDescription"),
+                        keywords: t("accounts.profiles.projectsKeywords"),
+                        essential: true,
+                        modified: false,
+                        scope: String::new(),
+                    },
+                ],
+            )
+            .described("accounts.profiles.groupDescription"),
             group(
                 "github",
                 "settings.group.github.title",

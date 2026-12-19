@@ -338,6 +338,19 @@ pub fn button(
     button_at(id, label, kind, disabled, None, on_click)
 }
 
+/// button_icon is a button with a Lucide icon before its label (Electron's
+/// `<Button><Plus />New profile</Button>`).
+pub fn button_icon(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    label: impl Into<SharedString>,
+    kind: Btn,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    button_full(id, label, kind, disabled, false, None, Some(icon), on_click)
+}
+
 /// button_busy is a button that shows its work: while `busy` it can't be
 /// pressed and a spinner turns before its label (Electron's
 /// `<Loader2 className="animate-spin" />` in a pending button).
@@ -349,7 +362,7 @@ pub fn button_busy(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    button_full(id, label, kind, disabled || busy, busy, None, on_click)
+    button_full(id, label, kind, disabled || busy, busy, None, None, on_click)
 }
 
 /// button_at is a button whose focus is the caller's to give and to ask
@@ -362,7 +375,7 @@ pub fn button_at(
     focus: Option<&FocusHandle>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    button_full(id, label, kind, disabled, false, focus, on_click)
+    button_full(id, label, kind, disabled, false, focus, None, on_click)
 }
 
 fn button_full(
@@ -372,6 +385,7 @@ fn button_full(
     disabled: bool,
     busy: bool,
     focus: Option<&FocusHandle>,
+    icon: Option<&'static str>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let label: SharedString = label.into();
@@ -437,6 +451,9 @@ fn button_full(
             el.child(crate::icons::spin(
                 crate::icons::ic(crate::icons::SPINNER).size(px(14.)),
             ))
+        })
+        .when_some(icon, |el, icon| {
+            el.child(crate::icons::ic(icon).size(px(16.)))
         })
         .child(crate::icons::glyph(label))
         .into_any_element()

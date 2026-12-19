@@ -17,11 +17,13 @@ pub(super) mod defaults;
 mod diagnostics;
 pub(super) mod first_run;
 pub(super) mod kit;
+mod matrix;
 mod memory;
 mod notify;
 pub(super) mod panel;
 mod phone;
 mod pools;
+mod profiles;
 mod project;
 mod sent;
 mod setup;
@@ -96,6 +98,8 @@ const MORE_FIELDS: &[(&str, &str, bool)] = &[
     ("project-prefix", "defaults.project.noPrefix", false),
     ("secret-name", "API_KEY", false),
     ("secret-value", "agent.secrets.valuePlaceholder", true),
+    (profiles::NAME, "accounts.profiles.name", false),
+    (profiles::FILTER, "accounts.profiles.filter", false),
 ];
 
 /// The page's own state: what's open, what's searched, and what the daemon said.
@@ -113,6 +117,8 @@ pub struct SettingsPage {
     /// number fields of Models, Agents and Resources.
     fields: HashMap<&'static str, Entity<InputState>>,
     accounts: accounts::Accounts,
+    /// Settings → AI accounts' account profiles (profiles.rs).
+    profiles: profiles::Profiles,
     stopped: defaults::Stopped,
     memory: memory::GlobalMemory,
     skills: skills::Skills,
@@ -207,6 +213,8 @@ impl SettingsPage {
                     InputEvent::Blur if name == "share-name" || name == "share-slots" => {
                         this.share_commit(name, cx)
                     }
+                    // A profile's name saves as it's left (profiles.rs).
+                    InputEvent::Blur if name == profiles::NAME => this.rename_profile(window, cx),
                     InputEvent::PressEnter { .. } if more => this.more_enter(name, window, cx),
                     InputEvent::PressEnter { .. } if number => this.commit_field(name, window, cx),
                     InputEvent::Blur if number && !name.ends_with("model-name") => {
@@ -228,6 +236,7 @@ impl SettingsPage {
             update: None,
             fields,
             accounts: accounts::Accounts::default(),
+            profiles: Default::default(),
             stopped: defaults::Stopped::default(),
             memory: Default::default(),
             skills: Default::default(),
@@ -599,6 +608,7 @@ impl AppView {
         self.side.page = None;
         self.load_settings_page(cx);
         self.load_accounts(window, cx);
+        self.load_profiles(window, cx);
         self.load_stopped(cx);
         let open = self.settings_page.open.clone();
         self.load_section(&open, window, cx);
@@ -1902,6 +1912,7 @@ impl AppView {
     fn load_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = id.strip_prefix("project:") {
             self.load_accounts(window, cx);
+            self.load_profiles(window, cx);
             self.load_project(name.to_string(), window, cx);
             self.load_tokens(name.to_string(), cx);
             self.load_pools(cx);
@@ -1928,6 +1939,7 @@ impl AppView {
                 self.load_share(cx);
             }
             "general" => self.load_pools(cx),
+            "accounts" => self.load_profiles(window, cx),
             _ => {}
         }
     }
@@ -1941,6 +1953,7 @@ impl AppView {
             "tunnel-hostname" | "tunnel-token" => self.save_tunnel(cx),
             "share-name" | "share-slots" => self.share_commit(name, cx),
             "share-link" => self.join_share(window, cx),
+            profiles::NAME => self.rename_profile(window, cx),
             pools::NAME | pools::HUB | pools::TOKEN => self.connect_pool(window, cx),
             apps::NAME => self.apps_pair(cx),
             computers::HUB_URL => self.connect_add_hub(window, cx),
@@ -1967,6 +1980,7 @@ impl AppView {
             .or_else(|| self.phone_entry(e, cx))
             .or_else(|| self.pools_entry(e, cx))
             .or_else(|| self.apps_entry(e, cx))
+            .or_else(|| self.profiles_entry(e, cx))
             .or_else(|| self.project_entry(e, cx))
         {
             return el;

@@ -93,6 +93,21 @@ pub fn dress(a: &mut FleetAgent, i: usize) {
     }
 }
 
+/// set_placement is a project's placement as PATCH /v1/projects/<p> sets
+/// it (profiles.rs answers that PATCH when there's no upstream).
+pub fn set_placement(placement: String) {
+    if !on() {
+        return;
+    }
+    with(|st| {
+        st.placement = if placement == "local" {
+            String::new()
+        } else {
+            placement
+        }
+    });
+}
+
 /// project puts a project's agents on the pool, and its origin on GitHub;
 /// neighbours have none.
 pub fn project(p: &mut Project, fake: &Fake) {
