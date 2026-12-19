@@ -6,6 +6,7 @@ import { Wifi, WifiOff } from './lucide.tsx';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reconnectNow, useConnection } from '../connection/events.ts';
+import { useSession } from '../connection/session.ts';
 import { useT } from '../lib/i18n.tsx';
 import { colors } from './theme.ts';
 
@@ -33,6 +34,7 @@ export function useBarShown(): boolean {
 export function ConnectionBar() {
   const t = useT();
   const connection = useConnection();
+  const route = useSession()?.route;
   const insets = useSafeAreaInsets();
   const [back, setBack] = useState(false);
   const ever = useRef(false);
@@ -58,7 +60,7 @@ export function ConnectionBar() {
     <View style={[styles.bar, { paddingTop: insets.top + 4 }, lost ? styles.lost : styles.back]} accessibilityRole="alert">
       {lost ? <WifiOff size={14} color={colors.amber} /> : <Wifi size={14} color={colors.emerald} />}
       <Text style={[styles.text, { color: lost ? colors.amber : colors.emerald }]} numberOfLines={1}>
-        {lost ? t('web.phone.reconnecting') : t('web.phone.backOnline')}
+        {lost ? t('web.phone.reconnecting') : route ? `${t('web.phone.backOnline')} · ${t(`computers.route.${route.kind}`)}` : t('web.phone.backOnline')}
       </Text>
       {lost && <ActivityIndicator size="small" color={colors.amber} />}
       {connection === 'disconnected' && (

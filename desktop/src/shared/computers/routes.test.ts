@@ -1,7 +1,7 @@
 // Run with `npm test` (node's own test runner, which strips the types).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyReported, kindOf, orderRoutes, origin, usableRoutes } from './routes.ts';
+import { applyReported, encrypted, kindOf, orderRoutes, origin, usableRoutes } from './routes.ts';
 import { computer, route } from './testkit.ts';
 
 test('routes are tried LAN, tunnel, Connect, hub, saved before learned', () => {
@@ -56,4 +56,18 @@ test('reported routes are learned with the credential they came over, and droppe
     ],
   );
   assert.equal(applyReported(c, [], 'https://elsewhere.example'), c, 'a report over a route it does not have changes nothing');
+});
+
+test('a credential that only went over https is never sent to a plain-http address the computer reported', () => {
+  const connect = route('https://ab-1.useagentbox.dev', 'connect');
+  const lan = route('http://192.168.1.20:7780', 'lan', true);
+  const tailnet = route('http://100.101.102.103:7780', 'lan', true);
+  assert.deepEqual(usableRoutes(computer([connect, lan, tailnet])).map((r) => r.url), [tailnet.url, connect.url]);
+  // Paired over plain http by the user (a QR code on the network): its
+  // learned LAN addresses are as safe as the one it was paired over.
+  const paired = route('http://192.168.1.21:7780', 'lan');
+  assert.deepEqual(usableRoutes(computer([connect, lan, paired])).map((r) => r.url), [paired.url, lan.url, connect.url]);
+  assert.equal(encrypted('https://x.trycloudflare.com'), true);
+  assert.equal(encrypted('http://pc.tail1234.ts.net:7780'), true);
+  assert.equal(encrypted('http://100.20.0.1:7780'), false);
 });

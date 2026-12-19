@@ -106,7 +106,7 @@ test('the registry has one supervisor per computer and learns its routes once co
         const body = { id: 'comp-1', name: 'studio', proof: await helloProof(nodeCrypto, 'tok', 'comp-1', u.searchParams.get('nonce')!) };
         return { ok: true, status: 200, json: async () => body };
       }
-      const body = { phone: { id: 'p1' }, computer: { id: 'comp-1', name: 'studio', routes: [{ kind: 'lan', url: 'http://192.168.1.20:7780' }] } };
+      const body = { phone: { id: 'p1' }, computer: { id: 'comp-1', name: 'studio', routes: [{ kind: 'lan', url: 'http://192.168.1.20:7780' }, { kind: 'lan', url: 'http://100.101.102.103:7780' }] } };
       return { ok: true, status: 200, json: async () => body };
     },
   };
@@ -122,11 +122,13 @@ test('the registry has one supervisor per computer and learns its routes once co
   const saved = store.get(c.key);
   assert.equal(saved?.id, 'comp-1');
   assert.equal(saved?.name, 'studio');
-  assert.deepEqual(saved?.routes.map((r) => r.kind), ['tunnel', 'lan']);
+  assert.deepEqual(saved?.routes.map((r) => r.kind), ['tunnel', 'lan', 'lan']);
   assert.deepEqual(sessions, ['p1']);
-  // The LAN it learned is better: the next look switches to it.
+  // The tailnet address it learned is better: the next look switches to it.
+  // The plain-http one isn't, for a credential paired over https: it never
+  // goes there.
   await clock.advance(30_000);
-  assert.equal(s.route?.url, 'http://192.168.1.20:7780');
+  assert.equal(s.route?.url, 'http://100.101.102.103:7780');
   reg.release(c.key);
   assert.deepEqual(s.current, { phase: 'idle' });
 });
