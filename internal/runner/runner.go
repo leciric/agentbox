@@ -46,8 +46,8 @@ type Config struct {
 	Hostname string
 	// Node is the Kubernetes node it runs on: runnerapi.NodeEnv by default.
 	Node string
-	// Pool is the hub pool whose queue it claims from
-	// (hubapi.PoolRunnerPoolEnv); "" is the hub's default pool.
+	// Pool is the hub pool whose queue it claims from:
+	// hubapi.PoolRunnerPoolEnv by default, and "" is the hub's default pool.
 	Pool    string
 	Version string
 	// Workspace is where the repository is cloned (runnerapi.Workspace),
@@ -122,6 +122,9 @@ func (c *Config) defaults() {
 	}
 	if c.Node == "" {
 		c.Node = os.Getenv(runnerapi.NodeEnv)
+	}
+	if c.Pool == "" {
+		c.Pool = os.Getenv(hubapi.PoolRunnerPoolEnv)
 	}
 	c.Hub = strings.TrimRight(c.Hub, "/")
 }

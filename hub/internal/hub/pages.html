@@ -1379,7 +1379,7 @@
       el('td', { 'data-label': 'Peak runners', class: 'num' }, `${p.peakRunners}`, el('small', {}, p.maxRunners ? ` / ${p.maxRunners}` : '')),
       el('td', { 'data-label': 'Peak nodes', class: 'num' }, `${p.peakNodes}`),
       el('td', { 'data-label': 'Node-hours', class: 'num' }, p.nodeHours.toLocaleString()),
-      el('td', { 'data-label': "Nodes' cost", class: 'num' }, p.cost ? '≈ ' + money(p.cost) : span('faint', 'not priced')))));
+      el('td', { 'data-label': "Nodes' cost", class: 'num' }, p.cost ? '≈ ' + money(p.cost, true) : span('faint', 'not priced')))));
   }
   function reportOptions(o) {
     const opts = (id, values, label, keep) => {
