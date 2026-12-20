@@ -138,13 +138,36 @@ spec:
                   name: {{ include "agentbox-pool.databaseSecretName" . }}
                   key: {{ include "agentbox-pool.databaseSecretKey" . }}
               {{- end }}
+            {{- $named := gt (len (.Values.runner.pools | default list)) 0 }}
+            {{- if not $named }}
             {{- with .Values.keda.maxReplicaCount }}
-            # The pool's size, which the hub's console shows it against.
+            # The pool's size, which the hub's console shows it against. With
+            # runner.pools each pool's is its maxRunners in AGENTBOX_HUB_POOLS.
             - name: AGENTBOX_HUB_POOL_MAX
               value: {{ . | quote }}
             {{- end }}
+            {{- end }}
+            # Its pools (runner.pools, or "default" made of runner.*): each
+            # one's name, maxRunners and descriptor (description, arch,
+            # isolation, spot, nodeSize, cost). The hub also reads them from a
+            # file (AGENTBOX_HUB_POOLS_FILE), which the chart doesn't use.
+            - name: AGENTBOX_HUB_POOLS
+              value: {{ include "agentbox-pool.hubPools" . | quote }}
             {{- with .Values.hub.cost }}
-            {{- if .spotPerHour }}
+            {{- if $named }}
+            {{- $fixed := dict
+                "hubPerHour" (.hubPerHour | default 0 | float64)
+                "hubDiskPerMonth" (.hubDiskPerMonth | default 0 | float64)
+                "databasePerMonth" (.databasePerMonth | default 0 | float64)
+                "budgetPerMonth" (.budgetPerMonth | default 0 | float64) }}
+            {{- if gt (addf $fixed.hubPerHour $fixed.hubDiskPerMonth $fixed.databasePerMonth) 0.0 }}
+            # With runner.pools, only the fixed part (the hub's node, its disk,
+            # the database) and the budget: each pool prices its own nodes in
+            # its descriptor.cost.
+            - name: AGENTBOX_HUB_POOL_COST
+              value: {{ $fixed | toJson | quote }}
+            {{- end }}
+            {{- else if .spotPerHour }}
             # What the pool's machines cost, and a runner's requests (as
             # runner.yaml makes them), which the console estimates it from.
             {{- $runner := deepCopy $.Values.runner.resources }}

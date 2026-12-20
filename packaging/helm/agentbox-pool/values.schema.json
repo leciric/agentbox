@@ -161,6 +161,61 @@
         "networkPolicy": {
           "type": "object",
           "properties": { "enabled": { "type": "boolean" } }
+        },
+        "runtimeClassName": { "type": "string" },
+        "descriptor": { "$ref": "#/definitions/poolDescriptor" },
+        "pools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,18}[a-z0-9])?$" },
+              "scaledJobName": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$" },
+              "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+              "tolerations": { "type": "array", "items": { "type": "object" } },
+              "affinity": { "type": "object" },
+              "runtimeClassName": { "type": "string" },
+              "resources": { "type": "object" },
+              "docker": {
+                "type": "object",
+                "properties": {
+                  "enabled": { "type": "boolean" },
+                  "sizeLimit": { "type": "string" },
+                  "resources": { "type": "object" }
+                }
+              },
+              "maxReplicaCount": { "type": "integer", "minimum": 1 },
+              "descriptor": { "$ref": "#/definitions/poolDescriptor" }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "poolDescriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string", "maxLength": 500 },
+        "arch": { "enum": ["amd64", "arm64"] },
+        "isolation": { "enum": ["runc", "kata"] },
+        "spot": { "type": "boolean" },
+        "nodeSize": { "type": "string", "maxLength": 100 },
+        "cost": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["spotPerHour", "maxNodes", "node"],
+          "properties": {
+            "nodeSize": { "type": "string", "maxLength": 100 },
+            "spotPerHour": { "type": "number", "exclusiveMinimum": 0 },
+            "payAsYouGoPerHour": { "type": "number", "minimum": 0 },
+            "minNodes": { "type": "integer", "minimum": 0 },
+            "maxNodes": { "type": "integer", "minimum": 1 },
+            "node": { "type": "object", "minProperties": 1, "additionalProperties": { "type": ["string", "number"] } }
+          }
         }
       }
     }

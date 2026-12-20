@@ -187,4 +187,48 @@ grep -A5 -E '^ +- name: AGENTBOX_HUB_ENTRA_CLIENT_SECRET$' <<<"$hub" | grep -qE 
   || fail "the Entra client secret's key isn't client-secret"
 if render --set runnerSecret.existingSecret=x -f "$chart/ci/entra.yaml" | grep -q 'name: agentbox-hub-entra$'; then fail "the chart makes the Entra Secret"; fi
 
+# runner.pools: one ScaledJob per pool, each polling its own pending count and
+# telling its runners their pool. Empty, it is one pool, "default", of
+# runner.*: the same ScaledJob, URL and no RuntimeClass as before pools.
+runner=$(render --set runnerSecret.existingSecret=x -s templates/runner.yaml)
+has '^  name: ci-agentbox-pool-runner$' 'the default pool'"'"'s ScaledJob ci-agentbox-pool-runner'
+has '/v1/pool/pending"$' 'the default pool'"'"'s pending URL with no pool'
+grep -A1 -E '^ +- name: AGENTBOX_RUNNER_POOL$' <<<"$runner" | grep -qE '^ +value: "default"$' || fail 'the default runners are not told their pool'
+if grep -qE 'runtimeClassName|pool=' <<<"$runner"; then fail 'the default pool has a RuntimeClass or a pool query'; fi
+grep -qF 'value: "[{\"arch\":\"arm64\",\"isolation\":\"runc\",\"maxRunners\":40,\"name\":\"default\"}]"' <<<"$(render --set runnerSecret.existingSecret=x -s templates/hub.yaml)" \
+  || fail 'the hub is not told of the default pool'
+example=$chart/examples/aks-organic-dev.yaml
+check "$(basename "$example")" -f "$example"
+runner=$(render -f "$example" -s templates/runner.yaml)
+[ "$(grep -c '^kind: ScaledJob$' <<<"$runner")" -eq 2 ] || fail 'examples/aks-organic-dev.yaml does not make two ScaledJobs'
+# A pool's own ScaledJob (spaces keeps the single pool's name), URL, label, env and maxReplicaCount.
+spaces=$(awk 'BEGIN{RS="\n---\n"} /\n  name: agentbox-pool-runner\n/' <<<"$runner")
+kata=$(awk 'BEGIN{RS="\n---\n"} /\n  name: ci-agentbox-pool-runner-kata\n/' <<<"$runner")
+[[ -n $spaces && -n $kata ]] || fail 'the example lacks the spaces or the kata ScaledJob'
+for want in 'pending\?pool=spaces"$' '^ +agentbox.io/pool: spaces$' '^ +value: "spaces"$' '^  maxReplicaCount: 85$' '^ +kubernetes.io/arch: arm64$'; do
+  grep -qE -- "$want" <<<"$spaces" || fail "the spaces pool lacks: $want"
+done
+if grep -qE '^ *limits:|runtimeClassName|amd64' <<<"$spaces"; then fail 'the spaces pool has limits, a RuntimeClass or amd64'; fi
+for want in 'pending\?pool=kata"$' '^ +value: "kata"$' '^  maxReplicaCount: 4$' '^ +runtimeClassName: kata-vm-isolation$' \
+  '^ +kubernetes.io/arch: amd64$' '^ +value: kata$' '^ +limits:$' '^ +memory: 6Gi$' '^ +privileged: true$'; do
+  grep -qE -- "$want" <<<"$kata" || fail "the kata pool lacks: $want"
+done
+if grep -qE 'arm64|value: spaces' <<<"$kata"; then fail 'the kata pool kept the spaces pool'"'"'s arm64 or toleration'; fi
+hub=$(render -f "$example" -s templates/hub.yaml)
+grep -qE '"name\\":\\"spaces\\".*"name\\":\\"kata\\"' <<<"$hub" || fail 'the hub is not told of both pools'
+# hub.ParsePools' names: description, isolation runc or kata, and a cost that
+# carries the pool's own requests; hub.cost is then only the fixed part.
+for want in '\"description\":\"Everyday agents' '\"isolation\":\"runc\",\"maxRunners\":85' '\"isolation\":\"kata\"' \
+  '\"runner\":{\"cpu\":\"200m\"' '\"runner\":{\"cpu\":\"1\",\"ephemeral-storage\":\"5Gi\",\"memory\":\"6Gi\"}' '\"spotPerHour\":0.076261'; do
+  grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF -- "$want" || fail "AGENTBOX_HUB_POOLS lacks: $want"
+done
+if grep -q 'name: AGENTBOX_HUB_POOL_MAX$' <<<"$hub"; then fail 'AGENTBOX_HUB_POOL_MAX is set beside runner.pools'; fi
+grep -A1 'name: AGENTBOX_HUB_POOL_COST$' <<<"$hub" | grep -qF 'value: "{\"budgetPerMonth\":300,\"databasePerMonth\":10,\"hubDiskPerMonth\":9.9,\"hubPerHour\":0.062}"' \
+  || fail 'with runner.pools, AGENTBOX_HUB_POOL_COST is not the fixed part only'
+expect_refusal '/runner/pools/0/descriptor/isolation' --set 'runner.pools[0].name=a' --set 'runner.pools[0].descriptor.isolation=container'
+expect_refusal '/runner/pools/0/descriptor/cost' --set 'runner.pools[0].name=a' --set 'runner.pools[0].descriptor.cost.spotPerHour=0.1'
+expect_refusal 'named twice' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=a'
+expect_refusal '/runner/pools/0/name' --set 'runner.pools[0].name=Kata'
+expect_refusal 'have the ScaledJob' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=default' --set 'runner.pools[0].scaledJobName=ci-agentbox-pool-runner'
+
 echo "helm-check: ok"

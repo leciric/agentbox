@@ -1,0 +1,111 @@
+# aks-organic-dev with two runner pools (runner.pools in values.yaml):
+#
+#   spaces: the arm64 Spot pool it has run on so far (node pool agentboxsp,
+#           Standard_E4pds_v6), runc, requests and no limits (#883).
+#   kata:   amd64 Spot (node pool agentboxkata, Standard_D8ads_v5, 0-1 nodes),
+#           each runner in a Kata VM (AKS Pod Sandboxing), with docker.
+#
+# Prices: eastus2 retail Linux, from prices.azure.com (December 2026). hub.cost
+# keeps its default fixed part (the hub's node, disk, Postgres) and budget;
+# each pool prices its own nodes. The nodes' allocatable figures are estimates:
+# check them with `kubectl describe node`.
+#
+# helm upgrade agentbox-pool <chart> -n agentbox -f examples/aks-organic-dev.yaml
+#
+# The tenant and client IDs are placeholders. The runner image is one
+# multi-arch tag (linux/amd64 and linux/arm64) for both pools.
+
+hub:
+  url: https://agentbox.dev.saiplatform.ai
+  nodeSelector: {agentbox.io/pool: hub}
+  tolerations: &hubtol
+    - {key: agentbox.io/pool, operator: Equal, value: hub, effect: NoSchedule}
+  auth:
+    everyoneAdmin: true
+    entra:
+      enabled: true
+      tenantId: 00000000-0000-0000-0000-000000000001
+      clientId: 00000000-0000-0000-0000-000000000002
+      clientSecret: {existingSecret: agentbox-hub-entra, key: client-secret}
+  httpRoute:
+    enabled: true
+    name: agentbox-hub
+    hostnames: [agentbox.dev.saiplatform.ai]
+    parentRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: envoy-gateway, namespace: envoy-gateway, sectionName: http}]
+    envoyTrafficPolicy: {enabled: true}
+
+database:
+  mode: postgres
+  postgres:
+    persistence: {storageClassName: default}
+    nodeSelector: {agentbox.io/pool: hub}
+    tolerations: *hubtol
+
+runnerSecret:
+  existingSecret: agentbox-runner
+
+# What every pool shares, and the spaces pool's own values: an entry that
+# leaves a key out takes it from here.
+runner:
+  nodeSelector: {kubernetes.io/arch: arm64, agentbox.io/pool: spaces}
+  tolerations:
+    - {key: agentbox.io/pool, operator: Equal, value: spaces, effect: NoSchedule}
+    - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
+  # Requests and no limits (#883). 200m CPU since 8 Dec.
+  resources:
+    requests: {cpu: 200m, memory: 2Gi}
+  docker:
+    enabled: true
+
+  pools:
+    - name: spaces
+      # The ScaledJob this pool had as the single pool, kept: a new name would
+      # delete the old one and the runner Jobs at work with it.
+      scaledJobName: agentbox-pool-runner
+      maxReplicaCount: 85
+      descriptor:
+        description: Everyday agents, arm64 Spot, plain containers.
+        arch: arm64
+        isolation: runc
+        spot: true
+        nodeSize: Standard_E4pds_v6
+        cost:
+          spotPerHour: 0.043243
+          payAsYouGoPerHour: 0.234
+          minNodes: 0
+          maxNodes: 7
+          node: {cpu: 3860m, memory: 28Gi, ephemeral-storage: 180Gi}
+
+    - name: kata
+      nodeSelector:
+        agentbox.io/pool: kata
+        kubernetes.io/arch: amd64
+      tolerations:
+        - {key: agentbox.io/pool, operator: Equal, value: kata, effect: NoSchedule}
+        - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
+      runtimeClassName: kata-vm-isolation
+      # Kata sizes each runner's VM from its limits, so this pool has a memory
+      # limit, requested in full (see runner.pools in values.yaml for the
+      # trade-off). A D8ads_v5 has 8 vCPU and 32 GiB, about 27 GiB of it
+      # allocatable: 4 runners of 6Gi, with room for Kata's per-pod overhead
+      # and the node's daemonsets. The CPU limit is each VM's vCPUs; the
+      # request lets 4 fit on 8 vCPU with the node's own.
+      resources:
+        requests: {cpu: "1", memory: 6Gi, ephemeral-storage: 5Gi}
+        limits: {cpu: "4", memory: 6Gi}
+      docker:
+        enabled: true
+      # One node's worth (the node pool is 0-1 nodes).
+      maxReplicaCount: 4
+      descriptor:
+        description: amd64 Spot, each agent in its own Kata VM, with docker.
+        arch: amd64
+        isolation: kata
+        spot: true
+        nodeSize: Standard_D8ads_v5
+        cost:
+          spotPerHour: 0.076261
+          payAsYouGoPerHour: 0.412
+          minNodes: 0
+          maxNodes: 1
+          node: {cpu: 7820m, memory: 27Gi}

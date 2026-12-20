@@ -449,6 +449,74 @@ runner:
     - {key: agentbox.io/pool, operator: Equal, value: spaces, effect: NoSchedule}
     - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
   affinity: {}
+  # A RuntimeClass for the runner pods, like AKS's kata-vm-isolation: see
+  # runner.pools. "" is the cluster's default runtime.
+  runtimeClassName: ""
+  # What the hub is told about the "default" pool (AGENTBOX_HUB_POOLS) when
+  # runner.pools is empty: a pool descriptor's keys, below. arch, when left
+  # out, is runner.nodeSelector's kubernetes.io/arch; cost is hub.cost's.
+  descriptor: {}
+
+  # --- Several pools -----------------------------------------------------------
+  # Empty: one pool, "default", made of the runner.* values here (its ScaledJob
+  # is <release>-runner, as before pools existed). Each entry is instead a pool
+  # of its own: a KEDA ScaledJob named <release>-runner-<name> (<release>-runner
+  # for one named "default") that starts runners for that pool's placements
+  # only (/v1/pool/pending?pool=<name>), each told its pool in
+  # AGENTBOX_RUNNER_POOL. The hub gets every pool's name, maxReplicaCount (as
+  # maxRunners) and descriptor in AGENTBOX_HUB_POOLS.
+  #
+  # An entry's keys, all optional but name:
+  #   name: lowercase letters, digits and '-', at most 20 characters.
+  #   nodeSelector, tolerations, affinity, runtimeClassName, resources:
+  #     REPLACE runner.*'s whole value when present (a merged nodeSelector
+  #     would keep runner.nodeSelector's arch), and are runner.*'s when absent.
+  #     So an entry that sets resources sets all of them, ephemeral-storage too.
+  #   scaledJobName: the ScaledJob's own name instead of the one above. Give a
+  #     pool that was the "default" pool its old <release>-runner: renaming a
+  #     ScaledJob deletes the old one, and with it the runner Jobs at work.
+  #   docker: merged over runner.docker, so {enabled: true} is enough.
+  #   maxReplicaCount: the most runners at once; default keda.maxReplicaCount.
+  #   descriptor: what the hub and the apps show and pick the pool by:
+  #     description (free text, what the pool is for), arch (amd64 or arm64;
+  #     default: the nodeSelector's kubernetes.io/arch), isolation (runc or
+  #     kata; default: runc with no runtimeClassName, kata with one that says
+  #     kata), spot (true or false), nodeSize (like Standard_D8ads_v5) and
+  #     cost: the pool's nodes' prices for the console's estimate, the keys
+  #     of hub.cost's node part (nodeSize, spotPerHour, payAsYouGoPerHour,
+  #     minNodes, maxNodes, node). The chart adds the pool's own requests.
+  #     With runner.pools, hub.cost gives only the fixed part and the budget:
+  #     a pool with no descriptor.cost shows no cost of its nodes.
+  # Everything else (image, args, extraEnv, deadlines, workspace, shm,
+  # podAnnotations, podLabels, priorityClassName, networkPolicy) is runner.*'s,
+  # shared by every pool. Runner pods carry the label agentbox.io/pool: <name>.
+  #
+  # KATA (runtimeClassName: kata-vm-isolation, AKS Pod Sandboxing) runs each
+  # runner pod in a VM of its own, so the agent's sudo, and docker's privileged
+  # container, reach that VM's kernel rather than the node's. Kata sizes the VM
+  # from the pod's LIMITS: with no memory limit the VM gets only Kata's small
+  # default memory, however much the pod requests. So a Kata pool needs a
+  # memory limit, unlike runner.resources, which has none on purpose (#883: an
+  # agent bursts into the node's spare memory instead of being OOM-killed).
+  # The trade-off, for a Kata pool only:
+  #   - The limit is a hard ceiling. A build or test run that needs more than
+  #     the VM has is OOM-killed inside the VM, where on runc it would have
+  #     borrowed the node's free memory. Size it for the agent's biggest burst
+  #     (its docker compose stack included), not its average.
+  #   - Request the same memory as the limit. The VM holds its memory whether
+  #     the agent uses it or not, so a request below the limit lets the
+  #     scheduler overcommit the node, and the node, not the VM, runs out.
+  #   - Runners per node = allocatable memory / (limit + the RuntimeClass's pod
+  #     overhead): fewer than runc packs onto the same node, because memory kept
+  #     for one agent's burst is memory no other agent can borrow.
+  #   - A CPU limit sets the VM's vCPUs; without one the VM gets Kata's default
+  #     (typically one vCPU).
+  #   - Depending on the Kata configuration, emptyDirs (the workspace, docker's
+  #     /var/lib/docker) may be made inside the VM, out of its memory, rather
+  #     than on the node's disk: check `df` in a first runner.
+  # Two pools, aks-organic-dev's: examples/aks-organic-dev.yaml.
+  pools: []
+
   priorityClassName: ""
   # A runner pod is an agent at work: the machine, its checkout and whatever it
   # has not pushed yet. Its emptyDirs die with the pod, and AKS runs the cluster
