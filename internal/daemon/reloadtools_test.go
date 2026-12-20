@@ -27,6 +27,58 @@ type resumingTool struct {
 	// hold, when set before the first launch, keeps each turn running until
 	// it is closed.
 	hold chan struct{}
+	// limitOn, when set, fails every turn of a launch on that Claude Code
+	// account with Claude Code's usage limit.
+	limitOn string
+	// spawn, when set, has the next turn leave a task running in the
+	// background, the way Claude Code reports Bash's run_in_background.
+	spawn string
+}
+
+// leaveRunning has the next turn leave a background task called title
+// running.
+func (r *resumingTool) leaveRunning(title string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.spawn = title
+}
+
+// setLimitOn sets limitOn: launches already running read it as each turn
+// begins.
+func (r *resumingTool) setLimitOn(account string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.limitOn = account
+}
+
+// onAccount is one launch of a resumingTool, on the account it started with.
+type onAccount struct {
+	*resumingTool
+	account string
+	conn    *acp.Conn // under mu
+}
+
+func (c *onAccount) Request(method string, params json.RawMessage, reply func(any, error)) {
+	c.mu.Lock()
+	limited := c.limitOn != "" && c.limitOn == c.account
+	spawn, conn := "", c.conn
+	if method == acp.MethodSessionPrompt && !limited {
+		spawn, c.spawn = c.spawn, ""
+	}
+	c.mu.Unlock()
+	if limited && method == acp.MethodSessionPrompt {
+		reply(nil, &acp.Error{Code: acp.CodeInternalError, Message: "Internal error: You've hit your 5-hour limit · resets 8:20pm (UTC)"})
+		return
+	}
+	if spawn != "" {
+		var req struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(params, &req)
+		update, _ := json.Marshal(map[string]any{"sessionUpdate": "async_task_spawned", "asyncTaskId": "b1", "name": "Bash", "taskType": "local_bash", "description": spawn})
+		_ = conn.Notify(acp.MethodSessionUpdate, map[string]any{"sessionId": req.SessionID, "update": json.RawMessage(update)})
+	}
+	c.resumingTool.Request(method, params, reply)
 }
 
 func (r *resumingTool) launch(_ context.Context, a state.Agent, _ func(string)) (*chat.Process, error) {
@@ -34,7 +86,11 @@ func (r *resumingTool) launch(_ context.Context, a state.Agent, _ func(string)) 
 	toChat, fromTool := io.Pipe()
 	exited := make(chan struct{})
 	var once sync.Once
-	acp.NewConn(toTool, fromTool, r)
+	h := &onAccount{resumingTool: r, account: a.ClaudeAccount}
+	conn := acp.NewConn(toTool, fromTool, h)
+	r.mu.Lock()
+	h.conn = conn
+	r.mu.Unlock()
 	r.mu.Lock()
 	r.launches++
 	if r.accounts == nil {

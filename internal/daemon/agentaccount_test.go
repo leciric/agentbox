@@ -52,9 +52,18 @@ func TestSwitchAgentAccount(t *testing.T) {
 	if _, err := lead.SwitchAgentAccount(ctx, a.Name, api.AgentAccountRequest{OpenCodeAccounts: map[string]string{"anthropic": "work"}}); err == nil || !strings.Contains(err.Error(), "pass account") {
 		t.Errorf("OpenCode accounts for a Claude Code agent = %v", err)
 	}
+	// Paused on the old account's limit, as the agent's card says: the move
+	// takes that pause off with the limit, which was the old account's.
+	d.srv.setOutcome(a, api.AgentOutcomeLimited, "Paused on its usage limit")
 	res, err := lead.SwitchAgentAccount(ctx, a.Name, api.AgentAccountRequest{Account: "work"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	d.srv.mu.Lock()
+	outcome := d.srv.outcomes[a.Ref()]
+	d.srv.mu.Unlock()
+	if outcome.kind == api.AgentOutcomeLimited {
+		t.Errorf("still paused on the old account's limit after the move: %+v", outcome)
 	}
 	if res.Account != "work" || res.Tool != "Claude Code" || !res.Resumes || !strings.Contains(res.Note, "resumes this conversation") {
 		t.Errorf("switch_agent_account = %+v", res)

@@ -846,7 +846,7 @@ func (s *Server) followClaudeAccounts(ctx context.Context, project string) {
 		return
 	}
 	for _, a := range agents {
-		s.chat.AccountChanged(a)
+		s.accountChanged(a)
 	}
 }
 
@@ -1393,7 +1393,7 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		s.chat.AccountChanged(moved)
+		s.accountChanged(moved)
 	}
 	if req.GitHubAccount != nil {
 		if _, err := s.manager(nil).SetGitHubAccount(r.Context(), a, strings.TrimSpace(*req.GitHubAccount)); err != nil {
