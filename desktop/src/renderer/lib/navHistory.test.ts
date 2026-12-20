@@ -32,7 +32,7 @@ test('the same page is not a step', () => {
 
 test('a page the comparison calls the same replaces the present only', () => {
   const same = (x: { k: string }, y: { k: string }) => x.k === y.k;
-  const h = visit(visit(startHistory({ k: 'a' }), { k: 'b' }, same), { k: 'b', ...{} }, same);
+  const h = visit(visit(startHistory({ k: 'a' }), { k: 'b' }, same), { k: 'b' }, same);
   assert.equal(h.back.length, 1);
   const tabbed = visit(h, { k: 'b', tab: 'x' } as { k: string }, same);
   assert.equal(tabbed.back.length, 1);

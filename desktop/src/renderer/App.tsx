@@ -1,11 +1,11 @@
 import { goBack, goForward, startHistory, visit } from "./lib/navHistory";
-import { keyDirection, mouseDirection, type NavDirection } from "./lib/navInput";
+import { keyDirection, mouseDirection, type NavDirection, type NavKey } from "./lib/navInput";
 import { startPresence, usePresence } from "./lib/presence";
 import { loadHere, setHere, startHere } from "./lib/here";
 import { useChosenSession } from "./lib/sessions";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { isLeadRef } from "./lib/pages";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AddProjectDialog } from "./components/AddProjectDialog";
 import { AgentView } from "./components/AgentView";
@@ -153,7 +153,7 @@ export function App({ initial }: { initial?: View } = {}) {
       if (mouseDirection(e.button)) e.preventDefault();
     };
     const onKey = (e: KeyboardEvent) => {
-      const d = keyDirection(e, platform);
+      const d = keyDirection(e as NavKey, platform);
       if (!d) return;
       e.preventDefault();
       go(d);
