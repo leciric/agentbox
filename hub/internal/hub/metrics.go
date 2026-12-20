@@ -81,9 +81,23 @@ func (s *Server) metrics(r *http.Request) (string, error) {
 	fmt.Fprintf(&b, "agentbox_pool_runners{state=\"running\"} %d\n", now.Running)
 	metric("agentbox_pool_nodes", "gauge", "Distinct Kubernetes nodes the connected runners report being on.")
 	fmt.Fprintf(&b, "agentbox_pool_nodes %d\n", now.Nodes)
-	if s.PoolMax > 0 {
+	if max := s.poolMax(); max > 0 {
 		metric("agentbox_pool_max_runners", "gauge", "The most runner pods the pool runs at once, as the hub was told.")
-		fmt.Fprintf(&b, "agentbox_pool_max_runners %d\n", s.PoolMax)
+		fmt.Fprintf(&b, "agentbox_pool_max_runners %d\n", max)
+	}
+	// The same, by named pool (pools.go).
+	metric("agentbox_pool_pool_runners", "gauge", "Placements now, by pool and state, as agentbox_pool_runners.")
+	for _, p := range now.Pools {
+		for _, st := range []struct {
+			name string
+			n    int
+		}{{"queued", p.Queued}, {"starting", p.Starting}, {"running", p.Running}} {
+			fmt.Fprintf(&b, "agentbox_pool_pool_runners{pool=%q,state=%q} %d\n", p.Name, st.name, st.n)
+		}
+	}
+	metric("agentbox_pool_pool_nodes", "gauge", "Distinct Kubernetes nodes the connected runners of each pool report being on.")
+	for _, p := range now.Pools {
+		fmt.Fprintf(&b, "agentbox_pool_pool_nodes{pool=%q} %d\n", p.Name, p.Nodes)
 	}
 	return b.String(), nil
 }

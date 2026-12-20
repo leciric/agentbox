@@ -298,6 +298,11 @@ var migrations = []string{
 		name TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	);`,
+	// Named pools (pools.go): each placement is in one, whose runners alone
+	// claim it. Every placement before them was in the one pool, which
+	// keeps the name a placement or claim that names none gets.
+	`ALTER TABLE pool_placements ADD COLUMN pool TEXT NOT NULL DEFAULT 'default';
+	CREATE INDEX pool_placements_pool_status ON pool_placements(pool, status, seq);`,
 }
 
 // serialKey stands, in a migration, for an integer primary key the database

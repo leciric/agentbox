@@ -29,6 +29,16 @@ type PoolCost struct {
 	HubDiskPerMonth  float64 `json:"hubDiskPerMonth"`
 	DatabasePerMonth float64 `json:"databasePerMonth"`
 
+	// The runners' nodes, of the pool called hubapi.PoolDefault: a hub with
+	// several pools prices each one's in its own cost (HubPool.Cost), and
+	// may leave these out.
+	NodeCost
+
+	BudgetPerMonth float64 `json:"budgetPerMonth"`
+}
+
+// NodeCost is what one pool's runner nodes cost.
+type NodeCost struct {
 	// The runners' nodes: their size's name, their Spot price, and their
 	// pay-as-you-go price, the worst case.
 	NodeSize          string  `json:"nodeSize"`
@@ -43,13 +53,12 @@ type PoolCost struct {
 	Node   map[string]string `json:"node"`
 	Runner map[string]string `json:"runner"`
 
-	BudgetPerMonth float64 `json:"budgetPerMonth"`
-
 	perNode int
 }
 
 // ParsePoolCost reads a PoolCost from its JSON, and works out how many
-// runners a node holds.
+// runners a node holds. One with only the fixed part, for a hub whose pools
+// each price their own nodes, has no NodeCost (Nodes answers nil).
 func ParsePoolCost(s string) (*PoolCost, error) {
 	var c PoolCost
 	d := json.NewDecoder(strings.NewReader(s))
@@ -58,29 +67,80 @@ func ParsePoolCost(s string) (*PoolCost, error) {
 		return nil, fmt.Errorf("the pool's cost: %w", err)
 	}
 	for name, v := range map[string]float64{"hubPerHour": c.HubPerHour, "hubDiskPerMonth": c.HubDiskPerMonth,
-		"databasePerMonth": c.DatabasePerMonth, "spotPerHour": c.SpotPerHour, "payAsYouGoPerHour": c.PayAsYouGoPerHour,
-		"budgetPerMonth": c.BudgetPerMonth} {
+		"databasePerMonth": c.DatabasePerMonth, "budgetPerMonth": c.BudgetPerMonth} {
 		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, fmt.Errorf("the pool's cost: %s is %v, a price", name, v)
 		}
 	}
+	fixedOnly := c.NodeCost.empty() && c.HubPerHour+c.HubDiskPerMonth+c.DatabasePerMonth > 0
+	if !fixedOnly {
+		if err := c.NodeCost.check(); err != nil {
+			return nil, fmt.Errorf("the pool's cost: %w", err)
+		}
+	}
+	return &c, nil
+}
+
+// ParseNodeCost reads one pool's NodeCost from its JSON.
+func ParseNodeCost(data []byte) (*NodeCost, error) {
+	var c NodeCost
+	d := json.NewDecoder(strings.NewReader(string(data)))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&c); err != nil {
+		return nil, err
+	}
+	if err := c.check(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *NodeCost) empty() bool {
+	return c.NodeSize == "" && c.SpotPerHour == 0 && c.PayAsYouGoPerHour == 0 && c.MinNodes == 0 && c.MaxNodes == 0 &&
+		len(c.Node) == 0 && len(c.Runner) == 0
+}
+
+// check checks a node cost and works out how many runners a node holds.
+func (c *NodeCost) check() error {
+	for name, v := range map[string]float64{"spotPerHour": c.SpotPerHour, "payAsYouGoPerHour": c.PayAsYouGoPerHour} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%s is %v, a price", name, v)
+		}
+	}
 	switch {
 	case c.SpotPerHour == 0:
-		return nil, errors.New("the pool's cost: spotPerHour, a node's Spot price, is missing")
+		return errors.New("spotPerHour, a node's Spot price, is missing")
 	case c.MaxNodes < 1:
-		return nil, errors.New("the pool's cost: maxNodes, the most runner nodes, is missing")
+		return errors.New("maxNodes, the most runner nodes, is missing")
 	case c.MinNodes < 0 || c.MinNodes > c.MaxNodes:
-		return nil, fmt.Errorf("the pool's cost: minNodes is %d, between 0 and maxNodes (%d)", c.MinNodes, c.MaxNodes)
+		return fmt.Errorf("minNodes is %d, between 0 and maxNodes (%d)", c.MinNodes, c.MaxNodes)
 	}
 	if c.PayAsYouGoPerHour == 0 {
 		c.PayAsYouGoPerHour = c.SpotPerHour
 	}
 	n, err := runnersPerNode(c.Node, c.Runner)
 	if err != nil {
-		return nil, fmt.Errorf("the pool's cost: %w", err)
+		return err
 	}
 	c.perNode = n
-	return &c, nil
+	return nil
+}
+
+// Nodes is the default pool's node cost, nil when only the fixed part was
+// given.
+func (c *PoolCost) Nodes() *NodeCost {
+	if c == nil || c.perNode == 0 {
+		return nil
+	}
+	return &c.NodeCost
+}
+
+// FixedPerHour is the fixed part, per hour.
+func (c *PoolCost) FixedPerHour() float64 {
+	if c == nil {
+		return 0
+	}
+	return c.HubPerHour + (c.HubDiskPerMonth+c.DatabasePerMonth)/HoursPerMonth
 }
 
 // runnersPerNode is how many runners' requests fit in a node's allocatable
@@ -142,7 +202,7 @@ func parseQuantity(s string) (float64, error) {
 
 // nodes is how many runner nodes the autoscaler keeps for so many runner
 // pods.
-func (c *PoolCost) nodes(runners int) int {
+func (c *NodeCost) nodes(runners int) int {
 	n := (runners + c.perNode - 1) / c.perNode
 	return min(max(n, c.MinNodes), c.MaxNodes)
 }
@@ -151,7 +211,7 @@ func (c *PoolCost) nodes(runners int) int {
 // in the estimate's Now case, when any did, and prices that. It is a count
 // of nodes with a connected runner: a node the autoscaler keeps with none
 // isn't seen, so the estimate's own floor of MinNodes still holds.
-func (c *PoolCost) UseReportedNodes(e *hubapi.PoolCostEstimate, reported int) {
+func (c *NodeCost) UseReportedNodes(e *hubapi.PoolCostEstimate, reported int) {
 	if reported <= 0 {
 		return
 	}
@@ -164,7 +224,13 @@ func (c *PoolCost) UseReportedNodes(e *hubapi.PoolCostEstimate, reported int) {
 // Estimate is the pool's cost with so many runner pods now, and in a pool
 // of at most max of them (0: as many as the nodes hold).
 func (c *PoolCost) Estimate(runners, maxRunners int) *hubapi.PoolCostEstimate {
-	fixed := c.HubPerHour + (c.HubDiskPerMonth+c.DatabasePerMonth)/HoursPerMonth
+	e := c.estimate(c.FixedPerHour(), runners, maxRunners)
+	e.BudgetPerMonth = c.BudgetPerMonth
+	return e
+}
+
+// estimate is the cost of one pool's nodes, plus fixed per hour.
+func (c *NodeCost) estimate(fixed float64, runners, maxRunners int) *hubapi.PoolCostEstimate {
 	full := c.MaxNodes * c.perNode
 	if maxRunners > 0 {
 		full = min(full, maxRunners)
@@ -175,9 +241,38 @@ func (c *PoolCost) Estimate(runners, maxRunners int) *hubapi.PoolCostEstimate {
 	}
 	return &hubapi.PoolCostEstimate{
 		FixedPerHour: fixed, NodeSize: c.NodeSize, RunnersPerNode: c.perNode,
-		MinNodes: c.MinNodes, MaxNodes: c.MaxNodes, BudgetPerMonth: c.BudgetPerMonth,
+		MinNodes: c.MinNodes, MaxNodes: c.MaxNodes,
 		Now:   at(runners, c.nodes(runners), c.SpotPerHour),
 		Full:  at(full, c.nodes(full), c.SpotPerHour),
 		Worst: at(full, c.MaxNodes, c.PayAsYouGoPerHour),
 	}
+}
+
+// sumEstimates is the whole pool's cost: the fixed part once, and each
+// pool's nodes. With one pool it is that pool's, with the fixed part.
+func sumEstimates(fixed, budget float64, pools []*hubapi.PoolCostEstimate) *hubapi.PoolCostEstimate {
+	out := &hubapi.PoolCostEstimate{FixedPerHour: fixed, BudgetPerMonth: budget}
+	add := func(dst *hubapi.PoolCostCase, c hubapi.PoolCostCase) {
+		dst.Runners += c.Runners
+		dst.Nodes += c.Nodes
+		dst.Reported = dst.Reported || c.Reported
+		dst.PerHour += c.PerHour
+	}
+	for _, c := range []*hubapi.PoolCostCase{&out.Now, &out.Full, &out.Worst} {
+		c.PerHour = fixed
+	}
+	for _, e := range pools {
+		out.MinNodes += e.MinNodes
+		out.MaxNodes += e.MaxNodes
+		add(&out.Now, e.Now)
+		add(&out.Full, e.Full)
+		add(&out.Worst, e.Worst)
+	}
+	if len(pools) == 1 {
+		out.NodeSize, out.RunnersPerNode = pools[0].NodeSize, pools[0].RunnersPerNode
+	}
+	for _, c := range []*hubapi.PoolCostCase{&out.Now, &out.Full, &out.Worst} {
+		c.PerMonth = c.PerHour * HoursPerMonth
+	}
+	return out
 }

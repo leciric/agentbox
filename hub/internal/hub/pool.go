@@ -75,6 +75,7 @@ func (s *Server) poolRoutes(h func(string, func(http.ResponseWriter, *http.Reque
 	h(hubapi.PoolRunnerAPI("{id}")+"/{path...}", s.runnerProxy)
 	h(http.MethodPost+" "+hubapi.PathPoolClaim, s.claim)
 	h(http.MethodGet+" "+hubapi.PathPoolPending, s.pending)
+	h(http.MethodGet+" "+hubapi.PathPoolPools, s.listPools)
 	h(http.MethodGet+" "+hubapi.PathPoolRunnerConnect, s.runnerConnect)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLeaving, s.runnerLeaving)
 	h(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, s.runnerLoad)
@@ -210,8 +211,12 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 	if err := checkPlacement(req); err != nil {
 		return err
 	}
+	hp, err := s.hubPool(req.Pool)
+	if err != nil {
+		return err
+	}
 	p, created, err := s.Store.CreatePlacement(r.Context(), Placement{
-		ID: newID("plc_"), TokenID: tok.ID, IdempotencyKey: req.IdempotencyKey, Label: req.Label,
+		ID: newID("plc_"), Pool: hp.Name, TokenID: tok.ID, IdempotencyKey: req.IdempotencyKey, Label: req.Label,
 		Repo: req.Repo, Branch: req.Branch, Ref: req.Ref, Commit: req.Commit, CreatedAt: time.Now(),
 	})
 	if err != nil {
@@ -220,7 +225,7 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
-		s.logf("%s queued %s for %s", tok.Label, p.ID, cmpOr(p.Label, p.Branch))
+		s.logf("%s queued %s for %s in pool %s", tok.Label, p.ID, cmpOr(p.Label, p.Branch), p.Pool)
 		s.wakeClaims()
 	}
 	view, err := s.placementView(r.Context(), p)
@@ -234,13 +239,13 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 // on the rest of the queue and on this process's tunnels.
 func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPlacement, error) {
 	out := hubapi.PoolPlacement{
-		ID: p.ID, Status: p.Status, Label: p.Label, Runner: p.Runner, Error: p.Error,
+		ID: p.ID, Status: p.Status, Label: p.Label, Pool: poolOr(p.Pool), Runner: p.Runner, Error: p.Error,
 		CreatedAt: p.CreatedAt, ClaimedAt: p.ClaimedAt, ConnectedAt: p.ConnectedAt, EndedAt: p.EndedAt,
 		Left: p.Left, LeftPushed: p.LeftPushed, LeftAt: p.LeftAt,
 	}
 	switch p.Status {
 	case hubapi.PoolQueued:
-		n, err := s.Store.QueuePosition(ctx, p.Seq)
+		n, err := s.Store.QueuePosition(ctx, p.Pool, p.Seq)
 		if err != nil {
 			return out, err
 		}
@@ -449,6 +454,10 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
+	hp, err := s.hubPool(req.Pool)
+	if err != nil {
+		return err
+	}
 	runner := cmpOr(maxLen(req.Hostname, 253), "runner")
 	version, arch, node := maxLen(req.Version, 64), maxLen(req.Arch, 32), maxLen(req.Node, 253)
 	ctx := r.Context()
@@ -469,9 +478,10 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 		// still wakes this claim.
 		queued := s.queuedSignal()
 		token := newToken(hubapi.RunnerTokenPrefix)
-		p, err := s.Store.ClaimPlacement(ctx, runner, version, arch, node, hashToken(token), time.Now())
+		p, err := s.Store.ClaimPlacement(ctx, RunnerClaim{Pool: hp.Name, Runner: runner, Version: version, Arch: arch, Node: node,
+			RunnerTokenHash: hashToken(token), Now: time.Now()})
 		if err == nil {
-			s.logf("runner %s (AgentBox %s, %s) claimed %s", runner, cmpOr(version, "?"), cmpOr(arch, "?"), p.ID)
+			s.logf("runner %s (AgentBox %s, %s) of pool %s claimed %s", runner, cmpOr(version, "?"), cmpOr(arch, "?"), hp.Name, p.ID)
 			view, err := s.placementView(ctx, p)
 			if err != nil {
 				return err
@@ -520,8 +530,12 @@ func (s *Server) pending(w http.ResponseWriter, r *http.Request) error {
 	if _, err := s.poolCredential(r, hubapi.PoolTokenRunner); err != nil {
 		return err
 	}
+	hp, err := s.hubPool(r.URL.Query().Get("pool"))
+	if err != nil {
+		return err
+	}
 	s.poolUpkeep(r.Context())
-	n, err := s.Store.CountQueued(r.Context())
+	n, err := s.Store.CountQueued(r.Context(), hp.Name)
 	if err != nil {
 		return err
 	}
@@ -813,12 +827,32 @@ func (s *Server) poolStats(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.PoolCost != nil {
-		// A starting pod holds its node's room as a running one does.
-		stats.Cost = s.PoolCost.Estimate(stats.Running+stats.Starting, s.PoolMax)
-		s.PoolCost.UseReportedNodes(stats.Cost, stats.Nodes)
-	}
+	s.priceStats(&stats)
 	return writeJSON(w, http.StatusOK, stats)
+}
+
+// priceStats estimates each pool's cost, and the whole pool's: the fixed
+// part once, and every priced pool's nodes. Nothing priced, no cost.
+func (s *Server) priceStats(stats *hubapi.PoolStats) {
+	var priced []*hubapi.PoolCostEstimate
+	for i, hp := range s.pools() {
+		if hp.Cost == nil || i >= len(stats.Pools) {
+			continue
+		}
+		ps := &stats.Pools[i]
+		// A starting pod holds its node's room as a running one does.
+		ps.Cost = hp.Cost.estimate(0, ps.Running+ps.Starting, hp.MaxRunners)
+		hp.Cost.UseReportedNodes(ps.Cost, ps.Nodes)
+		priced = append(priced, ps.Cost)
+	}
+	if len(priced) == 0 && s.PoolCost == nil {
+		return
+	}
+	var budget float64
+	if s.PoolCost != nil {
+		budget = s.PoolCost.BudgetPerMonth
+	}
+	stats.Cost = sumEstimates(s.PoolCost.FixedPerHour(), budget, priced)
 }
 
 func (s *Server) poolHistory(w http.ResponseWriter, r *http.Request) error {
@@ -894,11 +928,13 @@ func (s *Server) keptDays() int {
 	return int((d + 24*time.Hour - 1) / (24 * time.Hour))
 }
 
-// poolNow is the pool at a glance, without its cost.
+// poolNow is the pool at a glance, without its cost: the whole of it, and
+// each pool's share in Pools.
 func (s *Server) poolNow(ctx context.Context) (hubapi.PoolStats, error) {
 	s.poolUpkeep(ctx)
 	now := time.Now()
-	c, err := s.Store.PoolCounts(ctx, now.Add(-hubapi.PoolWaitingAfter), now.Add(-endedShown))
+	waitingBefore, endedSince := now.Add(-hubapi.PoolWaitingAfter), now.Add(-endedShown)
+	c, err := s.Store.PoolCounts(ctx, "", waitingBefore, endedSince)
 	if err != nil {
 		return hubapi.PoolStats{}, err
 	}
@@ -919,31 +955,59 @@ func (s *Server) poolNow(ctx context.Context) (hubapi.PoolStats, error) {
 			ids[id] = true
 		}
 	}
-	connected := make([]string, 0, len(ids))
-	for id := range ids {
-		connected = append(connected, id)
-	}
-	running := min(len(connected), c.Claimed)
-	claimedNodes, err := s.Store.ClaimedNodes(ctx)
+	claimed, err := s.Store.ClaimedRunners(ctx)
 	if err != nil {
 		return hubapi.PoolStats{}, err
 	}
-	stats := hubapi.PoolStats{
-		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - running, Running: running, Max: s.PoolMax,
-		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
-	}
-	perNode := map[string]int{}
-	for _, id := range connected {
-		if node := claimedNodes[id]; node != "" {
-			perNode[node]++
+	// The connected runners, and the nodes they are on, by pool ("" for
+	// the whole of it).
+	running := map[string]int{}
+	perNode := map[string]map[string]int{"": {}}
+	for id := range ids {
+		cr, ok := claimed[id]
+		if !ok {
+			continue // ended, or queued again, since its tunnel came up
+		}
+		running[""]++
+		running[cr.Pool]++
+		if cr.Node != "" {
+			if perNode[cr.Pool] == nil {
+				perNode[cr.Pool] = map[string]int{}
+			}
+			perNode[""][cr.Node]++
+			perNode[cr.Pool][cr.Node]++
 		}
 	}
-	stats.Nodes = len(perNode)
-	for node, n := range perNode {
-		stats.NodeRunners = append(stats.NodeRunners, hubapi.PoolNodeRunners{Node: node, Runners: n})
+	pools := s.pools()
+	stats := hubapi.PoolStats{
+		Queued: c.Queued, Waiting: c.Waiting, Starting: c.Claimed - min(running[""], c.Claimed), Running: min(running[""], c.Claimed),
+		Released: c.Released, Cancelled: c.Cancelled, Failed: c.Failed,
 	}
-	slices.SortFunc(stats.NodeRunners, func(a, b hubapi.PoolNodeRunners) int {
+	stats.Nodes, stats.NodeRunners = nodeRunners(perNode[""])
+	for _, hp := range pools {
+		pc, err := s.Store.PoolCounts(ctx, hp.Name, waitingBefore, endedSince)
+		if err != nil {
+			return hubapi.PoolStats{}, err
+		}
+		run := min(running[hp.Name], pc.Claimed)
+		ps := hubapi.PoolStatsPool{Name: hp.Name, PoolDescriptor: hp.PoolDescriptor,
+			Queued: pc.Queued, Waiting: pc.Waiting, Starting: pc.Claimed - run, Running: run}
+		ps.Nodes, ps.NodeRunners = nodeRunners(perNode[hp.Name])
+		stats.Pools = append(stats.Pools, ps)
+	}
+	stats.Max = s.poolMax()
+	return stats, nil
+}
+
+// nodeRunners is how many nodes have runners, and the nodes with their
+// runner counts, the most first.
+func nodeRunners(perNode map[string]int) (int, []hubapi.PoolNodeRunners) {
+	var out []hubapi.PoolNodeRunners
+	for node, n := range perNode {
+		out = append(out, hubapi.PoolNodeRunners{Node: node, Runners: n})
+	}
+	slices.SortFunc(out, func(a, b hubapi.PoolNodeRunners) int {
 		return cmp.Or(cmp.Compare(b.Runners, a.Runners), strings.Compare(a.Node, b.Node))
 	})
-	return stats, nil
+	return len(perNode), out
 }
