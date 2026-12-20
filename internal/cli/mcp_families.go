@@ -751,7 +751,7 @@ func describePools(pools []api.Pool, p api.Project) string {
 		for _, pl := range byHub[hub] {
 			fmt.Fprintf(&b, "- pool:%s", pl.Name)
 			if pl.HubPool != "" {
-				fmt.Fprintf(&b, " (the hub's %s)", pl.HubPool)
+				fmt.Fprintf(&b, " (hub pool %s)", pl.HubPool)
 			}
 			if d := poolDescriptor(pl.Info); d != "" {
 				b.WriteString(": " + d)

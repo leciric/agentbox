@@ -264,8 +264,8 @@ func TestDescribePools(t *testing.T) {
 	got := describePools(pools, api.Project{Name: "web", Placement: "pool:aks-arm"})
 	for _, want := range []string{
 		"default placement: pool:aks-arm",
-		"Hub https://a.example:\n- pool:aks-kata (the hub's kata): x86 (amd64), Kata (a VM per agent), Spot (may be interrupted), Standard_D16ds_v5, 3 running, 1 queued, at most 8\n",
-		"- pool:aks-arm (the hub's default): arm64, runc, 0 running, 0 queued; not open to this project",
+		"Hub https://a.example:\n- pool:aks-kata (hub pool kata): x86 (amd64), Kata (a VM per agent), Spot (may be interrupted), Standard_D16ds_v5, 3 running, 1 queued, at most 8\n",
+		"- pool:aks-arm (hub pool default): arm64, runc, 0 running, 0 queued; not open to this project",
 		"Hub https://b.example:\n- pool:gke: the hub didn't say what it is (connection refused)\n",
 	} {
 		if !strings.Contains(got, want) {
