@@ -3477,6 +3477,7 @@ export interface HubEnvironmentToken {
 
 export interface PoolInfo {
   name: string;
+  default?: boolean;
   description?: string;
   arch?: string;
   isolation?: string;

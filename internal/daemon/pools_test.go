@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -235,7 +236,8 @@ func TestPoolsConnectToANamedHubPool(t *testing.T) {
 	}
 	desc := hubapi.PoolDescriptor{Arch: "arm64", Isolation: hubapi.PoolIsolationKata, MaxRunners: 4}
 	hub.SetPools([]hubapi.PoolInfo{{Name: hubapi.PoolDefault}, {Name: "arm", PoolDescriptor: desc}})
-	if _, err := d.client.ConnectPool(ctx, "gpu", api.PoolConnectRequest{Hub: hub.URL, Token: hub.PoolToken(), HubPool: "gpu"}); err == nil || !strings.Contains(err.Error(), "no pool") {
+	var se *api.StatusError
+	if _, err := d.client.ConnectPool(ctx, "gpu", api.PoolConnectRequest{Hub: hub.URL, Token: hub.PoolToken(), HubPool: "gpu"}); !errors.As(err, &se) || se.Code != http.StatusBadRequest || !strings.Contains(err.Error(), "no pool") {
 		t.Errorf("a hub pool the hub doesn't serve: %v", err)
 	}
 	p, err := d.client.ConnectPool(ctx, "arm", req)

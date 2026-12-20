@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -178,28 +179,45 @@ func (c *Client) Pools(ctx context.Context) ([]hubapi.PoolInfo, error) {
 	return out, err
 }
 
-// HubPool is what the hub says of the pool c's Config places on: nil, with
-// no error, from a hub older than named pools; an error naming the pools
-// there are when the hub doesn't serve it.
+// ErrNoSuchHubPool is a hub that doesn't serve the pool a Config names.
+var ErrNoSuchHubPool = errors.New("no such hub pool")
+
+// HubPool is what the hub says of the pool c's Config places on: the one it
+// names, or with none the one the hub marks its default. Nil, with no
+// error, from a hub older than named pools when the Config names none or
+// hubapi.PoolDefault, its one pool's name; ErrNoSuchHubPool, naming the
+// pools there are, when the hub doesn't serve it.
 func (c *Client) HubPool(ctx context.Context) (*hubapi.PoolInfo, error) {
+	name := c.Pool.HubPool
 	pools, err := c.Pools(ctx)
 	if errors.Is(err, ErrNoNamedPools) {
-		if c.Pool.HubPool != "" {
-			return nil, fmt.Errorf("%s serves one pool, older than named pools: it has no pool %q", c.Pool.Hub, c.Pool.HubPool)
+		if name != "" && name != hubapi.PoolDefault {
+			return nil, fmt.Errorf("%w: %s serves one pool, older than named pools: it has no pool %q", ErrNoSuchHubPool, c.Pool.Hub, name)
 		}
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if name == "" {
+		// A hub from before the mark marks none: it took
+		// "" for the pool called default, else its first.
+		i := slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Default })
+		if i < 0 {
+			i = max(slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Name == hubapi.PoolDefault }), 0)
+		}
+		if i < len(pools) {
+			return &pools[i], nil
+		}
+	}
 	names := make([]string, len(pools))
 	for i, p := range pools {
-		if p.Name == c.Pool.HubPoolName() {
+		if p.Name == name {
 			return &p, nil
 		}
 		names[i] = p.Name
 	}
-	return nil, fmt.Errorf("%s has no pool %q: it serves %s", c.Pool.Hub, c.Pool.HubPoolName(), strings.Join(names, ", "))
+	return nil, fmt.Errorf("%w: %s has no pool %q: it serves %s", ErrNoSuchHubPool, c.Pool.Hub, name, strings.Join(names, ", "))
 }
 
 // Placement is the placement id as it stands.

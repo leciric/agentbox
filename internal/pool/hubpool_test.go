@@ -11,15 +11,16 @@ import (
 	"agentbox/internal/pool"
 )
 
-// A pool names the hub pool its agents go to; none is the hub's default.
+// A pool names the hub pool its agents go to; none is the hub's default,
+// and "default" is the pool by that name, not whichever the hub marks.
 func TestHubPoolConfig(t *testing.T) {
 	t.Parallel()
 	c := pool.Config{Name: "aks", Hub: "https://hub.example.com/", Token: hubapi.PoolTokenPrefix + "x", HubPool: " default "}
-	if err := c.Check(); err != nil || c.HubPool != "" || c.HubPoolName() != hubapi.PoolDefault {
+	if err := c.Check(); err != nil || c.HubPool != hubapi.PoolDefault {
 		t.Fatalf("default = %+v, %v", c, err)
 	}
 	c.HubPool = "arm-kata"
-	if err := c.Check(); err != nil || c.HubPoolName() != "arm-kata" {
+	if err := c.Check(); err != nil || c.HubPool != "arm-kata" {
 		t.Fatalf("arm-kata = %+v, %v", c, err)
 	}
 	c.HubPool = "Arm Kata"
@@ -43,8 +44,12 @@ func TestClientHubPools(t *testing.T) {
 		t.Fatalf("an older hub's pools: %v", err)
 	}
 	arm := &pool.Client{Pool: pool.Config{Name: "arm", Hub: hub.URL, Token: hub.PoolToken(), HubPool: "arm"}}
-	if _, err := arm.HubPool(ctx); err == nil || !strings.Contains(err.Error(), "older than named pools") {
+	if _, err := arm.HubPool(ctx); !errors.Is(err, pool.ErrNoSuchHubPool) || !strings.Contains(err.Error(), "older than named pools") {
 		t.Fatalf("arm on an older hub: %v", err)
+	}
+	named := &pool.Client{Pool: pool.Config{Name: "named", Hub: hub.URL, Token: hub.PoolToken(), HubPool: hubapi.PoolDefault}}
+	if info, err := named.HubPool(ctx); err != nil || info != nil {
+		t.Fatalf("default, named, on an older hub = %+v, %v", info, err)
 	}
 
 	desc := hubapi.PoolDescriptor{Description: "Arm, in Kata VMs", Arch: "arm64", Isolation: hubapi.PoolIsolationKata, MaxRunners: 4}
@@ -61,10 +66,31 @@ func TestClientHubPools(t *testing.T) {
 		t.Fatalf("default = %+v, %v", info, err)
 	}
 	gpu := &pool.Client{Pool: pool.Config{Name: "gpu", Hub: hub.URL, Token: hub.PoolToken(), HubPool: "gpu"}}
-	if _, err := gpu.HubPool(ctx); err == nil || !strings.Contains(err.Error(), "serves default, arm") {
+	if _, err := gpu.HubPool(ctx); !errors.Is(err, pool.ErrNoSuchHubPool) || !strings.Contains(err.Error(), "serves default, arm") {
 		t.Fatalf("gpu: %v", err)
 	}
 	if _, err := gpu.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: "g", Repo: "r", Branch: "b"}); err == nil {
 		t.Fatal("placed in a pool the hub doesn't serve")
+	}
+}
+
+// A daemon that names no hub pool, on a hub whose default isn't called
+// default (aks-organic-dev's is spaces), places in that one and reads it.
+func TestClientHubPoolsDefaultByMark(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	hub := hubtest.New(t)
+	hub.SetPools([]hubapi.PoolInfo{{Name: "kata"}, {Name: "spaces", Default: true}})
+	c := &pool.Client{Pool: pool.Config{Name: "aks", Hub: hub.URL, Token: hub.PoolToken()}}
+	placed, err := c.Place(ctx, hubapi.PoolPlacementRequest{IdempotencyKey: "k", Repo: "https://github.com/o/r.git", Branch: "b"})
+	if err != nil || placed.Pool != "spaces" {
+		t.Fatalf("placed %+v, %v", placed, err)
+	}
+	if info, err := c.HubPool(ctx); err != nil || info.Name != "spaces" || !info.Default || info.Queued != 1 {
+		t.Fatalf("its hub pool = %+v, %v", info, err)
+	}
+	named := &pool.Client{Pool: pool.Config{Name: "named", Hub: hub.URL, Token: hub.PoolToken(), HubPool: hubapi.PoolDefault}}
+	if _, err := named.HubPool(ctx); !errors.Is(err, pool.ErrNoSuchHubPool) {
+		t.Fatalf("default, which it doesn't serve: %v", err)
 	}
 }

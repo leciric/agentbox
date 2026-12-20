@@ -540,7 +540,7 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 func poolsReport(in poolReportInput, pools []HubPool) []hubapi.PoolReportPool {
 	byPool := map[string][]QueuedPlacement{}
 	for _, q := range in.Placements {
-		name := poolOr(q.Pool)
+		name := q.Pool
 		byPool[name] = append(byPool[name], q)
 	}
 	var others []string

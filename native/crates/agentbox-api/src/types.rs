@@ -5810,6 +5810,8 @@ pub struct HubEnvironmentToken {
 pub struct PoolInfo {
     pub name: String,
     #[serde(skip_serializing_if = "is_empty")]
+    pub default: bool,
+    #[serde(skip_serializing_if = "is_empty")]
     pub description: String,
     #[serde(skip_serializing_if = "is_empty")]
     pub arch: String,

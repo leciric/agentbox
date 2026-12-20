@@ -52,17 +52,10 @@ type Config struct {
 	Hub   string `json:"hub"`
 	Token string `json:"token"`
 	// HubPool is the hub's pool its agents go to (hubapi.PathPoolPools);
-	// "" is the hub's default pool, which a hub older than named pools
-	// serves as its only one.
+	// "" is whichever the hub marks its default (hubapi.PoolInfo.Default),
+	// which a hub older than named pools serves as its only one. A name,
+	// hubapi.PoolDefault included, is that pool only.
 	HubPool string `json:"hubPool,omitempty"`
-}
-
-// HubPoolName is the hub pool c places on, by name: never "".
-func (c Config) HubPoolName() string {
-	if c.HubPool == "" {
-		return hubapi.PoolDefault
-	}
-	return c.HubPool
 }
 
 // Check checks a pool before it is saved, normalising its hub's URL.
@@ -78,10 +71,7 @@ func (c *Config) Check() error {
 	if !strings.HasPrefix(c.Token, hubapi.PoolTokenPrefix) {
 		return errors.New("that isn't a pool token: the hub's admin generates one for you (abx_k_…)")
 	}
-	if c.HubPool = strings.TrimSpace(c.HubPool); c.HubPool == hubapi.PoolDefault {
-		c.HubPool = ""
-	}
-	if c.HubPool != "" {
+	if c.HubPool = strings.TrimSpace(c.HubPool); c.HubPool != "" {
 		if err := naming.Validate("hub pool", c.HubPool, 40); err != nil {
 			return err
 		}

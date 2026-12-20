@@ -239,7 +239,7 @@ func (s *Server) createPlacement(w http.ResponseWriter, r *http.Request) error {
 // on the rest of the queue and on this process's tunnels.
 func (s *Server) placementView(ctx context.Context, p Placement) (hubapi.PoolPlacement, error) {
 	out := hubapi.PoolPlacement{
-		ID: p.ID, Status: p.Status, Label: p.Label, Pool: poolOr(p.Pool), Runner: p.Runner, Error: p.Error,
+		ID: p.ID, Status: p.Status, Label: p.Label, Pool: p.Pool, Runner: p.Runner, Error: p.Error,
 		CreatedAt: p.CreatedAt, ClaimedAt: p.ClaimedAt, ConnectedAt: p.ConnectedAt, EndedAt: p.EndedAt,
 		Left: p.Left, LeftPushed: p.LeftPushed, LeftAt: p.LeftAt,
 	}
@@ -427,6 +427,7 @@ func (s *Server) poolUpkeep(ctx context.Context) {
 		s.wakeClaims()
 	}
 	s.closeRunners(ctx, ids)
+	s.moveLegacyQueue(ctx)
 	if s.PoolRetention > 0 {
 		if err := s.Store.PrunePlacements(ctx, now.Add(-max(s.PoolRetention, MinPoolRetention))); err != nil {
 			s.logf("forgetting old placements: %v", err)

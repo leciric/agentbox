@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,25 +62,31 @@ type poolState struct {
 
 // SetPools makes the hub serve these named pools, with their descriptors:
 // a placement or a claim naming another is refused, and each pool's runners
-// claim only its placements. Their Running and Queued are filled in.
+// claim only its placements. One naming none goes to the pool marked
+// Default, else the first, as the real hub's; that one is listed Default.
+// Their Running and Queued are filled in.
 func (h *Hub) SetPools(pools []hubapi.PoolInfo) {
+	pools = slices.Clone(pools)
+	def := max(slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Default }), 0)
+	for i := range pools {
+		pools[i].Default = i == def
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pool.pools = pools
 }
 
-// poolOf is the pool a placement or claim names, as this hub serves it: ""
-// is the default; with no named pools, every one is the same.
+// poolOfLocked is the pool a placement, a claim or a KEDA reading names, as
+// this hub serves it, and whether it serves it: "" is the default pool. With
+// no named pools (a hub older than them) every name is the one pool, "".
+// h.mu is held.
 func (h *Hub) poolOfLocked(name string) (string, bool) {
 	if h.pool.pools == nil {
 		return "", true
 	}
-	if name == "" {
-		name = hubapi.PoolDefault
-	}
 	for _, p := range h.pool.pools {
-		if p.Name == name {
-			return name, true
+		if p.Name == name || name == "" && p.Default {
+			return p.Name, true
 		}
 	}
 	return name, false

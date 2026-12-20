@@ -29,7 +29,7 @@ type PoolCost struct {
 	HubDiskPerMonth  float64 `json:"hubDiskPerMonth"`
 	DatabasePerMonth float64 `json:"databasePerMonth"`
 
-	// The runners' nodes, of the pool called hubapi.PoolDefault: a hub with
+	// The runners' nodes, of the hub's default pool (HubPool.Default): a hub with
 	// several pools prices each one's in its own cost (HubPool.Cost), and
 	// may leave these out.
 	NodeCost
@@ -72,9 +72,9 @@ func ParsePoolCost(s string) (*PoolCost, error) {
 			return nil, fmt.Errorf("the pool's cost: %s is %v, a price", name, v)
 		}
 	}
-	fixedOnly := c.NodeCost.empty() && c.HubPerHour+c.HubDiskPerMonth+c.DatabasePerMonth > 0
+	fixedOnly := c.empty() && c.HubPerHour+c.HubDiskPerMonth+c.DatabasePerMonth > 0
 	if !fixedOnly {
-		if err := c.NodeCost.check(); err != nil {
+		if err := c.check(); err != nil {
 			return nil, fmt.Errorf("the pool's cost: %w", err)
 		}
 	}

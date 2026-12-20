@@ -22,14 +22,19 @@ func TestParsePools(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := hubapi.PoolDescriptor{Description: "Kata VMs on Arm", Arch: "arm64", Isolation: "kata", NodeSize: "Standard_D4ps_v6", MaxRunners: 4}
-	if len(pools) != 2 || pools[0].Name != "default" || !pools[0].Spot || pools[0].Cost != nil || pools[1].PoolDescriptor != want ||
+	if len(pools) != 2 || pools[0].Name != "default" || !pools[0].Default || pools[1].Default || !pools[0].Spot || pools[0].Cost != nil || pools[1].PoolDescriptor != want ||
 		pools[1].Cost == nil || pools[1].Cost.perNode != 4 {
 		t.Fatalf("pools = %+v", pools)
+	}
+	marked, err := ParsePools(`[{"name":"kata"},{"name":"spaces","default":true}]`)
+	if err != nil || marked[0].Default || !marked[1].Default {
+		t.Errorf("marked = %+v, %v", marked, err)
 	}
 	for _, bad := range []string{
 		``, `[]`, `{}`, `[{"name":""}]`, `[{"name":"Big"}]`, `[{"name":"a"},{"name":"a"}]`,
 		`[{"name":"a","arch":"386"}]`, `[{"name":"a","isolation":"gvisor"}]`, `[{"name":"a","maxRunners":-1}]`,
 		`[{"name":"a","colour":"red"}]`, `[{"name":"a","cost":{"spotPerHour":1}}]`,
+		`[{"name":"a","default":true},{"name":"b","default":true}]`,
 	} {
 		if _, err := ParsePools(bad); err == nil {
 			t.Errorf("ParsePools(%s) = nil error", bad)
@@ -38,7 +43,8 @@ func TestParsePools(t *testing.T) {
 }
 
 // A hub given no pools serves one, "default", with PoolMax and PoolCost's
-// nodes; given some, "default" takes them only when it is one of them.
+// nodes; given some, the default one takes them: the one marked, else the
+// first.
 func TestServerPools(t *testing.T) {
 	t.Parallel()
 	cost, err := ParsePoolCost(aksOrganicDev)
@@ -50,15 +56,27 @@ func TestServerPools(t *testing.T) {
 		got[0].Cost != &cost.NodeCost || got[0].NodeSize != "Standard_E4pds_v6" {
 		t.Fatalf("pools = %+v", got)
 	}
-	s.Pools = []HubPool{{Name: "gpu"}}
-	if got := s.pools(); len(got) != 1 || got[0].MaxRunners != 0 || got[0].Cost != nil {
+	// Given pools, the first is the default, and takes the one pool's
+	// figures; another marked default takes over both.
+	s.Pools = []HubPool{{Name: "gpu"}, {Name: "arm"}}
+	if got := s.pools(); len(got) != 2 || !got[0].Default || got[1].Default || got[0].MaxRunners != 40 || got[1].MaxRunners != 0 || got[1].Cost != nil {
 		t.Fatalf("pools = %+v", got)
 	}
-	if _, err := s.hubPool(""); err == nil || !strings.Contains(err.Error(), "serves gpu") {
-		t.Errorf("no pool named = %v", err)
+	if p, err := s.hubPool(""); err != nil || p.Name != "gpu" {
+		t.Errorf("no pool named = %+v, %v", p, err)
+	}
+	s.Pools = []HubPool{{Name: "gpu"}, {Name: "arm", Default: true}}
+	if got := s.pools(); got[0].Default || !got[1].Default || got[0].MaxRunners != 0 || got[1].MaxRunners != 40 {
+		t.Fatalf("pools = %+v", got)
+	}
+	if p, err := s.hubPool(""); err != nil || p.Name != "arm" {
+		t.Errorf("no pool named = %+v, %v", p, err)
 	}
 	if p, err := s.hubPool("gpu"); err != nil || p.Name != "gpu" {
 		t.Errorf("gpu = %+v, %v", p, err)
+	}
+	if _, err := s.hubPool(hubapi.PoolDefault); err == nil || !strings.Contains(err.Error(), "serves gpu, arm") {
+		t.Errorf("default, which it doesn't serve = %v", err)
 	}
 	// Only the fixed part, for pools that price their own nodes.
 	if c, err := ParsePoolCost(`{"hubPerHour":0.06,"budgetPerMonth":100}`); err != nil || c.Nodes() != nil {
@@ -77,7 +95,7 @@ func TestPoolStoreNamedPools(t *testing.T) {
 			}
 			return p
 		}
-		a, b, c := place("a", ""), place("b", "arm"), place("c", "arm")
+		a, b, c := place("a", hubapi.PoolDefault), place("b", "arm"), place("c", "arm")
 		if a.Pool != hubapi.PoolDefault || b.Pool != "arm" || b.Request().Pool != "arm" {
 			t.Fatalf("pools = %q %q", a.Pool, b.Pool)
 		}
@@ -85,7 +103,7 @@ func TestPoolStoreNamedPools(t *testing.T) {
 			pool string
 			seq  int64
 			want int
-		}{{"", a.Seq, 1}, {"arm", b.Seq, 1}, {"arm", c.Seq, 2}} {
+		}{{hubapi.PoolDefault, a.Seq, 1}, {"arm", b.Seq, 1}, {"arm", c.Seq, 2}} {
 			if n, err := s.QueuePosition(ctx, tc.pool, tc.seq); err != nil || n != tc.want {
 				t.Errorf("position in %q = %d, %v; want %d", tc.pool, n, err, tc.want)
 			}
@@ -104,7 +122,7 @@ func TestPoolStoreNamedPools(t *testing.T) {
 		if err != nil || got.ID != b.ID {
 			t.Fatalf("arm claimed %+v, %v", got, err)
 		}
-		got, err = s.ClaimPlacement(ctx, RunnerClaim{Runner: "r2", RunnerTokenHash: "h2", Now: now})
+		got, err = s.ClaimPlacement(ctx, RunnerClaim{Pool: hubapi.PoolDefault, Runner: "r2", RunnerTokenHash: "h2", Now: now})
 		if err != nil || got.ID != a.ID {
 			t.Fatalf("default claimed %+v, %v", got, err)
 		}
@@ -184,7 +202,7 @@ func TestPoolNamedPoolsOverHTTP(t *testing.T) {
 
 		pools := decode[[]hubapi.PoolInfo](t, h.do("GET", hubapi.PathPoolPools, h.token, nil), 200)
 		want := []hubapi.PoolInfo{
-			{Name: "default", PoolDescriptor: h.server.Pools[0].PoolDescriptor, Queued: 1},
+			{Name: "default", Default: true, PoolDescriptor: h.server.Pools[0].PoolDescriptor, Queued: 1},
 			{Name: "arm", PoolDescriptor: h.server.Pools[1].PoolDescriptor, Queued: 2},
 		}
 		if !reflect.DeepEqual(pools, want) {
@@ -234,6 +252,56 @@ func TestPoolNamedPoolsOverHTTP(t *testing.T) {
 		rep = decode[hubapi.PoolReport](t, h.do("GET", hubapi.PathPoolReport+"?pool=arm", owner, nil), 200)
 		if rep.Totals.Placements != 2 {
 			t.Errorf("arm's report = %+v", rep.Totals)
+		}
+	})
+}
+
+// A hub whose pools have none called default, as aks-organic-dev's: what
+// names no pool (an older daemon, an older runner, a ScaledJob with no
+// ?pool=) is the pool marked default, and what was queued before the hub had
+// named pools moves there.
+func TestPoolOlderClientsOnAHubWithoutADefaultPool(t *testing.T) {
+	eachStore(t, func(t *testing.T, s Store) {
+		h := newPoolHub(t, s)
+		h.server.Pools = []HubPool{{Name: "kata"}, {Name: "spaces", Default: true}}
+		// Queued before the upgrade: the migration put it in "default".
+		before, _, err := s.CreatePlacement(context.Background(), Placement{Pool: hubapi.PoolDefault, ID: "plc_before", TokenID: "tok", IdempotencyKey: "before",
+			Repo: "https://github.com/o/r.git", Branch: "before", CreatedAt: time.Now().Add(-time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		resp := h.do("POST", hubapi.PathPoolPlacements, h.token, hubapi.PoolPlacementRequest{IdempotencyKey: "old", Repo: "https://github.com/o/r.git", Branch: "old"})
+		old := decode[hubapi.PoolPlacement](t, resp, http.StatusCreated)
+		if old.Pool != "spaces" {
+			t.Fatalf("an older daemon's placement = %+v", old)
+		}
+		pools := decode[[]hubapi.PoolInfo](t, h.do("GET", hubapi.PathPoolPools, h.token, nil), 200)
+		if len(pools) != 2 || pools[0].Default || !pools[1].Default || pools[1].Queued != 2 {
+			t.Fatalf("pools = %+v", pools)
+		}
+		pending := func(query string) int {
+			return decode[hubapi.PoolPending](t, h.do("GET", hubapi.PathPoolPending+query, h.secret, nil), 200).Pending
+		}
+		if pending("") != 2 || pending("?pool=spaces") != 2 || pending("?pool=kata") != 0 {
+			t.Errorf("pending = %d %d %d", pending(""), pending("?pool=spaces"), pending("?pool=kata"))
+		}
+		if code := status(h.do("GET", hubapi.PathPoolPending+"?pool=default", h.secret, nil)); code != http.StatusBadRequest {
+			t.Errorf("pending of default, which it doesn't serve = %d", code)
+		}
+		claim := func(host string) hubapi.PoolClaim { // an older runner: no pool
+			resp := h.do("POST", hubapi.PathPoolClaim, h.secret, hubapi.PoolClaimRequest{Hostname: host})
+			if resp.StatusCode == http.StatusNoContent {
+				_ = resp.Body.Close()
+				return hubapi.PoolClaim{}
+			}
+			return decode[hubapi.PoolClaim](t, resp, 200)
+		}
+		if c := claim("r1"); c.Placement.ID != before.ID {
+			t.Fatalf("an older runner claimed %+v, want the one queued before the upgrade", c.Placement)
+		}
+		if c := claim("r2"); c.Placement.ID != old.ID || c.Placement.Pool != "spaces" {
+			t.Fatalf("an older runner claimed %+v", c.Placement)
 		}
 	})
 }

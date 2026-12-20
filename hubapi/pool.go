@@ -69,8 +69,9 @@ const (
 	// PathPoolPending answers PoolPending: how many placements wait for a
 	// runner of one pool, for KEDA's metrics-api scaler (valueLocation
 	// "pending"), which sends the pool's runner secret as its bearer token.
-	// Its query names the pool, ?pool=<name>; with none it is PoolDefault, so
-	// a ScaledJob set up before a hub had several pools reads the same queue.
+	// Its query names the pool, ?pool=<name>; with none it is the hub's
+	// default pool (PoolInfo.Default), so a ScaledJob set up before a hub had
+	// several pools reads the queue an older daemon places in.
 	PathPoolPending = "/v1/pool/pending"
 	// PathPoolPools lists the pools a hub serves (GET, []PoolInfo), to a
 	// daemon with a pool token: their descriptors, and how busy each is now.
@@ -98,13 +99,15 @@ const (
 	PathPoolRunnerSessions = "/v1/pool/runner/sessions"
 )
 
-// PoolDefault is the pool a placement or a claim that names none is for: the
-// one pool of a hub that wasn't given several, and the name a daemon or a
-// runner older than named pools is served under.
+// PoolDefault is the name of the one pool a hub given no pools serves, as
+// every hub did before pools had names. A placement or a claim that names
+// no pool (as every daemon and runner older than named pools sends) is for
+// the hub's default pool, PoolInfo.Default: this one, or on a hub given
+// several, the one its admin marked "default", else the first listed.
 const PoolDefault = "default"
 
 // PoolRunnerPoolEnv names, on a runner pod, the hub pool it serves
-// (PoolClaimRequest.Pool); unset is PoolDefault.
+// (PoolClaimRequest.Pool); unset is the hub's default pool.
 const PoolRunnerPoolEnv = "AGENTBOX_RUNNER_POOL"
 
 // The isolation a pool's runner pods have (PoolDescriptor.Isolation).
@@ -136,6 +139,9 @@ type PoolDescriptor struct {
 // and how busy it is now.
 type PoolInfo struct {
 	Name string `json:"name"`
+	// Default marks the pool a placement or a claim that names none goes
+	// to: exactly one of a hub's pools.
+	Default bool `json:"default,omitempty"`
 	PoolDescriptor
 	// Running counts its placements that a runner claimed (starting or
 	// connected), Queued those waiting for one.
@@ -232,7 +238,7 @@ type PoolPlacementRequest struct {
 	// runner checks it still does.
 	Commit string `json:"commit,omitempty"`
 	// Pool is the hub pool the placement is for (PathPoolPools); "" is
-	// PoolDefault. A hub that doesn't serve it answers 400. A hub older
+	// the hub's default pool (PoolInfo.Default). A hub that doesn't serve it answers 400. A hub older
 	// than named pools ignores it and queues the placement in its one pool.
 	Pool string `json:"pool,omitempty"`
 }
@@ -331,7 +337,7 @@ type PoolClaimRequest struct {
 	// may wait less than asked.
 	Wait int `json:"wait,omitempty"`
 	// Pool is the hub pool whose queue the runner serves
-	// (PoolRunnerPoolEnv); "" is PoolDefault. A hub that doesn't serve it
+	// (PoolRunnerPoolEnv); "" is the hub's default pool (PoolInfo.Default). A hub that doesn't serve it
 	// answers 400. A hub older than named pools ignores it.
 	Pool string `json:"pool,omitempty"`
 }
