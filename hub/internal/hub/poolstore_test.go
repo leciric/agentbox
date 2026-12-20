@@ -259,7 +259,7 @@ func TestPoolStoreClaimsAtOnce(t *testing.T) {
 					defer wg.Done()
 					runner := fmt.Sprintf("pod-%d-%d", round, r)
 					<-start
-					p, err := s.ClaimPlacement(ctx, RunnerClaim{Runner: runner, RunnerTokenHash: "hash-"+runner, Now: time.Now()})
+					p, err := s.ClaimPlacement(ctx, RunnerClaim{Runner: runner, RunnerTokenHash: "hash-" + runner, Now: time.Now()})
 					if err != nil {
 						errs <- fmt.Errorf("%s: %w", runner, err)
 						return

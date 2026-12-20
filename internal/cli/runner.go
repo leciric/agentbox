@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"agentbox/hubapi"
 	"context"
 	"errors"
 	"fmt"
@@ -71,6 +72,7 @@ The pool's runner secret comes from $` + RunnerSecretEnv + `.`,
 	}
 	f := cmd.Flags()
 	f.StringVar(&cfg.Hub, "hub", os.Getenv("AGENTBOX_POOL_HUB"), "the hub's URL")
+	f.StringVar(&cfg.Pool, "pool", os.Getenv(hubapi.PoolRunnerPoolEnv), "the hub pool whose placements to claim (default: $"+hubapi.PoolRunnerPoolEnv+"; none: the hub's default pool)")
 	f.StringVar(&cfg.Workspace, "workspace", runnerapi.Workspace, "where the repository is cloned")
 	f.StringVar(&cfg.SecretsDir, "secrets-dir", runnerapi.SecretsDir, "the tmpfs credentials and secrets go to")
 	f.StringVar(&prepare, "prepare", os.Getenv("AGENTBOX_RUNNER_PREPARE"), "a shell command run once a placement is claimed, before serving it (the pod's tool setup)")

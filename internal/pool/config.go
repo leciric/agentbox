@@ -45,12 +45,24 @@ func ParsePlacement(placement string) (pool string, err error) {
 // ValidName checks a pool's name: lowercase letters, digits and dashes.
 func ValidName(name string) error { return naming.Validate("pool", name, 40) }
 
-// Config is one pool this machine may place agents on: a hub, and the pool
-// token its admin gave the user.
+// Config is one pool this machine may place agents on: a hub, the pool
+// token its admin gave the user, and which of the hub's pools it places on.
 type Config struct {
 	Name  string `json:"name"`
 	Hub   string `json:"hub"`
 	Token string `json:"token"`
+	// HubPool is the hub's pool its agents go to (hubapi.PathPoolPools);
+	// "" is the hub's default pool, which a hub older than named pools
+	// serves as its only one.
+	HubPool string `json:"hubPool,omitempty"`
+}
+
+// HubPoolName is the hub pool c places on, by name: never "".
+func (c Config) HubPoolName() string {
+	if c.HubPool == "" {
+		return hubapi.PoolDefault
+	}
+	return c.HubPool
 }
 
 // Check checks a pool before it is saved, normalising its hub's URL.
@@ -65,6 +77,14 @@ func (c *Config) Check() error {
 	c.Token = strings.TrimSpace(c.Token)
 	if !strings.HasPrefix(c.Token, hubapi.PoolTokenPrefix) {
 		return errors.New("that isn't a pool token: the hub's admin generates one for you (abx_k_…)")
+	}
+	if c.HubPool = strings.TrimSpace(c.HubPool); c.HubPool == hubapi.PoolDefault {
+		c.HubPool = ""
+	}
+	if c.HubPool != "" {
+		if err := naming.Validate("hub pool", c.HubPool, 40); err != nil {
+			return err
+		}
 	}
 	return nil
 }

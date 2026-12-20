@@ -171,6 +171,12 @@
               <tbody id="pc-rows"></tbody>
             </table>
           </div>
+          <div class="pc-pools" id="pc-pools" hidden>
+            <table class="t cards pc-table">
+              <thead><tr><th>By pool</th><th class="num">Runners</th><th class="num">Queued</th><th class="num">Nodes</th><th class="num">Now, per month</th><th class="num">Full, per month</th></tr></thead>
+              <tbody id="pc-pool-rows"></tbody>
+            </table>
+          </div>
         </div>
         <div class="foot" id="pc-foot" hidden></div>
       </section>
@@ -239,6 +245,7 @@
         <select id="rp-token" aria-label="Pool token"><option value="">Every token</option></select>
         <select id="rp-status" aria-label="Outcome"><option value="">Every outcome</option><option value="released">Released</option><option value="cancelled">Cancelled</option><option value="failed">Failed</option></select>
         <select id="rp-left" aria-label="Why the runner left"><option value="">Any reason to leave</option><option value="released">Released</option><option value="idle">Idle</option><option value="draining">Draining (spot)</option><option value="vanished">Vanished</option><option value="failed">Failed</option></select>
+        <select id="rp-pool" aria-label="Pool"><option value="">Every pool</option></select>
         <select id="rp-node" aria-label="Node"><option value="">Every node</option></select>
         <select id="rp-arch" aria-label="Architecture"><option value="">Every arch</option></select>
         <select id="rp-version" aria-label="Runner version"><option value="">Every version</option></select>
@@ -270,6 +277,11 @@
         <section class="panel"><div class="head"><h2>Hours by repository</h2></div><div class="body"><div id="rc-repos" class="rp-repos"></div></div></section>
         <section class="panel"><div class="head"><h2>Queue wait per <span class="rp-per">day</span></h2></div><div class="body"><div class="rp-chart" id="rc-wait"></div></div></section>
       </div>
+      <section class="panel" style="margin-top: 16px" id="rp-pools-panel" hidden>
+        <div class="head"><h2>By pool</h2></div>
+        <div class="table-wrap"><table class="t cards"><thead><tr><th>Pool</th><th class="num">Agents</th><th class="num">Runs</th><th class="num">Run time</th><th class="num">Peak runners</th><th class="num">Peak nodes</th><th class="num">Node-hours</th><th class="num">Nodes' cost</th></tr></thead><tbody id="rp-pools"></tbody></table></div>
+        <div class="foot"><span class="grow">Node-hours add up, hour by hour, the most nodes a pool's runners were on. Their cost is at the pool's Spot price in the hub's configuration: an estimate, not a bill. Click a pool to narrow the report to it.</span></div>
+      </section>
       <section class="panel" style="margin-top: 16px">
         <div class="head"><h2>Per agent <span class="count" id="rp-agents-count"></span></h2><button type="button" class="sm" id="rp-csv">Export CSV</button></div>
         <div class="table-wrap"><table class="t cards"><thead><tr><th>Agent</th><th>Repository</th><th class="num">Runs</th><th class="num">Re-places</th><th class="num">Run time</th><th class="num">Mean / run</th><th class="num">Median / run</th><th class="num">Mean wait</th><th>Last seen</th></tr></thead><tbody id="rp-agents"></tbody></table></div>
@@ -799,6 +811,7 @@
       $('pc-node-list').replaceChildren(...list.slice(0, 6).map((r) => el('li', { title: r.node }, el('span', { class: 'mono' }, short(r.node)), el('b', {}, ` ${r.runners}`))),
         ...(list.length > 6 ? [el('li', {}, `+${list.length - 6} more`)] : []));
     }
+    poolsTable(stats);
     const c = stats.cost;
     $('pc-cost').hidden = $('pc-foot').hidden = $('pc-badge').hidden = !c;
     if (!c) return;
@@ -821,7 +834,26 @@
       row('Now, on Spot', `${pods(c.now.runners)} running or starting` + (c.now.reported ? ' · nodes as the runners report' : ''), c.now),
       row('Pool full, on Spot', `${pods(c.full.runners)}, the most at once`, c.full),
       row('Worst case', `every node at the pay-as-you-go price`, c.worst, true));
-    $('pc-foot').replaceChildren(span('grow', `Estimates from the prices in the hub's configuration (the chart's hub.cost), not a bill. Fixed part ≈ ${money(c.fixedPerHour * 730)}/month: the hub's node, its disk and the database. Runners are priced per node: ${c.runnersPerNode} fit on ${c.nodeSize ? 'a ' + c.nodeSize : 'one node'}, ${c.minNodes}–${c.maxNodes} nodes. A month is 730 hours.`));
+    const nodesHow = c.runnersPerNode
+      ? `Runners are priced per node: ${c.runnersPerNode} fit on ${c.nodeSize ? 'a ' + c.nodeSize : 'one node'}, ${c.minNodes}–${c.maxNodes} nodes.`
+      : `Runners are priced per node, each pool's at its own nodes' price: ${c.minNodes}–${c.maxNodes} nodes in all.`;
+    $('pc-foot').replaceChildren(span('grow', `Estimates from the prices in the hub's configuration (the chart's hub.cost), not a bill. Fixed part ≈ ${money(c.fixedPerHour * 730)}/month: the hub's node, its disk and the database. ${nodesHow} A month is 730 hours.`));
+  }
+  // What a pool is, in a few words: its descriptor.
+  const poolWhat = (p) => [p.description, p.arch, p.isolation, p.spot ? 'Spot' : '', p.nodeSize].filter(Boolean).join(' · ');
+  // The pool panel's figures, by pool: only when the hub serves several.
+  function poolsTable(stats) {
+    const pools = stats.pools || [];
+    $('pc-pools').hidden = pools.length < 2;
+    if (pools.length < 2) return;
+    const perMonth = (k) => k ? '≈ ' + money(k.perMonth) : '–';
+    $('pc-pool-rows').replaceChildren(...pools.map((p) => el('tr', {},
+      el('td', { class: 'first' }, el('span', { class: 'name mono' }, p.name), span('sub', poolWhat(p) || 'no description')),
+      el('td', { 'data-label': 'Runners', class: 'num' }, `${p.running}`, el('small', {}, p.maxRunners ? ` / ${p.maxRunners}` : ''), p.starting ? span('sub', `${p.starting} starting`) : ''),
+      el('td', { 'data-label': 'Queued', class: 'num' }, `${p.queued}`, p.waiting ? span('sub', `${p.waiting} waiting`) : ''),
+      el('td', { 'data-label': 'Nodes', class: 'num', title: (p.nodeRunners || []).map((r) => `${r.node}: ${r.runners}`).join('\n') }, `${p.nodes || 0}`),
+      el('td', { 'data-label': 'Now, per month', class: 'num pc-month' }, p.cost ? perMonth(p.cost.now) : span('faint', 'not priced')),
+      el('td', { 'data-label': 'Full, per month', class: 'num' }, p.cost ? perMonth(p.cost.full) : '–'))));
   }
   async function loadOverviewFailures() {
     try {
@@ -957,8 +989,8 @@
 
   // ---- Report: the pool's runs over a range, from /v1/pool/report ----
 
-  const RP_KEYS = ['repo', 'agent', 'token', 'status', 'left', 'node', 'arch', 'version'];
-  const report = { from: '', to: '', group: 'day', repo: '', agent: '', token: '', status: '', left: '', node: '', arch: '', version: '', data: null, request: 0, shown: 50,
+  const RP_KEYS = ['repo', 'agent', 'token', 'status', 'left', 'pool', 'node', 'arch', 'version'];
+  const report = { from: '', to: '', group: 'day', repo: '', agent: '', token: '', status: '', left: '', pool: '', node: '', arch: '', version: '', data: null, request: 0, shown: 50,
     hidden: {}, zooms: [], load: 'cpu' };
   const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const dayOf = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -1243,6 +1275,7 @@
     $('rk-pre-sub').textContent = plural(t.replaces, 're-place', 're-places');
     $('rk-nodes').textContent = t.peakNodes.toLocaleString();
     $('rk-nodes-sub').textContent = `peak ${plural(t.peakRunners, 'runner', 'runners')}` + (r.maxRunners ? ` of ${r.maxRunners}` : '');
+    reportPools(r);
     for (const e of document.querySelectorAll('.rp-per')) e.textContent = report.group;
     const notes = [];
     if (r.keptDays) notes.push(`The hub keeps ended agents for ${r.keptDays} days: a range further back misses what it forgot.`);
@@ -1333,6 +1366,21 @@
       el('td', { 'data-label': 'Last seen', class: 'num' }, a.status === 'claimed' || a.status === 'queued' ? span('badge ok', a.status === 'queued' ? 'queued' : 'running') : time(a.lastSeen, when(a.lastSeen))))));
   }
 
+  // The report's figures by pool: only when there is more than one.
+  function reportPools(r) {
+    const pools = r.pools || [];
+    $('rp-pools-panel').hidden = pools.length < 2;
+    if (pools.length < 2) return;
+    $('rp-pools').replaceChildren(...pools.map((p) => el('tr', { title: `Narrow the report to ${p.name}`, onclick: () => setReport({ pool: p.name }) },
+      el('td', { class: 'first' }, el('span', { class: 'name mono' }, p.name), span('sub', p.configured ? (poolWhat(p) || 'no description') : 'no longer served')),
+      el('td', { 'data-label': 'Agents', class: 'num' }, p.agents.toLocaleString()),
+      el('td', { 'data-label': 'Runs', class: 'num' }, p.runs.toLocaleString()),
+      el('td', { 'data-label': 'Run time', class: 'num' }, hrs(p.runSeconds)),
+      el('td', { 'data-label': 'Peak runners', class: 'num' }, `${p.peakRunners}`, el('small', {}, p.maxRunners ? ` / ${p.maxRunners}` : '')),
+      el('td', { 'data-label': 'Peak nodes', class: 'num' }, `${p.peakNodes}`),
+      el('td', { 'data-label': 'Node-hours', class: 'num' }, p.nodeHours.toLocaleString()),
+      el('td', { 'data-label': "Nodes' cost", class: 'num' }, p.cost ? '≈ ' + money(p.cost) : span('faint', 'not priced')))));
+  }
   function reportOptions(o) {
     const opts = (id, values, label, keep) => {
       const sel = $(id), cur = keep;
@@ -1343,6 +1391,7 @@
     };
     opts('rp-repo', o.repos, repoName, report.repo);
     opts('rp-token', o.tokens.map((t) => ({ value: t.id, text: t.label || 'revoked token ' + t.id.slice(-6) })), null, report.token);
+    opts('rp-pool', o.pools || [], null, report.pool);
     opts('rp-node', o.nodes, null, report.node);
     opts('rp-arch', o.arches, null, report.arch);
     opts('rp-version', o.versions, null, report.version);
@@ -1382,7 +1431,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   function initReport() {
-    const sel = { 'rp-repo': 'repo', 'rp-token': 'token', 'rp-status': 'status', 'rp-left': 'left', 'rp-node': 'node', 'rp-arch': 'arch', 'rp-version': 'version' };
+    const sel = { 'rp-repo': 'repo', 'rp-token': 'token', 'rp-status': 'status', 'rp-left': 'left', 'rp-pool': 'pool', 'rp-node': 'node', 'rp-arch': 'arch', 'rp-version': 'version' };
     for (const [id, key] of Object.entries(sel)) $(id).addEventListener('change', (e) => setReport({ [key]: e.target.value }));
     for (const id of ['rp-from', 'rp-to']) $(id).addEventListener('change', () => {
       let from = $('rp-from').value, to = $('rp-to').value;

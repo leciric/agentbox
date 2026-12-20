@@ -149,12 +149,57 @@ func (c *Client) answerErr(resp *http.Response) error {
 	return fmt.Errorf("the pool %s answered %s: %s", c.Pool.Name, resp.Status, msg)
 }
 
-// Place asks the pool for a machine. Asking again with the same idempotency
-// key answers the same placement.
+// Place asks the pool for a machine, in the hub pool its Config names
+// unless req does. Asking again with the same idempotency key answers the
+// same placement.
 func (c *Client) Place(ctx context.Context, req hubapi.PoolPlacementRequest) (hubapi.PoolPlacement, error) {
+	if req.Pool == "" {
+		req.Pool = c.Pool.HubPool
+	}
 	var out hubapi.PoolPlacement
 	h := http.Header{hubapi.PoolIdempotencyHeader: {req.IdempotencyKey}}
 	return out, c.do(ctx, http.MethodPost, hubapi.PathPoolPlacements, h, req, &out)
+}
+
+// ErrNoNamedPools is a hub older than named pools answering
+// hubapi.PathPoolPools: it serves one pool, hubapi.PoolDefault, and says
+// nothing of what it is.
+var ErrNoNamedPools = errors.New("the hub is older than named pools: it serves one, " + hubapi.PoolDefault)
+
+// Pools are the hub's pools this pool token may place on, with their
+// descriptors; ErrNoNamedPools from a hub older than them.
+func (c *Client) Pools(ctx context.Context) ([]hubapi.PoolInfo, error) {
+	var out []hubapi.PoolInfo
+	err := c.do(ctx, http.MethodGet, hubapi.PathPoolPools, nil, nil, &out)
+	var se statusError
+	if errors.As(err, &se) && se.code == http.StatusNotFound {
+		return nil, ErrNoNamedPools
+	}
+	return out, err
+}
+
+// HubPool is what the hub says of the pool c's Config places on: nil, with
+// no error, from a hub older than named pools; an error naming the pools
+// there are when the hub doesn't serve it.
+func (c *Client) HubPool(ctx context.Context) (*hubapi.PoolInfo, error) {
+	pools, err := c.Pools(ctx)
+	if errors.Is(err, ErrNoNamedPools) {
+		if c.Pool.HubPool != "" {
+			return nil, fmt.Errorf("%s serves one pool, older than named pools: it has no pool %q", c.Pool.Hub, c.Pool.HubPool)
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(pools))
+	for i, p := range pools {
+		if p.Name == c.Pool.HubPoolName() {
+			return &p, nil
+		}
+		names[i] = p.Name
+	}
+	return nil, fmt.Errorf("%s has no pool %q: it serves %s", c.Pool.Hub, c.Pool.HubPoolName(), strings.Join(names, ", "))
 }
 
 // Placement is the placement id as it stands.
