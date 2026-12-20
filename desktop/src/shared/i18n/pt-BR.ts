@@ -7102,7 +7102,7 @@ export const ptBR: Messages = {
   'speech.voice.system': 'A voz do sistema',
   'speech.voice.systemPick': 'Voz do sistema',
   'speech.voice.systemDefault': 'A padrão para o idioma do app',
-  'speech.voice.noSystem': 'Este computador não tem voz do sistema. Instale o speech-dispatcher ou escolha uma voz local acima.',
+  'speech.voice.noSystem': 'Este computador não tem voz do sistema. Instale o speech-dispatcher ou escolha uma voz local abaixo.',
   'speech.voice.sample': 'Tocar uma amostra',
   'speech.voice.sampleText': 'Olá! É assim que o AgentBox lê as suas mensagens em voz alta.',
   'speech.voice.notReady': 'Esta voz não foi baixada: a voz do sistema lê até que seja.',

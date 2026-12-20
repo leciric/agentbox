@@ -251,18 +251,31 @@ export function CloudKeys() {
   );
 }
 
-// useSystemVoices is the browser's voices, which arrive after a moment.
-function useSystemVoices(): SpeechSynthesisVoice[] {
+// useSystemVoices is the browser's voices, which arrive after a moment, and
+// whether they have had that moment (voiceschanged, or a short wait), so a
+// computer with none isn't told so before they could load.
+function useSystemVoices(): { voices: SpeechSynthesisVoice[]; loaded: boolean } {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => window.speechSynthesis?.getVoices() ?? []);
+  const [waited, setWaited] = useState(false);
   useEffect(() => {
     const synth = window.speechSynthesis;
-    if (!synth) return;
-    const load = () => setVoices(synth.getVoices());
+    if (!synth) {
+      setWaited(true);
+      return;
+    }
+    const load = () => {
+      setVoices(synth.getVoices());
+      setWaited(true);
+    };
+    const timer = setTimeout(load, 1000);
     synth.addEventListener('voiceschanged', load);
-    load();
-    return () => synth.removeEventListener('voiceschanged', load);
+    setVoices(synth.getVoices());
+    return () => {
+      clearTimeout(timer);
+      synth.removeEventListener('voiceschanged', load);
+    };
   }, []);
-  return voices;
+  return { voices, loaded: voices.length > 0 || waited };
 }
 
 // ReadAloudVoice picks read aloud's voice, with a sample to hear it.
@@ -271,7 +284,7 @@ export function ReadAloudVoice() {
   const language = useLanguage();
   const speech = useSpeech();
   const update = useUpdate();
-  const system = useSystemVoices();
+  const { voices: system, loaded: voicesLoaded } = useSystemVoices();
   const reading = useReading();
   const s = speech.data;
   if (!s) return null;
@@ -326,7 +339,7 @@ export function ReadAloudVoice() {
           </Select>
         </div>
       )}
-      {s.settings.voice === 'system' && system.length === 0 && <SettingNote tone="warning">{t('speech.voice.noSystem')}</SettingNote>}
+      {s.settings.voice === 'system' && voicesLoaded && system.length === 0 && <SettingNote tone="warning">{t('speech.voice.noSystem')}</SettingNote>}
       {s.settings.voice !== 'system' && !s.readAloud && <SettingNote tone="warning">{t('speech.voice.notReady')}</SettingNote>}
     </SettingRow>
   );

@@ -7103,7 +7103,7 @@ export const enUS = {
   'speech.voice.system': 'The system voice',
   'speech.voice.systemPick': 'System voice',
   'speech.voice.systemDefault': 'The default for the app’s language',
-  'speech.voice.noSystem': 'This computer has no system voice. Install speech-dispatcher, or pick a local voice above.',
+  'speech.voice.noSystem': 'This computer has no system voice. Install speech-dispatcher, or pick a local voice below.',
   'speech.voice.sample': 'Play a sample',
   'speech.voice.sampleText': 'Hello! This is how AgentBox reads your messages aloud.',
   'speech.voice.notReady': 'This voice isn’t downloaded: the system voice reads until it is.',
