@@ -213,10 +213,12 @@ export function waitForVoices(
   return new Promise((resolve) => {
     const done = () => {
       cancel(timer);
-      synth.removeEventListener('voiceschanged', done);
+      synth.removeEventListener('voiceschanged', changed);
       resolve(synth.getVoices());
     };
+    // An empty list on voiceschanged keeps waiting for the timer.
+    const changed = () => synth.getVoices().length > 0 && done();
     const timer = schedule(done, timeoutMs);
-    synth.addEventListener('voiceschanged', done);
+    synth.addEventListener('voiceschanged', changed);
   });
 }
