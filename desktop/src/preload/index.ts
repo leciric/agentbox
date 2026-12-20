@@ -377,6 +377,10 @@ const bridge = {
     devices: (url: string): Promise<T.HubDevice[]> => ipcRenderer.invoke('hubs:devices', url),
     revokeDevice: (url: string, id: string): Promise<void> => ipcRenderer.invoke('hubs:revokeDevice', url, id),
   },
+  // Back or forward asked of this window by a gesture only main sees (main/navcommand.ts).
+  nav: {
+    onGo: (fn: (direction: 'back' | 'forward') => void) => listen('nav:go', fn),
+  },
   target: {
     get: (): Promise<EnvironmentTarget> => ipcRenderer.invoke('target:get'),
     set: (target: EnvironmentTarget): Promise<EnvironmentTarget> => ipcRenderer.invoke('target:set', target),
