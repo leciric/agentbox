@@ -185,10 +185,10 @@ test('hubRows lists signed-in hubs and token-only hubs once each, with their poo
 test("a hub's pool says what its machines are and how busy, and a pool whose hub didn't say falls back to its hub", () => {
   const kata: T.PoolInfo = { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 3, queued: 2 };
   assert.deepEqual(poolTraits(kata), ['x86', 'Kata', 'Spot', 'Standard_D16ds_v5']);
-  assert.deepEqual(poolTraits({ name: 'arm', arch: 'arm64', isolation: 'runc', running: 0, queued: 0 }), ['Arm', 'runc']);
+  assert.deepEqual(poolTraits({ name: 'arm', arch: 'arm64', isolation: 'runc', spot: false, running: 0, queued: 0 }), ['Arm', 'runc']);
   assert.deepEqual(poolTraits(undefined), []);
   assert.equal(poolLoad(kata), '3 of 8 running · 2 queued');
-  assert.equal(poolLoad({ name: 'x', running: 1, queued: 0 }), '1 running · 0 queued');
+  assert.equal(poolLoad({ name: 'x', spot: false, running: 1, queued: 0 }), '1 running · 0 queued');
   assert.equal(poolDetail({ hub: 'https://a.example', info: kata }), 'x86 · Kata · Spot · Standard_D16ds_v5 · 3 of 8 running · 2 queued');
   assert.equal(poolDetail({ hub: 'https://a.example/' }), t('placement.poolDetail', { hub: 'a.example' }));
 });

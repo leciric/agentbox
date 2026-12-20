@@ -866,14 +866,14 @@ if (chat === 'imagewait') {
 // Two hubs: hub.acme.dev serving two of its pools (its default, on Arm with
 // runc, and Kata on x86 Spot nodes), and another hub's GPU pool.
 const poolFixtures: T.Pool[] = [
-  { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
+  { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', spot: false, nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
   { name: 'aks-kata', hub: 'https://hub.acme.dev', hubPool: 'kata', projects: [], info: { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 } },
-  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
+  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', spot: false, nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
 ];
 // What POST /v1/pools/discover answers for any hub: three pools, two of
 // them connected above.
 const hubPoolOffers: T.PoolInfo[] = [
-  { name: 'default', description: 'General work', arch: 'arm64', isolation: 'runc', nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 },
+  { name: 'default', description: 'General work', arch: 'arm64', isolation: 'runc', spot: false, nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 },
   { name: 'kata', description: 'Untrusted code, each agent in its own VM', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 },
   { name: 'x86-spot', description: 'x86 builds, cheap and interruptible', arch: 'amd64', isolation: 'runc', spot: true, nodeSize: 'Standard_D8ds_v5', running: 0, queued: 0 },
 ];
