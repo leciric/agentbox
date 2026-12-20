@@ -63,9 +63,7 @@ func (s *Server) discoverPools(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := api.HubPools{Pools: make([]api.HubPoolInfo, len(found))}
-	for i, p := range found {
-		out.Pools[i] = p
-	}
+	copy(out.Pools, found)
 	return writeJSON(w, http.StatusOK, out)
 }
 
