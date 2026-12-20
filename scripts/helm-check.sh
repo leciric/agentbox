@@ -205,7 +205,7 @@ runner=$(render -f "$example" -s templates/runner.yaml)
 spaces=$(awk 'BEGIN{RS="\n---\n"} /\n  name: agentbox-pool-runner\n/' <<<"$runner")
 kata=$(awk 'BEGIN{RS="\n---\n"} /\n  name: ci-agentbox-pool-runner-kata\n/' <<<"$runner")
 [[ -n $spaces && -n $kata ]] || fail 'the example lacks the spaces or the kata ScaledJob'
-for want in 'pending\?pool=spaces"$' '^ +agentbox.io/pool: spaces$' '^ +value: "spaces"$' '^  maxReplicaCount: 85$' '^ +kubernetes.io/arch: arm64$'; do
+for want in 'pending\?pool=spaces"$' '^ +agentbox.io/pool: "spaces"$' '^ +value: "spaces"$' '^  maxReplicaCount: 85$' '^ +kubernetes.io/arch: arm64$'; do
   grep -qE -- "$want" <<<"$spaces" || fail "the spaces pool lacks: $want"
 done
 if grep -qE '^ *limits:|runtimeClassName|amd64' <<<"$spaces"; then fail 'the spaces pool has limits, a RuntimeClass or amd64'; fi
@@ -227,6 +227,12 @@ grep -A1 'name: AGENTBOX_HUB_POOL_COST$' <<<"$hub" | grep -qF 'value: "{\"budget
   || fail 'with runner.pools, AGENTBOX_HUB_POOL_COST is not the fixed part only'
 expect_refusal '/runner/pools/0/descriptor/isolation' --set 'runner.pools[0].name=a' --set 'runner.pools[0].descriptor.isolation=container'
 expect_refusal '/runner/pools/0/descriptor/cost' --set 'runner.pools[0].name=a' --set 'runner.pools[0].descriptor.cost.spotPerHour=0.1'
+# The pool's label wins over runner.podLabels' entry of the same key: one key, the pool's.
+labels=$(render --set runnerSecret.existingSecret=x --set 'runner.podLabels.agentbox\.io/pool=x' --set runner.podLabels.team=y -s templates/runner.yaml)
+[ "$(grep -cE '^ +agentbox.io/pool: "default"$' <<<"$labels")" -eq 1 ] || fail 'the pool label is missing or twice'
+if grep -qE '^ +agentbox.io/pool: "?x"?$' <<<"$labels"; then fail 'runner.podLabels overrides or duplicates the pool label'; fi
+grep -qE '^ +team: "?y"?$' <<<"$labels" || fail 'runner.podLabels is dropped'
+grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF '\"nodeSize\":\"Standard_D8pds_v6\"' || fail 'the spaces pool is not D8pds_v6'
 expect_refusal 'named twice' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=a'
 expect_refusal '/runner/pools/0/name' --set 'runner.pools[0].name=Kata'
 expect_refusal 'have the ScaledJob' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=default' --set 'runner.pools[0].scaledJobName=ci-agentbox-pool-runner'

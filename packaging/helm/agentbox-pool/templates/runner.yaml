@@ -90,8 +90,9 @@ spec:
       metadata:
         labels:
           {{- include "agentbox-pool.selectorLabels" (dict "ctx" $ "component" "runner") | nindent 10 }}
-          agentbox.io/pool: {{ $pool.name }}
-          {{- with $.Values.runner.podLabels }}
+          {{- /* The pool's label wins over a podLabels entry of the same key. */}}
+          agentbox.io/pool: {{ $pool.name | quote }}
+          {{- with omit ($.Values.runner.podLabels | default dict) "agentbox.io/pool" }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
         {{- with $.Values.runner.podAnnotations }}

@@ -1,7 +1,7 @@
 # aks-organic-dev with two runner pools (runner.pools in values.yaml):
 #
 #   spaces: the arm64 Spot pool it has run on so far (node pool agentboxsp,
-#           Standard_E4pds_v6), runc, requests and no limits (#883).
+#           Standard_D8pds_v6), runc, requests and no limits (#883).
 #   kata:   amd64 Spot (node pool agentboxkata, Standard_D8ads_v5, 0-1 nodes),
 #           each runner in a Kata VM (AKS Pod Sandboxing), with docker.
 #
@@ -68,13 +68,16 @@ runner:
         arch: arm64
         isolation: runc
         spot: true
-        nodeSize: Standard_E4pds_v6
+        nodeSize: Standard_D8pds_v6
+        # D8pds_v6: arm64, 8 vCPU, 32 GiB, about 27 GiB allocatable. At this
+        # pool's requests (200m, 2Gi, 5Gi of disk) memory sets it: 13 runners
+        # a node, so 85 runners take 7 nodes.
         cost:
-          spotPerHour: 0.043243
-          payAsYouGoPerHour: 0.234
+          spotPerHour: 0.067822
+          payAsYouGoPerHour: 0.367
           minNodes: 0
           maxNodes: 7
-          node: {cpu: 3860m, memory: 28Gi, ephemeral-storage: 180Gi}
+          node: {cpu: 7820m, memory: 27Gi, ephemeral-storage: 180Gi}
 
     - name: kata
       nodeSelector:
