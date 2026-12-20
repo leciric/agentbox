@@ -211,8 +211,9 @@ export function ConnectPool({ onConnected, title, description }: { onConnected: 
   const [visible, setVisible] = useState(false);
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const pools = usePools();
-  // The local pool a hub's pool is connected as already, if it is.
-  const connectedAs = (info: T.PoolInfo) => (pools.data ?? []).find((p) => hubHost(p.hub).toLowerCase() === hubHost(hub.trim()).toLowerCase() && (p.hubPool ?? '') === info.name)?.name;
+  // The local pool a hub's pool is connected as already, if it is. The
+  // daemon keeps the hub's default pool (hubapi.PoolDefault) as "".
+  const connectedAs = (info: T.PoolInfo) => (pools.data ?? []).find((p) => hubHost(p.hub).toLowerCase() === hubHost(hub.trim()).toLowerCase() && (p.hubPool || 'default') === (info.name || 'default'))?.name;
   const reset = () => {
     setHub('');
     setToken('');
