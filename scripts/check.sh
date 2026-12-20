@@ -15,6 +15,11 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 2
 
+# An agent's machine keeps temporary files in /t, its $TMPDIR. A machine that
+# has /t but no TMPDIR (a pool's runner pod) would make Go's test directories
+# under /tmp, where the daemon's sockets outgrow a unix socket's 107 bytes.
+if [ -z "${TMPDIR:-}" ] && [ -d /t ] && [ -w /t ]; then export TMPDIR=/t; fi
+
 base_ref=${CHECK_BASE:-}
 if [ -z "$base_ref" ]; then
   for r in origin/main main; do

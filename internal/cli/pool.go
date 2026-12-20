@@ -27,12 +27,16 @@ settings): that is what lets the project's agents onto it. A project that
 chose a pool can also put one agent there with agentbox create --placement
 pool:<name>.`,
 	}
-	var token string
+	var token, hubPool string
 	var tokenStdin bool
 	connect := &cobra.Command{
 		Use:   "connect <name> <hub URL>",
 		Short: "Connect a pool with its token",
-		Args:  cobra.ExactArgs(2),
+		Long: `Connect one of a hub's pools under a name of your own. A hub may serve
+several pools (Kata or runc, x86 or arm, Spot or not): without --hub-pool, the
+command lists them and connects none when there is more than one. Connect each
+you want under its own name, with --hub-pool.`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if tokenStdin {
 				line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
@@ -48,7 +52,27 @@ pool:<name>.`,
 			if err != nil {
 				return err
 			}
-			p, err := c.ConnectPool(cmd.Context(), args[0], api.PoolConnectRequest{Hub: args[1], Token: token})
+			if hubPool == "" {
+				found, err := c.HubPools(cmd.Context(), api.HubPoolsRequest{Hub: args[1], Token: token})
+				if err != nil {
+					return err
+				}
+				if !found.Legacy && len(found.Pools) > 1 {
+					out := cmd.OutOrStdout()
+					_, _ = fmt.Fprintf(out, "%s serves %d pools: connect each you want with --hub-pool <pool>.\n", args[1], len(found.Pools))
+					tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+					_, _ = fmt.Fprintln(tw, "HUB POOL\tWHAT")
+					for _, hp := range found.Pools {
+						_, _ = fmt.Fprintf(tw, "%s\t%s\n", hp.Name, poolDescriptor(&hp))
+					}
+					_ = tw.Flush()
+					return errors.New("choose a pool with --hub-pool")
+				}
+				if !found.Legacy && len(found.Pools) == 1 {
+					hubPool = found.Pools[0].Name
+				}
+			}
+			p, err := c.ConnectPool(cmd.Context(), args[0], api.PoolConnectRequest{Hub: args[1], Token: token, HubPool: hubPool})
 			if err != nil {
 				return err
 			}
@@ -58,6 +82,7 @@ pool:<name>.`,
 	}
 	connect.Flags().StringVar(&token, "token", "", "the pool's token, abx_k_…")
 	connect.Flags().BoolVar(&tokenStdin, "token-stdin", false, "read the token from stdin")
+	connect.Flags().StringVar(&hubPool, "hub-pool", "", "which of the hub's pools; the hub's only one when left out")
 
 	list := &cobra.Command{
 		Use:   "list",
@@ -82,7 +107,7 @@ pool:<name>.`,
 				return nil
 			}
 			tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tSERVES\tPLACED")
+			_, _ = fmt.Fprintln(tw, "NAME\tHUB\tHUB POOL\tWHAT\tSERVES\tPLACED")
 			for _, p := range pools {
 				var used []string
 				for _, pr := range projects {
@@ -90,7 +115,11 @@ pool:<name>.`,
 						used = append(used, pr.Name)
 					}
 				}
-				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
+				what := cmp.Or(poolDescriptor(p.Info), "-")
+				if p.InfoError != "" {
+					what = "(the hub didn't answer)"
+				}
+				_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Hub, cmp.Or(p.HubPool, "(default)"), what, cmp.Or(strings.Join(p.Projects, ", "), "(none)"), strings.Join(used, ", "))
 			}
 			return tw.Flush()
 		},

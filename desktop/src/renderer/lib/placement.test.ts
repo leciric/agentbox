@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type * as T from '../../shared/api';
 import { lifecycleActions } from './agentActions.ts';
 import { chatLabel } from './agentStatus.ts';
-import { computerOf, computerPlaces, onPool, requestPlace, placementValue, places, poolOf, poolQueueLabel, poolUsers, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
+import { computerOf, computerPlaces, onPool, requestPlace, placementValue, places, poolDetail, poolLoad, poolOf, poolQueueLabel, poolTraits, poolUsers, poolsByHub, poolsOnHub, projectUsesPools, runsOn } from './placement.ts';
 import { t } from '../../shared/i18n/index.ts';
 
 const pools: T.Pool[] = [
@@ -180,4 +180,39 @@ test('hubRows lists signed-in hubs and token-only hubs once each, with their poo
   assert.deepEqual(rows[0].pools.map((p) => p.name), ['team']);
   assert.equal(rows[1].account, undefined);
   assert.deepEqual(rows[1].pools.map((p) => p.name), ['dev', 'dev2']);
+});
+
+test("a hub's pool says what its machines are and how busy, and a pool whose hub didn't say falls back to its hub", () => {
+  const kata: T.PoolInfo = { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 3, queued: 2 };
+  assert.deepEqual(poolTraits(kata), ['x86', 'Kata', 'Spot', 'Standard_D16ds_v5']);
+  assert.deepEqual(poolTraits({ name: 'arm', arch: 'arm64', isolation: 'runc', spot: false, running: 0, queued: 0 }), ['Arm', 'runc']);
+  assert.deepEqual(poolTraits(undefined), []);
+  assert.equal(poolLoad(kata), '3 of 8 running · 2 queued');
+  assert.equal(poolLoad({ name: 'x', spot: false, running: 1, queued: 0 }), '1 running · 0 queued');
+  assert.equal(poolDetail({ hub: 'https://a.example', info: kata }), 'x86 · Kata · Spot · Standard_D16ds_v5 · 3 of 8 running · 2 queued');
+  assert.equal(poolDetail({ hub: 'https://a.example/' }), t('placement.poolDetail', { hub: 'a.example' }));
+});
+
+test('pools on several hubs are grouped by hub, in the pickers and in Settings', () => {
+  const multi: T.Pool[] = [
+    { name: 'aks-kata', hub: 'https://a.example', hubPool: 'kata', projects: ['app'] },
+    { name: 'gke', hub: 'https://b.example/', projects: ['app'] },
+    { name: 'aks-arm', hub: 'https://A.example/', hubPool: 'default', projects: ['app'] },
+  ];
+  assert.deepEqual(
+    poolsByHub(multi).map((g) => [g.host, g.pools.map((p) => p.name)]),
+    [
+      ['a.example', ['aks-kata', 'aks-arm']],
+      ['b.example', ['gke']],
+    ],
+  );
+  const got = places({ name: 'app', githubRepo: 'acme/app', placement: '' }, multi).filter((p) => p.kind === 'pool');
+  assert.deepEqual(
+    got.map((p) => [p.group, p.value]),
+    [
+      ['a.example', 'pool:aks-kata'],
+      ['a.example', 'pool:aks-arm'],
+      ['b.example', 'pool:gke'],
+    ],
+  );
 });

@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Cloud, Eye, EyeOff, FolderGit2, LoaderCircle, Plug, Unplug } from 'lucide-react';
+import { Activity, ChevronDown, Cloud, Eye, EyeOff, FolderGit2, ListChecks, LoaderCircle, Plug, Server, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
-import { hubHost, poolOf, poolUsers } from '../lib/placement';
+import { hubHost, poolLoad, poolOf, poolTraits, poolUsers, poolsByHub } from '../lib/placement';
 import { projectLabel } from '../lib/projectName';
-import { errorMessage } from '../lib/utils';
+import { cn, errorMessage } from '../lib/utils';
 import { ConfirmDialog } from './ConfirmDialog';
 import { openSettingsSection } from './SettingsPage';
 import { usePools } from './Placement';
@@ -44,32 +44,43 @@ export function PoolSettings() {
             {t('pools.list.empty')}
           </p>
         ) : (
-          <ul className="grid gap-2" aria-label={t('settings.group.pools.title')}>
-            {list.map((pool) => {
-              const running = (agents.data ?? []).filter((a) => poolOf(a.placement) === pool.name).length;
-              return (
-                <li key={pool.name} data-pool={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong">
-                  <Cloud className="size-4 shrink-0 text-sky-300" />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-mono text-ui text-primary">{pool.name}</span>
-                    <span className="truncate text-caption text-subtle" title={pool.hub}>
-                      {hubHost(pool.hub)}
-                    </span>
-                  </span>
-                  <span className="text-caption text-subtle">
-                    {running === 0 ? t('pools.list.idle') : t('pools.list.agents', { count: running })}
-                  </span>
-                  <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
-                    <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
-                      <Unplug />
-                      {t('pools.disconnect')}
-                    </Button>
-                  </Tip>
-                  <PoolUsers pool={pool} projects={projects.data ?? []} />
-                </li>
-              );
-            })}
-          </ul>
+          <div className="grid gap-4" aria-label={t('settings.group.pools.title')}>
+            {poolsByHub(list).map((group) => (
+              <section key={group.host} className="grid gap-2" data-pool-hub={group.host}>
+                <h4 className="flex items-center gap-1.5 text-caption font-medium text-muted" title={group.hub}>
+                  <Server className="size-3.5 shrink-0" />
+                  {t('pools.list.hub', { hub: group.host, count: group.pools.length })}
+                </h4>
+                <ul className="grid gap-2">
+                  {group.pools.map((pool) => {
+                    const running = (agents.data ?? []).filter((a) => poolOf(a.placement) === pool.name).length;
+                    return (
+                      <li key={pool.name} data-pool={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line-faint bg-surface-faint px-3 py-2.5 transition hover:border-line-strong">
+                        <Cloud className="size-4 shrink-0 text-sky-300" />
+                        <span className="flex min-w-0 flex-1 flex-col gap-1">
+                          <span className="flex min-w-0 items-baseline gap-2">
+                            <span className="truncate font-mono text-ui text-primary">{pool.name}</span>
+                            <span className="truncate text-caption text-subtle">{pool.hubPool ? t('pools.list.hubPool', { name: pool.hubPool }) : t('pools.list.hubPoolDefault')}</span>
+                          </span>
+                          <PoolDescriptor pool={pool} />
+                        </span>
+                        <span className="text-caption text-subtle">
+                          {running === 0 ? t('pools.list.idle') : t('pools.list.agents', { count: running })}
+                        </span>
+                        <Tip label={t('pools.disconnectLabel', { name: pool.name })}>
+                          <Button variant="ghost" size="sm" aria-label={t('pools.disconnectLabel', { name: pool.name })} onClick={() => setLeaving(pool)} data-pool-disconnect>
+                            <Unplug />
+                            {t('pools.disconnect')}
+                          </Button>
+                        </Tip>
+                        <PoolUsers pool={pool} projects={projects.data ?? []} />
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )}
       </Card>
       <ConfirmDialog
@@ -145,62 +156,182 @@ export function PoolUsers({ pool, projects }: { pool: T.Pool; projects: T.Projec
   );
 }
 
-// ConnectPool connects a pool: a name of the user's choosing, the hub it is
-// behind, and the pool token its admin gave out. The daemon checks that the
-// hub answers before it saves anything.
+// PoolDescriptor is what a hub's pool's machines are, as tags (arch, Kata
+// or runc, Spot, node size), and how busy it is; or why its hub didn't say.
+export function PoolDescriptor({ pool }: { pool: Pick<T.Pool, 'info' | 'infoError'> }) {
+  const t = useT();
+  if (!pool.info) {
+    return pool.infoError ? (
+      <span className="truncate text-caption text-amber-300" title={pool.infoError} data-pool-info-error>
+        {t('pools.infoError')}
+      </span>
+    ) : null;
+  }
+  return <HubPoolTags info={pool.info} />;
+}
+
+function HubPoolTags({ info }: { info: T.PoolInfo }) {
+  const load = poolLoad(info);
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1" data-pool-traits>
+      {poolTraits(info).map((trait) => (
+        <span key={trait} className={cn('rounded-md border px-1.5 py-px text-caption', trait === info.nodeSize ? 'border-line-faint font-mono text-subtle' : 'border-line text-secondary')}>
+          {trait}
+        </span>
+      ))}
+      {load && (
+        <span className="inline-flex items-center gap-1 text-caption text-subtle" data-pool-load>
+          <Activity className="size-3" />
+          {load}
+        </span>
+      )}
+    </span>
+  );
+}
+
+// A hub's pool as the connect form offers it: whether to add it, and the name
+// it gets here.
+interface Offer {
+  info: T.PoolInfo;
+  add: boolean;
+  name: string;
+}
+
+const validName = (name: string) => /^[a-z][a-z0-9-]{0,39}$/.test(name);
+
+// ConnectPool connects pools: the hub and the pool token its admin gave out
+// first, then the hub's pools, of which the user adds one or more, each under
+// a name of their own (like aks-kata) that maps to the hub and its pool. The
+// daemon checks that the hub answers before it lists or saves anything. A hub
+// that predates naming its pools offers its one pool, the default.
 export function ConnectPool({ onConnected, title, description }: { onConnected: () => Promise<unknown>; title?: string; description?: string }) {
   const t = useT();
-  const [name, setName] = useState('');
   const [hub, setHub] = useState('');
   const [token, setToken] = useState('');
   const [visible, setVisible] = useState(false);
+  const [offers, setOffers] = useState<Offer[] | null>(null);
+  const pools = usePools();
+  // The local pool a hub's pool is connected as already, if it is. The
+  // daemon keeps the hub's default pool (hubapi.PoolDefault) as "".
+  const connectedAs = (info: T.PoolInfo) => (pools.data ?? []).find((p) => hubHost(p.hub).toLowerCase() === hubHost(hub.trim()).toLowerCase() && (p.hubPool || 'default') === (info.name || 'default'))?.name;
+  const reset = () => {
+    setHub('');
+    setToken('');
+    setVisible(false);
+    setOffers(null);
+  };
+  const discover = useMutation({
+    mutationFn: () => api.discoverPools({ hub: hub.trim(), token: token.trim() }),
+    onSuccess: (found) => setOffers(found.pools.map((info) => ({ info, add: found.pools.length === 1 && !connectedAs(info), name: info.name || hubHost(hub.trim()).split('.')[0].toLowerCase().replace(/[^a-z0-9-]/g, '-') }))),
+  });
   const connect = useMutation({
-    mutationFn: () => api.connectPool(name.trim(), { hub: hub.trim(), token: token.trim() }),
-    onSuccess: async (pool) => {
-      toast(t('pools.connect.done', { name: pool.name }));
-      setName('');
-      setHub('');
-      setToken('');
-      setVisible(false);
+    mutationFn: async (chosen: Offer[]) => {
+      const done: string[] = [];
+      for (const o of chosen) {
+        await api.connectPool(o.name, { hub: hub.trim(), token: token.trim(), hubPool: o.info.name || undefined });
+        done.push(o.name);
+      }
+      return done;
+    },
+    onSuccess: async (done) => {
+      toast(done.length === 1 ? t('pools.connect.done', { name: done[0] }) : t('pools.connect.doneMany', { count: done.length, names: done.join(', ') }));
+      reset();
       await onConnected();
     },
+    // Those added before one failed are kept: list them all again.
+    onSettled: () => onConnected(),
   });
-  const ready = /^[a-z0-9][a-z0-9-]*$/.test(name.trim()) && hub.trim() !== '' && token.trim() !== '';
+  const chosen = (offers ?? []).filter((o) => o.add);
+  const names = chosen.map((o) => o.name);
+  const ready = chosen.length > 0 && names.every(validName) && new Set(names).size === names.length;
+  const asked = hub.trim() !== '' && token.trim() !== '';
+  const change = (i: number, patch: Partial<Offer>) => setOffers((os) => os && os.map((o, j) => (j === i ? { ...o, ...patch } : o)));
+  const error = discover.error ?? connect.error;
   return (
     <Card title={title ?? t('pools.connect.title')} icon={Plug} description={description ?? t('pools.connect.description')}>
       <form
         className="grid gap-4"
-        data-pool-connect
+        data-pool-connect={offers ? 'choose' : 'hub'}
         onSubmit={(event) => {
           event.preventDefault();
-          if (ready) connect.mutate();
+          if (!offers && asked) discover.mutate();
+          else if (offers && ready) connect.mutate(chosen);
         }}
       >
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]">
-          <Field label={t('pools.connect.name')} htmlFor="pool-name" hint={t('pools.connect.nameHint')}>
-            <Input id="pool-name" className="font-mono text-ui" placeholder="team" autoComplete="off" spellCheck={false} value={name} onChange={(e) => setName(e.target.value.toLowerCase())} />
-          </Field>
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <Field label={t('pools.connect.hub')} htmlFor="pool-hub" hint={t('pools.connect.hubHint')}>
-            <Input id="pool-hub" className="font-mono text-ui" placeholder="https://hub.example.com" autoComplete="off" spellCheck={false} value={hub} onChange={(e) => setHub(e.target.value)} />
+            <Input id="pool-hub" className="font-mono text-ui" placeholder="https://hub.example.com" autoComplete="off" spellCheck={false} value={hub} disabled={!!offers} onChange={(e) => setHub(e.target.value)} />
+          </Field>
+          <Field label={t('pools.connect.token')} htmlFor="pool-token" hint={t('pools.connect.tokenHint')}>
+            <div className="flex items-center gap-2">
+              <Input id="pool-token" type={visible ? 'text' : 'password'} className="font-mono text-ui" placeholder="abx_k_…" autoComplete="off" spellCheck={false} value={token} disabled={!!offers} onChange={(e) => setToken(e.target.value)} />
+              <Tip label={visible ? t('pools.connect.hideToken') : t('pools.connect.showToken')}>
+                <Button type="button" variant="ghost" size="icon" aria-label={visible ? t('pools.connect.hideToken') : t('pools.connect.showToken')} onClick={() => setVisible((v) => !v)}>
+                  {visible ? <EyeOff /> : <Eye />}
+                </Button>
+              </Tip>
+            </div>
           </Field>
         </div>
-        <Field label={t('pools.connect.token')} htmlFor="pool-token" hint={t('pools.connect.tokenHint')}>
-          <div className="flex items-center gap-2">
-            <Input id="pool-token" type={visible ? 'text' : 'password'} className="font-mono text-ui" placeholder="abx_k_…" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} />
-            <Tip label={visible ? t('pools.connect.hideToken') : t('pools.connect.showToken')}>
-              <Button type="button" variant="ghost" size="icon" aria-label={visible ? t('pools.connect.hideToken') : t('pools.connect.showToken')} onClick={() => setVisible((v) => !v)}>
-                {visible ? <EyeOff /> : <Eye />}
-              </Button>
-            </Tip>
+        {offers && (
+          <div className="grid gap-2" data-pool-offers={offers.length}>
+            <span className="text-caption text-subtle">{t('pools.connect.choose', { count: offers.length, hub: hubHost(hub) })}</span>
+            <ul className="grid gap-2">
+              {offers.map((o, i) => {
+                const id = `pool-offer-${i}`;
+                const already = connectedAs(o.info);
+                const bad = o.add && (!validName(o.name) || names.filter((n) => n === o.name).length > 1);
+                return (
+                  <li key={o.info.name || 'default'} className={cn('grid items-center gap-x-3 gap-y-1.5 rounded-xl border px-3 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,12rem)]', o.add ? 'border-line-strong bg-surface-faint' : 'border-line-faint')} data-pool-offer={o.info.name}>
+                    <input id={id} type="checkbox" className="size-4 accent-brand-400" checked={o.add} disabled={!!already} onChange={(e) => change(i, { add: e.target.checked })} />
+                    <label htmlFor={id} className="flex min-w-0 flex-col gap-1">
+                      <span className="truncate font-mono text-ui text-primary">{o.info.name || t('pools.connect.defaultPool')}</span>
+                      {o.info.description && <span className="truncate text-caption text-secondary">{o.info.description}</span>}
+                      {o.info.name ? <HubPoolTags info={o.info} /> : <span className="text-caption text-subtle">{t('pools.connect.legacy')}</span>}
+                    </label>
+                    {already ? (
+                      <span className="text-caption text-subtle" data-pool-offer-connected={already}>
+                        {t('pools.connect.already', { name: already })}
+                      </span>
+                    ) : (
+                      <Input
+                        aria-label={t('pools.connect.localName', { pool: o.info.name || t('pools.connect.defaultPool') })}
+                        className={cn('font-mono text-ui', bad && 'border-amber-400/60')}
+                        placeholder={t('pools.connect.namePlaceholder')}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={!o.add}
+                        value={o.name}
+                        onChange={(e) => change(i, { name: e.target.value.toLowerCase() })}
+                        data-pool-offer-name
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            <span className="text-caption text-subtle">{t('pools.connect.nameHint')}</span>
           </div>
-        </Field>
-        {connect.error && <Notice>{errorMessage(connect.error)}</Notice>}
+        )}
+        {error && <Notice>{errorMessage(error)}</Notice>}
         <div className="flex items-center justify-end gap-3">
-          {connect.isPending && <span className="text-caption text-subtle">{t('pools.connect.checking')}</span>}
-          <Button type="submit" variant="primary" disabled={!ready || connect.isPending} data-pool-connect-submit>
-            {connect.isPending ? <LoaderCircle className="animate-spin" /> : <Plug />}
-            {t('pools.connect.submit')}
-          </Button>
+          {(discover.isPending || connect.isPending) && <span className="text-caption text-subtle">{t('pools.connect.checking')}</span>}
+          {offers && (
+            <Button type="button" variant="ghost" onClick={() => setOffers(null)} disabled={connect.isPending} data-pool-connect-back>
+              {t('pools.connect.back')}
+            </Button>
+          )}
+          {offers ? (
+            <Button type="submit" variant="primary" disabled={!ready || connect.isPending} data-pool-connect-submit>
+              {connect.isPending ? <LoaderCircle className="animate-spin" /> : <Plug />}
+              {t('pools.connect.add', { count: chosen.length })}
+            </Button>
+          ) : (
+            <Button type="submit" variant="primary" disabled={!asked || discover.isPending} data-pool-connect-list>
+              {discover.isPending ? <LoaderCircle className="animate-spin" /> : <ListChecks />}
+              {t('pools.connect.list')}
+            </Button>
+          )}
         </div>
       </form>
     </Card>

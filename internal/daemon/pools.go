@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -35,6 +36,34 @@ func (s *Server) listPools(w http.ResponseWriter, r *http.Request) error {
 		wg.Go(func() { s.poolInfo(r.Context(), p, &out[i]) })
 	}
 	wg.Wait()
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// discoverPools lists the pools a hub serves to a pool token, for choosing
+// which to connect: nothing is saved.
+func (s *Server) discoverPools(w http.ResponseWriter, r *http.Request) error {
+	var req api.HubPoolsRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	cfg := pool.Config{Name: "discover", Hub: req.Hub, Token: req.Token}
+	if err := cfg.Check(); err != nil {
+		return err
+	}
+	if err := checkHubAnswers(r.Context(), cfg.Hub); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	found, err := (&pool.Client{Pool: cfg}).Pools(ctx)
+	if errors.Is(err, pool.ErrNoNamedPools) {
+		return writeJSON(w, http.StatusOK, api.HubPools{Pools: []api.HubPoolInfo{{}}, Legacy: true})
+	}
+	if err != nil {
+		return err
+	}
+	out := api.HubPools{Pools: make([]api.HubPoolInfo, len(found))}
+	copy(out.Pools, found)
 	return writeJSON(w, http.StatusOK, out)
 }
 

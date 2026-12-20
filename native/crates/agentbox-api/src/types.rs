@@ -5859,6 +5859,22 @@ pub struct Pool {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct HubPoolsRequest {
+    pub hub: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HubPools {
+    #[serde(deserialize_with = "nullable")]
+    pub pools: Vec<PoolInfo>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub legacy: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PoolConnectRequest {
     pub hub: String,
     pub token: String,
