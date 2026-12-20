@@ -1,12 +1,14 @@
 package chat
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
 
 	"agentbox/internal/acp"
 	"agentbox/internal/api"
+	"agentbox/internal/state"
 )
 
 // limitErr is Claude Code's usage limit, as the adapter fails a turn with it.
@@ -292,5 +294,260 @@ func TestALimitedChatWithBackgroundWorkRestartsOnItsNewAccount(t *testing.T) {
 		return it.Kind == "notice" && strings.Contains(it.Text, "ends what it had running in the background")
 	}) {
 		t.Errorf("no notice says the restart ended the background work: %v", kinds(th))
+	}
+}
+
+// The cases around a move off an account at its usage limit, with and
+// without background work. Each chat starts on "old"; "watch" starts a
+// background task (watchingTurn), anything else answers Hello.
+
+const (
+	// endsWork is the move's own notice naming the background work its
+	// restart will end; endedWork is the notice the restart itself gives.
+	endsWork  = "That restart ends what it has running in the background (Watch CI run 42)"
+	endedWork = "ends what it had running in the background: Watch CI run 42"
+)
+
+func watchOrHello(f *fakeTool, s, text string) acp.PromptResponse {
+	if text == "watch" {
+		return watchingTurn(f, s, text)
+	}
+	return answerHello(f, s, text)
+}
+
+// startWatching runs the turn that leaves the background task running.
+func startWatching(t *testing.T, m *Manager, a state.Agent) {
+	t.Helper()
+	if _, err := m.Send(a, "watch"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, a, "the watching turn", func(th api.ChatThread) bool {
+		return len(th.Session.Background) == 1 && th.Session.State != api.ChatRunning
+	})
+}
+
+// hitLimit sends a turn that fails on limitErr, ended turns before it.
+func hitLimit(t *testing.T, f *fakeTool, m *Manager, a state.Agent, ended int) {
+	t.Helper()
+	f.setPromptErr(limitErr)
+	if _, err := m.Send(a, "go"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, a, "the turn to fail", turnsEnded(ended+1))
+}
+
+// exhaustLimit lets a limited chat use every try, ended turns so far, and
+// returns the turns ended after them.
+func exhaustLimit(t *testing.T, m *Manager, clock *fakeClock, a state.Agent, ended int) int {
+	t.Helper()
+	for try := 1; try <= resumeAttempts; try++ {
+		wait, pending := clock.waiting()
+		if !pending {
+			t.Fatalf("try %d: nothing waits", try)
+		}
+		clock.advance(wait)
+		waitThread(t, m, a, "another try", turnsEnded(ended+try))
+	}
+	return ended + resumeAttempts
+}
+
+func notices(th api.ChatThread, text string) int {
+	n := 0
+	for _, it := range th.Items {
+		if it.Kind == "notice" && strings.Contains(it.Text, text) {
+			n++
+		}
+	}
+	return n
+}
+
+func resumeTries(m *Manager, a state.Agent) int {
+	c := m.existing(a.Ref())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resumeTry
+}
+
+func onAccount(a state.Agent, account string) state.Agent {
+	a.ClaudeAccount = account
+	return a
+}
+
+// TestASwitchWithNoBackgroundWorkRestartsResumesAndClearsTheLimit: a chat
+// that has stopped waiting out the old account's limit, with nothing in the
+// background, restarts on the new account at once, resuming its session, and
+// drops the old limit; no notice speaks of background work.
+func TestASwitchWithNoBackgroundWorkRestartsResumesAndClearsTheLimit(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchOrHello)
+	f.resume = true
+	m, clock := limitManager(t, f)
+	a := onAccount(testAgent, "old")
+	hitLimit(t, f, m, a, 0)
+	ended := exhaustLimit(t, m, clock, a, 1)
+	f.setPromptErr(nil)
+
+	a = onAccount(a, "new")
+	note := m.AccountChanged(a)
+	if !strings.Contains(note, "restarts on it and resumes this conversation") || strings.Contains(note, "background") {
+		t.Errorf("AccountChanged said %q", note)
+	}
+	if th, _ := m.Thread(a); th.Session.Limited || th.Session.LimitedUntil != nil || th.Session.ResumeAt != nil {
+		t.Errorf("the old limit stayed: %+v", th.Session)
+	}
+	if n := resumeTries(m, a); n != 0 {
+		t.Errorf("%d tries left counted against the new account", n)
+	}
+	waitFor(t, "the restart", func() bool { return len(f.launchedOn()) == 2 })
+	checkMoved(t, f, waitThread(t, m, a, "the restarted session", sessionReady))
+
+	if _, err := m.Send(a, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, a, "the turn on the new account", turnsEnded(ended+1))
+	if last := th.Items[len(th.Items)-1]; last.Kind != "assistant" || last.Text != "Hello" {
+		t.Errorf("the last item is %+v", last)
+	}
+	if n := len(f.launchedOn()); n != 2 {
+		t.Errorf("launched %d times, want 2", n)
+	}
+	if notices(th, "ends what it ha") != 0 {
+		t.Errorf("a notice speaks of background work that never ran: %v", kinds(th))
+	}
+}
+
+// TestASwitchWhileLimitedAndIdleRestartsAtTheNextTurn: limited with no wait
+// armed (resuming after a limit is off), idle, and with background work
+// running, the move drops the old limit at once but neither restarts nor
+// starts a turn: the next message does, on the new account.
+func TestASwitchWhileLimitedAndIdleRestartsAtTheNextTurn(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchOrHello)
+	f.resume = true
+	m, clock := limitManager(t, f)
+	if err := m.Store.SetFlag(context.Background(), state.SettingResumeAfterLimit, false); err != nil {
+		t.Fatal(err)
+	}
+	a := onAccount(testAgent, "old")
+	startWatching(t, m, a)
+	hitLimit(t, f, m, a, 1)
+	if th, _ := m.Thread(a); !th.Session.Limited || th.Session.ResumeAt != nil {
+		t.Fatalf("not limited and idle: %+v", th.Session)
+	}
+	f.setPromptErr(nil)
+	prompts := len(f.called(acp.MethodSessionPrompt))
+
+	a = onAccount(a, "new")
+	if note := m.AccountChanged(a); !strings.Contains(note, "before its next turn") || !strings.Contains(note, endsWork) {
+		t.Errorf("AccountChanged said %q", note)
+	}
+	th, _ := m.Thread(a)
+	if th.Session.Limited || th.Session.LimitedUntil != nil || th.Session.ResumeAt != nil {
+		t.Errorf("the old limit stayed: %+v", th.Session)
+	}
+	if _, pending := clock.waiting(); pending {
+		t.Error("the move armed a wait")
+	}
+	if got := f.launchedOn(); !slices.Equal(got, []string{"old"}) || len(f.called(acp.MethodSessionPrompt)) != prompts || th.Session.State == api.ChatRunning {
+		t.Errorf("the move restarted (%q) or prompted before any turn", got)
+	}
+
+	if _, err := m.Send(a, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	checkMoved(t, f, waitThread(t, m, a, "the turn on the new account", turnsEnded(3)))
+}
+
+// TestASwitchToTheSameAccountChangesNothing: the chat already runs on it, so
+// the limit it is waiting out is this account's own and stays, wait and
+// tries included.
+func TestASwitchToTheSameAccountChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchOrHello)
+	f.resume = true
+	m, clock := limitManager(t, f)
+	a := onAccount(testAgent, "old")
+	hitLimit(t, f, m, a, 0)
+	before, _ := m.Thread(a)
+	wait, _ := clock.waiting()
+	tries := resumeTries(m, a)
+
+	if note := m.AccountChanged(a); note != "" {
+		t.Errorf("AccountChanged on the same account said %q", note)
+	}
+	after, _ := m.Thread(a)
+	if !after.Session.Limited || after.Session.LimitedUntil == nil || after.Session.ResumeAt == nil || !after.Session.ResumeAt.Equal(*before.Session.ResumeAt) {
+		t.Errorf("the limit changed: before %+v, after %+v", before.Session, after.Session)
+	}
+	if w, pending := clock.waiting(); !pending || w != wait {
+		t.Errorf("the wait is %v (pending %v), want %v", w, pending, wait)
+	}
+	if n := resumeTries(m, a); n != tries {
+		t.Errorf("tries %d, want %d", n, tries)
+	}
+	if got := f.launchedOn(); !slices.Equal(got, []string{"old"}) || len(after.Items) != len(before.Items) {
+		t.Errorf("launched on %q, items %v", got, kinds(after))
+	}
+}
+
+// TestTheEndedNoticeComesOnlyWhenTheRestartEndsWork: work that finished
+// between the move and the next turn isn't ended by the restart, so the
+// restart says nothing of it, though the move had named it.
+func TestTheEndedNoticeComesOnlyWhenTheRestartEndsWork(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchOrHello)
+	f.resume = true
+	m, _ := limitManager(t, f)
+	a := onAccount(testAgent, "old")
+	startWatching(t, m, a)
+	a = onAccount(a, "new")
+	if note := m.AccountChanged(a); !strings.Contains(note, endsWork) {
+		t.Errorf("AccountChanged said %q", note)
+	}
+	f.update("session-1", `{"sessionUpdate":"async_task_state_update","asyncTaskId":"b1","state":"completed","summary":"exit 0"}`)
+	waitThread(t, m, a, "the work to end", func(th api.ChatThread) bool { return len(th.Session.Background) == 0 })
+
+	if _, err := m.Send(a, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	th := waitThread(t, m, a, "the turn on the new account", turnsEnded(2))
+	checkMoved(t, f, th)
+	if n := notices(th, endsWork); n != 1 {
+		t.Errorf("%d move notices name the work, want 1", n)
+	}
+	if n := notices(th, "ends what it had running"); n != 0 {
+		t.Errorf("the restart said it ended work that had already finished: %v", kinds(th))
+	}
+}
+
+// TestANewLimitOnTheNewAccountGetsEveryTry: the tries used up on the old
+// account's limit don't count against the new one's. Background work keeps
+// the restart for the next turn, the path where the count used to survive.
+func TestANewLimitOnTheNewAccountGetsEveryTry(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(watchOrHello)
+	f.resume = true
+	m, clock := limitManager(t, f)
+	a := onAccount(testAgent, "old")
+	startWatching(t, m, a)
+	hitLimit(t, f, m, a, 1)
+	ended := exhaustLimit(t, m, clock, a, 2)
+	if _, pending := clock.waiting(); pending {
+		t.Fatal("the old account's tries weren't used up")
+	}
+
+	a = onAccount(a, "new")
+	m.AccountChanged(a)
+	hitLimit(t, f, m, a, ended) // the new account is at its limit too
+	if th, _ := m.Thread(a); th.Session.ResumeAt == nil {
+		t.Fatalf("the new account's first limit isn't waited out: %+v", th.Session)
+	}
+	if got := f.launchedOn(); !slices.Equal(got, []string{"old", "new"}) {
+		t.Errorf("launched on %q, want old then new", got)
+	}
+	exhaustLimit(t, m, clock, a, ended+1)
+	th, _ := m.Thread(a)
+	if n := notices(th, "stopped waiting"); n != 2 {
+		t.Errorf("%d notices of having stopped waiting, want one per account", n)
 	}
 }

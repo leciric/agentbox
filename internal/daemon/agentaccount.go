@@ -45,9 +45,9 @@ func (s *Server) switchAgentAccount(ctx context.Context, a state.Agent, want age
 // the limit was the old account's, and a "limited" left on the agent would
 // say it still waits on it. It returns the chat's notice.
 func (s *Server) accountChanged(a state.Agent) string {
-	s.mu.Lock()
-	wasLimited := s.outcomes[a.Ref()].kind == api.AgentOutcomeLimited
-	s.mu.Unlock()
+	// outcomeOf, not the map: a daemon that has just started has the pause
+	// only in the events until something reads them.
+	wasLimited := s.outcomeOf(context.Background(), a.Project, a.Ref()).kind == api.AgentOutcomeLimited
 	note := s.chat.AccountChanged(a)
 	if !wasLimited {
 		return note
