@@ -9,7 +9,7 @@ import { projectLabel } from '../lib/projectName';
 import { cn, errorMessage } from '../lib/utils';
 import { openSettingsSection } from './SettingsPage';
 import { Button } from './ui/button';
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from './ui/menu';
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
 import { selectTrigger } from './ui/select';
 import { SettingRow } from './ui/settings';
 import { ServerNote, useServer } from './ServerOff';
@@ -40,8 +40,9 @@ export function useComputers(project: string | undefined, enabled = true) {
 }
 
 // PlacementPicker is a menu of places, grouped by kind: this machine, then
-// the pools, each with what it is, and a pool the project can't use greyed
-// with the reason.
+// the pools, under the hub each is behind, each
+// with what it is and how busy (lib/placement.ts poolDetail), and a pool the
+// project can't use greyed with the reason.
 export function PlacementPicker({
   id,
   label,
@@ -61,6 +62,7 @@ export function PlacementPicker({
   align?: 'start' | 'end';
   onChange: (value: string) => void;
 }) {
+  const t = useT();
   const current = options.find((o) => o.value === value) ?? options[0];
   const Icon = kindIcon[current.kind];
   const kinds = [...new Set(options.map((o) => o.kind))];
@@ -74,29 +76,42 @@ export function PlacementPicker({
         </button>
       </MenuTrigger>
       <MenuContent align={align} className="max-h-80 min-w-[max(var(--radix-popper-anchor-width),17rem)] max-w-[min(26rem,calc(100vw-2rem))] overflow-y-auto">
-        {kinds.map((kind, i) => (
-          <div key={kind}>
-            {i > 0 && <MenuSeparator />}
-            {options
-              .filter((o) => o.kind === kind)
-              .map((o) => (
-                <MenuItem
-                  key={o.value}
-                  icon={kindIcon[o.kind]}
-                  disabled={!!o.unavailable}
-                  onSelect={() => onChange(o.value)}
-                  hint={o.value === value ? <Check className="size-3.5 text-brand-300" /> : undefined}
-                  data-placement-option={o.value}
-                  data-placement-unavailable={o.unavailable ? '' : undefined}
-                >
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-primary">{o.name}</span>
-                    {(o.unavailable || o.detail) && <span className={cn('truncate text-caption', o.unavailable ? 'text-amber-300' : 'text-subtle')}>{o.unavailable ?? o.detail}</span>}
-                  </span>
-                </MenuItem>
+        {kinds.map((kind, i) => {
+          const ofKind = options.filter((o) => o.kind === kind);
+          const groups = [...new Set(ofKind.map((o) => o.group))];
+          return (
+            <div key={kind}>
+              {i > 0 && <MenuSeparator />}
+              {groups.map((group) => (
+                <div key={group ?? ''} data-placement-group={group}>
+                  {group && <MenuLabel>{t('placement.hubGroup', { hub: group })}</MenuLabel>}
+                  {ofKind
+                    .filter((o) => o.group === group)
+                    .map((o) => (
+                      <MenuItem
+                        key={o.value}
+                        icon={kindIcon[o.kind]}
+                        disabled={!!o.unavailable}
+                        onSelect={() => onChange(o.value)}
+                        hint={o.value === value ? <Check className="size-3.5 text-brand-300" /> : undefined}
+                        data-placement-option={o.value}
+                        data-placement-unavailable={o.unavailable ? '' : undefined}
+                      >
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate text-primary">{o.name}</span>
+                          {(o.unavailable || o.detail) && (
+                            <span className={cn('truncate text-caption', o.unavailable ? 'text-amber-300' : 'text-subtle')} title={o.unavailable ?? o.detail}>
+                              {o.unavailable ?? o.detail}
+                            </span>
+                          )}
+                        </span>
+                      </MenuItem>
+                    ))}
+                </div>
               ))}
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </MenuContent>
     </Menu>
   );

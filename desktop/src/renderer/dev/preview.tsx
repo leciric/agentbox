@@ -402,7 +402,9 @@
 //                           AgentBoxes it can move to
 //   ?newagent=1             the New agent dialog, open on the project, for its
 //                           Size picker and the rest of its form
-//   ?pool=1                 pools connected (Settings → General → Pools), the
+//   ?pool=1                 three pools on two hubs connected (Settings →
+//                           General → Pools), each with its arch, Kata or
+//                           runc, Spot, node size and load; the
 //                           project's agents placed on one, and three agents
 //                           on it: agent-110 in its queue, agent-111 waiting
 //                           for a machine in the cluster, agent-112 running.
@@ -861,9 +863,19 @@ if (chat === 'imagewait') {
 // the pool's queue, agent-111 queued long enough that the pool waits for a
 // machine in the cluster, agent-112 running in its pod. The other projects
 // have no origin on GitHub, so their pools are greyed with the reason.
+// Two hubs: hub.acme.dev serving two of its pools (its default, on Arm with
+// runc, and Kata on x86 Spot nodes), and another hub's GPU pool.
 const poolFixtures: T.Pool[] = [
-  { name: 'team', hub: 'https://hub.acme.dev', projects: fixtures.projects.map((p) => p.name) },
-  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [] },
+  { name: 'team', hub: 'https://hub.acme.dev', hubPool: 'default', projects: fixtures.projects.map((p) => p.name), info: { name: 'default', arch: 'arm64', isolation: 'runc', nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 } },
+  { name: 'aks-kata', hub: 'https://hub.acme.dev', hubPool: 'kata', projects: [], info: { name: 'kata', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 } },
+  { name: 'gpu-lab', hub: 'https://agents.k8s.example.com', projects: [], info: { name: 'gpu', arch: 'amd64', isolation: 'runc', nodeSize: 'Standard_NC24ads_A100_v4', maxRunners: 2, running: 0, queued: 0 } },
+];
+// What POST /v1/pools/discover answers for any hub: three pools, two of
+// them connected above.
+const hubPoolOffers: T.PoolInfo[] = [
+  { name: 'default', description: 'General work', arch: 'arm64', isolation: 'runc', nodeSize: 'Standard_D16pds_v5', maxRunners: 12, running: 4, queued: 2 },
+  { name: 'kata', description: 'Untrusted code, each agent in its own VM', arch: 'amd64', isolation: 'kata', spot: true, nodeSize: 'Standard_D16ds_v5', maxRunners: 8, running: 1, queued: 0 },
+  { name: 'x86-spot', description: 'x86 builds, cheap and interruptible', arch: 'amd64', isolation: 'runc', spot: true, nodeSize: 'Standard_D8ds_v5', running: 0, queued: 0 },
 ];
 const movesDone = new Map<string, number>();
 const movePeers: T.ShareStatus = {
@@ -900,6 +912,16 @@ if (pool) {
   const inner = bridge.request;
   bridge.request = async (method, path, body) => {
     if (method === 'GET' && path === '/v1/pools') return { status: 200, body: JSON.stringify(poolFixtures), contentType: 'application/json' };
+    if (method === 'POST' && path === '/v1/pools/discover') return { status: 200, body: JSON.stringify({ pools: hubPoolOffers } satisfies T.HubPools), contentType: 'application/json' };
+    const connecting = method === 'PUT' && /^\/v1\/pools\/([^/]+)$/.exec(path);
+    if (connecting) {
+      const req = (typeof body === 'string' ? JSON.parse(body) : body) as T.PoolConnectRequest;
+      const added: T.Pool = { name: decodeURIComponent(connecting[1]), hub: req.hub.replace(/\/+$/, ''), hubPool: req.hubPool, projects: [], info: hubPoolOffers.find((o) => o.name === (req.hubPool ?? 'default')) };
+      const at = poolFixtures.findIndex((p) => p.name === added.name);
+      if (at >= 0) poolFixtures[at] = added;
+      else poolFixtures.push(added);
+      return { status: 200, body: JSON.stringify(added), contentType: 'application/json' };
+    }
     // A project's other machines (GET /v1/projects/{project}/machines), for
     // the "Runs on" picker: a Connect computer with the project, one without
     // it, and one that is off.

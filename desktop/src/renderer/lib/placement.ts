@@ -30,6 +30,10 @@ export interface Place {
   detail: string;
   // Why it can't be picked for this project, when it can't.
   unavailable?: string;
+  // The hub a pool is behind, by host: the pickers list a kind's places
+  // under each of its groups, so that several hubs connected at once read
+  // as such.
+  group?: string;
 }
 
 // poolOf is the pool a placement names; undefined for this machine.
@@ -81,6 +85,36 @@ export function hubHost(hub: string): string {
   return hub.replace(/^https?:\/\//, '').replace(/\/+$/, '');
 }
 
+// poolTraits is what a hub's pool's machines are, as short tags: the
+// architecture, Kata or runc, Spot, the node size. None when the hub didn't
+// say (T.Pool.info).
+export function poolTraits(info: T.PoolInfo | undefined): string[] {
+  if (!info) return [];
+  const out: string[] = [];
+  if (info.arch) out.push(info.arch === 'amd64' ? t('pools.trait.x86') : info.arch === 'arm64' ? t('pools.trait.arm') : info.arch);
+  if (info.isolation === 'kata') out.push(t('pools.trait.kata'));
+  else if (info.isolation === 'runc') out.push(t('pools.trait.runc'));
+  if (info.spot) out.push(t('pools.trait.spot'));
+  if (info.nodeSize) out.push(info.nodeSize);
+  return out;
+}
+
+// poolLoad is how busy a hub's pool is now: running, out of its most when it
+// has one, and queued.
+export function poolLoad(info: T.PoolInfo | undefined): string | undefined {
+  if (!info) return undefined;
+  return info.maxRunners ? t('pools.loadMax', { running: info.running, max: info.maxRunners, queued: info.queued }) : t('pools.load', { running: info.running, queued: info.queued });
+}
+
+// poolDetail is a pool's line in a picker: its traits and load, or, when
+// its hub didn't say, that it is a pod behind its hub.
+export function poolDetail(pool: Pick<T.Pool, 'hub' | 'info'>): string {
+  const parts = [...poolTraits(pool.info)];
+  const load = poolLoad(pool.info);
+  if (load) parts.push(load);
+  return parts.length ? parts.join(' · ') : t('placement.poolDetail', { hub: hubHost(pool.hub) });
+}
+
 // places is everything a project's agents can run on: this machine, then the
 // pools that serve the project (T.Pool.projects), each unavailable with its
 // reason where the project can't use it. A placement saved for a pool since
@@ -103,14 +137,18 @@ export function places(project: Pick<T.Project, 'name' | 'githubRepo' | 'placeme
   const needsGitHub = project && !project.githubRepo ? t('placement.needsGitHubShort') : undefined;
   out.push(...computers);
   const saved = poolOf(project?.placement);
-  for (const pool of pools) {
+  // By hub, in the order the hubs first appear, so each hub's pools sit
+  // together under it.
+  const host = (p: T.Pool) => hubHost(p.hub).toLowerCase();
+  const hubs = [...new Set(pools.map(host))];
+  const byHub = [...pools].sort((a, b) => hubs.indexOf(host(a)) - hubs.indexOf(host(b)));
+  for (const pool of byHub) {
+    const place = { kind: 'pool' as const, value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: poolDetail(pool), group: host(pool) };
     if (project && !everyPool && !(pool.projects ?? []).includes(project.name)) {
-      if (pool.name === saved) {
-        out.push({ kind: 'pool', value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: t('placement.poolDetail', { hub: hubHost(pool.hub) }), unavailable: t('placement.notServed') });
-      }
+      if (pool.name === saved) out.push({ ...place, unavailable: t('placement.notServed') });
       continue;
     }
-    out.push({ kind: 'pool', value: poolPrefix + pool.name, name: t('placement.pool', { name: pool.name }), detail: t('placement.poolDetail', { hub: hubHost(pool.hub) }), unavailable: needsGitHub });
+    out.push({ ...place, unavailable: needsGitHub });
   }
   if (saved && !pools.some((p) => p.name === saved)) {
     out.push({ kind: 'pool', value: poolPrefix + saved, name: t('placement.pool', { name: saved }), detail: '', unavailable: needsGitHub });
@@ -166,6 +204,19 @@ export function runsOn(agent: Pick<T.Agent, 'placement' | 'poolQueue' | 'poolRun
       return at('other', t('agent.runsOn.incomplete'), false);
   }
   return at('other', t('agent.runsOn.unknown', { state: agent.state }));
+}
+
+// poolsByHub groups pools by the hub they are behind, by host, in the order
+// each hub first appears: Settings → Pools lists them so.
+export function poolsByHub(pools: T.Pool[]): { hub: string; host: string; pools: T.Pool[] }[] {
+  const out = new Map<string, { hub: string; host: string; pools: T.Pool[] }>();
+  for (const pool of pools) {
+    const host = hubHost(pool.hub).toLowerCase();
+    const row = out.get(host) ?? { hub: pool.hub, host: hubHost(pool.hub), pools: [] };
+    row.pools.push(pool);
+    out.set(host, row);
+  }
+  return [...out.values()];
 }
 
 // poolsOnHub is the pools connected through hub, by name: a hub signed in to
