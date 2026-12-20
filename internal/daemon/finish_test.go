@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -52,6 +53,26 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 	}
 	if err := os.WriteFile(manifest, []byte(`{"version":"`+pkg[at+1:]+`"}`), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// The adapter's Claude Agent SDK and its platform's Claude Code, which
+	// ensureAdapter checks for (claudeSDKProblem) before it trusts the tree.
+	arch := "x64"
+	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	for _, p := range []string{
+		"@anthropic-ai/claude-agent-sdk",
+		"@anthropic-ai/claude-agent-sdk-linux-" + arch,
+	} {
+		if err := os.MkdirAll(filepath.Join(tools, "node_modules", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "package.json"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "claude"), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lead, err := d.srv.manager(nil).EnsureLead(ctx, project)
 	if err != nil {
