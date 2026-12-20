@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"agentbox/hubapi"
@@ -27,10 +28,13 @@ func (s *Server) listPools(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	out := make([]api.Pool, 0, len(pools))
-	for _, p := range pools {
-		out = append(out, api.Pool{Name: p.Name, Hub: p.Hub, Projects: append([]string{}, allowed[p.Name]...)})
+	out := make([]api.Pool, len(pools))
+	var wg sync.WaitGroup
+	for i, p := range pools {
+		out[i] = api.Pool{Name: p.Name, Hub: p.Hub, Projects: append([]string{}, allowed[p.Name]...)}
+		wg.Go(func() { s.poolInfo(r.Context(), p, &out[i]) })
 	}
+	wg.Wait()
 	return writeJSON(w, http.StatusOK, out)
 }
 
@@ -44,7 +48,9 @@ func (s *Server) pool(ctx context.Context, name string) (api.Pool, error) {
 	if err != nil {
 		return api.Pool{}, err
 	}
-	return api.Pool{Name: cfg.Name, Hub: cfg.Hub, Projects: append([]string{}, allowed[cfg.Name]...)}, nil
+	out := api.Pool{Name: cfg.Name, Hub: cfg.Hub, Projects: append([]string{}, allowed[cfg.Name]...)}
+	s.poolInfo(ctx, cfg, &out)
+	return out, nil
 }
 
 // setPoolProjects replaces the projects a pool serves.
@@ -114,16 +120,27 @@ func (s *Server) connectPool(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(r, &req); err != nil {
 		return err
 	}
-	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token}
+	cfg := pool.Config{Name: r.PathValue("name"), Hub: req.Hub, Token: req.Token, HubPool: req.HubPool}
 	if err := cfg.Check(); err != nil {
 		return err
 	}
 	if err := checkHubAnswers(r.Context(), cfg.Hub); err != nil {
 		return err
 	}
+	if cfg.HubPool != "" {
+		// Only a hub that serves it: a hub older than named pools would
+		// put its agents in its one pool, whatever the name.
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		_, err := (&pool.Client{Pool: cfg}).HubPool(ctx)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 	if err := pool.Save(s.poolsPath(), cfg); err != nil {
 		return err
 	}
+	s.forgetPoolInfo()
 	out, err := s.pool(r.Context(), cfg.Name)
 	if err != nil {
 		return err

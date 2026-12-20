@@ -45,7 +45,10 @@ type Config struct {
 	// Hostname is the pod's name, which the hub shows beside the placement.
 	Hostname string
 	// Node is the Kubernetes node it runs on: runnerapi.NodeEnv by default.
-	Node    string
+	Node string
+	// Pool is the hub pool whose queue it claims from:
+	// hubapi.PoolRunnerPoolEnv by default, and "" is the hub's default pool.
+	Pool    string
 	Version string
 	// Workspace is where the repository is cloned (runnerapi.Workspace),
 	// SecretsDir the tmpfs credentials go to (runnerapi.SecretsDir), and
@@ -119,6 +122,9 @@ func (c *Config) defaults() {
 	}
 	if c.Node == "" {
 		c.Node = os.Getenv(runnerapi.NodeEnv)
+	}
+	if c.Pool == "" {
+		c.Pool = os.Getenv(hubapi.PoolRunnerPoolEnv)
 	}
 	c.Hub = strings.TrimRight(c.Hub, "/")
 }
@@ -399,7 +405,7 @@ var errUnauthorized = errors.New("the hub doesn't know this pool's runner secret
 
 func claimOnce(ctx context.Context, cfg Config, wait time.Duration) (hubapi.PoolClaim, bool, error) {
 	body, _ := json.Marshal(hubapi.PoolClaimRequest{
-		Hostname: cfg.Hostname, Version: cfg.Version, Arch: runtime.GOARCH, Node: cfg.Node, Wait: int(wait / time.Second),
+		Hostname: cfg.Hostname, Version: cfg.Version, Arch: runtime.GOARCH, Node: cfg.Node, Wait: int(wait / time.Second), Pool: cfg.Pool,
 	})
 	rctx, cancel := context.WithTimeout(ctx, wait+30*time.Second)
 	defer cancel()

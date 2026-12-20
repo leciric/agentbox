@@ -74,6 +74,9 @@ type Server struct {
 	// PoolMax is the most runner pods the agent pool runs at once, which the
 	// admin's console shows the pool against; 0 when it isn't known.
 	PoolMax int
+	// Pools are the named pools the hub serves (pools.go); none serves one,
+	// called hubapi.PoolDefault.
+	Pools []HubPool
 	// PoolCost is what the pool's machines cost, which the console
 	// estimates the pool's cost from; nil shows no cost.
 	PoolCost *PoolCost

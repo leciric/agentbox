@@ -132,6 +132,9 @@ type Config struct {
 
 type Server struct {
 	cfg Config
+	// poolInfos are what each pool's hub last said of its hub pool
+	// (poolinfo.go).
+	poolInfos poolInfoCache
 	// identityLearning is the GitHub accounts being asked who they commit
 	// as (gitidentity.go).
 	identityMu       sync.Mutex

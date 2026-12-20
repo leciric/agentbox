@@ -67,9 +67,16 @@ const (
 	// hub doesn't know answers 401.
 	PathPoolRunnerConnect = "/v1/pool/runner/connect"
 	// PathPoolPending answers PoolPending: how many placements wait for a
-	// runner, for KEDA's metrics-api scaler (valueLocation "pending"), which
-	// sends the pool's runner secret as its bearer token.
+	// runner of one pool, for KEDA's metrics-api scaler (valueLocation
+	// "pending"), which sends the pool's runner secret as its bearer token.
+	// Its query names the pool, ?pool=<name>; with none it is the hub's
+	// default pool (PoolInfo.Default), so a ScaledJob set up before a hub had
+	// several pools reads the queue an older daemon places in.
 	PathPoolPending = "/v1/pool/pending"
+	// PathPoolPools lists the pools a hub serves (GET, []PoolInfo), to a
+	// daemon with a pool token: their descriptors, and how busy each is now.
+	// A hub older than its pools answers 404: it has one, PoolDefault.
+	PathPoolPools = "/v1/pool/pools"
 	// PathPoolRunnerLeaving is where a runner says, with its runner token,
 	// that it is going away on its own: POST a PoolRunnerLeaving as it starts
 	// to stop (SIGTERM, or idle), and again once it has pushed its work. The
@@ -91,6 +98,56 @@ const (
 	// PoolRunnerSession.
 	PathPoolRunnerSessions = "/v1/pool/runner/sessions"
 )
+
+// PoolDefault is the name of the one pool a hub given no pools serves, as
+// every hub did before pools had names. A placement or a claim that names
+// no pool (as every daemon and runner older than named pools sends) is for
+// the hub's default pool, PoolInfo.Default: this one, or on a hub given
+// several, the one its admin marked "default", else the first listed.
+const PoolDefault = "default"
+
+// PoolRunnerPoolEnv names, on a runner pod, the hub pool it serves
+// (PoolClaimRequest.Pool); unset is the hub's default pool.
+const PoolRunnerPoolEnv = "AGENTBOX_RUNNER_POOL"
+
+// The isolation a pool's runner pods have (PoolDescriptor.Isolation).
+const (
+	PoolIsolationRunc = "runc" // plain containers
+	PoolIsolationKata = "kata" // Kata Containers: a lightweight VM per pod
+)
+
+// PoolDescriptor says what a hub pool's machines are, as its admin
+// configured the hub (its AGENTBOX_HUB_POOLS): each field is "" or 0 when the
+// admin didn't say.
+type PoolDescriptor struct {
+	// Description is the admin's free-text note: what the pool is for.
+	Description string `json:"description,omitempty"`
+	// Arch is its runners' architecture, amd64 or arm64.
+	Arch string `json:"arch,omitempty"`
+	// Isolation is PoolIsolationRunc or PoolIsolationKata.
+	Isolation string `json:"isolation,omitempty"`
+	// Spot says its nodes are Spot (preemptible) machines.
+	Spot bool `json:"spot"`
+	// NodeSize is its nodes' size, like Standard_E4pds_v6.
+	NodeSize string `json:"nodeSize,omitempty"`
+	// MaxRunners is the most runner pods it runs at once (its ScaledJob's
+	// maxReplicaCount); 0 when not known.
+	MaxRunners int `json:"maxRunners,omitempty"`
+}
+
+// PoolInfo is one of a hub's pools (PathPoolPools): its name, what it is,
+// and how busy it is now.
+type PoolInfo struct {
+	Name string `json:"name"`
+	// Default marks the pool a placement or a claim that names none goes
+	// to: exactly one of a hub's pools.
+	Default bool `json:"default,omitempty"`
+	PoolDescriptor
+	// Running counts its placements that a runner claimed (starting or
+	// connected), Queued those waiting for one.
+	Running int `json:"running"`
+	Queued  int `json:"queued"`
+}
 
 // PoolRunnerSession is where a runner keeps one session of its agent's AI
 // tool, with its runner token: PUT the session, as claudesession.Pack makes
@@ -180,6 +237,10 @@ type PoolPlacementRequest struct {
 	// Commit is the commit Ref pointed at when the daemon asked, which the
 	// runner checks it still does.
 	Commit string `json:"commit,omitempty"`
+	// Pool is the hub pool the placement is for (PathPoolPools); "" is
+	// the hub's default pool (PoolInfo.Default). A hub that doesn't serve it answers 400. A hub older
+	// than named pools ignores it and queues the placement in its one pool.
+	Pool string `json:"pool,omitempty"`
 }
 
 // What a placement can be: queued until a runner claims it, claimed until the
@@ -234,8 +295,10 @@ type PoolPlacement struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	Label  string `json:"label,omitempty"`
-	// QueuePosition is where a queued placement is in the queue, 1 being the
-	// next a runner claims; 0 once it is claimed.
+	// Pool is the hub pool it is in; "" from a hub older than named pools.
+	Pool string `json:"pool,omitempty"`
+	// QueuePosition is where a queued placement is in its pool's queue, 1
+	// being the next a runner of the pool claims; 0 once it is claimed.
 	QueuePosition int `json:"queuePosition,omitempty"`
 	// Waiting is set while a placement has been queued for longer than
 	// PoolWaitingAfter: the pool is waiting for a machine.
@@ -273,6 +336,10 @@ type PoolClaimRequest struct {
 	// placement to be queued before answering 204; 0 answers at once. A hub
 	// may wait less than asked.
 	Wait int `json:"wait,omitempty"`
+	// Pool is the hub pool whose queue the runner serves
+	// (PoolRunnerPoolEnv); "" is the hub's default pool (PoolInfo.Default). A hub that doesn't serve it
+	// answers 400. A hub older than named pools ignores it.
+	Pool string `json:"pool,omitempty"`
 }
 
 // PoolClaim answers a claim: the placement, what it asked for, and the runner
@@ -285,7 +352,7 @@ type PoolClaim struct {
 
 // PoolPending answers PathPoolPending.
 type PoolPending struct {
-	// Pending is how many placements are queued and unclaimed.
+	// Pending is how many of the pool's placements are queued and unclaimed.
 	Pending int `json:"pending"`
 }
 
@@ -348,6 +415,26 @@ type PoolStats struct {
 	// older than the field, isn't counted. 0 when no runner reported one.
 	Nodes       int               `json:"nodes,omitempty"`
 	NodeRunners []PoolNodeRunners `json:"nodeRunners,omitempty"`
+	// Pools splits the figures above by hub pool, in the order the hub was
+	// given them; a placement in a pool the hub no longer serves is counted
+	// above only. Max is then the pools' MaxRunners added up (when each is
+	// known), and Cost the fixed part once plus each pool's nodes.
+	Pools []PoolStatsPool `json:"pools,omitempty"`
+}
+
+// PoolStatsPool is one hub pool's share of PoolStats: its descriptor, and its
+// own queue, runners, nodes and cost (whose FixedPerHour is 0: the hub's
+// fixed part is the whole pool's).
+type PoolStatsPool struct {
+	Name string `json:"name"`
+	PoolDescriptor
+	Queued      int               `json:"queued"`
+	Waiting     int               `json:"waiting"`
+	Starting    int               `json:"starting"`
+	Running     int               `json:"running"`
+	Nodes       int               `json:"nodes,omitempty"`
+	NodeRunners []PoolNodeRunners `json:"nodeRunners,omitempty"`
+	Cost        *PoolCostEstimate `json:"cost,omitempty"`
 }
 
 // PoolNodeRunners is a node and how many connected runners report being on it.

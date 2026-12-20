@@ -231,3 +231,25 @@ func TestRunnerLeavingWithoutAClonePushesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A runner names the pool it serves in its claim, and names none (the
+// hub's default pool) when it wasn't given one.
+func TestRunnerClaimsFromItsPool(t *testing.T) {
+	t.Parallel()
+	got := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req hubapi.PoolClaimRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		got <- req.Pool
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	for _, pool := range []string{"arm-kata", ""} {
+		if _, ok, err := claimOnce(context.Background(), Config{Hub: srv.URL, HTTP: srv.Client(), Secret: hubapi.RunnerSecretPrefix + "x", Pool: pool}, 0); ok || err != nil {
+			t.Fatalf("claim = %t, %v", ok, err)
+		}
+		if p := <-got; p != pool {
+			t.Errorf("claimed from %q, want %q", p, pool)
+		}
+	}
+}

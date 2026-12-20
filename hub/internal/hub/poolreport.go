@@ -489,7 +489,7 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 	f := PoolReportFilter{From: rng.from, To: rng.to}
 	for name, dst := range map[string]*string{
 		"repo": &f.Repo, "agent": &f.Label, "token": &f.TokenID, "status": &f.Status,
-		"left": &f.Left, "node": &f.Node, "arch": &f.Arch, "version": &f.Version,
+		"left": &f.Left, "node": &f.Node, "arch": &f.Arch, "version": &f.Version, "pool": &f.Pool,
 	} {
 		*dst = maxLen(q.Get(name), 500)
 	}
@@ -505,7 +505,9 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	rep := buildPoolReport(poolReportInput{Placements: placements, From: rng.from, To: rng.to, Loc: rng.loc, Week: rng.week, Now: now})
+	in := poolReportInput{Placements: placements, From: rng.from, To: rng.to, Loc: rng.loc, Week: rng.week, Now: now}
+	rep := buildPoolReport(in)
+	rep.Pools = poolsReport(in, s.pools())
 	if rep.Options, err = s.Store.ReportOptions(r.Context(), rng.from, rng.to); err != nil {
 		return err
 	}
@@ -528,9 +530,44 @@ func (s *Server) poolReport(w http.ResponseWriter, r *http.Request) error {
 	} else if !first.IsZero() {
 		rep.NodeLoad.Since = &first
 	}
-	rep.KeptDays, rep.MaxRunners = s.keptDays(), s.PoolMax
-	if s.PoolCost != nil {
-		rep.MaxNodes = s.PoolCost.MaxNodes
-	}
+	rep.KeptDays, rep.MaxRunners, rep.MaxNodes = s.keptDays(), s.poolMax(), s.poolMaxNodes()
 	return writeJSON(w, http.StatusOK, rep)
+}
+
+// poolsReport splits a report's placements by pool: each pool the hub
+// serves, in its order, then the others any placement was in, by name.
+// Each pool's figures are its own report's totals.
+func poolsReport(in poolReportInput, pools []HubPool) []hubapi.PoolReportPool {
+	byPool := map[string][]QueuedPlacement{}
+	for _, q := range in.Placements {
+		name := q.Pool
+		byPool[name] = append(byPool[name], q)
+	}
+	var others []string
+	for name := range byPool {
+		if !slices.ContainsFunc(pools, func(p HubPool) bool { return p.Name == name }) {
+			others = append(others, name)
+		}
+	}
+	slices.Sort(others)
+	for _, name := range others {
+		pools = append(pools, HubPool{Name: name})
+	}
+	out := make([]hubapi.PoolReportPool, 0, len(pools))
+	for i, hp := range pools {
+		in := in
+		in.Placements = byPool[hp.Name]
+		r := buildPoolReport(in)
+		p := hubapi.PoolReportPool{Name: hp.Name, Configured: i < len(pools)-len(others), PoolDescriptor: hp.PoolDescriptor,
+			Agents: r.Totals.Agents, Placements: r.Totals.Placements, Runs: r.Totals.Runs, RunSeconds: r.Totals.RunSeconds,
+			PeakRunners: r.Totals.PeakRunners, PeakNodes: r.Totals.PeakNodes}
+		for _, h := range r.Hours {
+			p.NodeHours += h.Nodes
+		}
+		if hp.Cost != nil {
+			p.Cost = float64(p.NodeHours) * hp.Cost.SpotPerHour
+		}
+		out = append(out, p)
+	}
+	return out
 }
