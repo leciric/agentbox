@@ -287,6 +287,7 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 		if err := (credentials.Store{Dir: d.paths.Credentials()}).SaveClaudeToken("default", "sk-ant-oat01-test"); err != nil {
 			t.Fatal(err)
 		}
+		fakeLeadTools(t, d)
 	}
 	say := func(d testDaemon, session, text string) {
 		t.Helper()
@@ -362,12 +363,20 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 			return nil
 		})
 	}()
-	time.Sleep(300 * time.Millisecond)
-	b.srv.sessionStatusChanged("hello-stack")
-	a.srv.sessionStatusChanged("hello-stack")
+	// Said again until Desk hears it: its subscription to events may not be
+	// up yet when the first is sent.
+	changed := func() {
+		b.srv.sessionStatusChanged("hello-stack")
+		a.srv.sessionStatusChanged("hello-stack")
+	}
+	changed()
+	again := time.NewTicker(100 * time.Millisecond)
+	defer again.Stop()
 	sawBoth := false
 	for deadline := time.After(10 * time.Second); !sawBoth; {
 		select {
+		case <-again.C:
+			changed()
 		case list := <-lists:
 			own, laptops := false, false
 			for _, ls := range list {

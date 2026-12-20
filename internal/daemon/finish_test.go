@@ -30,6 +30,19 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 	if err := creds.SaveClaudeToken("", "test-token"); err != nil {
 		t.Fatal(err)
 	}
+	fakeLeadTools(t, d)
+	lead, err := d.srv.manager(nil).EnsureLead(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lead
+}
+
+// fakeLeadTools installs a lead's Claude Code and its ACP adapter as stubs
+// that exit at once, complete enough that starting a lead never reinstalls
+// them from npm: a test that starts one makes no network call.
+func fakeLeadTools(t *testing.T, d testDaemon) {
+	t.Helper()
 	tools := d.paths.Tools()
 	for _, rel := range []string{
 		filepath.Join(".local", "bin", "claude"),
@@ -74,11 +87,6 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 			t.Fatal(err)
 		}
 	}
-	lead, err := d.srv.manager(nil).EnsureLead(ctx, project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return lead
 }
 
 // saidLast leaves an agent with the conversation a finished turn leaves: a
