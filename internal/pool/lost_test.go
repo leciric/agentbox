@@ -199,14 +199,17 @@ func TestReleasedNotVanishedWhenEndIsLate(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the released runner didn't exit")
 	}
+	// The runtime's watcher (KeepSocket) ends a placement whose runner said
+	// it was released as soon as the tunnel is down, so the placement may
+	// already be ended here: either way the hub must record it released.
 	deadline := time.Now().Add(5 * time.Second)
 	p, _ := s.c.Placement(ctx, s.p.ID)
-	for p.Status != hubapi.PoolClaimed && time.Now().Before(deadline) {
+	for p.Left != hubapi.PoolLeftReleased && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 		p, _ = s.c.Placement(ctx, s.p.ID)
 	}
-	if p.Status != hubapi.PoolClaimed || p.Left != hubapi.PoolLeftReleased {
-		t.Fatalf("tunnel down before the end: status %q, left %q, want claimed and released", p.Status, p.Left)
+	if p.Left != hubapi.PoolLeftReleased {
+		t.Fatalf("tunnel down before the end: status %q, left %q, want left released", p.Status, p.Left)
 	}
 	ended, err := s.c.End(ctx, s.p.ID)
 	if err != nil {
