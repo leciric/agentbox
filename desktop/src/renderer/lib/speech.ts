@@ -205,16 +205,18 @@ export function isNoVoiceError(error: string): boolean {
 export function waitForVoices(
   synth: Pick<SpeechSynthesis, 'getVoices' | 'addEventListener' | 'removeEventListener'>,
   timeoutMs = 1000,
+  schedule: (fn: () => void, ms: number) => unknown = setTimeout,
+  cancel: (handle: unknown) => void = (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 ): Promise<SpeechSynthesisVoice[]> {
   const now = synth.getVoices();
   if (now.length > 0) return Promise.resolve(now);
   return new Promise((resolve) => {
     const done = () => {
-      clearTimeout(timer);
+      cancel(timer);
       synth.removeEventListener('voiceschanged', done);
       resolve(synth.getVoices());
     };
-    const timer = setTimeout(done, timeoutMs);
+    const timer = schedule(done, timeoutMs);
     synth.addEventListener('voiceschanged', done);
   });
 }

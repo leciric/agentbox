@@ -85,9 +85,26 @@ test('isNoVoiceError flags the errors of a computer with no voice', () => {
   assert.equal(isNoVoiceError('network'), false);
 });
 
-test('waitForVoices returns at once with voices, and gives up after the timeout without', async () => {
+test('waitForVoices returns at once with voices, and gives up when the injected timer fires without', async () => {
   const some = { getVoices: () => [{}] as SpeechSynthesisVoice[], addEventListener() {}, removeEventListener() {} };
-  assert.equal((await waitForVoices(some, 5)).length, 1);
+  assert.equal((await waitForVoices(some)).length, 1);
+  let fire = () => {};
   const none = { getVoices: () => [] as SpeechSynthesisVoice[], addEventListener() {}, removeEventListener() {} };
-  assert.equal((await waitForVoices(none, 1)).length, 0);
+  const p = waitForVoices(none, 1000, (fn) => ((fire = fn), 1), () => {});
+  fire();
+  assert.equal((await p).length, 0);
+});
+
+test('waitForVoices resolves on voiceschanged, before the timer', async () => {
+  let voices: SpeechSynthesisVoice[] = [];
+  let changed = () => {};
+  const synth = {
+    getVoices: () => voices,
+    addEventListener: ((_: string, fn: () => void) => void (changed = fn)) as SpeechSynthesis['addEventListener'],
+    removeEventListener() {},
+  };
+  const p = waitForVoices(synth, 1000, () => 1, () => {});
+  voices = [{} as SpeechSynthesisVoice];
+  changed();
+  assert.equal((await p).length, 1);
 });
