@@ -233,6 +233,10 @@ labels=$(render --set runnerSecret.existingSecret=x --set 'runner.podLabels.agen
 if grep -qE '^ +agentbox.io/pool: "?x"?$' <<<"$labels"; then fail 'runner.podLabels overrides or duplicates the pool label'; fi
 grep -qE '^ +team: "?y"?$' <<<"$labels" || fail 'runner.podLabels is dropped'
 grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF '\"nodeSize\":\"Standard_D8pds_v6\"' || fail 'the spaces pool is not D8pds_v6'
+grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -qF '\"default\":true,\"description\":\"Everyday agents' || fail 'the spaces pool is not marked default'
+[ "$(grep -A1 'name: AGENTBOX_HUB_POOLS$' <<<"$hub" | grep -oF '\"default\":true' | wc -l)" -eq 1 ] || fail 'the example marks other than one default pool'
+expect_refusal 'at most one pool is the default' --set 'runner.pools[0].name=a' --set 'runner.pools[0].default=true' --set 'runner.pools[1].name=b' --set 'runner.pools[1].default=true'
+expect_refusal '/runner/pools/0/default' --set 'runner.pools[0].name=a' --set-string 'runner.pools[0].default=yes'
 expect_refusal 'named twice' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=a'
 expect_refusal '/runner/pools/0/name' --set 'runner.pools[0].name=Kata'
 expect_refusal 'have the ScaledJob' --set 'runner.pools[0].name=a' --set 'runner.pools[1].name=default' --set 'runner.pools[0].scaledJobName=ci-agentbox-pool-runner'

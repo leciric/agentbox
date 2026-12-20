@@ -172,6 +172,7 @@
             "additionalProperties": false,
             "properties": {
               "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,18}[a-z0-9])?$" },
+              "default": { "type": "boolean" },
               "scaledJobName": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$" },
               "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
               "tolerations": { "type": "array", "items": { "type": "object" } },

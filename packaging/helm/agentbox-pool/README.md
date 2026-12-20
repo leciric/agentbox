@@ -188,6 +188,9 @@ nodes in `descriptor.cost`, and the chart adds that pool's requests.
 Left empty, `runner.*` is one pool named `default`, rendered as before. A pool
 that was the single pool keeps its old ScaledJob with `scaledJobName`: a new
 name deletes the old ScaledJob and the runner Jobs at work with it.
+`default: true` marks the pool that placements and runners naming no pool go
+to, older daemons' included; at most one pool sets it, and with none the first
+listed is the default.
 
 A pool on Kata (`runtimeClassName: kata-vm-isolation`, AKS Pod Sandboxing) needs
 a memory limit, since Kata sizes each pod's VM from its limits; the trade-off is

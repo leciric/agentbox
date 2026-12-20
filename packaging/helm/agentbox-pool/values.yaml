@@ -468,6 +468,9 @@ runner:
   #
   # An entry's keys, all optional but name:
   #   name: lowercase letters, digits and '-', at most 20 characters.
+  #   default: true on the pool that placements and runners naming no pool
+  #     go to (an app or daemon that predates pools, or picks none). At most
+  #     one pool sets it; with none, the first listed is the default.
   #   nodeSelector, tolerations, affinity, runtimeClassName, resources:
   #     REPLACE runner.*'s whole value when present (a merged nodeSelector
   #     would keep runner.nodeSelector's arch), and are runner.*'s when absent.

@@ -59,6 +59,8 @@ runner:
 
   pools:
     - name: spaces
+      # Where a placement naming no pool goes, older daemons' included.
+      default: true
       # The ScaledJob this pool had as the single pool, kept: a new name would
       # delete the old one and the runner Jobs at work with it.
       scaledJobName: agentbox-pool-runner

@@ -155,6 +155,12 @@ would keep runner.*'s arm64); docker is merged over runner.docker.
 {{- fail (printf "runner.pools: %q is named twice" $name) -}}
 {{- end -}}
 {{- $_ := set $seen $name true -}}
+{{- if $p.default -}}
+{{- with $seen.defaultPool -}}
+{{- fail (printf "runner.pools: %q and %q both set default: at most one pool is the default" . $name) -}}
+{{- end -}}
+{{- $_ := set $seen "defaultPool" $name -}}
+{{- end -}}
 {{- $scaledJob := $p.scaledJobName | default (ternary (printf "%s-runner" $fullname) (printf "%s-runner-%s" $fullname $name) (eq $name "default")) -}}
 {{- if hasKey $seen (printf "scaledJob/%s" $scaledJob) -}}
 {{- fail (printf "runner.pools: two pools have the ScaledJob %q" $scaledJob) -}}
@@ -180,6 +186,7 @@ would keep runner.*'s arm64); docker is merged over runner.docker.
 {{- end -}}
 {{- $out = append $out (dict
     "name" $name
+    "default" (not (not $p.default))
     "scaledJob" $scaledJob
     "pendingQuery" (ternary (printf "?pool=%s" $name) "" $named)
     "nodeSelector" $nodeSelector
@@ -196,7 +203,7 @@ would keep runner.*'s arm64); docker is merged over runner.docker.
 
 {{/*
 What the hub is told about its pools (AGENTBOX_HUB_POOLS, hub.ParsePools):
-name, maxRunners and the descriptor's description, arch, isolation, spot,
+name, default (only when true), maxRunners and the descriptor's description, arch, isolation, spot,
 nodeSize and cost. A cost gets "runner", the pool's own requests as runner.yaml
 makes them, as strings (a NodeCost's quantities are), so that the hub works out
 how many of this pool's runners fit on one of its nodes.
@@ -206,6 +213,7 @@ how many of this pool's runners fit on one of its nodes.
 {{- range $pool := include "agentbox-pool.runnerPools" . | fromJsonArray -}}
 {{- $d := $pool.descriptor -}}
 {{- $p := dict "name" $pool.name "maxRunners" (int $pool.maxReplicaCount) -}}
+{{- if $pool.default }}{{ $_ := set $p "default" true }}{{ end -}}
 {{- range $k := list "description" "arch" "isolation" "spot" "nodeSize" -}}
 {{- if hasKey $d $k }}{{ $_ := set $p $k (index $d $k) }}{{ end -}}
 {{- end -}}
