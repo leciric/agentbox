@@ -186,7 +186,7 @@ func TestSaveScreenshotKeepsTheDisplaysSize(t *testing.T) {
 	if _, err := odd.saveScreenshot(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := odd.Media.List(); len(e) != 1 || e[0].Item.Width != 0 {
+	if e, _ := odd.Media.List(); len(e) != 1 || e[0].Width != 0 {
 		t.Errorf("kept %+v", e)
 	}
 }
