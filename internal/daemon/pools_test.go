@@ -252,3 +252,28 @@ func TestPoolsConnectToANamedHubPool(t *testing.T) {
 		t.Fatalf("Pools = %+v, %v", pools, err)
 	}
 }
+
+// Discovering lists a hub's pools for the token, saving nothing; a hub older
+// than named pools has one, unnamed.
+func TestPoolsDiscover(t *testing.T) {
+	t.Parallel()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	ctx := context.Background()
+	hub := hubtest.New(t)
+	found, err := d.client.HubPools(ctx, api.HubPoolsRequest{Hub: hub.URL, Token: hub.PoolToken()})
+	if err != nil || !found.Legacy || len(found.Pools) != 1 {
+		t.Errorf("a hub with one unnamed pool = %+v, %v", found, err)
+	}
+	desc := hubapi.PoolDescriptor{Arch: "amd64", Isolation: hubapi.PoolIsolationKata, Spot: true, NodeSize: "Standard_D16ds_v5", MaxRunners: 8}
+	hub.SetPools([]hubapi.PoolInfo{{Name: hubapi.PoolDefault}, {Name: "kata", PoolDescriptor: desc, Running: 3, Queued: 2}})
+	found, err = d.client.HubPools(ctx, api.HubPoolsRequest{Hub: hub.URL, Token: hub.PoolToken()})
+	if err != nil || found.Legacy || len(found.Pools) != 2 || found.Pools[1].PoolDescriptor != desc || found.Pools[1].Queued != 2 {
+		t.Fatalf("HubPools = %+v, %v", found, err)
+	}
+	if _, err := d.client.HubPools(ctx, api.HubPoolsRequest{Hub: hub.URL, Token: "nope"}); err == nil {
+		t.Error("discovering with a token that isn't a pool's worked")
+	}
+	if pools, err := d.client.Pools(ctx); err != nil || len(pools) != 0 {
+		t.Errorf("discovering saved pools: %+v, %v", pools, err)
+	}
+}

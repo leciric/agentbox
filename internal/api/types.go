@@ -5615,6 +5615,21 @@ type Pool struct {
 	InfoError string       `json:"infoError,omitempty"`
 }
 
+// HubPoolsRequest is POST /v1/pools/discover: the pools a hub serves to a
+// pool token, before any is connected, for choosing which to add.
+type HubPoolsRequest struct {
+	Hub   string `json:"hub"`
+	Token string `json:"token"`
+}
+
+// HubPools is POST /v1/pools/discover's answer. Legacy says the hub
+// predates naming its pools: it has one, the default, which Pools then
+// holds with an empty name.
+type HubPools struct {
+	Pools  []HubPoolInfo `json:"pools"`
+	Legacy bool          `json:"legacy,omitempty"`
+}
+
 // PoolBenchRequest is POST /v1/agents/{project}/{agent}/pool-bench: time what
 // a user waits for with a pool agent, from the daemon, reading only.
 type PoolBenchRequest struct {

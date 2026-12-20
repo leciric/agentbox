@@ -3506,6 +3506,16 @@ export interface Pool {
   infoError?: string;
 }
 
+export interface HubPoolsRequest {
+  hub: string;
+  token: string;
+}
+
+export interface HubPools {
+  pools: PoolInfo[];
+  legacy?: boolean;
+}
+
 export interface PoolConnectRequest {
   hub: string;
   token: string;

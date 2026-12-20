@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
+	"agentbox/hubapi"
 	"agentbox/internal/api"
 	"agentbox/internal/features"
 	"agentbox/internal/mcp"
@@ -650,9 +652,10 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 			"status and agents; the connected ones are your tools too (mcp__<name>__*). A missing secret or connector is the user's " +
 			"to add, in the project's Settings: never ask for a value in this chat. issues: open GitHub issues and which agent has each. " +
 			"machines: your hub account's other machines, and the computers of paired AgentBoxes this project is shared with, and whether each is reachable and has this project. " +
+			"pools: the pools this project's agents may run on, by hub, each with its arch, isolation (Kata or runc), Spot, node size and load. " +
 			"features: what AgentBox does, where it is and its tool or command, matching query; offer, before suggesting one, says if it was already.",
 		Schema: object([]string{"kind"}, map[string]any{
-			"kind":  choiceOf("what to list", "accounts", "secrets", "connectors", "issues", "machines", "features"),
+			"kind":  choiceOf("what to list", "accounts", "secrets", "connectors", "issues", "machines", "pools", "features"),
 			"query": str("features: the user's words"),
 			"offer": str("features: the name of one you'd suggest"),
 		}),
@@ -706,10 +709,99 @@ func resourcesTool(ctx context.Context, c *api.Client) mcp.Tool {
 					return "", err
 				}
 				return describeMachines(machines), nil
+			case "pools":
+				pools, err := c.ProjectPools(ctx)
+				if err != nil {
+					return "", err
+				}
+				p, err := c.ProjectSelf(ctx)
+				if err != nil {
+					return "", err
+				}
+				return describePools(pools, p), nil
 			}
-			return "", fmt.Errorf("kind is %q: it is accounts, secrets, connectors, issues, machines or features", in.Kind)
+			return "", fmt.Errorf("kind is %q: it is accounts, secrets, connectors, issues, machines, pools or features", in.Kind)
 		},
 	}
+}
+
+// describePools lists the pools for list_resources, grouped by hub: each
+// one's placement, what its machines are, its load now, and whether this
+// project may use it, with the project's default first.
+func describePools(pools []api.Pool, p api.Project) string {
+	if len(pools) == 0 {
+		return "No pool is connected: agents run on this machine (\"local\")."
+	}
+	var b strings.Builder
+	def := p.Placement
+	if def == "" {
+		def = "local"
+	}
+	fmt.Fprintf(&b, "This project's default placement: %s.\n", def)
+	byHub := map[string][]api.Pool{}
+	var hubs []string
+	for _, pl := range pools {
+		if _, ok := byHub[pl.Hub]; !ok {
+			hubs = append(hubs, pl.Hub)
+		}
+		byHub[pl.Hub] = append(byHub[pl.Hub], pl)
+	}
+	for _, hub := range hubs {
+		fmt.Fprintf(&b, "Hub %s:\n", hub)
+		for _, pl := range byHub[hub] {
+			fmt.Fprintf(&b, "- pool:%s", pl.Name)
+			if pl.HubPool != "" {
+				fmt.Fprintf(&b, " (the hub's %s)", pl.HubPool)
+			}
+			if d := poolDescriptor(pl.Info); d != "" {
+				b.WriteString(": " + d)
+			} else if pl.InfoError != "" {
+				b.WriteString(": the hub didn't say what it is (" + pl.InfoError + ")")
+			}
+			if !slices.Contains(pl.Projects, p.Name) {
+				b.WriteString("; not open to this project (the user chooses it in the project's settings)")
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+// poolDescriptor is what a hub's pool is, in words: "x86, Kata, Spot,
+// Standard_D16ds_v5, 3 running, 1 queued, at most 10".
+func poolDescriptor(info *api.HubPoolInfo) string {
+	if info == nil {
+		return ""
+	}
+	var parts []string
+	switch info.Arch {
+	case "amd64":
+		parts = append(parts, "x86 (amd64)")
+	case "":
+	default:
+		parts = append(parts, info.Arch)
+	}
+	switch info.Isolation {
+	case hubapi.PoolIsolationKata:
+		parts = append(parts, "Kata (a VM per agent)")
+	case hubapi.PoolIsolationRunc:
+		parts = append(parts, "runc")
+	}
+	if info.Spot {
+		parts = append(parts, "Spot (may be interrupted)")
+	}
+	if info.NodeSize != "" {
+		parts = append(parts, info.NodeSize)
+	}
+	load := fmt.Sprintf("%d running, %d queued", info.Running, info.Queued)
+	if info.MaxRunners > 0 {
+		load += fmt.Sprintf(", at most %d", info.MaxRunners)
+	}
+	parts = append(parts, load)
+	if info.Description != "" {
+		parts = append(parts, info.Description)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // describeMachines lists the other machines a lead can direct agents on, for

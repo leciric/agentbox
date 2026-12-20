@@ -1816,6 +1816,7 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/remote/pair", s.pairRemote)
 	// The pools agents can run on, through a hub (pools.go).
 	h("GET /v1/pools", s.listPools)
+	h("POST /v1/pools/discover", s.discoverPools)
 	h("PUT /v1/pools/{name}", s.connectPool)
 	h("DELETE /v1/pools/{name}", s.disconnectPool)
 	h("PUT /v1/pools/{name}/projects", s.setPoolProjects)
