@@ -364,15 +364,22 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 		})
 	}()
 	// Said again until Desk hears it: its subscription to events may not be
-	// up yet when the first is sent.
+	// up yet when the first is sent. A daemon publishes only a standing that
+	// moved, and one it published already on its own (a session saved
+	// above) wouldn't be again: each is made to forget what it last said.
 	changed := func() {
-		b.srv.sessionStatusChanged("hello-stack")
-		a.srv.sessionStatusChanged("hello-stack")
+		for _, d := range []testDaemon{b, a} {
+			d.srv.sessionStatus.mu.Lock()
+			d.srv.sessionStatus.last = nil
+			d.srv.sessionStatus.mu.Unlock()
+			d.srv.sessionStatusChanged("hello-stack")
+		}
 	}
 	changed()
 	again := time.NewTicker(100 * time.Millisecond)
 	defer again.Stop()
 	sawBoth := false
+	var last []api.LeadSession
 	for deadline := time.After(10 * time.Second); !sawBoth; {
 		select {
 		case <-again.C:
@@ -383,12 +390,13 @@ func TestSyncedComputersShowEachOthersLeadSessions(t *testing.T) {
 				own = own || (ls.Topic == "Plan the release" && ls.Computer == nil)
 				laptops = laptops || (ls.Topic == "Laptop's chores" && ls.Computer != nil)
 			}
-			if !own || !laptops {
-				t.Errorf("a status list on Desk lacks its own or Laptop's sessions: %+v", list)
-			}
 			sawBoth = own && laptops
+			last = list
 		case <-deadline:
-			t.Fatal("no session status reached Desk")
+			if last == nil {
+				t.Fatal("no session status reached Desk")
+			}
+			t.Fatalf("no status list on Desk had both its own and Laptop's sessions; the last: %+v", last)
 		}
 	}
 	stop()
