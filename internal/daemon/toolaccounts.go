@@ -178,7 +178,7 @@ func (s *Server) followToolAccounts(ctx context.Context, project string) {
 			s.logf("moving the %s chat to its %s account: %v", lead.Ref(), credentials.ToolName(lead.AI), err)
 			continue
 		}
-		s.chat.AccountChanged(moved)
+		s.accountChanged(moved)
 	}
 }
 

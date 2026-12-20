@@ -135,7 +135,7 @@ func (s *Server) setChatRunner(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		s.chat.AccountChanged(moved)
+		s.accountChanged(moved)
 		if session, err = s.chat.Session(moved); err != nil {
 			return err
 		}

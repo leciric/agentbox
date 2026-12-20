@@ -222,3 +222,75 @@ func TestAChatWithNoAdapterJustTakesTheAccount(t *testing.T) {
 		t.Errorf("launched on %q, want new", got)
 	}
 }
+
+// TestALimitedChatWithBackgroundWorkRestartsOnItsNewAccount is the lead that
+// hit its 5-hour limit while a loop it had started ran in the background, and
+// that the user then moved to another account: the move said it restarted
+// "before its next turn", but a restart was refused while the background work
+// ran, so every message went to the old account's adapter, failed on the old
+// limit at once, and — the old account's tries already used up — stopped
+// waiting again. The move now resets the old account's limit and tries, and
+// the next turn restarts on the new account, ending the background work and
+// saying so, rather than waiting on it for ever.
+func TestALimitedChatWithBackgroundWorkRestartsOnItsNewAccount(t *testing.T) {
+	t.Parallel()
+	f := newFakeTool(func(f *fakeTool, s, text string) acp.PromptResponse {
+		if text == "watch" {
+			return watchingTurn(f, s, text)
+		}
+		return answerHello(f, s, text)
+	})
+	f.resume = true
+	m, clock := limitManager(t, f)
+	a := testAgent
+	a.ClaudeAccount = "old"
+	if _, err := m.Send(a, "watch"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, a, "the watching turn", func(th api.ChatThread) bool {
+		return len(th.Session.Background) == 1 && th.Session.State != api.ChatRunning
+	})
+
+	// The old account's limit, waited out until AgentBox gives up.
+	f.setPromptErr(limitErr)
+	if _, err := m.Send(a, "go"); err != nil {
+		t.Fatal(err)
+	}
+	waitThread(t, m, a, "the turn to fail", turnsEnded(2))
+	for try := 1; try <= resumeAttempts; try++ {
+		wait, _ := clock.waiting()
+		clock.advance(wait)
+		waitThread(t, m, a, "another try", turnsEnded(try+2))
+	}
+	if th, _ := m.Thread(a); !th.Session.Limited || th.Session.ResumeAt != nil || len(th.Session.Background) != 1 {
+		t.Fatalf("not the stuck chat of the report: %+v", th.Session)
+	}
+
+	f.setPromptErr(nil) // the new account has no limit
+	a.ClaudeAccount = "new"
+	note := m.AccountChanged(a)
+	if !strings.Contains(note, "before its next turn") || !strings.Contains(note, "Watch CI run 42") {
+		t.Errorf("AccountChanged said %q, want it to name the background work its restart ends", note)
+	}
+	th, _ := m.Thread(a)
+	if th.Session.Limited || th.Session.LimitedUntil != nil || th.Session.ResumeAt != nil {
+		t.Errorf("the old account's limit stayed on the session: %+v", th.Session)
+	}
+
+	if _, err := m.Send(a, "continue"); err != nil {
+		t.Fatal(err)
+	}
+	th = waitThread(t, m, a, "the turn on the new account", turnsEnded(resumeAttempts+3))
+	checkMoved(t, f, th)
+	if last := th.Items[len(th.Items)-1]; last.Kind != "assistant" || last.Text != "Hello" {
+		t.Errorf("the last item is %+v", last)
+	}
+	if th.Session.Limited || len(th.Session.Background) != 0 {
+		t.Errorf("after the move: %+v", th.Session)
+	}
+	if !slices.ContainsFunc(th.Items, func(it api.ChatItem) bool {
+		return it.Kind == "notice" && strings.Contains(it.Text, "ends what it had running in the background")
+	}) {
+		t.Errorf("no notice says the restart ended the background work: %v", kinds(th))
+	}
+}

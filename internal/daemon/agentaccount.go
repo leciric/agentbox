@@ -29,22 +29,33 @@ func (s *Server) switchAgentAccount(ctx context.Context, a state.Agent, want age
 	if s.chat.Busy(a) {
 		return a, "", fmt.Errorf("%s is in the middle of a turn: switch its account once the turn ends, or once it stops on its usage limit", a.Name)
 	}
-	limited := false
-	if session, err := s.chat.Session(a); err == nil {
-		limited = session.Limited
-	}
 	moved, err := s.manager(s.cfg.Log).SetAccount(ctx, a, want)
 	if err != nil {
 		return a, "", err
 	}
-	note := s.chat.AccountChanged(moved)
-	if limited && s.chat.Busy(moved) {
-		// The turn waiting out the old account's limit carries on now.
-		s.setOutcome(moved, "", "")
-	}
+	note := s.accountChanged(moved)
 	s.logf("Moved %s to the %s account %s", a.Ref(), agent.ChatAdapters[a.AI].Tool, accountOf(moved))
 	s.events.publish(api.EventAgent, api.AgentChange{Ref: a.Ref()})
 	return moved, note, nil
+}
+
+// accountChanged tells the chat that a, an agent or a lead, now runs on the
+// account its row names (chat.Manager.AccountChanged), and takes the old
+// account's usage-limit pause off it once the chat has dropped that limit:
+// the limit was the old account's, and a "limited" left on the agent would
+// say it still waits on it. It returns the chat's notice.
+func (s *Server) accountChanged(a state.Agent) string {
+	s.mu.Lock()
+	wasLimited := s.outcomes[a.Ref()].kind == api.AgentOutcomeLimited
+	s.mu.Unlock()
+	note := s.chat.AccountChanged(a)
+	if !wasLimited {
+		return note
+	}
+	if session, err := s.chat.Session(a); err == nil && !session.Limited {
+		s.setOutcome(a, "", "")
+	}
+	return note
 }
 
 // accountOf is the account an agent's tool runs on, as the lead and the log
