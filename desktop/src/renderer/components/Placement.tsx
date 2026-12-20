@@ -100,7 +100,7 @@ export function PlacementPicker({
                         <span className="flex min-w-0 flex-col">
                           <span className="truncate text-primary">{o.name}</span>
                           {(o.unavailable || o.detail) && (
-                            <span className={cn('truncate text-caption', o.unavailable ? 'text-amber-300' : 'text-subtle')} title={o.unavailable ?? o.detail}>
+                            <span className={cn('text-caption leading-snug', o.unavailable ? 'text-amber-300' : 'text-subtle')} title={o.unavailable ?? o.detail}>
                               {o.unavailable ?? o.detail}
                             </span>
                           )}

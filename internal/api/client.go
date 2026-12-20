@@ -1837,7 +1837,6 @@ func (c *Client) Pools(ctx context.Context) ([]Pool, error) {
 	return out, c.do(ctx, http.MethodGet, "/v1/pools", nil, &out)
 }
 
-// ConnectPool saves a pool, after checking that its hub answers.
 // HubPools lists the pools a hub serves to a pool token, before connecting
 // any.
 func (c *Client) HubPools(ctx context.Context, req HubPoolsRequest) (HubPools, error) {
@@ -1845,6 +1844,7 @@ func (c *Client) HubPools(ctx context.Context, req HubPoolsRequest) (HubPools, e
 	return out, c.do(ctx, http.MethodPost, "/v1/pools/discover", req, &out)
 }
 
+// ConnectPool saves a pool, after checking that its hub answers.
 func (c *Client) ConnectPool(ctx context.Context, name string, req PoolConnectRequest) (Pool, error) {
 	var out Pool
 	return out, c.do(ctx, http.MethodPut, "/v1/pools/"+url.PathEscape(name), req, &out)
