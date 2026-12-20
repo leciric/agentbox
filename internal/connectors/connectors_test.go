@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,9 +22,38 @@ import (
 	"agentbox/internal/state"
 )
 
+// stateTemplate is a migrated, empty database, built once per test binary and
+// copied for each service: state.Open otherwise runs every migration for each
+// of the package's tests, which dominates their time.
+var stateTemplate = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "agentbox-connectors-template")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "template.db")
+	st, err := state.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = st.Close() }()
+	// Fold the WAL into the main file, so that file alone carries everything.
+	if _, err := st.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
 func newService(t *testing.T) *Service {
 	t.Helper()
 	dir := t.TempDir()
+	tmpl, err := stateTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.db"), tmpl, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	st, err := state.Open(filepath.Join(dir, "state.db"))
 	if err != nil {
 		t.Fatal(err)

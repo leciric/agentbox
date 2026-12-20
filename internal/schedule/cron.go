@@ -145,7 +145,7 @@ func (c CronExpr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 				if c.minute&(1<<m) == 0 {
 					continue
 				}
-				t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+				t := wallTime(day, h, m, loc)
 				if t.After(after) {
 					return t, true
 				}
@@ -153,6 +153,20 @@ func (c CronExpr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// wallTime is the clock showing h:m on day in loc. When that time doesn't
+// exist because the clocks skip it, time.Date puts it before the gap (02:30
+// becomes 01:30); it is read with the offset in force before the gap instead,
+// which lands after the gap (03:30), as Next promises.
+func wallTime(day time.Time, h, m int, loc *time.Location) time.Time {
+	t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+	if t.Hour() == h && t.Minute() == m {
+		return t
+	}
+	_, offset := t.Zone()
+	wall := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, time.UTC)
+	return wall.Add(-time.Duration(offset) * time.Second).In(loc)
 }
 
 func (c CronExpr) matchesDay(day time.Time) bool {
