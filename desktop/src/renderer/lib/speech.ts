@@ -193,3 +193,28 @@ export function formatBytes(n: number): string {
   if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
   return `${Math.max(1, Math.round(n / 1e3))} kB`;
 }
+
+// isNoVoiceError is whether a speechSynthesis error means the computer has no
+// system voice to speak with (Linux without speech-dispatcher).
+export function isNoVoiceError(error: string): boolean {
+  return error === 'synthesis-failed' || error === 'synthesis-unavailable';
+}
+
+// waitForVoices is the browser's voices, waiting up to timeoutMs for them to
+// arrive when there are none yet.
+export function waitForVoices(
+  synth: Pick<SpeechSynthesis, 'getVoices' | 'addEventListener' | 'removeEventListener'>,
+  timeoutMs = 1000,
+): Promise<SpeechSynthesisVoice[]> {
+  const now = synth.getVoices();
+  if (now.length > 0) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      synth.removeEventListener('voiceschanged', done);
+      resolve(synth.getVoices());
+    };
+    const timer = setTimeout(done, timeoutMs);
+    synth.addEventListener('voiceschanged', done);
+  });
+}

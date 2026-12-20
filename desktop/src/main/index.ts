@@ -82,6 +82,8 @@ registerMediaScheme();
 registerBrowserKeys();
 registerBrowserCookies(ipcMain);
 enableShortcutPortal();
+// Chromium's speechSynthesis has no voices on Linux without this (and speech-dispatcher).
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher');
 
 // Each window is on a computer of its own (windows.ts); what a window asks is
 // asked of its computer. A request from no window (there are none) goes to

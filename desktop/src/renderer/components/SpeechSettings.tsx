@@ -283,6 +283,7 @@ export function ReadAloudVoice() {
       settings: s.settings,
       language,
       codeBlock: '',
+      noVoice: t('chat.readAloud.noVoice'),
       onError: (message) => toast.error(t('chat.readAloud.failed', { message })),
     });
   };
@@ -325,6 +326,7 @@ export function ReadAloudVoice() {
           </Select>
         </div>
       )}
+      {s.settings.voice === 'system' && system.length === 0 && <SettingNote tone="warning">{t('speech.voice.noSystem')}</SettingNote>}
       {s.settings.voice !== 'system' && !s.readAloud && <SettingNote tone="warning">{t('speech.voice.notReady')}</SettingNote>}
     </SettingRow>
   );
