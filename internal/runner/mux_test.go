@@ -15,7 +15,7 @@ import (
 
 // open writes open on a stream served by serveStream and answers the
 // runner's answer line (nil: going ahead) and the client's end of the stream.
-func openStream(t *testing.T, r *runner, open runnerapi.MuxOpen) (error, *bufio.Reader, net.Conn) {
+func openStream(t *testing.T, r *runner, open runnerapi.MuxOpen) (*bufio.Reader, net.Conn, error) {
 	t.Helper()
 	client, server := net.Pipe()
 	t.Cleanup(func() { _ = client.Close() })
@@ -24,7 +24,7 @@ func openStream(t *testing.T, r *runner, open runnerapi.MuxOpen) (error, *bufio.
 		t.Fatal(err)
 	}
 	br := bufio.NewReader(client)
-	return runnerapi.ReadMuxAnswer(br), br, client
+	return br, client, runnerapi.ReadMuxAnswer(br)
 }
 
 func TestServeStreamRefusals(t *testing.T) {
@@ -42,7 +42,7 @@ func TestServeStreamRefusals(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			err, _, _ := openStream(t, &runner{}, tc.open)
+			_, _, err := openStream(t, &runner{}, tc.open)
 			if err == nil || (tc.want != nil && err.Error() != tc.want.Error()) {
 				t.Errorf("answer = %v, want %v", err, tc.want)
 			}
@@ -74,7 +74,7 @@ func TestServeStreamDialBridgesToAPort(t *testing.T) {
 		}
 	}()
 	port := ln.Addr().(*net.TCPAddr).Port
-	err, br, client := openStream(t, &runner{}, runnerapi.MuxOpen{Op: runnerapi.MuxDial, Port: port})
+	br, client, err := openStream(t, &runner{}, runnerapi.MuxOpen{Op: runnerapi.MuxDial, Port: port})
 	if err != nil {
 		t.Fatalf("answer: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestServeStreamDialBridgesToAPort(t *testing.T) {
 	dead, _ := net.Listen("tcp", "127.0.0.1:0")
 	deadPort := dead.Addr().(*net.TCPAddr).Port
 	_ = dead.Close()
-	if err, _, _ := openStream(t, &runner{}, runnerapi.MuxOpen{Op: runnerapi.MuxDial, Port: deadPort}); err == nil {
+	if _, _, err := openStream(t, &runner{}, runnerapi.MuxOpen{Op: runnerapi.MuxDial, Port: deadPort}); err == nil {
 		t.Error("a dial to a closed port went ahead")
 	}
 }
