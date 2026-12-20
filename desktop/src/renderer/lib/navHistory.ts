@@ -34,3 +34,18 @@ export function goForward<T>(h: NavHistory<T>, cap = NAV_CAP): NavHistory<T> {
   if (!h.forward.length) return h;
   return { back: [...h.back, h.present].slice(-cap), present: h.forward[0], forward: h.forward.slice(1) };
 }
+
+// sameStructure compares plain data by value, whatever order its keys are in;
+// a key holding undefined is the same as a missing one. ignore names top-level
+// keys to leave out (a view's inner tab).
+export function sameStructure(a: unknown, b: unknown, ignore: readonly string[] = []): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => sameStructure(x, b[i]));
+  }
+  const keys = (o: object) => Object.entries(o).filter(([k, v]) => v !== undefined && !ignore.includes(k)).map(([k]) => k);
+  const ka = keys(a);
+  if (ka.length !== keys(b).length) return false;
+  return ka.every((k) => k in b && sameStructure((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}

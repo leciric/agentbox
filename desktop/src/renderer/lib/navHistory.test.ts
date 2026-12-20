@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canBack, canForward, goBack, goForward, NAV_CAP, startHistory, visit } from './navHistory.ts';
+import { canBack, canForward, goBack, goForward, NAV_CAP, sameStructure, startHistory, visit } from './navHistory.ts';
 
 const run = (...pages: string[]) => pages.slice(1).reduce((h, p) => visit(h, p), startHistory(pages[0]));
 
@@ -61,4 +61,21 @@ test('going back many times never grows forward past the cap', () => {
   let h = run(...Array.from({ length: NAV_CAP + 5 }, (_, i) => `p${i}`));
   while (canBack(h)) h = goBack(h);
   assert.ok(h.forward.length <= NAV_CAP);
+});
+
+test('sameStructure ignores key order, undefined keys and ignored keys', () => {
+  assert.equal(sameStructure({ kind: 'project', project: 'p' }, { project: 'p', kind: 'project' }), true);
+  assert.equal(sameStructure({ kind: 'work', filter: { a: 1, b: [1, 2] } }, { filter: { b: [1, 2], a: 1 }, kind: 'work' }), true);
+  assert.equal(sameStructure({ kind: 'work', project: undefined }, { kind: 'work' }), true);
+  assert.equal(sameStructure({ kind: 'agent', ref: 'a', tab: 'chat' }, { ref: 'a', kind: 'agent' }, ['tab']), true);
+});
+
+test('sameStructure tells different data apart', () => {
+  assert.equal(sameStructure({ kind: 'project', project: 'p' }, { kind: 'project', project: 'q' }), false);
+  assert.equal(sameStructure({ kind: 'work' }, { kind: 'work', project: 'p' }), false);
+  assert.equal(sameStructure({ a: 1 }, { b: 1 }), false);
+  assert.equal(sameStructure({ f: [1, 2] }, { f: [2, 1] }), false);
+  assert.equal(sameStructure({ f: [1] }, { f: { 0: 1 } }), false);
+  assert.equal(sameStructure({ a: null }, { a: {} }), false);
+  assert.equal(sameStructure({ ref: 'a', tab: 'x' }, { ref: 'b', tab: 'x' }, ['tab']), false);
 });

@@ -1,4 +1,4 @@
-import { goBack, goForward, startHistory, visit } from "./lib/navHistory";
+import { goBack, goForward, sameStructure, startHistory, visit } from "./lib/navHistory";
 import { keyDirection, mouseDirection, type NavDirection, type NavKey } from "./lib/navInput";
 import { startPresence, usePresence } from "./lib/presence";
 import { loadHere, setHere, startHere } from "./lib/here";
@@ -122,7 +122,7 @@ export type View =
 // the app last closed, or what was opened in a new window (lib/windows.ts); in
 // the dev preview (dev/preview.tsx's ?app=), where a scenario points.
 // Two views are the same page unless more than an inner tab differs.
-const sameView = (a: View, b: View) => JSON.stringify({ ...a, tab: undefined }) === JSON.stringify({ ...b, tab: undefined });
+const sameView = (a: View, b: View) => sameStructure(a, b, ["tab"]);
 
 export function App({ initial }: { initial?: View } = {}) {
   const t = useT();
