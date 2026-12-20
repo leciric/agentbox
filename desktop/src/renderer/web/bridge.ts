@@ -163,6 +163,7 @@ export const webBridge: Bridge & { web: true; lan: boolean } = {
   lan,
   // A browser has its own back and forward.
   nav: { onGo: () => () => {} },
+  platform: /Mac/i.test(navigator.userAgent) ? 'darwin' : 'other',
   hostPower: async () => ({ onBattery: false }),
   onHostPower: () => () => {},
   keepAwake: async () => {},

@@ -141,7 +141,7 @@ export function App({ initial }: { initial?: View } = {}) {
   }, []);
   useEffect(() => window.agentbox.nav.onGo(go), [go]);
   useEffect(() => {
-    const platform = /Mac/i.test(navigator.platform) ? 'darwin' : 'other';
+    const platform = window.agentbox.platform;
     const onUp = (e: MouseEvent) => {
       const d = mouseDirection(e.button);
       if (!d) return;
