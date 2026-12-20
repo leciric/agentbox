@@ -175,6 +175,29 @@ credentials. The agent runs code a model wrote, with sudo. Only turn it on with
 tainted so nothing else is scheduled there, and a namespace whose Pod Security
 level allows privileged pods. See `ci/runner-docker.yaml`.
 
+## Several runner pools
+
+`runner.pools` makes one KEDA ScaledJob per entry, each with its own node
+selector, tolerations, affinity, `runtimeClassName`, resources, Docker and
+`maxReplicaCount`. Each polls the hub's `/v1/pool/pending?pool=<name>`, its
+runners get `AGENTBOX_RUNNER_POOL=<name>`, and the hub gets every pool's name,
+size and descriptor (description, arch, isolation `runc` or `kata`, spot, node
+size and its nodes' cost) in `AGENTBOX_HUB_POOLS`. With `runner.pools`,
+`hub.cost` gives only the fixed part and the budget; each pool prices its own
+nodes in `descriptor.cost`, and the chart adds that pool's requests.
+Left empty, `runner.*` is one pool named `default`, rendered as before. A pool
+that was the single pool keeps its old ScaledJob with `scaledJobName`: a new
+name deletes the old ScaledJob and the runner Jobs at work with it.
+`default: true` marks the pool that placements and runners naming no pool go
+to, older daemons' included; at most one pool sets it, and with none the first
+listed is the default.
+
+A pool on Kata (`runtimeClassName: kata-vm-isolation`, AKS Pod Sandboxing) needs
+a memory limit, since Kata sizes each pod's VM from its limits; the trade-off is
+in `values.yaml` under `runner.pools`. `examples/aks-organic-dev.yaml` has two
+pools: arm64 Spot on runc and amd64 Spot on Kata. The runner image is multi-arch
+(linux/amd64 and linux/arm64), so every pool uses the same tag.
+
 ## Disk
 
 A runner must have all the disk its agent needs, so there is **no disk limit**.

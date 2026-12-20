@@ -130,3 +130,101 @@ secret
 {{- randAlphaNum 48 -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+The runner pools, resolved, as a JSON list (fromJsonArray): one KEDA ScaledJob
+each, and the hub's pool config (AGENTBOX_HUB_POOLS). With runner.pools empty it
+is one pool, "default", made of runner.* exactly as before runner.pools.
+Each pool's nodeSelector, tolerations, affinity, runtimeClassName and resources,
+when the entry has the key, replace runner.*'s wholesale (a merged nodeSelector
+would keep runner.*'s arm64); docker is merged over runner.docker.
+*/}}
+{{- define "agentbox-pool.runnerPools" -}}
+{{- $fullname := include "agentbox-pool.fullname" . -}}
+{{- $r := .Values.runner -}}
+{{- $named := gt (len ($r.pools | default list)) 0 -}}
+{{- $entries := $r.pools | default (list (dict "name" "default")) -}}
+{{- $seen := dict -}}
+{{- $out := list -}}
+{{- range $i, $p := $entries -}}
+{{- $name := required (printf "runner.pools[%d].name is required" $i) $p.name -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,18}[a-z0-9])?$" $name) -}}
+{{- fail (printf "runner.pools[%d].name %q: lowercase letters, digits and '-', at most 20 characters (it is in the ScaledJob's name)" $i $name) -}}
+{{- end -}}
+{{- if hasKey $seen $name -}}
+{{- fail (printf "runner.pools: %q is named twice" $name) -}}
+{{- end -}}
+{{- $_ := set $seen $name true -}}
+{{- if $p.default -}}
+{{- with $seen.defaultPool -}}
+{{- fail (printf "runner.pools: %q and %q both set default: at most one pool is the default" . $name) -}}
+{{- end -}}
+{{- $_ := set $seen "defaultPool" $name -}}
+{{- end -}}
+{{- $scaledJob := $p.scaledJobName | default (ternary (printf "%s-runner" $fullname) (printf "%s-runner-%s" $fullname $name) (eq $name "default")) -}}
+{{- if hasKey $seen (printf "scaledJob/%s" $scaledJob) -}}
+{{- fail (printf "runner.pools: two pools have the ScaledJob %q" $scaledJob) -}}
+{{- end -}}
+{{- $_ := set $seen (printf "scaledJob/%s" $scaledJob) true -}}
+{{- $nodeSelector := ternary $p.nodeSelector $r.nodeSelector (hasKey $p "nodeSelector") | default dict -}}
+{{- $docker := mergeOverwrite (deepCopy $r.docker) (deepCopy ($p.docker | default dict)) -}}
+{{- $resources := deepCopy (ternary $p.resources $r.resources (hasKey $p "resources") | default dict) -}}
+{{- if $docker.enabled -}}
+{{- $resources = mergeOverwrite $resources (deepCopy ($docker.resources | default dict)) -}}
+{{- end -}}
+{{- $descriptor := deepCopy (ternary ($p.descriptor | default dict) ($r.descriptor | default dict) $named) -}}
+{{- if and (not (hasKey $descriptor "arch")) (index $nodeSelector "kubernetes.io/arch") -}}
+{{- $_ := set $descriptor "arch" (index $nodeSelector "kubernetes.io/arch") -}}
+{{- end -}}
+{{- $runtimeClass := ternary $p.runtimeClassName $r.runtimeClassName (hasKey $p "runtimeClassName") | default "" -}}
+{{- if not (hasKey $descriptor "isolation") -}}
+{{- if not $runtimeClass -}}
+{{- $_ := set $descriptor "isolation" "runc" -}}
+{{- else if contains "kata" $runtimeClass -}}
+{{- $_ := set $descriptor "isolation" "kata" -}}
+{{- end -}}
+{{- end -}}
+{{- $out = append $out (dict
+    "name" $name
+    "default" (not (not $p.default))
+    "scaledJob" $scaledJob
+    "pendingQuery" (ternary (printf "?pool=%s" $name) "" $named)
+    "nodeSelector" $nodeSelector
+    "tolerations" (ternary $p.tolerations $r.tolerations (hasKey $p "tolerations") | default list)
+    "affinity" (ternary $p.affinity $r.affinity (hasKey $p "affinity") | default dict)
+    "runtimeClassName" $runtimeClass
+    "resources" $resources
+    "docker" $docker
+    "maxReplicaCount" (int (ternary $p.maxReplicaCount $.Values.keda.maxReplicaCount (hasKey $p "maxReplicaCount")))
+    "descriptor" $descriptor) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}
+
+{{/*
+What the hub is told about its pools (AGENTBOX_HUB_POOLS, hub.ParsePools):
+name, default (only when true), maxRunners and the descriptor's description, arch, isolation, spot,
+nodeSize and cost. A cost gets "runner", the pool's own requests as runner.yaml
+makes them, as strings (a NodeCost's quantities are), so that the hub works out
+how many of this pool's runners fit on one of its nodes.
+*/}}
+{{- define "agentbox-pool.hubPools" -}}
+{{- $out := list -}}
+{{- range $pool := include "agentbox-pool.runnerPools" . | fromJsonArray -}}
+{{- $d := $pool.descriptor -}}
+{{- $p := dict "name" $pool.name "maxRunners" (int $pool.maxReplicaCount) -}}
+{{- if $pool.default }}{{ $_ := set $p "default" true }}{{ end -}}
+{{- range $k := list "description" "arch" "isolation" "spot" "nodeSize" -}}
+{{- if hasKey $d $k }}{{ $_ := set $p $k (index $d $k) }}{{ end -}}
+{{- end -}}
+{{- with $d.cost -}}
+{{- $requests := dict -}}
+{{- range $k, $v := ($pool.resources.requests | default dict) }}{{ $_ := set $requests $k (toString $v) }}{{ end -}}
+{{- $node := dict -}}
+{{- range $k, $v := (.node | default dict) }}{{ $_ := set $node $k (toString $v) }}{{ end -}}
+{{- $_ := set $p "cost" (merge (dict "node" $node "runner" $requests) (omit . "node")) -}}
+{{- end -}}
+{{- $out = append $out $p -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}

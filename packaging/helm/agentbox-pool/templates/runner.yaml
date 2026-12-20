@@ -39,39 +39,40 @@ spec:
     - parameter: token
       name: {{ $secretName }}
       key: {{ .Values.runnerSecret.key }}
+{{- range $pool := include "agentbox-pool.runnerPools" . | fromJsonArray }}
 ---
 apiVersion: keda.sh/v1alpha1
 kind: ScaledJob
 metadata:
-  name: {{ $fullname }}-runner
+  name: {{ $pool.scaledJob }}
   labels:
-    {{- include "agentbox-pool.labels" (dict "ctx" . "component" "runner") | nindent 4 }}
+    {{- include "agentbox-pool.labels" (dict "ctx" $ "component" "runner") | nindent 4 }}
 spec:
-  pollingInterval: {{ .Values.keda.pollingInterval }}
-  maxReplicaCount: {{ .Values.keda.maxReplicaCount }}
-  successfulJobsHistoryLimit: {{ .Values.keda.successfulJobsHistoryLimit }}
-  failedJobsHistoryLimit: {{ .Values.keda.failedJobsHistoryLimit }}
+  pollingInterval: {{ $.Values.keda.pollingInterval }}
+  maxReplicaCount: {{ $pool.maxReplicaCount }}
+  successfulJobsHistoryLimit: {{ $.Values.keda.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $.Values.keda.failedJobsHistoryLimit }}
   # An upgrade of the chart must not kill the agents at work: running jobs
   # finish as they are, and only new ones get the new spec.
   rollout:
     strategy: gradual
   scalingStrategy:
-    strategy: {{ .Values.keda.scalingStrategy }}
-    {{- if eq .Values.keda.scalingStrategy "custom" }}
-    customScalingQueueLengthDeduction: {{ .Values.keda.customScalingQueueLengthDeduction }}
-    customScalingRunningJobPercentage: {{ .Values.keda.customScalingRunningJobPercentage | quote }}
+    strategy: {{ $.Values.keda.scalingStrategy }}
+    {{- if eq $.Values.keda.scalingStrategy "custom" }}
+    customScalingQueueLengthDeduction: {{ $.Values.keda.customScalingQueueLengthDeduction }}
+    customScalingRunningJobPercentage: {{ $.Values.keda.customScalingRunningJobPercentage | quote }}
     {{- end }}
     # A runner pod is Ready only once it has claimed a placement (its probe,
     # below): until then KEDA counts it as pending, as the hub still counts
     # its placement, and starts no second pod for it. See values.yaml.
-    {{- with .Values.keda.pendingPodConditions }}
+    {{- with $.Values.keda.pendingPodConditions }}
     pendingPodConditions:
       {{- toYaml . | nindent 6 }}
     {{- end }}
   triggers:
     - type: metrics-api
       metadata:
-        url: {{ printf "%s%s" (include "agentbox-pool.hubServiceURL" .) "/v1/pool/pending" | quote }}
+        url: {{ printf "%s%s" (include "agentbox-pool.hubServiceURL" $) (printf "/v1/pool/pending%s" $pool.pendingQuery) | quote }}
         valueLocation: pending
         # One runner pod per pending placement.
         targetValue: "1"
@@ -84,15 +85,17 @@ spec:
     # A runner that fails has lost its placement: a new one is the scaler's to
     # start, if a placement is still waiting.
     backoffLimit: 0
-    activeDeadlineSeconds: {{ .Values.runner.activeDeadlineSeconds }}
+    activeDeadlineSeconds: {{ $.Values.runner.activeDeadlineSeconds }}
     template:
       metadata:
         labels:
-          {{- include "agentbox-pool.selectorLabels" (dict "ctx" . "component" "runner") | nindent 10 }}
-          {{- with .Values.runner.podLabels }}
+          {{- include "agentbox-pool.selectorLabels" (dict "ctx" $ "component" "runner") | nindent 10 }}
+          {{- /* The pool's label wins over a podLabels entry of the same key. */}}
+          agentbox.io/pool: {{ $pool.name | quote }}
+          {{- with omit ($.Values.runner.podLabels | default dict) "agentbox.io/pool" }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
-        {{- with .Values.runner.podAnnotations }}
+        {{- with $.Values.runner.podAnnotations }}
         annotations:
           {{- toYaml . | nindent 10 }}
         {{- end }}
@@ -101,36 +104,43 @@ spec:
         serviceAccountName: {{ $fullname }}-runner
         automountServiceAccountToken: false
         enableServiceLinks: false
-        terminationGracePeriodSeconds: {{ .Values.runner.terminationGracePeriodSeconds }}
-        {{- with .Values.imagePullSecrets }}
+        terminationGracePeriodSeconds: {{ $.Values.runner.terminationGracePeriodSeconds }}
+        {{- with $.Values.imagePullSecrets }}
         imagePullSecrets:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- with .Values.runner.priorityClassName }}
+        {{- with $pool.runtimeClassName }}
+        # A sandboxed runtime, like AKS's kata-vm-isolation: see runner.pools.
+        runtimeClassName: {{ . }}
+        {{- end }}
+        {{- with $.Values.runner.priorityClassName }}
         priorityClassName: {{ . }}
         {{- end }}
         containers:
           - name: runner
-            image: {{ include "agentbox-pool.runnerImage" . | quote }}
-            imagePullPolicy: {{ .Values.runner.image.pullPolicy }}
-            {{- with .Values.runner.args }}
+            image: {{ include "agentbox-pool.runnerImage" $ | quote }}
+            imagePullPolicy: {{ $.Values.runner.image.pullPolicy }}
+            {{- with $.Values.runner.args }}
             args:
               {{- toYaml . | nindent 14 }}
             {{- end }}
             env:
               - name: AGENTBOX_POOL_HUB
-                value: {{ default (include "agentbox-pool.hubServiceURL" .) .Values.runner.hubURL | quote }}
+                value: {{ default (include "agentbox-pool.hubServiceURL" $) $.Values.runner.hubURL | quote }}
               - name: AGENTBOX_RUNNER_SECRET
                 valueFrom:
                   secretKeyRef:
                     name: {{ $secretName }}
-                    key: {{ .Values.runnerSecret.key }}
+                    key: {{ $.Values.runnerSecret.key }}
               # Shown beside the agent in the apps (runnerapi.NodeEnv), and sent to the
               # hub with the claim: its Pool panel counts the nodes in use.
               - name: AGENTBOX_RUNNER_NODE
                 valueFrom:
                   fieldRef:
                     fieldPath: spec.nodeName
+              # The pool whose placements it claims (runner.pools).
+              - name: AGENTBOX_RUNNER_POOL
+                value: {{ $pool.name | quote }}
               - name: AGENTBOX_RUNNER_READY_FILE
                 value: /run/agentbox/ready
               # What the pod was given, which the runner reports with what it
@@ -147,12 +157,12 @@ spec:
                 valueFrom: {resourceFieldRef: {containerName: runner, resource: requests.memory}}
               - name: AGENTBOX_POD_MEMORY_LIMIT
                 valueFrom: {resourceFieldRef: {containerName: runner, resource: limits.memory}}
-              {{- if .Values.runner.docker.enabled }}
+              {{- if $pool.docker.enabled }}
               # entrypoint.sh starts dockerd before the runner claims.
               - name: AGENTBOX_RUNNER_DOCKER
                 value: "1"
               {{- end }}
-              {{- with .Values.runner.extraEnv }}
+              {{- with $.Values.runner.extraEnv }}
               {{- toYaml . | nindent 14 }}
               {{- end }}
             # Ready once the runner has claimed its placement, before it
@@ -160,21 +170,17 @@ spec:
             readinessProbe:
               exec:
                 command: [test, -f, /run/agentbox/ready]
-              periodSeconds: {{ .Values.runner.readinessPeriodSeconds }}
+              periodSeconds: {{ $.Values.runner.readinessPeriodSeconds }}
               failureThreshold: 1
-            {{- if .Values.runner.docker.enabled }}
+            {{- if $pool.docker.enabled }}
             # dockerd needs it, and it lets the pod reach its node: see
             # runner.docker in values.yaml.
             securityContext:
               privileged: true
             {{- end }}
-            # Requests only: see values.yaml.
+            # Requests only, but for a pool that sets limits (Kata): see values.yaml.
             resources:
-              {{- $resources := deepCopy .Values.runner.resources }}
-              {{- if .Values.runner.docker.enabled }}
-              {{- $resources = mergeOverwrite $resources (deepCopy (.Values.runner.docker.resources | default dict)) }}
-              {{- end }}
-              {{- toYaml $resources | nindent 14 }}
+              {{- toYaml $pool.resources | nindent 14 }}
             volumeMounts:
               # Credentials the daemon sends: in memory, never on the node's disk.
               - name: secrets
@@ -183,7 +189,7 @@ spec:
                 mountPath: /workspace
               - name: shm
                 mountPath: /dev/shm
-              {{- if .Values.runner.docker.enabled }}
+              {{- if $pool.docker.enabled }}
               - name: docker
                 mountPath: /var/lib/docker
               {{- end }}
@@ -193,40 +199,41 @@ spec:
               medium: Memory
           - name: workspace
             emptyDir:
-              {{- if .Values.runner.workspace.sizeLimit }}
-              sizeLimit: {{ .Values.runner.workspace.sizeLimit }}
+              {{- if $.Values.runner.workspace.sizeLimit }}
+              sizeLimit: {{ $.Values.runner.workspace.sizeLimit }}
               {{- else }}
               {}
               {{- end }}
           - name: shm
             emptyDir:
               medium: Memory
-              {{- with .Values.runner.shm.sizeLimit }}
+              {{- with $.Values.runner.shm.sizeLimit }}
               sizeLimit: {{ . }}
               {{- end }}
-          {{- if .Values.runner.docker.enabled }}
+          {{- if $pool.docker.enabled }}
           # Docker's storage: overlay2 needs a real filesystem under it, not
           # the container's own overlay.
           - name: docker
             emptyDir:
-              {{- if .Values.runner.docker.sizeLimit }}
-              sizeLimit: {{ .Values.runner.docker.sizeLimit }}
+              {{- if $pool.docker.sizeLimit }}
+              sizeLimit: {{ $pool.docker.sizeLimit }}
               {{- else }}
               {}
               {{- end }}
           {{- end }}
-        {{- with .Values.runner.nodeSelector }}
+        {{- with $pool.nodeSelector }}
         nodeSelector:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- with .Values.runner.tolerations }}
+        {{- with $pool.tolerations }}
         tolerations:
           {{- toYaml . | nindent 10 }}
         {{- end }}
-        {{- with .Values.runner.affinity }}
+        {{- with $pool.affinity }}
         affinity:
           {{- toYaml . | nindent 10 }}
         {{- end }}
+{{- end }}
 {{- end }}
 {{- if .Values.runner.networkPolicy.enabled }}
 ---
