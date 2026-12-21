@@ -17,6 +17,7 @@ func TestLookupFindsTheModelHoweverItsToolNamesIt(t *testing.T) {
 		"claude-4.5-sonnet-thinking":     "claude-sonnet-4-5",
 		"claude-4-opus":                  "claude-opus-4",
 		"Claude-Opus-5-5":                "claude-opus-5-5",
+		"Claude-Opus-5-6":                "claude-opus-5-6",
 		"composer-2":                     "composer-2",
 		"claude-opus-4-1-20250805":       "claude-opus-4-1",
 		"claude-3-5-haiku-20241022":      "claude-3-5-haiku",

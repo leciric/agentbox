@@ -65,6 +65,7 @@ var table = map[string]Price{
 	"claude-mythos-5-1": anthropic(10, 50, 0.25),
 	"claude-fable-5":    anthropic(10, 50, 1),
 	"claude-mythos-5":   anthropic(10, 50, 1),
+	"claude-opus-5-6":   anthropic(4, 20, 0.20),
 	"claude-opus-5-5":   anthropic(4, 20, 0.20),
 	"claude-opus-5":     anthropic(5, 25, 0.50),
 	"claude-opus-4-8":   anthropic(5, 25, 0.50),
