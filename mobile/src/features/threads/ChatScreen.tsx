@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as T from '../../shared/api.ts';
 import { api, chatImagePath, isLead, mediaSource, sessionOf, sessionRef } from '../../connection/api.ts';
@@ -27,7 +27,7 @@ import { Composer } from './Composer.tsx';
 import { SessionBar } from './SessionBar.tsx';
 import { SessionOutput } from './SessionOutput.tsx';
 import { Markdown } from './Markdown.tsx';
-import { timelineRows, type Row } from './timeline.ts';
+import { stableRows, timelineRows, type Row } from './timeline.ts';
 import { loadOlder, useThread } from './useThread.ts';
 import { chatLoad } from './thread.ts';
 
@@ -70,7 +70,9 @@ export function ChatScreen() {
   const info = useQuery({ queryKey: ['projectChat', project, shown?.id], queryFn: () => api.projectChat(project, shown!.id), enabled: lead && !!shown });
   const agents = useQuery({ queryKey: ['agents'], queryFn: api.agents, enabled: !lead });
   const agent = agents.data?.find((a) => a.ref === agentRef);
-  const ref = lead ? (info.data?.started ? info.data.ref : undefined) : agent && agent.state !== 'initializing' ? agent.ref : undefined;
+  // A session's chat is read as soon as the session is known, beside its
+  // info rather than after it: one round trip less over a phone's tunnel.
+  const ref = lead ? (info.data && !info.data.started ? undefined : shown?.ref) : agent && agent.state !== 'initializing' ? agent.ref : undefined;
   const thread = useThread(ref);
   const questions = useQuery({ queryKey: ['questions', project], queryFn: () => api.questions(project), enabled: !home });
   const waiting = (questions.data ?? []).filter((q) => isWaiting(q) && (lead || q.ref === agentRef));
@@ -83,15 +85,19 @@ export function ChatScreen() {
   const asleep = agent && (agent.state === 'stopped' || agent.state === 'paused') ? agent.state : undefined;
   const wake = useMutation({ mutationFn: () => api.startAgent(agentRef!, asleep === 'paused'), onError: (err) => Alert.alert(t('web.phone.couldntStart', { agent: agentRef ?? '' }), err instanceof Error ? err.message : String(err)) });
 
-  const rows = useMemo(() => (thread.data ? timelineRows(thread.data).reverse() : []), [thread.data]);
+  const held = useRef<Row[]>(undefined);
+  const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data).reverse() : [])), [thread.data]);
   const tools = useMemo(() => new Map((thread.data?.items ?? []).flatMap((it) => (it.tool ? [[it.tool.callId, it.tool] as const] : []))), [thread.data]);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // A page that didn't come says so, with Retry: the list asks for its end
+  // once per length, so a page missed silently was never asked for again.
+  const [olderError, setOlderError] = useState<string>();
   const older = async () => {
     if (!ref || !thread.data?.older || loadingOlder) return;
     setLoadingOlder(true);
-    // A page that didn't come is read again when the list's end is reached again.
+    setOlderError(undefined);
     await loadOlder(queryClient, ref)
-      .catch(() => undefined)
+      .catch((err: unknown) => setOlderError(err instanceof Error ? err.message : String(err)))
       .finally(() => setLoadingOlder(false));
   };
   const needs = lead ? [sessions, info] : [agents];
@@ -100,6 +106,7 @@ export function ChatScreen() {
     for (const q of [...needs, thread]) if (q.error) void q.refetch();
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
+  const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
 
   const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
   return (
@@ -144,11 +151,7 @@ export function ChatScreen() {
           inverted
           data={rows}
           keyExtractor={(row) => row.id}
-          renderItem={({ item: row }) => (
-            <ErrorBoundary label={t('mobile.error.row')} resetKey={row}>
-              <TimelineRow row={row} chatRef={chatRef} tools={tools} />
-            </ErrorBoundary>
-          )}
+          renderItem={renderRow}
           contentContainerStyle={styles.list}
           onEndReached={() => void older()}
           onEndReachedThreshold={0.3}
@@ -172,7 +175,18 @@ export function ChatScreen() {
               ))}
             </View>
           }
-          ListFooterComponent={loadingOlder || load.kind === 'loading' ? <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} /> : null}
+          ListFooterComponent={
+            loadingOlder || load.kind === 'loading' ? (
+              <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} />
+            ) : olderError ? (
+              <View style={[styles.loadError, styles.flip]} accessibilityRole="alert">
+                <Text selectable style={styles.errorText}>
+                  {t('mobile.chat.olderFailed', { error: olderError })}
+                </Text>
+                <Button label={t('mobile.crash.retry')} icon={RotateCw} kind="secondary" onPress={() => void older()} />
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             load.kind === 'error' ? (
               <View style={[styles.loadError, styles.flip]} accessibilityRole="alert">
@@ -209,6 +223,19 @@ export function ChatScreen() {
     </View>
   );
 }
+
+// RowView is a row drawn again only when it changed (stableRows); a
+// permission's card also when the tool it asks about did.
+const RowView = memo(
+  function RowView({ row, chatRef, tools, label }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool>; label: string }) {
+    return (
+      <ErrorBoundary label={label} resetKey={row}>
+        <TimelineRow row={row} chatRef={chatRef} tools={tools} />
+      </ErrorBoundary>
+    );
+  },
+  (a, b) => a.row === b.row && a.chatRef === b.chatRef && a.label === b.label && (a.row.kind !== 'permission' || a.tools === b.tools),
+);
 
 function TimelineRow({ row, chatRef, tools }: { row: Row; chatRef: string; tools: Map<string, T.ChatTool> }) {
   switch (row.kind) {

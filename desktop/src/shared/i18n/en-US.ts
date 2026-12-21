@@ -4929,6 +4929,7 @@ export const enUS = {
   'web.phone.unreachable': 'AgentBox on your computer isn\'t reachable',
   'mobile.timedOut': 'AgentBox at {host} took too long to answer: check that this phone is online, then try again.',
   'mobile.chat.couldntLoad': 'Couldn\'t load this chat: {error}',
+  'mobile.chat.olderFailed': 'Couldn\'t load earlier messages: {error}',
   'mobile.chat.stepFailed': 'Couldn\'t read this step: {error}',
   'mobile.chat.noOutput': 'No output.',
   'mobile.unreachable': 'Can\'t reach AgentBox at {host}: check that the computer is awake with AgentBox running, and that this phone is online.',
