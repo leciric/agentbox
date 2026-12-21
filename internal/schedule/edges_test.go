@@ -116,6 +116,48 @@ func TestCronDST(t *testing.T) {
 	})
 }
 
+// TestCronDSTEast covers zones east of New York, where time.Date already puts
+// a skipped time after the gap and wallTime must leave it there.
+func TestCronDSTEast(t *testing.T) {
+	t.Parallel()
+	// Berlin: 02:00 CET → 03:00 CEST on 29 March 2026, 03:00 CEST → 02:00 CET on 25 October.
+	// London: 01:00 GMT → 02:00 BST on 29 March 2026, 02:00 BST → 01:00 GMT on 25 October.
+	for _, tc := range []struct {
+		name, zone, expr     string
+		after, first, second time.Time
+	}{
+		{"Berlin gap", "Europe/Berlin", "30 2 * * *",
+			utc(2026, 3, 29, 0, 0),   // 01:00 CET
+			utc(2026, 3, 29, 1, 30),  // 03:30 CEST, not 01:30 CET
+			utc(2026, 3, 30, 0, 30)}, // 02:30 CEST next day
+		{"Berlin overlap", "Europe/Berlin", "30 2 * * *",
+			utc(2026, 10, 24, 22, 0),  // 00:00 CEST
+			utc(2026, 10, 25, 0, 30),  // 02:30 CEST, the first of the two
+			utc(2026, 10, 26, 1, 30)}, // 02:30 CET next day, not the repeated 02:30
+		{"London gap", "Europe/London", "30 1 * * *",
+			utc(2026, 3, 29, 0, 0),   // 00:00 GMT
+			utc(2026, 3, 29, 1, 30),  // 02:30 BST, not 00:30 GMT
+			utc(2026, 3, 30, 0, 30)}, // 01:30 BST next day
+		{"London overlap", "Europe/London", "30 1 * * *",
+			utc(2026, 10, 24, 23, 0),  // 00:00 BST
+			utc(2026, 10, 25, 0, 30),  // 01:30 BST, the first of the two
+			utc(2026, 10, 26, 1, 30)}, // 01:30 GMT next day, not the repeated 01:30
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			loc := mustLoad(t, tc.zone)
+			first, ok := nextOf(t, tc.expr, tc.after, loc)
+			if !ok || !first.Equal(tc.first) {
+				t.Fatalf("got %s, %v; want %s", first.In(loc), ok, tc.first.In(loc))
+			}
+			second, ok := nextOf(t, tc.expr, first, loc)
+			if !ok || !second.Equal(tc.second) {
+				t.Fatalf("after the first run: %s, %v; want %s", second.In(loc), ok, tc.second.In(loc))
+			}
+		})
+	}
+}
+
 func TestEveryEdges(t *testing.T) {
 	t.Parallel()
 	at := utc(2026, 1, 1, 0, 0)
@@ -196,7 +238,12 @@ func TestParseAtEdges(t *testing.T) {
 	now := utc(2026, 3, 8, 6, 0) // 01:00 EST on the day clocks go forward
 	// A bare time of day in the gap lands after the gap, not in the past.
 	got, err := ParseAt("02:30", ny, now)
-	if err != nil || !got.After(now) {
+	if err != nil || !got.Equal(utc(2026, 3, 8, 7, 30)) { // 03:30 EDT, not 01:30 EST
+		t.Fatalf("02:30 = %s, %v", got, err)
+	}
+	berlin := mustLoad(t, "Europe/Berlin")
+	got, err = ParseAt("02:30", berlin, utc(2026, 3, 29, 0, 0)) // 01:00 CET
+	if err != nil || !got.Equal(utc(2026, 3, 29, 1, 30)) {      // 03:30 CEST, not 01:30 CET
 		t.Fatalf("02:30 = %s, %v", got, err)
 	}
 	// A time of day already past today means tomorrow.
