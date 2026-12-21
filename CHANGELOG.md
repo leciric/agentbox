@@ -3,6 +3,20 @@
 All notable, user-facing changes to AgentBox are documented here, in the style of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Nothing older than 0.3.0 is listed.
 
+## [0.21.0](https://github.com/leciric/agentbox/compare/v0.20.0...v0.21.0) (2026-12-21)
+
+
+### Added
+
+* set an icon on a sidebar folder: a symbol, an emoji or an uploaded image ([#1121](https://github.com/leciric/agentbox/issues/1121)) ([8259d28](https://github.com/leciric/agentbox/commit/8259d281e8663f49e5912fa12bebfeb5472d2f68))
+
+
+### Fixed
+
+* a lead's scheduled task runs in the chat session that created it, not whichever was last active ([#1123](https://github.com/leciric/agentbox/issues/1123)) ([e1339b3](https://github.com/leciric/agentbox/commit/e1339b3d3015ba50cb1d4734ed353cf89d9623fd))
+* project chats get new Claude Code and Codex releases too when Keep … up to date is on ([#1125](https://github.com/leciric/agentbox/issues/1125)) ([ef65b23](https://github.com/leciric/agentbox/commit/ef65b23775abb2e4020b37d7b898ddaa898637d4))
+* the phone's lead chat loads its whole history over a slow tunnel and no longer lags while a turn streams ([#1120](https://github.com/leciric/agentbox/issues/1120)) ([2badba1](https://github.com/leciric/agentbox/commit/2badba1da4ea0849ceae7fb12bd7ab9035751c54))
+
 ## [0.20.0](https://github.com/leciric/agentbox/compare/v0.19.0...v0.20.0) (2026-12-21)
 
 
