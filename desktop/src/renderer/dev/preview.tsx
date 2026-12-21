@@ -2278,6 +2278,7 @@ function dragBridge(queryClient: QueryClient, delay: number): void {
     { id: 'work', name: 'Work', position: 1, collapsed: false, color: 'sky', description: 'Paid work', createdAt },
     { id: 'side', name: 'Side projects', position: 2, collapsed: false, color: '', description: '', createdAt },
   ];
+  const images = new Map<string, string>();
   const groups: [string, string[]][] = [
     ['work', [PROJECT, 'agentbox-landing', 'agentbox-hub']],
     ['side', ['blog', 'dotfiles']],
@@ -2305,6 +2306,17 @@ function dragBridge(queryClient: QueryClient, delay: number): void {
         void queryClient.invalidateQueries({ queryKey: ['sections'] });
       }, 20);
       return answer(projects);
+    }
+    // A folder's icon, kept as the daemon keeps it (sectionicons.go).
+    const iconOf = /^\/v1\/sections\/([^/]+)\/icon$/.exec(path);
+    if (iconOf) {
+      const id = decodeURIComponent(iconOf[1]!);
+      if (method === 'GET') return answer({ kind: sections.find((s) => s.id === id)?.iconKind ?? '', image: images.get(id) } satisfies T.SectionIcon);
+      const req = (body ?? {}) as T.SetSectionIconRequest;
+      const iconKind = method === 'DELETE' ? undefined : req.emoji ? 'emoji' : req.symbol ? 'symbol' : 'image';
+      if (req.image) images.set(id, req.image);
+      sections = sections.map((s) => (s.id === id ? { ...s, iconKind, icon: req.emoji || req.symbol || undefined, iconVersion: iconKind ? Date.now() : undefined } : s));
+      return answer(sections.find((s) => s.id === id));
     }
     if (method === 'PATCH' && path.startsWith('/v1/sections/')) {
       const id = decodeURIComponent(path.slice('/v1/sections/'.length));

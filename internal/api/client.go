@@ -505,6 +505,24 @@ func (c *Client) UpdateSection(ctx context.Context, id string, req UpdateSection
 	return out, c.do(ctx, http.MethodPatch, "/v1/sections/"+url.PathEscape(id), req, &out)
 }
 
+// SectionIcon is a section's icon, with an image's data.
+func (c *Client) SectionIcon(ctx context.Context, id string) (SectionIcon, error) {
+	var out SectionIcon
+	return out, c.do(ctx, http.MethodGet, "/v1/sections/"+url.PathEscape(id)+"/icon", nil, &out)
+}
+
+// SetSectionIcon chooses a section's icon: an emoji, a symbol or an image.
+func (c *Client) SetSectionIcon(ctx context.Context, id string, req SetSectionIconRequest) (Section, error) {
+	var out Section
+	return out, c.do(ctx, http.MethodPut, "/v1/sections/"+url.PathEscape(id)+"/icon", req, &out)
+}
+
+// ResetSectionIcon puts a section's folder back.
+func (c *Client) ResetSectionIcon(ctx context.Context, id string) (Section, error) {
+	var out Section
+	return out, c.do(ctx, http.MethodDelete, "/v1/sections/"+url.PathEscape(id)+"/icon", nil, &out)
+}
+
 // RemoveSection deletes a section and keeps its projects: they go back to
 // being in no section.
 func (c *Client) RemoveSection(ctx context.Context, id string) error {

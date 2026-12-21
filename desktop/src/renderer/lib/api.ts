@@ -370,6 +370,11 @@ export const api = {
   addSection: (name: string) => call<T.Section>('POST', '/v1/sections', { name } satisfies T.AddSectionRequest),
   updateSection: (id: string, req: T.UpdateSectionRequest) => call<T.Section>('PATCH', `/v1/sections/${encodeURIComponent(id)}`, req),
   removeSection: (id: string) => call<void>('DELETE', `/v1/sections/${encodeURIComponent(id)}`),
+  // A section's icon (D79): an image's data, which the list leaves out;
+  // choosing one, and the folder again.
+  sectionIcon: (id: string) => call<T.SectionIcon>('GET', `/v1/sections/${encodeURIComponent(id)}/icon`),
+  setSectionIcon: (id: string, req: T.SetSectionIconRequest) => call<T.Section>('PUT', `/v1/sections/${encodeURIComponent(id)}/icon`, req),
+  resetSectionIcon: (id: string) => call<T.Section>('DELETE', `/v1/sections/${encodeURIComponent(id)}/icon`),
   // The sidebar's hidden projects, replaced whole.
   sidebarLayout: () => call<T.SidebarLayout>('GET', '/v1/sidebar'),
   setSidebarLayout: (layout: T.SidebarLayout) => call<T.SidebarLayout>('PUT', '/v1/sidebar', layout),

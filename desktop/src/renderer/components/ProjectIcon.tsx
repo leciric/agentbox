@@ -17,6 +17,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
+import { ICON_ACCEPT, iconDataURL, SUGGESTED_EMOJI, uploadProblem } from '../lib/iconPick';
 import { decodeIcon, keepIcon, keptIcon } from '../lib/projectIcons';
 import { cn, errorMessage } from '../lib/utils';
 import { Button } from './ui/button';
@@ -91,11 +92,6 @@ export function ProjectIcon({ project, className }: { project: IconProject; clas
   );
 }
 
-// A few to pick from without a keyboard's emoji panel.
-const suggested = ['🚀', '🧪', '📦', '🛠️', '🎨', '📱', '🌐', '🤖', '📚', '🔒', '⚡', '🐳', '🦀', '🐍', '🧩', '🗂️'];
-
-const maxUpload = 512 * 1024;
-
 // ProjectIconDialog is "Change icon": upload an image, pick or type an emoji,
 // or go back to the icon found in the repository.
 export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.Project; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -130,12 +126,12 @@ export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.
   });
   const upload = (f: File | undefined) => {
     if (!f) return;
-    if (f.size > maxUpload) {
+    if (uploadProblem(f) === 'tooBig') {
       toast.error(t('projectIcon.tooBig'));
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' && save.mutate({ image: reader.result });
+    reader.onload = () => typeof reader.result === 'string' && save.mutate({ image: iconDataURL(reader.result, f) });
     reader.readAsDataURL(f);
   };
   const busy = save.isPending || reset.isPending;
@@ -153,7 +149,7 @@ export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.
         <div className="grid gap-2">
           <div className="text-caption font-medium text-secondary">{t('projectIcon.emoji')}</div>
           <div className="flex flex-wrap gap-1">
-            {suggested.map((e) => (
+            {SUGGESTED_EMOJI.map((e) => (
               <button
                 key={e}
                 type="button"
@@ -207,7 +203,7 @@ export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-line-faint pt-4">
-          <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml,image/x-icon,.ico" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
+          <input ref={file} type="file" accept={ICON_ACCEPT} className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
           <Button size="sm" disabled={busy} onClick={() => file.current?.click()} data-icon-upload>
             <ImageUp />
             {t('projectIcon.upload')}

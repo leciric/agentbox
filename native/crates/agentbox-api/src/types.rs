@@ -484,8 +484,35 @@ pub struct Section {
     pub collapsed: bool,
     pub color: String,
     pub description: String,
+    #[serde(rename = "iconKind", skip_serializing_if = "is_empty")]
+    pub icon_kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub icon: String,
+    #[serde(rename = "iconVersion", skip_serializing_if = "is_empty")]
+    pub icon_version: i64,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SectionIcon {
+    pub kind: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub icon: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub image: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SetSectionIconRequest {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub emoji: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub symbol: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub image: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

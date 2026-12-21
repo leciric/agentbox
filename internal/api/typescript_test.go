@@ -20,7 +20,7 @@ const tsFile = "../../desktop/src/shared/api.ts"
 
 var tsTypes = []any{
 	SpeechModel{}, SpeechVoice{}, SpeechSettings{}, SpeechCloud{}, SpeechStatus{}, UpdateSpeechRequest{}, SpeechKeyRequest{}, TranscribeRequest{}, Transcription{}, SynthesizeRequest{}, Synthesis{},
-	Project{}, ProjectActivity{}, ProjectIcon{}, ProjectIconCandidate{}, SetProjectIconRequest{}, AddProjectRequest{}, SkippedPath{}, MergeAgentRequest{}, MergeAgentResult{}, CloneProjectRequest{}, UpdateProjectRequest{}, Section{}, AddSectionRequest{}, UpdateSectionRequest{},
+	Project{}, ProjectActivity{}, ProjectIcon{}, ProjectIconCandidate{}, SetProjectIconRequest{}, AddProjectRequest{}, SkippedPath{}, MergeAgentRequest{}, MergeAgentResult{}, CloneProjectRequest{}, UpdateProjectRequest{}, Section{}, SectionIcon{}, SetSectionIconRequest{}, AddSectionRequest{}, UpdateSectionRequest{},
 	ProjectLayout{}, SectionProjects{}, SidebarLayout{}, Notes{}, NotesRequest{}, Instructions{}, InstructionsRequest{}, Settings{}, AgentPick{}, ToolAutoUpdate{}, UpdateSettingsRequest{}, Agent{}, WorktreeFiles{}, FileEntry{}, FileList{}, FileStatus{}, FileContent{}, SQLiteTable{}, SQLiteQuery{}, FilesChange{}, ArchivedAgent{}, DeleteArchivedRequest{}, DeleteArchivedResult{}, ContinueArchivedRequest{}, CreateAgentRequest{}, ForkRequest{}, MoveRequest{}, MoveResult{}, SyncedAgent{}, UpdateAgentRequest{},
 	Snapshot{}, SnapshotRequest{}, RestoreRequest{}, Checkpoint{}, RollbackRequest{}, RollbackResult{}, Base{}, BaseBehind{}, BaseImageChange{}, BaseToolChange{}, SaveBaseRequest{},
 	StopAgentsRequest{}, StopAgentsResult{}, StoppedAgent{}, StopAgentFailure{},

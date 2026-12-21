@@ -51,7 +51,9 @@ type Section struct {
 	Color string
 	// Description is a line about the section, "" for none.
 	Description string
-	CreatedAt   time.Time
+	// Icon is what the sidebar draws in place of the folder (sectionicons.go).
+	Icon      SectionIconRef
+	CreatedAt time.Time
 }
 
 // SectionColors are the colours a section can have, by name: the app draws
@@ -82,9 +84,24 @@ type SectionProjects struct {
 
 const sectionColumns = `id, name, position, collapsed, color, description, created_at`
 
+// sectionSelect reads sections with their icons: the kind and name, never
+// an image's bytes, which are read one section at a time (SectionIcon).
+const sectionSelect = `SELECT s.id, s.name, s.position, s.collapsed, s.color, s.description, s.created_at,
+	coalesce(i.kind, ''), coalesce(i.value, ''), coalesce(i.updated_at, 0)
+	FROM project_sections s LEFT JOIN section_icons i ON i.section = s.id `
+
+func scanSection(row rowScanner) (Section, error) {
+	var sec Section
+	var created int64
+	err := row.Scan(&sec.ID, &sec.Name, &sec.Position, &sec.Collapsed, &sec.Color, &sec.Description, &created,
+		&sec.Icon.Kind, &sec.Icon.Value, &sec.Icon.Version)
+	sec.CreatedAt = time.Unix(created, 0)
+	return sec, err
+}
+
 // Sections lists the sections in the order the sidebar draws them.
 func (s *Store) Sections(ctx context.Context) ([]Section, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+sectionColumns+` FROM project_sections `+sectionOrder)
+	rows, err := s.db.QueryContext(ctx, sectionSelect+sectionOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -92,17 +109,15 @@ func (s *Store) Sections(ctx context.Context) ([]Section, error) {
 	return scanSections(rows)
 }
 
-const sectionOrder = `ORDER BY position, created_at, id`
+const sectionOrder = `ORDER BY s.position, s.created_at, s.id`
 
 func scanSections(rows *sql.Rows) ([]Section, error) {
 	var sections []Section
 	for rows.Next() {
-		var sec Section
-		var created int64
-		if err := rows.Scan(&sec.ID, &sec.Name, &sec.Position, &sec.Collapsed, &sec.Color, &sec.Description, &created); err != nil {
+		sec, err := scanSection(rows)
+		if err != nil {
 			return nil, err
 		}
-		sec.CreatedAt = time.Unix(created, 0)
 		sections = append(sections, sec)
 	}
 	return sections, rows.Err()
@@ -110,14 +125,10 @@ func scanSections(rows *sql.Rows) ([]Section, error) {
 
 // Section is one section by id.
 func (s *Store) Section(ctx context.Context, id string) (Section, error) {
-	var sec Section
-	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT `+sectionColumns+` FROM project_sections WHERE id = ?`, id).
-		Scan(&sec.ID, &sec.Name, &sec.Position, &sec.Collapsed, &sec.Color, &sec.Description, &created)
+	sec, err := scanSection(s.db.QueryRowContext(ctx, sectionSelect+`WHERE s.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Section{}, fmt.Errorf("section %q: %w", id, ErrNotFound)
 	}
-	sec.CreatedAt = time.Unix(created, 0)
 	return sec, err
 }
 
@@ -170,17 +181,13 @@ func (s *Store) UpdateSection(ctx context.Context, id string, u SectionUpdate) (
 		return Section{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var sec Section
-	var created int64
-	err = tx.QueryRowContext(ctx, `SELECT `+sectionColumns+` FROM project_sections WHERE id = ?`, id).
-		Scan(&sec.ID, &sec.Name, &sec.Position, &sec.Collapsed, &sec.Color, &sec.Description, &created)
+	sec, err := scanSection(tx.QueryRowContext(ctx, sectionSelect+`WHERE s.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Section{}, fmt.Errorf("section %q: %w", id, ErrNotFound)
 	}
 	if err != nil {
 		return Section{}, err
 	}
-	sec.CreatedAt = time.Unix(created, 0)
 	if u.Name != nil {
 		if sec.Name, err = sectionName(*u.Name); err != nil {
 			return Section{}, err
@@ -363,7 +370,7 @@ func projectPlacesTx(ctx context.Context, tx *trace.Tx) ([]projectPlace, error) 
 const projectPlaceOrder = `ORDER BY section, CASE WHEN position = 0 THEN 1 ELSE 0 END, position, lower(display_name), name`
 
 func sectionsTx(ctx context.Context, tx *trace.Tx) ([]Section, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+sectionColumns+` FROM project_sections `+sectionOrder)
+	rows, err := tx.QueryContext(ctx, sectionSelect+sectionOrder)
 	if err != nil {
 		return nil, err
 	}

@@ -1178,6 +1178,8 @@ var lanReads = []*regexp.Regexp{
 	// phone's list groups its projects by; changing either is the app's
 	// (lanRefused).
 	regexp.MustCompile(`^/v1/(sections|sidebar)$`),
+	// A folder's icon, when it is an image: the list carries the rest.
+	regexp.MustCompile(`^/v1/sections/[^/]+/icon$`),
 	// A project: its chat's sessions, what its agents are doing, their
 	// questions and finished work, its pull requests, its pages, its skills
 	// (the composer's slash menu) and its icon.
@@ -1386,6 +1388,8 @@ var lanRefused = []struct {
 		"POST /v1/sections",
 		"PATCH /v1/sections/{id}",
 		"DELETE /v1/sections/{id}",
+		"PUT /v1/sections/{id}/icon",
+		"DELETE /v1/sections/{id}/icon",
 		"PUT /v1/projects/layout",
 		"PUT /v1/sidebar",
 		"GET /v1/presence",

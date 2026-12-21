@@ -16,7 +16,7 @@ import { cn, errorMessage, timeAgo } from '../lib/utils';
 import { ModelByName } from './ModelByName';
 import { ProjectHooks } from './ProjectHooks';
 import { aiLabel } from './state';
-import { FolderIcon } from './v2/SidebarSections';
+import { SectionIcon } from './v2/SectionIcon';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from './ui/menu';
@@ -743,7 +743,7 @@ function FolderPicker({ project }: { project: T.Project }) {
           {folders.map((f) => (
             <SelectOption key={f.id} value={f.id}>
               <span className="flex min-w-0 items-center gap-1.5">
-                <FolderIcon color={f.color} className="size-3.5" />
+                <SectionIcon section={f} className="size-3.5" />
                 <span className="truncate">{f.name}</span>
               </span>
             </SelectOption>
