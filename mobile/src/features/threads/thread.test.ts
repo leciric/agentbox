@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
 import { agentStatus, leadStatus, liveStatus, rank, workLabel } from './activity.ts';
-import { advance, chatLoad, prependPage } from './thread.ts';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { advance, applyChatEvents, catchUp, chatKey, chatLoad, mergeLatest, prependPage, reread, resetChatEvents } from './thread.ts';
 
 const at = (s: number) => new Date(Date.UTC(2026, 9, 15, 12, 0, s)).toISOString();
 const item = (id: string, kind: string, more: Partial<T.ChatItem> = {}): T.ChatItem => ({ id, turn: 'u1', kind, createdAt: at(Number(id.replace(/\D/g, '')) || 0), updatedAt: at(0), ...more });
@@ -99,4 +100,67 @@ test("a thought's streamed text isn't kept: the phone reads it lean", () => {
   if (next === 'gap') return;
   assert.equal(next.items[0].text, 'Thinking…');
   assert.equal(next.items[1].text, 'Hi there');
+});
+
+test('reading a chat again puts its latest page in place, keeping older pages held', () => {
+  const held = { ...thread([item('u1', 'user'), item('a2', 'assistant'), item('u3', 'user'), item('a4', 'assistant', { text: 'old' })], 4), older: true };
+  // The page reaches back to what's held: what's before it stays, the rest is the page's.
+  const page = { ...thread([item('u3', 'user'), item('a4', 'assistant', { text: 'new' }), item('u5', 'user')], 9), older: true };
+  const merged = mergeLatest(held, page);
+  assert.deepEqual(merged.items.map((it) => it.id), ['u1', 'a2', 'u3', 'a4', 'u5']);
+  assert.equal(merged.items[3].text, 'new');
+  assert.equal(merged.seq, 9);
+  assert.equal(merged.older, true);
+  // A page that doesn't reach it, or holds the whole chat, replaces it.
+  const far = { ...thread([item('u7', 'user')], 12), older: true };
+  assert.equal(mergeLatest(held, far), far);
+  const whole = { ...thread([item('u3', 'user')], 12), older: false };
+  assert.equal(mergeLatest(held, whole), whole);
+  assert.equal(mergeLatest(undefined, page), page);
+});
+
+test('a thread read while events came applies those after it, and a slim session keeps its options', () => {
+  resetChatEvents();
+  const qc = new QueryClient();
+  const options = [{ id: 'model', name: 'Model', category: 'model', type: 'select', value: 'opus', choices: [] }] as T.ChatOption[];
+  qc.setQueryData(chatKey('web/lead'), { ...thread([item('u1', 'user')], 1), session: { ...session(), options } });
+  applyChatEvents(qc, [
+    { agent: 'web/lead', seq: 2, item: item('a2', 'assistant', { text: 'Hel' }) },
+    { agent: 'web/lead', seq: 3, append: { id: 'a2', text: 'lo' } },
+    { agent: 'web/lead', seq: 4, session: session('running'), same: { options: true, commands: true } },
+  ]);
+  const now = qc.getQueryData<T.ChatThread>(chatKey('web/lead'))!;
+  assert.equal(now.items.at(-1)?.text, 'Hello');
+  assert.equal(now.session.state, 'running');
+  assert.deepEqual(now.session.options, options);
+  // A page read at seq 2 is brought up to date by the events it missed.
+  const late = catchUp('web/lead', thread([item('u1', 'user'), item('a2', 'assistant', { text: 'Hel' })], 2));
+  assert.equal(late.seq, 4);
+  assert.equal(late.items.at(-1)?.text, 'Hello');
+});
+
+test('a missed event reads the thread again without cancelling a read under way', () => {
+  resetChatEvents();
+  const qc = new QueryClient();
+  let reads = 0;
+  let finish: (t: T.ChatThread) => void = () => {};
+  const key = chatKey('web/a');
+  qc.setQueryData(key, thread([item('u1', 'user')], 1));
+  // Watched, as a screen would, so invalidating reads it.
+  const unsub = new QueryObserver(qc, { queryKey: key, queryFn: () => new Promise<T.ChatThread>((resolve) => ((reads++, (finish = resolve)))), staleTime: Infinity }).subscribe(() => {});
+  applyChatEvents(qc, [{ agent: 'web/a', seq: 5, cleared: true }]);
+  applyChatEvents(qc, [{ agent: 'web/a', seq: 7, cleared: true }]);
+  assert.equal(reads, 1);
+  finish(thread([], 7));
+  unsub();
+});
+
+test('a stream that opens first reads again only what is stale or under way', () => {
+  const q = (key: string, ago: number, data?: unknown) => ({ queryKey: [key], state: { dataUpdatedAt: 1_000_000 - ago, data } });
+  const first = reread(true, 1_000_000);
+  assert.equal(first(q('projects', 1_000)), false);
+  assert.equal(first(q('projects', 60_000)), true);
+  assert.equal(first(q('chat', 1_000, thread([], 1, 'ready'))), false);
+  assert.equal(first(q('chat', 1_000, thread([], 1, 'running'))), true);
+  assert.equal(reread(false, 1_000_000)(q('projects', 1_000)), true);
 });

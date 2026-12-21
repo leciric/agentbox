@@ -4929,6 +4929,7 @@ export const ptBR: Messages = {
   'web.phone.back': 'Voltar para os chats',
   'mobile.timedOut': 'O AgentBox em {host} demorou demais para responder: confira se este celular está conectado e tente de novo.',
   'mobile.chat.couldntLoad': 'Não foi possível carregar esta conversa: {error}',
+  'mobile.chat.olderFailed': 'Não foi possível carregar as mensagens anteriores: {error}',
   'mobile.chat.stepFailed': 'Não foi possível ler este passo: {error}',
   'mobile.chat.noOutput': 'Sem saída.',
   'mobile.unreachable': 'Não foi possível chegar ao AgentBox em {host}: confira se o computador está ligado, com o AgentBox aberto, e se este celular está conectado.',

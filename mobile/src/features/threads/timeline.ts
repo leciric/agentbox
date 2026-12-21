@@ -64,3 +64,20 @@ export function timelineRows(thread: T.ChatThread): Row[] {
   }
   return rows;
 }
+
+// stableRows keeps each row of before that is the same now as it was, the
+// same object, so the list draws again only the rows that changed: a turn's
+// answer as it streams, not every message above it.
+export function stableRows(before: Row[] | undefined, rows: Row[]): Row[] {
+  if (!before?.length) return rows;
+  const held = new Map(before.map((r) => [r.id, r]));
+  return rows.map((r) => {
+    const was = held.get(r.id);
+    return was && sameRow(was, r) ? was : r;
+  });
+}
+
+function sameRow(a: Row, b: Row): boolean {
+  if (a.kind === 'work' || b.kind === 'work') return a.kind === 'work' && b.kind === 'work' && a.live === b.live && a.items.length === b.items.length && a.items.every((it, i) => it === b.items[i]);
+  return a.kind === b.kind && a.item === b.item;
+}

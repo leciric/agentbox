@@ -368,10 +368,14 @@ export const questions = (v: unknown) => list(v, question);
 export const media = (v: unknown) => list(v, mediaItem);
 
 // chatEvent is a chat event the phone can apply, or undefined.
-export function chatEvent(v: unknown): T.ChatEvent | undefined {
+// A session from a slim stream (?slim=1) leaves its options or commands out
+// when they didn't change: same says which, for the thread to keep its own.
+export function chatEvent(v: unknown): (T.ChatEvent & { same?: { options?: boolean; commands?: boolean } }) | undefined {
   if (!isObj(v) || !keyed(v, 'agent') || typeof v.seq !== 'number') return undefined;
+  const same = isObj(v.session) && (!('options' in v.session) || !('commands' in v.session)) ? { options: !('options' in v.session), commands: !('commands' in v.session) } : undefined;
   return {
     ...(v as unknown as T.ChatEvent),
+    same,
     item: opt(v.item, chatItem),
     session: isObj(v.session) ? chatSession(v.session) : undefined,
     append: opt(v.append, (a) => (keyed(a, 'id') ? { id: str(a.id), text: str(a.text) } : undefined)),

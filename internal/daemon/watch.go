@@ -182,9 +182,21 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) error {
 	// pages do, without the tool output a running agent updates many times
 	// a minute.
 	lean := r.URL.Query().Get("lean") == "1"
+	// ?slim=1 is the phone app's too: a chat event's session leaves out its
+	// options and commands when they are what this stream last sent for that
+	// chat. The phone keeps the ones it holds. They are most of a session (a
+	// Claude Code chat's slash commands are over 10 KB) and came again with
+	// every change of state, most of what a turn sent a phone.
+	var slim *sessionSlimmer
+	if r.URL.Query().Get("slim") == "1" {
+		slim = &sessionSlimmer{sent: map[string]sentSession{}}
+	}
 	send := func(ev api.Event) {
 		if lean && ev.Type == api.EventChat {
 			ev = leanChatEvent(ev)
+		}
+		if slim != nil && ev.Type == api.EventChat {
+			ev = slim.event(ev)
 		}
 		data, _ := json.Marshal(ev)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, data)
@@ -234,6 +246,49 @@ func leanChatEvent(ev api.Event) api.Event {
 	it := chat.Lean(*ce.Item)
 	ce.Item = &it
 	if data, err := json.Marshal(ce); err == nil {
+		ev.Data = data
+	}
+	return ev
+}
+
+// sessionSlimmer leaves out of one stream's chat events the session options
+// and commands it already sent for that chat (?slim=1).
+type sessionSlimmer struct {
+	sent map[string]sentSession
+}
+
+type sentSession struct{ options, commands string }
+
+func (sl *sessionSlimmer) event(ev api.Event) api.Event {
+	var ce struct {
+		Agent   string                     `json:"agent"`
+		Session map[string]json.RawMessage `json:"session"`
+	}
+	if json.Unmarshal(ev.Data, &ce) != nil || ce.Session == nil {
+		return ev
+	}
+	last, seen := sl.sent[ce.Agent]
+	now := sentSession{options: string(ce.Session["options"]), commands: string(ce.Session["commands"])}
+	sl.sent[ce.Agent] = now
+	if !seen || (last.options != now.options && last.commands != now.commands) {
+		return ev
+	}
+	var whole map[string]json.RawMessage
+	if json.Unmarshal(ev.Data, &whole) != nil {
+		return ev
+	}
+	if last.options == now.options {
+		delete(ce.Session, "options")
+	}
+	if last.commands == now.commands {
+		delete(ce.Session, "commands")
+	}
+	session, err := json.Marshal(ce.Session)
+	if err != nil {
+		return ev
+	}
+	whole["session"] = session
+	if data, err := json.Marshal(whole); err == nil {
 		ev.Data = data
 	}
 	return ev

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -76,5 +77,50 @@ func TestLeanChatEventsLeaveOutputsOut(t *testing.T) {
 	appended, _ := json.Marshal(api.ChatEvent{Agent: "p/a", Seq: 4, Append: &api.ChatAppend{ID: "a", Text: "more"}})
 	if ev := leanChatEvent(api.Event{Type: api.EventChat, Data: appended}); string(ev.Data) != string(appended) {
 		t.Errorf("leanChatEvent changed an append: %s", ev.Data)
+	}
+}
+
+// A slim stream sends a chat's session options and commands only when they
+// changed since it last sent them for that chat.
+func TestSlimStreamsSendSessionOptionsOnlyWhenTheyChange(t *testing.T) {
+	t.Parallel()
+	session := func(agent, state string, commands ...string) api.Event {
+		s := api.ChatSession{State: state, Options: []api.ChatOption{{ID: "model", Value: "opus"}}, Commands: []api.ChatCommand{}}
+		for _, c := range commands {
+			s.Commands = append(s.Commands, api.ChatCommand{Name: c})
+		}
+		data, _ := json.Marshal(api.ChatEvent{Agent: agent, Seq: 1, Session: &s})
+		return api.Event{Type: api.EventChat, Data: data}
+	}
+	keys := func(ev api.Event) string {
+		var ce struct {
+			Seq     int64                      `json:"seq"`
+			Session map[string]json.RawMessage `json:"session"`
+		}
+		if err := json.Unmarshal(ev.Data, &ce); err != nil || ce.Seq != 1 {
+			t.Fatalf("event = %s, %v", ev.Data, err)
+		}
+		_, options := ce.Session["options"]
+		_, commands := ce.Session["commands"]
+		return fmt.Sprintf("state=%s options=%v commands=%v", ce.Session["state"], options, commands)
+	}
+	sl := &sessionSlimmer{sent: map[string]sentSession{}}
+	for i, c := range []struct {
+		ev   api.Event
+		want string
+	}{
+		{session("p/a", "ready", "init"), `state="ready" options=true commands=true`},
+		{session("p/a", "running", "init"), `state="running" options=false commands=false`},
+		{session("p/b", "running", "init"), `state="running" options=true commands=true`}, // another chat
+		{session("p/a", "ready", "init", "review"), `state="ready" options=false commands=true`},
+		{session("p/a", "ready", "init", "review"), `state="ready" options=false commands=false`},
+	} {
+		if got := keys(sl.event(c.ev)); got != c.want {
+			t.Errorf("event %d: %s, want %s", i, got, c.want)
+		}
+	}
+	item, _ := json.Marshal(api.ChatEvent{Agent: "p/a", Seq: 2, Append: &api.ChatAppend{ID: "a", Text: "x"}})
+	if ev := sl.event(api.Event{Type: api.EventChat, Data: item}); string(ev.Data) != string(item) {
+		t.Errorf("an event with no session changed: %s", ev.Data)
 	}
 }

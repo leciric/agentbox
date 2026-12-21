@@ -10,14 +10,14 @@
 // everything is read again, so nothing sent meanwhile is lost. t3code's
 // equivalents are packages/client-runtime's session state and
 // apps/mobile/src/connection/app-state-wakeups.ts.
-import type { QueryClient } from '@tanstack/react-query';
+import { notifyManager, type QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import * as Network from 'expo-network';
 import { AppState } from 'react-native';
 import EventSource from 'react-native-sse';
 import * as T from '../shared/api.ts';
 import { applyHere, hereKey } from '../features/people/here.ts';
-import { applyChatEvent } from '../features/threads/thread.ts';
+import { applyChatEvents, reread, resetChatEvents, type ChatEvent } from '../features/threads/thread.ts';
 import * as P from './parse.ts';
 import { reconnector, type Reconnector } from './reconnect.ts';
 import type { ConnectionState } from '../shared/computers.ts';
@@ -58,13 +58,31 @@ function scoped(query: string, data: unknown): string[] {
   return typeof project === 'string' && project ? [query, project] : [query];
 }
 
+// Chat events are applied a few times a second, all those that came at once
+// (applyChatEvents): a turn streams its answer a few words an event, and each
+// one, applied as it came, drew the chat and the list under it again, every
+// row of them, on the JS thread the scrolling waits on.
+const chatBatchMs = 120;
+let chatQueue: ChatEvent[] = [];
+let chatTimer: ReturnType<typeof setTimeout> | undefined;
+
+function queueChatEvent(queryClient: QueryClient, ev: ChatEvent) {
+  chatQueue.push(ev);
+  chatTimer ??= setTimeout(() => {
+    const events = chatQueue;
+    chatQueue = [];
+    chatTimer = undefined;
+    notifyManager.batch(() => applyChatEvents(queryClient, events));
+  }, chatBatchMs);
+}
+
 // apply is what an event does to the queries the screens read. What it puts
 // in them is made safe first (parse.ts), as the API's answers are.
 export function apply(queryClient: QueryClient, type: string, data: unknown): void {
   switch (type) {
     case T.EventChat: {
       const ev = P.chatEvent(data);
-      if (ev) applyChatEvent(queryClient, ev);
+      if (ev) queueChatEvent(queryClient, ev);
       break;
     }
     case T.EventAgent: {
@@ -131,6 +149,8 @@ function close() {
 
 // followed is the route the stream was last followed over.
 let followed: string | undefined;
+// opened says a stream opened since the app connected (reread).
+let opened = false;
 
 function follow() {
   close();
@@ -139,7 +159,9 @@ function follow() {
   const queryClient = client;
   if (state !== 'disconnected') setState('connecting');
   followed = s.origin;
-  const es = new EventSource<Type>(`${s.origin}/api/v1/events?ping=1&lean=1`, {
+  // lean: chat items without their outputs (chat.Lean); slim: a session's
+  // options and commands only when they change (sessionSlimmer).
+  const es = new EventSource<Type>(`${s.origin}/api/v1/events?ping=1&lean=1&slim=1`, {
     headers: { Authorization: `Bearer ${s.token}` },
     // Never ends a long-lived stream on its own; followed again by us.
     pollingInterval: 0,
@@ -148,8 +170,9 @@ function follow() {
   es.addEventListener('open', () => {
     again?.opened();
     setState('connected');
-    // What was sent while it was away: read everything again.
-    void queryClient.invalidateQueries();
+    // What was sent while it was away: read it again.
+    void queryClient.invalidateQueries({ predicate: reread(!opened) });
+    opened = true;
   });
   es.addEventListener('error', (ev) => {
     if (source !== es) return;
@@ -194,6 +217,8 @@ export function connect(queryClient: QueryClient): () => void {
   const sup = supervisor();
   if (!sup) return () => {};
   client = queryClient;
+  opened = false;
+  resetChatEvents();
   again?.stopped();
   again = reconnector({
     link: {
