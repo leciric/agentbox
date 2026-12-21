@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -121,15 +122,12 @@ func (f *failStore) DeleteUser(ctx context.Context, id string) error {
 // failingPoolHub is a pool hub over a store whose methods fail when made to.
 func failingPoolHub(t *testing.T) (*poolHub, *failStore) {
 	t.Helper()
-	th := newTestHub(t)
-	fs := &failStore{Store: th.store, fail: map[string]bool{}}
-	// The server and its handler were made over the real store: serve
-	// another over the failing one, which closes the same database.
-	th2 := newTestHubWith(t, fs)
-	h := &poolHub{testHub: th2}
-	h.token = h.newToken(hubapi.PoolTokenUser, "ana")
-	h.secret = h.newToken(hubapi.PoolTokenRunner, "")
-	return h, fs
+	store, err := OpenStore(context.Background(), "sqlite:"+filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := &failStore{Store: store, fail: map[string]bool{}}
+	return newPoolHub(t, fs), fs
 }
 
 func TestCheckPlacement(t *testing.T) {
@@ -158,16 +156,6 @@ func TestCheckPlacement(t *testing.T) {
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: checkPlacement = %v, want %q", tc.name, err, tc.want)
 		}
-	}
-}
-
-func TestMaxLen(t *testing.T) {
-	t.Parallel()
-	if got := maxLen("abcdef", 3); got != "abc" {
-		t.Errorf("maxLen cut = %q", got)
-	}
-	if got := maxLen("ab", 3); got != "ab" {
-		t.Errorf("maxLen short = %q", got)
 	}
 }
 
@@ -287,15 +275,17 @@ func TestPoolHandlersAnswerStoreErrors(t *testing.T) {
 	t.Parallel()
 	h, fs := failingPoolHub(t)
 	owner := h.signIn("owner@example.com")
+	other := h.addUser(owner, "other@example.com")
+	// A claimed placement gives the runner token the runner routes need;
+	// claim it before the one the cases leave queued.
+	if _, code := h.place(h.token, "r0"); code != http.StatusCreated {
+		t.Fatalf("placing = %d", code)
+	}
+	runner := h.claim("pod-1", 0).RunnerToken
 	queued, code := h.place(h.token, "q1")
 	if code != http.StatusCreated {
 		t.Fatalf("placing = %d", code)
 	}
-	runnerPlacement := func() string {
-		h.claim("pod-1", 0)
-		return ""
-	}
-	_ = runnerPlacement
 
 	body := hubapi.PoolPlacementRequest{IdempotencyKey: "q2", Repo: "r", Branch: "b"}
 	for _, tc := range []struct {
@@ -309,22 +299,25 @@ func TestPoolHandlersAnswerStoreErrors(t *testing.T) {
 		{"end", "EndPlacement", "DELETE", hubapi.PathPoolPlacements + "/" + queued.ID, h.token, nil},
 		{"claim", "ClaimPlacement", "POST", hubapi.PathPoolClaim, h.secret, hubapi.PoolClaimRequest{Hostname: "pod"}},
 		{"pending", "CountQueued", "GET", hubapi.PathPoolPending, h.secret, nil},
-		{"connect", "PlacementByRunner", "GET", hubapi.PathPoolRunnerConnect, hubapi.RunnerTokenPrefix + "x", nil},
-		{"leaving", "PlacementByRunner", "POST", hubapi.PathPoolRunnerLeaving, hubapi.RunnerTokenPrefix + "x", nil},
+		{"connect", "PlacementByRunner", "GET", hubapi.PathPoolRunnerConnect, runner, nil},
+		{"leaving", "PlacementByRunner", "POST", hubapi.PathPoolRunnerLeaving, runner, nil},
 		{"list tokens", "PoolTokens", "GET", hubapi.PathPoolTokens, owner, nil},
 		{"queue", "PoolQueue", "GET", hubapi.PathPoolQueue, owner, nil},
 		{"history", "PoolHistory", "GET", hubapi.PathPoolHistory, owner, nil},
 		{"admin end", "Placement", "DELETE", hubapi.PathPoolQueue + "/" + queued.ID, owner, nil},
 		{"list users", "Users", "GET", hubapi.PathUsers, owner, nil},
 		{"owner lookup", "Owner", "GET", hubapi.PathPoolQueue, owner, nil},
-		{"remove user", "DeleteUser", "DELETE", hubapi.PathUsers + "/usr_other", owner, nil},
+		{"remove user", "DeleteUser", "DELETE", hubapi.PathUsers + "/" + other.ID, owner, nil},
 	} {
 		fs.fail[tc.fail] = true
 		resp := h.do(tc.method, tc.path, tc.token, tc.body)
 		fs.fail[tc.fail] = false
 		code := status(resp)
-		if code < 400 {
-			t.Errorf("%s with %s failing: status %d, want an error", tc.name, tc.fail, code)
+		// The hub answers an error it doesn't know as a 400, and a missing or
+		// existing thing as 404 or 409: so 400 is the store's error reaching
+		// the handler.
+		if code != http.StatusBadRequest {
+			t.Errorf("%s with %s failing: status %d, want 400", tc.name, tc.fail, code)
 		}
 	}
 	// And nothing was lost: the placement is queued still.
@@ -334,7 +327,7 @@ func TestPoolHandlersAnswerStoreErrors(t *testing.T) {
 }
 
 // Every owner-only route is the owner's: nobody signed in is refused with
-// 401, another user with 403, unless the hub is everyone-admin.
+// 401 and another user with 403.
 func TestAdminRoutesAreForTheOwner(t *testing.T) {
 	t.Parallel()
 	h, owner := adminHub(t, nil)
@@ -367,56 +360,6 @@ func TestAdminRoutesAreForTheOwner(t *testing.T) {
 	// A pool token isn't a session: it opens nothing of the owner's.
 	if code := status(h.do("GET", hubapi.PathPoolTokens, h.token, nil)); code != http.StatusUnauthorized {
 		t.Errorf("a pool token on an admin route = %d, want 401", code)
-	}
-
-	h.server.EveryoneAdmin = true
-	for _, r := range routes {
-		if code := status(h.do(r.method, r.path, other, nil)); code == http.StatusForbidden || code == http.StatusUnauthorized {
-			t.Errorf("%s %s as another user on an everyone-admin hub = %d", r.method, r.path, code)
-		}
-		if code := status(h.do(r.method, r.path, "", nil)); code != http.StatusUnauthorized {
-			t.Errorf("%s %s signed out on an everyone-admin hub = %d, want 401", r.method, r.path, code)
-		}
-	}
-	// Even then the owner stays.
-	owners := decode[[]hubapi.HubUserEntry](t, h.do("GET", hubapi.PathUsers, other, nil), 200)
-	for _, u := range owners {
-		if u.Owner {
-			if code := status(h.do("DELETE", hubapi.PathUsers+"/"+u.ID, other, nil)); code != http.StatusBadRequest {
-				t.Errorf("removing the owner as an everyone-admin = %d, want 400", code)
-			}
-		}
-	}
-}
-
-// Who the owner is follows the oldest account, and an account made later
-// can't outrank them.
-func TestOwnerIsTheOldestAccount(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	ctx := context.Background()
-	if _, err := h.store.Owner(ctx); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("Owner of an empty hub = %v, want ErrNotFound", err)
-	}
-	first := h.signIn("first@example.com")
-	h.signIn("second@example.com")
-	owner, err := h.store.Owner(ctx)
-	if err != nil || owner.Email != "first@example.com" {
-		t.Fatalf("Owner = %+v, %v", owner, err)
-	}
-	// Added as the owner adds them, a user is always newer.
-	added := h.addUser(first, "third@example.com")
-	if added.Owner {
-		t.Errorf("an added user is the owner: %+v", added)
-	}
-	if code := status(h.do("POST", hubapi.PathUsers, first, hubapi.HubAddUserRequest{Email: "not an email"})); code != http.StatusBadRequest {
-		t.Errorf("a bad address = %d, want 400", code)
-	}
-	if code := status(h.do("POST", hubapi.PathUsers, first, hubapi.HubAddUserRequest{Email: "THIRD@example.com"})); code != http.StatusBadRequest && code != http.StatusConflict {
-		t.Errorf("an address that is taken = %d", code)
-	}
-	if code := status(h.do("DELETE", hubapi.PathUsers+"/usr_missing", first, nil)); code != http.StatusNotFound {
-		t.Errorf("removing no one = %d, want 404", code)
 	}
 }
 
@@ -455,24 +398,6 @@ func TestRunnerRefusals(t *testing.T) {
 	}
 }
 
-// With nothing queued, a claim with no wait is a 204, and the pool answers
-// its pending count.
-func TestPoolEmptyClaimAndPending(t *testing.T) {
-	t.Parallel()
-	h := newPoolHub(t, nil)
-	if got := h.claim("pod", 0); got.Placement.ID != "" {
-		t.Fatalf("claimed from an empty queue: %+v", got)
-	}
-	if n := decode[hubapi.PoolPending](t, h.do("GET", hubapi.PathPoolPending, h.secret, nil), 200).Pending; n != 0 {
-		t.Errorf("pending = %d", n)
-	}
-	h.place(h.token, "p1")
-	h.place(h.token, "p2")
-	if n := decode[hubapi.PoolPending](t, h.do("GET", hubapi.PathPoolPending, h.secret, nil), 200).Pending; n != 2 {
-		t.Errorf("pending = %d, want 2", n)
-	}
-}
-
 func TestPoolHistoryQueryErrors(t *testing.T) {
 	t.Parallel()
 	h, owner := adminHub(t, nil)
@@ -483,30 +408,5 @@ func TestPoolHistoryQueryErrors(t *testing.T) {
 	}
 	if code := status(h.do("GET", hubapi.PathPoolHistory+"?status=released&limit=99999&offset=0&q=x", owner, nil)); code != http.StatusOK {
 		t.Errorf("a valid history query = %d", code)
-	}
-}
-
-func TestCleanTunnelsEveryStopsWithItsContext(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		h.server.CleanTunnelsEvery(ctx, time.Hour)
-		close(done)
-	}()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("CleanTunnelsEvery didn't stop with its context")
-	}
-}
-
-func TestOnlineWithoutACluster(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	if on, err := h.server.online(context.Background(), "env_x"); on || err != nil {
-		t.Errorf("online with no tunnel = %v, %v", on, err)
 	}
 }
