@@ -3,10 +3,8 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -27,11 +25,14 @@ import (
 // and a failure leaves the tree in use as it was. A chat that starts before
 // that has run installs them itself.
 //
-// What moves is the adapter: Claude Code's carries the Agent SDK, at a version
-// it pins exactly, and the SDK carries the Claude Code a lead runs, which is
-// what decides the models its picker offers. Codex's adapter has Codex built
-// in. Claude Code's own binary in the tools directory (ensureClaude) is only
-// on the lead's PATH, and stays as it is.
+// What moves is the adapter and, for Claude Code, its binary. Claude Code's
+// adapter carries the Agent SDK, which bundles a Claude Code of its own that
+// lags the adapter's release; every Claude chat runs AgentBox's instead
+// (CLAUDE_CODE_EXECUTABLE: ensureClaude on the host, claudeExecutableEnv in
+// an agent), since the Claude Code is what decides the models a chat offers.
+// The binary is installed beside the one in use, checked with --version,
+// and only then linked (installClaude); a chat that started on the old one
+// keeps running it. Codex's adapter has Codex built in.
 
 // leadSpec is pin, mise's name for an AI tool's package with the version this
 // AgentBox pins, at the version agents run now: the newer one the daemon
@@ -68,17 +69,44 @@ var leadAutoUpdated = map[string]npmTool{
 	"codex":  leadNPMTools["codex"],
 }
 
-// UpdateLeadTools moves the adapter leads on tool ("claude" or "codex") run
-// in AgentBox's tools directory to the version agents run now (leadSpec):
-// past the pin to the one "Keep … up to date" recorded, or back to the pin
-// once it is turned off. Only an adapter AgentBox installed is moved; one it
-// never installed gets that version from the first chat that needs it. It
-// says whether it changed anything; a failure leaves the one in use.
+// UpdateLeadTools moves what leads on tool ("claude" or "codex") run from
+// AgentBox's tools directory, the adapter and Claude Code's binary, to the
+// versions agents run now (leadSpec): past the pins to the ones "Keep … up to
+// date" recorded, or back to the pins once it is turned off. Only what
+// AgentBox installed is moved; what it never installed gets that version from
+// the first chat that needs it. It says whether it changed anything; a
+// failure leaves the one in use.
 func (m *Manager) UpdateLeadTools(ctx context.Context, tool string, log io.Writer) (changed bool, err error) {
 	t, ok := leadAutoUpdated[tool]
 	if !ok {
 		return false, nil
 	}
+	if tool == "claude" && m.claudeBehind(ctx) {
+		want := m.claudeVersion(ctx)
+		_, have := m.ownClaude()
+		_, _ = fmt.Fprintf(log, "==> Moving the project chats' Claude Code from %s to %s\n", have, want)
+		ictx, cancel := context.WithTimeout(ctx, hostInstallTimeout)
+		_, err := m.installClaude(ictx, want)
+		cancel()
+		if err != nil {
+			_, _ = fmt.Fprintf(log, "==> %v\n==> Project chats keep Claude Code %s\n", err, have)
+			return false, fmt.Errorf("moving the project chats' Claude Code to %s: %w", want, err)
+		}
+		changed = true
+	}
+	more, err := m.updateLeadAdapter(ctx, tool, t, log)
+	return changed || more, err
+}
+
+// claudeBehind reports whether AgentBox's own Claude Code on the host lacks
+// the version agents run. One it never installed isn't behind.
+func (m *Manager) claudeBehind(ctx context.Context) bool {
+	real, _ := m.ownClaude()
+	return real != "" && !usable(filepath.Join(filepath.Dir(real), m.claudeVersion(ctx)))
+}
+
+// updateLeadAdapter is UpdateLeadTools for tool's adapter, t.
+func (m *Manager) updateLeadAdapter(ctx context.Context, tool string, t npmTool, log io.Writer) (changed bool, err error) {
 	installed := m.npmVersion(t.pkg)
 	pkg := m.leadNPMPackage(ctx, t.pkg)
 	want := pinnedVersion(pkg)
@@ -107,51 +135,25 @@ func (m *Manager) UpdateLeadTools(ctx context.Context, tool string, log io.Write
 }
 
 // LeadToolVersion is the version of tool a lead runs from AgentBox's tools
-// directory, "" when AgentBox installed none there: for Claude Code, the one
-// its adapter's Agent SDK carries; for Codex, its adapter's.
-func (m *Manager) LeadToolVersion(tool string) string {
-	t, ok := leadAutoUpdated[tool]
-	if !ok || m.npmVersion(t.pkg) == "" {
-		return ""
-	}
+// directory, "" when AgentBox installed none there: for Claude Code, the
+// newest of its releases there at or below the one agents run (ensureClaude
+// takes that one, or keeps the one it had); for Codex, its adapter's.
+func (m *Manager) LeadToolVersion(ctx context.Context, tool string) string {
 	if tool == "claude" {
-		if dir := findSDK(m.toolsPrefix().nodeModules()); dir != "" {
-			if v := manifestField(dir, "claudeCodeVersion"); v != "" {
-				return v
-			}
+		real, have := m.ownClaude()
+		if real == "" {
+			return ""
 		}
+		if want := m.claudeVersion(ctx); usable(filepath.Join(filepath.Dir(real), want)) {
+			return want
+		}
+		return have
+	}
+	t, ok := leadAutoUpdated[tool]
+	if !ok {
+		return ""
 	}
 	return m.npmVersion(t.pkg)
-}
-
-// findSDK is where Node would find the Agent SDK in an npm tree: under the
-// adapter, or hoisted.
-func findSDK(nodeModules string) string {
-	pkg := strings.TrimPrefix(ChatAdapters["claude"].Package, "npm:")
-	adapterDir := filepath.Join(nodeModules, filepath.FromSlash(pkg[:strings.LastIndex(pkg, "@")]))
-	for _, dir := range []string{
-		filepath.Join(adapterDir, "node_modules", filepath.FromSlash(claudeSDK)),
-		filepath.Join(nodeModules, filepath.FromSlash(claudeSDK)),
-	} {
-		if _, err := os.Stat(dir); err == nil {
-			return dir
-		}
-	}
-	return ""
-}
-
-// manifestField is a string field of the package.json in dir, "" without one.
-func manifestField(dir, field string) string {
-	raw, err := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err != nil {
-		return ""
-	}
-	var manifest map[string]any
-	if json.Unmarshal(raw, &manifest) != nil {
-		return ""
-	}
-	v, _ := manifest[field].(string)
-	return v
 }
 
 // claudeVersionOutput is what `claude --version` answers: "2.1.353 (Claude Code)".
@@ -200,5 +202,5 @@ func (m *Manager) LeadToolsBehind(ctx context.Context, tool string) bool {
 		return false
 	}
 	installed := m.npmVersion(t.pkg)
-	return installed != "" && installed != pinnedVersion(m.leadNPMPackage(ctx, t.pkg))
+	return installed != "" && installed != pinnedVersion(m.leadNPMPackage(ctx, t.pkg)) || tool == "claude" && m.claudeBehind(ctx)
 }
