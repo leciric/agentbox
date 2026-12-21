@@ -167,9 +167,14 @@ prepare_docker_storage() {
   fs=$(fs_type_of "$dir")
   img=$dir/.agentbox-docker.ext4
   # The emptyDir outlives a container restart in the same pod: keep its images.
-  if [[ -s $img ]] && loop_mount "$img" "$dir"; then
-    log "docker storage: $dir is $fs, mounted its existing ext4 image ($img) on it"
-    return 0
+  if [[ -s $img ]]; then
+    if loop_mount "$img" "$dir"; then
+      log "docker storage: $dir is $fs, mounted its existing ext4 image ($img) on it"
+      return 0
+    fi
+    # Corrupt (a pod killed mid-write) or not ext4: its images are lost.
+    log "warning: docker storage: the existing ext4 image ($img) would not mount; discarding it and making a new one"
+    rm -f "$img"
   fi
   free=$(free_bytes "$dir")
   if [[ -n ${AGENTBOX_DOCKER_SIZE_LIMIT:-} ]] && ! limit=$(quantity_bytes "$AGENTBOX_DOCKER_SIZE_LIMIT"); then

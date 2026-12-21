@@ -5,7 +5,7 @@
 # runs it, so CI's Helm job does.
 #
 #   packaging/runner/entrypoint_test.sh
-# shellcheck disable=SC2034 # entrypoint.sh's globals, set here
+# shellcheck disable=SC2034,SC2317 # entrypoint.sh's globals, set here; stubs it calls
 set -uo pipefail
 
 tdir=$(cd "$(dirname "$0")" && pwd)
@@ -129,6 +129,17 @@ echo old >"$img"
 prepare_docker_storage
 eq "restart: existing image reused" "$(cat "$img")" old
 eq "restart: logged" "$(cat "$tmp/log")" "docker storage: $tmp/docker is virtiofs, mounted its existing ext4 image ($img) on it"
+
+# One that won't mount is discarded, said so, and made again.
+rm -f "$tmp/log" "$tmp/loops"
+echo corrupt >"$img"
+loop_fails=1
+loop_mount() { echo "$1 $2" >>"$tmp/loops"; ((loop_fails-- <= 0)); }
+prepare_docker_storage
+eq "corrupt: logged" "$(head -n 1 "$tmp/log")" "warning: docker storage: the existing ext4 image ($img) would not mount; discarding it and making a new one"
+eq "corrupt: rebuilt" "$(cat "$img")" $((90 << 30))
+eq "corrupt: mounted twice" "$(wc -l <"$tmp/loops")" 2
+loop_mount() { echo "$1 $2" >>"$tmp/loops"; ((loop_ok)); }
 
 loop_ok=0
 prepare
