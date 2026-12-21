@@ -82,8 +82,12 @@ type Schedule struct {
 	NextRun time.Time
 	// CreatedBy is "lead" or "user".
 	CreatedBy string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	// LeadSession is the lead session that made it, whose chat its runs go
+	// to while it is open; empty for the user's, which go to the session
+	// most recently active.
+	LeadSession string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // ScheduleRun is one time a schedule ran.
@@ -115,7 +119,7 @@ type ScheduleRun struct {
 	EventURL string
 }
 
-const scheduleColumns = `id, project, title, task, kind, at, every_ms, cron, timezone, event, event_label, target, session, model, effort, precheck, grace_minutes, paused, next_run, created_by, created_at, updated_at`
+const scheduleColumns = `id, project, title, task, kind, at, every_ms, cron, timezone, event, event_label, target, session, model, effort, precheck, grace_minutes, paused, next_run, created_by, created_at, updated_at, lead_session`
 
 func msOrZero(t time.Time) int64 {
 	if t.IsZero() {
@@ -133,9 +137,9 @@ func msTimeOrZero(ms int64) time.Time {
 
 // AddSchedule stores a new schedule.
 func (s *Store) AddSchedule(ctx context.Context, sc Schedule) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO schedules (`+scheduleColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO schedules (`+scheduleColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sc.ID, sc.Project, sc.Title, sc.Task, sc.Kind, msOrZero(sc.At), sc.Every.Milliseconds(), sc.Cron, sc.Timezone, sc.Event, sc.EventLabel, sc.Target,
-		sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.CreatedBy, sc.CreatedAt.UnixMilli(), sc.UpdatedAt.UnixMilli())
+		sc.Session, sc.Model, sc.Effort, sc.Precheck, int64(sc.Grace/time.Minute), sc.Paused, msOrZero(sc.NextRun), sc.CreatedBy, sc.CreatedAt.UnixMilli(), sc.UpdatedAt.UnixMilli(), sc.LeadSession)
 	return err
 }
 
@@ -225,7 +229,7 @@ func (s *Store) querySchedules(ctx context.Context, where string, args ...any) (
 		var sc Schedule
 		var at, every, grace, next, created, updated int64
 		if err := rows.Scan(&sc.ID, &sc.Project, &sc.Title, &sc.Task, &sc.Kind, &at, &every, &sc.Cron, &sc.Timezone, &sc.Event, &sc.EventLabel, &sc.Target,
-			&sc.Session, &sc.Model, &sc.Effort, &sc.Precheck, &grace, &sc.Paused, &next, &sc.CreatedBy, &created, &updated); err != nil {
+			&sc.Session, &sc.Model, &sc.Effort, &sc.Precheck, &grace, &sc.Paused, &next, &sc.CreatedBy, &created, &updated, &sc.LeadSession); err != nil {
 			return nil, err
 		}
 		sc.Grace = time.Duration(grace) * time.Minute

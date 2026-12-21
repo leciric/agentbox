@@ -4423,6 +4423,7 @@ export interface Schedule {
   lastRun?: ScheduleRun;
   runs: number;
   createdBy: string;
+  leadSession?: string;
   createdAt: string;
   updatedAt: string;
 }

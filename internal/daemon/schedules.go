@@ -183,7 +183,7 @@ func (s *Server) scheduleRan(ctx context.Context, sc state.Schedule, run state.S
 // precheck runs a schedule's precheck in its lead's checkout, and returns
 // what it printed.
 func (s *Server) precheck(ctx context.Context, sc state.Schedule) (string, error) {
-	lead, err := s.eventLead(ctx, sc.Project, eventTopic(sc.Task), true)
+	lead, err := s.scheduleLead(ctx, sc)
 	if err != nil {
 		return "", err
 	}
@@ -229,11 +229,16 @@ func chatRun(sc state.Schedule, run state.ScheduleRun) api.ChatScheduledRun {
 	return out
 }
 
+// scheduleLead is the lead a schedule's run goes to: the session that made
+// it, while it is open, and otherwise (the user's schedules, or a session
+// closed or gone) the one most recently active, or one opened for it.
+func (s *Server) scheduleLead(ctx context.Context, sc state.Schedule) (state.Agent, error) {
+	return s.leadOf(ctx, sc.Project, sc.LeadSession, eventTopic(sc.Task), true)
+}
+
 // scheduleToLead wakes the project's lead with the task.
 func (s *Server) scheduleToLead(ctx context.Context, sc state.Schedule, run *state.ScheduleRun) error {
-	// A schedule is no session's: the one most recently active runs it, or
-	// one opened for it.
-	lead, err := s.eventLead(ctx, sc.Project, eventTopic(sc.Task), true)
+	lead, err := s.scheduleLead(ctx, sc)
 	if err != nil {
 		return err
 	}
@@ -280,7 +285,7 @@ func (s *Server) scheduleToAgent(ctx context.Context, sc state.Schedule, run *st
 // showAgentRun puts a run that went to an agent in the lead's chat, and lets
 // the lead know without starting a turn: the agent's finish will.
 func (s *Server) showAgentRun(ctx context.Context, sc state.Schedule, run *state.ScheduleRun) {
-	lead, err := s.eventLead(ctx, sc.Project, eventTopic(sc.Task), true)
+	lead, err := s.scheduleLead(ctx, sc)
 	if err != nil {
 		return
 	}
@@ -582,7 +587,7 @@ func (s *Server) toAPISchedule(ctx context.Context, sc state.Schedule, runs []st
 		ID: sc.ID, Project: sc.Project, Title: sc.Title, Task: sc.Task, Kind: sc.Kind, Event: sc.Event, EventLabel: sc.EventLabel, EveryMinutes: int(sc.Every / time.Minute),
 		Cron: sc.Cron, Timezone: sc.Timezone, Describe: s.describeSchedule(ctx, sc), Target: sc.Target,
 		Session: sc.Session, Model: sc.Model, Effort: sc.Effort, Precheck: sc.Precheck, GraceMinutes: int(sc.Grace / time.Minute),
-		Paused: sc.Paused, CreatedBy: sc.CreatedBy, CreatedAt: sc.CreatedAt, UpdatedAt: sc.UpdatedAt,
+		Paused: sc.Paused, CreatedBy: sc.CreatedBy, LeadSession: sc.LeadSession, CreatedAt: sc.CreatedAt, UpdatedAt: sc.UpdatedAt,
 	}
 	if out.Timezone == "" {
 		out.Timezone = s.userLocation(ctx).String()
@@ -643,6 +648,10 @@ func (s *Server) addSchedule(createdBy string) func(http.ResponseWriter, *http.R
 		}
 		now := nowMilli()
 		sc := state.Schedule{ID: newID(), Project: p.Name, CreatedBy: createdBy, CreatedAt: now}
+		if createdBy == "lead" {
+			// The session that asked owns it: its runs come back there.
+			sc.LeadSession = leadSessionOf(r.Context())
+		}
 		if err := s.applyScheduleRequest(r.Context(), &sc, req, now, true); err != nil {
 			return err
 		}

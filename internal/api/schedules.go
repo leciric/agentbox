@@ -98,8 +98,12 @@ type Schedule struct {
 	LastRun   *ScheduleRun `json:"lastRun,omitempty"`
 	Runs      int          `json:"runs"`
 	CreatedBy string       `json:"createdBy"`
-	CreatedAt time.Time    `json:"createdAt"`
-	UpdatedAt time.Time    `json:"updatedAt"`
+	// LeadSession is the lead session that made it, whose chat its runs go
+	// to while that session is open; absent for the user's, which go to the
+	// session most recently active.
+	LeadSession string    `json:"leadSession,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // ScheduleRun is one time a schedule ran.

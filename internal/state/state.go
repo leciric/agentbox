@@ -2426,6 +2426,10 @@ var migrations = []string{
 		mime       TEXT NOT NULL DEFAULT '',
 		updated_at INTEGER NOT NULL
 	)`,
+	// The lead session that made a schedule (Schedule.LeadSession): its runs
+	// go to that session rather than whichever was last active. '' for the
+	// user's schedules and those from before.
+	`ALTER TABLE schedules ADD COLUMN lead_session TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
