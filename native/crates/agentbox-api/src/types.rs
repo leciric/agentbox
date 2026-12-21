@@ -798,6 +798,10 @@ pub struct ToolAutoUpdate {
     pub checking: bool,
     #[serde(skip_serializing_if = "is_empty")]
     pub job: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub leads: String,
+    #[serde(rename = "leadsError", skip_serializing_if = "is_empty")]
+    pub leads_error: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
