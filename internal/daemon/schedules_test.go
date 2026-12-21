@@ -31,17 +31,7 @@ func scheduleChips(t *testing.T, d testDaemon, project string) []api.ChatItem {
 	if err != nil {
 		t.Fatal(err)
 	}
-	th, err := d.srv.chat.Thread(lead)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var chips []api.ChatItem
-	for _, it := range th.Items {
-		if it.ScheduledRun != nil {
-			chips = append(chips, it)
-		}
-	}
-	return chips
+	return chipsIn(t, d, lead)
 }
 
 func str(s string) *string { return &s }
@@ -225,5 +215,84 @@ func TestScheduleNoticeForAnAgent(t *testing.T) {
 	}
 	if titleFrom(strings.Repeat("word ", 30)) == "" || len([]rune(titleFrom(strings.Repeat("a", 100)))) != 58 {
 		t.Errorf("titleFrom = %q", titleFrom(strings.Repeat("a", 100)))
+	}
+}
+
+// chipsIn are the scheduled runs a lead session's chat shows.
+func chipsIn(t *testing.T, d testDaemon, lead state.Agent) []api.ChatItem {
+	t.Helper()
+	th, err := d.srv.chat.Thread(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chips []api.ChatItem
+	for _, it := range th.Items {
+		if it.ScheduledRun != nil {
+			chips = append(chips, it)
+		}
+	}
+	return chips
+}
+
+// A lead session's schedule runs in that session, though another was active
+// since; once that session is closed its runs go to the one most recently
+// active. The user's schedules belong to no session.
+func TestAScheduleRunsInTheSessionThatMadeIt(t *testing.T) {
+	t.Parallel()
+	d, lead := oneProject(t)
+	ctx := context.Background()
+	main, err := d.srv.sessionLead(ctx, "web", state.MigratedSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := d.client.NewLeadSession(ctx, "web", "Prod: login 500s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherLead, err := d.srv.sessionLead(ctx, "web", other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sc, err := lead.LeadAddSchedule(ctx, api.ScheduleRequest{Task: str("Balance the accounts."), Every: str("1h")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc.LeadSession != state.MigratedSession {
+		t.Fatalf("the lead's schedule is owned by %q, want %q", sc.LeadSession, state.MigratedSession)
+	}
+	mine, err := d.client.AddSchedule(ctx, "web", api.ScheduleRequest{Task: str("The user's check."), Every: str("90m")})
+	if err != nil || mine.LeadSession != "" {
+		t.Fatalf("the user's schedule = %+v, %v; want it nobody's", mine, err)
+	}
+
+	saidLast(t, d, otherLead, "Looking at the cookie.")
+	if ls, err := d.srv.store.LastActiveLeadSession(ctx, "web"); err != nil || ls.ID != other.ID {
+		t.Fatalf("LastActiveLeadSession() = %+v, %v; want the other session", ls, err)
+	}
+	d.srv.fireDueSchedules(ctx, sc.NextRun.Add(time.Second))
+	if got := chipsIn(t, d, main); len(got) != 1 || got[0].ScheduledRun.Schedule != sc.ID {
+		t.Fatalf("the session that made it shows %d runs; want its run", len(got))
+	}
+	if got := chipsIn(t, d, otherLead); len(got) != 0 {
+		t.Fatalf("the last active session shows %d runs; want none", len(got))
+	}
+	// The user's goes to whichever session was last active.
+	saidLast(t, d, otherLead, "Still on the cookie.")
+	d.srv.fireDueSchedules(ctx, mine.NextRun.Add(time.Second))
+	if got := chipsIn(t, d, otherLead); len(got) != 1 || got[0].ScheduledRun.Schedule != mine.ID {
+		t.Fatalf("the last active session shows %d runs; want the user's", len(got))
+	}
+
+	// Closed, its schedule's runs go to the session most recently active.
+	if _, err := d.client.CloseLeadSession(ctx, "web", state.MigratedSession); err != nil {
+		t.Fatal(err)
+	}
+	d.srv.fireDueSchedules(ctx, sc.NextRun.Add(time.Hour+time.Second))
+	if got := chipsIn(t, d, otherLead); len(got) != 2 || got[1].ScheduledRun.Schedule != sc.ID {
+		t.Fatalf("after its owner closed, the other session shows %d runs, want the schedule's too", len(got))
+	}
+	if got := chipsIn(t, d, main); len(got) != 1 {
+		t.Fatalf("the closed session got %d runs, want still 1", len(got))
 	}
 }

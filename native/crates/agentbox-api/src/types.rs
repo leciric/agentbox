@@ -7322,6 +7322,8 @@ pub struct Schedule {
     pub runs: i64,
     #[serde(rename = "createdBy")]
     pub created_by: String,
+    #[serde(rename = "leadSession", skip_serializing_if = "is_empty")]
+    pub lead_session: String,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]

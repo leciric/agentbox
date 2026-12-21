@@ -2413,6 +2413,10 @@ var migrations = []string{
 	// (queue.go): 0 follows the installation's SettingMaxRunning. The
 	// agent_queue table an earlier release left is the queue again.
 	`ALTER TABLE projects ADD COLUMN max_running INTEGER NOT NULL DEFAULT 0`,
+	// The lead session that made a schedule (Schedule.LeadSession): its runs
+	// go to that session rather than whichever was last active. '' for the
+	// user's schedules and those from before.
+	`ALTER TABLE schedules ADD COLUMN lead_session TEXT NOT NULL DEFAULT ''`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as
