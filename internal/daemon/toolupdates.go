@@ -35,7 +35,18 @@ import (
 // Agents made after an update start on the new base. One that already exists
 // gets the versions when its chat starts its adapter (agent.ChatCommand), and
 // a running chat restarts on them before its next turn, never during one
-// (chat.ToolUpdated). Leads run the host's tools and stay as they are.
+// (chat.ToolUpdated).
+//
+// Leads, the Home chat among them, run the tool's adapter from AgentBox's
+// tools directory on the host, not from the base image. Once the versions are
+// recorded, the same job moves the adapter there to them too
+// (agent.Manager.UpdateLeadTools): installed beside the one in use, checked,
+// and swapped in only if it passes, after which a lead's running chat
+// restarts on it between turns (chat.LeadToolUpdated). That runs whether or
+// not the base needed moving, so a host whose update failed, or whose
+// adapter was installed after, catches up at the next check. Turning the
+// setting off puts it back on the pin as well. A lead's update that fails
+// leaves its adapter as it was and says why in Settings beside the agents'.
 
 // autoUpdate is an AI tool AgentBox can keep up to date past its pins.
 // OpenCode could join with an entry, and a setting.
@@ -94,11 +105,14 @@ type toolUpdates struct {
 	mu       sync.Mutex
 	checking map[string]bool   // a check, or the update it started, runs
 	job      map[string]string // the update's job
-	now      chan struct{}     // pokes watchToolUpdates to check at once
+	// leadErr is why moving the leads' adapter last failed, "" when it
+	// didn't: kept until the next try, which every check makes.
+	leadErr map[string]string
+	now     chan struct{} // pokes watchToolUpdates to check at once
 }
 
 func newToolUpdates() *toolUpdates {
-	return &toolUpdates{checking: map[string]bool{}, job: map[string]string{}, now: make(chan struct{}, 1)}
+	return &toolUpdates{checking: map[string]bool{}, job: map[string]string{}, leadErr: map[string]string{}, now: make(chan struct{}, 1)}
 }
 
 func (t *toolUpdates) poke() {
@@ -210,6 +224,20 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		return
 	case image.UpToDate:
 		s.recordToolVersions(ctx, u, want, latest, now, nil)
+		if !s.manager(nil).LeadToolsBehind(ctx, u.tool) {
+			return
+		}
+		// The agents have them; the leads' adapter is behind.
+		j, err := s.jobs.start("tool-update", u.tool, func(ctx context.Context, log io.Writer) (any, error) {
+			defer s.toolUpdates.end(u.tool)
+			s.logf("job tool-update started")
+			return nil, s.updateLeadTools(ctx, u, log)
+		})
+		if err != nil {
+			return
+		}
+		started = true
+		s.toolUpdates.setJob(u.tool, j.info.ID)
 		return
 	}
 	if s.disk != nil && s.diskStatus().Level == agent.DiskFull {
@@ -229,6 +257,7 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 			if revert {
 				// Turned off while it ran: back to the pins, now the image is free.
 				s.updateBaseTools(s.background())
+				_ = s.updateLeadTools(s.background(), u, io.Discard)
 			}
 		}()
 		s.logf("job tool-update started")
@@ -249,6 +278,9 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		}
 		s.recordToolVersions(ctx, u, want, latest, now, nil)
 		s.chat.ToolUpdated(u.tool)
+		// The agents have them; now the leads. Theirs failing leaves the
+		// agents' update done, and Settings says so.
+		_ = s.updateLeadTools(ctx, u, log)
 		return map[string]string{"snapshot": image.SnapshotRef(), "toolsVersion": plan.ToolsVersion}, nil
 	})
 	if err != nil {
@@ -257,11 +289,40 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		return
 	}
 	started = true
+	s.toolUpdates.setJob(u.tool, j.info.ID)
+}
+
+// setJob records the job a running check of tool started.
+func (t *toolUpdates) setJob(tool, id string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.checking[tool] {
+		t.job[tool] = id
+	}
+}
+
+// updateLeadTools moves the adapter leads run on the host to the versions
+// recorded for u (agent.Manager.UpdateLeadTools), remembers why it failed for
+// Settings, and has leads' running chats restart on the new one between
+// turns. The Home chat on the user's computer is sent the version as it
+// starts (agent.Manager.LeadPackage), so it restarts whenever this runs
+// without failing: after the recorded versions moved, or were forgotten.
+func (s *Server) updateLeadTools(ctx context.Context, u autoUpdate, log io.Writer) error {
+	changed, err := s.manager(s.cfg.Log).UpdateLeadTools(ctx, u.tool, log)
 	s.toolUpdates.mu.Lock()
-	if s.toolUpdates.checking[u.tool] {
-		s.toolUpdates.job[u.tool] = j.info.ID
+	if err != nil {
+		s.toolUpdates.leadErr[u.tool] = err.Error()
+	} else {
+		delete(s.toolUpdates.leadErr, u.tool)
 	}
 	s.toolUpdates.mu.Unlock()
+	if err != nil {
+		s.logf("keeping %s up to date for project chats: %v", u.tool, err)
+	}
+	if changed || err == nil {
+		s.chat.LeadToolUpdated(u.tool)
+	}
+	return err
 }
 
 // recordToolVersions records that the base image runs want, which latest
@@ -311,6 +372,7 @@ func (s *Server) setToolAutoUpdate(ctx context.Context, u autoUpdate, on bool) e
 	}
 	s.chat.ToolUpdated(u.tool)
 	go s.updateBaseTools(s.background())
+	go func() { _ = s.updateLeadTools(s.background(), u, io.Discard) }()
 	return nil
 }
 
@@ -370,8 +432,11 @@ func (s *Server) toolAutoUpdate(ctx context.Context, u autoUpdate) (api.ToolAuto
 			}
 		}
 	}
+	// What leads run from AgentBox's tools directory on the host.
+	out.Leads = s.manager(nil).LeadToolVersion(u.tool)
 	s.toolUpdates.mu.Lock()
 	out.Checking, out.Job = s.toolUpdates.checking[u.tool], s.toolUpdates.job[u.tool]
+	out.LeadsError = s.toolUpdates.leadErr[u.tool]
 	s.toolUpdates.mu.Unlock()
 	return out, nil
 }

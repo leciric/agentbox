@@ -2401,7 +2401,7 @@ function UpdateCheck() {
 
 // ToolAutoUpdate is "Keep Claude Code up to date" or "Keep Codex up to date"
 // (internal/daemon/toolupdates.go): the daemon moving agents' tool and
-// its adapter past the versions this AgentBox pins, to npm's newest, once a
+// its adapter, and project chats' adapter (Leads), past the versions this AgentBox pins, to npm's newest, once a
 // day. While a check or its update runs, the settings are read again until
 // it's done.
 function ToolAutoUpdate({ tool }: { tool: "claude" | "codex" }) {
@@ -2442,6 +2442,11 @@ function ToolAutoUpdate({ tool }: { tool: "claude" | "codex" }) {
       {u && (
         <div data-tool-versions className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-caption text-muted">
           <span className="font-mono">{t("settings.claudeCodeUpdate.installed", { version: installed })}</span>
+          {u.leads && (
+            <span className="font-mono" data-lead-versions>
+              {codex ? t("settings.codexUpdate.leads", { version: u.leads }) : t("settings.claudeCodeUpdate.leads", { version: u.leads })}
+            </span>
+          )}
           {u.on && u.latest && <span className="font-mono">{t("settings.claudeCodeUpdate.latest", { version: u.latest })}</span>}
           {u.on && (
             <span>
@@ -2464,6 +2469,9 @@ function ToolAutoUpdate({ tool }: { tool: "claude" | "codex" }) {
       )}
       {u?.on && !u.checking && u.error && (
         <SettingNote tone="error">{(codex ? t("settings.codexUpdate.failed", { reason: u.error, version: installed }) : t("settings.claudeCodeUpdate.failed", { reason: u.error, version: installed }))}</SettingNote>
+      )}
+      {!u?.checking && u?.leadsError && (
+        <SettingNote tone="error">{t("settings.claudeCodeUpdate.leadsFailed", { reason: u.leadsError, version: u.leads ?? "" })}</SettingNote>
       )}
       {u?.on && !u.checking && !u.error && u.latest && u.latest === u.installed && (
         <SettingNote>{codex ? t("settings.codexUpdate.upToDate") : t("settings.claudeCodeUpdate.upToDate")}</SettingNote>

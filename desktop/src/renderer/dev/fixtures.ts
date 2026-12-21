@@ -2314,8 +2314,8 @@ let defaultsSettings = {
   defaultPackageCacheMaxBytes: 20 * 1024 ** 3,
   packageCacheBytes: 3.1 * 1024 ** 3,
   localNodeModules: true,
-  claudeCodeUpdate: { on: false, installed: '2.1.280', pinned: '2.1.280', latest: '', checking: false },
-  codexUpdate: { on: false, installed: '0.177.4', pinned: '0.177.4', latest: '', checking: false },
+  claudeCodeUpdate: { on: false, installed: '2.1.280', pinned: '2.1.280', latest: '', checking: false, leads: '2.1.280' },
+  codexUpdate: { on: false, installed: '0.177.4', pinned: '0.177.4', latest: '', checking: false, leads: '2.14.1' },
 } as T.Settings;
 
 // fixtureStoppedMachines is every stopped agent, each holding a machine of a
@@ -2389,14 +2389,14 @@ function patchDefaults(req: T.UpdateSettingsRequest): { status: number; body: st
   if (req.claudeCodeAutoUpdate !== undefined || req.checkClaudeCode) {
     const on = req.claudeCodeAutoUpdate ?? next.claudeCodeUpdate.on;
     next.claudeCodeUpdate = on
-      ? { ...next.claudeCodeUpdate, on, installed: '2.1.302', latest: '2.1.302', checkedAt: new Date().toISOString() }
-      : { ...next.claudeCodeUpdate, on, installed: next.claudeCodeUpdate.pinned, latest: '', checkedAt: undefined };
+      ? { ...next.claudeCodeUpdate, on, installed: '2.1.302', latest: '2.1.302', leads: '2.1.302', checkedAt: new Date().toISOString() }
+      : { ...next.claudeCodeUpdate, on, installed: next.claudeCodeUpdate.pinned, latest: '', leads: next.claudeCodeUpdate.pinned, checkedAt: undefined };
   }
   if (req.codexAutoUpdate !== undefined || req.checkCodex) {
     const on = req.codexAutoUpdate ?? next.codexUpdate.on;
     next.codexUpdate = on
-      ? { ...next.codexUpdate, on, installed: '0.178.0', latest: '0.178.0', checkedAt: new Date().toISOString() }
-      : { ...next.codexUpdate, on, installed: next.codexUpdate.pinned, latest: '', checkedAt: undefined };
+      ? { ...next.codexUpdate, on, installed: '0.178.0', latest: '0.178.0', leads: '2.15.0', checkedAt: new Date().toISOString() }
+      : { ...next.codexUpdate, on, installed: next.codexUpdate.pinned, latest: '', leads: '2.14.1', checkedAt: undefined };
   }
   // Either answer, or dismissing, closes the one-time offer of the badge.
   if (req.builtWithBadge !== undefined || req.dismissBuiltWithBadgeOffer) next.builtWithBadgeOffer = false;

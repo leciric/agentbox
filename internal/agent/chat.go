@@ -284,9 +284,12 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 		if err := m.ensureMise(ctx, a, spec, "mise install", "the "+adapter.Tool+" adapter", status); err != nil {
 			return "", err
 		}
-		if _, moved := overrides[a.AI]; moved {
-			// And the tool's own command line, which the base image has globally.
-			if err := m.ensureMise(ctx, a, image.Overrides(overrides).Spec(a.AI), "mise use -g", adapter.Tool, status); err != nil {
+		if a.AI == "claude" || a.AI == "codex" {
+			// And the tool's own command line, which the base image has
+			// globally: at the version moved to, or back at the pin once
+			// "Keep … up to date" is turned off. Installed isn't enough, as
+			// an agent that had both keeps both.
+			if err := m.ensureMiseGlobal(ctx, a, image.Overrides(overrides).Spec(a.AI), adapter.Tool, status); err != nil {
 				return "", err
 			}
 		}
@@ -359,6 +362,26 @@ func (m *Manager) ensureMise(ctx context.Context, a state.Agent, spec, install, 
 	defer cancel()
 	var out bytes.Buffer
 	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "MISE_YES=1 "+install+" "+shellQuote(spec), nil, &out, &out); err != nil {
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		return fmt.Errorf("installing %s in %s: %w: %s", spec, a.Ref(), err, strings.Join(lines[max(len(lines)-3, 0):], " "))
+	}
+	return nil
+}
+
+// ensureMiseGlobal makes spec the version of its tool the agent's commands
+// run (mise use -g), installing it when the machine lacks it, unless it is
+// already.
+func (m *Manager) ensureMiseGlobal(ctx context.Context, a state.Agent, spec, what string, status func(detail string)) error {
+	name, version := spec[:strings.LastIndex(spec, "@")], pinnedVersion(spec)
+	check := fmt.Sprintf(`[ "$(mise current %s 2>/dev/null)" = %s ]`, shellQuote(name), shellQuote(version))
+	if m.Runtime.UserExec(ctx, a.Instance, m.User.Name, check, nil, io.Discard, io.Discard) == nil {
+		return nil
+	}
+	status("Moving " + what + " in this agent to " + version)
+	ctx, cancel := context.WithTimeout(ctx, installTimeout)
+	defer cancel()
+	var out bytes.Buffer
+	if err := m.Runtime.UserExec(ctx, a.Instance, m.User.Name, "MISE_YES=1 mise use -g "+shellQuote(spec), nil, &out, &out); err != nil {
 		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 		return fmt.Errorf("installing %s in %s: %w: %s", spec, a.Ref(), err, strings.Join(lines[max(len(lines)-3, 0):], " "))
 	}

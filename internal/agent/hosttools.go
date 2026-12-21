@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"agentbox/internal/image"
 	"agentbox/internal/shim"
 )
 
@@ -276,25 +277,30 @@ func nodeArch() string {
 // ensureAdapter returns the path of the ACP adapter, installing it with npm the
 // first time. Unlike Claude Code it is an npm package, so it needs Node, which
 // ensureNode provides when the machine has none.
+//
+// The version is the one agents run (leadSpec): the pin, or the newer one
+// "Keep Claude Code up to date" recorded, which the daemon has usually
+// installed here already (UpdateLeadTools). When installing it fails, a
+// working adapter at the pin or past it is kept: a failed update shouldn't
+// take the project's chat down with it.
 func (m *Manager) ensureAdapter(ctx context.Context, status func(string)) (string, error) {
 	adapter := ChatAdapters["claude"]
+	spec := m.leadSpec(ctx, adapter.Package)
+	want := pinnedVersion(spec)
 	own := m.adapterPath()
 	// The adapter carries its own Claude Code, so its version is the chat's:
 	// one installed by an older AgentBox is replaced rather than kept forever.
 	installed := m.adapterVersion()
-	if installed == pinnedVersion(adapter.Package) && usable(own) {
+	if installed == want && usable(own) {
 		// Installed, but maybe not all of it made it to disk: an install from
 		// before npmPrefix, cut off by a VM that went down.
-		broken := m.toolsPrefix().problem()
-		if broken == nil {
-			broken = claudeSDKProblem(m.toolsPrefix().nodeModules())
-		}
+		broken := m.adapterProblem()
 		if broken == nil {
 			return own, nil
 		}
 		m.logf("The Claude Code adapter's install is broken, installing it again: %v", broken)
 		status("Installing the Claude Code adapter again: the last install didn't reach the disk")
-		return own, m.installAdapter(ctx, status, true)
+		return own, m.installAdapter(ctx, status, spec, true)
 	}
 	if path := pathAdapter(); path != "" && installed == "" {
 		return path, nil
@@ -302,21 +308,36 @@ func (m *Manager) ensureAdapter(ctx context.Context, status func(string)) (strin
 	if installed == "" {
 		status("Installing the Claude Code adapter, once for this machine")
 	} else {
-		status(fmt.Sprintf("Updating the Claude Code adapter from %s to %s", installed, pinnedVersion(adapter.Package)))
+		status(fmt.Sprintf("Updating the Claude Code adapter from %s to %s", installed, want))
 	}
-	return own, m.installAdapter(ctx, status, false)
+	err := m.installAdapter(ctx, status, spec, false)
+	if err != nil && installed != "" && usable(own) && !image.NewerVersion(pinnedVersion(adapter.Package), installed) && m.adapterProblem() == nil {
+		m.logf("The project chat keeps the Claude Code adapter %s: updating it to %s failed: %v", installed, want, err)
+		return own, nil
+	}
+	return own, err
 }
 
-// installAdapter installs the pinned ACP adapter into AgentBox's tools
-// directory (npmPrefix): fresh starts from nothing of the current tree, to
-// repair one.
-func (m *Manager) installAdapter(ctx context.Context, status func(string), fresh bool) error {
+// adapterProblem says why AgentBox's own adapter install can't be used.
+func (m *Manager) adapterProblem() error {
+	if err := m.toolsPrefix().problem(); err != nil {
+		return err
+	}
+	return claudeSDKProblem(m.toolsPrefix().nodeModules())
+}
+
+// installAdapter installs the ACP adapter at spec (mise's name for it, with
+// its version) into AgentBox's tools directory (npmPrefix): fresh starts from
+// nothing of the current tree, to repair one. A version other than the pin,
+// which no AgentBox release has tried, must also show its Claude Code runs,
+// as tools.txt's check for Claude Code does, before it goes live.
+func (m *Manager) installAdapter(ctx context.Context, status func(string), spec string, fresh bool) error {
 	nodeBin, err := m.ensureNode(ctx, status)
 	if err != nil {
 		return err
 	}
 	adapter := ChatAdapters["claude"]
-	pkg := strings.TrimPrefix(adapter.Package, "npm:")
+	pkg := strings.TrimPrefix(spec, "npm:")
 	return m.toolsPrefix().install(ctx, npmInstall{
 		NPM:   filepath.Join(nodeBin, "npm"),
 		Env:   m.npmEnv(nodeBin),
@@ -327,7 +348,13 @@ func (m *Manager) installAdapter(ctx context.Context, status func(string), fresh
 			if !usable(filepath.Join(nodeModules, ".bin", adapter.Command)) {
 				return fmt.Errorf("%s isn't there", m.adapterPath())
 			}
-			return claudeSDKProblem(nodeModules)
+			if err := claudeSDKProblem(nodeModules); err != nil {
+				return err
+			}
+			if spec != adapter.Package {
+				return m.claudeSDKRuns(ctx, nodeModules)
+			}
+			return nil
 		},
 	})
 }
@@ -662,5 +689,5 @@ func (m *Manager) RepairClaude(ctx context.Context, status func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, hostInstallTimeout)
 	defer cancel()
 	status("Installing the Claude Code adapter again, from scratch")
-	return m.installAdapter(ctx, status, true)
+	return m.installAdapter(ctx, status, m.leadSpec(ctx, ChatAdapters["claude"].Package), true)
 }

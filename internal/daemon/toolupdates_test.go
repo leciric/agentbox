@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -306,4 +308,86 @@ func TestCodexOffKeepsClaudeVersions(t *testing.T) {
 	if o, _ := d.srv.store.ToolOverrides(ctx); len(o) != 1 || o["claude"] != "99.1.0" {
 		t.Errorf("after turning Codex's off: %v", o)
 	}
+}
+
+// writeLeadCodex lays out, in the tools directory under data, Codex's adapter
+// at version as a lead's first chat installs it, and a Node of AgentBox's own
+// whose npm installs any package the same way.
+func writeLeadCodex(t *testing.T, data, version string) {
+	t.Helper()
+	tools := filepath.Join(data, "tools")
+	files := map[string]string{
+		"node/.agentbox-complete": "",
+		"node/bin/node":           "#!/bin/sh\n",
+		"node/bin/npm": `#!/bin/sh
+while [ "$1" != --prefix ]; do shift; done
+prefix=$2 pkg=$3
+version=${pkg##*@}
+name=@${pkg#@}; name=${name%@*}
+rm -rf "$prefix/node_modules/$name" "$prefix/node_modules/.bin/${name##*/}" "$prefix/package.json"
+mkdir -p "$prefix/node_modules/.bin" "$prefix/node_modules/$name"
+printf '{"name":"%s","version":"%s"}' "$name" "$version" > "$prefix/node_modules/$name/package.json"
+printf '#!/bin/sh\n' > "$prefix/node_modules/$name/cli"; chmod +x "$prefix/node_modules/$name/cli"
+ln -s "../$name/cli" "$prefix/node_modules/.bin/${name##*/}"
+printf '{"dependencies":{"%s":"%s"}}' "$name" "$version" > "$prefix/package.json"
+`,
+		"node_modules/@agentclientprotocol/codex-acp/package.json": `{"name":"@agentclientprotocol/codex-acp","version":"` + version + `"}`,
+		"node_modules/.bin/codex-acp":                              "#!/bin/sh\n",
+		"package.json":                                             `{"dependencies":{"@agentclientprotocol/codex-acp":"` + version + `"}}`,
+	}
+	for rel, body := range files {
+		path := filepath.Join(tools, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The update moves the adapter a Codex lead runs on the host too, once the
+// agents have theirs, and Settings shows what project chats run; turned off,
+// it goes back to the pin.
+func TestKeepCodexUpToDateMovesLeads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	pin := image.Overrides(nil).Version("npm:@agentclientprotocol/codex-acp")
+	writeLeadCodex(t, filepath.Join(root, "data"), pin)
+	pinned := image.ToolsFor(image.Components{})
+	moved := image.Overrides{"codex": "99.1.0", "npm:@agentclientprotocol/codex-acp": "99.0.0"}.Apply(pinned)
+	extra := withNext + `  rename) [ "$2" = agentbox-base-next ] && touch "$INCUS_LOG.updated" ;;
+`
+	d := startTestDaemon(t, root, toolsIncus(image.Version, image.Components{}, image.ToolsVersion(pinned), toolSpecs(pinned), extra,
+		imageConfig(image.Version, image.Components{}, image.ToolsVersion(moved), toolSpecs(moved))),
+		testConfig{npmRegistry: fakeNPM(t, map[string]string{
+			"@openai/codex": "99.1.0", "@agentclientprotocol/codex-acp": "99.0.0",
+			"@anthropic-ai/claude-code": image.Overrides(nil).Version("claude"), "@agentclientprotocol/claude-agent-acp": image.Overrides(nil).Version("npm:@agentclientprotocol/claude-agent-acp"),
+		}).URL})
+	u := waitToolUpdateOf(t, d, codexOf)
+	if u.Installed != "99.1.0" || u.Leads != "99.0.0" || u.LeadsError != "" {
+		t.Errorf("after the update: %+v", u)
+	}
+	d.srv.jobs.wait()
+
+	off := false
+	if _, err := d.client.UpdateSettings(ctx, api.UpdateSettingsRequest{CodexAutoUpdate: &off}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s, err := d.client.Settings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.CodexUpdate.Leads == pin {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("turned off, leads run %+v, want the pin %s", s.CodexUpdate, pin)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	d.srv.jobs.wait()
 }

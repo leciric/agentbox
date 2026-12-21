@@ -138,7 +138,11 @@ func (m *Manager) LeadToolInstalled(ctx context.Context, tool string) bool {
 		return m.cursorSDKVersion() == cursor.SDKVersion()
 	}
 	t, err := m.leadNPMTool(ctx, tool)
-	return err == nil && (usable(m.npmBin(t.bin)) && m.npmVersion(t.pkg) == pinnedVersion(t.pkg) || pinnedOnPath(t.pkg, t.bin) != "")
+	if err != nil {
+		return false
+	}
+	pkg := m.leadNPMPackage(ctx, t.pkg)
+	return usable(m.npmBin(t.bin)) && m.npmVersion(pkg) == pinnedVersion(pkg) || pinnedOnPath(pkg, t.bin) != ""
 }
 
 // leadAccount is the Claude Code account a lead on tool runs on: the one its
@@ -210,9 +214,12 @@ func (m *Manager) npmVersion(pkg string) string {
 
 // ensureNPMTool installs t, the npm package of a lead's Codex, OpenCode or
 // Gemini CLI (tool), in AgentBox's tools directory the first time, and again
-// when the pin moves, and returns its command and the directory node is in.
+// when the version agents run moves (leadNPMPackage: the pin, or the newer one
+// "Keep Codex up to date" recorded), and returns its command and the
+// directory node is in. When moving it on fails, a working copy at the pin or
+// past it is kept, as the Claude Code adapter's is (ensureAdapter).
 func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, status func(string)) (path, nodeBin string, err error) {
-	pkg, bin := t.pkg, t.bin
+	pkg, bin := m.leadNPMPackage(ctx, t.pkg), t.bin
 	nodeBin, err = m.ensureNode(ctx, status)
 	if err != nil {
 		return "", "", err
@@ -243,7 +250,22 @@ func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, sta
 	default:
 		status(fmt.Sprintf("Updating %s from %s to %s", name, installed, pinnedVersion(pkg)))
 	}
-	err = m.toolsPrefix().install(ctx, npmInstall{
+	err = m.installNPMTool(ctx, nodeBin, pkg, bin, fresh)
+	if err != nil && !fresh && installed != "" && usable(own) && !image.NewerVersion(pinnedVersion(t.pkg), installed) && m.toolsPrefix().problem() == nil {
+		m.logf("The project chat keeps %s %s: updating it to %s failed: %v", name, installed, pinnedVersion(pkg), err)
+		return own, nodeBin, nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return own, nodeBin, nil
+}
+
+// installNPMTool installs pkg (name@version), whose command is bin, into
+// AgentBox's tools directory with the npm in nodeBin.
+func (m *Manager) installNPMTool(ctx context.Context, nodeBin, pkg, bin string, fresh bool) error {
+	own := m.npmBin(bin)
+	return m.toolsPrefix().install(ctx, npmInstall{
 		NPM: filepath.Join(nodeBin, "npm"), Env: m.npmEnv(nodeBin), Pkg: pkg, What: pkg, Fresh: fresh,
 		Check: func(nodeModules string) error {
 			if !usable(npmBinIn(nodeModules, bin)) {
@@ -252,10 +274,6 @@ func (m *Manager) ensureNPMTool(ctx context.Context, tool string, t npmTool, sta
 			return nil
 		},
 	})
-	if err != nil {
-		return "", "", err
-	}
-	return own, nodeBin, nil
 }
 
 // InstallLeadTool installs what a lead on tool runs, as its first message

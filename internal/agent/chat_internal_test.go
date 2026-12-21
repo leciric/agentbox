@@ -33,7 +33,7 @@ func TestTheChatRunsTheVersionAgentsWereMovedTo(t *testing.T) {
 	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t), Runtime: fakeIncus(t, `echo "$*" >>`+calls+`
 case "$*" in
   list*) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
-  *"mise where 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'"*|*"mise where 'claude@99.1.0'"*) exit 1 ;;
+  *"mise where 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'"*|*"= '99.1.0' ]"*) exit 1 ;;
 esac`)}
 	m.User.Name = "dev"
 	a := claudeAgent("")
@@ -67,6 +67,29 @@ esac`)}
 		if !strings.Contains(ran, want) {
 			t.Errorf("didn't run %q:\n%s", want, ran)
 		}
+	}
+}
+
+// Turned off, the setting puts an agent that was moved past the pin back on
+// it: its command line runs the pinned Claude Code again, though the newer
+// one is still installed.
+func TestTheChatPutsTheCommandLineBackOnThePin(t *testing.T) {
+	t.Parallel()
+	calls := filepath.Join(t.TempDir(), "calls")
+	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t), Runtime: fakeIncus(t, `echo "$*" >>`+calls+`
+case "$*" in
+  list*) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
+  *"mise current"*) exit 1 ;;
+esac`)}
+	m.User.Name = "dev"
+	a := claudeAgent("")
+	a.Interface = state.InterfaceChat
+	if _, err := m.ChatCommand(context.Background(), a, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	ran, _ := os.ReadFile(calls)
+	if want := "MISE_YES=1 mise use -g '" + image.Pin("claude") + "'"; !strings.Contains(string(ran), want) {
+		t.Errorf("didn't run %q:\n%s", want, ran)
 	}
 }
 
