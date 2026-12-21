@@ -15,7 +15,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ConnectAccount, ConnectApproval, openHubSignIn, useConnect } from './ConnectSettings';
 import { ApproveDeviceDialog, DevicesDialog } from './HubDialogs';
 import { PairedPhones, PhoneChat, PhoneTunnel } from './PhoneSettings';
-import { ConnectPool, PoolUsers } from './PoolSettings';
+import { ConnectPool, PoolDescriptor, PoolUsers } from './PoolSettings';
 import { openSettingsSection } from './SettingsPage';
 import { SharePair, ShareSelf } from './ShareSettings';
 import { Button } from './ui/button';
@@ -381,7 +381,10 @@ function HubAccounts() {
                 {hub.pools.map((pool) => (
                   <div key={pool.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-surface-faint px-2.5 py-2" data-computers-hub-pool={pool.name}>
                     <Cloud className="size-3.5 shrink-0 text-sky-300" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-caption text-primary">{pool.name}</span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="truncate font-mono text-caption text-primary">{pool.name}</span>
+                      <PoolDescriptor pool={pool} />
+                    </span>
                     <Button size="sm" variant="ghost" onClick={() => setLeaving(pool)} data-pool-disconnect>
                       <Unplug className="size-3.5" /> {t('pools.disconnect')}
                     </Button>

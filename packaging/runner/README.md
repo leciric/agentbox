@@ -38,6 +38,14 @@ lets us redistribute them; their sources: [moby](https://github.com/moby/moby),
   (60) for it. If it doesn't start the pod exits with the end of
   `/var/log/dockerd.log`. It needs a **privileged** container and
   `/var/lib/docker` on a volume (an `emptyDir`), not the container's overlay.
+- When that volume is virtio-fs or 9p (a Kata pod: overlayfs can't use it as
+  its upper dir), `entrypoint.sh` makes a sparse ext4 image on it, 90% of its
+  free space or of `AGENTBOX_DOCKER_SIZE_LIMIT` (the chart's
+  `runner.docker.sizeLimit`), and loop-mounts it on `/var/lib/docker`; a
+  container restart in the same pod reuses it. If the loop mount fails,
+  dockerd runs with fuse-overlayfs, or vfs without `/dev/fuse`, and the pod's
+  log says which. Elsewhere (runc) nothing changes. Tests:
+  `packaging/runner/entrypoint_test.sh` (run by `scripts/helm-check.sh`).
 - The agent's user is in the `docker` group (useradd's `GROUPS` default), so
   `docker` and `docker compose` work for it as on a local agent.
 - Without it nothing starts, and `/usr/local/bin/docker` says that this pool

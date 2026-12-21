@@ -3475,15 +3475,51 @@ export interface HubEnvironmentToken {
   token: string;
 }
 
+export interface PoolInfo {
+  name: string;
+  default?: boolean;
+  description?: string;
+  arch?: string;
+  isolation?: string;
+  spot: boolean;
+  nodeSize?: string;
+  maxRunners?: number;
+  running: number;
+  queued: number;
+}
+
+export interface PoolDescriptor {
+  description?: string;
+  arch?: string;
+  isolation?: string;
+  spot: boolean;
+  nodeSize?: string;
+  maxRunners?: number;
+}
+
 export interface Pool {
   name: string;
   hub: string;
   projects: string[];
+  hubPool?: string;
+  info?: PoolInfo;
+  infoError?: string;
+}
+
+export interface HubPoolsRequest {
+  hub: string;
+  token: string;
+}
+
+export interface HubPools {
+  pools: PoolInfo[];
+  legacy?: boolean;
 }
 
 export interface PoolConnectRequest {
   hub: string;
   token: string;
+  hubPool?: string;
 }
 
 export interface PoolQueue {

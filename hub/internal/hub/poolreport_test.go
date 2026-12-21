@@ -294,7 +294,7 @@ func TestPoolStoreReport(t *testing.T) {
 
 		opts, err := s.ReportOptions(ctx, day, day.Add(24*h))
 		want := hubapi.PoolReportOptions{
-			Repos: []string{"r1", "r2"}, Nodes: []string{"n1", "n2"}, Arches: []string{"amd64", "arm64"}, Versions: []string{"1.2.0", "1.3.0"},
+			Repos: []string{"r1", "r2"}, Nodes: []string{"n1", "n2"}, Arches: []string{"amd64", "arm64"}, Versions: []string{"1.2.0", "1.3.0"}, Pools: []string{"default"},
 			Tokens: []hubapi.PoolReportTokenID{{ID: "tok_b", Label: ""}, {ID: "tok_a", Label: "ana"}},
 		}
 		if err != nil || !reflect.DeepEqual(opts, want) {
@@ -410,7 +410,7 @@ func TestPoolReportEndpoint(t *testing.T) {
 	h.server.MetricsHandler().ServeHTTP(rec, req)
 	for _, want := range []string{
 		`agentbox_pool_runners{state="running"} 1`, `agentbox_pool_runners{state="queued"} 1`, "agentbox_pool_nodes 1",
-		"agentbox_pool_max_runners 10", `agentbox_pool_queue_wait_seconds_bucket{le="+Inf"} 1`, "agentbox_pool_runs_total 0",
+		"agentbox_pool_max_runners 10", `agentbox_pool_pool_runners{pool="default",state="running"} 1`, `agentbox_pool_pool_nodes{pool="default"} 1`, `agentbox_pool_queue_wait_seconds_bucket{le="+Inf"} 1`, "agentbox_pool_runs_total 0",
 		`agentbox_pool_placements_ended_total{status="released"} 0`, "# TYPE agentbox_pool_run_seconds_total counter",
 	} {
 		if !strings.Contains(rec.body.String(), want) {

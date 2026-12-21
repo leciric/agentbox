@@ -30,6 +30,7 @@ type PoolToken struct {
 type Placement struct {
 	Seq            int64 // its place in the queue: lower is claimed first
 	ID             string
+	Pool           string // the hub pool whose queue it is in, by name (Server.hubPool)
 	TokenID        string // the pool token that made it, whose placement it is
 	IdempotencyKey string
 	Label          string
@@ -60,7 +61,7 @@ type Placement struct {
 
 // Request is what the placement asked for.
 func (p Placement) Request() hubapi.PoolPlacementRequest {
-	return hubapi.PoolPlacementRequest{IdempotencyKey: p.IdempotencyKey, Label: p.Label, Repo: p.Repo, Branch: p.Branch, Ref: p.Ref, Commit: p.Commit}
+	return hubapi.PoolPlacementRequest{IdempotencyKey: p.IdempotencyKey, Label: p.Label, Repo: p.Repo, Branch: p.Branch, Ref: p.Ref, Commit: p.Commit, Pool: p.Pool}
 }
 
 // QueuedPlacement is a placement with the label of the pool token that made
@@ -102,16 +103,17 @@ type PoolStore interface {
 	Placement(ctx context.Context, id string) (Placement, error)
 	// PlacementByRunner is the placement a runner token was answered for.
 	PlacementByRunner(ctx context.Context, runnerTokenHash string) (Placement, error)
-	// QueuePosition is where the queued placement seq is in the queue, 1
-	// being the next claimed.
-	QueuePosition(ctx context.Context, seq int64) (int, error)
-	CountQueued(ctx context.Context) (int, error)
-	// ClaimPlacement gives the oldest queued placement to a runner, or
-	// answers ErrNotFound when none is queued.
-	ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error)
-	// ClaimedNodes is the node each claimed placement's runner reported,
-	// by placement id; placements whose runner reported none are left out.
-	ClaimedNodes(ctx context.Context) (map[string]string, error)
+	// QueuePosition is where the queued placement seq is in its pool's
+	// queue, 1 being the next claimed.
+	QueuePosition(ctx context.Context, pool string, seq int64) (int, error)
+	// CountQueued counts a pool's queued placements.
+	CountQueued(ctx context.Context, pool string) (int, error)
+	// ClaimPlacement gives the oldest queued placement of a pool to a
+	// runner, or answers ErrNotFound when none is queued there.
+	ClaimPlacement(ctx context.Context, c RunnerClaim) (Placement, error)
+	// ClaimedRunners are the claimed placements, by id: the pool each is in
+	// and the node its runner reported, if it did.
+	ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner, error)
 	// PlacementConnected records that the runner of a claimed placement
 	// connected, answering ErrNotFound when it isn't claimed any more.
 	PlacementConnected(ctx context.Context, id string, now time.Time) error
@@ -131,6 +133,9 @@ type PoolStore interface {
 	// fails those that had maxAttempts runners already. It answers how
 	// many it queued again.
 	RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error)
+	// MoveQueued moves the placements queued in pool from to pool to's
+	// queue, where they keep their place by age, answering how many.
+	MoveQueued(ctx context.Context, from, to string) (int, error)
 	// ReleaseClaim puts the placement id back in the queue, keeping its place
 	// and not counting an attempt, when it is claimed and its runner hasn't
 	// connected: a runner that is stopping hands it back. It answers whether
@@ -139,10 +144,10 @@ type PoolStore interface {
 	// PoolQueue is every placement that hasn't ended and those that ended
 	// at or after endedSince, oldest first.
 	PoolQueue(ctx context.Context, endedSince time.Time) ([]QueuedPlacement, error)
-	// PoolCounts counts the placements that haven't ended, and those that
-	// ended at or after endedSince; Waiting counts those queued before
-	// waitingBefore.
-	PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error)
+	// PoolCounts counts a pool's placements ("": every pool's) that haven't
+	// ended, and those that ended at or after endedSince; Waiting counts
+	// those queued before waitingBefore.
+	PoolCounts(ctx context.Context, pool string, waitingBefore, endedSince time.Time) (PoolCounts, error)
 	// PoolHistory is a page of the placements that ended, newest first, and
 	// how many there are in all.
 	PoolHistory(ctx context.Context, f PoolHistoryFilter) ([]QueuedPlacement, int, error)
@@ -170,6 +175,22 @@ type PoolReportFilter struct {
 	From, To                     time.Time
 	Repo, Label, TokenID, Status string
 	Left, Node, Arch, Version    string
+	Pool                         string
+}
+
+// RunnerClaim is a runner asking for a placement (PoolStore.ClaimPlacement):
+// the pool it serves (by name, as Server.hubPool resolved it), who it is, and the hash of
+// the runner token the claim answers.
+type RunnerClaim struct {
+	Pool, Runner, Version, Arch, Node string
+	RunnerTokenHash                   string
+	Now                               time.Time
+}
+
+// ClaimedRunner is a claimed placement's pool, and the node its runner
+// reported ("" when it didn't).
+type ClaimedRunner struct {
+	Pool, Node string
 }
 
 // PoolTotals adds up the placements kept (PoolStore.PoolTotals). Waits are
@@ -250,7 +271,7 @@ func (s *SQLStore) DeletePoolToken(ctx context.Context, id string) error {
 
 const placementColumns = `seq, id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
 	runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at,
-	left_reason, left_pushed, left_at, runner_node`
+	left_reason, left_pushed, left_at, runner_node, pool`
 
 func scanPlacement(row scanner, extra ...any) (Placement, error) {
 	var p Placement
@@ -258,7 +279,7 @@ func scanPlacement(row scanner, extra ...any) (Placement, error) {
 	var pushed int
 	dest := []any{&p.Seq, &p.ID, &p.TokenID, &p.IdempotencyKey, &p.Label, &p.Repo, &p.Branch, &p.Ref, &p.Commit, &p.Status,
 		&p.Runner, &p.RunnerVersion, &p.RunnerArch, &p.RunnerTokenHash, &p.Attempts, &p.Error, &created, &claimed, &connected, &ended,
-		&p.Left, &pushed, &left, &p.RunnerNode}
+		&p.Left, &pushed, &left, &p.RunnerNode, &p.Pool}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return Placement{}, notFound(err)
 	}
@@ -269,9 +290,9 @@ func scanPlacement(row scanner, extra ...any) (Placement, error) {
 
 func (s *SQLStore) CreatePlacement(ctx context.Context, p Placement) (Placement, bool, error) {
 	_, err := s.exec(ctx, `INSERT INTO pool_placements (id, token_id, idempotency_key, label, repo, branch, from_ref, from_commit, status,
-		runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', 0, '', ?, 0, 0, 0)`,
-		p.ID, p.TokenID, p.IdempotencyKey, p.Label, p.Repo, p.Branch, p.Ref, p.Commit, hubapi.PoolQueued, millis(p.CreatedAt))
+		runner, runner_version, runner_arch, runner_token_hash, attempts, error, created_at, claimed_at, connected_at, ended_at, pool)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', 0, '', ?, 0, 0, 0, ?)`,
+		p.ID, p.TokenID, p.IdempotencyKey, p.Label, p.Repo, p.Branch, p.Ref, p.Commit, hubapi.PoolQueued, millis(p.CreatedAt), p.Pool)
 	created := err == nil
 	if err != nil && !errors.Is(err, ErrExists) {
 		return Placement{}, false, err
@@ -292,15 +313,15 @@ func (s *SQLStore) PlacementByRunner(ctx context.Context, runnerTokenHash string
 	return scanPlacement(s.queryRow(ctx, `SELECT `+placementColumns+` FROM pool_placements WHERE runner_token_hash = ?`, runnerTokenHash))
 }
 
-func (s *SQLStore) QueuePosition(ctx context.Context, seq int64) (int, error) {
+func (s *SQLStore) QueuePosition(ctx context.Context, pool string, seq int64) (int, error) {
 	var n int
-	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE status = ? AND seq <= ?`, hubapi.PoolQueued, seq).Scan(&n)
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE pool = ? AND status = ? AND seq <= ?`, pool, hubapi.PoolQueued, seq).Scan(&n)
 	return n, err
 }
 
-func (s *SQLStore) CountQueued(ctx context.Context) (int, error) {
+func (s *SQLStore) CountQueued(ctx context.Context, pool string) (int, error) {
 	var n int
-	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE status = ?`, hubapi.PoolQueued).Scan(&n)
+	err := s.queryRow(ctx, `SELECT COUNT(*) FROM pool_placements WHERE pool = ? AND status = ?`, pool, hubapi.PoolQueued).Scan(&n)
 	return n, err
 }
 
@@ -309,16 +330,16 @@ func (s *SQLStore) CountQueued(ctx context.Context) (int, error) {
 // (FOR UPDATE SKIP LOCKED), so none waits on another and none gets the same
 // one. SQLite has one writer at a time, and the UPDATE picks and takes the
 // row in the same statement.
-func (s *SQLStore) ClaimPlacement(ctx context.Context, runner, version, arch, node, runnerTokenHash string, now time.Time) (Placement, error) {
+func (s *SQLStore) ClaimPlacement(ctx context.Context, c RunnerClaim) (Placement, error) {
 	lock := ""
 	if s.postgres {
 		lock = ` FOR UPDATE SKIP LOCKED`
 	}
 	return scanPlacement(s.queryRow(ctx, `UPDATE pool_placements
 		SET status = ?, runner = ?, runner_version = ?, runner_arch = ?, runner_node = ?, runner_token_hash = ?, claimed_at = ?, connected_at = 0
-		WHERE seq = (SELECT seq FROM pool_placements WHERE status = ? ORDER BY seq LIMIT 1`+lock+`) AND status = ?
+		WHERE seq = (SELECT seq FROM pool_placements WHERE pool = ? AND status = ? ORDER BY seq LIMIT 1`+lock+`) AND status = ?
 		RETURNING `+placementColumns,
-		hubapi.PoolClaimed, runner, version, arch, node, runnerTokenHash, millis(now), hubapi.PoolQueued, hubapi.PoolQueued))
+		hubapi.PoolClaimed, c.Runner, c.Version, c.Arch, c.Node, c.RunnerTokenHash, millis(c.Now), c.Pool, hubapi.PoolQueued, hubapi.PoolQueued))
 }
 
 func (s *SQLStore) PlacementConnected(ctx context.Context, id string, now time.Time) error {
@@ -387,6 +408,15 @@ func (s *SQLStore) EndTokenPlacements(ctx context.Context, tokenID string, now t
 	return ids, rows.Err()
 }
 
+func (s *SQLStore) MoveQueued(ctx context.Context, from, to string) (int, error) {
+	res, err := s.exec(ctx, `UPDATE pool_placements SET pool = ? WHERE pool = ? AND status = ?`, to, from, hubapi.PoolQueued)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 func (s *SQLStore) RequeueClaims(ctx context.Context, claimedBefore, now time.Time, maxAttempts int, why string) (int, error) {
 	stale := `status = 'claimed' AND connected_at = 0 AND claimed_at < ?`
 	if _, err := s.exec(ctx, `UPDATE pool_placements SET status = ?, error = ?, ended_at = ?, attempts = attempts + 1
@@ -438,29 +468,36 @@ func (s *SQLStore) PrunePlacements(ctx context.Context, endedBefore time.Time) e
 	return err
 }
 
-func (s *SQLStore) ClaimedNodes(ctx context.Context) (map[string]string, error) {
-	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, runner_node FROM pool_placements WHERE status = ? AND runner_node <> ''`), hubapi.PoolClaimed)
+func (s *SQLStore) ClaimedRunners(ctx context.Context) (map[string]ClaimedRunner, error) {
+	rows, err := s.db.QueryContext(ctx, s.rebind(`SELECT id, pool, runner_node FROM pool_placements WHERE status = ?`), hubapi.PoolClaimed)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]string{}
+	out := map[string]ClaimedRunner{}
 	for rows.Next() {
-		var id, node string
-		if err := rows.Scan(&id, &node); err != nil {
+		var id string
+		var c ClaimedRunner
+		if err := rows.Scan(&id, &c.Pool, &c.Node); err != nil {
 			return nil, err
 		}
-		out[id] = node
+		out[id] = c
 	}
 	return out, rows.Err()
 }
 
-func (s *SQLStore) PoolCounts(ctx context.Context, waitingBefore, endedSince time.Time) (PoolCounts, error) {
+func (s *SQLStore) PoolCounts(ctx context.Context, pool string, waitingBefore, endedSince time.Time) (PoolCounts, error) {
 	var c PoolCounts
 	count := func(cond string) string { return `COALESCE(SUM(CASE WHEN ` + cond + ` THEN 1 ELSE 0 END), 0)` }
+	where := `(status IN ('queued', 'claimed') OR ended_at >= ?)`
+	args := []any{millis(waitingBefore), millis(endedSince)}
+	if pool != "" {
+		where += ` AND pool = ?`
+		args = append(args, pool)
+	}
 	err := s.queryRow(ctx, `SELECT `+count(`status = 'queued'`)+`, `+count(`status = 'queued' AND created_at < ?`)+`, `+count(`status = 'claimed'`)+`,
 		`+count(`status = 'released'`)+`, `+count(`status = 'cancelled'`)+`, `+count(`status = 'failed'`)+`
-		FROM pool_placements WHERE status IN ('queued', 'claimed') OR ended_at >= ?`, millis(waitingBefore), millis(endedSince)).
+		FROM pool_placements WHERE `+where, args...).
 		Scan(&c.Queued, &c.Waiting, &c.Claimed, &c.Released, &c.Cancelled, &c.Failed)
 	return c, err
 }
@@ -516,7 +553,7 @@ func reportWhere(f PoolReportFilter) (string, []any) {
 	args := []any{millis(f.To), millis(f.From)}
 	for _, c := range []struct{ col, v string }{
 		{"repo", f.Repo}, {"label", f.Label}, {"token_id", f.TokenID}, {"status", f.Status},
-		{"runner_node", f.Node}, {"runner_arch", f.Arch}, {"runner_version", f.Version},
+		{"runner_node", f.Node}, {"runner_arch", f.Arch}, {"runner_version", f.Version}, {"pool", f.Pool},
 	} {
 		if c.v != "" {
 			where += ` AND ` + c.col + ` = ?`
@@ -557,12 +594,12 @@ func (s *SQLStore) ReportPlacements(ctx context.Context, f PoolReportFilter) ([]
 }
 
 func (s *SQLStore) ReportOptions(ctx context.Context, from, to time.Time) (hubapi.PoolReportOptions, error) {
-	out := hubapi.PoolReportOptions{Repos: []string{}, Tokens: []hubapi.PoolReportTokenID{}, Nodes: []string{}, Arches: []string{}, Versions: []string{}}
+	out := hubapi.PoolReportOptions{Repos: []string{}, Tokens: []hubapi.PoolReportTokenID{}, Nodes: []string{}, Arches: []string{}, Versions: []string{}, Pools: []string{}}
 	where, args := reportWhere(PoolReportFilter{From: from, To: to})
 	for _, c := range []struct {
 		col string
 		dst *[]string
-	}{{"repo", &out.Repos}, {"runner_node", &out.Nodes}, {"runner_arch", &out.Arches}, {"runner_version", &out.Versions}} {
+	}{{"repo", &out.Repos}, {"runner_node", &out.Nodes}, {"runner_arch", &out.Arches}, {"runner_version", &out.Versions}, {"pool", &out.Pools}} {
 		if err := s.distinct(ctx, `SELECT DISTINCT `+c.col+` FROM pool_placements WHERE `+where+` AND `+c.col+` <> '' ORDER BY `+c.col, args, c.dst); err != nil {
 			return out, err
 		}

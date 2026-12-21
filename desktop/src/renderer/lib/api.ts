@@ -273,6 +273,7 @@ export const api = {
   pairRemote: (req: T.RemotePairRequest) => call<T.RemoteStatus>('POST', '/v1/remote/pair', req),
   // The pools agents can run on, through a hub: a Kubernetes cluster's pods.
   pools: () => call<T.Pool[]>('GET', '/v1/pools'),
+  discoverPools: (req: T.HubPoolsRequest) => call<T.HubPools>('POST', '/v1/pools/discover', req),
   connectPool: (name: string, req: T.PoolConnectRequest) => call<T.Pool>('PUT', `/v1/pools/${encodeURIComponent(name)}`, req),
   disconnectPool: (name: string) => call<void>('DELETE', `/v1/pools/${encodeURIComponent(name)}`),
   // The projects a pool serves: none until some are chosen.

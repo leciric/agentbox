@@ -154,7 +154,7 @@ ways (models, tools), `fan_out` runs it on several agents as a group they compar
 asks or this one is short of room, and then name it as `agent-03@vps` in the other tools; its notices
 come back to you. A Connect computer needs the project already added there.
 
-`create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default, and pass a pool only when the user asks for one or the work needs more room than this computer has.
+`create_agent` and `fan_out` take a `placement` (`local` or `pool:<name>`): leave it out for the project's default. Pass a pool when the user asks for one, the work needs more room than this computer has, or it needs what only one pool has (Kata isolation, x86): `list_resources pools` says each pool's hub, arch, isolation and load.
 
 **One agent per task, all started at once.** Prefer several small, well-briefed agents to one doing
 everything; several tasks mean several agents in parallel, however many: don't queue them or ask

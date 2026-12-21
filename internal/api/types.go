@@ -5430,6 +5430,8 @@ type (
 	HubEnvironment              = hubapi.HubEnvironment
 	HubCreateEnvironmentRequest = hubapi.HubCreateEnvironmentRequest
 	HubEnvironmentToken         = hubapi.HubEnvironmentToken
+	HubPoolInfo                 = hubapi.PoolInfo
+	HubPoolDescriptor           = hubapi.PoolDescriptor
 )
 
 // RemoteStatus is this machine's connection to a hub, as an environment.
@@ -5602,6 +5604,30 @@ type Pool struct {
 	// Projects are the projects whose agents may run on it, sorted; none
 	// until some are chosen.
 	Projects []string `json:"projects"`
+	// HubPool is the hub's pool its agents go to (hubapi.PathPoolPools);
+	// "" is the hub's default pool.
+	HubPool string `json:"hubPool,omitempty"`
+	// Info is what the hub says of that pool: its descriptor, and how many
+	// runners it has and placements wait in it. Nil when the hub didn't
+	// answer, or is older than named pools (its one pool says nothing of
+	// itself); InfoError says why, when it is an error.
+	Info      *HubPoolInfo `json:"info,omitempty"`
+	InfoError string       `json:"infoError,omitempty"`
+}
+
+// HubPoolsRequest is POST /v1/pools/discover: the pools a hub serves to a
+// pool token, before any is connected, for choosing which to add.
+type HubPoolsRequest struct {
+	Hub   string `json:"hub"`
+	Token string `json:"token"`
+}
+
+// HubPools is POST /v1/pools/discover's answer. Legacy says the hub
+// predates naming its pools: it has one, the default, which Pools then
+// holds with an empty name.
+type HubPools struct {
+	Pools  []HubPoolInfo `json:"pools"`
+	Legacy bool          `json:"legacy,omitempty"`
 }
 
 // PoolBenchRequest is POST /v1/agents/{project}/{agent}/pool-bench: time what
@@ -5666,6 +5692,9 @@ type PoolRunner struct {
 type PoolConnectRequest struct {
 	Hub   string `json:"hub"`
 	Token string `json:"token"`
+	// HubPool is the hub's pool to place on; "" is its default. The hub must
+	// serve it.
+	HubPool string `json:"hubPool,omitempty"`
 }
 
 // RemoteConnectRequest connects to a hub with an environment's token.

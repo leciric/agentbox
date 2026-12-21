@@ -68,6 +68,7 @@ func newServerCmd() *cobra.Command {
 	var listen, db, web, cfZone, publicURL string
 	var poolMax int
 	var poolCost, poolRetention, metricsListen, internalListen string
+	var pools, poolsFile string
 	var everyoneAdmin bool
 	var trustedProxies string
 	var drainTimeout, drainDelay time.Duration
@@ -157,6 +158,9 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 				if s.PoolCost, err = hub.ParsePoolCost(v); err != nil {
 					return err
 				}
+			}
+			if s.Pools, err = poolsConfig(pools, poolsFile); err != nil {
+				return err
 			}
 			if s.PoolRetention, err = parseRetention(cmp.Or(poolRetention, os.Getenv("AGENTBOX_HUB_POOL_RETENTION"))); err != nil {
 				return err
@@ -329,6 +333,8 @@ a TLS proxy such as Caddy in front of it, and give it its address with --url.`,
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "the address to serve on")
 	cmd.Flags().StringVar(&poolCost, "pool-cost", "", "what the agent pool's machines cost, as JSON (the Helm chart's hub.cost), which the console estimates the pool's cost from (default: $AGENTBOX_HUB_POOL_COST; none: not shown)")
 	cmd.Flags().IntVar(&poolMax, "pool-max", 0, "the most runner pods the agent pool runs at once (KEDA's maxReplicaCount), which the console shows the pool against (default: $AGENTBOX_HUB_POOL_MAX; none: not shown)")
+	cmd.Flags().StringVar(&pools, "pools", "", `the agent pools the hub serves, as a JSON list of {"name", "default" (true on the one that placements and runners naming no pool use; else the first), "description", "arch" (amd64, arm64), "isolation" (runc, kata), "spot", "nodeSize", "maxRunners", "cost"}, each with its own queue (default: $AGENTBOX_HUB_POOLS; none: one pool, called default)`)
+	cmd.Flags().StringVar(&poolsFile, "pools-file", "", "a file holding --pools' JSON, such as one mounted from a ConfigMap (default: $AGENTBOX_HUB_POOLS_FILE)")
 	cmd.Flags().StringVar(&poolRetention, "pool-retention", "", "how long the hub keeps an agent pool placement after it ended, for the console's history and report, like 90d or 720h; at least 1d (default: $AGENTBOX_HUB_POOL_RETENTION; none or 0: for ever)")
 	cmd.Flags().StringVar(&metricsListen, "metrics-listen", "", "an address to serve the agent pool's Prometheus metrics on, at /metrics, apart from the hub's own, like 0.0.0.0:9090 (default: $AGENTBOX_HUB_METRICS_LISTEN; none: not served)")
 	cmd.Flags().StringVar(&internalListen, "internal-listen", "", "run as one of several replicas on one Postgres database, serving the others on this address, like 0.0.0.0:8081: with $AGENTBOX_HUB_INTERNAL_SECRET (or the file $AGENTBOX_HUB_INTERNAL_SECRET_FILE), the same on each, $AGENTBOX_HUB_REPLICA_ID (default: the hostname) and $AGENTBOX_HUB_REPLICA_HOST, where the others reach this one, on the same port (default: the hostname; or all of it in $AGENTBOX_HUB_REPLICA_ADDRESS, host:port) (default: $AGENTBOX_HUB_INTERNAL_LISTEN; none: the only replica)")
@@ -745,6 +751,27 @@ func readSecret(prompt string) (string, error) {
 	b, err := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	return string(b), err
+}
+
+// poolsConfig reads the hub's pools: --pools or $AGENTBOX_HUB_POOLS, or the
+// file --pools-file or $AGENTBOX_HUB_POOLS_FILE names; none is nil, one
+// pool called default.
+func poolsConfig(inline, file string) ([]hub.HubPool, error) {
+	inline = cmp.Or(inline, os.Getenv("AGENTBOX_HUB_POOLS"))
+	file = cmp.Or(file, os.Getenv("AGENTBOX_HUB_POOLS_FILE"))
+	switch {
+	case strings.TrimSpace(inline) != "" && file != "":
+		return nil, errors.New("the hub's pools are given twice, inline ($AGENTBOX_HUB_POOLS, --pools) and in a file ($AGENTBOX_HUB_POOLS_FILE, --pools-file): give one")
+	case file != "":
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("the hub's pools: %w", err)
+		}
+		return hub.ParsePools(string(data))
+	case strings.TrimSpace(inline) != "":
+		return hub.ParsePools(inline)
+	}
+	return nil, nil
 }
 
 // parseRetention reads --pool-retention: a Go duration (720h) or whole days

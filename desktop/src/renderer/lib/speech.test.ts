@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type * as T from '../../shared/api.ts';
-import { chunks, dictationMode, downsample, encodeWav, formatBytes, fromBase64, joinChunks, level, localVoices, plainText, systemVoice, toBase64 } from './speech.ts';
+import { chunks, dictationMode, downsample, encodeWav, formatBytes, fromBase64, isNoVoiceError, waitForVoices, joinChunks, level, localVoices, plainText, systemVoice, toBase64 } from './speech.ts';
 
 test('a recording becomes 16 kHz mono 16-bit WAV', () => {
   const at48 = new Float32Array(48000).fill(0.5);
@@ -77,4 +77,34 @@ test('only downloaded voices are offered', () => {
   assert.deepEqual(localVoices(status({ models: [voice('ready')] })), [{ ref: 'kokoro-v1.0/pf_dora', name: 'Dora', language: 'pt-BR', model: 'Kokoro' }]);
   assert.equal(formatBytes(132353410), '132 MB');
   assert.equal(formatBytes(1_040_000_000), '1.0 GB');
+});
+
+test('isNoVoiceError flags the errors of a computer with no voice', () => {
+  assert.equal(isNoVoiceError('synthesis-failed'), true);
+  assert.equal(isNoVoiceError('synthesis-unavailable'), true);
+  assert.equal(isNoVoiceError('network'), false);
+});
+
+test('waitForVoices returns at once with voices, and gives up when the injected timer fires without', async () => {
+  const some = { getVoices: () => [{}] as SpeechSynthesisVoice[], addEventListener() {}, removeEventListener() {} };
+  assert.equal((await waitForVoices(some)).length, 1);
+  let fire = () => {};
+  const none = { getVoices: () => [] as SpeechSynthesisVoice[], addEventListener() {}, removeEventListener() {} };
+  const p = waitForVoices(none, 1000, (fn) => ((fire = fn), 1), () => {});
+  fire();
+  assert.equal((await p).length, 0);
+});
+
+test('waitForVoices resolves on voiceschanged, before the timer', async () => {
+  let voices: SpeechSynthesisVoice[] = [];
+  let changed = () => {};
+  const synth = {
+    getVoices: () => voices,
+    addEventListener: ((_: string, fn: () => void) => void (changed = fn)) as SpeechSynthesis['addEventListener'],
+    removeEventListener() {},
+  };
+  const p = waitForVoices(synth, 1000, () => 1, () => {});
+  voices = [{} as SpeechSynthesisVoice];
+  changed();
+  assert.equal((await p).length, 1);
 });

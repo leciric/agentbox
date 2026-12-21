@@ -5807,11 +5807,70 @@ pub struct HubEnvironmentToken {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PoolInfo {
+    pub name: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub default: bool,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub arch: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub isolation: String,
+    pub spot: bool,
+    #[serde(rename = "nodeSize", skip_serializing_if = "is_empty")]
+    pub node_size: String,
+    #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
+    pub max_runners: i64,
+    pub running: i64,
+    pub queued: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoolDescriptor {
+    #[serde(skip_serializing_if = "is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub arch: String,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub isolation: String,
+    pub spot: bool,
+    #[serde(rename = "nodeSize", skip_serializing_if = "is_empty")]
+    pub node_size: String,
+    #[serde(rename = "maxRunners", skip_serializing_if = "is_empty")]
+    pub max_runners: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Pool {
     pub name: String,
     pub hub: String,
     #[serde(deserialize_with = "nullable")]
     pub projects: Vec<String>,
+    #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
+    pub hub_pool: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub info: Option<PoolInfo>,
+    #[serde(rename = "infoError", skip_serializing_if = "is_empty")]
+    pub info_error: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HubPoolsRequest {
+    pub hub: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HubPools {
+    #[serde(deserialize_with = "nullable")]
+    pub pools: Vec<PoolInfo>,
+    #[serde(skip_serializing_if = "is_empty")]
+    pub legacy: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -5819,6 +5878,8 @@ pub struct Pool {
 pub struct PoolConnectRequest {
     pub hub: String,
     pub token: String,
+    #[serde(rename = "hubPool", skip_serializing_if = "is_empty")]
+    pub hub_pool: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

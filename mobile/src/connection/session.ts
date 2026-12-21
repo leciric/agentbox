@@ -26,11 +26,11 @@ export interface Session {
   name: string;
   // origin and token are where requests go now, and what they carry: the
   // route the computer's supervisor picked, or, before it picked one, the
-  // first to try.
+  // first to try, which requests wait on (routed) rather than use.
   origin: string;
   token: string;
   phone: T.LANPhone;
-  // route is the route in use, while connected: shown as a detail only.
+  // route is the route in use, while connected: requests go only there.
   route?: Route;
   // connect is set when the phone reaches the computer through its AgentBox
   // Connect account (connectSession.ts) rather than a QR code.
@@ -177,6 +177,48 @@ export async function openMachine(machine: { id: string; name: string }, m: Mach
   return current!;
 }
 
+// routeWait is how long a request made before the supervisor has proven a
+// route waits for one: a preflight takes at most its hello's 2.5 seconds.
+export const routeWait = 6_000;
+
+// routed is the session once its supervisor has a route that proved itself,
+// waiting for one up to routeWait: a request never sends the token to a
+// route that didn't (the first saved one, say: an address on a network the
+// phone left, or a pairing the computer forgot, whose every refusal counts
+// against the phone's address there). It fails at once, with why, when the
+// supervisor is waiting out a backoff or the network.
+export async function routed(wait = routeWait): Promise<Session> {
+  const sup = supervisor();
+  const s = current;
+  if (!s || !sup) throw new Error('not paired');
+  if (s.route) return s;
+  sup.start();
+  return new Promise<Session>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = (fn: () => void) => {
+      off();
+      clearTimeout(timer);
+      fn();
+    };
+    const look = () => {
+      const now = current;
+      if (now?.route) return done(() => resolve(now));
+      const st = sup.current;
+      if (now !== undefined && !now) return done(() => reject(new Error('not paired')));
+      if (st.phase === 'backoff' || st.phase === 'waiting') return done(() => reject(unconnected(s.origin, st.error)));
+    };
+    const off = subscribe(look);
+    timer = setTimeout(() => done(() => reject(unconnected(s.origin, sup.current.phase === 'connecting' ? sup.current.error : undefined))), wait);
+    look();
+  });
+}
+
+// unconnected is why no route reached the computer.
+function unconnected(origin: string, error?: string): Error {
+  const err = unreachable(origin);
+  return error ? new Error(`${err.message} (${error})`) : err;
+}
+
 // unreachable is why fetching from origin failed, in the user's words: on an
 // address in a tailnet, that this phone isn't on it.
 export function unreachable(origin: string): Error {
@@ -209,7 +251,8 @@ export async function forget(): Promise<void> {
 // unpair revokes this phone in AgentBox, then forgets it.
 export async function unpair(): Promise<void> {
   const s = current;
-  if (s) await fetch(`${s.origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
+  // Only over a route that proved itself: the token goes nowhere else.
+  if (s?.route) await fetch(`${s.origin}/lan/unpair`, { method: 'POST', headers: { Authorization: `Bearer ${s.token}` } }).catch(() => {});
   await forget();
 }
 

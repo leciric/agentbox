@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -149,12 +150,74 @@ func (c *Client) answerErr(resp *http.Response) error {
 	return fmt.Errorf("the pool %s answered %s: %s", c.Pool.Name, resp.Status, msg)
 }
 
-// Place asks the pool for a machine. Asking again with the same idempotency
-// key answers the same placement.
+// Place asks the pool for a machine, in the hub pool its Config names
+// unless req does. Asking again with the same idempotency key answers the
+// same placement.
 func (c *Client) Place(ctx context.Context, req hubapi.PoolPlacementRequest) (hubapi.PoolPlacement, error) {
+	if req.Pool == "" {
+		req.Pool = c.Pool.HubPool
+	}
 	var out hubapi.PoolPlacement
 	h := http.Header{hubapi.PoolIdempotencyHeader: {req.IdempotencyKey}}
 	return out, c.do(ctx, http.MethodPost, hubapi.PathPoolPlacements, h, req, &out)
+}
+
+// ErrNoNamedPools is a hub older than named pools answering
+// hubapi.PathPoolPools: it serves one pool, hubapi.PoolDefault, and says
+// nothing of what it is.
+var ErrNoNamedPools = errors.New("the hub is older than named pools: it serves one, " + hubapi.PoolDefault)
+
+// Pools are the hub's pools this pool token may place on, with their
+// descriptors; ErrNoNamedPools from a hub older than them.
+func (c *Client) Pools(ctx context.Context) ([]hubapi.PoolInfo, error) {
+	var out []hubapi.PoolInfo
+	err := c.do(ctx, http.MethodGet, hubapi.PathPoolPools, nil, nil, &out)
+	var se statusError
+	if errors.As(err, &se) && se.code == http.StatusNotFound {
+		return nil, ErrNoNamedPools
+	}
+	return out, err
+}
+
+// ErrNoSuchHubPool is a hub that doesn't serve the pool a Config names.
+var ErrNoSuchHubPool = errors.New("no such hub pool")
+
+// HubPool is what the hub says of the pool c's Config places on: the one it
+// names, or with none the one the hub marks its default. Nil, with no
+// error, from a hub older than named pools when the Config names none or
+// hubapi.PoolDefault, its one pool's name; ErrNoSuchHubPool, naming the
+// pools there are, when the hub doesn't serve it.
+func (c *Client) HubPool(ctx context.Context) (*hubapi.PoolInfo, error) {
+	name := c.Pool.HubPool
+	pools, err := c.Pools(ctx)
+	if errors.Is(err, ErrNoNamedPools) {
+		if name != "" && name != hubapi.PoolDefault {
+			return nil, fmt.Errorf("%w: %s serves one pool, older than named pools: it has no pool %q", ErrNoSuchHubPool, c.Pool.Hub, name)
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		// A hub from before the mark marks none: it took
+		// "" for the pool called default, else its first.
+		i := slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Default })
+		if i < 0 {
+			i = max(slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Name == hubapi.PoolDefault }), 0)
+		}
+		if i < len(pools) {
+			return &pools[i], nil
+		}
+	}
+	names := make([]string, len(pools))
+	for i, p := range pools {
+		if p.Name == name {
+			return &p, nil
+		}
+		names[i] = p.Name
+	}
+	return nil, fmt.Errorf("%w: %s has no pool %q: it serves %s", ErrNoSuchHubPool, c.Pool.Hub, name, strings.Join(names, ", "))
 }
 
 // Placement is the placement id as it stands.

@@ -3614,7 +3614,7 @@
   },
   {
     "id": "pool-settings-dark",
-    "description": "Settings → General → Pools: connect a pool with a hub URL and a pool token, and the two pools connected, one where the project's agents run — dark",
+    "description": "Settings → General → Pools: connect pools with a hub URL and a pool token, and three pools connected on two hubs, grouped by hub, each with its arch, Kata or runc, Spot, node size and load — dark",
     "query": "settings=general&pool=1&theme=dark",
     "width": 1280,
     "height": 2000
@@ -3628,7 +3628,7 @@
   },
   {
     "id": "pool-project-placement-dark",
-    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the two pools — dark",
+    "description": "A project's settings: Where agents run, on the pool team, its menu open on This machine and the three pools under their two hubs, each with what it is and how busy — dark",
     "query": "settings=project:agentbox&pool=1&theme=dark",
     "width": 1280,
     "height": 1100,

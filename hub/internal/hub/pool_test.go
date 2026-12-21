@@ -259,8 +259,8 @@ func TestPoolPendingAndClaim(t *testing.T) {
 			!strings.HasPrefix(c.RunnerToken, hubapi.RunnerTokenPrefix) {
 			t.Fatalf("claim = %+v", c)
 		}
-		want := hubapi.PoolPlacementRequest{IdempotencyKey: "a", Label: "agentbox/a", Repo: "https://github.com/o/r.git", Branch: "agentbox/a", Ref: "refs/agentbox/tmp/a", Commit: "abc"}
-		if c.Request != want {
+		want := hubapi.PoolPlacementRequest{IdempotencyKey: "a", Label: "agentbox/a", Repo: "https://github.com/o/r.git", Branch: "agentbox/a", Ref: "refs/agentbox/tmp/a", Commit: "abc", Pool: hubapi.PoolDefault}
+		if c.Request != want || c.Placement.Pool != hubapi.PoolDefault {
 			t.Fatalf("claim's request = %+v", c.Request)
 		}
 		if got := decode[hubapi.PoolPending](t, h.do("GET", hubapi.PathPoolPending, h.secret, nil), 200); got.Pending != 1 {
@@ -827,7 +827,9 @@ func TestPoolStatsAndHistory(t *testing.T) {
 		}
 
 		stats := decode[hubapi.PoolStats](t, h.do("GET", hubapi.PathPoolStats, owner, nil), 200)
-		if want := (hubapi.PoolStats{Queued: 1, Starting: 1, Running: 1, Max: 40, Cancelled: 1}); !reflect.DeepEqual(stats, want) {
+		if want := (hubapi.PoolStats{Queued: 1, Starting: 1, Running: 1, Max: 40, Cancelled: 1, Pools: []hubapi.PoolStatsPool{{
+			Name: hubapi.PoolDefault, PoolDescriptor: hubapi.PoolDescriptor{MaxRunners: 40}, Queued: 1, Starting: 1, Running: 1,
+		}}}); !reflect.DeepEqual(stats, want) {
 			t.Errorf("stats = %+v, want %+v", stats, want)
 		}
 

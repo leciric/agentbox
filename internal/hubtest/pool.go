@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +54,42 @@ type poolState struct {
 	// sessions are the agents' sessions their runners kept
 	// (hubapi.PoolRunnerSession), by pool token, repository, branch and ID.
 	sessions map[string][]byte
+	// pools are the named pools the hub serves (SetPools); nil is a hub
+	// older than them, which answers hubapi.PathPoolPools 404 and serves
+	// one pool, whatever a placement or a claim names.
+	pools []hubapi.PoolInfo
+}
+
+// SetPools makes the hub serve these named pools, with their descriptors:
+// a placement or a claim naming another is refused, and each pool's runners
+// claim only its placements. One naming none goes to the pool marked
+// Default, else the first, as the real hub's; that one is listed Default.
+// Their Running and Queued are filled in.
+func (h *Hub) SetPools(pools []hubapi.PoolInfo) {
+	pools = slices.Clone(pools)
+	def := max(slices.IndexFunc(pools, func(p hubapi.PoolInfo) bool { return p.Default }), 0)
+	for i := range pools {
+		pools[i].Default = i == def
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pool.pools = pools
+}
+
+// poolOfLocked is the pool a placement, a claim or a KEDA reading names, as
+// this hub serves it, and whether it serves it: "" is the default pool. With
+// no named pools (a hub older than them) every name is the one pool, "".
+// h.mu is held.
+func (h *Hub) poolOfLocked(name string) (string, bool) {
+	if h.pool.pools == nil {
+		return "", true
+	}
+	for _, p := range h.pool.pools {
+		if p.Name == name || name == "" && p.Default {
+			return p.Name, true
+		}
+	}
+	return name, false
 }
 
 func newPoolState() poolState {
@@ -108,7 +145,7 @@ func (h *Hub) viewLocked(p *placement) hubapi.PoolPlacement {
 	if out.Status == hubapi.PoolQueued {
 		out.QueuePosition = 1
 		for _, o := range h.pool.placements {
-			if o.info.Status == hubapi.PoolQueued && o.seq < p.seq {
+			if o.info.Status == hubapi.PoolQueued && o.seq < p.seq && o.info.Pool == p.info.Pool {
 				out.QueuePosition++
 			}
 		}
@@ -128,6 +165,7 @@ func (h *Hub) registerPool(mux *http.ServeMux) {
 	// it and keeps nothing.
 	mux.HandleFunc(http.MethodPost+" "+hubapi.PathPoolRunnerLoad, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolPending, h.pending)
+	mux.HandleFunc(http.MethodGet+" "+hubapi.PathPoolPools, h.listPools)
 	mux.HandleFunc(http.MethodGet+" "+hubapi.PoolRunnerSession("{id}"), h.runnerSession)
 	mux.HandleFunc(http.MethodPut+" "+hubapi.PoolRunnerSession("{id}"), h.runnerSession)
 	mux.HandleFunc(hubapi.PoolRunnerAPI("{id}")+"/{path...}", h.runnerProxy)
@@ -179,9 +217,14 @@ func (h *Hub) createPlacement(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, h.viewLocked(p))
 		return
 	}
+	pool, ok := h.poolOfLocked(req.Pool)
+	if !ok {
+		fail(w, http.StatusBadRequest, "this hub has no pool "+strconv.Quote(pool))
+		return
+	}
 	h.pool.next++
 	p := &placement{
-		info:      hubapi.PoolPlacement{ID: "plc_" + strconv.Itoa(h.pool.next), Status: hubapi.PoolQueued, Label: req.Label, CreatedAt: time.Now()},
+		info:      hubapi.PoolPlacement{ID: "plc_" + strconv.Itoa(h.pool.next), Status: hubapi.PoolQueued, Label: req.Label, Pool: pool, CreatedAt: time.Now()},
 		req:       req,
 		seq:       h.pool.next,
 		poolToken: token,
@@ -257,6 +300,13 @@ func (h *Hub) claim(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	h.mu.Lock()
+	pool, ok := h.poolOfLocked(req.Pool)
+	h.mu.Unlock()
+	if !ok {
+		fail(w, http.StatusBadRequest, "this hub has no pool "+strconv.Quote(pool))
+		return
+	}
 	wait := min(time.Duration(req.Wait)*time.Second, maxClaimWait)
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
@@ -264,7 +314,7 @@ func (h *Hub) claim(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		var oldest *placement
 		for _, p := range h.pool.placements {
-			if p.info.Status == hubapi.PoolQueued && (oldest == nil || p.seq < oldest.seq) {
+			if p.info.Status == hubapi.PoolQueued && p.info.Pool == pool && (oldest == nil || p.seq < oldest.seq) {
 				oldest = p
 			}
 		}
@@ -297,14 +347,48 @@ func (h *Hub) pending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.mu.Lock()
+	pool, ok := h.poolOfLocked(r.URL.Query().Get("pool"))
 	n := 0
 	for _, p := range h.pool.placements {
-		if p.info.Status == hubapi.PoolQueued {
+		if p.info.Status == hubapi.PoolQueued && p.info.Pool == pool {
 			n++
 		}
 	}
 	h.mu.Unlock()
+	if !ok {
+		fail(w, http.StatusBadRequest, "this hub has no pool "+strconv.Quote(pool))
+		return
+	}
 	writeJSON(w, http.StatusOK, hubapi.PoolPending{Pending: n})
+}
+
+// listPools answers hubapi.PathPoolPools: 404 from a hub with no named
+// pools, as one older than them answers.
+func (h *Hub) listPools(w http.ResponseWriter, r *http.Request) {
+	if _, ok := poolToken(w, r); !ok {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pool.pools == nil {
+		http.NotFound(w, r)
+		return
+	}
+	out := make([]hubapi.PoolInfo, len(h.pool.pools))
+	for i, info := range h.pool.pools {
+		info.Running, info.Queued = 0, 0
+		for _, p := range h.pool.placements {
+			switch {
+			case p.info.Pool != info.Name:
+			case p.info.Status == hubapi.PoolQueued:
+				info.Queued++
+			case p.info.Status == hubapi.PoolClaimed || p.info.Status == hubapi.PoolConnected:
+				info.Running++
+			}
+		}
+		out[i] = info
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // runnerConnect accepts a runner's tunnel as connect accepts an environment's:

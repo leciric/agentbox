@@ -36,9 +36,33 @@ export function orderRoutes(routes: readonly Route[]): Route[] {
     .map(({ r }) => r);
 }
 
+// encrypted says traffic to url can't be read on the way: https, or an
+// address in a tailnet (WireGuard), a MagicDNS name under ts.net or a
+// Tailscale address in 100.64.0.0/10.
+export function encrypted(url: string): boolean {
+  const u = new URL(url);
+  if (u.protocol === 'https:') return true;
+  const host = u.hostname.toLowerCase();
+  if (host.endsWith('.ts.net')) return true;
+  const ip = /^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  return !!ip && Number(ip[1]) >= 64 && Number(ip[1]) <= 127;
+}
+
+// sentInTheClear says a credential may go over plain http: only when the
+// user paired over plain http with it themselves (a QR code on the local
+// network). A credential that only ever went over https (AgentBox Connect,
+// a tunnel, a hub) isn't sent to a plain-http address the computer reported
+// (its LAN addresses): anyone on that Wi-Fi could read it there and use it
+// through the tunnel, so such a route isn't as safe as the one it came from,
+// and the client stays on that one.
+export function sentInTheClear(c: SavedComputer, credential: string): boolean {
+  return c.routes.some((r) => r.credential === credential && !r.learned && !encrypted(r.url));
+}
+
 // usableRoutes are the routes a client may connect over, in order: those
-// whose credential it has.
-export const usableRoutes = (c: SavedComputer): Route[] => orderRoutes(c.routes.filter((r) => c.credentials[r.credential]));
+// whose credential it has, and may send there.
+export const usableRoutes = (c: SavedComputer): Route[] =>
+  orderRoutes(c.routes.filter((r) => c.credentials[r.credential] && (encrypted(r.url) || sentInTheClear(c, r.credential))));
 
 // Reported is a route as the computer reports it (api.ComputerRoute).
 export interface Reported {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,19 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 	if err := creds.SaveClaudeToken("", "test-token"); err != nil {
 		t.Fatal(err)
 	}
+	fakeLeadTools(t, d)
+	lead, err := d.srv.manager(nil).EnsureLead(ctx, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lead
+}
+
+// fakeLeadTools installs a lead's Claude Code and its ACP adapter as stubs
+// that exit at once, complete enough that starting a lead never reinstalls
+// them from npm: a test that starts one makes no network call.
+func fakeLeadTools(t *testing.T, d testDaemon) {
+	t.Helper()
 	tools := d.paths.Tools()
 	for _, rel := range []string{
 		filepath.Join(".local", "bin", "claude"),
@@ -53,11 +67,26 @@ func leadReadyToChat(t *testing.T, d testDaemon, project string) state.Agent {
 	if err := os.WriteFile(manifest, []byte(`{"version":"`+pkg[at+1:]+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lead, err := d.srv.manager(nil).EnsureLead(ctx, project)
-	if err != nil {
-		t.Fatal(err)
+	// The adapter's Claude Agent SDK and its platform's Claude Code, which
+	// ensureAdapter checks for (claudeSDKProblem) before it trusts the tree.
+	arch := "x64"
+	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
 	}
-	return lead
+	for _, p := range []string{
+		"@anthropic-ai/claude-agent-sdk",
+		"@anthropic-ai/claude-agent-sdk-linux-" + arch,
+	} {
+		if err := os.MkdirAll(filepath.Join(tools, "node_modules", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "package.json"), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tools, "node_modules", p, "claude"), []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // saidLast leaves an agent with the conversation a finished turn leaves: a

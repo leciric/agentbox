@@ -16,8 +16,8 @@ import "time"
 //   - group: day or week, how the per-period charts are grouped.
 //   - repo, agent (the placement's label), token (a pool token's ID),
 //     status (released, cancelled or failed), left (PoolLeft*, or failed),
-//     node, arch, version (the runner's): each narrows it to placements with
-//     that value.
+//     node, arch, version (the runner's), pool (the hub pool's name): each
+//     narrows it to placements with that value.
 //
 // An agent is a placement's label: the placements one agent was put on, a
 // new one each time its runner went away (a re-place), add up. A run is a
@@ -66,6 +66,32 @@ type PoolReport struct {
 	// NodeLoad is how busy each node was, as its runners reported it
 	// (hubapi.PathPoolRunnerLoad): only the node filter narrows it.
 	NodeLoad PoolReportNodeLoad `json:"nodeLoad"`
+	// Pools splits the figures by hub pool: each pool the hub serves, in
+	// its order, then any other a placement in the range was in.
+	Pools []PoolReportPool `json:"pools"`
+}
+
+// PoolReportPool is one hub pool's share of a PoolReport.
+type PoolReportPool struct {
+	Name string `json:"name"`
+	// Configured says the hub serves it now; a pool it no longer serves has
+	// no descriptor.
+	Configured bool `json:"configured,omitempty"`
+	PoolDescriptor
+	Agents     int     `json:"agents"`
+	Placements int     `json:"placements"`
+	Runs       int     `json:"runs"`
+	RunSeconds float64 `json:"runSeconds"`
+	// PeakRunners and PeakNodes are the most runners, and distinct nodes
+	// with one, it had at once; NodeHours adds up, hour by hour, the most
+	// nodes it had in that hour.
+	PeakRunners int `json:"peakRunners"`
+	PeakNodes   int `json:"peakNodes"`
+	NodeHours   int `json:"nodeHours"`
+	// Cost is NodeHours at its nodes' Spot price, from the hub's prices for
+	// the pool; 0 without them. An estimate of its nodes only, never a bill:
+	// a node kept with no runner on it isn't seen.
+	Cost float64 `json:"cost,omitempty"`
 }
 
 // PoolReportNodeLoad is the nodes' CPU and memory over a report's range.
@@ -235,6 +261,7 @@ type PoolReportOptions struct {
 	Nodes    []string            `json:"nodes"`
 	Arches   []string            `json:"arches"`
 	Versions []string            `json:"versions"`
+	Pools    []string            `json:"pools"`
 }
 
 // PoolReportTokenID is a pool token, by ID and label ("" once revoked).
