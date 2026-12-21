@@ -128,6 +128,14 @@ has '^ +- name: AGENTBOX_RUNNER_DOCKER$' 'AGENTBOX_RUNNER_DOCKER with runner.doc
 has '^ +mountPath: /var/lib/docker$' 'the /var/lib/docker mount'
 has '^ +ephemeral-storage: 5Gi$' 'the docker ephemeral-storage request'
 if grep -qE '^ *limits:' <<<"$runner"; then fail "the docker runner pods have resource limits"; fi
+if grep -qE 'AGENTBOX_DOCKER_SIZE_LIMIT' <<<"$runner"; then fail "AGENTBOX_DOCKER_SIZE_LIMIT with no runner.docker.sizeLimit"; fi
+runner=$(render --set runnerSecret.existingSecret=x -f "$chart/ci/runner-docker.yaml" --set runner.docker.sizeLimit=40Gi -s templates/runner.yaml)
+grep -A1 -- '- name: AGENTBOX_DOCKER_SIZE_LIMIT$' <<<"$runner" | grep -q 'value: "40Gi"' \
+  || fail "the runner pods lack AGENTBOX_DOCKER_SIZE_LIMIT from runner.docker.sizeLimit"
+
+# The runner image's entrypoint.sh: where Docker's storage goes (Kata's
+# virtio-fs gets a loop-mounted ext4 image, runc nothing new).
+packaging/runner/entrypoint_test.sh >/dev/null || { packaging/runner/entrypoint_test.sh | grep -vE '^ok' >&2; fail "packaging/runner/entrypoint_test.sh failed"; }
 
 # server.enabled (an AgentBox server): the server image with --agentbox, its
 # data volume, one hub replaced with Recreate, server.resources, a writable

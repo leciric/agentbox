@@ -431,6 +431,14 @@ runner:
     enabled: false
     # dockerd's /var/lib/docker (images, containers, volumes): an emptyDir on
     # the node's disk. sizeLimit evicts the pod when it fills; "" is no limit.
+    # On runc, dockerd's overlayfs uses the emptyDir as it is. On Kata the
+    # emptyDir reaches the pod's VM over virtio-fs, which overlayfs can't use
+    # as its upper dir ("failed to mount ... overlay ... invalid argument"):
+    # the runner's entrypoint.sh then makes a sparse ext4 image file in it, 90%
+    # of its free space or of sizeLimit, whichever is smaller, and loop-mounts
+    # it on /var/lib/docker. It takes only the disk Docker writes, still on the
+    # node. If the loop mount fails it falls back to fuse-overlayfs, then vfs
+    # (a full copy of every layer); the pod's log says which it used.
     sizeLimit: ""
     # Replaces the same keys of runner.resources when docker is enabled (Helm
     # can't add quantities). Empty: docker gets the same 5Gi request and no
@@ -516,7 +524,8 @@ runner:
   #     (typically one vCPU).
   #   - Depending on the Kata configuration, emptyDirs (the workspace, docker's
   #     /var/lib/docker) may be made inside the VM, out of its memory, rather
-  #     than on the node's disk: check `df` in a first runner.
+  #     than on the node's disk: check `df` in a first runner. On AKS they come
+  #     over virtio-fs, and docker's goes through an ext4 image: runner.docker.
   # Two pools, aks-organic-dev's: examples/aks-organic-dev.yaml.
   pools: []
 

@@ -57,8 +57,9 @@ if has '^(hub/(cmd|internal|npm|scripts)/|hubapi/|go\.(mod|sum)$|mise\.toml$)'; 
 
 # The pool's Helm chart: helm lint and helm template (scripts/helm-check.sh).
 # Nothing else reads it; the images it deploys are the Pool images workflow's.
+# helm-check.sh also runs the runner image's entrypoint_test.sh.
 helm=false
-if has '^(packaging/helm/|scripts/helm-check\.sh$)'; then helm=true; fi
+if has '^(packaging/helm/|packaging/runner/entrypoint|scripts/helm-check\.sh$)'; then helm=true; fi
 
 vuln=false
 if has '^go\.(mod|sum)$'; then vuln=true; fi

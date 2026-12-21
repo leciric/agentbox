@@ -161,6 +161,12 @@ spec:
               # entrypoint.sh starts dockerd before the runner claims.
               - name: AGENTBOX_RUNNER_DOCKER
                 value: "1"
+              {{- if $pool.docker.sizeLimit }}
+              # Caps the ext4 image entrypoint.sh makes where /var/lib/docker
+              # is on virtio-fs (Kata), whose df shows the node's whole disk.
+              - name: AGENTBOX_DOCKER_SIZE_LIMIT
+                value: {{ $pool.docker.sizeLimit | quote }}
+              {{- end }}
               {{- end }}
               {{- with $.Values.runner.extraEnv }}
               {{- toYaml . | nindent 14 }}
@@ -211,8 +217,9 @@ spec:
               sizeLimit: {{ . }}
               {{- end }}
           {{- if $pool.docker.enabled }}
-          # Docker's storage: overlay2 needs a real filesystem under it, not
-          # the container's own overlay.
+          # Docker's storage: overlayfs needs a real filesystem under it, not
+          # the container's own overlay. On Kata this emptyDir is virtio-fs,
+          # and entrypoint.sh loop-mounts an ext4 image file made on it.
           - name: docker
             emptyDir:
               {{- if $pool.docker.sizeLimit }}
