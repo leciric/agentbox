@@ -445,6 +445,8 @@ export interface ToolAutoUpdate {
   error?: string;
   checking: boolean;
   job?: string;
+  leads?: string;
+  leadsError?: string;
 }
 
 export interface UpdateSettingsRequest {

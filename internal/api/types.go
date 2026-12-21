@@ -1065,6 +1065,12 @@ type ToolAutoUpdate struct {
 	// update's job once it has one.
 	Checking bool   `json:"checking"`
 	Job      string `json:"job,omitempty"`
+	// Leads is the version project chats run from AgentBox's tools directory
+	// on this machine ("" before one is installed there): for Claude Code,
+	// the one its adapter's Agent SDK carries; for Codex, its adapter's.
+	// LeadsError is why moving it last failed: they keep Leads.
+	Leads      string `json:"leads,omitempty"`
+	LeadsError string `json:"leadsError,omitempty"`
 }
 
 // UpdateSettingsRequest changes what's set; a nil field stays as it is.

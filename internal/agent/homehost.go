@@ -41,7 +41,7 @@ func (m *Manager) HostHomeSpec(ctx context.Context, a state.Agent, info homehost
 	spec := homehost.Spec{Tool: a.AI, Session: a.Session(), Files: map[string]string{"CLAUDE.md": text, "AGENTS.md": text}}
 	switch a.AI {
 	case "claude":
-		spec.Package = ChatAdapters["claude"].Package
+		spec.Package = m.LeadPackage(ctx, "claude")
 		// Project settings, which win over the user's own: ask before each
 		// command and edit (leadSettings), on the model the composer chose.
 		settings, err := os.ReadFile(filepath.Join(m.leadHome(a), claudeSettingsFile))
@@ -59,7 +59,7 @@ func (m *Manager) HostHomeSpec(ctx context.Context, a state.Agent, info homehost
 			spec.LoginEnv = []string{"CLAUDE_CODE_OAUTH_TOKEN=" + token}
 		}
 	case "codex":
-		spec.Package = ChatAdapters["codex"].Package
+		spec.Package = m.LeadPackage(ctx, "codex")
 	case "opencode":
 		// OpenCode merges this over the user's configuration.
 		spec.Env = []string{`OPENCODE_CONFIG_CONTENT={"permission":{"edit":"ask","bash":"ask","webfetch":"ask"}}`}
