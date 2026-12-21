@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ICON_ACCEPT, MAX_ICON_UPLOAD, uploadProblem } from './iconPick.ts';
+import { ICON_ACCEPT, iconDataURL, MAX_ICON_UPLOAD, uploadProblem } from './iconPick.ts';
 import { iconChange, iconDraftOf, SECTION_ICON_SYMBOLS, sectionWithIcon } from './sectionIcons.ts';
 import type * as T from '../../shared/api';
 
@@ -54,4 +54,12 @@ test('uploadProblem refuses a big file and a type the daemon would', () => {
   assert.equal(uploadProblem({ size: 10, type: '', name: 'favicon.ico' }), undefined);
   assert.equal(uploadProblem({ size: 10, type: 'application/octet-stream', name: 'favicon.ICO' }), undefined);
   for (const t of ['image/png', 'image/svg+xml', 'image/webp']) assert.ok(ICON_ACCEPT.includes(t));
+});
+
+test('iconDataURL gives a typeless .ico the ico type, and leaves the rest', () => {
+  assert.equal(iconDataURL('data:;base64,AAA', { name: 'a.ico' }), 'data:image/x-icon;base64,AAA');
+  assert.equal(iconDataURL('data:application/octet-stream;base64,AAA', { name: 'A.ICO' }), 'data:image/x-icon;base64,AAA');
+  assert.equal(iconDataURL('data:image/vnd.microsoft.icon;base64,AAA', { name: 'a.ico' }), 'data:image/vnd.microsoft.icon;base64,AAA');
+  assert.equal(iconDataURL('data:application/octet-stream;base64,AAA', { name: 'a.bin' }), 'data:application/octet-stream;base64,AAA');
+  assert.equal(iconDataURL('data:image/png;base64,AAA', { name: 'a.png' }), 'data:image/png;base64,AAA');
 });

@@ -17,7 +17,7 @@ import type * as T from '../../shared/api';
 import { api } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { projectLabel } from '../lib/projectName';
-import { ICON_ACCEPT, SUGGESTED_EMOJI, uploadProblem } from '../lib/iconPick';
+import { ICON_ACCEPT, iconDataURL, SUGGESTED_EMOJI, uploadProblem } from '../lib/iconPick';
 import { decodeIcon, keepIcon, keptIcon } from '../lib/projectIcons';
 import { cn, errorMessage } from '../lib/utils';
 import { Button } from './ui/button';
@@ -131,7 +131,7 @@ export function ProjectIconDialog({ project, open, onOpenChange }: { project: T.
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' && save.mutate({ image: reader.result });
+    reader.onload = () => typeof reader.result === 'string' && save.mutate({ image: iconDataURL(reader.result, f) });
     reader.readAsDataURL(f);
   };
   const busy = save.isPending || reset.isPending;

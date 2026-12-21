@@ -21,3 +21,15 @@ export function uploadProblem(f: { size: number; type: string; name: string }): 
   if (f.type && !iconTypes.includes(f.type) && !f.name.toLowerCase().endsWith('.ico')) return 'type';
   return undefined;
 }
+
+// iconDataURL fixes the type of a file's data URL before it is kept. A .ico
+// often has no File.type, so readAsDataURL says `data:;base64,` or
+// `data:application/octet-stream;base64,`, which the daemon refuses by its
+// declared type: say image/x-icon instead.
+export function iconDataURL(url: string, f: { name: string }): string {
+  const m = /^data:([^;,]*)/.exec(url);
+  if (!m || !f.name.toLowerCase().endsWith('.ico')) return url;
+  if (iconTypes.includes(m[1])) return url;
+  if (m[1] !== '' && m[1] !== 'application/octet-stream') return url;
+  return 'data:image/x-icon' + url.slice(m[0].length);
+}

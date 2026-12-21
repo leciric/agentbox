@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { t as tNow, useT } from '../../lib/i18n';
-import { ICON_ACCEPT, SUGGESTED_EMOJI, uploadProblem } from '../../lib/iconPick';
+import { ICON_ACCEPT, iconDataURL, SUGGESTED_EMOJI, uploadProblem } from '../../lib/iconPick';
 import { nextRadio, sectionChanges } from '../../lib/sectionEdit';
 import { iconChange, iconDraftOf, SECTION_ICON_SYMBOLS, type IconChange, type IconDraft } from '../../lib/sectionIcons';
 import { SESSION_COLORS } from '../../lib/sessions';
@@ -327,7 +327,7 @@ function IconPicker({ section, draft, color, onPick }: { section: T.Section; dra
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => typeof reader.result === 'string' && onPick({ kind: 'image', icon: '', image: reader.result });
+    reader.onload = () => typeof reader.result === 'string' && onPick({ kind: 'image', icon: '', image: iconDataURL(reader.result, f) });
     reader.readAsDataURL(f);
   };
   const tile = (on: boolean) => cn('flex size-7 items-center justify-center rounded-lg border border-transparent transition hover:bg-surface-strong', on && 'border-brand-400 bg-surface-raised');
@@ -347,7 +347,7 @@ function IconPicker({ section, draft, color, onPick }: { section: T.Section; dra
               key={name}
               type="button"
               aria-pressed={on}
-              aria-label={name === 'folder' ? t('shell.sidebar.iconDefault') : t('shell.sidebar.iconSymbol', { name })}
+              aria-label={name === 'folder' ? t('shell.sidebar.iconDefault') : t('shell.sidebar.iconSymbol', { name: t(`shell.sidebar.iconName.${name}`) })}
               onClick={() => onPick(name === 'folder' ? { kind: '', icon: '' } : { kind: 'symbol', icon: name })}
               data-v2-pick-symbol={name}
               className={tile(on)}
