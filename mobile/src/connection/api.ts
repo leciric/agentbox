@@ -7,7 +7,7 @@
 import * as T from '../shared/api.ts';
 import * as P from './parse.ts';
 import { t } from '../shared/i18n.ts';
-import { forget, session, supervisor, unreachable } from './session.ts';
+import { forget, routed, session, supervisor, unreachable, type Session } from './session.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -26,8 +26,13 @@ export class ApiError extends Error {
 export const requestTimeout = 30_000;
 
 async function request(method: string, path: string, body?: unknown): Promise<string> {
-  const s = session();
-  if (!s) throw new ApiError('not paired', 401);
+  if (!session()) throw new ApiError('not paired', 401);
+  let s: Session;
+  try {
+    s = await routed();
+  } catch (err) {
+    throw new ApiError(err instanceof Error ? err.message : String(err), session() ? 0 : 401);
+  }
   // Reads only: a message sent with pictures may take longer, and shows
   // it's being sent meanwhile.
   const abort = new AbortController();
@@ -44,8 +49,10 @@ async function request(method: string, path: string, body?: unknown): Promise<st
       });
       text = await res.text();
     } catch {
-      // Nothing answered on the route in use: its supervisor looks for another.
-      if (!abort.signal.aborted && s.route?.url === s.origin) supervisor()?.transportFailed('a request found nothing there');
+      // Nothing answered on the route in use, or not in time: its
+      // supervisor looks for another rather than leaving every screen on a
+      // route that has gone quiet.
+      if (s.route?.url === s.origin && supervisor()?.route?.url === s.origin) supervisor()?.transportFailed(abort.signal.aborted ? 'a request timed out' : 'a request found nothing there');
       throw new ApiError(abort.signal.aborted ? t('mobile.timedOut', { host: new URL(s.origin).hostname }) : unreachable(s.origin).message, 0);
     }
   } finally {
@@ -225,7 +232,8 @@ export const api = {
 // and the token it needs.
 export function mediaSource(path: string): { uri: string; headers: Record<string, string> } | undefined {
   const s = session();
-  return s ? { uri: `${s.origin}/api${path}`, headers: { Authorization: `Bearer ${s.token}` } } : undefined;
+  // Only over a route that proved itself: the token goes nowhere else.
+  return s?.route ? { uri: `${s.origin}/api${path}`, headers: { Authorization: `Bearer ${s.token}` } } : undefined;
 }
 
 export const mediaFilePath = (id: string) => `/v1/media/${encodeURIComponent(id)}/file`;

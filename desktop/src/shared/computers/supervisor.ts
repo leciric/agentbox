@@ -12,8 +12,8 @@
 //   - Connected over a later route: every so often, and at every wakeup, the
 //     earlier routes are preflighted (with this client's credential), and the
 //     first ready one is switched to. A route that fails soon after it was
-//     switched to cools down before it is tried for that again, longer each
-//     time.
+//     switched to, or first connected over, cools down before it is tried
+//     first again, longer each time.
 //   - Wakeups (back in the foreground, the network changed, the computer
 //     woke, "Retry now") probe the route in use rather than dropping it:
 //     only a failed probe reconnects.
@@ -155,8 +155,13 @@ export class ConnectionSupervisor {
   // dropped, a request found nothing there): connect again.
   transportFailed(error = 'the connection dropped'): void {
     if (this.state.phase !== 'connected') return;
-    const route = this.state.route;
-    if (this.switched?.url === route.url && this.o.now() - this.switched.at < this.o.flakyWithin) this.strike(route.url);
+    const { route, since } = this.state;
+    // A route that answered its hello and then failed soon after (switched
+    // up to, or connected over at first) cools down, so the next attempt
+    // takes the next route rather than landing on it again: a LAN address
+    // whose hello answers while what follows it doesn't, never a dead end.
+    const at = this.switched?.url === route.url ? this.switched.at : since;
+    if (this.o.now() - at < this.o.flakyWithin) this.strike(route.url);
     this.switched = undefined;
     this.reset();
     this.retryLater(error);

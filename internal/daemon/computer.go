@@ -86,12 +86,11 @@ func originOf(raw string) string {
 }
 
 // lanHello answers GET /lan/hello: which computer this is, and, for a phone
-// paired with it, the proof that it is the computer that paired it.
-func (s *Server) lanHello(w http.ResponseWriter, r *http.Request, addr string) {
-	if s.lan.limiter.Blocked(addr, false) {
-		s.tooMany(w)
-		return
-	}
+// paired with it, the proof that it is the computer that paired it. It takes
+// no secret, so the limiter on wrong tokens doesn't hold it back: a phone
+// whose address another of its requests got held back (lanPhoneOf) still
+// finds the route that works rather than taking every route for silent.
+func (s *Server) lanHello(w http.ResponseWriter, r *http.Request, _ string) {
 	ctx := r.Context()
 	id, err := s.computerID(ctx)
 	if err != nil {
