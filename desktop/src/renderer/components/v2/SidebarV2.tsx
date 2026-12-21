@@ -775,9 +775,10 @@ export function SidebarV2({ view, onSelect, onAddProject, onNewAgent }: { view: 
         <EditSection
           section={sec.sections.data?.find((it) => it.id === naming.id)}
           onClose={() => setNaming(null)}
-          onSave={(req) => {
+          onSave={(req, icon) => {
             setNaming(null);
-            sec.patchSection.mutate({ id: naming.id, req });
+            if (Object.keys(req).length) sec.patchSection.mutate({ id: naming.id, req });
+            if (icon) sec.setSectionIcon.mutate({ id: naming.id, change: icon });
           }}
         />
       )}

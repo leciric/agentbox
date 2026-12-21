@@ -272,7 +272,22 @@ export interface Section {
   collapsed: boolean;
   color: string;
   description: string;
+  iconKind?: string;
+  icon?: string;
+  iconVersion?: number;
   createdAt: string;
+}
+
+export interface SectionIcon {
+  kind: string;
+  icon?: string;
+  image?: string;
+}
+
+export interface SetSectionIconRequest {
+  emoji?: string;
+  symbol?: string;
+  image?: string;
 }
 
 export interface AddSectionRequest {

@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"agentbox/internal/api"
+	"agentbox/internal/projecticon"
 	"agentbox/internal/state"
 )
 
@@ -16,7 +18,72 @@ import (
 // changed rather than one project.
 
 func sectionInfo(sec state.Section) api.Section {
-	return api.Section{ID: sec.ID, Name: sec.Name, Position: sec.Position, Collapsed: sec.Collapsed, Color: sec.Color, Description: sec.Description, CreatedAt: sec.CreatedAt}
+	return api.Section{ID: sec.ID, Name: sec.Name, Position: sec.Position, Collapsed: sec.Collapsed, Color: sec.Color, Description: sec.Description,
+		IconKind: sec.Icon.Kind, Icon: sec.Icon.Value, IconVersion: sec.Icon.Version, CreatedAt: sec.CreatedAt}
+}
+
+// getSectionIcon answers GET /v1/sections/{id}/icon: the icon with an
+// image's data, which the list leaves out.
+func (s *Server) getSectionIcon(w http.ResponseWriter, r *http.Request) error {
+	ic, _, err := s.store.SectionIcon(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	out := api.SectionIcon{Kind: ic.Kind, Icon: ic.Value}
+	if ic.Kind == state.SectionIconImage {
+		out.Image = projecticon.DataURL(ic.MIME, ic.Image)
+	}
+	return writeJSON(w, http.StatusOK, out)
+}
+
+// setSectionIcon answers PUT /v1/sections/{id}/icon: an emoji, a symbol or
+// an image, checked as a project's chosen icon is (projecticons.go).
+func (s *Server) setSectionIcon(w http.ResponseWriter, r *http.Request) error {
+	var req api.SetSectionIconRequest
+	if err := readJSON(r, &req); err != nil {
+		return err
+	}
+	given := 0
+	for _, v := range []string{req.Emoji, req.Symbol, req.Image} {
+		if v != "" {
+			given++
+		}
+	}
+	var kind, value, mime string
+	var data []byte
+	var err error
+	switch {
+	case given != 1:
+		return errors.New("choose an emoji, a symbol or an image, one of them")
+	case req.Emoji != "":
+		kind = state.SectionIconEmoji
+		if value, err = projecticon.ParseEmoji(req.Emoji); err != nil {
+			return err
+		}
+	case req.Symbol != "":
+		kind, value = state.SectionIconSymbol, req.Symbol
+	default:
+		kind = state.SectionIconImage
+		if data, mime, err = projecticon.ParseImage(req.Image); err != nil {
+			return err
+		}
+	}
+	sec, err := s.store.SetSectionIcon(r.Context(), r.PathValue("id"), kind, value, data, mime, time.Now())
+	if err != nil {
+		return err
+	}
+	s.listChanged()
+	return writeJSON(w, http.StatusOK, sectionInfo(sec))
+}
+
+// resetSectionIcon answers DELETE /v1/sections/{id}/icon: the folder again.
+func (s *Server) resetSectionIcon(w http.ResponseWriter, r *http.Request) error {
+	sec, err := s.store.ResetSectionIcon(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	s.listChanged()
+	return writeJSON(w, http.StatusOK, sectionInfo(sec))
 }
 
 func (s *Server) listSections(w http.ResponseWriter, r *http.Request) error {

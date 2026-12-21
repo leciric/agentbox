@@ -1418,6 +1418,9 @@ func (s *Server) apiRoutes() (*http.ServeMux, []string) {
 	h("POST /v1/sections", s.addSection)
 	h("PATCH /v1/sections/{id}", s.updateSection)
 	h("DELETE /v1/sections/{id}", s.removeSection)
+	h("GET /v1/sections/{id}/icon", s.getSectionIcon)
+	h("PUT /v1/sections/{id}/icon", s.setSectionIcon)
+	h("DELETE /v1/sections/{id}/icon", s.resetSectionIcon)
 	h("PUT /v1/projects/layout", s.setProjectLayout)
 	// UI v2's sidebar: the projects hidden from it.
 	h("GET /v1/sidebar", s.sidebarLayout)

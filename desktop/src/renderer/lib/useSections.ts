@@ -9,6 +9,7 @@ import type * as T from '../../shared/api';
 import { api } from './api';
 import { t as tNow } from './i18n';
 import { arrange, drop, flatten, moveSection, place, targetKey, toLayout, type Dragging, type DropTarget, type SidebarList } from './sidebar';
+import { sectionWithIcon, type IconChange } from './sectionIcons';
 import { errorMessage } from './utils';
 
 export function useSections() {
@@ -83,6 +84,20 @@ export function useSections() {
     },
   });
 
+  // A folder's icon: drawn at once for an emoji, a symbol or the folder, and
+  // from the daemon's answer, which carries the new iconVersion an image is
+  // fetched by.
+  const setSectionIcon = useMutation({
+    mutationFn: ({ id, change }: { id: string; change: IconChange }) => (change.reset ? api.resetSectionIcon(id) : api.setSectionIcon(id, change.req)),
+    onMutate: ({ id, change }) =>
+      queryClient.setQueryData<T.Section[]>(['sections'], (current) => current?.map((s) => (s.id === id ? sectionWithIcon(s, change) : s))),
+    onSuccess: (sec) => queryClient.setQueryData<T.Section[]>(['sections'], (current) => current?.map((s) => (s.id === sec.id ? { ...s, iconKind: sec.iconKind, icon: sec.icon, iconVersion: sec.iconVersion } : s))),
+    onError: async (err) => {
+      toast.error(errorMessage(err));
+      await queryClient.invalidateQueries({ queryKey: ['sections'] });
+    },
+  });
+
   const addSection = useMutation({
     mutationFn: (name: string) => api.addSection(name),
     onSuccess: async () => queryClient.invalidateQueries({ queryKey: ['sections'] }),
@@ -127,7 +142,7 @@ export function useSections() {
     apply(drop([...now, { section: made, projects: [] }, ...lists.filter((l) => !l.section)], { kind: 'project', name: project }, { kind: 'list', section: made.id }), project);
   };
 
-  return { projects, sections, lists, announced, save, apply, moveSectionBy, patchSection, addSection, addSectionWith, removeSection };
+  return { projects, sections, lists, announced, save, apply, moveSectionBy, patchSection, setSectionIcon, addSection, addSectionWith, removeSection };
 }
 
 // edge is which half of the element under the pointer a drag is over.

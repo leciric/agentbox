@@ -270,3 +270,67 @@ func TestConcurrentLayoutAndSectionWritesAllLand(t *testing.T) {
 		}
 	}
 }
+
+// A section's icon over the real routes: an emoji, a symbol and an image,
+// each on the list as it changes, the image's data on its own route, and
+// the folder again.
+func TestSectionIconRoutes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	d := startTestDaemon(t, t.TempDir(), fakeIncus)
+	sec, err := d.client.AddSection(ctx, "Clients")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ic, err := d.client.SectionIcon(ctx, sec.ID); err != nil || ic.Kind != "" {
+		t.Fatalf("a new section's icon = %+v, %v", ic, err)
+	}
+
+	got, err := d.client.SetSectionIcon(ctx, sec.ID, api.SetSectionIconRequest{Emoji: "🚀"})
+	if err != nil || got.IconKind != "emoji" || got.Icon != "🚀" || got.IconVersion == 0 {
+		t.Fatalf("emoji: %+v, %v", got, err)
+	}
+	got, err = d.client.SetSectionIcon(ctx, sec.ID, api.SetSectionIconRequest{Symbol: "rocket"})
+	if err != nil || got.IconKind != "symbol" || got.Icon != "rocket" {
+		t.Fatalf("symbol: %+v, %v", got, err)
+	}
+
+	png := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+	before := got.IconVersion
+	got, err = d.client.SetSectionIcon(ctx, sec.ID, api.SetSectionIconRequest{Image: png})
+	if err != nil || got.IconKind != "image" || got.Icon != "" || got.IconVersion <= before {
+		t.Fatalf("image: %+v, %v", got, err)
+	}
+	ic, err := d.client.SectionIcon(ctx, sec.ID)
+	if err != nil || ic.Kind != "image" || ic.Image != png {
+		t.Fatalf("GET icon after an image = %+v, %v", ic, err)
+	}
+	// The list carries the kind and version, never the image.
+	list, err := d.client.Sections(ctx)
+	if err != nil || len(list) != 1 || list[0].IconKind != "image" || list[0].IconVersion != got.IconVersion {
+		t.Fatalf("Sections = %+v, %v", list, err)
+	}
+
+	got, err = d.client.ResetSectionIcon(ctx, sec.ID)
+	if err != nil || got.IconKind != "" || got.IconVersion != 0 {
+		t.Fatalf("reset: %+v, %v", got, err)
+	}
+
+	for name, req := range map[string]api.SetSectionIconRequest{
+		"nothing":        {},
+		"two at once":    {Emoji: "🚀", Symbol: "rocket"},
+		"an unknown one": {Symbol: "nope"},
+		"not an emoji":   {Emoji: "hello there"},
+		"not an image":   {Image: "data:text/plain;base64,aGk="},
+	} {
+		if _, err := d.client.SetSectionIcon(ctx, sec.ID, req); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := d.client.SetSectionIcon(ctx, "sec_nope", api.SetSectionIconRequest{Emoji: "🚀"}); err == nil {
+		t.Error("an icon for an unknown section was accepted")
+	}
+	if _, err := d.client.SectionIcon(ctx, "sec_nope"); err == nil {
+		t.Error("the icon of an unknown section was answered")
+	}
+}

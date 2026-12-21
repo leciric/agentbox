@@ -308,8 +308,37 @@ type Section struct {
 	Color string `json:"color"`
 	// Description is a line about the section, "" for none: the sidebar's
 	// tooltip for it, at most 200 characters.
-	Description string    `json:"description"`
+	Description string `json:"description"`
+	// IconKind is what the sidebar draws in place of the folder: "" for the
+	// folder, "emoji", "symbol" (one of the app's icons, by name) or "image"
+	// (GET /v1/sections/{id}/icon).
+	IconKind string `json:"iconKind,omitempty"`
+	// Icon is the emoji or the symbol's name; "" for an image or the folder.
+	Icon string `json:"icon,omitempty"`
+	// IconVersion changes whenever the icon does, in unix ms; 0 for the
+	// folder. The app keys its copy of an image by it.
+	IconVersion int64     `json:"iconVersion,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// SectionIcon is a section's icon (GET /v1/sections/{id}/icon): Kind and
+// Icon as on Section, and an image as a data: URL.
+type SectionIcon struct {
+	// Kind is "" for the folder, "emoji", "symbol" or "image".
+	Kind string `json:"kind"`
+	Icon string `json:"icon,omitempty"`
+	// Image is a data: URL (data:image/png;base64,...).
+	Image string `json:"image,omitempty"`
+}
+
+// SetSectionIconRequest chooses a section's icon: exactly one of Emoji,
+// Symbol and Image. DELETE /v1/sections/{id}/icon goes back to the folder.
+type SetSectionIconRequest struct {
+	Emoji string `json:"emoji,omitempty"`
+	// Symbol is one of the app's icons by name (state.SectionIconSymbols).
+	Symbol string `json:"symbol,omitempty"`
+	// Image is a data: URL, with the limits of SetProjectIconRequest.Image.
+	Image string `json:"image,omitempty"`
 }
 
 // AddSectionRequest makes an empty section at the end of the list.
