@@ -166,7 +166,10 @@ the hub's documentation (docs/hub.md, "AgentBox server").
 
 `runner.docker.enabled` (off by default) gives each agent Docker and Docker
 Compose: the runner pod runs `dockerd` itself, with `/var/lib/docker` on an
-`emptyDir` (`runner.docker.sizeLimit`, no limit by default).
+`emptyDir` (`runner.docker.sizeLimit`, no limit by default). On a Kata pool
+that emptyDir is virtio-fs, which overlayfs can't use, so the runner
+loop-mounts a sparse ext4 image made on it (see `runner.docker` in
+`values.yaml`).
 
 **It makes the runner pods privileged**, and a privileged container can reach
 its node: its devices and kernel, every other pod on it, and the node's
