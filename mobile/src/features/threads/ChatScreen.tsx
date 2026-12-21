@@ -89,11 +89,12 @@ export function ChatScreen() {
   const rows = useMemo(() => (held.current = stableRows(held.current, thread.data ? timelineRows(thread.data).reverse() : [])), [thread.data]);
   const tools = useMemo(() => new Map((thread.data?.items ?? []).flatMap((it) => (it.tool ? [[it.tool.callId, it.tool] as const] : []))), [thread.data]);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  // A page that didn't come says so, with Retry: the list asks for its end
-  // once per length, so a page missed silently was never asked for again.
+  // A page that didn't come says so, with Retry, and scrolling to the end
+  // asks for it again only after Retry: before, the history just stopped
+  // there, each scroll asking again unseen over a tunnel that dropped it.
   const [olderError, setOlderError] = useState<string>();
-  const older = async () => {
-    if (!ref || !thread.data?.older || loadingOlder) return;
+  const older = async (retry = false) => {
+    if (!ref || !thread.data?.older || loadingOlder || (olderError && !retry)) return;
     setLoadingOlder(true);
     setOlderError(undefined);
     await loadOlder(queryClient, ref)
@@ -179,11 +180,11 @@ export function ChatScreen() {
             loadingOlder || load.kind === 'loading' ? (
               <ActivityIndicator color={colors.muted} style={{ marginVertical: 16 }} />
             ) : olderError ? (
-              <View style={[styles.loadError, styles.flip]} accessibilityRole="alert">
+              <View style={styles.loadError} accessibilityRole="alert">
                 <Text selectable style={styles.errorText}>
                   {t('mobile.chat.olderFailed', { error: olderError })}
                 </Text>
-                <Button label={t('mobile.crash.retry')} icon={RotateCw} kind="secondary" onPress={() => void older()} />
+                <Button label={t('mobile.crash.retry')} icon={RotateCw} kind="secondary" onPress={() => void older(true)} />
               </View>
             ) : null
           }
