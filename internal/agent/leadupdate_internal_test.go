@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"agentbox/internal/image"
 	"agentbox/internal/paths"
 	"agentbox/internal/state"
 )
@@ -85,9 +89,6 @@ func TestLeadsAdapterFollowsTheVersionAgentsRun(t *testing.T) {
 	if v := m.adapterVersion(); v != "99.0.0" {
 		t.Fatalf("the chat runs %s, want the version agents run", v)
 	}
-	if v := m.LeadToolVersion("claude"); v != "2.1.99" {
-		t.Errorf("leads run Claude Code %q, want the SDK's 2.1.99", v)
-	}
 	if !m.LeadToolInstalled(ctx, "claude") {
 		t.Error("installed, but LeadToolInstalled says not")
 	}
@@ -141,14 +142,14 @@ func TestLeadsCodexAdapterFollowsTheVersionAgentsRun(t *testing.T) {
 	if _, _, err := m.ensureNPMTool(ctx, "codex", t0, func(string) {}); err != nil {
 		t.Fatal(err)
 	}
-	if v := m.LeadToolVersion("codex"); v != pinnedVersion(t0.pkg) {
+	if v := m.LeadToolVersion(ctx, "codex"); v != pinnedVersion(t0.pkg) {
 		t.Fatalf("installed %s, want the pin", v)
 	}
 	setToolVersions(t, m.Store, map[string]string{"npm:@agentclientprotocol/codex-acp": "99.0.0"})
 	if changed, err := m.UpdateLeadTools(ctx, "codex", io.Discard); !changed || err != nil {
 		t.Fatalf("moving Codex: %v, %v", changed, err)
 	}
-	if v := m.LeadToolVersion("codex"); v != "99.0.0" {
+	if v := m.LeadToolVersion(ctx, "codex"); v != "99.0.0" {
 		t.Errorf("leads run Codex's adapter %s, want 99.0.0", v)
 	}
 	if !m.LeadToolInstalled(ctx, "codex") {
@@ -156,5 +157,89 @@ func TestLeadsCodexAdapterFollowsTheVersionAgentsRun(t *testing.T) {
 	}
 	if got := m.LeadPackage(ctx, "codex"); got != "npm:@agentclientprotocol/codex-acp@99.0.0" {
 		t.Errorf("the Home chat is sent %s", got)
+	}
+}
+
+// fakeClaudeInstaller serves a Claude Code installer that, as claude.ai's
+// does, puts the version it is given under HOME's .local/share/claude and
+// links .local/bin/claude to it. That claude answers --version with its
+// version, or with 0.0.0 while the file bad exists.
+func fakeClaudeInstaller(t *testing.T) (url, bad string) {
+	t.Helper()
+	bad = filepath.Join(t.TempDir(), "bad")
+	script := `set -e
+v=$1
+d="$HOME/.local/share/claude/versions"
+mkdir -p "$d" "$HOME/.local/bin"
+if [ -e ` + bad + ` ]; then says=0.0.0; else says=$v; fi
+printf '#!/bin/sh\necho "%s (Claude Code)"\n' "$says" > "$d/$v"
+chmod +x "$d/$v"
+ln -sfn "$d/$v" "$HOME/.local/bin/claude"
+`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(script)) }))
+	t.Cleanup(srv.Close)
+	return srv.URL, bad
+}
+
+// A lead's Claude Code, which its adapter runs in place of the SDK's own, is
+// the version agents run: downloaded at it, moved on by the daemon once it
+// checks out, kept when a newer one doesn't, and back on the pin when off.
+func TestLeadsClaudeCodeFollowsTheVersionAgentsRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	m := &Manager{Paths: paths.Paths{Data: t.TempDir()}, Store: openInternalStore(t)}
+	var bad string
+	m.claudeInstaller, bad = fakeClaudeInstaller(t)
+	versions := filepath.Join(m.toolsHome(), ".local", "share", "claude", "versions")
+
+	setToolVersions(t, m.Store, map[string]string{"claude": "99.1.0"})
+	path, err := m.ensureClaude(ctx, func(string) {})
+	if err != nil || path != filepath.Join(versions, "99.1.0") {
+		t.Fatalf("the first chat runs %q (%v), want the version agents run", path, err)
+	}
+	if v := m.LeadToolVersion(ctx, "claude"); v != "99.1.0" {
+		t.Errorf("Settings says leads run %q", v)
+	}
+	if changed, err := m.UpdateLeadTools(ctx, "claude", io.Discard); changed || err != nil {
+		t.Errorf("with nothing newer: %v, %v", changed, err)
+	}
+
+	setToolVersions(t, m.Store, map[string]string{"claude": "99.2.0"})
+	if !m.LeadToolsBehind(ctx, "claude") {
+		t.Error("a newer version recorded, and the leads aren't behind")
+	}
+	if changed, err := m.UpdateLeadTools(ctx, "claude", io.Discard); !changed || err != nil {
+		t.Fatalf("moving to 99.2.0: %v, %v", changed, err)
+	}
+	if _, have := m.ownClaude(); have != "99.2.0" {
+		t.Fatalf("claude links to %s, want 99.2.0", have)
+	}
+
+	// One that doesn't answer for its version never goes live.
+	writeExec(t, bad, "")
+	setToolVersions(t, m.Store, map[string]string{"claude": "99.3.0"})
+	if _, err := m.UpdateLeadTools(ctx, "claude", io.Discard); err == nil {
+		t.Fatal("a broken release went through")
+	}
+	if _, have := m.ownClaude(); have != "99.2.0" {
+		t.Errorf("a failed update left claude on %s, want 99.2.0", have)
+	}
+	if _, err := os.Stat(filepath.Join(versions, "99.3.0")); err == nil {
+		t.Error("the broken release was kept")
+	}
+	if path, err := m.ensureClaude(ctx, func(string) {}); err != nil || path != filepath.Join(versions, "99.2.0") {
+		t.Errorf("the chat after a failed update runs %q (%v), want 99.2.0", path, err)
+	}
+
+	// Off: the pin, from the next chat or the daemon.
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store.ForgetToolVersions(ctx, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	pin := image.Overrides(nil).Version("claude")
+	if path, err := m.ensureClaude(ctx, func(string) {}); err != nil || path != filepath.Join(versions, pin) {
+		t.Errorf("turned off, the chat runs %q (%v), want the pin %s", path, err, pin)
 	}
 }

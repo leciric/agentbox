@@ -377,6 +377,9 @@ type Manager struct {
 	// nodeDist, when set, is where the lead's Node is downloaded from
 	// instead of nodejs.org/dist, for tests.
 	nodeDist string
+	// claudeInstaller, when set, is Claude Code's installer script instead
+	// of claude.ai's, for tests.
+	claudeInstaller string
 
 	// RecheckAgentAPI runs Start's background recheck of a freshly booted
 	// agent's in-agent API socket (goRecheckAgentAPI); nil, the default, runs

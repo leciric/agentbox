@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -206,12 +207,19 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 	if err != nil {
 		return
 	}
+	before := maps.Clone(want)
 	for _, p := range u.packages {
 		if v := latest[p.name]; image.NewerVersion(v, image.Overrides(nil).Version(p.name)) {
 			want[p.name] = v
 		} else {
 			delete(want, p.name)
 		}
+	}
+	// moved says the versions recorded for u change, which the Home chat on
+	// the user's computer, sent them as it starts, restarts for.
+	moved := false
+	for _, p := range u.packages {
+		moved = moved || want[p.name] != before[p.name]
 	}
 	plan, _, err := s.basePlanWith(ctx, want)
 	if err != nil {
@@ -231,7 +239,7 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		j, err := s.jobs.start("tool-update", u.tool, func(ctx context.Context, log io.Writer) (any, error) {
 			defer s.toolUpdates.end(u.tool)
 			s.logf("job tool-update started")
-			return nil, s.updateLeadTools(ctx, u, log)
+			return nil, s.updateLeadTools(ctx, u, log, false)
 		})
 		if err != nil {
 			return
@@ -257,7 +265,7 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 			if revert {
 				// Turned off while it ran: back to the pins, now the image is free.
 				s.updateBaseTools(s.background())
-				_ = s.updateLeadTools(s.background(), u, io.Discard)
+				_ = s.updateLeadTools(s.background(), u, io.Discard, false)
 			}
 		}()
 		s.logf("job tool-update started")
@@ -280,7 +288,7 @@ func (s *Server) runToolCheck(ctx context.Context, u autoUpdate) {
 		s.chat.ToolUpdated(u.tool)
 		// The agents have them; now the leads. Theirs failing leaves the
 		// agents' update done, and Settings says so.
-		_ = s.updateLeadTools(ctx, u, log)
+		_ = s.updateLeadTools(ctx, u, log, moved)
 		return map[string]string{"snapshot": image.SnapshotRef(), "toolsVersion": plan.ToolsVersion}, nil
 	})
 	if err != nil {
@@ -301,13 +309,13 @@ func (t *toolUpdates) setJob(tool, id string) {
 	}
 }
 
-// updateLeadTools moves the adapter leads run on the host to the versions
-// recorded for u (agent.Manager.UpdateLeadTools), remembers why it failed for
-// Settings, and has leads' running chats restart on the new one between
-// turns. The Home chat on the user's computer is sent the version as it
-// starts (agent.Manager.LeadPackage), so it restarts whenever this runs
-// without failing: after the recorded versions moved, or were forgotten.
-func (s *Server) updateLeadTools(ctx context.Context, u autoUpdate, log io.Writer) error {
+// updateLeadTools moves what leads run on the host to the versions recorded
+// for u (agent.Manager.UpdateLeadTools), remembers why it failed for
+// Settings, and has leads' running chats restart on the new versions between
+// turns, only when a version did change: something here was moved, or moved
+// says the recorded versions did, which the Home chat on the user's computer
+// is sent as it starts (agent.Manager.LeadPackage).
+func (s *Server) updateLeadTools(ctx context.Context, u autoUpdate, log io.Writer, moved bool) error {
 	changed, err := s.manager(s.cfg.Log).UpdateLeadTools(ctx, u.tool, log)
 	s.toolUpdates.mu.Lock()
 	if err != nil {
@@ -319,7 +327,7 @@ func (s *Server) updateLeadTools(ctx context.Context, u autoUpdate, log io.Write
 	if err != nil {
 		s.logf("keeping %s up to date for project chats: %v", u.tool, err)
 	}
-	if changed || err == nil {
+	if changed || moved {
 		s.chat.LeadToolUpdated(u.tool)
 	}
 	return err
@@ -367,12 +375,20 @@ func (s *Server) setToolAutoUpdate(ctx context.Context, u autoUpdate, on bool) e
 		s.checkToolUpdateNow(u)
 		return nil
 	}
+	before, err := s.store.ToolOverrides(ctx)
+	if err != nil {
+		return err
+	}
+	moved := false
+	for _, name := range u.names() {
+		moved = moved || before[name] != ""
+	}
 	if err := s.store.ForgetToolVersions(ctx, u.names()...); err != nil {
 		return err
 	}
 	s.chat.ToolUpdated(u.tool)
 	go s.updateBaseTools(s.background())
-	go func() { _ = s.updateLeadTools(s.background(), u, io.Discard) }()
+	go func() { _ = s.updateLeadTools(s.background(), u, io.Discard, moved) }()
 	return nil
 }
 
@@ -433,7 +449,7 @@ func (s *Server) toolAutoUpdate(ctx context.Context, u autoUpdate) (api.ToolAuto
 		}
 	}
 	// What leads run from AgentBox's tools directory on the host.
-	out.Leads = s.manager(nil).LeadToolVersion(u.tool)
+	out.Leads = s.manager(nil).LeadToolVersion(ctx, u.tool)
 	s.toolUpdates.mu.Lock()
 	out.Checking, out.Job = s.toolUpdates.checking[u.tool], s.toolUpdates.job[u.tool]
 	out.LeadsError = s.toolUpdates.leadErr[u.tool]
