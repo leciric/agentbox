@@ -34,6 +34,7 @@ const hostInstallTimeout = 15 * time.Minute
 // hostTools are the paths the lead's adapter runs with.
 type hostTools struct {
 	Adapter string // claude-agent-acp: AgentBox's own, or a real one from the PATH
+	Claude  string // the Claude Code release the adapter runs (CLAUDE_CODE_EXECUTABLE)
 	Node    string // the real node it runs with, never a version manager's shim
 	Bin     string // directories holding the tools, prepended to PATH
 }
@@ -99,14 +100,19 @@ func (m *Manager) hostTools(ctx context.Context, status func(detail string)) (ho
 	if err != nil {
 		return hostTools{}, err
 	}
-	bin := []string{filepath.Dir(claude), nodeBin, filepath.Dir(adapter)}
+	// claude on the PATH is AgentBox's link to it, when that's what it is.
+	claudeBin := filepath.Dir(claude)
+	if usable(m.claudePath()) {
+		claudeBin = filepath.Dir(m.claudePath())
+	}
+	bin := []string{claudeBin, nodeBin, filepath.Dir(adapter)}
 	// The chat works without gh, so a failed install costs the lead only gh.
 	if gh, err := m.ensureGH(ctx, status); err != nil {
 		m.logf("The project chat starts without the GitHub CLI: %v", err)
 	} else {
 		bin = append(bin, filepath.Dir(gh))
 	}
-	out := hostTools{Adapter: adapter, Node: filepath.Join(nodeBin, "node"), Bin: strings.Join(unique(bin), string(os.PathListSeparator))}
+	out := hostTools{Adapter: adapter, Claude: claude, Node: filepath.Join(nodeBin, "node"), Bin: strings.Join(unique(bin), string(os.PathListSeparator))}
 	m.logf("The project chat runs %s with %s, with %s on its PATH", out.Adapter, out.Node, out.Bin)
 	return out, nil
 }
@@ -128,37 +134,93 @@ func unique(values []string) []string {
 	return out
 }
 
-// ensureClaude returns the path of the Claude Code binary, downloading it the
-// first time. AgentBox's own copy wins over one on the PATH, so an agent's
-// chat and a project's chat don't drift apart.
+// ensureClaude returns the path of the Claude Code binary a lead runs, the
+// release itself rather than the claude link to it: the version agents run
+// (claudeVersion), the pin or the newer one "Keep Claude Code up to date"
+// moved them to, downloaded into AgentBox's own directory the first time and
+// whenever that moves. The chat's adapter runs it (CLAUDE_CODE_EXECUTABLE),
+// not the Claude Code its Agent SDK bundles, so the models it offers are this
+// version's. A claude on the PATH is used only when it is that version (the
+// AgentBox server's image has it). When downloading a newer one fails, a
+// working copy at the pin or past it is kept.
 func (m *Manager) ensureClaude(ctx context.Context, status func(string)) (string, error) {
-	own := m.claudePath()
-	if usable(own) {
-		real, err := filepath.EvalSymlinks(own)
-		broken := err
-		if err == nil {
-			broken = binaryProblem(real)
+	want := m.claudeVersion(ctx)
+	real, have := m.ownClaude()
+	if real != "" {
+		if path := filepath.Join(filepath.Dir(real), want); usable(path) {
+			broken := binaryProblem(path)
+			if broken == nil {
+				return path, nil
+			}
+			// Downloaded, but never written to disk before the machine went
+			// down: the installer would take the empty file for the version.
+			m.logf("AgentBox's Claude Code is broken, downloading it again: %v", broken)
+			_ = os.Remove(path)
+			if have == want {
+				_ = os.Remove(m.claudePath())
+				real, have = "", ""
+			}
 		}
-		if broken == nil {
-			return own, nil
-		}
-		// Downloaded, but never written to disk before the machine went
-		// down: the installer would take the empty file for the version.
-		m.logf("AgentBox's Claude Code is broken, downloading it again: %v", broken)
-		if err == nil {
-			_ = os.Remove(real)
-		}
-		_ = os.Remove(own)
-	} else if path := onPath(ChatTool); path != "" {
+	} else if path := onPath(ChatTool); path != "" && claudeVersionOf(ctx, path) == want {
 		return path, nil
 	}
-	status("Downloading Claude Code (about 214 MiB), once for this machine")
+	if real == "" {
+		status("Downloading Claude Code (about 214 MiB), once for this machine")
+	} else {
+		status(fmt.Sprintf("Updating Claude Code from %s to %s", have, want))
+	}
+	path, err := m.installClaude(ctx, want)
+	if err != nil && real != "" && !image.NewerVersion(image.Overrides(nil).Version("claude"), have) && binaryProblem(real) == nil {
+		m.logf("The project chat keeps Claude Code %s: updating it to %s failed: %v", have, want, err)
+		return real, nil
+	}
+	return path, err
+}
+
+// claudeVersion is the Claude Code version agents run now: the pin, or the
+// newer one "Keep Claude Code up to date" recorded.
+func (m *Manager) claudeVersion(ctx context.Context) string {
+	return pinnedVersion(m.leadSpec(ctx, image.Pin("claude")))
+}
+
+// ownClaude is the release AgentBox's claude links to, and its version (the
+// installer names each release by its version), or "" for both before one.
+func (m *Manager) ownClaude() (real, version string) {
+	if !usable(m.claudePath()) {
+		return "", ""
+	}
+	real, err := filepath.EvalSymlinks(m.claudePath())
+	if err != nil {
+		return "", ""
+	}
+	return real, filepath.Base(real)
+}
+
+// claudeVersionOf is what `claude --version` says of path: "2.1.354", or ""
+// when it doesn't run.
+func claudeVersionOf(ctx context.Context, path string) string {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return claudeVersionOutput.FindString(strings.TrimSpace(string(out)))
+}
+
+// installClaude downloads Claude Code version into AgentBox's directory with
+// its installer, which links claude to it, and returns the release. It has to
+// pass tools.txt's check, `claude --version` naming that version, or claude
+// goes back to the release it linked to before and the new one is deleted:
+// the chats keep the one that works.
+func (m *Manager) installClaude(ctx context.Context, version string) (string, error) {
 	if err := os.MkdirAll(m.toolsHome(), 0o700); err != nil {
 		return "", err
 	}
+	before, _ := filepath.EvalSymlinks(m.claudePath())
 	// The installer is a shell script that respects HOME, so the binary lands
 	// in AgentBox's directory and never on the user's PATH.
-	script := fmt.Sprintf("set -e\ncurl -fsSL %s | bash -s %s", installerURL, ChatToolVersion)
+	script := fmt.Sprintf("set -e\ncurl -fsSL %s | bash -s %s", shellQuote(cmp.Or(m.claudeInstaller, installerURL)), shellQuote(version))
 	cmd := exec.CommandContext(ctx, "bash", "-c", script)
 	cmd.Env = m.installEnv()
 	var out bytes.Buffer
@@ -166,15 +228,24 @@ func (m *Manager) ensureClaude(ctx context.Context, status func(string)) (string
 	if err := cmd.Run(); err != nil {
 		return "", installError("Claude Code", err, out.String(), ctx)
 	}
-	if !usable(own) {
-		return "", fmt.Errorf("installing Claude Code: it reported success but %s isn't there: %s", own, tail(out.String()))
+	real, have := m.ownClaude()
+	if real == "" || have != version {
+		return "", fmt.Errorf("installing Claude Code %s: it reported success but %s isn't it: %s", version, m.claudePath(), tail(out.String()))
+	}
+	if got := claudeVersionOf(ctx, real); got != version {
+		if before != "" && before != real {
+			_ = os.Remove(m.claudePath())
+			_ = os.Symlink(before, m.claudePath())
+			_ = os.Remove(real)
+		}
+		return "", fmt.Errorf("installing Claude Code %s: %s --version answered %q", version, real, got)
 	}
 	// On disk before it is used, so a machine that goes down next doesn't
 	// keep an empty binary under the version's name.
-	if err := syncTree(m.toolsHome()); err != nil {
+	if err := syncTree(filepath.Dir(real)); err != nil {
 		return "", fmt.Errorf("writing Claude Code to disk: %w", err)
 	}
-	return own, nil
+	return real, nil
 }
 
 // NodeVersion is the Node AgentBox installs for itself when the machine has

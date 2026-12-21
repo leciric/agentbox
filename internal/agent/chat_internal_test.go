@@ -33,7 +33,7 @@ func TestTheChatRunsTheVersionAgentsWereMovedTo(t *testing.T) {
 	m := &Manager{Creds: credentials.Store{Dir: t.TempDir()}, Store: openInternalStore(t), Runtime: fakeIncus(t, `echo "$*" >>`+calls+`
 case "$*" in
   list*) echo '[{"name":"ab-sai-agent-01","status":"Running"}]' ;;
-  *"mise where 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'"*|*"= '99.1.0' ]"*) exit 1 ;;
+  *"mise where 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'"*|*"mise where 'claude@99.1.0'"*|*"= '99.1.0' ]"*) exit 1 ;;
 esac`)}
 	m.User.Name = "dev"
 	a := claudeAgent("")
@@ -63,7 +63,11 @@ esac`)}
 	if !strings.Contains(script, "mise exec 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'") {
 		t.Errorf("the chat runs %q, not the adapter it was moved to", script)
 	}
-	for _, want := range []string{"MISE_YES=1 mise install 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'", "MISE_YES=1 mise use -g 'claude@99.1.0'"} {
+	// And the adapter runs that Claude Code, not the one its SDK bundles.
+	if want := `CLAUDE_CODE_EXECUTABLE="$(mise where 'claude@99.1.0')/claude"`; !strings.Contains(script, want) {
+		t.Errorf("the chat runs %q, without %s", script, want)
+	}
+	for _, want := range []string{"MISE_YES=1 mise install 'npm:@agentclientprotocol/claude-agent-acp@99.0.0'", "MISE_YES=1 mise install 'claude@99.1.0'", "MISE_YES=1 mise use -g 'claude@99.1.0'"} {
 		if !strings.Contains(ran, want) {
 			t.Errorf("didn't run %q:\n%s", want, ran)
 		}

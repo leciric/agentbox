@@ -340,6 +340,9 @@ func (m *Manager) leadAdapter(ctx context.Context, a state.Agent, home string, s
 		if token != "" {
 			env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+token)
 		}
+		// AgentBox's Claude Code, not the one the adapter's SDK bundles
+		// (ensureClaude).
+		env = append(env, "CLAUDE_CODE_EXECUTABLE="+tools.Claude)
 		command, args := tools.command()
 		return command, args, env, []string{tools.Bin}, nil
 	case "cursor":

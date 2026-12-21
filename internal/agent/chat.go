@@ -77,6 +77,16 @@ func openCodeAdapter(adapter ChatAdapter, version opencode.Release) ChatAdapter 
 // label). The terminal interface really is "cli" and sets nothing.
 const claudeEntrypoint = "CLAUDE_CODE_ENTRYPOINT=agentbox"
 
+// claudeExecutableEnv points the adapter at spec, AgentBox's Claude Code
+// (mise's claude, at the pin or the version "Keep Claude Code up to date"
+// moved agents to), rather than the one its Agent SDK bundles: the SDK's
+// lags the adapter's release and decides the models the chat offers, so a
+// model that came out in a newer Claude Code would otherwise never appear.
+// mise's claude is the release binary, at the top of its install directory.
+func claudeExecutableEnv(spec string) string {
+	return `CLAUDE_CODE_EXECUTABLE="$(mise where ` + shellQuote(spec) + `)/claude"`
+}
+
 // claudeAdapterNode is what node is told when it runs Claude Code's ACP
 // adapter, which relays a chat's messages between AgentBox and Claude Code
 // and is otherwise idle, in every chat, for as long as the chat is up. V8's
@@ -117,13 +127,11 @@ const geminiNoRelaunch = "GEMINI_CLI_NO_RELAUNCH=1"
 const installTimeout = 5 * time.Minute
 
 // The AI tool a project's lead runs on the host. Agents get theirs from the
-// base image; the lead has no machine, so AgentBox fetches it once per host.
+// base image; the lead has no machine, so AgentBox fetches it on the host, at
+// the version agents run (ensureClaude).
 const (
-	ChatTool = "claude"
-	// ChatToolVersion is a release channel the installer understands. "stable"
-	// is about a week behind "latest" and skips releases with major regressions.
-	ChatToolVersion = "stable"
-	installerURL    = "https://claude.ai/install.sh"
+	ChatTool     = "claude"
+	installerURL = "https://claude.ai/install.sh"
 )
 
 // LeadChatCommand prepares the command that runs a project's lead: its ACP
@@ -284,13 +292,22 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 		if err := m.ensureMise(ctx, a, spec, "mise install", "the "+adapter.Tool+" adapter", status); err != nil {
 			return "", err
 		}
+		if a.AI == "claude" {
+			// The Claude Code the adapter runs (claudeExecutableEnv): it
+			// has to be there, wherever the command line points.
+			if err := m.ensureMise(ctx, a, image.Overrides(overrides).Spec("claude"), "mise install", adapter.Tool, status); err != nil {
+				return "", err
+			}
+		}
 		if a.AI == "claude" || a.AI == "codex" {
 			// And the tool's own command line, which the base image has
 			// globally: at the version moved to, or back at the pin once
 			// "Keep … up to date" is turned off. Installed isn't enough, as
-			// an agent that had both keeps both.
+			// an agent that had both keeps both. The chat doesn't run it,
+			// so failing to move it (a pool runner's global configuration
+			// is root's) costs the chat nothing.
 			if err := m.ensureMiseGlobal(ctx, a, image.Overrides(overrides).Spec(a.AI), adapter.Tool, status); err != nil {
-				return "", err
+				m.logf("%s's command line in %s stays where it was: %v", adapter.Tool, a.Ref(), err)
 			}
 		}
 		pkg = shellQuote(spec)
@@ -301,7 +318,7 @@ func (m *Manager) chatScript(ctx context.Context, a state.Agent, status func(det
 	args := adapter.Args
 	var env string
 	if a.AI == "claude" {
-		env = claudeEntrypoint + " "
+		env = claudeEntrypoint + " " + claudeExecutableEnv(image.Overrides(overrides).Spec("claude")) + " "
 		command = claudeAdapterCommand(spec)
 	}
 	if a.AI == "gemini" {
