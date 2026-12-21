@@ -214,9 +214,9 @@ func ParseAt(text string, loc *time.Location, now time.Time) (time.Time, error) 
 	}
 	if clock, err := time.ParseInLocation("15:04", text, loc); err == nil {
 		local := now.In(loc)
-		t := time.Date(local.Year(), local.Month(), local.Day(), clock.Hour(), clock.Minute(), 0, 0, loc)
+		t := wallTime(local, clock.Hour(), clock.Minute(), loc)
 		if !t.After(now) {
-			t = time.Date(local.Year(), local.Month(), local.Day()+1, clock.Hour(), clock.Minute(), 0, 0, loc)
+			t = wallTime(local.AddDate(0, 0, 1), clock.Hour(), clock.Minute(), loc)
 		}
 		return t, nil
 	}

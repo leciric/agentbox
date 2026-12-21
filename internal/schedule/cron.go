@@ -145,7 +145,7 @@ func (c CronExpr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 				if c.minute&(1<<m) == 0 {
 					continue
 				}
-				t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+				t := wallTime(day, h, m, loc)
 				if t.After(after) {
 					return t, true
 				}
@@ -153,6 +153,33 @@ func (c CronExpr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// wallTime is the clock showing h:m on day in loc, the first time it does.
+// time.Date doesn't promise which instant it picks when the clocks skip or
+// repeat h:m, and it picks differently either side of UTC:
+//
+//   - In a gap it may use the offset in force after the gap, landing before
+//     it (New York: 02:30 becomes 01:30 EST), or the one before, landing after
+//     it (Berlin: 02:30 becomes 03:30 CEST). Only the first is moved, by the
+//     gap's length, so both run after the gap, as Next promises.
+//   - In an overlap it may pick the first occurrence (New York) or the second
+//     (Berlin, London). The second is moved back to the first.
+func wallTime(day time.Time, h, m int, loc *time.Location) time.Time {
+	t := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, loc)
+	want := time.Date(day.Year(), day.Month(), day.Day(), h, m, 0, 0, time.UTC)
+	got := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	if got.Before(want) {
+		return t.Add(want.Sub(got))
+	}
+	// The offset in force a while before: if the clock showed h:m with it
+	// too, earlier, that was the first occurrence.
+	_, before := t.Add(-12 * time.Hour).Zone()
+	if first := want.Add(-time.Duration(before) * time.Second).In(loc); first.Before(t) &&
+		first.Hour() == h && first.Minute() == m && first.Day() == t.Day() {
+		return first
+	}
+	return t
 }
 
 func (c CronExpr) matchesDay(day time.Time) bool {
