@@ -1,9 +1,12 @@
-import { Check, ChevronRight, Folder, GripVertical, MoreHorizontal, Palette, Pencil, Trash2 } from 'lucide-react';
+import { Check, ChevronRight, GripVertical, ImageUp, MoreHorizontal, Palette, Pencil, RotateCcw, Trash2 } from 'lucide-react';
 import type { DragEvent, KeyboardEvent, ReactElement } from 'react';
 import { useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type * as T from '../../../shared/api';
 import { t as tNow, useT } from '../../lib/i18n';
+import { ICON_ACCEPT, SUGGESTED_EMOJI, uploadProblem } from '../../lib/iconPick';
 import { nextRadio, sectionChanges } from '../../lib/sectionEdit';
+import { iconChange, iconDraftOf, SECTION_ICON_SYMBOLS, type IconChange, type IconDraft } from '../../lib/sectionIcons';
 import { SESSION_COLORS } from '../../lib/sessions';
 import type { Dragging, SidebarList } from '../../lib/sidebar';
 import { cn } from '../../lib/utils';
@@ -12,6 +15,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Field, Input } from '../ui/input';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuSub, MenuTrigger } from '../ui/menu';
 import { Tip } from '../ui/tooltip';
+import { IconGlyph, SectionIcon, SymbolGlyph, useSectionIconImage } from './SectionIcon';
 
 // The sidebar's user sections, which the app calls folders: the keyboard and
 // drag vocabulary, the header of a section, and the rows that name or edit one
@@ -20,19 +24,6 @@ import { Tip } from '../ui/tooltip';
 // SECTION_COLORS are the colours a section can have (state.SectionColors):
 // a chat session's palette, drawn by styles.css' [data-session-color].
 export const SECTION_COLORS = SESSION_COLORS;
-
-// FolderIcon is a section's folder, in its colour, or quiet with none.
-export function FolderIcon({ color, className }: { color: string; className?: string }) {
-  return (
-    <span data-session-color={color || undefined} className="inline-flex shrink-0">
-      <Folder
-        aria-hidden
-        className={cn('size-3', !color && 'text-faint', className)}
-        style={color ? { color: 'var(--session)', fill: 'color-mix(in oklab, var(--session) 30%, transparent)' } : undefined}
-      />
-    </span>
-  );
-}
 
 // Alt with an arrow moves the focused row, which is the keyboard's whole
 // vocabulary here: down past the end of a list is the top of the next one,
@@ -127,7 +118,7 @@ export function SectionHeader({
         aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       >
         <ChevronRight className={cn('size-3 shrink-0 text-faint transition-transform', !section.collapsed && 'rotate-90')} />
-        <FolderIcon color={section.color} />
+        <SectionIcon section={section} />
         <span className="truncate">{section.name}</span>
         <span className="ml-auto rounded-full px-1 text-caption tabular-nums text-faint">{count}</span>
       </button>,
@@ -144,7 +135,7 @@ export function SectionHeader({
         <MenuContent className="max-w-72" data-v2-section-menu>
           <MenuLabel>
             <span className="flex items-center gap-1.5 text-primary">
-              <FolderIcon color={section.color} className="size-3.5" />
+              <SectionIcon section={section} className="size-3.5" />
               <span className="truncate">{section.name}</span>
             </span>
             {section.description && <span className="mt-0.5 block whitespace-normal font-normal text-subtle" data-v2-section-description>{section.description}</span>}
@@ -218,14 +209,18 @@ export function NameSection({ onSave, onCancel }: { onSave: (name: string) => vo
   );
 }
 
-// EditSection is a section's name, description and colour in a dialog, which
-// is where the app puts anything it asks for a word.
-export function EditSection({ section, onSave, onClose }: { section: T.Section | undefined; onSave: (req: T.UpdateSectionRequest) => void; onClose: () => void }) {
+// EditSection is a section's name, description, colour and icon in a dialog,
+// which is where the app puts anything it asks for a word. The icon is sent
+// apart from the rest (PUT or DELETE /v1/sections/{id}/icon), and only when
+// the user changed it.
+type SaveSection = (req: T.UpdateSectionRequest, icon: IconChange | undefined) => void;
+
+export function EditSection({ section, onSave, onClose }: { section: T.Section | undefined; onSave: SaveSection; onClose: () => void }) {
   if (!section) return null;
   return <EditSectionDialog section={section} onSave={onSave} onClose={onClose} />;
 }
 
-function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; onSave: (req: T.UpdateSectionRequest) => void; onClose: () => void }) {
+function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; onSave: SaveSection; onClose: () => void }) {
   const t = useT();
   // What the dialog opened with. The section prop is live and may refresh while
   // this is open; comparing against it would send a field the user never touched
@@ -234,13 +229,16 @@ function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; o
   const [name, setName] = useState(opened.name);
   const [description, setDescription] = useState(opened.description);
   const [color, setColor] = useState(opened.color);
+  const [openedIcon] = useState(() => iconDraftOf(section));
+  const [icon, setIcon] = useState<IconDraft>(openedIcon);
   const radios = useRef<(HTMLButtonElement | null)[]>([]);
   const colors: string[] = ['', ...SECTION_COLORS];
   // The tab stop is the chosen colour, or the first when it's one the palette lost.
   const stop = colors.includes(color) ? color : '';
   const save = () => {
     const req = sectionChanges(opened, { name, description, color });
-    if (Object.keys(req).length) onSave(req);
+    const change = iconChange(openedIcon, icon);
+    if (Object.keys(req).length || change) onSave(req, change);
     else onClose();
   };
   // A radio group is one Tab stop: the chosen colour holds it and the arrows
@@ -254,7 +252,7 @@ function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; o
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-sm" data-v2-edit-section>
+      <DialogContent className="max-w-md" data-v2-edit-section>
         <DialogHeader>
           <DialogTitle>{t('shell.sidebar.editTitle', { name: section.name })}</DialogTitle>
         </DialogHeader>
@@ -298,6 +296,7 @@ function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; o
             ))}
           </div>
         </div>
+        <IconPicker section={section} draft={icon} color={color} onPick={setIcon} />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             {t('common.cancel')}
@@ -306,5 +305,90 @@ function EditSectionDialog({ section, onSave, onClose }: { section: T.Section; o
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// IconPicker is the Edit folder dialog's icon: one of the app's symbols, an
+// emoji (suggested or typed), an uploaded image, or the folder again. A
+// pick is a draft until the dialog is saved, like the rest of it.
+function IconPicker({ section, draft, color, onPick }: { section: T.Section; draft: IconDraft; color: string; onPick: (d: IconDraft) => void }) {
+  const t = useT();
+  const file = useRef<HTMLInputElement>(null);
+  const [emoji, setEmoji] = useState(draft.kind === 'emoji' ? draft.icon : '');
+  // The image the folder has now: shown while it is the draft, so keeping it
+  // isn't a blank square.
+  const saved = useSectionIconImage(section).data;
+  const shown: IconDraft = draft.kind === 'image' && !draft.image ? { ...draft, image: saved } : draft;
+  const upload = (f: File | undefined) => {
+    if (!f) return;
+    const problem = uploadProblem(f);
+    if (problem) {
+      toast.error(problem === 'tooBig' ? t('projectIcon.tooBig') : t('shell.sidebar.iconType'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === 'string' && onPick({ kind: 'image', icon: '', image: reader.result });
+    reader.readAsDataURL(f);
+  };
+  const tile = (on: boolean) => cn('flex size-7 items-center justify-center rounded-lg border border-transparent transition hover:bg-surface-strong', on && 'border-brand-400 bg-surface-raised');
+  return (
+    <div className="flex flex-col gap-1.5" data-v2-section-icon-picker>
+      <span className="flex items-center gap-2 text-caption font-medium text-muted">
+        {t('shell.sidebar.icon')}
+        <span className="flex size-6 items-center justify-center rounded-md bg-surface-strong" data-v2-section-icon-preview>
+          <IconGlyph draft={shown} color={color} className="size-4" />
+        </span>
+      </span>
+      <div className="flex flex-wrap gap-1" role="group" aria-label={t('shell.sidebar.iconSymbols')}>
+        {SECTION_ICON_SYMBOLS.map((name) => {
+          const on = name === 'folder' ? draft.kind === '' : draft.kind === 'symbol' && draft.icon === name;
+          return (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={on}
+              aria-label={name === 'folder' ? t('shell.sidebar.iconDefault') : t('shell.sidebar.iconSymbol', { name })}
+              onClick={() => onPick(name === 'folder' ? { kind: '', icon: '' } : { kind: 'symbol', icon: name })}
+              data-v2-pick-symbol={name}
+              className={tile(on)}
+            >
+              <SymbolGlyph symbol={name} color={color} className="size-3.5" />
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap gap-1" role="group" aria-label={t('projectIcon.emoji')}>
+        {SUGGESTED_EMOJI.map((e) => (
+          <button key={e} type="button" aria-pressed={draft.kind === 'emoji' && draft.icon === e} onClick={() => onPick({ kind: 'emoji', icon: e })} data-v2-pick-emoji={e} className={cn(tile(draft.kind === 'emoji' && draft.icon === e), 'text-body')}>
+            {e}
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={emoji}
+          autoComplete="off"
+          maxLength={16}
+          onChange={(e) => {
+            setEmoji(e.target.value);
+            if (e.target.value.trim()) onPick({ kind: 'emoji', icon: e.target.value.trim() });
+          }}
+          placeholder={t('projectIcon.emojiPlaceholder')}
+          aria-label={t('projectIcon.emoji')}
+          className="h-8 w-32 text-caption"
+        />
+        <input ref={file} type="file" accept={ICON_ACCEPT} className="hidden" onChange={(e) => upload(e.target.files?.[0])} data-v2-section-icon-file />
+        <Button size="sm" variant="secondary" type="button" onClick={() => file.current?.click()} data-v2-section-icon-upload>
+          <ImageUp />
+          {t('projectIcon.upload')}
+        </Button>
+        {draft.kind !== '' && (
+          <Button size="sm" variant="ghost" type="button" onClick={() => onPick({ kind: '', icon: '' })} data-v2-section-icon-reset>
+            <RotateCcw />
+            {t('shell.sidebar.iconReset')}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }

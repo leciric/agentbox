@@ -2413,6 +2413,19 @@ var migrations = []string{
 	// (queue.go): 0 follows the installation's SettingMaxRunning. The
 	// agent_queue table an earlier release left is the queue again.
 	`ALTER TABLE projects ADD COLUMN max_running INTEGER NOT NULL DEFAULT 0`,
+	// A sidebar section's icon (sectionicons.go), in place of the folder: an
+	// emoji, one of the app's symbols (SectionIconSymbols) by name, or an
+	// image with its type, the limits a project's chosen icon has. No row is
+	// the folder. It goes with its section. updated_at keys the app's copy of
+	// an image, as project_icons' does.
+	`CREATE TABLE section_icons (
+		section    TEXT PRIMARY KEY REFERENCES project_sections(id) ON DELETE CASCADE,
+		kind       TEXT NOT NULL,
+		value      TEXT NOT NULL DEFAULT '',
+		image      BLOB,
+		mime       TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL
+	)`,
 }
 
 // DefaultMediaRetentionDays is what projects.media_retention_days reads as

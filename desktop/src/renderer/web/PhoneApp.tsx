@@ -51,7 +51,7 @@ import { lanRoot, reconnectNow } from './bridge';
 import { parseRoute, routeHash, type Route } from './route';
 import { InstallNote } from './Install';
 import { PlainHTTPNote } from './PhonePair';
-import { FolderIcon } from '../components/v2/SidebarSections';
+import { SectionIcon } from '../components/v2/SectionIcon';
 import { arrangeFolders, useCollapsed } from './phoneFolders';
 import { PhoneMode } from '../lib/useDictation';
 import { PhoneMediaScreen } from './PhoneMedia';
@@ -534,7 +534,7 @@ function ChatSections({ chats, first, here, onOpen }: { chats: Chats; first?: st
     const ps = rest(f.projects);
     if (ps.length === 0) return null;
     return (
-      <FoldGroup key={f.section.id} id={`s:${f.section.id}`} name={f.section.name} icon={<FolderIcon color={f.section.color} />} projects={ps} collapsed={collapsed} need={need} chatCount={chatCount} render={project} data-phone-folder={f.section.id} />
+      <FoldGroup key={f.section.id} id={`s:${f.section.id}`} name={f.section.name} icon={<SectionIcon section={f.section} />} projects={ps} collapsed={collapsed} need={need} chatCount={chatCount} render={project} data-phone-folder={f.section.id} />
     );
   };
   return (
