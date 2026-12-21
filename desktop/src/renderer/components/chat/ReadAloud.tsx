@@ -30,6 +30,7 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
             settings: settings && !status.data?.readAloud ? { ...settings, voice: 'system' } : settings,
             language,
             codeBlock: t('chat.readAloud.codeBlock'),
+            noVoice: t('chat.readAloud.noVoice'),
             onError: (message) => toast.error(t('chat.readAloud.failed', { message })),
           });
         }}

@@ -5,7 +5,7 @@
 // speechSynthesis reads it, which needs nothing from the daemon.
 import { useSyncExternalStore } from 'react';
 import { api } from './api.ts';
-import { chunks, fromBase64, plainText, systemVoice } from './speech.ts';
+import { chunks, fromBase64, isNoVoiceError, plainText, systemVoice, waitForVoices } from './speech.ts';
 import type * as T from '../../shared/api.ts';
 
 // What is reading: the message's id, its paragraph and how many there are.
@@ -43,6 +43,8 @@ export type ReadOptions = {
   // language is the app's, for the system voice.
   language: string;
   codeBlock: string;
+  // noVoice is the translated message for a computer with no system voice.
+  noVoice: string;
   onError: (message: string) => void;
 };
 
@@ -67,26 +69,38 @@ function readWithSystem(id: string, parts: string[], o: ReadOptions) {
     stopped = true;
     synth.cancel();
   };
-  const v = systemVoice(synth.getVoices(), o.settings?.systemVoice ?? '', o.language);
+  set({ id, part: 0, parts: parts.length, loading: true });
+  void waitForVoices(synth).then((voices) => {
+    if (stopped) return;
+    if (voices.length === 0) {
+      stopReading();
+      o.onError(o.noVoice);
+      return;
+    }
+    speakParts(synth, voices, id, parts, o, () => stopped);
+  });
+}
+
+function speakParts(synth: SpeechSynthesis, voices: SpeechSynthesisVoice[], id: string, parts: string[], o: ReadOptions, isStopped: () => boolean) {
+  const v = systemVoice(voices, o.settings?.systemVoice ?? '', o.language);
   parts.forEach((text, i) => {
     const u = new SpeechSynthesisUtterance(text);
     if (v) u.voice = v;
     u.lang = v?.lang ?? o.language;
-    u.onstart = () => !stopped && set({ id, part: i, parts: parts.length, loading: false });
+    u.onstart = () => !isStopped() && set({ id, part: i, parts: parts.length, loading: false });
     u.onend = () => {
-      if (!stopped && i === parts.length - 1) {
+      if (!isStopped() && i === parts.length - 1) {
         stopCurrent = null;
         set(null);
       }
     };
     u.onerror = (e) => {
-      if (stopped || e.error === 'interrupted' || e.error === 'canceled') return;
+      if (isStopped() || e.error === 'interrupted' || e.error === 'canceled') return;
       stopReading();
-      o.onError(e.error);
+      o.onError(isNoVoiceError(e.error) ? o.noVoice : e.error);
     };
     synth.speak(u);
   });
-  set({ id, part: 0, parts: parts.length, loading: true });
 }
 
 async function readWithDaemon(id: string, parts: string[], voice: string, o: ReadOptions) {
