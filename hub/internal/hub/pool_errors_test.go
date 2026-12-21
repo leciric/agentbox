@@ -49,25 +49,25 @@ func (f *failStore) PlacementByRunner(ctx context.Context, h string) (Placement,
 	return f.Store.PlacementByRunner(ctx, h)
 }
 
-func (f *failStore) QueuePosition(ctx context.Context, seq int64) (int, error) {
+func (f *failStore) QueuePosition(ctx context.Context, pool string, seq int64) (int, error) {
 	if err := f.err("QueuePosition"); err != nil {
 		return 0, err
 	}
-	return f.Store.QueuePosition(ctx, seq)
+	return f.Store.QueuePosition(ctx, pool, seq)
 }
 
-func (f *failStore) CountQueued(ctx context.Context) (int, error) {
+func (f *failStore) CountQueued(ctx context.Context, pool string) (int, error) {
 	if err := f.err("CountQueued"); err != nil {
 		return 0, err
 	}
-	return f.Store.CountQueued(ctx)
+	return f.Store.CountQueued(ctx, pool)
 }
 
-func (f *failStore) ClaimPlacement(ctx context.Context, runner, version, arch, node, hash string, now time.Time) (Placement, error) {
+func (f *failStore) ClaimPlacement(ctx context.Context, c RunnerClaim) (Placement, error) {
 	if err := f.err("ClaimPlacement"); err != nil {
 		return Placement{}, err
 	}
-	return f.Store.ClaimPlacement(ctx, runner, version, arch, node, hash, now)
+	return f.Store.ClaimPlacement(ctx, c)
 }
 
 func (f *failStore) PoolTokens(ctx context.Context) ([]PoolToken, error) {
