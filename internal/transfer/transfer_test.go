@@ -284,6 +284,27 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// A schedule's lead session is an id local to the machine that made it: an
+// import clears it, so the task runs in the latest active session here.
+func TestImportClearsScheduleLeadSession(t *testing.T) {
+	root, _, _ := newRepo(t)
+	src := newInstance(t)
+	seed(t, src, root)
+	if _, err := src.Store.DB().Exec(`UPDATE schedules SET lead_session = 'main' WHERE id = 'sch1'`); err != nil {
+		t.Fatal(err)
+	}
+	path := export(t, src, everything(false))
+	dst := newInstance(t)
+	importAll(t, dst, path, "")
+	var got string
+	if err := dst.Store.DB().QueryRow(`SELECT lead_session FROM schedules WHERE id = 'sch1'`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("imported lead_session = %q, want it cleared", got)
+	}
+}
+
 func TestConflictsKeepLocal(t *testing.T) {
 	ctx := context.Background()
 	root, _, _ := newRepo(t)

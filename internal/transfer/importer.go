@@ -485,7 +485,11 @@ func (in Instance) importEntry(ctx context.Context, r *portable.Reader, project,
 			return importChats(ctx, tx, project, t, c)
 		}
 		for _, rows := range t.Tables {
-			if err := merge(ctx, tx, rows, onlyProject(project), c); err != nil {
+			rewrite := onlyProject(project)
+			if rows.Table == "schedules" {
+				rewrite = localSchedules(rewrite)
+			}
+			if err := merge(ctx, tx, rows, rewrite, c); err != nil {
 				return err
 			}
 		}
@@ -512,6 +516,18 @@ func onlyProject(project string) rowRewrite {
 	return func(row map[string]any) bool {
 		p, ok := row["project"]
 		return !ok || p == project || p == ""
+	}
+}
+
+// localSchedules clears the lead session a schedule belongs to: session ids
+// are local to an instance, so the source's would bind the schedule to an
+// unrelated session here with the same name, instead of the latest active one.
+func localSchedules(next rowRewrite) rowRewrite {
+	return func(row map[string]any) bool {
+		if _, ok := row["lead_session"]; ok {
+			row["lead_session"] = ""
+		}
+		return next(row)
 	}
 }
 
