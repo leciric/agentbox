@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,9 +26,38 @@ func init() { portable.ScryptWorkFactor = 10 }
 
 const pass = "a long passphrase"
 
+// template is a migrated state.db, built once per test binary and copied into
+// place: state.Open otherwise runs the whole migrations list for every
+// instance, which was most of this package's wall time.
+var template = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "agentbox-transfer-template")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "state.db")
+	st, err := state.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = st.Close() }()
+	// Folds the WAL into the main file, so that file alone carries it all.
+	if _, err := st.DB().Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
+
 func newInstance(t *testing.T) Instance {
 	t.Helper()
 	dir := t.TempDir()
+	data, err := template()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.db"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	st, err := state.Open(filepath.Join(dir, "state.db"))
 	if err != nil {
 		t.Fatal(err)
