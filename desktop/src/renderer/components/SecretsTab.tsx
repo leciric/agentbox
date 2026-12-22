@@ -306,42 +306,44 @@ function SecretRow({ secret, projects, target, onSaved, onDelete, onChanged }: {
           </Tip>
         )}
         {secret.leadManaged && !switchable && <Badge variant="info">{t('agent.secrets.leadManaged')}</Badge>}
-        {switchable && (
-          <Tip label={t('agent.secrets.leadManagedTip')}>
-            <label className="ml-auto flex items-center gap-2 text-caption text-subtle">
-              {t('agent.secrets.leadManaged')}
-              <Switch
-                aria-label={t('agent.secrets.leadManagedSwitch', { name: secret.name })}
-                data-secret-lead-managed
-                checked={secret.leadManaged}
-                disabled={leadManaged.isPending}
-                onCheckedChange={(managed) => leadManaged.mutate(managed)}
-              />
-            </label>
-          </Tip>
-        )}
-        <div className={`flex items-center gap-1 ${switchable ? '' : 'ml-auto'}`}>
+        <div className="ml-auto flex items-center gap-3">
           {switchable && (
-            <Tip label={t('agent.secrets.share.open')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.share.openLabel', { name: secret.name })} aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>
-                <Share2 />
-              </Button>
+            <Tip label={t('agent.secrets.leadManagedTip')}>
+              <label className="flex items-center gap-2 text-caption text-subtle">
+                {t('agent.secrets.leadManaged')}
+                <Switch
+                  aria-label={t('agent.secrets.leadManagedSwitch', { name: secret.name })}
+                  data-secret-lead-managed
+                  checked={secret.leadManaged}
+                  disabled={leadManaged.isPending}
+                  onCheckedChange={(managed) => leadManaged.mutate(managed)}
+                />
+              </label>
             </Tip>
           )}
-          {target && onSaved && (
-            <Tip label={t('agent.secrets.delivery.edit')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.delivery.editLabel', { name: secret.name })} aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
-                <Settings2 />
-              </Button>
-            </Tip>
-          )}
-          {onDelete && (
-            <Tip label={t('common.remove')}>
-              <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
-                <X />
-              </Button>
-            </Tip>
-          )}
+          <div className="flex items-center gap-1">
+            {switchable && (
+              <Tip label={t('agent.secrets.share.open')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.share.openLabel', { name: secret.name })} aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>
+                  <Share2 />
+                </Button>
+              </Tip>
+            )}
+            {target && onSaved && (
+              <Tip label={t('agent.secrets.delivery.edit')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.delivery.editLabel', { name: secret.name })} aria-expanded={editing} onClick={() => setEditing((v) => !v)}>
+                  <Settings2 />
+                </Button>
+              </Tip>
+            )}
+            {onDelete && (
+              <Tip label={t('common.remove')}>
+                <Button variant="ghost" size="icon-sm" aria-label={t('agent.secrets.removeLabel', { name: secret.name })} onClick={onDelete}>
+                  <X />
+                </Button>
+              </Tip>
+            )}
+          </div>
         </div>
       </div>
       {sharing && switchable && <ShareForm secret={secret} projects={projects ?? []} onChanged={onChanged!} />}

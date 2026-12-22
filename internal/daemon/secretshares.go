@@ -294,7 +294,7 @@ func (s *Server) shareNote(ctx context.Context, from, to state.Project, name str
 		return "", err
 	}
 	if other, ok := secretNamed(l.Shared, name); ok {
-		return fmt.Sprintf("%s already gets a $%s from %s: stop that share first, or approving changes nothing.", to.DisplayName, name, other.Project), nil
+		return fmt.Sprintf("%s already gets a $%s from %s: stop that share first, or approving changes nothing.", to.DisplayName, name, s.projectCalled(ctx, other.Project)), nil
 	}
 	note := fmt.Sprintf("Every agent of %s gets it for as long as it is shared, with each new value and delivery it is given.", to.DisplayName)
 	if hasSecret(l.Project, name) {
@@ -414,6 +414,9 @@ func (s *Server) askToChange(ctx context.Context, project string, before, after 
 		return err
 	}
 	if len(peers) > 0 {
+		for i, peer := range peers {
+			peers[i] = s.projectCalled(ctx, peer)
+		}
 		card.Note = "It is shared, so this also changes it for the agents of " + strings.Join(peers, ", ") + "."
 		detail = append(detail, card.Note)
 	}
@@ -423,6 +426,14 @@ func (s *Server) askToChange(ctx context.Context, project string, before, after 
 		Detail:   strings.Join(detail, " "),
 		Secret:   card,
 	})
+}
+
+// projectCalled is what the user calls a project, for a card.
+func (s *Server) projectCalled(ctx context.Context, slug string) string {
+	if p, err := s.store.Project(ctx, slug); err == nil {
+		return p.DisplayName
+	}
+	return slug
 }
 
 func apiDelivery(d secrets.Delivery) api.SecretDelivery {
