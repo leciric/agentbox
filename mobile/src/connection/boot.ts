@@ -102,13 +102,26 @@ export async function finishForRestart(): Promise<void> {
   await save();
 }
 
+// restartAfter starts the app again after an error that ended it; otherwise
+// is for when it can't.
+function restartAfter(otherwise: () => void): void {
+  if (ending) return;
+  ending = true;
+  void save()
+    .then(() => Updates.reloadAsync(reloadScreen))
+    .catch(otherwise);
+}
+
 // recordCrash keeps the error that is ending this start, for the next one.
+// In an update over the air that comes at once, without asking: the screen
+// that says so is for an app that has nothing better to go back to.
 export function recordCrash(error: unknown): void {
   if (finished) return;
   failed = true;
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   record = { ...record, error: text.slice(0, 500) };
-  void save();
+  if (canRestart && runningUpdate()) restartAfter(() => {});
+  else void save();
 }
 
 function watch(): void {
@@ -134,10 +147,6 @@ function watch(): void {
     recordCrash(e);
     if (!canRestart) return previous?.(e, fatal);
     console.error(e);
-    if (ending) return;
-    ending = true;
-    void save()
-      .then(() => Updates.reloadAsync(reloadScreen))
-      .catch(() => previous?.(e, fatal));
+    restartAfter(() => previous?.(e, fatal));
   });
 }
