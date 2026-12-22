@@ -67,7 +67,8 @@ export function HomeScreen() {
   // (Section). Only the order by activity needs every agent's latest answer.
   const refs = [...(homeRef ? [homeRef] : []), ...(order === 'recent' ? [...leads.flatMap((c) => (c.data?.started ? [c.data.ref] : [])), ...(agents.data ?? []).filter(readable).map((a) => a.ref)] : [])];
   const threads = useQueries({ queries: refs.map((ref) => ({ queryKey: chatKey(ref), queryFn: () => peekThread(queryClient, ref), staleTime: Infinity })) });
-  const threadOf = (ref: string | undefined) => (ref ? threads[refs.indexOf(ref)]?.data : undefined);
+  // A thread its section read counts too, whatever the order.
+  const threadOf = (ref: string | undefined) => (ref ? (threads[refs.indexOf(ref)]?.data ?? queryClient.getQueryData<T.ChatThread>(chatKey(ref))) : undefined);
   // What the filter and the order need of each project; its section works the rest out.
   const entries = list.map((p, i) => {
     const lead = leads[i]?.data;

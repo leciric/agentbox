@@ -4998,6 +4998,7 @@ export const enUS = {
   'mobile.emptyAnswer': 'AgentBox answered with nothing: try again',
   'mobile.chat.sending': 'Sending…',
   'mobile.chat.waitingToSend': 'Waiting for a connection',
+  'mobile.chat.waitingUnkept': 'Waiting for a connection. Too big to keep if you close the app',
   'mobile.chat.discard': 'Remove',
   'mobile.chat.maybeSent': 'the connection dropped while it was going, so it may have arrived. Look in the chat before trying again',
   'mobile.chat.gap': 'Messages in between, not loaded yet',

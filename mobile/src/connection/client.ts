@@ -5,7 +5,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { AppState } from 'react-native';
-import { ComputerCache, sweep } from '../cache/cache.ts';
+import { ComputerCache, folderOf, sweep } from '../cache/cache.ts';
 import { files } from '../cache/disk.ts';
 import { persist, restore, type Persisted } from '../cache/persist.ts';
 import { flushOutbox, joinUnsent, openOutbox } from '../features/threads/outbox.ts';
@@ -36,9 +36,10 @@ let open: Open | undefined;
 // queries and all that was kept of it.
 function follow(): void {
   const became = open?.computer ? store.get(open.computer)?.key : undefined;
-  if (!open || !became || became === open.computer) return;
+  if (!open || !became || (became === open.computer && (!open.cache || open.cache.at() === folderOf(became)))) return;
   flushOutbox();
   open.persisted?.flush();
+  // One that can't be moved now is used where it is, and moved later.
   open.cache?.moveTo(became, joinUnsent);
   open.computer = became;
   openOutbox(became, open.queryClient, open.cache);
@@ -85,7 +86,7 @@ whenLoaded(() => {
       open.persisted?.stop();
       open = undefined;
     }
-    if (files) sweep(files, now.map((c) => c.key));
+    if (files) sweep(files, now.map((c) => c.key), open?.cache?.at());
     // Pictures aren't kept by computer: the others' are read again.
     if (now.length < had) {
       void Image.clearDiskCache().catch(() => false);

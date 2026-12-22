@@ -4,7 +4,7 @@
 // you scroll up to them. After t3code's features/threads/ThreadDetailScreen.tsx
 // and ThreadFeed.tsx (which uses LegendList; FlatList is enough here).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { ArrowRightLeft, Brain, ChevronRight, CircleAlert, Eye, FileDiff, Globe, Images, Play, RotateCw, Search, ShieldCheck, ShieldX, SquarePen, SquareTerminal, Trash2, Wrench, type LucideIcon } from '../../ui/lucide.tsx';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,7 +32,7 @@ import { stableRows, timelineRows, type Row } from './timeline.ts';
 import { fillGap, loadOlder, useThread } from './useThread.ts';
 import { cancel, retry as sendAgain, useOutbox } from './outbox.ts';
 import { showChat } from './lastChat.ts';
-import type { Outgoing } from './outboxRules.ts';
+import { unsaved, type Outgoing } from './outboxRules.ts';
 import { chatLoad, gapOf } from './thread.ts';
 
 export function ChatScreen() {
@@ -127,10 +127,12 @@ export function ChatScreen() {
     for (const q of [...needs, thread]) if (q.error) void q.refetch();
   };
   const chatRef = lead ? (shown ? sessionRef(project, shown.id) : `${project}/${T.LeadName}`) : agentRef!;
-  useEffect(() => showChat(chatRef), [chatRef]);
+  // On focus: a chat opened over this one, and left, gives its place back.
+  useFocusEffect(useCallback(() => showChat(chatRef), [chatRef]));
   const renderRow = useCallback(({ item: row }: { item: Row }) => <RowView row={row} chatRef={chatRef} tools={tools} label={t('mobile.error.row')} />, [chatRef, tools, t]);
 
   const outbox = useOutbox();
+  const unkept = useMemo(() => unsaved(outbox), [outbox]);
   const sending = outbox.filter((m) => m.ref === chatRef && !thread.data?.items.some((it) => it.id === m.id));
 
   const missing = home ? false : lead ? projects.data && !p : agents.data && !agent;
@@ -204,7 +206,7 @@ export function ChatScreen() {
               )}
               {/* On their way, after everything the chat has: the newest last. */}
               {sending.map((m) => (
-                <SendingRow key={m.id} message={m} />
+                <SendingRow key={m.id} message={m} unkept={unkept.has(m.id)} />
               ))}
               {waiting.map((q) => (
                 <ErrorBoundary key={q.id} label={t('mobile.error.row')} resetKey={q}>
@@ -359,7 +361,8 @@ function GapRow({ chatRef }: { chatRef: string }) {
 
 // SendingRow is a message on its way (outbox.ts): sent as soon as there is a
 // connection, and taken back until then; one that failed says why.
-function SendingRow({ message: m }: { message: Outgoing }) {
+// unkept is one too big to keep on the phone: closing the app loses it.
+function SendingRow({ message: m, unkept }: { message: Outgoing; unkept: boolean }) {
   const t = useT();
   const failed = m.state === 'failed';
   const action = (label: string, onPress: () => void) => (
@@ -388,7 +391,7 @@ function SendingRow({ message: m }: { message: Outgoing }) {
       </View>
       {m.state !== 'sent' && (<View style={styles.sendingFoot}>
         <Text style={failed ? styles.sendingFailed : styles.sendingText}>
-          {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : 'mobile.chat.waitingToSend')}
+          {failed ? t('mobile.chat.couldntSend', { error: m.error ?? '' }) : t(m.state === 'sending' ? 'mobile.chat.sending' : unkept ? 'mobile.chat.waitingUnkept' : 'mobile.chat.waitingToSend')}
         </Text>
         {failed && action(t('mobile.crash.retry'), () => sendAgain(m.id))}
         {m.state !== 'sending' && action(t(failed ? 'mobile.chat.discard' : 'common.cancel'), () => cancel(m.id))}

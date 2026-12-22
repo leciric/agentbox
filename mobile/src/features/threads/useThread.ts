@@ -108,7 +108,7 @@ export async function confirmOpenChats(queryClient: QueryClient): Promise<void> 
     [...open.keys()].map(async (ref) => {
       try {
         const { seq } = await api.chat(ref, { limit: 1 });
-        await queryClient.getQueryCache().find({ queryKey: chatKey(ref), exact: true })?.promise;
+        await queryClient.getQueryCache().find({ queryKey: chatKey(ref), exact: true })?.promise?.catch(() => undefined);
         const held = queryClient.getQueryData<T.ChatThread>(chatKey(ref));
         if (held && behind(held, seq)) await queryClient.refetchQueries({ queryKey: chatKey(ref), exact: true });
       } catch {

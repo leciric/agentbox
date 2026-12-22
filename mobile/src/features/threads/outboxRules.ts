@@ -22,6 +22,8 @@ export interface Outgoing {
   // sent has AgentBox's answer and waits to be seen in the chat, which isn't
   // held: the message stays on screen meanwhile.
   state: 'waiting' | 'sending' | 'sent' | 'failed';
+  // The ID AgentBox gave it, one too old to take the phone's.
+  as?: string;
   // It went out without an answer: it may have arrived.
   tried?: boolean;
   error?: string;
@@ -73,25 +75,35 @@ export function arrived(all: readonly Outgoing[], ref: string, thread: T.ChatThr
   const mine = all.filter((m) => m.ref === ref);
   if (mine.length === 0 || !thread) return [];
   const held = new Set(thread.items.map((it) => it.id));
-  return mine.filter((m) => held.has(m.id)).map((m) => m.id);
+  return mine.filter((m) => held.has(m.id) || (!!m.as && held.has(m.as))).map((m) => m.id);
 }
 
-// savedLimit is how big the file of messages may be: pictures count, and one
-// past it is only kept while the app runs.
-export const savedLimit = 6_000_000;
+// savedLimit is how big the file of messages may be: pictures count, and what
+// is past it is only kept while the app runs, which its row says (unsaved).
+export const savedLimit = 12_000_000;
 
-export function encodeOutbox(all: readonly Outgoing[], drafts: Readonly<Record<string, string>>): { all: Outgoing[]; drafts: Record<string, string> } {
+function split(all: readonly Outgoing[]): { kept: Outgoing[]; past: Outgoing[] } {
   let bytes = 0;
   const kept: Outgoing[] = [];
+  const past: Outgoing[] = [];
   for (const m of all) {
     if (m.state === 'sent') continue;
-    const size = m.text.length + (m.images ?? []).reduce((n, i) => n + i.data.length, 0) + (m.files ?? []).reduce((n, f) => n + JSON.stringify(f).length, 0);
-    if (bytes + size > savedLimit) continue;
-    bytes += size;
-    kept.push(m);
+    const size = m.text.length + [...(m.images ?? []), ...(m.files ?? [])].reduce((n, f) => n + f.data.length, 0);
+    if (bytes + size > savedLimit) past.push(m);
+    else {
+      bytes += size;
+      kept.push(m);
+    }
   }
-  return { all: kept, drafts: Object.fromEntries(Object.entries(drafts).filter(([, text]) => text)) };
+  return { kept, past };
 }
+
+export const unsaved = (all: readonly Outgoing[]): Set<string> => new Set(split(all).past.map((m) => m.id));
+
+export const encodeOutbox = (all: readonly Outgoing[], drafts: Readonly<Record<string, string>>): { all: Outgoing[]; drafts: Record<string, string> } => ({
+  all: split(all).kept,
+  drafts: Object.fromEntries(Object.entries(drafts).filter(([, text]) => text)),
+});
 
 // decodeOutbox reads them back at start. One that was being sent when the app
 // ended may have arrived: it waits, or fails when that can't be told apart.

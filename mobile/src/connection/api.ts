@@ -76,18 +76,26 @@ export function abandon(): void {
   for (const a of repeatable) a.abort();
 }
 
-function request(method: string, path: string, body?: unknown, again = method === 'GET'): Promise<string> {
+// something says the answer can't be empty.
+function request(method: string, path: string, body?: unknown, again = method === 'GET', something = false): Promise<string> {
   const read = method === 'GET';
   // The computer it is for: waiting for a route or its turn, it goes to no other.
   const of = session()?.key;
+  const ask = async (patient = false) => {
+    const text = await attempt(of, method, path, body, again, patient);
+    // Every read of JSON answers something: nothing at all is a proxy's or a
+    // cut connection's, and read as an empty list it would clear the screen.
+    if (something && !text) throw new ApiError(t('mobile.emptyAnswer'), 0);
+    return text;
+  };
   const run = async () => {
     try {
-      return await attempt(of, method, path, body, again);
+      return await ask();
     } catch (err) {
       // Once more when the connection dropped under it, as soon as there is
       // a route: a blip is not an answer.
       if (!read || !(err instanceof ApiError) || err.status !== 0 || err instanceof Unsent) throw err;
-      return attempt(of, method, path, body, again, true);
+      return ask(true);
     }
   };
   // A write goes at once: it is something the user did.
@@ -159,10 +167,7 @@ async function attempt(of: string | undefined, method: string, path: string, bod
 
 // call is request's answer as JSON.
 async function call<R>(method: string, path: string, body?: unknown, again?: boolean): Promise<R> {
-  const text = await request(method, path, body, again);
-  // Every read of JSON answers something: nothing at all is a proxy's or a
-  // cut connection's, and read as an empty list it would clear the screen.
-  if (method === 'GET' && !text) throw new ApiError(t('mobile.emptyAnswer'), 0);
+  const text = await request(method, path, body, again, method === 'GET');
   return (text ? JSON.parse(text) : undefined) as R;
 }
 

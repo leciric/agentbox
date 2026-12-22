@@ -154,3 +154,11 @@ test('one waiting can be taken back, one going cannot', async () => {
   w.sender.cancel('b');
   assert.deepEqual(states(w), ['b:sending']);
 });
+
+test('one that waits for a word lets the ones after it go', async () => {
+  const w = world([msg('a', { tried: true }), msg('b')]);
+  w.once = false;
+  w.sender.sendWaiting();
+  await tick();
+  assert.deepEqual([w.sent, states(w)], [['b'], ['a:failed']]);
+});

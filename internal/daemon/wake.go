@@ -38,7 +38,10 @@ func (s *Server) tellAgent(ctx context.Context, a state.Agent, text string, imag
 
 // tellAgentMessage is tellAgent for a message with files as well as pictures.
 func (s *Server) tellAgentMessage(ctx context.Context, a state.Agent, msg api.ChatMessageRequest) (told, error) {
-	if had, ok, err := s.chat.Sent(a, msg.ID); ok || err != nil {
+	// Sent again, and here already: its machine isn't started for it, which
+	// may have been stopped since. One still held for its machine goes on
+	// below, where the machine is seen to and the message isn't held twice.
+	if had, ok, err := s.chat.Sent(a, msg.ID); err != nil || (ok && had.Delivery != api.ChatAsideStarting && had.Delivery != api.ChatAsideWaking) {
 		return told{item: had}, err
 	}
 	s.wakeIdle(a.Ref())

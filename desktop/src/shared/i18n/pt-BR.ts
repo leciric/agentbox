@@ -4998,6 +4998,7 @@ export const ptBR: Messages = {
   'mobile.emptyAnswer': 'O AgentBox não respondeu nada: tente de novo',
   'mobile.chat.sending': 'Enviando…',
   'mobile.chat.waitingToSend': 'Aguardando conexão',
+  'mobile.chat.waitingUnkept': 'Aguardando conexão. Grande demais para guardar se você fechar o app',
   'mobile.chat.discard': 'Remover',
   'mobile.chat.maybeSent': 'a conexão caiu durante o envio, então ela pode ter chegado. Confira a conversa antes de tentar de novo',
   'mobile.chat.gap': 'Mensagens do intervalo, ainda não carregadas',

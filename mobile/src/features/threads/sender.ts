@@ -83,10 +83,13 @@ export class Sender {
   // sendWaiting sends what waits, when there is a route; now also looks for one.
   sendWaiting(now = false): void {
     if (this.closed || !this.deps.isOpen() || (!now && !this.deps.routed())) return;
-    for (const m of nextToSend(this.all)) {
+    const next = nextToSend(this.all);
+    for (const m of next) {
       if (mayGo(m, this.deps.sendOnce())) void this.sendOne(m);
       else this.change(m.id, (x) => ({ ...x, state: 'failed', error: this.deps.unsure() }));
     }
+    // One that waits for the user's word holds the ones after it no longer.
+    if (next.some((m) => !mayGo(m, this.deps.sendOnce()))) this.sendWaiting(now);
   }
 
   private set(all: readonly Outgoing[]) {
@@ -117,7 +120,7 @@ export class Sender {
       this.tries = 0;
       if (this.deps.took(m, item)) this.drop([m.id]);
       // The chat couldn't be read yet: the message stays until it is.
-      else this.change(m.id, (x) => ({ ...x, state: 'sent' }));
+      else this.change(m.id, (x) => ({ ...x, state: 'sent', as: item.id }));
     } catch (err) {
       if (this.closed) return;
       const f = this.deps.failure(err);

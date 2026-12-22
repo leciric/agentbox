@@ -135,11 +135,12 @@ export class ComputerCache {
     return this.slots()[0]?.kept.data;
   }
 
-  saveUnsent(data: unknown): void {
-    if (this.closed) return;
+  // saveUnsent says whether it was kept.
+  saveUnsent(data: unknown): boolean {
+    if (this.closed) return false;
     const held = this.slots();
     const to = unsentFiles.find((f) => f !== held[0]?.file)!;
-    this.files.write(`${this.folder}/${to}`, encode('unsent', data, Math.max(this.now(), (held[0]?.kept.at ?? 0) + 1)));
+    return this.files.write(`${this.folder}/${to}`, encode('unsent', data, Math.max(this.now(), (held[0]?.kept.at ?? 0) + 1)));
   }
 
   private slots() {
@@ -153,29 +154,37 @@ export class ComputerCache {
 
   // moveTo takes all that is kept to another key: the computer turned out to
   // be one also paired another way (ComputerStore's aliases). merge joins
-  // what was unsent there with what is unsent here.
-  moveTo(computer: string, merge: (there: unknown, here: unknown) => unknown): void {
+  // what was unsent there with what is unsent here. It answers false, and
+  // stays where it is, when that can't be written there (the phone is full).
+  moveTo(computer: string, merge: (there: unknown, here: unknown) => unknown): boolean {
     const there = new ComputerCache(this.files, computer, this.now, this.max);
-    if (there.folder === this.folder) return;
-    const unsent = merge(there.unsent(), this.unsent());
+    if (there.folder === this.folder) return true;
+    if (!there.saveUnsent(merge(there.unsent(), this.unsent()))) return false;
     for (const e of [...this.entries.values()].sort((a, b) => a.used - b.used)) {
       const kept = this.chat(e.ref);
       if (kept && kept.at > there.readAt(e.ref)) there.saveChat(e.ref, kept.data, kept.at);
     }
     if (there.lists().length === 0) there.saveLists(this.lists());
-    there.saveUnsent(unsent);
     const last = this.small('chat');
     if (last !== undefined) there.saveSmall('chat', last);
     this.files.remove(this.folder);
     this.folder = there.folder;
     this.entries = there.entries;
+    return true;
+  }
+
+  // at is the folder it is in.
+  at(): string {
+    return this.folder;
   }
 }
 
 // sweep removes what is kept of every computer but these, the ones the phone
 // is paired with: however a computer was forgotten, its chats go with it.
-export function sweep(files: Files, computers: readonly string[]): void {
-  const paired = new Set(computers.map(folderOf));
+// using is the folder of the one open, which is behind its key when it
+// couldn't be moved yet (moveTo).
+export function sweep(files: Files, computers: readonly string[], using?: string): void {
+  const paired = new Set([...computers.map(folderOf), ...(using ? [using] : [])]);
   for (const name of files.list('')) if (!paired.has(name)) files.remove(name);
 }
 

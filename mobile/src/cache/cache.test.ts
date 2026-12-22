@@ -276,3 +276,18 @@ test('an agent gone takes along a chat waiting to be written', async () => {
   p.stop();
   qc.clear();
 });
+
+test('what is unsent stays where it is when it cannot be moved', () => {
+  const files = memory();
+  const old = new ComputerCache(files, 'old');
+  old.saveUnsent('mine');
+  files.full = true;
+  assert.equal(old.moveTo('same', () => 'both'), false);
+  sweep(files, ['same'], old.at());
+  assert.equal(old.unsent(), 'mine');
+  files.full = false;
+  assert.equal(old.moveTo('same', () => 'both'), true);
+  sweep(files, ['same'], old.at());
+  assert.equal(new ComputerCache(files, 'same').unsent(), 'both');
+  assert.deepEqual(files.list(''), [folderOf('same')]);
+});
